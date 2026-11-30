@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect } from "bun:test";
 import {
   AgentSession,
@@ -191,7 +194,15 @@ const inspectionRunner = inspectionRunnerLayer.pipe(
       })
     )
   ),
-  Layer.provide(Layer.succeed(ConstellationDefaultsPath)("/nonexistent/polaris-test.json"))
+  Layer.provide(
+    Layer.effect(
+      ConstellationDefaultsPath,
+      Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), "polaris-defaults-"))),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+      ).pipe(Effect.map((dir) => join(dir, "constellation-settings.json")))
+    )
+  )
 );
 
 export const world = (
