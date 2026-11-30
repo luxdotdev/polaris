@@ -47,6 +47,7 @@ export const groups = {
       defaults: "Harness, model and effort used for constellation tasks without an override.",
       backend: "Harness, model and effort used for backend tasks.",
       ui: "Harness, model and effort used for interface tasks.",
+      inspector: "Harness, model and effort for the inspector; null uses the lead's.",
       claimCoalescingMs: "Milliseconds to collect claim notifications before notifying the lead.",
       questionCoalescingMs: "Milliseconds to collect questions before notifying the lead.",
     },
