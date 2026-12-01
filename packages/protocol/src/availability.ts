@@ -3,8 +3,8 @@
  * installed, recent enough and signed in. The Daemon learns sign-in from the
  * Harness's own status command, never from its credentials (ADR 0001).
  */
-import { Schema, SchemaTransformation } from "effect";
-import { Timestamp } from "./domain.ts";
+import { Effect, Schema, SchemaTransformation } from "effect";
+import { PermissionMode, Timestamp } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { addedNullable } from "./models.ts";
 
@@ -35,6 +35,24 @@ const HarnessStatusWire = Schema.String.pipe(
   )
 );
 
+const isPermissionMode = Schema.is(PermissionMode);
+
+/**
+ * The permission modes a Harness keeps, as they travel: a mode this build doesn't
+ * know is dropped, and a Daemon that doesn't say (older than ENG-1052) keeps them all.
+ */
+const PermissionModesWire = Schema.Array(Schema.String).pipe(
+  Schema.decodeTo(
+    Schema.Array(PermissionMode),
+    SchemaTransformation.transform<ReadonlyArray<PermissionMode>, ReadonlyArray<string>>({
+      decode: (modes) => modes.filter(isPermissionMode),
+      encode: (modes) => modes,
+    })
+  ),
+  Schema.withDecodingDefaultKey(Effect.succeed([...PermissionMode.literals])),
+  Schema.withConstructorDefault(Effect.succeed([...PermissionMode.literals]))
+);
+
 export class HarnessAvailability extends Schema.Class<HarnessAvailability>("HarnessAvailability")({
   harness: HarnessKind,
   status: HarnessStatusWire,
@@ -59,6 +77,11 @@ export class HarnessAvailability extends Schema.Class<HarnessAvailability>("Harn
    * `argv`; null when it isn't installed. The binary is the one the Daemon found.
    */
   signInArgv: Schema.NullOr(Schema.Array(Schema.String)),
+  /**
+   * The permission modes its driver keeps (ENG-1052): a Client offers only these, and the
+   * Daemon refuses a session start or mode switch to any other. All of them when absent.
+   */
+  permissionModes: PermissionModesWire,
 }) {}
 
 /** Every catalogue Harness this Daemon has a driver for, in catalogue order. */

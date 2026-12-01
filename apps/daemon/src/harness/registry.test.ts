@@ -11,6 +11,8 @@ import { makeOpenCodeDriver } from "./opencode/OpenCodeDriver.ts";
 import { HarnessRegistry } from "../services.ts";
 import { PlanLimitReporter } from "./limits/PlanLimitReporter.ts";
 import { BrowserMcp } from "./browser/index.ts";
+import { makeAcpDriver } from "./acp/AcpDriver.ts";
+import { ACP_HARNESSES } from "./acp/harnesses.ts";
 import { DRIVER_CAPABILITIES, harnessRegistryLayer, lazyDriver } from "./registry.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { shellFake } from "./testing/shellFake.ts";
@@ -69,6 +71,14 @@ describe("lazyDriver", () => {
       expect(makeClaudeDriver().capabilities).toEqual(DRIVER_CAPABILITIES.claude);
       expect(makeBenchDriver("claude").capabilities).toEqual(DRIVER_CAPABILITIES.bench);
       expect(makeBenchDriver("codex").capabilities).toEqual(DRIVER_CAPABILITIES.bench);
+
+      for (const harness of ACP_HARNESSES) {
+        const acp = await Effect.runPromise(
+          Effect.scoped(makeAcpDriver({ harness, binaryPath: () => null, listCwd: dir }))
+        );
+
+        expect(acp.capabilities).toEqual(DRIVER_CAPABILITIES[harness.kind]);
+      }
     } finally {
       removeTempDir(dir);
     }

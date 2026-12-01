@@ -19,73 +19,24 @@
  */
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { NATIVE_SUGGESTIONS } from "../suggestedReply/rules.ts";
-import type { HarnessKind, KnownHarnessKind } from "@polaris/protocol";
+import type { HarnessKind } from "@polaris/protocol";
 import { Effect, Layer, Option, Scope } from "effect";
 import { HarnessRegistry, ServiceError } from "../services.ts";
 import { ACP_HARNESSES } from "./acp/harnesses.ts";
 import { isBenchKind } from "./bench/kinds.ts";
 import { ClaudeHookReceiver } from "./claude/hooks.ts";
 import { type HarnessDriver, HarnessError } from "./HarnessDriver.ts";
+import { DRIVER_CAPABILITIES } from "./capabilities.ts";
 import { PlanLimitReporter } from "./limits/PlanLimitReporter.ts";
 import { BrowserMcp } from "./browser/index.ts";
 import { DesktopMcp } from "./desktop/service.ts";
 import { SimulatorMcp } from "../simulator/service.ts";
 import { findExecutable } from "../platform/executable.ts";
 
+export { DRIVER_CAPABILITIES, driverCapabilities } from "./capabilities.ts";
+
 const binary = (env: string, name: string): string | null =>
   findExecutable(process.env[env] || name);
-
-/** What each driver declares; checked against the loaded drivers in registry.test.ts. */
-export const DRIVER_CAPABILITIES = {
-  codex: {
-    steer: true,
-    steerAttachments: true,
-    liveCoAttach: true,
-    switchModel: true,
-    stopBackground: true,
-    compact: true,
-    constellations: true,
-    inspector: true,
-  },
-  claude: {
-    steer: true,
-    steerAttachments: true,
-    liveCoAttach: false,
-    switchModel: true,
-    stopBackground: true,
-    backgroundCommand: true,
-    shellCommand: true,
-    compact: true,
-    constellations: true,
-    inspector: true,
-  },
-  opencode: {
-    steer: true,
-    steerAttachments: true,
-    liveCoAttach: true,
-    switchModel: true,
-    compact: true,
-  },
-  antigravity: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
-  copilot: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
-  cursor: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
-  // It stands in for Codex and Claude only, and serves their Constellation attachments.
-  bench: {
-    steer: true,
-    steerAttachments: true,
-    liveCoAttach: true,
-    switchModel: true,
-    constellations: true,
-  },
-} as const satisfies Record<KnownHarnessKind | "bench", HarnessDriver["capabilities"]>;
-
-/** What a Harness's driver declares, without loading it; a kind this Daemon doesn't run has none. */
-export const driverCapabilities = (kind: HarnessKind): HarnessDriver["capabilities"] =>
-  Object.entries(DRIVER_CAPABILITIES).find(([known]) => known === kind)?.[1] ?? {
-    steer: false,
-    liveCoAttach: false,
-    switchModel: false,
-  };
 
 /**
  * A driver that loads the real one the first time it is probed or opened.

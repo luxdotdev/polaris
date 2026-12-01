@@ -104,6 +104,18 @@ describe("probeHarness", () => {
     }
   });
 
+  test("each report lists the permission modes its driver keeps: Cursor CLI's lacks supervised (ENG-1052)", async () => {
+    const host = fakeHost();
+
+    expect((await probe("cursor", host.env)).permissionModes).toEqual([
+      "plan",
+      "auto-edits",
+      "auto",
+      "full-access",
+    ]);
+    expect((await probe("claude", host.env)).permissionModes).toContain("supervised");
+  });
+
   test("Claude signed in is ready; its account details never leave the probe", async () => {
     const host = fakeHost();
     writeFileSync(join(host.home, ".claude.json"), "{}");

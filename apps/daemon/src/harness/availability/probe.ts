@@ -16,6 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import { ANTIGRAVITY, type AcpHarness, COPILOT, CURSOR } from "../acp/harnesses.ts";
+import { driverCapabilities, keptModes } from "../capabilities.ts";
 import { unsupportedOpenCode } from "../opencode/version.ts";
 
 /** The environment a probe resolves binaries and homes from (the Daemon's by default). */
@@ -313,6 +314,7 @@ const availability = (
     minVersion: entry.minVersion,
     signInKind: null,
     olderThanTested: fields.status === "outdated" ? null : olderThanTested(entry, fields.version),
+    permissionModes: keptModes(driverCapabilities(entry.kind)),
     ...fields,
   });
 

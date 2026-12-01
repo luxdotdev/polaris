@@ -162,6 +162,28 @@ describe("contract compatibility", () => {
     });
 
     expect(legacy).toMatchObject({ signInKind: null, olderThanTested: null });
+    // A Daemon from before ENG-1052 refuses no mode, so a Client offers them all.
+    expect(legacy.permissionModes).toEqual([
+      "plan",
+      "supervised",
+      "auto-edits",
+      "auto",
+      "full-access",
+    ]);
+  });
+
+  test("permission modes a newer Daemon names that this build doesn't know are dropped", () => {
+    const report = Schema.decodeUnknownSync(HarnessAvailability)({
+      harness: "cursor",
+      status: "ready",
+      version: "2026.12.01",
+      minVersion: "2026.12.01",
+      detail: null,
+      signInArgv: null,
+      permissionModes: ["plan", "ask-everything", "auto-edits"],
+    });
+
+    expect(report.permissionModes).toEqual(["plan", "auto-edits"]);
   });
 
   test("Harness availability round-trips; a status from a newer Daemon decodes as unknown", () => {

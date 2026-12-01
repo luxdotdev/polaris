@@ -119,15 +119,23 @@ export const makeAcpDriver = (
       })
     );
 
+    const capabilities: HarnessDriver["capabilities"] = {
+      steer: false,
+      liveCoAttach: false,
+      switchModel: true,
+      constellations: true,
+      refusedModes: harness.refusedModes ?? {},
+    };
+
     const refusedMode = (mode: PermissionMode) => {
-      const reason = harness.refusedModes?.[mode];
+      const reason = capabilities.refusedModes?.[mode];
 
       return reason === undefined ? Effect.void : Effect.fail(fail(reason));
     };
 
     return {
       kind: harness.kind,
-      capabilities: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
+      capabilities,
       probe: probeAcp(harness),
       listModels,
       listCommands: (cwd) => Effect.sync(() => commands.list(cwd)),
