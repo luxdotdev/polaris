@@ -57,7 +57,9 @@ describe("celestial tones", () => {
     });
     expect(harnessColour(midnight, "codex")).toBe(midnight.harnessCodex);
     expect(harnessColour(midnight, "opencode")).toBe(midnight.harnessOpencode);
-    expect(harnessColour(midnight, "gemini")).toBe(midnight.textSubtle);
+    expect(harnessColour(midnight, "antigravity")).toBe(midnight.harnessAntigravity);
+    expect(harnessColour(midnight, "cursor")).toBe(midnight.harnessCursor);
+    expect(harnessColour(midnight, "copilot")).toBe(midnight.textSubtle);
     expect(harnessColour(midnight, "from-a-newer-daemon")).toBe(midnight.textSubtle);
   });
 });

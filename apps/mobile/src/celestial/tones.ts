@@ -2,8 +2,9 @@
  * A celestial's four tones in a hue, as @polaris/ui's celestial.css mixes them: CSS
  * `color-mix(in oklab, hue N%, white|black)`, computed here because React Native has no color-mix.
  */
-import { type HarnessKind, harnessEntry } from "@polaris/protocol";
+import type { HarnessKind } from "@polaris/protocol";
 import { CELESTIAL_LASER, type Tone } from "@polaris/ui/celestial";
+import { harnessHueToken } from "@polaris/ui/tokens";
 import type { MobileColours } from "../theme/appearance.ts";
 
 export type CelestialPalette = Readonly<Record<Tone, string>>;
@@ -100,21 +101,13 @@ export const celestialPalette = (hue: string): CelestialPalette => {
   return palette;
 };
 
-/** "Claude Code" → "harnessClaudeCode": @polaris/ui's token name for a catalogue Harness's hue. */
-const tokenOf = (name: string) =>
-  `harness${name
-    .split(/[^a-zA-Z0-9]+/)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join("")}`;
+/** A Harness's hue in a theme, as `hueVar` picks it; an unhued kind takes `neutral` (text-subtle). */
+export const harnessColour = (
+  colours: MobileColours,
+  harness: HarnessKind,
+  neutral: string = colours.textSubtle
+): string => {
+  const token = harnessHueToken(harness);
 
-/** A Harness's hue in a theme, as `hueVar` picks it; an unknown or unhued Harness is neutral. */
-export const harnessColour = (colours: MobileColours, harness: HarnessKind): string => {
-  const entry = harnessEntry(harness);
-
-  const hue =
-    entry === undefined || entry.hued === false
-      ? undefined
-      : new Map<string, string>(Object.entries(colours)).get(tokenOf(entry.name));
-
-  return hue ?? colours.textSubtle;
+  return (token === null ? undefined : new Map(Object.entries(colours)).get(token)) ?? neutral;
 };

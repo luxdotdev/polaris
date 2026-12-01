@@ -5,6 +5,7 @@
 import type { HarnessKind } from "@polaris/protocol";
 import type { ReactElement } from "react";
 import { View } from "react-native";
+import { harnessColour } from "../celestial/tones.ts";
 import { Dither } from "../dither/index.ts";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import type { Tone } from "./model.ts";
@@ -12,13 +13,8 @@ import type { Tone } from "./model.ts";
 /** A 10pt field needs a denser dither than a session tile to read as working (Paper C1). */
 const RAIL_DITHER = 0.9;
 
-export const harnessHue = (colours: MobileColours, harness: HarnessKind | null): string => {
-  if (harness === "claude") return colours.harnessClaudeCode;
-
-  if (harness === "codex") return colours.harnessCodex;
-
-  return harness === "opencode" ? colours.harnessOpencode : colours.textSubtle;
-};
+export const harnessHue = (colours: MobileColours, harness: HarnessKind | null): string =>
+  harness === null ? colours.textSubtle : harnessColour(colours, harness);
 
 /** A segment's colour in the task bar. */
 export const segmentColour = (

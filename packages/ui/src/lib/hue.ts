@@ -1,5 +1,7 @@
 import { harnessEntry, type HarnessKind, type HarnessSetup } from "@polaris/protocol";
 
+import { harnessHueSlug } from "../tokens/harness";
+
 /**
  * A Harness, as the protocol names it: any kind, so a Harness added to the catalogue (or one
  * only a newer Daemon knows) renders without code changes here. Unknown kinds are neutral.
@@ -22,18 +24,10 @@ export interface HarnessIdentity {
   readonly name: string;
   /** How a composer addresses it ("@claude"). */
   readonly handle: string;
-  /** The token slug for its hue, wash and halo ("claude-code"); null for an unknown or unhued kind. */
+  /** The token slug for its hue, wash and halo ("claude-code"); null for an unhued kind. */
   readonly hue: string | null;
   /** How to set it up where it isn't installed or signed in; null for an unknown kind. */
   readonly setup: HarnessSetup | null;
-}
-
-/** "Claude Code" → "claude-code", "OpenCode" → "opencode": the token names in tokens.css. */
-export function hueSlug(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 }
 
 /** The identity of any Harness kind a Daemon reports, looked up in the catalogue. */
@@ -44,8 +38,8 @@ export function harnessHue(kind: HarnessKind): HarnessIdentity {
     kind,
     name: entry?.name ?? kind,
     handle: `@${kind}`,
-    // A catalogue Harness without a hue yet (`hued: false`) takes the neutral tile.
-    hue: entry === undefined || entry.hued === false ? null : hueSlug(entry.name),
+    // Keyed on the kind (tokens/harness.ts): a kind DESIGN.md hasn't hued takes the neutral tile.
+    hue: harnessHueSlug(kind),
     setup: entry?.setup ?? null,
   };
 }

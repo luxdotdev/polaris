@@ -68,6 +68,8 @@ extension ThemePalette {
     case "claude": harnessClaudeCode
     case "codex": harnessCodex
     case "opencode": harnessOpencode
+    case "antigravity": harnessAntigravity
+    case "cursor": harnessCursor
     default: textSubtle
     }
   }
