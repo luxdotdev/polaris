@@ -49,6 +49,18 @@ describe("Harness options", () => {
     expect(harnessOptions(report(probe("codex", "ready")), [])[0]?.note).toBeNull();
   });
 
+  test("each option keeps the permission modes its Host reports; an older Host's offer all (ENG-1052)", () => {
+    const cursor = {
+      ...probe("cursor", "ready"),
+      permissionModes: ["plan", "auto-edits"] as const,
+    };
+
+    const [reported, older] = harnessOptions(report(cursor, probe("claude", "ready")), []);
+
+    expect(reported?.permissionModes).toEqual(["plan", "auto-edits"]);
+    expect(older?.permissionModes).toContain("supervised");
+  });
+
   test("every Harness the Host reports appears, in its order, catalogue or not", () => {
     const all = report(
       ...HARNESS_CATALOGUE.map((e) => probe(e.kind, "ready")),

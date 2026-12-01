@@ -72,6 +72,12 @@ describe("permission modes", () => {
   test("Plan is offered only where the Host has plan mode", () => {
     expect(permissionModesFor([]).map((p) => p.mode)).not.toContain("plan");
     expect(permissionModesFor(["session.plan-mode"]).map((p) => p.mode)).toContain("plan");
+    // Cursor CLI keeps no supervised (ENG-1052): the picker never offers it.
+    expect(
+      permissionModesFor(["session.plan-mode"], ["plan", "auto-edits", "auto", "full-access"]).map(
+        (p) => p.mode
+      )
+    ).toEqual(["plan", "auto-edits", "auto", "full-access"]);
   });
 });
 

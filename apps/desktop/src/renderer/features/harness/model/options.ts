@@ -11,6 +11,7 @@ import {
   type HarnessStatus,
   HARNESS_CATALOGUE,
   type HostHarnesses,
+  type PermissionMode,
 } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 
@@ -43,7 +44,17 @@ export interface HarnessOption {
   readonly signInArgv: ReadonlyArray<string> | null;
   /** "older than tested (2.1.283)" for a usable version below the tested one; null otherwise. */
   readonly note: string | null;
+  /** The permission modes its driver keeps (ENG-1052); all of them from an older Daemon. */
+  readonly permissionModes: ReadonlyArray<PermissionMode>;
 }
+
+const ALL_MODES: ReadonlyArray<PermissionMode> = [
+  "plan",
+  "supervised",
+  "auto-edits",
+  "auto",
+  "full-access",
+];
 
 const STARTABLE: ReadonlySet<HarnessStatus> = new Set(["ready", "unknown"]);
 
@@ -74,6 +85,7 @@ interface Probe {
   readonly detail: string | null;
   readonly signInArgv: ReadonlyArray<string> | null;
   readonly signInKind?: string | null;
+  readonly permissionModes?: ReadonlyArray<PermissionMode>;
 }
 
 const installed = (name: string, version: string | null) =>
@@ -113,6 +125,7 @@ const option = (probe: Probe, listed = LISTED.has(probe.status)): HarnessOption 
     signInArgv: probe.status === "needs-sign-in" ? probe.signInArgv : null,
     signInKind: probe.status === "ready" ? (probe.signInKind ?? null) : null,
     note: olderThanTestedNote(probe.olderThanTested),
+    permissionModes: probe.permissionModes ?? ALL_MODES,
   };
 };
 

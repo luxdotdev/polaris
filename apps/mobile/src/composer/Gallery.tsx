@@ -95,7 +95,9 @@ const sheetInput = (
     effort: "high",
     change: { kind: "set" },
     note: CHANGE_NOTES.set,
-    forkTo: [{ kind: "codex", name: "Codex", status: "ready", startable: true }],
+    forkTo: [
+      { kind: "codex", name: "Codex", status: "ready", startable: true, permissionModes: [] },
+    ],
     harnessPick: "fork",
     permission: "auto-edits",
     permissions: PERMISSION_MODES,

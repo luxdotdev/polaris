@@ -13,7 +13,9 @@ import {
   newSessionId,
   parsePermissionModes,
   permissionModeOn,
+  PERMISSION_MODES,
   permissionModesOn,
+  startingMode,
   type PermissionModes,
   recentChips,
   type SheetHost,
@@ -292,5 +294,25 @@ describe("startCommand", () => {
     expect(branchFromPrompt(base.prompt, newSessionId())).not.toBe(
       branchFromPrompt(base.prompt, newSessionId())
     );
+  });
+});
+
+describe("the mode a new session starts in (ENG-1052)", () => {
+  const cursor = PERMISSION_MODES.filter((p) => p.mode !== "supervised");
+
+  test("a remembered mode the Harness can't keep becomes auto-edits, with a note naming the Harness", () => {
+    expect(
+      startingMode({ wanted: "supervised", offered: cursor, harnessName: "Cursor CLI" })
+    ).toEqual({
+      mode: "auto-edits",
+      note: "Cursor CLI can't ask before edits, so this session starts on Auto edits.",
+    });
+  });
+
+  test("a mode it keeps starts as asked, with no note", () => {
+    expect(startingMode({ wanted: "auto", offered: cursor, harnessName: "Cursor CLI" })).toEqual({
+      mode: "auto",
+      note: null,
+    });
   });
 });

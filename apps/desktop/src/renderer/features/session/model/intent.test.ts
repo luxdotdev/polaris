@@ -14,6 +14,7 @@ import {
   interruptCommand,
   openQuestion,
   permissionModesOn,
+  startingMode,
   placeholderFor,
   queuedCommand,
   renameCommand,
@@ -212,4 +213,40 @@ test("the permission picker offers Plan only on a Host with plan mode", () => {
     "Full access",
   ]);
   expect(modes([])).toEqual(["Supervised", "Auto-edits", "Auto", "Full access"]);
+});
+
+const CURSOR_KEEPS = ["plan", "auto-edits", "auto", "full-access"] as const;
+
+test("the picker offers only the modes the Harness keeps: no Supervised for Cursor CLI (ENG-1052)", () => {
+  expect(permissionModesOn(["session.plan-mode"], CURSOR_KEEPS).map((p) => p.label)).toEqual([
+    "Plan",
+    "Auto-edits",
+    "Auto",
+    "Full access",
+  ]);
+});
+
+describe("the mode a new session starts in (ENG-1052)", () => {
+  const offered = permissionModesOn(["session.plan-mode"], CURSOR_KEEPS);
+
+  test("a default the Harness can't keep becomes auto-edits, with a note naming the Harness", () => {
+    expect(startingMode({ wanted: "supervised", offered, harnessName: "Cursor CLI" })).toEqual({
+      mode: "auto-edits",
+      note: "Cursor CLI can't ask before edits",
+    });
+  });
+
+  test("a mode it keeps starts as asked, with no note", () => {
+    expect(startingMode({ wanted: "plan", offered, harnessName: "Cursor CLI" })).toEqual({
+      mode: "plan",
+      note: null,
+    });
+    expect(
+      startingMode({
+        wanted: "supervised",
+        offered: permissionModesOn(["session.plan-mode"]),
+        harnessName: "Claude Code",
+      })
+    ).toEqual({ mode: "supervised", note: null });
+  });
 });

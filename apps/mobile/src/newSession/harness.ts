@@ -9,6 +9,7 @@ import {
   type HarnessStatus,
   type HostHarnesses,
   type Model,
+  type PermissionMode,
 } from "@polaris/protocol";
 import { Match } from "effect";
 
@@ -18,6 +19,8 @@ export interface HarnessOption {
   readonly status: HarnessStatus;
   /** Ready, or the Host couldn't say: a session may start and the Daemon decides. */
   readonly startable: boolean;
+  /** The permission modes its driver keeps (ENG-1052). */
+  readonly permissionModes: ReadonlyArray<PermissionMode>;
 }
 
 const STARTABLE: ReadonlySet<HarnessStatus> = new Set(["ready", "unknown"]);
@@ -33,6 +36,7 @@ export const harnessOptions = (report: HostHarnesses): ReadonlyArray<HarnessOpti
       name: harnessEntry(h.harness)?.name ?? h.harness,
       status: h.status,
       startable: STARTABLE.has(h.status),
+      permissionModes: h.permissionModes,
     }));
 
 /** A Harness that can't start a session yet: why, and what to do on the Host. */
