@@ -2,6 +2,24 @@
 
 One driver per Harness (`claude/`, `codex/`, `opencode/`, `acp/`, and `bench/` for benchmarks), each implementing `HarnessDriver.ts`; `registry.ts` loads them on first use. Each driver's README has its design and its event mapping.
 
+## Feature parity
+
+What each Harness gets, as of ENG-1041 (Polaris 0.12.0). Declared capabilities live in `capabilities.ts`; a gap is reported false and never emulated.
+
+| | Claude Code | Codex | OpenCode 2 | Antigravity CLI | Cursor CLI | Copilot |
+|---|---|---|---|---|---|---|
+| Driven over | Agent SDK | app-server | `/api` (2.4.3+) | ACP, `agy acp` | ACP, `cursor-agent acp` | ACP |
+| Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` |
+| `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | yes (`mcp_polaris_*`) | yes | no |
+| Constellation worker | yes | yes | yes | yes | yes | yes |
+| Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all |
+| Reviewer (read-only) | yes | yes | refused | refused | refused | refused |
+| Steer | yes | yes | yes | no | no | no |
+| Subagents | yes | yes | child sessions | no | no | no |
+| Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
+| Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no |
+| Terminal | handoff + follow-along | live co-attach | live co-attach | handoff (`--conversation`) | none | handoff |
+
 ## `harness.commands`: Skills and Slash Commands
 
 `CommandLists.ts` answers `harness.commands` (`{ harness, cwd, refresh }`) through each driver's `listCommands(cwd)`. Every entry says how it runs (`run`):
