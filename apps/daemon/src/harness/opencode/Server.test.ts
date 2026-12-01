@@ -11,7 +11,7 @@ const decodeState = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, url: Schema.String }))
 );
 
-/** A fake `opencode`: `serve` answers behind basic auth; `/api/info` only as OpenCode 2 does. */
+/** A fake `opencode`: `serve` answers behind basic auth; `/api/info` as OpenCode 2 does, unless it plays OpenCode 1. */
 const FAKE_OPENCODE = `if (process.env.FAKE_OPENCODE_FAIL) {
   console.error("boom");
   process.exit(1);
@@ -23,9 +23,11 @@ const server = Bun.serve({
   fetch: (req) =>
     req.headers.get("authorization") !== expected
       ? new Response(null, { status: 401 })
-      : new URL(req.url).pathname === "/api/info" && process.env.FAKE_OPENCODE_VERSION
-        ? Response.json({ version: process.env.FAKE_OPENCODE_VERSION })
-        : Response.json({ healthy: true }),
+      : new URL(req.url).pathname !== "/api/info"
+        ? Response.json({ healthy: true })
+        : process.env.FAKE_OPENCODE_V1
+          ? new Response("Not Found", { status: 404 })
+          : Response.json({ version: "2.4.3" }),
 });
 console.log("opencode server listening on http://127.0.0.1:" + server.port);
 `;
@@ -179,15 +181,15 @@ describe("the OpenCode server", () => {
     expect(readFileSync(join(dir, "logs", "opencode.log"), "utf8")).toContain("boom");
   });
 
-  test("an OpenCode 2 server is stopped at once with a plain reason (ENG-571)", async () => {
+  test("an OpenCode 1 server is stopped at once and reported as outdated", async () => {
     const { dir, bin, stateFile } = setup();
-    const v2 = await serverIn(dir, bin, { ...process.env, FAKE_OPENCODE_VERSION: "2.0.28" });
-    const failed = await Effect.runPromise(Effect.flip(Effect.scoped(v2.server.lease)));
+    const v1 = await serverIn(dir, bin, { ...process.env, FAKE_OPENCODE_V1: "1" });
+    const failed = await Effect.runPromise(Effect.flip(Effect.scoped(v1.server.lease)));
 
     expect(failed.message).toBe(
-      "OpenCode 2.0.28 isn't supported yet: Polaris works with OpenCode 1 (1.18.33 or newer)"
+      "This OpenCode is older than 2.4.3, the oldest Polaris works with. Update OpenCode (`opencode upgrade`)."
     );
-    expect(await Effect.runPromise(v2.server.running)).toBe(false);
+    expect(await Effect.runPromise(v1.server.running)).toBe(false);
     expect(existsSync(stateFile)).toBe(false);
   });
 });

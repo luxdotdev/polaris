@@ -163,7 +163,7 @@ describe("ACP driver", () => {
     );
 
     expect(error.message).toBe(
-      "GitHub Copilot CLI can't keep the reviewer to its checkout. Choose Claude Code, Codex or OpenCode as the reviewer."
+      "GitHub Copilot CLI can't keep the reviewer to its checkout. Choose Claude Code or Codex as the reviewer."
     );
   });
 

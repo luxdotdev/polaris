@@ -1,275 +1,278 @@
 /**
- * Runtime schemas for the `opencode serve` v1 payloads the driver consumes.
+ * Runtime schemas for the OpenCode 2 `/api` payloads the driver consumes.
  *
- * The types in `generated/` come from the server's own `/doc` OpenAPI; these
+ * The types in `generated/` come from the server's own `/openapi.json`; these
  * schemas validate the subset of fields the driver reads, and each is checked
  * against its generated type at compile time (`conforms` below), so a new
  * OpenCode that renames or retypes one of them fails `bun run typecheck`.
- * Unknown fields are ignored on decode. Provider `key` and `options` (which can
- * hold API keys) are never decoded (ADR 0001).
+ * Unknown fields are ignored on decode. A Model's and a provider's `settings`
+ * (which can hold API keys) are never decoded (ADR 0001).
  */
 import { Option, Schema } from "effect";
+import { OpenCodeUsageLimits } from "../limits/opencode.ts";
 import type * as Gen from "./generated/openapi.ts";
 
 const Metadata = Schema.Record(Schema.String, Schema.Unknown);
+
+/** A tool's input or metadata before its own shape is decoded. */
+export type Metadata = typeof Metadata.Type;
+
+const OptionalString = Schema.optional(Schema.String);
 
 /** A received payload as `JSON.parse` left it; each consumer decodes it with its own schema. */
 export const Payload = Schema.Unknown;
 
 export type Payload = typeof Payload.Type;
 
-/** One SSE `data:` payload from `GET /event`. */
-export const Envelope = Schema.Struct({ type: Schema.String, properties: Schema.Unknown });
+/** One SSE `data:` payload from `GET /api/event`; `created` is epoch milliseconds. */
+export const Envelope = Schema.Struct({
+  type: Schema.String,
+  created: Schema.optional(Schema.Number),
+  data: Schema.Unknown,
+});
+
+/** Most `/api` answers wrap their value in `data`. */
+export const Data = Schema.Struct({ data: Schema.Unknown });
+
+export const ModelRef = Schema.Struct({
+  id: Schema.String,
+  providerID: Schema.String,
+  variant: OptionalString,
+});
+
+export type ModelRef = typeof ModelRef.Type;
+
+export const PermissionRule = Schema.Struct({
+  action: Schema.String,
+  resource: Schema.String,
+  effect: Schema.Literals(["allow", "deny", "ask"]),
+});
+
+export type PermissionRuleset = ReadonlyArray<typeof PermissionRule.Type>;
 
 export const SessionInfo = Schema.Struct({
   id: Schema.String,
-  title: Schema.String,
-  directory: Schema.String,
-  parentID: Schema.optional(Schema.String),
+  parentID: OptionalString,
+  title: OptionalString,
+  agent: OptionalString,
+  model: Schema.optional(ModelRef),
 });
 
-export const SessionUpdated = Schema.Struct({ sessionID: Schema.String, info: SessionInfo });
+/** `GET /api/session/active`: the sessions whose agent runs now; the others are idle. */
+export const ActiveSessions = Schema.Record(Schema.String, Schema.Unknown);
 
-const MessageError = Schema.Struct({
-  name: Schema.String,
-  data: Schema.optional(Schema.Struct({ message: Schema.optional(Schema.String) })),
+/** `GET /api/info`: only OpenCode 2 serves it. */
+export const ServerInfo = Schema.Struct({ version: Schema.String });
+
+const OfSession = { sessionID: Schema.String };
+
+export const SessionEvent = Schema.Struct(OfSession);
+
+export const SessionCreated = Schema.Struct({
+  ...OfSession,
+  parentID: OptionalString,
+  title: OptionalString,
+  agent: OptionalString,
+  model: Schema.optional(ModelRef),
 });
 
-export const MessageInfo = Schema.Struct({
-  id: Schema.String,
-  sessionID: Schema.String,
-  role: Schema.Literals(["user", "assistant"]),
-  error: Schema.optional(MessageError),
-  /** An assistant message's Model; a user message names it in `model` instead. */
-  providerID: Schema.optional(Schema.String),
-  modelID: Schema.optional(Schema.String),
-  /** `true` on the assistant message a compaction writes its summary into. */
-  summary: Schema.optional(Schema.Unknown),
-});
+export const SessionRenamed = Schema.Struct({ ...OfSession, title: Schema.String });
 
-export const MessageUpdated = Schema.Struct({ sessionID: Schema.String, info: MessageInfo });
-
-const PartTime = Schema.Struct({ start: Schema.Number, end: Schema.optional(Schema.Number) });
-
-const PartBase = {
-  id: Schema.String,
-  sessionID: Schema.String,
-  messageID: Schema.String,
-};
-
-export const TextPart = Schema.Struct({
-  ...PartBase,
-  type: Schema.Literal("text"),
-  text: Schema.String,
-  synthetic: Schema.optional(Schema.Boolean),
-  ignored: Schema.optional(Schema.Boolean),
-  time: Schema.optional(PartTime),
-});
-
-export const ReasoningPart = Schema.Struct({
-  ...PartBase,
-  type: Schema.Literal("reasoning"),
-  text: Schema.String,
-  time: PartTime,
-});
-
-const ToolStatePending = Schema.Struct({ status: Schema.Literal("pending"), input: Metadata });
-
-const ToolStateRunning = Schema.Struct({
-  status: Schema.Literal("running"),
-  input: Metadata,
-  metadata: Schema.optional(Metadata),
-});
-
-const ToolStateCompleted = Schema.Struct({
-  status: Schema.Literal("completed"),
-  input: Metadata,
-  output: Schema.String,
-  metadata: Metadata,
-});
-
-const ToolStateError = Schema.Struct({
-  status: Schema.Literal("error"),
-  input: Metadata,
-  error: Schema.String,
-  metadata: Schema.optional(Metadata),
-});
-
-export const ToolState = Schema.Union([
-  ToolStatePending,
-  ToolStateRunning,
-  ToolStateCompleted,
-  ToolStateError,
-]);
-
-export type ToolState = typeof ToolState.Type;
-
-export const ToolPart = Schema.Struct({
-  ...PartBase,
-  type: Schema.Literal("tool"),
-  callID: Schema.String,
-  tool: Schema.String,
-  state: ToolState,
-});
-
-export type ToolPart = typeof ToolPart.Type;
-
-export const StepFinishPart = Schema.Struct({
-  ...PartBase,
-  type: Schema.Literal("step-finish"),
-  tokens: Schema.Struct({
-    input: Schema.Number,
-    output: Schema.Number,
-    reasoning: Schema.Number,
-    cache: Schema.Struct({ read: Schema.Number, write: Schema.Number }),
+/** What waits in a session's inbox: a user message, or a note OpenCode wrote itself. */
+export const InboxEnqueued = Schema.Struct({
+  ...OfSession,
+  inboxID: Schema.String,
+  item: Schema.Struct({
+    type: Schema.String,
+    payload: Schema.optional(Schema.Unknown),
   }),
 });
 
-export type StepFinishPart = typeof StepFinishPart.Type;
-
-/** The user message that asks for a compaction: `/compact` (`auto: false`) or a full window. */
-export const CompactionPart = Schema.Struct({
-  ...PartBase,
-  type: Schema.Literal("compaction"),
-  auto: Schema.Boolean,
+/** A user or synthetic inbox item's payload; a compaction's has neither field. */
+export const InboxPayload = Schema.Struct({
+  text: OptionalString,
+  metadata: Schema.optional(Metadata),
 });
 
-/** The parts the driver maps; every other part type decodes to none and is skipped. */
-export const Part = Schema.Union([
-  TextPart,
-  ReasoningPart,
-  ToolPart,
-  StepFinishPart,
-  CompactionPart,
-]);
-
-export type Part = typeof Part.Type;
-
-export const PartUpdated = Schema.Struct({ sessionID: Schema.String, part: Schema.Unknown });
-
-export const PartDelta = Schema.Struct({
-  sessionID: Schema.String,
-  messageID: Schema.String,
-  partID: Schema.String,
-  field: Schema.String,
-  delta: Schema.String,
+/** A background Subagent's report, as the synthetic inbox item's metadata names it. */
+export const SubagentReport = Schema.Struct({
+  source: Schema.Literal("subagent"),
+  childID: Schema.String,
 });
 
-export const SessionStatus = Schema.Struct({
-  type: Schema.Literals(["idle", "busy", "retry"]),
-  message: Schema.optional(Schema.String),
+export const StructuredError = Schema.Struct({ type: Schema.String, message: Schema.String });
+
+export const ExecutionFailed = Schema.Struct({ ...OfSession, error: StructuredError });
+
+export const Tokens = Schema.Struct({
+  input: Schema.Number,
+  output: Schema.Number,
+  reasoning: Schema.Number,
+  cache: Schema.Struct({ read: Schema.Number, write: Schema.Number }),
 });
 
-export const SessionStatusChanged = Schema.Struct({
-  sessionID: Schema.String,
-  status: SessionStatus,
+export type Tokens = typeof Tokens.Type;
+
+export const StepStarted = Schema.Struct({ ...OfSession, model: ModelRef });
+
+export const StepEnded = Schema.Struct({ ...OfSession, tokens: Tokens });
+
+const OfContent = { ...OfSession, assistantMessageID: Schema.String, ordinal: Schema.Number };
+
+/** `session.text.started` and `session.reasoning.started`. */
+export const ContentStarted = Schema.Struct(OfContent);
+
+export const ContentDelta = Schema.Struct({ ...OfContent, delta: Schema.String });
+
+export const ContentEnded = Schema.Struct({ ...OfContent, text: Schema.String });
+
+const OfTool = { ...OfSession, id: Schema.String };
+
+export const ToolInputStarted = Schema.Struct({ ...OfTool, name: Schema.String });
+
+export const ToolCalled = Schema.Struct({ ...OfTool, input: Metadata });
+
+export const ToolProgress = Schema.Struct({ ...OfTool, metadata: Metadata });
+
+const ToolContent = Schema.Array(
+  Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) })
+);
+
+export const ToolSuccess = Schema.Struct({
+  ...OfTool,
+  content: ToolContent,
+  metadata: Schema.optional(Metadata),
 });
 
-export const SessionStatusMap = Schema.Record(Schema.String, SessionStatus);
+export const ToolFailed = Schema.Struct({
+  ...OfTool,
+  error: StructuredError,
+  metadata: Schema.optional(Metadata),
+});
 
-export const SessionIdle = Schema.Struct({ sessionID: Schema.String });
+export const CompactionStarted = Schema.Struct({
+  ...OfSession,
+  reason: Schema.Literals(["auto", "manual"]),
+});
 
-/**
- * `session.compacted`: the summary is written. Not in `generated/`: written from the
- * `@opencode-ai/sdk` 1.18.33 types (`EventSessionCompacted`).
- */
-export const SessionCompacted = Schema.Struct({ sessionID: Schema.String });
-
-export const SessionError = Schema.Struct({
-  sessionID: Schema.optional(Schema.String),
-  error: Schema.optional(MessageError),
+export const CompactionEnded = Schema.Struct({
+  ...OfSession,
+  reason: Schema.Literals(["auto", "manual"]),
+  tokens: Schema.optional(Tokens),
 });
 
 export const PermissionRequest = Schema.Struct({
   id: Schema.String,
   sessionID: Schema.String,
-  permission: Schema.String,
-  patterns: Schema.Array(Schema.String),
-  metadata: Metadata,
-  always: Schema.Array(Schema.String),
+  action: Schema.String,
+  resources: Schema.Array(Schema.String),
+  metadata: Schema.optional(Metadata),
 });
 
 export type PermissionRequest = typeof PermissionRequest.Type;
 
-export const PermissionReplied = Schema.Struct({
-  sessionID: Schema.String,
-  requestID: Schema.String,
-  reply: Schema.Literals(["once", "always", "reject"]),
-});
+export const PermissionReplied = Schema.Struct({ ...OfSession, requestID: Schema.String });
 
-export const QuestionRequest = Schema.Struct({
-  id: Schema.String,
-  sessionID: Schema.String,
-  questions: Schema.Array(
-    Schema.Struct({
-      question: Schema.String,
-      header: Schema.String,
-      options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
-      multiple: Schema.optional(Schema.Boolean),
-    })
+/** A form's field; the driver reads what a question needs, whatever the field's type. */
+export const FormField = Schema.Struct({
+  key: Schema.String,
+  type: Schema.String,
+  title: OptionalString,
+  description: OptionalString,
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ value: Schema.String, label: Schema.String, description: OptionalString })
+    )
   ),
 });
 
-export type QuestionRequest = typeof QuestionRequest.Type;
-
-export const QuestionResolved = Schema.Struct({
+export const FormInfo = Schema.Struct({
+  id: Schema.String,
   sessionID: Schema.String,
-  requestID: Schema.String,
+  title: Schema.String,
+  fields: Schema.Array(FormField),
 });
 
-export const ProviderModel = Schema.Struct({
+export type FormInfo = typeof FormInfo.Type;
+
+export const FormCreated = Schema.Struct({ form: FormInfo });
+
+/** `form.replied` and `form.cancelled`. */
+export const FormSettled = Schema.Struct({ id: Schema.String, sessionID: Schema.String });
+
+/** A Model as `GET /api/model` lists it; `settings`, `headers` and `body` are never decoded. */
+export const ModelInfo = Schema.Struct({
   id: Schema.String,
-  name: Schema.String,
-  status: Schema.optional(Schema.Literals(["alpha", "beta", "deprecated", "active"])),
-  variants: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  providerID: Schema.String,
+  name: OptionalString,
+  status: OptionalString,
+  enabled: Schema.optional(Schema.Boolean),
+  variants: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))),
   limit: Schema.optional(Schema.Struct({ context: Schema.Number })),
 });
 
-export const ConfigProviders = Schema.Struct({
-  providers: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      name: Schema.String,
-      models: Schema.Record(Schema.String, ProviderModel),
-    })
-  ),
-  default: Schema.Record(Schema.String, Schema.String),
+export type ModelInfo = typeof ModelInfo.Type;
+
+export const Models = Schema.Array(ModelInfo);
+
+/** A provider's id and name only: its `settings` hold its key. */
+export const Providers = Schema.Array(Schema.Struct({ id: Schema.String, name: OptionalString }));
+
+export const Command = Schema.Struct({ name: Schema.String, description: OptionalString });
+
+export const Commands = Schema.Array(Command);
+
+/** A Skill; its `content` (the SKILL.md body) is not read. */
+export const Skill = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: OptionalString,
 });
 
-export type ConfigProviders = typeof ConfigProviders.Type;
+export const Skills = Schema.Array(Skill);
 
-const OptionalString = Schema.optional(Schema.String);
+/** `GET /api/experimental/usage/limits`: the OpenCode Go allowance; null when not signed in. */
+export const UsageLimits = OpenCodeUsageLimits;
+
+export type UsageLimits = OpenCodeUsageLimits;
 
 /** The tool inputs and metadata the driver reads; each tool's own shape, decoded leniently. */
-export const BashInput = Schema.Struct({ command: OptionalString, workdir: OptionalString });
+export const ShellInput = Schema.Struct({ command: OptionalString, workdir: OptionalString });
 
-export const BashMetadata = Schema.Struct({
-  output: OptionalString,
-  exit: Schema.optional(Schema.NullOr(Schema.Int)),
+export const ShellMetadata = Schema.Struct({ exit: Schema.optional(Schema.NullOr(Schema.Int)) });
+
+export const FileInput = Schema.Struct({ path: OptionalString });
+
+/** `edit` and `write` results, and an `edit` permission request: the files changed, with patches. */
+export const FilesMetadata = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({ file: Schema.String, status: OptionalString, patch: OptionalString })
+  ),
 });
 
-export const FileInput = Schema.Struct({ filePath: OptionalString, patchText: OptionalString });
-
-export const WriteMetadata = Schema.Struct({ exists: Schema.optional(Schema.Boolean) });
-
-export const TodoInput = Schema.Struct({
-  todos: Schema.Array(Schema.Struct({ content: Schema.String, status: Schema.String })),
-});
-
-export const PermissionMetadata = Schema.Struct({
-  command: OptionalString,
+export const SubagentInput = Schema.Struct({
+  agent: OptionalString,
   description: OptionalString,
-  filepath: OptionalString,
-  diff: OptionalString,
 });
-
-export const Config = Schema.Struct({ model: Schema.optional(Schema.NullOr(Schema.String)) });
 
 /** A lenient decoder: none when the payload doesn't match. */
 export const decoder = <S extends Schema.Decoder<unknown>>(schema: S) => {
   const decode = Schema.decodeUnknownOption(schema);
 
   return (input: Payload): S["Type"] | null => Option.getOrNull(decode(input));
+};
+
+const decodeData = decoder(Data);
+
+/** The `data` of an `/api` answer, decoded; null when it is absent, null or another shape. */
+export const dataDecoder = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  const decode = decoder(schema);
+
+  return (input: Payload): S["Type"] | null => {
+    const wrapped = decodeData(input);
+
+    return wrapped === null ? null : decode(wrapped.data);
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -279,98 +282,110 @@ type Conforms<Generated, S extends { readonly Type: unknown }> = [Generated] ext
   ? true
   : false;
 
-type PartOf<T extends Gen.Part["type"]> = Extract<Gen.Part, { type: T }>;
-
 const conforms = <_ extends true>() => undefined;
 
-conforms<Conforms<Gen.Session, typeof SessionInfo>>();
+conforms<Conforms<Gen.Session_Info, typeof SessionInfo>>();
 
-conforms<Conforms<Gen.EventSessionUpdated["properties"], typeof SessionUpdated>>();
+conforms<Conforms<Gen.InfoResponse, typeof ServerInfo>>();
 
-conforms<Conforms<Gen.EventMessageUpdated["properties"], typeof MessageUpdated>>();
+conforms<Conforms<Gen.Permission_Rule, typeof PermissionRule>>();
 
-conforms<Conforms<PartOf<"text">, typeof TextPart>>();
+conforms<Conforms<Gen.session_created["data"], typeof SessionCreated>>();
 
-conforms<Conforms<PartOf<"reasoning">, typeof ReasoningPart>>();
+conforms<Conforms<Gen.session_renamed["data"], typeof SessionRenamed>>();
 
-conforms<Conforms<PartOf<"tool">, typeof ToolPart>>();
+conforms<Conforms<Gen.session_inbox_enqueued["data"], typeof InboxEnqueued>>();
 
-conforms<Conforms<PartOf<"step-finish">, typeof StepFinishPart>>();
+conforms<Conforms<Gen.session_execution_started["data"], typeof SessionEvent>>();
 
-conforms<Conforms<PartOf<"compaction">, typeof CompactionPart>>();
+conforms<Conforms<Gen.session_execution_succeeded["data"], typeof SessionEvent>>();
 
-conforms<Conforms<Gen.EventMessagePartUpdated["properties"], typeof PartUpdated>>();
+conforms<Conforms<Gen.session_execution_interrupted["data"], typeof SessionEvent>>();
 
-conforms<Conforms<Gen.EventMessagePartDelta["properties"], typeof PartDelta>>();
+conforms<Conforms<Gen.session_execution_failed["data"], typeof ExecutionFailed>>();
 
-conforms<Conforms<Gen.EventSessionStatus["properties"], typeof SessionStatusChanged>>();
+conforms<Conforms<Gen.session_step_started["data"], typeof StepStarted>>();
 
-conforms<Conforms<Gen.EventSessionIdle["properties"], typeof SessionIdle>>();
+conforms<Conforms<Gen.session_step_ended["data"], typeof StepEnded>>();
 
-conforms<Conforms<Gen.EventPermissionAsked["properties"], typeof PermissionRequest>>();
+conforms<Conforms<Gen.session_text_started["data"], typeof ContentStarted>>();
 
-conforms<Conforms<Gen.EventPermissionReplied["properties"], typeof PermissionReplied>>();
+conforms<Conforms<Gen.session_text_delta["data"], typeof ContentDelta>>();
 
-conforms<Conforms<Gen.EventQuestionAsked["properties"], typeof QuestionRequest>>();
+conforms<Conforms<Gen.session_text_ended["data"], typeof ContentEnded>>();
 
-conforms<Conforms<Gen.EventQuestionReplied["properties"], typeof QuestionResolved>>();
+conforms<Conforms<Gen.session_reasoning_started["data"], typeof ContentStarted>>();
 
-conforms<Conforms<Gen.EventQuestionRejected["properties"], typeof QuestionResolved>>();
+conforms<Conforms<Gen.session_reasoning_delta["data"], typeof ContentDelta>>();
 
-conforms<Conforms<Gen.ConfigProvidersResponse, typeof ConfigProviders>>();
+conforms<Conforms<Gen.session_reasoning_ended["data"], typeof ContentEnded>>();
 
-/**
- * `GET /command`: the commands OpenCode offers in a directory. Not in
- * `generated/`: written from opencode 1.15.5's `/doc`, as the field names there.
- */
-export const Command = Schema.Struct({
-  name: Schema.String,
-  description: Schema.optional(Schema.String),
-  source: Schema.optional(Schema.Literals(["command", "mcp", "skill"])),
-  template: Schema.String,
-  hints: Schema.Array(Schema.String),
-});
+conforms<Conforms<Gen.session_tool_input_started["data"], typeof ToolInputStarted>>();
 
-export const Commands = Schema.Array(Command);
+conforms<Conforms<Gen.session_tool_called["data"], typeof ToolCalled>>();
 
-/** `POST /session/{id}/command`: runs a command, expanding its template, as OpenCode's TUI does. */
-export interface CommandBody {
-  command: string;
-  arguments: string;
-  model?: string;
-  variant?: string;
-  agent?: string;
-}
+conforms<Conforms<Gen.session_tool_progress["data"], typeof ToolProgress>>();
 
-/**
- * `POST /session/{id}/summarize`: compacts the session with this Model; answers `true` once
- * the summary is written. Not in `generated/`: from the `@opencode-ai/sdk` 1.18.33 types.
- */
-export interface SummarizeBody {
-  providerID: string;
-  modelID: string;
-  auto?: boolean;
-}
+conforms<Conforms<Gen.session_tool_success["data"], typeof ToolSuccess>>();
+
+conforms<Conforms<Gen.session_tool_failed["data"], typeof ToolFailed>>();
+
+conforms<Conforms<Gen.session_compaction_started["data"], typeof CompactionStarted>>();
+
+conforms<Conforms<Gen.session_compaction_ended["data"], typeof CompactionEnded>>();
+
+conforms<Conforms<Gen.permission_asked["data"], typeof PermissionRequest>>();
+
+conforms<Conforms<Gen.Permission_Request, typeof PermissionRequest>>();
+
+conforms<Conforms<Gen.permission_replied["data"], typeof PermissionReplied>>();
+
+conforms<Conforms<Gen.Form_Info, typeof FormInfo>>();
+
+conforms<Conforms<Gen.form_created["data"], typeof FormCreated>>();
+
+conforms<Conforms<Gen.form_replied["data"], typeof FormSettled>>();
+
+conforms<Conforms<Gen.form_cancelled["data"], typeof FormSettled>>();
+
+conforms<Conforms<Gen.Model_Info, typeof ModelInfo>>();
+
+conforms<Conforms<Gen.Command_Info, typeof Command>>();
+
+conforms<Conforms<Gen.Skill_Info, typeof Skill>>();
+
+conforms<Conforms<Gen.UsageLimits_Info, typeof UsageLimits>>();
 
 /** Wire shapes the driver sends; typed against the generated request bodies. */
 export type SessionCreateBody = Gen.SessionCreateBody;
 
 export type SessionUpdateBody = Gen.SessionUpdateBody;
 
-export type PromptAsyncBody = Gen.PromptAsyncBody;
+export type PromptBody = Gen.PromptBody;
+
+export type CommandBody = Gen.CommandBody;
+
+export type CompactBody = Gen.CompactBody;
+
+export type SwitchModelBody = Gen.SwitchModelBody;
+
+export type SwitchAgentBody = Gen.SwitchAgentBody;
 
 export type PermissionReplyBody = Gen.PermissionReplyBody;
 
-export type QuestionReplyBody = Gen.QuestionReplyBody;
+export type FormReplyBody = Gen.FormReplyBody;
 
-export type PermissionRuleset = Gen.PermissionRuleset;
+export type InstructionEntryBody = Gen.InstructionEntryBody;
 
 /** Every body the driver sends. */
 export type Outgoing =
-  | CommandBody
-  | SummarizeBody
   | SessionCreateBody
   | SessionUpdateBody
-  | PromptAsyncBody
+  | PromptBody
+  | CommandBody
+  | CompactBody
+  | SwitchModelBody
+  | SwitchAgentBody
   | PermissionReplyBody
-  | QuestionReplyBody;
+  | FormReplyBody
+  | InstructionEntryBody;

@@ -1,74 +1,49 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
-import { HarnessEvent } from "../HarnessDriver.ts";
-import { slashCommandOf, toCommand } from "./commands.ts";
-import type * as P from "./protocol.ts";
+import { Effect } from "effect";
+import { type Listed, slashCommandOf } from "./commands.ts";
 import { makeOpenCodeDriver } from "./OpenCodeDriver.ts";
-import { openSession } from "./OpenCodeSession.ts";
 import { FAKE_SESSION_ID, type FakeServer, makeFakeServer } from "./testing/FakeServer.ts";
+import {
+  CWD,
+  onCleanup,
+  promptOf,
+  stopFakes,
+  turnInput,
+  withSession,
+} from "./testing/FakeServer.ts";
 
-const CWD = "/repo";
+afterEach(stopFakes);
 
-const cleanup: Array<() => void> = [];
+const LISTED = {
+  commands: [
+    { name: "ship", description: "Ship it" },
+    { name: "init" },
+    { name: "compact", description: "OpenCode's own" },
+  ],
+  skills: [
+    { id: "tidy", name: "Tidy Up", description: "Tidies" },
+    { id: "ship", name: "Ship", description: "Hidden by the command of its name" },
+  ],
+} satisfies Listed;
 
-afterEach(() => {
-  for (const fn of cleanup.splice(0)) fn();
-});
-
-const COMMANDS = [
-  { name: "ship", description: "Ship it", source: "command", template: "Ship $1", hints: ["$1"] },
-  { name: "tidy", source: "skill", template: "Tidy up", hints: [] },
-  { name: "docs", source: "mcp", template: "", hints: ["$ARGUMENTS"] },
-] satisfies ReadonlyArray<typeof P.Command.Type>;
-
-const fakeWithCommands = () => {
-  const fake = makeFakeServer();
-  cleanup.push(fake.stop);
-  fake.respond("GET /command", () => COMMANDS);
-
-  return fake;
+const withCommands = (fake: FakeServer) => {
+  fake.respond("GET /api/command", () => ({ location: { directory: CWD }, data: LISTED.commands }));
+  fake.respond("GET /api/skill", () => ({ location: { directory: CWD }, data: LISTED.skills }));
 };
 
-const turn = (prompt: string) => ({
-  turnId: TurnId.make("turn-1"),
-  prompt,
-  attachments: [],
-  model: "openai/gpt-5.5",
-  effort: "high",
-});
+const BASE = `/api/session/${FAKE_SESSION_ID}`;
 
-/** Sends `prompt` in a session against `fake`; returns the session's events. */
-const sendIn = (fake: FakeServer, prompt: string) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const events: Array<HarnessEvent> = [];
+/** Sends `prompt` as a Turn; returns what the fake received. */
+const sendIn = (prompt: string) =>
+  withSession(({ session }) => session.sendTurn(turnInput("turn-1", prompt)), {
+    setup: withCommands,
+  });
 
-        const session = yield* openSession(fake.asServer("/tmp/none.password"), {
-          sessionId: SessionId.make("s1"),
-          cwd: CWD,
-          permissionMode: "supervised",
-          model: null,
-          effort: null,
-          resumeCursor: null,
-        });
-
-        yield* session.events.pipe(
-          Stream.runForEach((e) => Effect.sync(() => events.push(e))),
-          Effect.forkDetach
-        );
-        yield* session.sendTurn(turn(prompt));
-        yield* Effect.promise(() => Bun.sleep(50));
-
-        return events;
-      })
-    )
-  );
-
-describe("OpenCode's commands", () => {
-  test("listed from GET /command in the directory after /compact: Skills first, hints as the argument hint", async () => {
-    const fake = fakeWithCommands();
+describe("OpenCode's commands and Skills", () => {
+  test("listed for the directory after /compact: Skills by id, then commands, by name", async () => {
+    const fake = makeFakeServer();
+    onCleanup(fake.stop);
+    withCommands(fake);
 
     const listed = await Effect.runPromise(
       Effect.scoped(
@@ -83,62 +58,77 @@ describe("OpenCode's commands", () => {
       )
     );
 
-    expect(fake.sent("GET /command")[0]?.directory).toBe(CWD);
-    expect(listed.map((c) => [c.name, c.kind, c.argumentHint, c.run])).toEqual([
-      ["compact", "command", null, "harness"],
-      ["tidy", "skill", null, "text"],
-      ["docs", "command", "$ARGUMENTS", "text"],
-      ["ship", "command", "$1", "text"],
+    expect(fake.sent("GET /api/command")[0]?.directory).toBe(CWD);
+    expect(fake.sent("GET /api/skill")[0]?.directory).toBe(CWD);
+    expect(listed.map((c) => [c.name, c.kind, c.description, c.run])).toEqual([
+      ["compact", "command", "Summarize the conversation to free up context", "harness"],
+      ["tidy", "skill", "Tidies", "text"],
+      ["init", "command", "", "text"],
+      ["ship", "command", "Ship it", "text"],
     ]);
-    expect(COMMANDS.map(toCommand)[1]?.description).toBe("");
   });
 
-  test("a prompt names a command only as `/name`, at the start", () => {
-    const commands = COMMANDS;
-    expect(slashCommandOf(" /ship main now", commands)).toEqual({
-      command: "ship",
-      arguments: "main now",
+  test("a prompt names a command or a Skill only as `/name`, at the start; a command wins", () => {
+    expect(slashCommandOf(" /ship main now", LISTED)).toEqual({
+      type: "command",
+      name: "ship",
+      text: "main now",
     });
-    expect(slashCommandOf("/tidy", commands)).toEqual({ command: "tidy", arguments: "" });
-    expect(slashCommandOf("/nope", commands)).toBeNull();
-    expect(slashCommandOf("please /ship", commands)).toBeNull();
+    expect(slashCommandOf("/tidy", LISTED)).toEqual({ type: "skill", id: "tidy", text: "" });
+    expect(slashCommandOf("/nope", LISTED)).toBeNull();
+    expect(slashCommandOf("please /ship", LISTED)).toBeNull();
   });
 
-  test("a Turn naming a command runs it through /command with the Turn's Model", async () => {
-    const fake = fakeWithCommands();
-    fake.respond(`POST /session/${FAKE_SESSION_ID}/command`, () => ({ info: {}, parts: [] }));
+  test("a Turn naming a command runs it through /command", async () => {
+    const { fake } = await sendIn("/ship main");
 
-    await sendIn(fake, "/ship main");
+    expect(fake.sent(`POST ${BASE}/command`)[0]?.body).toEqual({ name: "ship", text: "main" });
+    expect(fake.sent(`POST ${BASE}/prompt`)).toHaveLength(0);
+  });
 
-    expect(fake.sent(`POST /session/${FAKE_SESSION_ID}/command`)[0]?.body).toEqual({
-      command: "ship",
-      arguments: "main",
-      model: "openai/gpt-5.5",
-      variant: "high",
+  test("a Turn naming a Skill is a prompt with that Skill attached", async () => {
+    const { fake } = await sendIn("/tidy the imports");
+
+    expect(promptOf(fake.sent(`POST ${BASE}/prompt`)[0]?.body)).toEqual({
+      minted: true,
+      text: "the imports",
+      skills: [{ id: "tidy" }],
     });
-    expect(fake.sent(`POST /session/${FAKE_SESSION_ID}/prompt_async`)).toHaveLength(0);
+    expect(fake.sent(`POST ${BASE}/command`)).toHaveLength(0);
   });
 
-  test("a command OpenCode refuses before starting fails the Turn", async () => {
-    const fake = fakeWithCommands();
-    fake.respond(
-      `POST /session/${FAKE_SESSION_ID}/command`,
-      () => new Response("no such agent", { status: 400 })
+  test("a command OpenCode refuses fails to send and leaves no Turn behind", async () => {
+    const { result, fake } = await withSession(
+      ({ session }) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.flip(session.sendTurn(turnInput("turn-1", "/ship main")));
+          yield* session.sendTurn(turnInput("turn-2", "hello"));
+
+          return refused;
+        }),
+      {
+        setup: (fake) => {
+          withCommands(fake);
+          fake.respond(
+            `POST ${BASE}/command`,
+            () => new Response("CommandNotFoundError", { status: 404 })
+          );
+        },
+      }
     );
 
-    const events = await sendIn(fake, "/ship main");
-
-    const ended = events.filter(HarnessEvent.$is("TurnEnded"));
-    expect(ended).toHaveLength(1);
-    expect(ended[0]).toMatchObject({ turnId: "turn-1", status: "failed" });
+    expect(result.message).toContain("CommandNotFoundError");
+    expect(fake.sent(`POST ${BASE}/prompt`)).toHaveLength(1);
   });
 
-  test("any other prompt, slash or not, is sent as text", async () => {
-    const fake = fakeWithCommands();
+  test("any other prompt, slash or not, is sent as text without listing commands", async () => {
+    const slashed = await sendIn("/etc/hosts is broken");
+    expect(slashed.fake.sent(`POST ${BASE}/prompt`)[0]?.body).toMatchObject({
+      text: "/etc/hosts is broken",
+    });
+    expect(slashed.fake.sent(`POST ${BASE}/command`)).toHaveLength(0);
 
-    await sendIn(fake, "/etc/hosts is broken");
-
-    expect(fake.sent(`POST /session/${FAKE_SESSION_ID}/prompt_async`)).toHaveLength(1);
-    expect(fake.sent(`POST /session/${FAKE_SESSION_ID}/command`)).toHaveLength(0);
+    const plain = await sendIn("ship it");
+    expect(plain.fake.sent("GET /api/command")).toHaveLength(0);
   });
 });

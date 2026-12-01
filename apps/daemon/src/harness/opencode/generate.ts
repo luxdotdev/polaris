@@ -2,10 +2,10 @@
 /**
  * Regenerates `generated/` from the installed `opencode` binary:
  *
- *   bun apps/daemon/src/harness/opencode/generate.ts [--opencode /path/to/opencode] [--doc doc.json]
+ *   bun apps/daemon/src/harness/opencode/generate.ts [--opencode /path/to/opencode] [--doc openapi.json]
  *
  * It starts `opencode serve` on loopback with throwaway XDG directories (so it
- * reads no config and no credentials), fetches the OpenAPI document from `/doc`,
+ * reads no config and no credentials), fetches the OpenAPI 3.1 document from `/openapi.json`,
  * and writes TypeScript types for the closure of the schemas and request bodies
  * the driver uses (oxfmt ignores `generated/`). After regenerating,
  * `bun run typecheck` fails wherever `protocol.ts` no longer matches.
@@ -16,42 +16,76 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { findExecutable } from "../../platform/executable.ts";
 
-/** The component schemas the driver receives or validates. */
+/** The component schemas the driver receives or validates; an event's schema is named by its type. */
 const ROOTS = [
-  "Session",
-  "SessionStatus",
-  "Message",
-  "Part",
-  "Provider",
-  "PermissionRequest",
-  "PermissionRuleset",
-  "QuestionRequest",
-  "EventMessageUpdated",
-  "EventMessagePartUpdated",
-  "EventMessagePartDelta",
-  "EventSessionStatus",
-  "EventSessionIdle",
-  "EventSessionError",
-  "EventSessionUpdated",
-  "EventPermissionAsked",
-  "EventPermissionReplied",
-  "EventQuestionAsked",
-  "EventQuestionReplied",
-  "EventQuestionRejected",
+  "Session.Info",
+  "SessionActive",
+  "Permission.Request",
+  "Permission.Ruleset",
+  "Form.Info",
+  "Command.Info",
+  "Skill.Info",
+  "Model.Info",
+  "Provider.Info",
+  "UsageLimits.Info",
+  "V2Event.server.connected",
+  "session.created",
+  "session.renamed",
+  "session.inbox.enqueued",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.started",
+  "session.step.ended",
+  "session.text.started",
+  "session.text.delta",
+  "session.text.ended",
+  "session.reasoning.started",
+  "session.reasoning.delta",
+  "session.reasoning.ended",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.progress",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.compaction.started",
+  "session.compaction.ended",
+  "session.compaction.failed",
+  "permission.asked",
+  "permission.replied",
+  "form.created",
+  "form.replied",
+  "form.cancelled",
 ];
 
 /** Request bodies the driver sends, by the type name they get. */
 const BODIES = {
-  SessionCreateBody: ["/session", "post"],
-  SessionUpdateBody: ["/session/{sessionID}", "patch"],
-  PromptAsyncBody: ["/session/{sessionID}/prompt_async", "post"],
-  PermissionReplyBody: ["/permission/{requestID}/reply", "post"],
-  QuestionReplyBody: ["/question/{requestID}/reply", "post"],
+  SessionCreateBody: ["/api/session", "post"],
+  SessionUpdateBody: ["/api/session/{sessionID}", "patch"],
+  PromptBody: ["/api/session/{sessionID}/prompt", "post"],
+  CommandBody: ["/api/session/{sessionID}/command", "post"],
+  CompactBody: ["/api/session/{sessionID}/compact", "post"],
+  SwitchModelBody: ["/api/session/{sessionID}/model", "post"],
+  SwitchAgentBody: ["/api/session/{sessionID}/agent", "post"],
+  PermissionReplyBody: ["/api/session/{sessionID}/permission/{requestID}/reply", "post"],
+  FormReplyBody: ["/api/session/{sessionID}/form/{formID}/reply", "post"],
+  InstructionEntryBody: ["/api/experimental/session/{sessionID}/instructions/entries/{key}", "put"],
 } as const satisfies Record<string, readonly [path: string, method: string]>;
 
 /** Responses the driver reads, by the type name they get. */
 const RESPONSES = {
-  ConfigProvidersResponse: ["/config/providers", "get"],
+  InfoResponse: ["/api/info", "get"],
+  SessionResponse: ["/api/session/{sessionID}", "get"],
+  ActiveResponse: ["/api/session/active", "get"],
+  PermissionsResponse: ["/api/session/{sessionID}/permission", "get"],
+  FormsResponse: ["/api/session/{sessionID}/form", "get"],
+  CommandsResponse: ["/api/command", "get"],
+  SkillsResponse: ["/api/skill", "get"],
+  ModelsResponse: ["/api/model", "get"],
+  DefaultModelResponse: ["/api/model/default", "get"],
+  ProvidersResponse: ["/api/provider", "get"],
+  UsageLimitsResponse: ["/api/experimental/usage/limits", "get"],
 } as const satisfies Record<string, readonly [path: string, method: string]>;
 
 type JsonSchema = {
@@ -63,6 +97,9 @@ type JsonSchema = {
   readonly oneOf?: ReadonlyArray<JsonSchema>;
   readonly allOf?: ReadonlyArray<JsonSchema>;
   readonly items?: JsonSchema;
+  readonly prefixItems?: ReadonlyArray<JsonSchema>;
+  readonly patternProperties?: Record<string, JsonSchema>;
+  readonly not?: JsonSchema;
   readonly properties?: Record<string, JsonSchema>;
   readonly required?: ReadonlyArray<string>;
   readonly additionalProperties?: boolean | JsonSchema;
@@ -86,8 +123,15 @@ const refName = (ref: string) => ref.replace("#/components/schemas/", "");
 const key = (name: string) =>
   /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
 
+const typed = (schema: JsonSchema) =>
+  schema.$ref !== undefined ||
+  schema.enum !== undefined ||
+  schema.anyOf !== undefined ||
+  schema.properties !== undefined ||
+  (schema.type !== undefined && schema.type !== "object");
+
 /** Emits a TypeScript type for a schema, collecting the `$ref`s it reaches. */
-const emit = (schema: JsonSchema, refs: Set<string>): string => {
+function emit(schema: JsonSchema, refs: Set<string>): string {
   if (schema.$ref) {
     const name = refName(schema.$ref);
     refs.add(name);
@@ -102,9 +146,22 @@ const emit = (schema: JsonSchema, refs: Set<string>): string => {
 
   if (union) return `(${union.map((member) => emit(member, refs)).join(" | ")})`;
 
-  if (schema.allOf) return `(${schema.allOf.map((member) => emit(member, refs)).join(" & ")})`;
+  const intersection = emitAllOf(schema, refs);
+
+  if (intersection !== null) return intersection;
+
+  if (schema.not) return "unknown";
 
   const types = schema.type === undefined ? [] : [schema.type].flat();
+
+  const untyped =
+    types.length === 0 &&
+    schema.properties === undefined &&
+    schema.additionalProperties === undefined &&
+    schema.patternProperties === undefined;
+
+  // `{}` admits any JSON value.
+  if (untyped) return "unknown";
 
   if (types.length > 1)
     return `(${types.map((type) => emit({ ...schema, type }, refs)).join(" | ")})`;
@@ -124,7 +181,18 @@ const emit = (schema: JsonSchema, refs: Set<string>): string => {
     default:
       return emitObject(schema, refs);
   }
-};
+}
+
+/** An `allOf` with nothing of its own: its typed members intersected. Null for any other schema. */
+function emitAllOf(schema: JsonSchema, refs: Set<string>): string | null {
+  if (!schema.allOf || schema.properties !== undefined || schema.type !== undefined) return null;
+  // A member that only describes (`{ description }`) or only opens the object adds no type.
+  const parts = schema.allOf.filter(typed);
+
+  return parts.length === 0
+    ? "unknown"
+    : `(${parts.map((member) => emit(member, refs)).join(" & ")})`;
+}
 
 const emitObject = (schema: JsonSchema, refs: Set<string>): string => {
   const required = new Set(schema.required ?? []);
@@ -134,9 +202,15 @@ const emitObject = (schema: JsonSchema, refs: Set<string>): string => {
   );
 
   const extra = schema.additionalProperties;
+  const patterns = Object.values(schema.patternProperties ?? {});
 
-  if (extra !== undefined && extra !== true && extra !== false)
-    fields.push(`[key: string]: ${emit(extra, refs)}`);
+  // With named fields beside it, an index signature has to admit them: `unknown`.
+  if (patterns.length > 0 && fields.length === 0)
+    fields.push(`[key: string]: ${patterns.map((p) => emit(p, refs)).join(" | ")}`);
+  else if (extra !== undefined && extra !== true && extra !== false)
+    fields.push(
+      `[key: string]: ${fields.length === 0 && Object.keys(extra).length > 0 ? emit(extra, refs) : "unknown"}`
+    );
   else if (fields.length === 0) return "{ [key: string]: unknown }";
 
   return `{ ${fields.join("; ")} }`;
@@ -180,13 +254,13 @@ const fetchDoc = async (opencode: string): Promise<OpenApi> => {
       url = text.match(/listening on (http:\/\/\S+)/)?.[1];
     }
 
-    const response = await fetch(`${url}/doc`, {
+    const response = await fetch(`${url}/openapi.json`, {
       headers: { authorization: `Basic ${btoa(`opencode:${password}`)}` },
     });
 
     const parsed: unknown = await response.json();
 
-    // SAFETY: /doc is OpenCode's OpenAPI 3.1 document; each path and schema used is checked where it's read.
+    // SAFETY: /openapi.json is OpenCode's OpenAPI 3.1 document; each path and schema used is checked where it's read.
     return parsed as OpenApi;
   } finally {
     proc.kill();
@@ -201,14 +275,17 @@ if (!opencode) throw new Error("opencode not found on PATH; pass --opencode /pat
 
 const versionProc = Bun.spawn([opencode, "--version"], { stdout: "pipe", stderr: "ignore" });
 
-const version = (await new Response(versionProc.stdout).text()).trim();
+const printed = (await new Response(versionProc.stdout).text()).trim();
+
+// 2.x prints `opencode v2.4.3`; 1.x printed the bare number.
+const version = printed.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? printed;
 
 const docPath = flag("--doc");
 
 const readDoc = async (path: string): Promise<OpenApi> => {
   const parsed: unknown = await Bun.file(path).json();
 
-  // SAFETY: as in fetchDoc, a /doc saved to a file.
+  // SAFETY: as in fetchDoc, an /openapi.json saved to a file.
   return parsed as OpenApi;
 };
 
@@ -221,7 +298,7 @@ const lines: Array<string> = [];
 const operation = (path: string, method: string): OperationObject => {
   const found = doc.paths[path]?.[method];
 
-  if (!found) throw new Error(`${method.toUpperCase()} ${path} is not in /doc`);
+  if (!found) throw new Error(`${method.toUpperCase()} ${path} is not in /openapi.json`);
 
   return found;
 };
@@ -248,7 +325,7 @@ while (done.size < refs.size) {
     done.add(name);
     const schema = doc.components.schemas[name];
 
-    if (!schema) throw new Error(`schema ${name} is not in /doc`);
+    if (!schema) throw new Error(`schema ${name} is not in /openapi.json`);
     lines.push(`export type ${typeName(name)} = ${emit(schema, refs)}`);
   }
 }
@@ -260,7 +337,7 @@ await mkdir(outDir, { recursive: true });
 await writeFile(
   join(outDir, "openapi.ts"),
   [
-    `// Generated from anomalyco/opencode's /doc (MIT) by opencode ${version} with generate.ts. Do not edit.`,
+    `// Generated from anomalyco/opencode's /openapi.json (MIT) by opencode ${version} with generate.ts. Do not edit.`,
     ...lines.sort(),
     "",
   ].join("\n")

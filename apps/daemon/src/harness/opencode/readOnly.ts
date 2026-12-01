@@ -1,77 +1,44 @@
 /**
- * The Reviewer's OpenCode session: OpenCode has no OS sandbox, so a read-only session gets no
- * shell, no writes and no network, by ruleset, on the `plan` agent. See ADR 0055.
+ * How an OpenCode session is permitted, and why it can't be the Reviewer's: OpenCode has no
+ * OS sandbox, and on 2.x its ruleset can't keep a session to its checkout. See ADR 0055.
  */
 import type { PermissionMode } from "@polaris/protocol";
 import { Effect } from "effect";
-import { type ReadConfinement, readConfinement } from "../confinement.ts";
 import type { HarnessError } from "../HarnessDriver.ts";
 import { agentFor, rulesetFor } from "./mapping.ts";
 import type * as P from "./protocol.ts";
 import { opencodeError } from "./Server.ts";
 
-/** OpenCode's tools that only read the session's directory, or keep its todo list. */
-const READS = ["read", "glob", "grep", "list", "lsp", "todowrite", "todoread"];
-
-/** Tools whose permission pattern is the path they open: a hidden path stays closed to them. */
-const PATH_TOOLS = ["read", "list"];
-
 /**
- * Everything denied, then the reading tools allowed, then the hidden paths denied again.
- * OpenCode applies the last matching rule, and drops a tool whose `*` rule is deny.
+ * Shown when a read-only session is asked for. On OpenCode 2.4.3 `grep` and `glob` are checked
+ * by their pattern, not the path they search, and follow a symlink out of the checkout.
  */
-export const readOnlyRuleset = (confinement: ReadConfinement): P.PermissionRuleset => [
-  { permission: "*", pattern: "*", action: "deny" },
-  ...READS.map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
-  ...confinement.hidden.flatMap((path) =>
-    PATH_TOOLS.flatMap((permission) =>
-      [path, `${path}/*`].map((pattern) => ({ permission, pattern, action: "deny" as const }))
-    )
-  ),
-];
+export const READ_ONLY_REFUSED =
+  "OpenCode can't keep the reviewer to its checkout yet. Choose Claude Code or Codex as the reviewer.";
 
-/** How an OpenCode session runs: its directory, its session ruleset and the agent prompts go to. */
+/** How an OpenCode session runs: its directory, its session ruleset and the agent that answers. */
 export interface SessionPermissions {
   readonly cwd: string;
   readonly ruleset: P.PermissionRuleset;
-  readonly agent: string | undefined;
-  /** A read-only session keeps its ruleset whatever permission mode it is switched to. */
-  readonly readOnly: boolean;
+  readonly agent: string;
 }
 
-/** The ruleset a permission mode gives; for a read-only session, its confinement's, always. */
+/** The ruleset and agent a permission mode gives. */
 export const permissionsFor = (
   permissions: SessionPermissions,
   mode: PermissionMode
-): SessionPermissions =>
-  permissions.readOnly
-    ? permissions
-    : { ...permissions, ruleset: rulesetFor(mode), agent: agentFor(mode) };
+): SessionPermissions => ({ ...permissions, ruleset: rulesetFor(mode), agent: agentFor(mode) });
 
-/**
- * A read-only session runs in its checkout's canonical path on the `plan` agent with
- * `readOnlyRuleset`; a checkout that holds home can't be confined, so it doesn't start.
- */
+/** A session's permissions as it opens; a read-only one is refused (`READ_ONLY_REFUSED`). */
 export const sessionPermissions = (options: {
   readonly cwd: string;
   readonly permissionMode: PermissionMode;
   readonly readOnly?: boolean;
 }): Effect.Effect<SessionPermissions, HarnessError> =>
   options.readOnly === true
-    ? Effect.tryPromise({
-        try: () => readConfinement(options.cwd),
-        catch: (cause) => opencodeError("Could not keep the reviewer to its checkout", cause),
-      }).pipe(
-        Effect.map((confinement) => ({
-          cwd: confinement.root,
-          ruleset: readOnlyRuleset(confinement),
-          agent: "plan",
-          readOnly: true,
-        }))
-      )
+    ? Effect.fail(opencodeError(READ_ONLY_REFUSED))
     : Effect.succeed({
         cwd: options.cwd,
         ruleset: rulesetFor(options.permissionMode),
         agent: agentFor(options.permissionMode),
-        readOnly: false,
       });

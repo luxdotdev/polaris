@@ -285,13 +285,13 @@ describe("probeHarness", () => {
   test("OpenCode is ready once installed; --version writes nothing under the user's home", async () => {
     const host = fakeHost();
     fakeBinary(host, "opencode", {
-      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "data=$XDG_DATA_HOME" >> "$POLARIS_TEST_CALLS"; echo 1.18.33; exit 0`,
+      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "data=$XDG_DATA_HOME" >> "$POLARIS_TEST_CALLS"; echo "opencode v2.4.3"; exit 0`,
       status: "exit 0",
     });
 
     expect(await probe("opencode", host.env)).toMatchObject({
       status: "ready",
-      version: "1.18.33",
+      version: "2.4.3",
       minVersion: entry("opencode").minVersion,
       signInArgv: [host.exe("opencode"), "auth", "login"],
     });
@@ -302,15 +302,14 @@ describe("probeHarness", () => {
     expect(readdirSync(host.home)).toEqual([]);
   });
 
-  test("OpenCode 2 says plainly it isn't supported yet, with its version (ENG-571)", async () => {
+  test("an OpenCode 1 is outdated: the driver speaks OpenCode 2's API only", async () => {
     const host = fakeHost();
-    fakeBinary(host, "opencode", { version: "echo 2.0.28; exit 0", status: "exit 0" });
+    fakeBinary(host, "opencode", { version: "echo 1.18.33; exit 0", status: "exit 0" });
 
     expect(await probe("opencode", host.env)).toMatchObject({
-      status: "unknown",
-      version: "2.0.28",
-      detail:
-        "OpenCode 2.0.28 isn't supported yet: Polaris works with OpenCode 1 (1.18.33 or newer)",
+      status: "outdated",
+      version: "1.18.33",
+      detail: "OpenCode 1.18.33 is older than 2.4.3",
     });
   });
 

@@ -116,7 +116,7 @@ export const makeAcpDriver = (
           // An ACP agent reads files with its own tools, which Polaris can't hold to a checkout.
           if (openOptions.readOnly === true)
             return yield* fail(
-              `${name} can't keep the reviewer to its checkout. Choose Claude Code, Codex or OpenCode as the reviewer.`
+              `${name} can't keep the reviewer to its checkout. Choose Claude Code or Codex as the reviewer.`
             );
           const { conn, path } = yield* RcRef.get(agent);
 

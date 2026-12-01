@@ -3,73 +3,65 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { ApprovalDecision, Attachment, AttachmentId, TurnItem } from "@polaris/protocol";
 import {
-  isPlaceholderTitle,
+  agentFor,
+  failureStatus,
+  formPrompt,
+  formReply,
+  modelRef,
   parseModelId,
   permissionPrompt,
   permissionReply,
-  planItem,
-  promptParts,
-  questionReply,
+  promptInput,
   rulesetFor,
+  type ToolCall,
   toolItem,
 } from "./mapping.ts";
-import type {
-  PermissionRequest,
-  PermissionRuleset,
-  QuestionRequest,
-  ToolPart,
-  ToolState,
-} from "./protocol.ts";
+import type { FormInfo, PermissionRequest, PermissionRuleset } from "./protocol.ts";
 
-/** OpenCode's own rule evaluation: the last rule whose permission matches wins (`*` matches all). */
-const evaluate = (rules: PermissionRuleset, permission: string) =>
-  rules.findLast((rule) => rule.permission === "*" || rule.permission === permission)?.action;
+/** OpenCode's own rule evaluation: the last rule whose action matches wins (`*` matches all). */
+const evaluate = (rules: PermissionRuleset, action: string) =>
+  rules.findLast((rule) => rule.action === "*" || rule.action === action)?.effect;
 
-const part = (tool: string, state: ToolState): ToolPart => ({
-  id: "prt_1",
-  sessionID: "ses_1",
-  messageID: "msg_1",
-  type: "tool",
-  callID: "call_1",
-  tool,
-  state,
+const call = (name: string, rest: Partial<ToolCall> = {}): ToolCall => ({
+  id: "call_1",
+  name,
+  input: {},
+  metadata: {},
+  status: "completed",
+  output: null,
+  ...rest,
 });
 
 const request = (
-  permission: string,
-  patterns: ReadonlyArray<string>,
+  action: string,
+  resources: ReadonlyArray<string>,
   metadata = {}
-): PermissionRequest => ({
-  id: "per_1",
-  sessionID: "ses_1",
-  permission,
-  patterns,
-  metadata,
-  always: [],
-});
+): PermissionRequest => ({ id: "per_1", sessionID: "ses_1", action, resources, metadata });
 
 describe("permission modes", () => {
   test.each([
+    ["plan", { read: "allow", grep: "allow", edit: "ask", shell: "ask", question: "allow" }],
     [
       "supervised",
-      { read: "allow", edit: "ask", bash: "ask", external_directory: "ask", question: "allow" },
+      { read: "allow", glob: "allow", edit: "ask", shell: "ask", external_directory: "ask" },
     ],
-    ["auto-edits", { read: "allow", edit: "allow", bash: "ask", external_directory: "ask" }],
-    [
-      "auto",
-      { read: "allow", edit: "allow", bash: "allow", external_directory: "ask", doom_loop: "ask" },
-    ],
-    ["full-access", { read: "allow", edit: "allow", bash: "allow", external_directory: "allow" }],
+    ["auto-edits", { read: "allow", edit: "allow", shell: "ask", external_directory: "ask" }],
+    ["auto", { read: "allow", edit: "allow", shell: "allow", external_directory: "ask" }],
+    ["full-access", { read: "allow", edit: "allow", shell: "allow", external_directory: "allow" }],
   ] as const)("%s", (mode, expected) => {
-    for (const [permission, action] of Object.entries(expected))
-      expect(evaluate(rulesetFor(mode), permission)).toBe(action);
+    for (const [action, effect] of Object.entries(expected))
+      expect(evaluate(rulesetFor(mode), action)).toBe(effect);
   });
 
-  test("appending a mode's rules overrides the previous mode entirely", () => {
-    const rules = [...rulesetFor("full-access"), ...rulesetFor("supervised")];
+  test("every ruleset opens with a `*` rule, so it overrides the agent's own rules beneath it", () => {
+    for (const mode of ["plan", "supervised", "auto-edits", "auto", "full-access"] as const)
+      expect(rulesetFor(mode)[0]).toMatchObject({ action: "*", resource: "*" });
+  });
 
-    expect(evaluate(rules, "bash")).toBe("ask");
-    expect(evaluate([...rules, ...rulesetFor("full-access")], "bash")).toBe("allow");
+  test("plan mode runs OpenCode's plan agent, every other mode its build agent", () => {
+    expect(agentFor("plan")).toBe("plan");
+    expect(agentFor("supervised")).toBe("build");
+    expect(agentFor("full-access")).toBe("build");
   });
 });
 
@@ -84,126 +76,96 @@ describe("Models", () => {
     expect(parseModelId("/gpt")).toBeNull();
     expect(parseModelId("openai/")).toBeNull();
   });
+
+  test("an effort is the Model ref's variant; none leaves OpenCode's default", () => {
+    const model = { providerID: "openai", modelID: "gpt-5.5" };
+
+    expect(modelRef(model, "high")).toEqual({
+      providerID: "openai",
+      id: "gpt-5.5",
+      variant: "high",
+    });
+    expect(modelRef(model, null)).toEqual({ providerID: "openai", id: "gpt-5.5" });
+  });
 });
 
-describe("tool parts", () => {
-  test("bash: running with its streamed output, then completed with its exit code", () => {
-    expect(toolItem(part("bash", { status: "pending", input: {} }), "/repo")).toBeNull();
+describe("tool calls", () => {
+  test("shell: running, then completed with its output and exit code", () => {
     expect(
-      toolItem(
-        part("bash", { status: "running", input: { command: "ls" }, metadata: { output: "a\n" } }),
-        "/repo"
-      )
+      toolItem(call("shell", { input: { command: "ls" }, status: "running" }), "/repo")
     ).toEqual(
       TurnItem.cases.CommandExecution.make({
-        id: "prt_1",
+        id: "call_1",
         command: "ls",
         cwd: "/repo",
-        output: "a\n",
+        output: "",
         exitCode: null,
         status: "running",
       })
     );
     expect(
       toolItem(
-        part("bash", {
-          status: "completed",
+        call("shell", {
           input: { command: "ls", workdir: "/repo/sub" },
           output: "a\nb\n",
-          metadata: { exit: 2 },
+          metadata: { exit: 2, status: "completed" },
         }),
         "/repo"
       )
     ).toMatchObject({ cwd: "/repo/sub", output: "a\nb\n", exitCode: 2, status: "completed" });
   });
 
-  test("a rejected permission is declined, other errors failed", () => {
-    const rejected = part("bash", {
-      status: "error",
-      input: { command: "rm -rf /" },
-      error: "The user rejected permission to use this specific tool call.",
-    });
-
-    expect(toolItem(rejected, "/repo")).toMatchObject({ status: "declined" });
+  test("a rejected permission is declined, any other failure failed", () => {
+    expect(failureStatus("permission.rejected")).toBe("declined");
+    expect(failureStatus("tool.execution")).toBe("failed");
     expect(
-      toolItem(part("bash", { status: "error", input: {}, error: "boom" }), "/repo")
-    ).toMatchObject({
-      status: "failed",
-      output: "boom",
-    });
+      toolItem(call("shell", { status: failureStatus("tool.execution"), output: "boom" }), "/repo")
+    ).toMatchObject({ status: "failed", output: "boom" });
   });
 
-  test("file tools become file changes", () => {
-    const edit = part("edit", {
-      status: "completed",
-      input: { filePath: "/repo/a.ts" },
-      output: "",
-      metadata: {},
-    });
-
-    expect(toolItem(edit, "/repo")).toEqual(
+  test("edit and write become file changes: the result's files, else the path asked for", () => {
+    expect(
+      toolItem(call("edit", { input: { path: "/repo/a.ts" }, status: "running" }), "/repo")
+    ).toEqual(
       TurnItem.cases.FileChange.make({
-        id: "prt_1",
+        id: "call_1",
         changes: [{ path: "/repo/a.ts", kind: "modify" }],
-        status: "completed",
+        status: "running",
       })
     );
 
-    const created = part("write", {
-      status: "completed",
-      input: { filePath: "/repo/b.ts" },
-      output: "",
-      metadata: {},
+    const written = call("write", {
+      input: { path: "/repo/b.ts" },
+      metadata: {
+        files: [
+          { file: "b.ts", status: "added", patch: "+x" },
+          { file: "old/c.ts", status: "deleted" },
+          { file: "d.ts", status: "modified" },
+        ],
+      },
     });
 
-    expect(toolItem(created, "/repo")).toMatchObject({
-      changes: [{ path: "/repo/b.ts", kind: "add" }],
-    });
-
-    const overwritten = part("write", {
-      status: "completed",
-      input: { filePath: "/repo/b.ts" },
-      output: "",
-      metadata: { exists: true },
-    });
-
-    expect(toolItem(overwritten, "/repo")).toMatchObject({
-      changes: [{ path: "/repo/b.ts", kind: "modify" }],
-    });
-
-    const patchText = [
-      "*** Begin Patch",
-      "*** Add File: new.ts",
-      "+x",
-      "*** Update File: old.ts",
-      "*** Delete File: gone.ts",
-      "*** End Patch",
-    ].join("\n");
-
-    expect(
-      toolItem(part("apply_patch", { status: "running", input: { patchText } }), "/repo")
-    ).toMatchObject({
+    expect(toolItem(written, "/repo")).toMatchObject({
       changes: [
-        { path: "new.ts", kind: "add" },
-        { path: "old.ts", kind: "modify" },
-        { path: "gone.ts", kind: "delete" },
+        { path: "/repo/b.ts", kind: "add" },
+        { path: "/repo/old/c.ts", kind: "delete" },
+        { path: "/repo/d.ts", kind: "modify" },
       ],
-      status: "running",
     });
   });
 
-  // An MCP server's tool isn't one OpenCode builds in, so its kind is other.
+  // `execute` runs code that calls MCP tools; it isn't a tool a Tool Run counts by kind.
   test.each([
     ["grep", "search"],
-    ["paper_write_html", "other"],
+    ["read", "read"],
+    ["webfetch", "fetch"],
+    ["execute", "other"],
   ] as const)("%s is a tool call with its input, output and kind", (name, kind) => {
     const input = { pattern: "x" };
 
-    expect(
-      toolItem(part(name, { status: "completed", input, output: "found", metadata: {} }), "/repo")
-    ).toEqual(
+    expect(toolItem(call(name, { input, output: "found" }), "/repo")).toEqual(
       TurnItem.cases.ToolCall.make({
-        id: "prt_1",
+        id: "call_1",
         name,
         kind,
         input,
@@ -212,47 +174,20 @@ describe("tool parts", () => {
       })
     );
   });
-
-  test("todowrite's list is a Plan", () => {
-    expect(
-      planItem("t:plan", {
-        todos: [
-          { content: "a", status: "completed" },
-          { content: "b", status: "in_progress" },
-          { content: "c", status: "cancelled" },
-        ],
-      })
-    ).toEqual(
-      TurnItem.cases.Plan.make({
-        id: "t:plan",
-        steps: [
-          { text: "a", status: "completed", detail: null },
-          { text: "b", status: "in-progress", detail: null },
-          { text: "c", status: "pending", detail: null },
-        ],
-        explanation: null,
-      })
-    );
-    expect(planItem("t:plan", { nope: true })).toBeNull();
-  });
 });
 
 describe("approvals", () => {
   test("how permission requests are shown", () => {
-    expect(
-      permissionPrompt(request("bash", ["git push"], { command: "git push", description: "Push" }))
-    ).toEqual({
+    expect(permissionPrompt(request("shell", ["git push"]))).toEqual({
       kind: "command",
       title: "git push",
-      detail: "Push",
+      detail: null,
     });
     expect(
-      permissionPrompt(request("edit", ["src/a.ts"], { filepath: "src/a.ts", diff: "-a\n+b" }))
-    ).toEqual({
-      kind: "file-change",
-      title: "Edit src/a.ts",
-      detail: "-a\n+b",
-    });
+      permissionPrompt(
+        request("edit", ["src/a.ts"], { files: [{ file: "src/a.ts", patch: "-a\n+b" }] })
+      )
+    ).toEqual({ kind: "file-change", title: "Edit src/a.ts", detail: "-a\n+b" });
     expect(permissionPrompt(request("external_directory", ["/etc/*"]))).toMatchObject({
       kind: "tool",
       title: "Access /etc/* outside the Workspace",
@@ -261,52 +196,94 @@ describe("approvals", () => {
       kind: "tool",
       title: "webfetch: https://x.dev",
     });
+    // An MCP tool's request names the tool as `<server>_<tool>` and no resource.
+    expect(
+      permissionPrompt(request("polaris_browser_1f0c_agent_browser_open", ["*"]))
+    ).toMatchObject({
+      kind: "tool",
+      title: "polaris_browser_1f0c_agent_browser_open",
+    });
   });
 
-  test("replies", () => {
+  test("permission replies", () => {
     expect(permissionReply(ApprovalDecision.cases.Allow.make({ remember: false }))).toEqual({
-      reply: "once",
+      decision: "once",
     });
     expect(permissionReply(ApprovalDecision.cases.Allow.make({ remember: true }))).toEqual({
-      reply: "always",
+      decision: "always",
     });
     expect(permissionReply(ApprovalDecision.cases.Deny.make({ reason: null }))).toEqual({
-      reply: "reject",
+      decision: "reject",
+    });
+    expect(permissionReply(ApprovalDecision.cases.Deny.make({ reason: "not now" }))).toEqual({
+      decision: "reject",
+      message: "not now",
     });
     expect(permissionReply(ApprovalDecision.cases.Answer.make({ text: "use rg" }))).toEqual({
-      reply: "reject",
+      decision: "reject",
       message: "use rg",
     });
+  });
 
-    const question: QuestionRequest = {
-      id: "que_1",
-      sessionID: "ses_1",
-      questions: [
-        { question: "A?", header: "A", options: [{ label: "yes", description: "" }] },
-        { question: "B?", header: "B", options: [] },
-      ],
-    };
-
-    expect(questionReply(question, ApprovalDecision.cases.Allow.make({ remember: false }))).toEqual(
+  const form: FormInfo = {
+    id: "frm_1",
+    sessionID: "ses_1",
+    title: "Questions",
+    fields: [
       {
-        answers: [["yes"], []],
-      }
-    );
-    expect(questionReply(question, ApprovalDecision.cases.Answer.make({ text: "x" }))).toEqual({
-      answers: [["x"], ["x"]],
+        key: "q0",
+        type: "string",
+        title: "Color",
+        description: "Which color?",
+        options: [
+          { value: "red", label: "Red", description: "Warm" },
+          { value: "blue", label: "Blue" },
+        ],
+      },
+      { key: "q1", type: "multiselect", title: "Sizes", options: [{ value: "s", label: "S" }] },
+      { key: "q2", type: "string" },
+    ],
+  };
+
+  test("a form is shown as its questions, the first one in the title", () => {
+    const prompt = formPrompt(form);
+
+    expect(prompt).toMatchObject({
+      kind: "question",
+      title: "Which color?",
+      detail: "Sizes\nq2",
+      options: ["Red", "Blue"],
     });
+    expect(prompt.questions.map((q) => [q.header, q.question, q.multiSelect])).toEqual([
+      ["Color", "Which color?", false],
+      ["Sizes", "Sizes", true],
+      ["q2", "q2", false],
+    ]);
+    expect(prompt.questions[0]?.options).toMatchObject([
+      { label: "Red", description: "Warm" },
+      { label: "Blue", description: "Blue" },
+    ]);
+  });
+
+  test("form replies: labels become values, a multiselect's answer is a list, a denial cancels", () => {
     expect(
-      questionReply(
-        question,
-        ApprovalDecision.cases.Answer.make({ text: "yes\nmaybe", answers: [["yes"], ["maybe"]] })
+      formReply(
+        form,
+        ApprovalDecision.cases.Answer.make({ text: "x", answers: [["Blue"], ["S", "XL"], []] })
       )
-    ).toEqual({ answers: [["yes"], ["maybe"]] });
-    expect(questionReply(question, ApprovalDecision.cases.Deny.make({ reason: null }))).toBeNull();
+    ).toEqual({ answer: { q0: "blue", q1: ["s", "XL"], q2: "x" } });
+    expect(formReply(form, ApprovalDecision.cases.Answer.make({ text: "teal" }))).toEqual({
+      answer: { q0: "teal", q1: ["teal"], q2: "teal" },
+    });
+    expect(formReply(form, ApprovalDecision.cases.Allow.make({ remember: false }))).toEqual({
+      answer: { q0: "red", q1: ["s"], q2: "" },
+    });
+    expect(formReply(form, ApprovalDecision.cases.Deny.make({ reason: null }))).toBeNull();
   });
 });
 
-describe("prompts and titles", () => {
-  test("images become file parts; other attachments are listed by path", () => {
+describe("prompts", () => {
+  test("images become files; other attachments are listed by path", () => {
     const attachment = (name: string, mimeType: string) =>
       new Attachment({
         id: AttachmentId.make(name),
@@ -319,22 +296,18 @@ describe("prompts and titles", () => {
       });
 
     expect(
-      promptParts("look", [
+      promptInput("look", [
         attachment("shot.png", "image/png"),
         attachment("log.txt", "text/plain"),
       ])
-    ).toEqual([
-      { type: "text", text: "look\n\nAttached files:\n- /home/u/.polaris/staging/s1/log.txt" },
-      {
-        type: "file",
-        mime: "image/png",
-        filename: "shot.png",
-        url: "file:///home/u/.polaris/staging/s1/shot.png",
-      },
-    ]);
+    ).toEqual({
+      text: "look\n\nAttached files:\n- /home/u/.polaris/staging/s1/log.txt",
+      files: [{ uri: "file:///home/u/.polaris/staging/s1/shot.png", name: "shot.png" }],
+    });
+    expect(promptInput("just text", [])).toEqual({ text: "just text" });
   });
 
-  test("an @path mention of something in the session's directory goes as a file part (ENG-544)", () => {
+  test("an @path mention of something in the session's directory goes as a file (ENG-544)", () => {
     const cwd = resolve("/w");
 
     const tree = new Map<string, "file" | "folder">([
@@ -345,32 +318,25 @@ describe("prompts and titles", () => {
 
     const prompt = 'fix @src/app.ts per @docs/ and @"my notes.md", not me@x.com or @../etc/passwd';
 
-    const parts = promptParts(prompt, [], {
-      cwd,
-      kindOf: (path) => tree.get(path) ?? null,
-    });
+    const sent = promptInput(prompt, [], { cwd, kindOf: (path) => tree.get(path) ?? null });
 
-    expect(parts[0]).toEqual({ type: "text", text: prompt });
-    expect(parts[1]).toEqual({
-      type: "file",
-      mime: "text/plain",
-      filename: "app.ts",
-      url: pathToFileURL(join(cwd, "src/app.ts")).href,
-      source: {
-        type: "file",
-        path: "src/app.ts",
-        text: { value: "@src/app.ts", start: 4, end: 15 },
+    expect(sent.text).toBe(prompt);
+    expect(sent.files).toEqual([
+      {
+        uri: pathToFileURL(join(cwd, "src/app.ts")).href,
+        name: "app.ts",
+        mention: { start: 4, end: 15, text: "@src/app.ts" },
       },
-    });
-    expect(parts.slice(2)).toMatchObject([
-      { mime: "application/x-directory", url: pathToFileURL(join(cwd, "docs")).href },
-      { filename: "my notes.md", url: pathToFileURL(join(cwd, "my notes.md")).href },
+      {
+        uri: pathToFileURL(join(cwd, "docs")).href,
+        name: "docs",
+        mention: { start: 20, end: 26, text: "@docs/" },
+      },
+      {
+        uri: pathToFileURL(join(cwd, "my notes.md")).href,
+        name: "my notes.md",
+        mention: { start: 31, end: 45, text: '@"my notes.md"' },
+      },
     ]);
-  });
-
-  test("OpenCode's placeholder titles are not suggestions", () => {
-    expect(isPlaceholderTitle("New session - 2026-09-29T05:10:06.618Z")).toBe(true);
-    expect(isPlaceholderTitle("Child session - 2026-09-29T05:10:06.618Z")).toBe(true);
-    expect(isPlaceholderTitle("Fix the flaky test")).toBe(false);
   });
 });

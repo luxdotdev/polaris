@@ -65,6 +65,7 @@ export const DRIVER_CAPABILITIES = {
     liveCoAttach: true,
     switchModel: true,
     compact: true,
+    constellations: true,
   },
   gemini: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
   copilot: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
@@ -200,7 +201,13 @@ export const harnessRegistryLayer = (options: RegistryOptions = {}) =>
           DRIVER_CAPABILITIES.opencode,
           Effect.promise(() => import("./opencode/OpenCodeDriver.ts")).pipe(
             Effect.flatMap(({ makeOpenCodeDriver }) =>
-              makeOpenCodeDriver({ opencodePath: () => binary("POLARIS_OPENCODE", "opencode") })
+              makeOpenCodeDriver({
+                opencodePath: () => binary("POLARIS_OPENCODE", "opencode"),
+                planLimits,
+                browser,
+                desktop,
+                simulator,
+              })
             ),
             Scope.provide(scope)
           )

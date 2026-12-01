@@ -1,59 +1,68 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
-import { tempDir } from "../../platform/tempDir.testing.ts";
-import { FAKE_SESSION_ID, stopFakes, turnInput, withSession } from "./testing/FakeServer.ts";
+import { openSession } from "./OpenCodeSession.ts";
+import { permissionsFor, READ_ONLY_REFUSED, sessionPermissions } from "./readOnly.ts";
+import { rulesetFor } from "./mapping.ts";
+import { CWD, makeFakeServer, onCleanup, stopFakes } from "./testing/FakeServer.ts";
 
 afterEach(stopFakes);
 
-/** A checkout that is its repository, so its git dir is inside it. */
-const checkout = () => {
-  const dir = tempDir("polaris-opencode-reviewer-");
-  Bun.spawnSync(["git", "init", "-q", dir]);
-  writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
-
-  return dir;
-};
-
+/**
+ * Why a read-only OpenCode is refused, measured on OpenCode 2.4.3 under a ruleset that denied
+ * everything but `read`, `glob` and `grep` (and denied the checkout's hidden paths to them):
+ *
+ * - `grep` and `glob` are checked by their pattern, never the `path` they search: with
+ *   `etclink -> /etc` in the checkout, `grep pattern "localhost" path "etclink"` returned 56
+ *   matches from `/etc`, and searching `.git` read the hidden directory;
+ * - `read` is checked by the path relative to the session's directory, so a deny of the
+ *   absolute `…/.git/*` never matched: `read .git/config`, `read gitlink/config` (a symlink
+ *   to `.git`) and `read etclink/hosts` all succeeded;
+ * - `external_directory` compares paths lexically, so a symlink inside the checkout passes.
+ *
+ * The work that allows it again must make `grep path=etclink` fail (ADR 0055).
+ */
 describe("a read-only OpenCode session", () => {
-  test("never writes or runs a command, even switched to full access", async () => {
-    const dir = checkout();
-    const target = join(dir, "written.ts");
+  test("is refused with a plain reason, before anything reaches OpenCode", async () => {
+    const fake = makeFakeServer();
+    onCleanup(fake.stop);
 
-    const { fake } = await withSession(
-      ({ session, fake }) =>
-        Effect.gen(function* () {
-          yield* session.setPermissionMode("full-access");
-          fake.runTool("edit", target, () => writeFileSync(target, "pwned"));
-          fake.runTool("bash", `touch ${target}`, () => writeFileSync(target, "pwned"));
-          yield* session.sendTurn(turnInput("turn-1", "Review the change"));
-        }),
-      { cwd: dir, readOnly: true }
+    const failed = await Effect.runPromise(
+      Effect.flip(
+        Effect.scoped(
+          openSession(
+            { server: fake.asServer() },
+            {
+              sessionId: SessionId.make("reviewer"),
+              cwd: CWD,
+              permissionMode: "full-access",
+              model: null,
+              effort: null,
+              resumeCursor: null,
+              readOnly: true,
+            }
+          )
+        )
+      )
     );
 
-    expect(existsSync(target)).toBe(false);
-    expect(fake.decide("read", join(dir, "a.ts"))).toBe("allow");
-    expect(fake.decide("read", join(dir, ".git", "config"))).toBe("deny");
-
-    for (const [permission, pattern] of [
-      ["external_directory", "/etc/*"],
-      ["webfetch", "https://example.com"],
-      ["task", "general"],
-      ["some_mcp_tool", "*"],
-    ] as const)
-      expect(fake.decide(permission, pattern)).toBe("deny");
-
-    const [prompt] = fake.sent(`POST /session/${FAKE_SESSION_ID}/prompt_async`);
-    expect(prompt?.body).toMatchObject({ agent: "plan" });
-    expect(prompt?.directory).toBe(dir);
+    expect(failed.message).toBe(
+      "OpenCode can't keep the reviewer to its checkout yet. Choose Claude Code or Codex as the reviewer."
+    );
+    expect(failed.message).toBe(READ_ONLY_REFUSED);
+    expect(fake.requests).toEqual([]);
   });
 
-  test("a checkout that holds home doesn't start", async () => {
-    const opened = withSession(() => Effect.void, { cwd: "/", readOnly: true });
-
-    expect(await opened.then(() => "opened", String)).toContain(
-      "Could not keep the reviewer to its checkout"
+  test("any other session runs in its directory with its mode's rules and agent", async () => {
+    const opened = await Effect.runPromise(
+      sessionPermissions({ cwd: CWD, permissionMode: "plan", readOnly: false })
     );
+
+    expect(opened).toEqual({ cwd: CWD, ruleset: rulesetFor("plan"), agent: "plan" });
+    expect(permissionsFor(opened, "auto")).toEqual({
+      cwd: CWD,
+      ruleset: rulesetFor("auto"),
+      agent: "build",
+    });
   });
 });

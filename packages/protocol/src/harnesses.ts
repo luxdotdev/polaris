@@ -81,8 +81,9 @@ export const HARNESS_CATALOGUE = [
   entry("opencode", {
     name: "OpenCode",
     // The opencode the server types in the Daemon's `opencode/generated/` came from.
-    testedVersion: "1.18.33",
-    minVersion: "1.18.33",
+    testedVersion: "2.4.3",
+    // The driver speaks OpenCode 2's `/api` only (ADR 0118): an OpenCode 1 is outdated.
+    minVersion: "2.4.3",
     setup: {
       install: "OpenCode isn't installed on this host. See its setup guide.",
       signIn:

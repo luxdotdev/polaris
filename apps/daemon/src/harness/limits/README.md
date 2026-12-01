@@ -10,8 +10,9 @@ The Usage index (`../../usage/`, ENG-205) owns `usage.watch`: it persists each P
 | `claude.ts` | Schemas for the Agent SDK's `get_usage` reply and `rate_limit_event` message, and their mapping to `PlanLimit`s. |
 | `codex.ts` | Schemas for app-server's `account/rateLimits/read` and `account/rateLimits/updated`, their mapping, `CodexLimitTracker` (merges sparse updates), and the rollout-log reader. |
 | `rollout.ts` | `latestRolloutLimits`: the last `token_count.rate_limits` in the newest rollout under `$CODEX_HOME/sessions` that has one (up to 32 recent rollouts; a session that ended before any response has none). |
+| `opencode.ts` | The schema for OpenCode's `GET /api/experimental/usage/limits` reply and its mapping to `PlanLimit`s. |
 
-The drivers feed it: `../claude/planLimits.ts` and `../codex/planLimits.ts`, wired through `../registry.ts`. `serve.ts` builds the layers in order: event store, Usage index (with `planLimitSeed: latestRolloutLimits()`), the reporter and the Harness registry, then the engine.
+The drivers feed it: `../claude/planLimits.ts`, `../codex/planLimits.ts` and `../opencode/limits.ts`, wired through `../registry.ts`. `serve.ts` builds the layers in order: event store, Usage index (with `planLimitSeed: latestRolloutLimits()`), the reporter and the Harness registry, then the engine.
 
 ## Sources, and which are credential-free
 
@@ -26,7 +27,7 @@ The drivers feed it: `../claude/planLimits.ts` and `../codex/planLimits.ts`, wir
 | Codex | app-server `account/rateLimits/updated` notifications | During Turns | Yes | Yes |
 | Codex | Rollout logs: `event_msg` `token_count` with `rate_limits` | On a new `usage.watch` (at most once a minute) and after a pass over Codex's logs | Yes: Codex's own session logs, no auth data | Yes, as the last known value before any session |
 | Codex | `~/.codex/auth.json` → `chatgpt.com/backend-api/wham/usage`; chatgpt.com cookies | Any time | **No** | Never (ADR 0001) |
-| OpenCode | Retry / error info when a request is refused | Only when refused | Yes | Not yet: the OpenCode driver doesn't exist (ENG-199 Q10) |
+| OpenCode | its server's `GET /api/experimental/usage/limits` | When a session opens, and after a Turn if the last answer is ≥ 5 min old | Yes: `opencode serve` answers from its own sign-in | Yes (`opencode.ts`): an OpenCode Go allowance's rolling, weekly and monthly meters. Mapped from the 2.4.3 schema, not yet read from a signed-in account |
 
 ## Readings
 

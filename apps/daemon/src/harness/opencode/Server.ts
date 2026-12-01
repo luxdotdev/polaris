@@ -15,7 +15,6 @@ import { Duration, Effect, Option, Schema, type Scope, Semaphore } from "effect"
 import { paths } from "../../paths.ts";
 import { HarnessError } from "../HarnessDriver.ts";
 import { commandLineOf, killTree, stopChild } from "../../platform/processes.ts";
-import { unsupportedOpenCode } from "./version.ts";
 
 export const opencodeError = (message: string, cause?: unknown) =>
   new HarnessError({ harness: "opencode", message, cause });
@@ -30,7 +29,7 @@ export interface ServerHandle {
 export interface OpenCodeServer {
   /** A lease on the running server, starting it if needed; released when the scope closes. */
   readonly lease: Effect.Effect<ServerHandle, HarnessError, Scope.Scope>;
-  /** The file holding the running server's password (0600), for `opencode attach`. */
+  /** The file holding the running server's password (0600), for the terminal UI. */
   readonly passwordFile: string;
   /** Whether a server is running now (for tests and the bench). */
   readonly running: Effect.Effect<boolean>;
@@ -102,8 +101,11 @@ const readUrl = async (stdout: ReadableStream<Uint8Array>): Promise<string> => {
 
 const decodeInfo = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }));
 
-/** OpenCode 2 answers `GET /api/info` with its version; OpenCode 1 serves no such route. */
-const unsupportedServer = async (url: string, password: string): Promise<string | null> => {
+export const OUTDATED =
+  "This OpenCode is older than 2.4.3, the oldest Polaris works with. Update OpenCode (`opencode upgrade`).";
+
+/** Only OpenCode 2 answers `GET /api/info`; a server that doesn't is an OpenCode 1. */
+const outdatedServer = async (url: string, password: string): Promise<string | null> => {
   try {
     const response = await fetch(`${url}/api/info`, {
       headers: { authorization: `Basic ${btoa(`opencode:${password}`)}` },
@@ -112,9 +114,9 @@ const unsupportedServer = async (url: string, password: string): Promise<string 
 
     const info = response.ok ? decodeInfo(await response.json()) : Option.none();
 
-    return Option.isSome(info) ? unsupportedOpenCode(info.value.version) : null;
+    return Option.isSome(info) ? null : OUTDATED;
   } catch {
-    return null;
+    return OUTDATED;
   }
 };
 
@@ -191,7 +193,7 @@ export const acquireServer = (
           orElse: () => Effect.fail(opencodeError("opencode serve didn't start in time")),
         }),
         Effect.tap((started) =>
-          Effect.promise(() => unsupportedServer(started, password)).pipe(
+          Effect.promise(() => outdatedServer(started, password)).pipe(
             Effect.flatMap((reason) =>
               reason === null ? Effect.void : Effect.fail(opencodeError(reason))
             )

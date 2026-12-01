@@ -1,46 +1,67 @@
 /**
- * A scriptable stand-in for `opencode serve` v1: real HTTP and SSE on loopback,
- * basic auth, per-directory `/event` streams, and canned answers for the routes
- * the driver calls. Tests push events with `emit` and read what the driver sent
- * from `requests`.
+ * A scriptable stand-in for `opencode serve` 2.x: real HTTP, SSE and WebSockets on loopback,
+ * basic auth, one `/api/event` stream for every directory, and canned answers for the routes
+ * the driver calls. Tests push events with `emit`, read what the driver sent from `requests`,
+ * and call the MCP servers the driver hosts through `mcp`.
  */
 import { type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
-import { HarnessEvent, type HarnessSession } from "../../HarnessDriver.ts";
-import { openSession } from "../OpenCodeSession.ts";
+import { Effect, Schema, Stream } from "effect";
+import { HarnessEvent, type HarnessSession, type OpenOptions } from "../../HarnessDriver.ts";
+import { openSession, type SessionDeps } from "../OpenCodeSession.ts";
 import type { Payload, PermissionRuleset } from "../protocol.ts";
 import type { OpenCodeServer } from "../Server.ts";
 
 export interface RecordedRequest {
   readonly method: string;
   readonly path: string;
+  /** The request's `location[directory]`, from its query. */
   readonly directory: string | null;
   readonly body: Payload;
 }
 
 type Handler = (request: RecordedRequest) => Payload;
 
+const decodeSent = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
+
+/** A sent prompt's body with `minted` for its id: whether it is one the driver made. */
+export const promptOf = (body: Payload): Schema.JsonObject => {
+  const { id, ...rest } = decodeSent(body);
+
+  return { ...rest, minted: /^"msg_[0-9a-f]{32}"$/.test(JSON.stringify(id)) };
+};
+
+/** An MCP server the driver hosts over a client-MCP WebSocket. */
+export interface HostedMcp {
+  readonly name: string;
+  readonly directory: string | null;
+  /** Sends one JSON-RPC request and resolves with the driver's answer. */
+  readonly request: (method: string, params?: Schema.JsonObject) => Promise<Payload>;
+  /** Sends one JSON-RPC notification; `lastId` is the id of the last request sent. */
+  readonly notify: (method: string, params: Schema.JsonObject) => void;
+  readonly lastId: () => number;
+}
+
 export interface FakeServer {
   readonly url: string;
   readonly password: string;
   readonly requests: Array<RecordedRequest>;
-  /** Sends one event to every `/event` stream open for `directory`. */
-  readonly emit: (directory: string, payload: Payload) => void;
-  /** Ends every open `/event` stream, as a server that went away would. */
+  /** Sends one event to every open `/api/event` stream. */
+  readonly emit: (payload: Payload) => void;
+  /** Ends every open `/api/event` stream, as a server that went away would. */
   readonly dropEvents: () => void;
-  /** Overrides a route, e.g. `respond("GET /session/status", () => ({ ses_1: { type: "busy" } }))`. */
+  /** Overrides a route, e.g. `respond("GET /api/session/active", () => ({ data: {} }))`. */
   readonly respond: (route: string, handler: Handler) => void;
-  /** Resolves once a `/event` stream is open for `directory`. */
-  readonly subscribed: (directory: string) => Promise<void>;
-  /** The requests to a route so far (`"POST /session/ses_1/prompt_async"`). */
+  /** The requests to a route so far (`"POST /api/session/ses_1/prompt"`). */
   readonly sent: (route: string) => ReadonlyArray<RecordedRequest>;
+  /** The MCP servers hosted now, by name. */
+  readonly mcp: () => ReadonlyArray<HostedMcp>;
+  /** The session's ruleset as last created or patched (a PATCH replaces it). */
+  readonly rules: () => PermissionRuleset;
   /**
-   * What OpenCode decides for a tool call: its build agent allows everything, then the
-   * session's rules (created, then each PATCH appended) apply, the last match winning.
+   * What OpenCode decides for an action: its build agent allows everything, then the
+   * session's rules apply, the last match winning.
    */
-  readonly decide: (permission: string, pattern: string) => "allow" | "ask" | "deny";
-  /** Runs a tool's effect, as OpenCode would, only when `decide` allows it outright. */
-  readonly runTool: (permission: string, pattern: string, effect: () => void) => void;
+  readonly decide: (action: string, resource?: string) => "allow" | "ask" | "deny";
   /** An `OpenCodeServer` whose lease hands out this fake. */
   readonly asServer: (passwordFile?: string) => OpenCodeServer;
   readonly stop: () => void;
@@ -58,115 +79,121 @@ const wildcard = (pattern: string) =>
     "s"
   );
 
-const session = (
-  id: string,
-  directory: string,
-  title = "New session - 2026-09-29T05:00:00.000Z"
-) => ({
-  id,
-  slug: "fake",
-  projectID: "global",
-  directory,
-  title,
-  version: "1.18.33",
-  time: { created: 0, updated: 0 },
-});
+const data = (value: Payload) => ({ data: value });
+
+interface Socket {
+  readonly name: string;
+  readonly directory: string | null;
+}
 
 export const makeFakeServer = (options: { readonly sessionId?: string } = {}): FakeServer => {
   const password = "fake-password";
   const sessionId = options.sessionId ?? FAKE_SESSION_ID;
   const requests: Array<RecordedRequest> = [];
-  const streams = new Map<ReadableStreamDefaultController<Uint8Array>, string>();
-  const waiters: Array<{ directory: string; resolve: () => void }> = [];
+  const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
-  const rules: Array<PermissionRuleset[number]> = [];
+  let rules: PermissionRuleset = [];
+  let nextRpcId = 0;
+  const hosted = new Map<Bun.ServerWebSocket<Socket>, Map<number, (answer: Payload) => void>>();
 
-  const ruleset = (request: RecordedRequest) => {
+  const session = (directory: string, body: Payload) => {
     // SAFETY: the driver's session bodies are `SessionCreateBody`/`SessionUpdateBody`.
-    const body = request.body as { readonly permission?: PermissionRuleset } | undefined;
-    rules.push(...(body?.permission ?? []));
+    const sent = body as {
+      readonly permissions?: PermissionRuleset;
+      readonly model?: object;
+      readonly agent?: string;
+    } | null;
+
+    if (sent?.permissions !== undefined) rules = sent.permissions;
+
+    return data({
+      id: sessionId,
+      projectID: "global",
+      location: { directory },
+      model: sent?.model,
+      agent: sent?.agent,
+    });
   };
 
+  const base = `/api/session/${sessionId}`;
+
   const routes = new Map<string, Handler>([
+    ["GET /api/info", () => ({ version: "2.4.3", pid: 1, urls: [], paths: { tmp: "/tmp" } })],
+    ["POST /api/session", (r) => session(r.directory ?? "/", r.body)],
+    [`GET ${base}`, () => session("/", null)],
     [
-      "POST /session",
+      `PATCH ${base}`,
       (r) => {
-        ruleset(r);
+        session("/", r.body);
 
-        return session(sessionId, r.directory ?? "/");
+        return null;
       },
     ],
-    [`GET /session/${sessionId}`, (r) => session(sessionId, r.directory ?? "/")],
-    [
-      `PATCH /session/${sessionId}`,
-      (r) => {
-        ruleset(r);
-
-        return session(sessionId, r.directory ?? "/");
-      },
-    ],
-    [`POST /session/${sessionId}/prompt_async`, () => null],
-    [`POST /session/${sessionId}/abort`, () => true],
-    [`POST /session/${sessionId}/summarize`, () => true],
-    ["GET /session/status", () => ({})],
-    ["GET /permission", () => []],
-    ["GET /question", () => []],
-    ["GET /config", () => ({})],
-    ["GET /config/providers", () => ({ providers: [], default: {} })],
+    [`POST ${base}/prompt`, () => data({ id: "msg_queued", sessionID: sessionId })],
+    [`POST ${base}/command`, () => null],
+    [`POST ${base}/compact`, () => data({ id: "msg_compact", sessionID: sessionId })],
+    [`POST ${base}/model`, () => null],
+    [`POST ${base}/agent`, () => null],
+    [`POST ${base}/interrupt`, () => ({ interrupted: true })],
+    [`GET ${base}/permission`, () => data([])],
+    [`GET ${base}/form`, () => data([])],
+    [`PUT /api/experimental/session/${sessionId}/instructions/entries/polaris`, () => null],
+    ["GET /api/session/active", () => data({})],
+    ["GET /api/model", () => data([])],
+    ["GET /api/model/default", () => data(null)],
+    ["GET /api/provider", () => data([])],
+    ["GET /api/command", () => data([])],
+    ["GET /api/skill", () => data([])],
+    ["GET /api/experimental/usage/limits", () => data(null)],
   ]);
 
   const send = (controller: ReadableStreamDefaultController<Uint8Array>, payload: Payload) =>
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
 
-  const eventStream = (directory: string) =>
-    new Response(
+  const eventStream = () => {
+    let own: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    return new Response(
       new ReadableStream<Uint8Array>({
         start: (controller) => {
-          streams.set(controller, directory);
-          send(controller, { type: "server.connected", properties: {} });
-
-          for (const waiter of waiters.splice(0))
-            if (waiter.directory === directory) waiter.resolve();
-            else waiters.push(waiter);
+          own = controller;
+          streams.add(controller);
+          send(controller, { id: "evt_0", type: "server.connected", data: {} });
         },
         cancel: () => {
-          for (const [controller, dir] of streams)
-            if (dir === directory) streams.delete(controller);
+          if (own !== null) streams.delete(own);
         },
       }),
       { headers: { "content-type": "text/event-stream" } }
     );
+  };
 
-  const server = Bun.serve({
+  const server = Bun.serve<Socket>({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
-    fetch: async (req) => {
+    fetch: async (req, bun) => {
       if (req.headers.get("authorization") !== `Basic ${btoa(`opencode:${password}`)}`)
         return new Response("unauthorized", { status: 401 });
       const url = new URL(req.url);
-      const header = req.headers.get("x-opencode-directory");
-      const directory = header === null ? null : decodeURIComponent(header);
+      const directory = url.searchParams.get("location[directory]");
 
-      if (url.pathname === "/event") return eventStream(directory ?? "/");
+      if (url.pathname === "/api/event") return eventStream();
+
+      if (url.pathname === "/api/experimental/client-mcp")
+        return bun.upgrade(req, { data: { name: url.searchParams.get("name") ?? "", directory } })
+          ? undefined
+          : new Response("expected a WebSocket", { status: 400 });
       const text = await req.text();
-
       const body: Payload = text ? JSON.parse(text) : undefined;
-
-      const recorded = {
-        method: req.method,
-        path: url.pathname,
-        directory,
-        body,
-      };
-
+      const recorded = { method: req.method, path: url.pathname, directory, body };
       requests.push(recorded);
       const route = `${req.method} ${url.pathname}`;
 
       const handler =
         routes.get(route) ??
-        (/^POST \/(permission|question)\/[^/]+\/(reply|reject)$/.test(route)
-          ? () => true
+        (/^(POST|DELETE) \/api\/session\/[^/]+\/(permission|form)\/[^/]+(\/reply)?$/.test(route)
+          ? () => null
           : undefined);
 
       if (handler === undefined) return new Response(`no fake route for ${route}`, { status: 404 });
@@ -176,45 +203,70 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
 
       return result === null ? new Response(null, { status: 204 }) : Response.json(result);
     },
+    websocket: {
+      open: (ws) => {
+        hosted.set(ws, new Map());
+      },
+      message: (ws, message) => {
+        // SAFETY: the driver answers with JSON-RPC responses, whose `id` the fake chose.
+        const answer = JSON.parse(String(message)) as { readonly id?: number };
+        const waiting = hosted.get(ws);
+
+        if (answer.id === undefined || waiting === undefined) return;
+        waiting.get(answer.id)?.(answer);
+        waiting.delete(answer.id);
+      },
+      close: (ws) => {
+        hosted.delete(ws);
+      },
+    },
   });
 
   const url = `http://127.0.0.1:${server.port}`;
 
-  const decide = (permission: string, pattern: string) =>
+  const decide: FakeServer["decide"] = (action, resource = "*") =>
     rules.findLast(
-      (rule) => wildcard(rule.permission).test(permission) && wildcard(rule.pattern).test(pattern)
-    )?.action ?? "allow";
+      (rule) => wildcard(rule.action).test(action) && wildcard(rule.resource).test(resource)
+    )?.effect ?? "allow";
 
   return {
     url,
     password,
     requests,
-    emit: (directory, payload) => {
-      for (const [controller, dir] of streams) if (dir === directory) send(controller, payload);
+    emit: (payload) => {
+      for (const controller of streams) send(controller, payload);
     },
     dropEvents: () => {
-      for (const controller of streams.keys()) controller.close();
+      for (const controller of streams) controller.close();
       streams.clear();
     },
     respond: (route, handler) => {
       routes.set(route, handler);
     },
-    subscribed: (directory) =>
-      [...streams.values()].includes(directory)
-        ? Promise.resolve()
-        : new Promise((resolve) => waiters.push({ directory, resolve })),
     sent: (route) => requests.filter((r) => `${r.method} ${r.path}` === route),
+    mcp: () =>
+      [...hosted].map(([ws, waiting]) => ({
+        name: ws.data.name,
+        directory: ws.data.directory,
+        request: (method, params) =>
+          new Promise<Payload>((resolve) => {
+            const id = ++nextRpcId;
+            waiting.set(id, resolve);
+            ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+          }),
+        notify: (method, params) =>
+          void ws.send(JSON.stringify({ jsonrpc: "2.0", method, params })),
+        lastId: () => nextRpcId,
+      })),
+    rules: () => rules,
     decide,
-    runTool: (permission, pattern, effect) => {
-      if (decide(permission, pattern) === "allow") effect();
-    },
     asServer: (passwordFile = "/nonexistent/opencode-server.password") => ({
       lease: Effect.succeed({ url, password, opencodePath: "/usr/local/bin/opencode" }),
       passwordFile,
       running: Effect.succeed(true),
     }),
     stop: () => {
-      for (const controller of streams.keys()) controller.close();
+      for (const controller of streams) controller.close();
       streams.clear();
       void server.stop(true);
     },
@@ -255,17 +307,32 @@ export interface Harness {
     tag: T,
     where?: (e: EventOf<T>) => boolean
   ) => Effect.Effect<EventOf<T>>;
+  /** Waits until `ready` holds, up to two seconds. */
+  readonly until: (ready: () => boolean, what: string) => Effect.Effect<void>;
 }
 
 export interface Options {
   readonly resumeCursor?: string;
   readonly permissionMode?: PermissionMode;
   readonly model?: string | null;
+  readonly effort?: string | null;
   readonly sessionId?: string;
   readonly cwd?: string;
-  readonly readOnly?: boolean;
   readonly setup?: (fake: FakeServer) => void;
+  /** The Daemon's tool servers, the Plan Limit reporter and the session's attachments. */
+  readonly deps?: Omit<SessionDeps, "server">;
+  readonly open?: Partial<OpenOptions>;
 }
+
+const poll = (ready: () => boolean, describe: () => string) =>
+  Effect.promise(async () => {
+    for (let i = 0; i < 200; i++) {
+      if (ready()) return;
+      await Bun.sleep(10);
+    }
+
+    throw new Error(`timed out waiting for ${describe()}`);
+  });
 
 /** Opens a session against a fake server and runs `body`; the scope closes afterwards. */
 export const withSession = async <A>(
@@ -279,15 +346,15 @@ export const withSession = async <A>(
 
   const program = Effect.gen(function* () {
     const session = yield* openSession(
-      fake.asServer("/home/user/.polaris/opencode-server.password"),
+      { ...options.deps, server: fake.asServer("/home/user/.polaris/opencode-server.password") },
       {
-        sessionId: SessionId.make("s1"),
+        sessionId: SessionId.make("5e551011-aaaa-4bbb-8ccc-000000000001"),
         cwd: options.cwd ?? CWD,
         permissionMode: options.permissionMode ?? "supervised",
         model: options.model ?? null,
-        effort: null,
+        effort: options.effort ?? null,
         resumeCursor: options.resumeCursor ?? null,
-        readOnly: options.readOnly ?? false,
+        ...options.open,
       }
     );
 
@@ -300,22 +367,23 @@ export const withSession = async <A>(
       tag: T,
       where: (e: EventOf<T>) => boolean = () => true
     ) =>
-      Effect.promise(async () => {
-        for (let i = 0; i < 200; i++) {
-          const found = ofTag(events, tag).find(where);
-
-          if (found) return found;
-          await Bun.sleep(10);
-        }
-
-        throw new Error(`timed out waiting for ${tag}; saw ${events.map((e) => e._tag).join(",")}`);
-      });
+      poll(
+        () => ofTag(events, tag).some(where),
+        () => `${tag}; saw ${events.map((e) => e._tag).join(",")}`
+      ).pipe(Effect.map(() => ofTag(events, tag).find(where)!));
 
     const emit = (...payloads: ReadonlyArray<unknown>) => {
-      for (const payload of payloads) fake.emit(options.cwd ?? CWD, payload);
+      for (const payload of payloads) fake.emit(payload);
     };
 
-    return yield* body({ session, fake, events, emit, waitFor });
+    return yield* body({
+      session,
+      fake,
+      events,
+      emit,
+      waitFor,
+      until: (ready, what) => poll(ready, () => what),
+    });
   });
 
   const result = await Effect.runPromise(Effect.scoped(program));

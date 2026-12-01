@@ -21,7 +21,7 @@ export const reviewerShell = (
 ): ReviewerShell => {
   if (harness === "codex") return "checks";
 
-  // OpenCode has no sandbox, so its read-only ruleset denies the shell (ADR 0055).
+  // No other Harness has a sandbox: OpenCode and the ACP agents refuse the Reviewer (ADR 0055).
   if (harness !== "claude") return "none";
 
   return claudeSandbox().available ? "checks" : "none";
