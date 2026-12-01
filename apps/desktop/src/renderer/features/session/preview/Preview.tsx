@@ -266,27 +266,31 @@ const HOSTS: Readonly<Record<"default" | "setup" | "none-ready", Readonly<Record
       claude: ["ready", "2.1.283"],
       codex: ["ready", "0.157.1"],
       opencode: ["ready", "1.18.33"],
-      gemini: ["outdated", "0.21.0"],
+      antigravity: ["outdated", "1.5.0"],
       copilot: ["not-installed", null],
     },
     setup: {
       claude: ["ready", "2.1.283"],
       codex: ["needs-sign-in", "0.157.1"],
       opencode: ["not-installed", null],
-      gemini: ["outdated", "0.21.0"],
+      antigravity: ["outdated", "1.5.0"],
       copilot: ["not-installed", null],
     },
     "none-ready": {
       claude: ["outdated", "2.0.9"],
       codex: ["not-installed", null],
       opencode: ["needs-sign-in", "1.18.33"],
-      gemini: ["not-installed", null],
+      antigravity: ["not-installed", null],
       copilot: ["not-installed", null],
     },
   };
 
 const hostFor = (scene: Scene) =>
   HOSTS[scene === "setup" || scene === "none-ready" ? scene : "default"];
+
+const ALL_MODES = ["plan", "supervised", "auto-edits", "auto", "full-access"] as const;
+
+const CURSOR_MODES = ["plan", "auto-edits", "auto", "full-access"] as const;
 
 const availability = (scene: Scene) => {
   const probes = hostFor(scene);
@@ -303,6 +307,8 @@ const availability = (scene: Scene) => {
         signInKind: status === "ready" && entry.kind === "claude" ? "Claude Max" : null,
         detail: null,
         signInArgv: status === "not-installed" ? null : [...entry.setup.signInCommand],
+        // As the Daemon reports Cursor CLI's driver: no supervised (ENG-1052).
+        permissionModes: entry.kind === "cursor" ? CURSOR_MODES : ALL_MODES,
       };
     }),
     checkedAt: "2026-09-30T00:00:00.000Z",

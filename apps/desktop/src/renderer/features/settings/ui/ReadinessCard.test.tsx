@@ -60,6 +60,7 @@ const availability = (
   olderThanTested: null,
   detail: null,
   signInArgv: [`/opt/${harness}`, login],
+  permissionModes: ["plan", "supervised", "auto-edits", "auto", "full-access"],
 });
 
 const reported = (

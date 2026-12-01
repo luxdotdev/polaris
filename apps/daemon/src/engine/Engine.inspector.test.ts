@@ -133,17 +133,17 @@ test("an Inspector's Harness opens read-only with its verdict server, and its ap
 });
 
 test("a Harness that can't hold an Inspector to its checkout never opens for one", async () => {
-  const gemini = makeFakeDriver("gemini", { constellations: true });
+  const antigravity = makeFakeDriver("antigravity", { constellations: true });
 
   await Effect.runPromise(
     Effect.gen(function* () {
-      yield* inspect("gemini");
+      yield* inspect("antigravity");
       const model = yield* waitFor((m) => m.sessions.get(INSPECTOR)?.session.state === "failed");
 
-      expect(gemini.sessions).toEqual([]);
+      expect(antigravity.sessions).toEqual([]);
       expect(model.sessions.get(INSPECTOR)!.session.lastError).toBe(
-        "Gemini CLI can't keep an inspector to its checkout. Choose Claude Code or Codex as the inspector in Settings → Constellations."
+        "Antigravity CLI can't keep an inspector to its checkout. Choose Claude Code or Codex as the inspector in Settings → Constellations."
       );
-    }).pipe(Effect.provide(world(gemini)))
+    }).pipe(Effect.provide(world(antigravity)))
   );
 });

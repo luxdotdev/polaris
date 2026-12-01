@@ -1,7 +1,7 @@
 import type { OpenOptions } from "../../harness/HarnessDriver.ts";
 import { visualizeGuidance } from "@polaris/visualization";
 
-export const POLARIS_PREAMBLE_VERSION = 5;
+export const POLARIS_PREAMBLE_VERSION = 6;
 
 type InstructionOptions = Pick<OpenOptions, "readOnly" | "constellation" | "constellations">;
 
@@ -67,4 +67,4 @@ export const polarisInstructions = (options: InstructionOptions): string =>
     .join("\n\n");
 
 export const polarisContextWithoutTools = () =>
-  `${polarisPreamble({})}\nConstellations need Codex, Claude Code or an ACP Harness that takes HTTP MCP servers.`;
+  `${polarisPreamble({})}\nConstellations need Codex, Claude Code, OpenCode or an ACP Harness.`;

@@ -17,6 +17,7 @@ const availability = (
   olderThanTested: null,
   detail: null,
   signInArgv: status === "not-installed" ? null : [`/usr/local/bin/${harness}`, "login"],
+  permissionModes: ["plan", "supervised", "auto-edits", "auto", "full-access"],
 });
 
 const reported = (

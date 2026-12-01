@@ -15,7 +15,6 @@ import { toolItem as claudeToolItem } from "../harness/claude/translate.ts";
 import { toTurnItem } from "../harness/codex/mapping.ts";
 import { type Json, ThreadItem } from "../harness/codex/protocol.ts";
 import { toolItem as opencodeToolItem } from "../harness/opencode/mapping.ts";
-import { ToolPart } from "../harness/opencode/protocol.ts";
 
 const ref = new ToolCallReference({
   hostId: HOST,
@@ -48,8 +47,7 @@ const forged = { command: "bun test", exitCode: 0, output: "3 pass" };
 
 const codex = (raw: Json) => toTurnItem(Schema.decodeUnknownSync(ThreadItem)(raw))!;
 
-const opencode = (part: typeof ToolPart.Encoded) =>
-  opencodeToolItem(Schema.decodeUnknownSync(ToolPart)(part), "/repo")!;
+const opencode = (call: Parameters<typeof opencodeToolItem>[0]) => opencodeToolItem(call, "/repo");
 
 const claude = (
   name: string,
@@ -146,20 +144,14 @@ describe("a Verified receipt", () => {
       ),
     ],
     [
-      "OpenCode's bash tool",
+      "OpenCode's shell tool",
       opencode({
         id: "check",
-        sessionID: "s",
-        messageID: "m",
-        type: "tool",
-        callID: "c",
-        tool: "bash",
-        state: {
-          status: "completed",
-          input: { command: "bun test" },
-          output: "3 pass",
-          metadata: { output: "3 pass", exit: 0 },
-        },
+        name: "shell",
+        input: { command: "bun test" },
+        output: "3 pass",
+        metadata: { status: "completed", exit: 0 },
+        status: "completed",
       }),
     ],
   ])("accepts %s that exited 0", (_, item) => {

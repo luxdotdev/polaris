@@ -33,8 +33,10 @@ const FOLDERS: Readonly<Record<KnownHarnessKind, (at: SkillHome) => string>> = {
   codex: ({ home }) => join(home, ".agents", "skills"),
   opencode: ({ home, env }) =>
     join(set(env.XDG_CONFIG_HOME) ?? join(home, ".config"), "opencode", "skills"),
-  gemini: ({ home }) => join(home, ".gemini", "skills"),
+  // agy reads `~/.agents/skills`, as Codex does (its commands list the skills there).
+  antigravity: ({ home }) => join(home, ".agents", "skills"),
   copilot: ({ home }) => join(home, ".copilot", "skills"),
+  cursor: ({ home }) => join(home, ".cursor", "skills"),
 };
 
 /** The skill folders to write for `harness`; an unknown or absent one gets Claude's and Codex's. */

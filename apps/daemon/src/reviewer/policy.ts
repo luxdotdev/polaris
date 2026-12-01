@@ -21,7 +21,8 @@ export const reviewerShell = (
 ): ReviewerShell => {
   if (harness === "codex") return "checks";
 
-  if (harness !== "claude") return "git";
+  // No other Harness has a sandbox: OpenCode and the ACP agents refuse the Reviewer (ADR 0055).
+  if (harness !== "claude") return "none";
 
   return claudeSandbox().available ? "checks" : "none";
 };

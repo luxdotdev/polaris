@@ -1,6 +1,6 @@
 /**
  * Hands-on check of OpenCode live co-attach: the OpenCode driver and the real
- * `opencode attach` TUI in a PTY, on OpenCode Zen's free tier (no credentials;
+ * `opencode --server` TUI in a PTY, on OpenCode Zen's free tier (no credentials;
  * the server and the TUI run with throwaway XDG directories):
  *
  *   POLARIS_E2E_OPENCODE_TUI=1 bun --cwd apps/daemon scripts/e2e-opencode-tui.ts
@@ -12,7 +12,7 @@
  *    command runs and the Turn ends completed.
  * 4. Closing the session stops the server.
  *
- * `POLARIS_OPENCODE` picks the binary (Zen's free tier needs OpenCode ≥ 1.18).
+ * `POLARIS_OPENCODE` picks the binary (OpenCode 2.4.3 or newer).
  * Evidence goes to `POLARIS_E2E_OUT` (default: a temp dir, printed at the end).
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

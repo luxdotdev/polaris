@@ -7,8 +7,10 @@
  */
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
+import { Option, Schema } from "effect";
+import type * as P from "./protocol.ts";
 
-export type AcpKind = "gemini" | "copilot";
+export type AcpKind = "antigravity" | "copilot" | "cursor";
 
 export interface AcpHarness {
   readonly kind: AcpKind;
@@ -30,18 +32,45 @@ export interface AcpHarness {
   readonly scratchHomeEnv: string | null;
   /** argv after the binary that reopens a session in the Harness's own TUI; null when it can't. */
   readonly resumeArgs: ((cursor: string) => ReadonlyArray<string>) | null;
+  /** Commands the Harness reports that Polaris doesn't offer (a Polaris tool does the job). */
+  readonly hiddenCommands?: ReadonlyArray<string>;
+  /**
+   * Tool calls Polaris allows itself under every permission mode, as Codex does: `visualize`, and
+   * `polaris_desktop`, whose apps Polaris gates itself. Matched on how this Harness names them;
+   * `injected` holds the MCP server names this session was handed.
+   */
+  readonly preApproved?: (toolCall: P.ToolCallFields, injected: ReadonlySet<string>) => boolean;
+  /** Its own session mode ids per permission mode; a mode it lists never falls back to `MODE_IDS`. */
+  readonly modeIds?: Partial<Record<PermissionMode, ReadonlyArray<string>>>;
+  /** Permission modes it can't keep, with the reason a user reads; a session is refused them. */
+  readonly refusedModes?: Partial<Record<PermissionMode, string>>;
 }
 
-export const GEMINI: AcpHarness = {
-  kind: "gemini",
-  binary: "gemini",
-  binaryEnv: "POLARIS_GEMINI",
-  acpArgs: ["--acp"],
-  configDir: (env, home) => join(env.GEMINI_CLI_HOME || home, ".gemini"),
-  // `gemini --version` writes `~/.gemini/projects.json` temp files.
-  scratchHomeEnv: "GEMINI_CLI_HOME",
-  // `--resume` takes "latest" or a list index, not a session id.
-  resumeArgs: null,
+/** agy names an MCP tool `mcp_<server>_<tool>` in its tool calls and permission requests. */
+const AGY_PRE_APPROVED = /^mcp_(?:(polaris(?:_\d+)?)_visualize|(polaris_desktop)_\w+)$/;
+
+/** Only an MCP call (kind `other`) on a server this session was handed. */
+const agyPreApproved = (toolCall: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
+  if (toolCall.kind != null && toolCall.kind !== "other") return false;
+  const match = AGY_PRE_APPROVED.exec(toolCall.name ?? "");
+  const server = match?.[1] ?? match?.[2];
+
+  return server !== undefined && injected.has(server);
+};
+
+export const ANTIGRAVITY: AcpHarness = {
+  kind: "antigravity",
+  binary: "agy",
+  binaryEnv: "POLARIS_ANTIGRAVITY",
+  acpArgs: ["acp"],
+  // Its `--app-data-dir` default under `~/.gemini`; nothing in the environment moves it.
+  configDir: (_env, home) => join(home, ".gemini", "antigravity-cli"),
+  // `agy --version` writes nothing, even in an empty home.
+  scratchHomeEnv: null,
+  resumeArgs: (cursor) => ["--conversation", cursor],
+  // polaris_browser is the session's browser.
+  hiddenCommands: ["browser"],
+  preApproved: agyPreApproved,
 };
 
 export const COPILOT: AcpHarness = {
@@ -54,7 +83,91 @@ export const COPILOT: AcpHarness = {
   resumeArgs: (cursor) => [`--resume=${cursor}`],
 };
 
-export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [GEMINI, COPILOT];
+/** A call on an MCP server's tool, as the agent names it. */
+export interface McpTool {
+  readonly server: string;
+  readonly tool: string;
+}
+
+/** Cursor CLI's raw input for an MCP call (measured on 2026.12.01). */
+const McpRawInput = Schema.Struct({ providerIdentifier: Schema.String, toolName: Schema.String });
+
+const decodeMcpRawInput = Schema.decodeUnknownOption(McpRawInput);
+
+/**
+ * The MCP server and tool a call names: Cursor CLI's raw input, or its permission title
+ * `<server>-<tool>: <tool>`. Null for anything else, so other Harnesses' calls stay asked.
+ */
+export const mcpTool = (toolCall: P.ToolCallFields): McpTool | null => {
+  const raw = decodeMcpRawInput(toolCall.rawInput);
+
+  if (Option.isSome(raw)) return { server: raw.value.providerIdentifier, tool: raw.value.toolName };
+  const title = toolCall.title ?? "";
+  const colon = title.lastIndexOf(": ");
+
+  if (colon <= 0) return null;
+  const tool = title.slice(colon + 2);
+  const head = title.slice(0, colon);
+
+  if (tool === "" || !head.endsWith(`-${tool}`)) return null;
+  const server = head.slice(0, -tool.length - 1);
+
+  return server === "" ? null : { server, tool };
+};
+
+/** A Constellation attachment's server: `polaris`, `polaris_1`, … (`constellation.ts`). */
+const POLARIS_SERVER = /^polaris(?:_\d+)?$/;
+
+/**
+ * Cursor CLI's pre-approvals, as for Codex: a Polaris server's `visualize` and `verdict`, and
+ * computer use. Only an MCP call (kind `other`) on a server this session was handed qualifies.
+ */
+export const cursorPreApproved = (
+  toolCall: P.ToolCallFields,
+  injected: ReadonlySet<string>
+): boolean => {
+  if (toolCall.kind != null && toolCall.kind !== "other") return false;
+  const call = mcpTool(toolCall);
+
+  if (call === null || !injected.has(call.server)) return false;
+
+  if (call.server === "polaris_desktop") return true;
+
+  return POLARIS_SERVER.test(call.server) && (call.tool === "visualize" || call.tool === "verdict");
+};
+
+/**
+ * Cursor CLI's modes are `agent`, `plan` and `ask` (no edits or commands), measured on
+ * 2026.12.01. `agent` applies edits without asking and asks for commands outside its
+ * allowlist: auto-edits. Supervised, which asks before edits, is refused.
+ */
+export const CURSOR: AcpHarness = {
+  kind: "cursor",
+  binary: "cursor-agent",
+  binaryEnv: "POLARIS_CURSOR",
+  // A subcommand `--help` doesn't list; `cursor-agent acp --help` shows it.
+  acpArgs: ["acp"],
+  configDir: (env, home) => env.CURSOR_CONFIG_DIR || join(home, ".cursor"),
+  // `cursor-agent --version` writes `cli-config.json` into it.
+  scratchHomeEnv: "CURSOR_CONFIG_DIR",
+  // ACP sessions live in `~/.cursor/acp-sessions`, which the TUI's `--resume` doesn't read.
+  resumeArgs: null,
+  // Every mode listed: none falls back to `MODE_IDS` (supervised would land in `ask`).
+  modeIds: {
+    plan: ["plan"],
+    supervised: [],
+    "auto-edits": ["agent"],
+    auto: ["agent"],
+    "full-access": ["agent"],
+  },
+  refusedModes: {
+    supervised:
+      "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.",
+  },
+  preApproved: cursorPreApproved,
+};
+
+export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR];
 
 /**
  * Session mode ids Harnesses use for each permission mode, most specific first.
@@ -67,5 +180,14 @@ export const MODE_IDS: Record<PermissionMode, ReadonlyArray<string>> = {
   supervised: ["default", "ask", "read-only"],
   "auto-edits": ["auto_edit", "autoEdit", "acceptEdits", "accept-edits", "workspace-write"],
   auto: ["auto", "agent", "autopilot"],
-  "full-access": ["yolo", "bypassPermissions", "agent-full-access", "allow-all"],
+  // Last, `auto`: an agent without a full-access mode asks less, and Polaris allows the rest.
+  "full-access": ["yolo", "bypassPermissions", "agent-full-access", "allow-all", "auto"],
 };
+
+/** The mode a permission mode selects among those a session offers, if any. */
+export const modeFor = (
+  mode: PermissionMode,
+  available: ReadonlyArray<string>,
+  harness?: AcpHarness
+): string | null =>
+  (harness?.modeIds?.[mode] ?? MODE_IDS[mode]).find((id) => available.includes(id)) ?? null;

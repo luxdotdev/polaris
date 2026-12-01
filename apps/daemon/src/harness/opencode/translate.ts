@@ -1,50 +1,67 @@
 /**
- * Turns one OpenCode session's `/event` payloads into `HarnessEvent`s, and
- * keeps what that needs: the Turn in flight and the open approvals.
+ * Turns `/api/event` payloads into `HarnessEvent`s for one OpenCode session and its
+ * child sessions, and keeps what that needs: the Turn in flight, the tool calls still
+ * running and the open approvals.
  *
- * OpenCode has no Turn id. A Turn is the run from a user message while the
- * session is idle to the next `session.idle`; a user message while one is in
- * flight (Polaris's `steer`, or a message typed in `opencode attach`) joins it.
+ * OpenCode has no Turn id. A Turn is one run of the session's agent, from
+ * `session.execution.started` to the `succeeded`, `failed` or `interrupted` that ends it;
+ * a message sent while it runs (Polaris's `steer`, or one typed in the TUI) joins it.
  */
-import { RequestId, TurnId, TurnItem } from "@polaris/protocol";
+import { RequestId, TurnId, TurnItem, TurnTrigger } from "@polaris/protocol";
 import { HarnessEvent } from "../HarnessDriver.ts";
-import {
-  isPlaceholderTitle,
-  permissionPrompt,
-  planItem,
-  questionPrompt,
-  toolItem,
-} from "./mapping.ts";
-import * as P from "./protocol.ts";
+import { steerItem } from "../userMessage.ts";
 import { OpenCodeContext } from "./context.ts";
+import { failureStatus, formPrompt, permissionPrompt, type ToolCall, toolItem } from "./mapping.ts";
+import * as P from "./protocol.ts";
+import { OpenCodeSubagents, type SubagentScope } from "./subagents.ts";
 
 const decodeEnvelope = P.decoder(P.Envelope);
 
-const decodeSessionUpdated = P.decoder(P.SessionUpdated);
+const decodeSession = P.decoder(P.SessionEvent);
 
-const decodeMessageUpdated = P.decoder(P.MessageUpdated);
+const decodeCreated = P.decoder(P.SessionCreated);
 
-const decodePartUpdated = P.decoder(P.PartUpdated);
+const decodeRenamed = P.decoder(P.SessionRenamed);
 
-const decodePart = P.decoder(P.Part);
+const decodeEnqueued = P.decoder(P.InboxEnqueued);
 
-const decodePartDelta = P.decoder(P.PartDelta);
+const decodeInboxPayload = P.decoder(P.InboxPayload);
 
-const decodeStatus = P.decoder(P.SessionStatusChanged);
+const decodeReport = P.decoder(P.SubagentReport);
 
-const decodeIdle = P.decoder(P.SessionIdle);
+const decodeFailed = P.decoder(P.ExecutionFailed);
 
-const decodeError = P.decoder(P.SessionError);
+const decodeStepStarted = P.decoder(P.StepStarted);
 
-const decodeCompacted = P.decoder(P.SessionCompacted);
+const decodeStepEnded = P.decoder(P.StepEnded);
+
+const decodeContentStarted = P.decoder(P.ContentStarted);
+
+const decodeContentDelta = P.decoder(P.ContentDelta);
+
+const decodeContentEnded = P.decoder(P.ContentEnded);
+
+const decodeToolInputStarted = P.decoder(P.ToolInputStarted);
+
+const decodeToolCalled = P.decoder(P.ToolCalled);
+
+const decodeToolProgress = P.decoder(P.ToolProgress);
+
+const decodeToolSuccess = P.decoder(P.ToolSuccess);
+
+const decodeToolFailed = P.decoder(P.ToolFailed);
+
+const decodeCompactionEnded = P.decoder(P.CompactionEnded);
 
 const decodePermission = P.decoder(P.PermissionRequest);
 
 const decodePermissionReplied = P.decoder(P.PermissionReplied);
 
-const decodeQuestion = P.decoder(P.QuestionRequest);
+const decodeFormCreated = P.decoder(P.FormCreated);
 
-const decodeQuestionResolved = P.decoder(P.QuestionResolved);
+const decodeFormSettled = P.decoder(P.FormSettled);
+
+const decodeSubagentInput = P.decoder(P.SubagentInput);
 
 /** Hoisted: the taggedEnum accessor builds a new constructor on every property read. */
 const { ItemDelta } = HarnessEvent;
@@ -53,34 +70,38 @@ export interface ActiveTurn {
   readonly id: TurnId;
   /** `TurnStarted` has gone out (Turns Polaris sends are announced by the engine). */
   announced: boolean;
-  /** OpenCode has taken it up; a `session.idle` before that belongs to the previous run. */
+  /** OpenCode's agent runs it; a Turn Polaris sent begins at `session.execution.started`. */
   begun: boolean;
-  aborted: boolean;
-  error: string | null;
-  plan: TurnItem | null;
-  /** The Model and variant Polaris sent it with, reused when steering; null for foreign Turns. */
-  readonly model: { readonly providerID: string; readonly modelID: string } | null;
-  readonly variant: string | null;
 }
 
+/** An approval OpenCode waits on, and the session (ours or a child's) that asked. */
 export type OpenRequest =
-  | { readonly type: "permission"; readonly openId: string }
-  | { readonly type: "question"; readonly openId: string; readonly request: P.QuestionRequest };
+  | { readonly type: "permission"; readonly openId: string; readonly sessionId: string }
+  | {
+      readonly type: "form";
+      readonly openId: string;
+      readonly sessionId: string;
+      readonly form: P.FormInfo;
+    };
 
 export interface Translator {
-  /** Handles one `/event` payload; payloads for other sessions are ignored. */
+  /** Handles one `/api/event` payload; payloads for other sessions are ignored. */
   readonly handle: (payload: P.Payload) => void;
+  /** Whether an event's text names this session or a child of it, before it is parsed. */
+  readonly concerns: (raw: string) => boolean;
   readonly setSessionId: (sessionId: string) => void;
+  /** This session's id and its children's: whose tool calls may use its Daemon tools. */
+  readonly sessionIds: () => ReadonlyArray<string>;
   readonly turn: () => ActiveTurn | null;
-  /** A Turn Polaris is about to send; it begins when OpenCode records its user message. */
-  readonly beginLocalTurn: (turn: Pick<ActiveTurn, "id" | "model" | "variant">) => void;
+  /** A Turn Polaris is about to send; it begins when OpenCode's agent starts running. */
+  readonly beginLocalTurn: (turn: Pick<ActiveTurn, "id">) => void;
   readonly abandonLocalTurn: (turnId: TurnId) => void;
-  /** A local Turn OpenCode never took up failed to start: it ends `failed` with `error`. */
-  readonly failLocalTurn: (turnId: TurnId, error: string) => void;
-  /** OpenCode was already busy when Polaris attached (a Turn started in the terminal). */
+  /** OpenCode was already running when Polaris attached (a Turn started in the terminal). */
   readonly adoptRunningTurn: () => void;
+  /** An inbox item Polaris is about to send, so its `enqueued` event isn't read as the TUI's. */
+  readonly sending: (inboxId: string) => void;
   readonly openPermission: (request: P.PermissionRequest) => void;
-  readonly openQuestion: (request: P.QuestionRequest) => void;
+  readonly openForm: (form: P.FormInfo) => void;
   /** Takes an open request to answer it; its later `replied` event is then not a withdrawal. */
   readonly takeRequest: (requestId: RequestId) => OpenRequest | null;
   /** The context window's use, reported as `ContextUsed`. */
@@ -91,6 +112,19 @@ const newTurnId = () => TurnId.make(crypto.randomUUID());
 
 const newRequestId = () => RequestId.make(crypto.randomUUID());
 
+/** Whose event it is: the session's own, or one of its Subagents'. */
+type Scope = { readonly own: true } | (SubagentScope & { readonly own: false });
+
+const OWN: Scope = { own: true };
+
+type Ending = "completed" | "failed" | "interrupted";
+
+interface OpenCall {
+  name: string;
+  input: P.Metadata;
+  metadata: P.Metadata;
+}
+
 export const translatorFor = (
   cwd: string,
   emit: (event: HarnessEvent) => void,
@@ -98,140 +132,229 @@ export const translatorFor = (
 ): Translator => {
   let sessionId = initialSessionId;
   let turn: ActiveTurn | null = null;
-  let title: string | null = null;
   let errors = 0;
-  const userMessages = new Set<string>();
+  /** What the next run nobody sent from here was started by: a typed prompt, or a Subagent's report. */
+  let next: { readonly prompt: string | null; readonly report: string | null } | null = null;
+  const sent = new Set<string>();
+  const calls = new Map<string, OpenCall>();
+  /** Each session's `subagent` calls whose child session hasn't appeared yet, oldest first. */
+  const spawning = new Map<string, Array<string>>();
+  const reasoningStarted = new Map<string, number>();
   const pending = new Map<RequestId, OpenRequest>();
   const byOpenId = new Map<string, RequestId>();
   const context = new OpenCodeContext();
+  const subagents = new OpenCodeSubagents();
 
-  const ours = <T extends { readonly sessionID?: string | undefined }>(p: T | null): p is T =>
-    p !== null && sessionId !== null && p.sessionID === sessionId;
+  const scopeOf = (id: string): Scope | null => {
+    if (sessionId === null) return null;
+
+    if (id === sessionId) return OWN;
+    const scope = subagents.scopeOf(id);
+
+    return scope === undefined ? null : { ...scope, own: false };
+  };
 
   const newTurn = (): ActiveTurn => ({
     id: newTurnId(),
     announced: false,
     begun: true,
-    aborted: false,
-    error: null,
-    plan: null,
-    model: null,
-    variant: null,
   });
 
   const announce = (active: ActiveTurn, prompt: string | null) => {
     active.announced = true;
-    emit(HarnessEvent.TurnStarted({ turnId: active.id, prompt }));
-  };
+    const report = next?.report ?? null;
+    next = null;
 
-  /** The Turn an event belongs to, starting (and announcing) a foreign one if none is in flight. */
-  const current = (): ActiveTurn => {
-    turn ??= newTurn();
-
-    if (!turn.announced) announce(turn, null);
-
-    return turn;
-  };
-
-  const onUserMessage = (messageId: string) => {
-    if (userMessages.has(messageId)) return;
-    userMessages.add(messageId);
-
-    if (turn === null) turn = newTurn();
-    else turn.begun = true;
-  };
-
-  const onUserText = (part: typeof P.TextPart.Type) => {
-    if (turn !== null && !turn.announced && part.synthetic !== true) announce(turn, part.text);
-  };
-
-  const onIdle = () => {
-    const active = turn;
-
-    if (active === null || !active.begun) return;
-    turn = null;
-
-    if (active.plan !== null)
-      emit(HarnessEvent.ItemCompleted({ turnId: active.id, item: active.plan }));
-
-    if (!active.announced) announce(active, null);
-    const status = active.aborted ? "interrupted" : active.error === null ? "completed" : "failed";
-    emit(
-      HarnessEvent.TurnEnded({
-        turnId: active.id,
-        status,
-        error: active.aborted ? null : active.error,
-      })
-    );
-  };
-
-  const onText = (part: typeof P.TextPart.Type | typeof P.ReasoningPart.Type) => {
-    if (part.type === "text" && (part.synthetic === true || part.ignored === true)) return;
-
-    if (part.time?.end === undefined || part.text.trim() === "") return;
-
-    const item =
-      part.type === "text"
-        ? TurnItem.cases.AssistantMessage.make({ id: part.id, text: part.text })
-        : TurnItem.cases.Reasoning.make({
-            id: part.id,
-            text: part.text,
-            startedAt: new Date(part.time.start).toISOString(),
-            endedAt: new Date(part.time.end).toISOString(),
-          });
-
-    emit(HarnessEvent.ItemCompleted({ turnId: current().id, item }));
-  };
-
-  const onTool = (part: P.ToolPart) => {
-    const active = current();
-
-    if (part.tool === "todowrite") {
-      const plan = planItem(`${active.id}:plan`, part.state.input);
-
-      if (plan === null) return;
-      active.plan = plan;
-      emit(HarnessEvent.ItemUpdated({ turnId: active.id, item: plan }));
+    if (report === null) {
+      emit(HarnessEvent.TurnStarted({ turnId: active.id, prompt }));
 
       return;
     }
 
-    const item = toolItem(part, cwd);
-
-    if (item === null) return;
-    const running = part.state.status === "running";
+    const { tasks, changed } = subagents.takeReport(report);
+    emit(changed);
     emit(
-      running
-        ? HarnessEvent.ItemUpdated({ turnId: active.id, item })
-        : HarnessEvent.ItemCompleted({ turnId: active.id, item })
+      HarnessEvent.TurnStarted({
+        turnId: active.id,
+        prompt: null,
+        trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks }),
+      })
     );
   };
 
-  const onUserPart = (part: P.Part) => {
-    if (part.type === "text") onUserText(part);
-    else if (part.type === "compaction") context.compactionStarted(part.auto);
+  /** The Turn an event of ours belongs to, starting (and announcing) a foreign one if none is in flight. */
+  const current = (): ActiveTurn => {
+    turn ??= newTurn();
+
+    if (!turn.announced) announce(turn, next?.prompt ?? null);
+
+    return turn;
   };
 
-  const onAssistantPart = (part: P.Part) => {
-    if (part.type === "tool") onTool(part);
-    else if (part.type === "text" || part.type === "reasoning") onText(part);
-    else if (part.type === "step-finish") {
-      const report = context.stepFinished(part);
+  const turnOf = (scope: Scope) => (scope.own ? current().id : scope.turnId);
 
-      if (report !== null) emit(report);
+  const asking = (scope: Scope) => (scope.own ? {} : { subagentId: scope.subagentId });
+
+  const completed = (scope: Scope, item: TurnItem) =>
+    emit(HarnessEvent.ItemCompleted({ turnId: turnOf(scope), item, ...asking(scope) }));
+
+  /** Requests a session's run left open are gone with it: OpenCode says nothing of them. */
+  const withdrawFor = (id: string) => {
+    for (const [requestId, request] of pending) {
+      if (request.sessionId !== id) continue;
+      pending.delete(requestId);
+      byOpenId.delete(request.openId);
+      emit(HarnessEvent.ApprovalWithdrawn({ requestId }));
     }
   };
 
-  const onPart = (properties: P.Payload) => {
-    const update = decodePartUpdated(properties);
+  const end = (status: Ending, error: string | null) => {
+    const active = turn;
 
-    if (!ours(update)) return;
-    const part = decodePart(update.part);
+    if (active === null || !active.begun || sessionId === null) return;
+    turn = null;
+    withdrawFor(sessionId);
 
-    if (part === null) return;
+    if (!active.announced) announce(active, null);
 
-    if (userMessages.has(part.messageID)) onUserPart(part);
-    else onAssistantPart(part);
+    if (error !== null)
+      emit(
+        HarnessEvent.ItemCompleted({
+          turnId: active.id,
+          item: TurnItem.cases.Error.make({ id: `${active.id}:error:${++errors}`, message: error }),
+        })
+      );
+    emit(HarnessEvent.TurnEnded({ turnId: active.id, status, error }));
+  };
+
+  const ended = (id: string, status: Ending, error: string | null) => {
+    const scope = scopeOf(id);
+
+    if (scope === null) return;
+
+    if (scope.own) end(status, error);
+    else {
+      withdrawFor(id);
+
+      for (const event of subagents.ended(id, status)) emit(event);
+    }
+  };
+
+  const onStarted = () => {
+    if (turn === null) {
+      turn = newTurn();
+      announce(turn, next?.prompt ?? null);
+    } else {
+      turn.begun = true;
+      next = null;
+    }
+  };
+
+  /** A message in our inbox Polaris didn't send: typed in the TUI, or a Subagent's report. */
+  const onEnqueued = (p: typeof P.InboxEnqueued.Type) => {
+    if (sent.delete(p.inboxID)) return;
+    const payload = decodeInboxPayload(p.item.payload);
+    const text = payload?.text ?? null;
+
+    if (p.item.type === "synthetic") {
+      const report = decodeReport(payload?.metadata);
+
+      if (report !== null) next = { prompt: null, report: report.childID };
+
+      return;
+    }
+
+    // A command of ours enqueues its expanded text under an id OpenCode chose.
+    const awaited = turn !== null && !turn.begun;
+
+    if (p.item.type !== "user" || text === null || awaited) return;
+
+    if (turn?.begun === true)
+      emit(HarnessEvent.ItemCompleted({ turnId: turn.id, item: steerItem(p.inboxID, text) }));
+    else next = { prompt: text, report: null };
+  };
+
+  const callKey = (id: string, callId: string) => `${id}:${callId}`;
+
+  const toolCall = (callId: string, call: OpenCall, rest: Pick<ToolCall, "status" | "output">) =>
+    toolItem(
+      { id: callId, name: call.name, input: call.input, metadata: call.metadata, ...rest },
+      cwd
+    );
+
+  const onToolCalled = (scope: Scope, p: typeof P.ToolCalled.Type) => {
+    const call = calls.get(callKey(p.sessionID, p.id));
+
+    if (call === undefined) return;
+    call.input = p.input;
+
+    if (call.name === "subagent")
+      spawning.set(p.sessionID, [...(spawning.get(p.sessionID) ?? []), p.id]);
+    emit(
+      HarnessEvent.ItemUpdated({
+        turnId: turnOf(scope),
+        item: toolCall(p.id, call, { status: "running", output: null }),
+        ...asking(scope),
+      })
+    );
+  };
+
+  const onToolEnded = (
+    scope: Scope,
+    p: {
+      readonly sessionID: string;
+      readonly id: string;
+      readonly metadata?: OpenCall["metadata"] | undefined;
+    },
+    rest: Pick<ToolCall, "status" | "output">
+  ) => {
+    const key = callKey(p.sessionID, p.id);
+    const call = calls.get(key);
+
+    if (call === undefined) return;
+    calls.delete(key);
+    call.metadata = { ...call.metadata, ...p.metadata };
+    completed(scope, toolCall(p.id, call, rest));
+  };
+
+  const onChildCreated = (p: typeof P.SessionCreated.Type) => {
+    const parent = p.parentID === undefined ? null : scopeOf(p.parentID);
+
+    if (parent === null || p.parentID === undefined) return;
+    const parentItemId = spawning.get(p.parentID)?.shift() ?? null;
+
+    const asked =
+      parentItemId === null
+        ? null
+        : decodeSubagentInput(calls.get(callKey(p.parentID, parentItemId))?.input);
+
+    const started = subagents.started(p.sessionID, turnOf(parent), parentItemId, {
+      title: p.title ?? asked?.description ?? "Subagent",
+      agent: p.agent ?? asked?.agent ?? null,
+      model: p.model === undefined ? null : `${p.model.providerID}/${p.model.id}`,
+    });
+
+    for (const event of started) emit(event);
+  };
+
+  const contentId = (p: typeof P.ContentStarted.Type, kind: "text" | "reasoning") =>
+    `${p.assistantMessageID}:${kind}:${p.ordinal}`;
+
+  const onReasoningEnded = (scope: Scope, p: typeof P.ContentEnded.Type, at: number) => {
+    const id = contentId(p, "reasoning");
+    const started = reasoningStarted.get(id) ?? at;
+    reasoningStarted.delete(id);
+
+    if (p.text.trim() === "") return;
+    completed(
+      scope,
+      TurnItem.cases.Reasoning.make({
+        id,
+        text: p.text,
+        startedAt: new Date(started).toISOString(),
+        endedAt: new Date(at).toISOString(),
+      })
+    );
   };
 
   const resolved = (openId: string) => {
@@ -246,189 +369,240 @@ export const translatorFor = (
 
   const open = (
     request: OpenRequest,
-    prompt: ReturnType<typeof questionPrompt> | ReturnType<typeof permissionPrompt>
+    prompt: ReturnType<typeof formPrompt> | ReturnType<typeof permissionPrompt>
   ) => {
-    if (byOpenId.has(request.openId)) return;
+    const scope = scopeOf(request.sessionId);
+
+    if (scope === null || byOpenId.has(request.openId)) return;
     const requestId = newRequestId();
     pending.set(requestId, request);
     byOpenId.set(request.openId, requestId);
     emit(
       HarnessEvent.ApprovalRequested({
-        turnId: current().id,
+        turnId: turnOf(scope),
         requestId,
         kind: prompt.kind,
         title: prompt.title,
         detail: prompt.detail,
         options: "options" in prompt ? prompt.options : [],
         questions: "questions" in prompt ? prompt.questions : [],
+        ...asking(scope),
       })
     );
   };
 
   const openPermission = (request: P.PermissionRequest) =>
-    open({ type: "permission", openId: request.id }, permissionPrompt(request));
-
-  const openQuestion = (request: P.QuestionRequest) =>
-    open({ type: "question", openId: request.id, request }, questionPrompt(request));
-
-  const onError = (properties: P.Payload) => {
-    const p = decodeError(properties);
-
-    if (!ours(p) || p.error === undefined) return;
-
-    if (p.error.name === "MessageAbortedError") {
-      if (turn !== null) turn.aborted = true;
-
-      return;
-    }
-
-    const message = p.error.data?.message ?? p.error.name;
-    const active = current();
-    active.error = message;
-    emit(
-      HarnessEvent.ItemCompleted({
-        turnId: active.id,
-        item: TurnItem.cases.Error.make({ id: `${active.id}:error:${++errors}`, message }),
-      })
+    open(
+      { type: "permission", openId: request.id, sessionId: request.sessionID },
+      permissionPrompt(request)
     );
-  };
 
-  const handlers = new Map<string, (properties: P.Payload) => void>([
+  const openForm = (form: P.FormInfo) =>
+    open({ type: "form", openId: form.id, sessionId: form.sessionID, form }, formPrompt(form));
+
+  /** Handlers for events of our session or a child's, given whose it is. */
+  const scoped =
+    <T extends { readonly sessionID: string }>(
+      decode: (data: P.Payload) => T | null,
+      handle: (scope: Scope, p: T, at: number) => void
+    ) =>
+    (data: P.Payload, at: number) => {
+      const p = decode(data);
+      const scope = p === null ? null : scopeOf(p.sessionID);
+
+      if (p !== null && scope !== null) handle(scope, p, at);
+    };
+
+  /** Handlers for events of our own session only. */
+  const own = <T extends { readonly sessionID: string }>(
+    decode: (data: P.Payload) => T | null,
+    handle: (p: T) => void
+  ) => scoped(decode, (scope, p) => scope.own && handle(p));
+
+  const handlers = new Map<string, (data: P.Payload, at: number) => void>([
     [
-      "session.updated",
-      (properties) => {
-        const p = decodeSessionUpdated(properties);
+      "session.created",
+      (data) => {
+        const p = decodeCreated(data);
 
-        if (!ours(p) || p.info.title === title) return;
-        title = p.info.title;
-
-        if (!isPlaceholderTitle(title)) emit(HarnessEvent.TitleSuggested({ title }));
+        if (p !== null) onChildCreated(p);
       },
     ],
     [
-      "message.updated",
-      (properties) => {
-        const p = decodeMessageUpdated(properties);
-
-        if (!ours(p)) return;
-
-        if (p.info.role === "user") onUserMessage(p.info.id);
-        else {
-          context.assistantMessage(p.info);
-          current();
-        }
-      },
+      "session.renamed",
+      own(decodeRenamed, (p) => emit(HarnessEvent.TitleSuggested({ title: p.title }))),
     ],
-    ["message.part.updated", onPart],
+    ["session.inbox.enqueued", own(decodeEnqueued, onEnqueued)],
+    ["session.execution.started", own(decodeSession, onStarted)],
     [
-      "message.part.delta",
-      (properties) => {
-        const p = decodePartDelta(properties);
+      "session.execution.succeeded",
+      (data) => {
+        const p = decodeSession(data);
 
-        if (!ours(p) || p.field !== "text" || userMessages.has(p.messageID)) return;
-        emit(ItemDelta({ turnId: current().id, itemId: p.partID, field: "text", text: p.delta }));
+        if (p !== null) ended(p.sessionID, "completed", null);
       },
     ],
     [
-      "session.status",
-      (properties) => {
-        const p = decodeStatus(properties);
+      "session.execution.interrupted",
+      (data) => {
+        const p = decodeSession(data);
 
-        if (!ours(p)) return;
-
-        if (p.status.type === "idle") onIdle();
-        else if (turn === null) turn = newTurn();
-        else turn.begun = true;
+        if (p !== null) ended(p.sessionID, "interrupted", null);
       },
     ],
-    ["session.idle", (properties) => ours(decodeIdle(properties)) && onIdle()],
-    ["session.error", onError],
     [
-      "session.compacted",
-      (properties) => {
-        if (!ours(decodeCompacted(properties))) return;
-        const report = context.compacted();
+      "session.execution.failed",
+      (data) => {
+        const p = decodeFailed(data);
+
+        if (p !== null) ended(p.sessionID, "failed", p.error.message);
+      },
+    ],
+    ["session.step.started", own(decodeStepStarted, (p) => context.stepStarted(p.model))],
+    ["session.step.ended", own(decodeStepEnded, (p) => emit(context.stepEnded(p.tokens)))],
+    [
+      "session.text.delta",
+      scoped(decodeContentDelta, (scope, p) =>
+        emit(
+          ItemDelta({
+            turnId: turnOf(scope),
+            itemId: contentId(p, "text"),
+            field: "text",
+            text: p.delta,
+            ...asking(scope),
+          })
+        )
+      ),
+    ],
+    [
+      "session.text.ended",
+      scoped(decodeContentEnded, (scope, p) => {
+        if (p.text.trim() === "") return;
+
+        if (!scope.own) subagents.replied(p.sessionID, p.text);
+        completed(
+          scope,
+          TurnItem.cases.AssistantMessage.make({ id: contentId(p, "text"), text: p.text })
+        );
+      }),
+    ],
+    [
+      "session.reasoning.started",
+      scoped(decodeContentStarted, (_, p, at) => {
+        reasoningStarted.set(contentId(p, "reasoning"), at);
+      }),
+    ],
+    [
+      "session.reasoning.delta",
+      scoped(decodeContentDelta, (scope, p) =>
+        emit(
+          ItemDelta({
+            turnId: turnOf(scope),
+            itemId: contentId(p, "reasoning"),
+            field: "text",
+            text: p.delta,
+            ...asking(scope),
+          })
+        )
+      ),
+    ],
+    ["session.reasoning.ended", scoped(decodeContentEnded, onReasoningEnded)],
+    [
+      "session.tool.input.started",
+      scoped(decodeToolInputStarted, (_, p) => {
+        calls.set(callKey(p.sessionID, p.id), { name: p.name, input: {}, metadata: {} });
+      }),
+    ],
+    ["session.tool.called", scoped(decodeToolCalled, onToolCalled)],
+    [
+      "session.tool.progress",
+      scoped(decodeToolProgress, (_, p) => {
+        const call = calls.get(callKey(p.sessionID, p.id));
+
+        if (call !== undefined) call.metadata = { ...call.metadata, ...p.metadata };
+      }),
+    ],
+    [
+      "session.tool.success",
+      scoped(decodeToolSuccess, (scope, p) =>
+        onToolEnded(scope, p, {
+          status: "completed",
+          output: p.content.flatMap((c) => (c.text === undefined ? [] : [c.text])).join("\n"),
+        })
+      ),
+    ],
+    [
+      "session.tool.failed",
+      scoped(decodeToolFailed, (scope, p) =>
+        onToolEnded(scope, p, { status: failureStatus(p.error.type), output: p.error.message })
+      ),
+    ],
+    ["session.compaction.started", own(decodeSession, () => context.compactionStarted())],
+    [
+      "session.compaction.ended",
+      own(decodeCompactionEnded, (p) => {
+        const report = context.compactionEnded(p.reason, p.tokens);
 
         if (report !== null) emit(report);
-      },
+      }),
     ],
     [
       "permission.asked",
-      (properties) => {
-        const p = decodePermission(properties);
+      (data) => {
+        const p = decodePermission(data);
 
-        if (ours(p)) openPermission(p);
+        if (p !== null) openPermission(p);
       },
     ],
     [
       "permission.replied",
-      (properties) => {
-        const p = decodePermissionReplied(properties);
+      (data) => {
+        const p = decodePermissionReplied(data);
 
-        if (ours(p)) resolved(p.requestID);
+        if (p !== null && scopeOf(p.sessionID) !== null) resolved(p.requestID);
       },
     ],
     [
-      "question.asked",
-      (properties) => {
-        const p = decodeQuestion(properties);
+      "form.created",
+      (data) => {
+        const p = decodeFormCreated(data);
 
-        if (ours(p)) openQuestion(p);
+        if (p !== null) openForm(p.form);
       },
     ],
-    [
-      "question.replied",
-      (properties) => {
-        const p = decodeQuestionResolved(properties);
-
-        if (ours(p)) resolved(p.requestID);
-      },
-    ],
-    [
-      "question.rejected",
-      (properties) => {
-        const p = decodeQuestionResolved(properties);
-
-        if (ours(p)) resolved(p.requestID);
-      },
-    ],
+    ["form.replied", scoped(decodeFormSettled, (_, p) => resolved(p.id))],
+    ["form.cancelled", scoped(decodeFormSettled, (_, p) => resolved(p.id))],
   ]);
 
   return {
     handle: (payload) => {
       const envelope = decodeEnvelope(payload);
 
-      if (envelope !== null) handlers.get(envelope.type)?.(envelope.properties);
+      if (envelope !== null)
+        handlers.get(envelope.type)?.(envelope.data, envelope.created ?? Date.now());
     },
+    concerns: (raw) =>
+      sessionId !== null &&
+      (raw.includes(sessionId) || subagents.ids().some((id) => raw.includes(id))),
     setSessionId: (id) => {
       sessionId = id;
     },
+    sessionIds: () => (sessionId === null ? [] : [sessionId, ...subagents.ids()]),
     turn: () => turn,
-    beginLocalTurn: ({ id, model, variant }) => {
-      turn = {
-        id,
-        announced: true,
-        begun: false,
-        aborted: false,
-        error: null,
-        plan: null,
-        model,
-        variant,
-      };
+    beginLocalTurn: ({ id }) => {
+      turn = { id, announced: true, begun: false };
     },
     abandonLocalTurn: (turnId) => {
       if (turn?.id === turnId) turn = null;
     },
-    failLocalTurn: (turnId, error) => {
-      if (turn?.id !== turnId || turn.begun) return;
-      turn = null;
-      emit(HarnessEvent.TurnEnded({ turnId, status: "failed", error }));
-    },
     adoptRunningTurn: () => {
       turn ??= newTurn();
     },
+    sending: (inboxId) => {
+      sent.add(inboxId);
+    },
     openPermission,
-    openQuestion,
+    openForm,
     context,
     takeRequest: (requestId) => {
       const request = pending.get(requestId);

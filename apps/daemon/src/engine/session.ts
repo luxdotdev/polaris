@@ -408,6 +408,9 @@ export const sessionMachine = createMachine({
 
       if (record.session.permissionMode === event.permissionMode) return undefined;
 
+      // The Harness would keep its old mode while the record said the new one.
+      if (event.modeRefusal !== null) return reject(enq, event.modeRefusal);
+
       return settle(enq, record, [
         DomainEvent.cases.SessionPermissionModeChanged.make({
           sessionId: record.session.id,
@@ -526,13 +529,15 @@ export const sessionMachine = createMachine({
     new: {
       on: {
         "session.start": ({ event }, enq) =>
-          settle(enq, null, [
-            DomainEvent.cases.SessionCreated.make({
-              session: event.session,
-              starter: event.session.starter,
-            }),
-            DomainEvent.cases.TurnStarted.make({ turn: event.turn }),
-          ]),
+          event.modeRefusal !== null
+            ? reject(enq, event.modeRefusal)
+            : settle(enq, null, [
+                DomainEvent.cases.SessionCreated.make({
+                  session: event.session,
+                  starter: event.session.starter,
+                }),
+                DomainEvent.cases.TurnStarted.make({ turn: event.turn }),
+              ]),
         "session.fork": ({ event }, enq) =>
           settle(enq, null, [
             DomainEvent.cases.SessionCreated.make({

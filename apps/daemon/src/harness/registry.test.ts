@@ -11,6 +11,8 @@ import { makeOpenCodeDriver } from "./opencode/OpenCodeDriver.ts";
 import { HarnessRegistry } from "../services.ts";
 import { PlanLimitReporter } from "./limits/PlanLimitReporter.ts";
 import { BrowserMcp } from "./browser/index.ts";
+import { makeAcpDriver } from "./acp/AcpDriver.ts";
+import { ACP_HARNESSES } from "./acp/harnesses.ts";
 import { DRIVER_CAPABILITIES, harnessRegistryLayer, lazyDriver } from "./registry.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { shellFake } from "./testing/shellFake.ts";
@@ -69,6 +71,14 @@ describe("lazyDriver", () => {
       expect(makeClaudeDriver().capabilities).toEqual(DRIVER_CAPABILITIES.claude);
       expect(makeBenchDriver("claude").capabilities).toEqual(DRIVER_CAPABILITIES.bench);
       expect(makeBenchDriver("codex").capabilities).toEqual(DRIVER_CAPABILITIES.bench);
+
+      for (const harness of ACP_HARNESSES) {
+        const acp = await Effect.runPromise(
+          Effect.scoped(makeAcpDriver({ harness, binaryPath: () => null, listCwd: dir }))
+        );
+
+        expect(acp.capabilities).toEqual(DRIVER_CAPABILITIES[harness.kind]);
+      }
     } finally {
       removeTempDir(dir);
     }
@@ -80,7 +90,7 @@ describe("bench mode", () => {
     // Point the real Harnesses at binaries that don't exist, so nothing real starts.
     const missing = {
       POLARIS_OPENCODE: "/nonexistent/opencode",
-      POLARIS_GEMINI: "/nonexistent/gemini",
+      POLARIS_ANTIGRAVITY: "/nonexistent/agy",
       POLARIS_COPILOT: "/nonexistent/copilot",
     };
 
@@ -130,7 +140,7 @@ describe("bench mode", () => {
           models: ["bench-large", "bench-small"],
         });
 
-      for (const kind of ["opencode", "gemini", "copilot"])
+      for (const kind of ["opencode", "antigravity", "copilot"])
         expect(byKind[kind]).toMatchObject({ available: false });
     } finally {
       for (const [key, value] of Object.entries(saved))
@@ -142,7 +152,7 @@ describe("bench mode", () => {
 
 describe("Constellation attachment (ENG-1016)", () => {
   // The supervisor attaches the Polaris MCP only where the registry's driver declares it.
-  test.each([false, true])("bench %p: Codex and Claude attach, OpenCode doesn't", async (bench) => {
+  test.each([false, true])("bench %p: Codex, Claude and OpenCode attach", async (bench) => {
     const declared = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -164,7 +174,7 @@ describe("Constellation attachment (ENG-1016)", () => {
     expect(Object.fromEntries(declared)).toEqual({
       codex: true,
       claude: true,
-      opencode: undefined,
+      opencode: true,
     });
   });
 });

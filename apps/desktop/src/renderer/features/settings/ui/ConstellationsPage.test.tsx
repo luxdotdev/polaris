@@ -142,5 +142,5 @@ test("the inspector's harness choices are the ones that hold it read-only, and o
     harnessOptions(true, INSPECTOR_HARNESSES, saved).map((o) => o.label);
 
   expect(labels(null)).toEqual(["Automatic", "Claude Code", "Codex"]);
-  expect(labels("gemini")).toContain("Gemini CLI");
+  expect(labels("antigravity")).toContain("Antigravity CLI");
 });

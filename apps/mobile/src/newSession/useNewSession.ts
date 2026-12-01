@@ -91,7 +91,13 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const workspace = host?.workspaces.find((w) => w.id === target?.workspaceId) ?? null;
   const draft = useDraft(target, input.draftStore);
   const choice = useHarnessChoice(api, host);
-  const permission = usePermissionChoice(host, input.permissionModeStore);
+
+  const chosen =
+    choice.load.kind === "loaded"
+      ? (choice.load.options.find((o) => o.kind === choice.harness) ?? null)
+      : null;
+
+  const permission = usePermissionChoice(host, chosen, input.permissionModeStore);
   const [newWorktree, setNewWorktree] = useState(false);
   // Chosen up front so the branch the caption shows is the one the session gets.
   const [sessionId] = useState<SessionId>(newSessionId);

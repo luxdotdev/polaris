@@ -127,8 +127,18 @@ start. Directories older than a day are removed when the next one is made. On ma
   command that ran fails nothing, and a failed layer still keeps the Findings
   the Reviewer returned from the diff: mimicking the error can mark the layer
   failed but can't hide a Finding.
-- **OpenCode**: unchanged. Its supervised ruleset asks for
-  `external_directory`, and the Reviewer's policy denies every ask.
+- **OpenCode** (ENG-1046): refused, like the ACP agents, until it can be
+  confined at the OS level. It has no sandbox, and on OpenCode 2 its session
+  ruleset can't be the boundary: `grep` and `glob` are checked by their pattern,
+  not the path they search, so with `etclink -> /etc` in the checkout
+  `grep path=etclink` read `/etc` under a ruleset that denied everything but
+  the reading tools; `read` is checked by the path relative to the session's
+  directory, so denies of the hidden paths never matched and `read .git/config`
+  succeeded. Denying the links the Daemon finds when the session opens would be
+  path policy from a snapshot, which this ADR rejects: a link made later leaks.
+  `harness/opencode/readOnly.ts` refuses the session with a line naming the
+  Harnesses that can review, and its test records the reproduction the
+  confinement must pass. (ENG-1042 confined OpenCode 1 by ruleset.)
 - **ACP agents** read with their own tools, which Polaris can't confine: a
   read-only session is refused, with a line naming the Harnesses that can review.
 

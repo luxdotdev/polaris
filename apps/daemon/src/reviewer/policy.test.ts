@@ -24,7 +24,10 @@ describe("the Reviewer's read-only policy", () => {
     expect(reviewerShell("codex", host("linux", []))).toBe("checks");
     expect(reviewerShell("claude", host("darwin", []))).toBe("checks");
     expect(reviewerShell("claude", host("linux", ["bwrap", "socat"]))).toBe("checks");
-    expect(reviewerShell("opencode", host("darwin", []))).toBe("git");
+  });
+
+  test("OpenCode, which has no sandbox and refuses the Reviewer, gets no shell", () => {
+    expect(reviewerShell("opencode", host("darwin", []))).toBe("none");
   });
 
   test("Claude Code without its sandbox gets no shell, rather than failing", () => {

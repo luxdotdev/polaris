@@ -19,103 +19,124 @@ import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
 import { trustedSetup } from "../setup/trust.testing.ts";
 
-test("unsupported inherited auto permissions refuse dispatch before Session registration or Attempt creation", async () => {
-  let checked = 0;
+const REFUSALS: Array<{
+  readonly harness: "claude" | "cursor";
+  readonly mode: "auto" | "supervised";
+  readonly model: string;
+  readonly message: string;
+}> = [
+  {
+    harness: "claude",
+    mode: "auto",
+    model: "haiku",
+    message: "Claude model haiku does not support the auto permission mode.",
+  },
+  {
+    harness: "cursor",
+    mode: "supervised",
+    model: "composer-2",
+    message: "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.",
+  },
+];
 
-  const driver = {
-    ...makeFakeDriver("claude").driver,
-    validatePermissionMode: (requested: { permissionMode: string; model: string | null }) => {
-      checked++;
-      expect(requested.permissionMode).toBe("auto");
-      expect(requested.model).toBe("haiku");
+test.each(REFUSALS)(
+  "an inherited $mode the $harness Harness refuses stops dispatch before Session registration or Attempt creation",
+  async (refused) => {
+    let checked = 0;
 
-      return Effect.fail(
-        new HarnessError({
-          harness: "claude",
-          message: "Claude model haiku does not support the auto permission mode.",
-        })
-      );
-    },
-  };
+    const driver = {
+      ...makeFakeDriver(refused.harness).driver,
+      validatePermissionMode: (requested: { permissionMode: string; model: string | null }) => {
+        checked++;
+        expect(requested.permissionMode).toBe(refused.mode);
+        expect(requested.model).toBe(refused.model);
 
-  const registry = Layer.succeed(HarnessRegistry)({
-    get: () => Effect.succeed(driver),
-    all: Effect.succeed([driver]),
-  });
+        return Effect.fail(
+          new HarnessError({ harness: refused.harness, message: refused.message })
+        );
+      },
+    };
 
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const store = yield* EventStore;
-      const graph = planned().graph;
+    const registry = Layer.succeed(HarnessRegistry)({
+      get: () => Effect.succeed(driver),
+      all: Effect.succeed([driver]),
+    });
 
-      const lead = patchSession(session(LEAD), {
-        harness: "claude",
-        model: "sonnet",
-        permissionMode: "auto",
-      });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const graph = planned().graph;
 
-      yield* store.commit({
-        commandId: CommandId.make("seed"),
-        decide: () =>
-          Effect.succeed([
-            ...decideSession(undefined, { type: "session.fork", session: lead }).events,
-            DomainEvent.cases.ConstellationStarted.make({
-              constellationId: graph.id,
-              revision: graph.revision,
-              constellation: graph,
-            }),
-          ]),
-      });
+        const lead = patchSession(session(LEAD), {
+          harness: refused.harness,
+          model: "sonnet",
+          permissionMode: refused.mode,
+        });
 
-      const result = yield* Effect.result(
-        prepareSession(
-          {
-            key: "dispatch:T4",
-            graph,
-            task: graph.tasks[0]!,
-            previous: null,
-            placement: WorkerPlacement.cases.New.make({
-              hostId: HOST,
-              selection: { harness: "claude", model: "haiku" },
-            }),
-            worktree: new PreparedWorktree({
-              repoPath: "/tmp/repo",
-              worktree: "/tmp/repo.worker",
-              branch: "worker",
-              base: "base",
-              managed: true,
-              managedBranch: true,
-            }),
-          },
-          HOST
-        )
-      );
+        yield* store.commit({
+          commandId: CommandId.make("seed"),
+          decide: () =>
+            Effect.succeed([
+              ...decideSession(undefined, { type: "session.fork", session: lead }).events,
+              DomainEvent.cases.ConstellationStarted.make({
+                constellationId: graph.id,
+                revision: graph.revision,
+                constellation: graph,
+              }),
+            ]),
+        });
 
-      expect(Result.isFailure(result)).toBe(true);
+        const result = yield* Effect.result(
+          prepareSession(
+            {
+              key: "dispatch:T4",
+              graph,
+              task: graph.tasks[0]!,
+              previous: null,
+              placement: WorkerPlacement.cases.New.make({
+                hostId: HOST,
+                selection: { harness: refused.harness, model: refused.model },
+              }),
+              worktree: new PreparedWorktree({
+                repoPath: "/tmp/repo",
+                worktree: "/tmp/repo.worker",
+                branch: "worker",
+                base: "base",
+                managed: true,
+                managedBranch: true,
+              }),
+            },
+            HOST
+          )
+        );
 
-      if (Result.isFailure(result)) {
-        expect(result.failure.findings[0]?.code).toBe("E-HARNESS-PERMISSIONS");
-        expect(result.failure.findings[0]?.message).toContain("haiku does not support");
-        expect(result.failure.findings[0]?.fix).toContain("Choose a model");
-      }
+        expect(Result.isFailure(result)).toBe(true);
 
-      const model = yield* store.model;
-      expect(model.sessions.has(SessionId.make("dispatch:T4:worker"))).toBe(false);
-      expect(model.constellations.get(graph.id)?.graph.attempts).toEqual([]);
-      expect(checked).toBe(1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          registry,
-          WorktreeSetupService.layer.pipe(
-            Layer.provide(trustedSetup),
-            Layer.provideMerge(EventStore.layerSqlite(":memory:"))
+        if (Result.isFailure(result)) {
+          expect(result.failure.findings[0]?.code).toBe("E-HARNESS-PERMISSIONS");
+          expect(result.failure.findings[0]?.message).toBe(refused.message);
+          // The fix names no one Harness's terms.
+          expect(result.failure.findings[0]?.fix).not.toMatch(/claude|auto\b/i);
+        }
+
+        const model = yield* store.model;
+        expect(model.sessions.has(SessionId.make("dispatch:T4:worker"))).toBe(false);
+        expect(model.constellations.get(graph.id)?.graph.attempts).toEqual([]);
+        expect(checked).toBe(1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            registry,
+            WorktreeSetupService.layer.pipe(
+              Layer.provide(trustedSetup),
+              Layer.provideMerge(EventStore.layerSqlite(":memory:"))
+            )
           )
         )
       )
-    )
-  );
-});
+    );
+  }
+);
 
 const ceilingCase = (input: {
   readonly lead: "supervised" | "auto-edits" | "auto" | "full-access" | null;

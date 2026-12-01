@@ -1,6 +1,6 @@
 /**
- * Pure translations between Polaris and `opencode serve`: permission rulesets,
- * Model ids, parts → `TurnItem`s, approvals and prompts (with their `@path` mentions).
+ * Pure translations between Polaris and OpenCode 2's `/api`: permission rulesets, Model
+ * ids, tool calls → `TurnItem`s, approvals, forms and prompts (with their `@path` mentions).
  */
 import {
   ApprovalDecision,
@@ -20,18 +20,18 @@ import * as P from "./protocol.ts";
 
 type Rule = P.PermissionRuleset[number];
 
-const rule = (permission: string, action: Rule["action"]): Rule => ({
-  permission,
-  pattern: "*",
+export const rule = (action: string, effect: Rule["effect"]): Rule => ({
   action,
+  resource: "*",
+  effect,
 });
 
 /** Tools that only read, or talk to the user: never asked about. */
-const READ_ONLY = ["read", "glob", "grep", "list", "lsp", "todowrite", "todoread", "question"];
+const READ_ONLY = ["read", "glob", "grep", "question"];
 
 /**
- * The session ruleset for a mode. OpenCode applies the last matching rule and
- * `PATCH /session` appends, so each ruleset starts with a `*` rule that overrides every earlier one.
+ * The session ruleset for a mode. OpenCode applies the last matching rule, on top of the
+ * agent's own, so each ruleset starts with a `*` rule that overrides every earlier one.
  */
 export const rulesetFor = (mode: PermissionMode): P.PermissionRuleset =>
   Match.value(mode).pipe(
@@ -45,18 +45,16 @@ export const rulesetFor = (mode: PermissionMode): P.PermissionRuleset =>
       rule("edit", "allow"),
     ]),
     // OpenCode has no approval reviewer: work freely inside the Workspace, ask to leave it.
-    Match.when("auto", () => [
-      rule("*", "allow"),
-      rule("external_directory", "ask"),
-      rule("doom_loop", "ask"),
-    ]),
+    Match.when("auto", () => [rule("*", "allow"), rule("external_directory", "ask")]),
     Match.when("full-access", () => [rule("*", "allow")]),
     Match.exhaustive
   );
 
-/** The OpenCode agent a prompt runs on: its built-in `plan` agent, else the user's default. */
-export const agentFor = (mode: PermissionMode): string | undefined =>
-  mode === "plan" ? "plan" : undefined;
+/** OpenCode's agent that builds: what a session runs on outside plan mode. */
+export const BUILD_AGENT = "build";
+
+/** The OpenCode agent a session runs on: its built-in `plan` agent in plan mode. */
+export const agentFor = (mode: PermissionMode): string => (mode === "plan" ? "plan" : BUILD_AGENT);
 
 /** `provider/model` → OpenCode's pair. The model part may itself contain `/` (OpenRouter). */
 export const parseModelId = (id: ModelId): { providerID: string; modelID: string } | null => {
@@ -67,40 +65,42 @@ export const parseModelId = (id: ModelId): { providerID: string; modelID: string
     : { providerID: id.slice(0, slash), modelID: id.slice(slash + 1) };
 };
 
+/** `provider/model` with its effort as OpenCode's Model ref. */
+export const modelRef = (
+  model: { readonly providerID: string; readonly modelID: string },
+  variant: string | null
+): P.SwitchModelBody["model"] =>
+  variant === null
+    ? { providerID: model.providerID, id: model.modelID }
+    : { providerID: model.providerID, id: model.modelID, variant };
+
 /**
- * The Models of every provider OpenCode can use on this Host, as `provider/model`.
- * A Model's effort levels are its `variants`; the default is OpenCode's configured
- * `model`, else the first provider's default.
+ * The Models OpenCode can use on this Host, as `provider/model`. A Model's effort levels
+ * are its `variants`; the default is the one OpenCode picks for a session without a Model.
  */
 export const toModels = (
-  response: P.ConfigProviders,
-  configured: string | null
+  models: ReadonlyArray<P.ModelInfo>,
+  providers: ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>,
+  defaultModel: P.ModelInfo | null
 ): ReadonlyArray<Model> => {
-  const first = response.providers[0];
+  const names = new Map(providers.map((p) => [p.id, p.name ?? p.id]));
+  const defaultId = defaultModel === null ? null : `${defaultModel.providerID}/${defaultModel.id}`;
 
-  const fallback =
-    first === undefined || response.default[first.id] === undefined
-      ? null
-      : `${first.id}/${response.default[first.id]}`;
+  return models.flatMap((model) => {
+    if (model.status === "deprecated" || model.enabled === false) return [];
+    const id = `${model.providerID}/${model.id}`;
 
-  const defaultId = configured ?? fallback;
-
-  return response.providers.flatMap((provider) =>
-    Object.values(provider.models)
-      .filter((model) => model.status !== "deprecated")
-      .map((model) => {
-        const id = `${provider.id}/${model.id}`;
-
-        return new Model({
-          id,
-          name: `${model.name} (${provider.name})`,
-          description: null,
-          efforts: Object.keys(model.variants ?? {}),
-          defaultEffort: null,
-          isDefault: id === defaultId,
-        });
-      })
-  );
+    return [
+      new Model({
+        id,
+        name: `${model.name ?? model.id} (${names.get(model.providerID) ?? model.providerID})`,
+        description: null,
+        efforts: (model.variants ?? []).map((variant) => variant.id),
+        defaultEffort: null,
+        isDefault: id === defaultId,
+      }),
+    ];
+  });
 };
 
 /** What a path in the session's directory is, for a mention; null when there's nothing there. */
@@ -109,40 +109,35 @@ export type PathKind = (path: string) => "file" | "folder" | null;
 /** A composer mention: `@path` or `@"path with spaces"` at a token start. */
 const MENTION = /(?<=^|\s)@(?:"([^"]+)"|(\S+))/g;
 
+type PromptFile = NonNullable<P.PromptBody["files"]>[number];
+
 /**
- * A file part per `@path` mention naming something in `cwd`, as OpenCode's own
- * TUI attaches one: the source points back at the mention's span in the text.
+ * A file per `@path` mention naming something in `cwd`, as OpenCode's own TUI attaches
+ * one: `mention` points back at its span in the text.
  */
-export const mentionParts = (prompt: string, cwd: string, kindOf: PathKind) =>
+export const mentionFiles = (prompt: string, cwd: string, kindOf: PathKind): Array<PromptFile> =>
   [...prompt.matchAll(MENTION)].flatMap((match) => {
     const path = (match[1] ?? match[2] ?? "").replace(/\/$/, "");
     const absolute = resolve(cwd, path);
     const inside = absolute === cwd || absolute.startsWith(cwd.endsWith(sep) ? cwd : cwd + sep);
-    const kind = path === "" || !inside ? null : kindOf(absolute);
 
-    if (kind === null) return [];
+    if (path === "" || !inside || kindOf(absolute) === null) return [];
 
     return [
       {
-        type: "file" as const,
-        mime: kind === "folder" ? "application/x-directory" : "text/plain",
-        filename: basename(absolute),
-        url: Bun.pathToFileURL(absolute).href,
-        source: {
-          type: "file" as const,
-          path,
-          text: { value: match[0], start: match.index, end: match.index + match[0].length },
-        },
+        uri: Bun.pathToFileURL(absolute).href,
+        name: basename(absolute),
+        mention: { start: match.index, end: match.index + match[0].length, text: match[0] },
       },
     ];
   });
 
-/** The body of a Turn's prompt: text, then an image part per image attachment and a file part per mention. */
-export const promptParts = (
+/** A Turn's prompt: its text, a file per image attachment and a file per mention. */
+export const promptInput = (
   prompt: string,
   attachments: ReadonlyArray<Attachment>,
   mentions: { readonly cwd: string; readonly kindOf: PathKind } | null = null
-): P.PromptAsyncBody["parts"] => {
+): Pick<P.PromptBody, "text" | "files"> => {
   const images = attachments.filter((a) => a.mimeType.startsWith("image/"));
   const others = attachments.filter((a) => !a.mimeType.startsWith("image/"));
 
@@ -151,78 +146,63 @@ export const promptParts = (
       ? prompt
       : `${prompt}\n\nAttached files:\n${others.map((a) => `- ${a.hostPath}`).join("\n")}`;
 
-  return [
-    { type: "text", text },
-    ...images.map((a) => ({
-      type: "file" as const,
-      mime: a.mimeType,
-      filename: a.name,
-      url: Bun.pathToFileURL(a.hostPath).href,
-    })),
-    ...(mentions === null ? [] : mentionParts(prompt, mentions.cwd, mentions.kindOf)),
+  const files = [
+    ...images.map((a): PromptFile => ({ uri: Bun.pathToFileURL(a.hostPath).href, name: a.name })),
+    ...(mentions === null ? [] : mentionFiles(prompt, mentions.cwd, mentions.kindOf)),
   ];
+
+  return files.length === 0 ? { text } : { text, files };
 };
 
-/** OpenCode's placeholder titles; a real title replaces them once it has summarized the prompt. */
-export const isPlaceholderTitle = (title: string): boolean =>
-  /^(New session|Child session) - \d{4}-/.test(title);
+const decodeShellInput = P.decoder(P.ShellInput);
 
-const decodeBashInput = P.decoder(P.BashInput);
-
-const decodeBashMetadata = P.decoder(P.BashMetadata);
+const decodeShellMetadata = P.decoder(P.ShellMetadata);
 
 const decodeFileInput = P.decoder(P.FileInput);
 
-const decodeWriteMetadata = P.decoder(P.WriteMetadata);
-
-const decodeTodoInput = P.decoder(P.TodoInput);
-
-const decodePermissionMetadata = P.decoder(P.PermissionMetadata);
+const decodeFiles = P.decoder(P.FilesMetadata);
 
 type ItemStatus = "running" | "completed" | "failed" | "declined";
 
-const statusOf = (state: P.ToolState): ItemStatus =>
-  Match.value(state).pipe(
-    Match.when({ status: "error" }, (s) =>
-      /rejected permission|dismissed this question/i.test(s.error) ? "declined" : "failed"
-    ),
-    Match.when({ status: "completed" }, () => "completed" as const),
-    Match.orElse(() => "running" as const)
+/** A tool call as its events have described it so far. */
+export interface ToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly input: P.Metadata;
+  readonly status: ItemStatus;
+  /** Its result's text, or its error's message; null while it runs. */
+  readonly output: string | null;
+  readonly metadata: P.Metadata;
+}
+
+/** How a failed call ended: a refused permission or a cancelled question is the user's decline. */
+export const failureStatus = (errorType: string): ItemStatus =>
+  errorType === "permission.rejected" ? "declined" : "failed";
+
+const changeKind = (status: string | undefined) =>
+  Match.value(status).pipe(
+    Match.when("added", () => "add" as const),
+    Match.when("deleted", () => "delete" as const),
+    Match.orElse(() => "modify" as const)
   );
 
-const metadataOf = (state: P.ToolState): P.Payload =>
-  "metadata" in state ? (state.metadata ?? {}) : {};
+/** The files a result names, else the path the call was given. */
+const fileChanges = (call: ToolCall, cwd: string) => {
+  const files = decodeFiles(call.metadata)?.files;
 
-const PATCH_HEADER = /^\*\*\* (Add|Update|Delete) File: (.+)$/gm;
+  // A result names its files relative to the session's directory.
+  if (files !== undefined && files.length > 0)
+    return files.map((file) => ({ path: resolve(cwd, file.file), kind: changeKind(file.status) }));
+  const path = decodeFileInput(call.input)?.path;
 
-const patchChanges = (patch: string) =>
-  [...patch.matchAll(PATCH_HEADER)].map(([, verb, path]) => ({
-    path: path?.trim() ?? "",
-    kind: Match.value(verb).pipe(
-      Match.when("Add", () => "add" as const),
-      Match.when("Delete", () => "delete" as const),
-      Match.orElse(() => "modify" as const)
-    ),
-  }));
-
-const fileChanges = (part: P.ToolPart) => {
-  const input = decodeFileInput(part.state.input) ?? {};
-
-  if (input.patchText !== undefined) return patchChanges(input.patchText);
-
-  if (input.filePath === undefined) return [];
-  const existed = decodeWriteMetadata(metadataOf(part.state))?.exists === true;
-  const created = part.tool === "write" && !existed;
-
-  return [{ path: input.filePath, kind: created ? ("add" as const) : ("modify" as const) }];
+  return path === undefined ? [] : [{ path: resolve(cwd, path), kind: "modify" as const }];
 };
 
-const FILE_TOOLS = new Set(["edit", "write", "multiedit", "patch", "apply_patch"]);
+const FILE_TOOLS = new Set(["edit", "write"]);
 
-/** OpenCode's built-in tools that a Tool Run counts; its MCP names don't split, so `other`. */
+/** OpenCode's built-in tools that a Tool Run counts; `execute` runs code, so `other`. */
 const TOOL_KINDS = new Map<string, ToolKind>([
   ["read", "read"],
-  ["list", "read"],
   ["grep", "search"],
   ["glob", "search"],
   ["webfetch", "fetch"],
@@ -230,75 +210,36 @@ const TOOL_KINDS = new Map<string, ToolKind>([
   ["skill", "skill"],
 ]);
 
-const commandItem = (part: P.ToolPart, cwd: string, status: ItemStatus): TurnItem => {
-  const { state } = part;
-  const input = decodeBashInput(state.input) ?? {};
-  const metadata = decodeBashMetadata(metadataOf(state)) ?? {};
+/** A tool call as a `TurnItem`: `shell` a command, `edit` and `write` a file change. */
+export const toolItem = (call: ToolCall, cwd: string): TurnItem => {
+  if (call.name === "shell") {
+    const input = decodeShellInput(call.input) ?? {};
 
-  const output = Match.value(state).pipe(
-    Match.when({ status: "completed" }, (s) => s.output),
-    Match.when({ status: "error" }, (s) => metadata.output || s.error),
-    Match.orElse(() => metadata.output ?? "")
-  );
+    return TurnItem.cases.CommandExecution.make({
+      id: call.id,
+      command: input.command ?? "",
+      cwd: input.workdir ?? cwd,
+      output: call.output ?? "",
+      exitCode: decodeShellMetadata(call.metadata)?.exit ?? null,
+      status: call.status,
+    });
+  }
 
-  return TurnItem.cases.CommandExecution.make({
-    id: part.id,
-    command: input.command ?? "",
-    cwd: input.workdir ?? cwd,
-    output,
-    exitCode: metadata.exit ?? null,
-    status,
-  });
-};
-
-/** A tool part as a `TurnItem`; null while it is still pending (its input isn't known yet). */
-export const toolItem = (part: P.ToolPart, cwd: string): TurnItem | null => {
-  const { state } = part;
-
-  if (state.status === "pending") return null;
-  const status = statusOf(state);
-
-  if (part.tool === "bash") return commandItem(part, cwd, status);
-
-  if (FILE_TOOLS.has(part.tool))
-    return TurnItem.cases.FileChange.make({ id: part.id, changes: fileChanges(part), status });
+  if (FILE_TOOLS.has(call.name))
+    return TurnItem.cases.FileChange.make({
+      id: call.id,
+      changes: fileChanges(call, cwd),
+      status: call.status,
+    });
 
   return TurnItem.cases.ToolCall.make({
-    id: part.id,
-    name: part.tool,
-    kind: TOOL_KINDS.get(part.tool) ?? "other",
-    input: state.input,
-    output: Match.value(state).pipe(
-      Match.when({ status: "completed" }, (s) => s.output),
-      Match.when({ status: "error" }, (s) => s.error),
-      Match.orElse(() => null)
-    ),
-    status,
+    id: call.id,
+    name: call.name,
+    kind: TOOL_KINDS.get(call.name) ?? "other",
+    input: call.input,
+    output: call.output,
+    status: call.status,
   });
-};
-
-const planStatus = (status: string) =>
-  Match.value(status).pipe(
-    Match.when("in_progress", () => "in-progress" as const),
-    Match.when("completed", () => "completed" as const),
-    Match.orElse(() => "pending" as const)
-  );
-
-/** `todowrite`'s input as a Plan; null when it has no todo list. */
-export const planItem = (id: string, input: P.Payload): TurnItem | null => {
-  const todos = decodeTodoInput(input)?.todos;
-
-  return todos === undefined
-    ? null
-    : TurnItem.cases.Plan.make({
-        id,
-        steps: todos.map((todo) => ({
-          text: todo.content,
-          status: planStatus(todo.status),
-          detail: null,
-        })),
-        explanation: null,
-      });
 };
 
 export interface ApprovalPrompt {
@@ -309,28 +250,29 @@ export interface ApprovalPrompt {
 
 /** How a `permission.asked` request is shown. */
 export const permissionPrompt = (request: P.PermissionRequest): ApprovalPrompt => {
-  const patterns = request.patterns.join(", ");
-  const metadata = decodePermissionMetadata(request.metadata) ?? {};
+  const resources = request.resources.join(", ");
 
-  return Match.value(request.permission).pipe(
-    Match.when("bash", () => ({
-      kind: "command" as const,
-      title: metadata.command ?? patterns,
-      detail: metadata.description ?? null,
-    })),
-    Match.when("edit", () => ({
-      kind: "file-change" as const,
-      title: `Edit ${metadata.filepath ?? patterns}`,
-      detail: metadata.diff ?? null,
-    })),
+  return Match.value(request.action).pipe(
+    Match.when("shell", () => ({ kind: "command" as const, title: resources, detail: null })),
+    Match.when("edit", () => {
+      const patches = (decodeFiles(request.metadata)?.files ?? []).flatMap((file) =>
+        file.patch === undefined ? [] : [file.patch]
+      );
+
+      return {
+        kind: "file-change" as const,
+        title: `Edit ${resources}`,
+        detail: patches.length === 0 ? null : patches.join("\n"),
+      };
+    }),
     Match.when("external_directory", () => ({
       kind: "tool" as const,
-      title: `Access ${patterns} outside the Workspace`,
+      title: `Access ${resources} outside the Workspace`,
       detail: null,
     })),
-    Match.orElse((permission) => ({
+    Match.orElse((action) => ({
       kind: "tool" as const,
-      title: patterns === "" || patterns === "*" ? permission : `${permission}: ${patterns}`,
+      title: resources === "" || resources === "*" ? action : `${action}: ${resources}`,
       detail: null,
     }))
   );
@@ -339,57 +281,74 @@ export const permissionPrompt = (request: P.PermissionRequest): ApprovalPrompt =
 /** Allow → once (always if remembered); Deny → reject; Answer → reject, with the text as guidance. */
 export const permissionReply = (decision: ApprovalDecision): P.PermissionReplyBody =>
   ApprovalDecision.match(decision, {
-    Allow: ({ remember }): P.PermissionReplyBody => ({ reply: remember ? "always" : "once" }),
+    Allow: ({ remember }): P.PermissionReplyBody => ({ decision: remember ? "always" : "once" }),
     Deny: ({ reason }): P.PermissionReplyBody =>
-      reason === null ? { reply: "reject" } : { reply: "reject", message: reason },
-    Answer: ({ text }): P.PermissionReplyBody => ({ reply: "reject", message: text }),
+      reason === null ? { decision: "reject" } : { decision: "reject", message: reason },
+    Answer: ({ text }): P.PermissionReplyBody => ({ decision: "reject", message: text }),
     // Only Secret Requests take Provided, and no Harness asks one: decline.
-    Provided: (): P.PermissionReplyBody => ({ reply: "reject" }),
+    Provided: (): P.PermissionReplyBody => ({ decision: "reject" }),
   });
 
-/** How a `question.asked` request is shown: its first question, with the others in the detail. */
-export const questionPrompt = (
-  request: P.QuestionRequest
+type FormField = P.FormInfo["fields"][number];
+
+const asked = (field: FormField) => field.description ?? field.title ?? field.key;
+
+/** How a form (OpenCode's `question` tool) is shown: its first field, with the others in the detail. */
+export const formPrompt = (
+  form: P.FormInfo
 ): ApprovalPrompt & {
   readonly options: ReadonlyArray<string>;
   readonly questions: ReadonlyArray<ApprovalQuestion>;
 } => {
-  const [first, ...rest] = request.questions;
+  const [first, ...rest] = form.fields;
 
   return {
     kind: "question",
-    title: first?.question ?? "OpenCode has a question",
-    detail: rest.length === 0 ? null : rest.map((q) => q.question).join("\n"),
-    options: first?.options.map((option) => option.label) ?? [],
-    questions: request.questions.map(
-      (q) =>
+    title: first === undefined ? form.title : asked(first),
+    detail: rest.length === 0 ? null : rest.map(asked).join("\n"),
+    options: first?.options?.map((option) => option.label) ?? [],
+    questions: form.fields.map(
+      (field) =>
         new ApprovalQuestion({
-          header: q.header,
-          question: q.question,
-          options: q.options.map((o) => new QuestionOption(o)),
-          multiSelect: q.multiple === true,
+          header: field.title ?? field.key,
+          question: asked(field),
+          options: (field.options ?? []).map(
+            (o) => new QuestionOption({ label: o.label, description: o.description ?? o.label })
+          ),
+          multiSelect: field.type === "multiselect",
         })
     ),
   };
 };
 
-/** Answer → each question's own answer, else the text; Allow → each question's first option; Deny → null (reject). */
-export const questionReply = (
-  request: P.QuestionRequest,
-  decision: ApprovalDecision
-): P.QuestionReplyBody | null =>
-  ApprovalDecision.match(decision, {
-    Allow: (): P.QuestionReplyBody | null => ({
-      answers: request.questions.map((q) => (q.options[0] ? [q.options[0].label] : [])),
-    }),
+/** A field's answer in the shape its type takes: a multiselect's is a list, option labels become values. */
+const fieldAnswer = (field: FormField, chosen: ReadonlyArray<string>) => {
+  const values = chosen.map(
+    (label) => field.options?.find((option) => option.label === label)?.value ?? label
+  );
+
+  return field.type === "multiselect" ? values : (values[0] ?? "");
+};
+
+/** Answer → each field's own answer, else the text; Allow → each field's first option; Deny → null (cancel). */
+export const formReply = (form: P.FormInfo, decision: ApprovalDecision): P.FormReplyBody | null => {
+  const reply = (pick: (field: FormField, index: number) => ReadonlyArray<string>) => ({
+    answer: Object.fromEntries(
+      form.fields.map((field, index) => [field.key, fieldAnswer(field, pick(field, index))])
+    ),
+  });
+
+  return ApprovalDecision.match(decision, {
+    Allow: (): P.FormReplyBody | null =>
+      reply((field) => (field.options?.[0] === undefined ? [] : [field.options[0].label])),
     Deny: () => null,
     // Only Secret Requests take Provided, and no Harness asks one: decline.
     Provided: () => null,
-    Answer: ({ text, answers }) => ({
-      answers: request.questions.map((_, i) => {
-        const own = answers?.[i];
+    Answer: ({ text, answers }) =>
+      reply((_, index) => {
+        const own = answers?.[index];
 
-        return own !== undefined && own.length > 0 ? [...own] : [text];
+        return own !== undefined && own.length > 0 ? own : [text];
       }),
-    }),
   });
+};

@@ -92,13 +92,19 @@ export const modelLabel = (model: Model | null, id: string | null): string => {
   return variant === null ? model.name : `${model.name} · ${variant.toUpperCase()}`;
 };
 
-/** The modes the Host offers: Plan needs `session.plan-mode`. */
+/**
+ * The modes the Host offers for a Harness: Plan needs `session.plan-mode`, and only those the
+ * Harness keeps (`HarnessAvailability.permissionModes`, ENG-1052); all while that's unknown.
+ */
 export const permissionModesFor = (
-  capabilities: ReadonlyArray<Capability>
+  capabilities: ReadonlyArray<Capability>,
+  kept?: ReadonlyArray<PermissionMode>
 ): ReadonlyArray<PermissionOption> =>
-  capabilities.includes("session.plan-mode")
-    ? PERMISSION_MODES
-    : PERMISSION_MODES.filter((p) => p.mode !== "plan");
+  PERMISSION_MODES.filter(
+    (p) =>
+      (p.mode !== "plan" || capabilities.includes("session.plan-mode")) &&
+      (kept === undefined || kept.includes(p.mode))
+  );
 
 export const setPermissionCommand = (sessionId: SessionId, permissionMode: PermissionMode) =>
   Command.cases.SetPermissionMode.make({ sessionId, permissionMode });

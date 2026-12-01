@@ -4,18 +4,15 @@
  */
 import type { HarnessKind } from "@polaris/protocol";
 import { useState } from "react";
-import { permissionModesFor } from "../composer/modelSheet.ts";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
 import { modelLabel, shortlist } from "./harness.ts";
-import type { SheetHost } from "./model.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
 import type { HarnessChoice } from "./useHarnessChoice.ts";
 
 /** Null while no Harness is chosen: the chip reads "No harness" and opens nothing. */
 export const useStartSheet = (
   choice: HarnessChoice,
-  permission: PermissionChoice,
-  host: SheetHost | null
+  permission: PermissionChoice
 ): ModelSheetInput | null => {
   const [open, setOpen] = useState(false);
   const harness: HarnessKind | null = choice.harness;
@@ -36,11 +33,11 @@ export const useStartSheet = (
     label: modelLabel(harness, choice.models, choice.model),
     effort: choice.effort,
     change: { kind: "set" },
-    note: null,
+    note: permission.note,
     forkTo: options.filter((o) => o.kind !== harness && o.startable),
     harnessPick: "choose",
     permission: permission.mode,
-    permissions: permissionModesFor(host?.capabilities ?? []),
+    permissions: permission.offered,
     error: null,
     pickModel: (model, effort) => {
       choice.setModel(model);

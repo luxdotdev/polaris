@@ -10,8 +10,9 @@ import type { LimitData } from "../../harness/model/limits.ts";
 const LOGIN_NAMES = new Map<string, string>([
   ["claude", "Claude"],
   ["codex", "ChatGPT"],
-  ["gemini", "Google"],
+  ["antigravity", "Google"],
   ["copilot", "GitHub Copilot"],
+  ["cursor", "Cursor"],
 ]);
 
 export const loginName = (harness: HarnessKind): string =>

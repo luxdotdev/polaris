@@ -198,11 +198,55 @@ export const PERMISSION_MODES: ReadonlyArray<{
   { mode: "full-access", label: "Full access", detail: "Never asks" },
 ];
 
-/** The modes a Host offers: Plan needs `session.plan-mode`. */
-export const permissionModesOn = (capabilities: ReadonlyArray<Capability>) =>
-  capabilities.includes("session.plan-mode")
-    ? PERMISSION_MODES
-    : PERMISSION_MODES.filter((p) => p.mode !== "plan");
+/**
+ * The modes a Host offers for a Harness: Plan needs `session.plan-mode`, and only the modes
+ * the Harness keeps (`HarnessAvailability.permissionModes`, ENG-1052); all when unknown.
+ */
+export const permissionModesOn = (
+  capabilities: ReadonlyArray<Capability>,
+  kept?: ReadonlyArray<PermissionMode>
+) =>
+  PERMISSION_MODES.filter(
+    (p) =>
+      (p.mode !== "plan" || capabilities.includes("session.plan-mode")) &&
+      (kept === undefined || kept.includes(p.mode))
+  );
+
+/** What a Harness can't do, for the note under the composer (rule/glossary-lowercase). */
+const CANT: Readonly<Record<PermissionMode, string>> = {
+  plan: "can't plan before editing",
+  supervised: "can't ask before edits",
+  "auto-edits": "can't edit without asking",
+  auto: "can't run in auto",
+  "full-access": "can't run with full access",
+};
+
+export interface StartingMode {
+  readonly mode: PermissionMode;
+  /** Why it isn't the mode asked for; null when it is. */
+  readonly note: string | null;
+}
+
+/**
+ * The mode a new session starts in: the one asked for when the Harness keeps it; otherwise
+ * auto-edits (or the first it keeps) with a note saying why (ENG-1052).
+ */
+export const startingMode = (input: {
+  readonly wanted: PermissionMode;
+  readonly offered: ReadonlyArray<{ readonly mode: PermissionMode }>;
+  readonly harnessName: string;
+}): StartingMode => {
+  const offered = input.offered.map((p) => p.mode);
+  const [first] = offered;
+
+  if (first === undefined || offered.includes(input.wanted))
+    return { mode: input.wanted, note: null };
+
+  return {
+    mode: offered.includes("auto-edits") ? "auto-edits" : first,
+    note: `${input.harnessName} ${CANT[input.wanted]}`,
+  };
+};
 
 export const permissionLabel = (mode: PermissionMode): string =>
   PERMISSION_MODES.find((p) => p.mode === mode)?.label ?? mode;

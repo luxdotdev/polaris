@@ -286,6 +286,11 @@ export interface HarnessDriver {
     readonly shellCommand?: boolean;
     /** A Turn whose prompt is `/compact` compacts the context window (`CompactSession`). */
     readonly compact?: boolean;
+    /**
+     * Permission modes it can't keep, each with the reason a user reads. `validatePermissionMode`
+     * and `open` refuse them, and the engine refuses them at decide time (ENG-1052).
+     */
+    readonly refusedModes?: Partial<Record<PermissionMode, string>>;
   };
   /**
    * For Harnesses that hand off sequentially (`liveCoAttach: false`): what the

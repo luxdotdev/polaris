@@ -168,7 +168,7 @@ const Recents = ({
 
 /** The model chip: the session-to-be's Harness and Model, or why there is none yet. */
 const StartModelControl = ({ session }: { readonly session: NewSession }) => {
-  const sheet = useStartSheet(session.choice, session.permission, session.host);
+  const sheet = useStartSheet(session.choice, session.permission);
 
   if (sheet === null)
     return (
@@ -231,6 +231,11 @@ export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) =>
         <View style={styles.bottom}>
           {notReady === null ? (
             <Recents chips={session.recents} onPick={(chip) => session.pick(chip.target)} />
+          ) : null}
+          {notReady === null && session.permission.note !== null ? (
+            <Text style={styles.permissionNote} testID="permission-note">
+              {session.permission.note}
+            </Text>
           ) : null}
           <Composer
             mode={mode}
@@ -296,6 +301,7 @@ const useStyles = themedStyles((colours) => ({
   sky: { flex: 1, overflow: "hidden" },
   panel: { padding: 10, paddingTop: 8 },
   bottom: { gap: 10, paddingHorizontal: 10, paddingTop: 4 },
+  permissionNote: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 6 },
   recents: { flexDirection: "row", alignItems: "center", gap: 10, marginLeft: 6 },
   kicker: {
     fontFamily: mobileFont.mono,

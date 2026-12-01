@@ -112,8 +112,8 @@ const useModels = (hostId: string, connection: HostConnection | null, harness: H
   return { ...listed, models: modelsFor(hostId, harness, listed.models) };
 };
 
-/** The ready Harnesses other than the session's, asked when the sheet opens. */
-const useForkTargets = (connection: HostConnection | null, open: boolean, own: HarnessKind) => {
+/** The Host's Harnesses, asked when the sheet opens: Fork targets and the modes each keeps. */
+const useHarnesses = (connection: HostConnection | null, open: boolean) => {
   const [options, setOptions] = useState<ReadonlyArray<HarnessOption>>([]);
 
   useEffect(() => {
@@ -123,14 +123,14 @@ const useForkTargets = (connection: HostConnection | null, open: boolean, own: H
     void connection
       .run((client) => client["harness.availability"]({ refresh: false }))
       .then((report) => {
-        if (live) setOptions(harnessOptions(report).filter((o) => o.kind !== own && o.startable));
+        if (live) setOptions(harnessOptions(report));
       })
       .catch(() => undefined);
 
     return () => {
       live = false;
     };
-  }, [connection, open, own]);
+  }, [connection, open]);
 
   return options;
 };
@@ -141,7 +141,9 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listed = useModels(ctx.hostId, connection, session.harness);
-  const forkable = useForkTargets(connection, open, session.harness);
+  const harnesses = useHarnesses(connection, open);
+  const forkable = harnesses.filter((o) => o.kind !== session.harness && o.startable);
+  const kept = harnesses.find((o) => o.kind === session.harness)?.permissionModes;
   const model = currentModel(listed.models, session.model);
 
   const change = modelChange({
@@ -202,7 +204,7 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
     forkTo: ctx.lastFinished !== null && ctx.capabilities.includes("session.fork") ? forkable : [],
     harnessPick: "fork",
     permission: session.permissionMode,
-    permissions: permissionModesFor(ctx.capabilities),
+    permissions: permissionModesFor(ctx.capabilities, kept),
     error,
     pickModel: (picked, effort) => {
       if (change.kind === "set") void send(setModelCommand(session.id, picked, effort));
