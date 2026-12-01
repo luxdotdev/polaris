@@ -144,6 +144,13 @@ export const listen = Effect.fnUntraced(function* (
   const connections = yield* Queue.unbounded<ByteTransport>();
 
   const handlers = socketHandlers((transport, socket) => {
+    // Windows has no Unix peer credentials; its sockets act as the user, as its pipes do (ADR 0119).
+    if (process.platform === "win32") {
+      Queue.offerUnsafe(connections, transport);
+
+      return;
+    }
+
     try {
       localActors.set(transport, harnessProcesses.actorFor(peerPid(socket)));
     } catch {
