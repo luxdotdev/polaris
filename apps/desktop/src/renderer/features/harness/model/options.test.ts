@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HARNESS_CATALOGUE, type HarnessStatus } from "@polaris/protocol";
+import { HARNESS_CATALOGUE, type HarnessStatus, type PermissionMode } from "@polaris/protocol";
 import {
   type AvailabilityReport,
   cardOptions,
@@ -11,6 +11,14 @@ import {
   readyOn,
   reasonLine,
 } from "./options.ts";
+
+const ALL_MODES: ReadonlyArray<PermissionMode> = [
+  "plan",
+  "supervised",
+  "auto-edits",
+  "auto",
+  "full-access",
+];
 
 const probe = (
   harness: string,
@@ -26,6 +34,7 @@ const probe = (
   olderThanTested,
   detail: status === "ready" ? null : "said the Harness",
   signInArgv: status === "not-installed" ? null : [harness, "login"],
+  permissionModes: ALL_MODES,
 });
 
 const report = (...harnesses: ReadonlyArray<ReturnType<typeof probe>>): AvailabilityReport => ({
@@ -108,6 +117,7 @@ describe("Harness options", () => {
       setupLine: first.setup.install,
       docsUrl: first.setup.docsUrl,
       signInArgv: null,
+      permissionModes: ALL_MODES,
     });
   });
 
@@ -122,6 +132,7 @@ describe("Harness options", () => {
       startable: false,
       setupLine: first.setup.signIn,
       signInArgv: [first.kind, "login"],
+      permissionModes: ALL_MODES,
     });
     expect(outdated?.setupLine).toBe(
       `${second.name} 1.4.0 is older than 2.0.0, the oldest Polaris supports. See its setup guide.`

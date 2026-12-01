@@ -29,6 +29,7 @@ const codex = (status: "ready" | "needs-sign-in"): Plain<HarnessAvailability> =>
   version: "0.61.0",
   minVersion: "0.50.0",
   signInArgv: ["codex", "login"],
+  permissionModes: ["plan", "supervised", "auto-edits", "auto", "full-access"],
   signInKind: status === "ready" ? "ChatGPT Pro" : null,
   olderThanTested: null,
   detail: null,
