@@ -2,19 +2,27 @@
  * One Agent Session as one ACP session on the Harness's shared agent process.
  * Starts (`session/new`) or resumes (`session/resume`, else `session/load` with
  * its replay dropped) the session, runs each Turn as a `session/prompt`, and
- * translates the agent's updates and permission requests into `HarnessEvent`s.
+ * translates the agent's updates, permission requests and questions into `HarnessEvent`s.
  */
 import {
   type ApprovalDecision,
   ApprovalDecision as Decision,
-  type Attachment,
   harnessEntry,
   type PermissionMode,
   RequestId,
   type TurnId,
 } from "@polaris/protocol";
-import { pathToFileURL } from "node:url";
-import { type Cause, Deferred, Effect, Option, Queue, Schema, type Scope, Stream } from "effect";
+import {
+  type Cause,
+  Deferred,
+  Effect,
+  Match,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import {
   HarnessError,
   HarnessEvent,
@@ -22,10 +30,13 @@ import {
   type OpenOptions,
   type TurnInput,
 } from "../HarnessDriver.ts";
+import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
+import type { BridgeFiles } from "./bridgeFiles.ts";
 import type { AcpCommands } from "./commands.ts";
 import { type AcpHarness, MODE_IDS } from "./harnesses.ts";
 import { acpConstellation } from "./constellation.ts";
+import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
 import {
   allowOnce,
@@ -34,7 +45,9 @@ import {
   describe,
   permissionResponse,
 } from "./permissions.ts";
+import { promptBlocks } from "./prompt.ts";
 import * as P from "./protocol.ts";
+import { acpToolServers } from "./toolServers.ts";
 import { newTranslator } from "./translate.ts";
 
 export interface SessionConfig {
@@ -43,13 +56,20 @@ export interface SessionConfig {
   readonly conn: AgentConnection;
   /** Where the commands the session reports go (`commands.ts`). */
   readonly commands?: AcpCommands;
+  /** Where the session's stdio bridge entries keep their URLs (`bridgeFiles.ts`). */
+  readonly bridge: BridgeFiles;
+  /** The Daemon's own MCP servers a session that isn't read-only gets. */
+  readonly toolServers?: ToolServers;
 }
 
+/** A permission request or a question the agent waits on. */
 interface PendingApproval {
   readonly rpcId: P.RpcId;
   readonly turnId: TurnId;
-  readonly toolCallId: string;
-  readonly options: ReadonlyArray<P.PermissionOption>;
+  /** The agent's answer for a decision. */
+  readonly resolve: (decision: ApprovalDecision) => P.ClientResponse;
+  /** What a withdrawn request is answered with. */
+  readonly cancelled: P.ClientResponse;
 }
 
 const decodeUpdate = Schema.decodeUnknownOption(P.SessionUpdate);
@@ -57,6 +77,10 @@ const decodeUpdate = Schema.decodeUnknownOption(P.SessionUpdate);
 const decodeCommands = Schema.decodeUnknownOption(P.AvailableCommandsUpdate);
 
 const decodePermission = Schema.decodeUnknownOption(P.RequestPermissionParams);
+
+const decodeElicitation = Schema.decodeUnknownOption(P.ElicitationParams);
+
+const permissionCancelled: P.PermissionResponse = { outcome: { outcome: "cancelled" } };
 
 const decodeNew = Schema.decodeUnknownEffect(P.NewSessionResponse);
 
@@ -90,18 +114,6 @@ const turnEnd = (name: string, stopReason: string): TurnEnd => {
       return { status: "completed", error: null };
   }
 };
-
-/** The prompt as ACP content: text, then each attachment as a link to its staged file. */
-const promptBlocks = (prompt: string, attachments: ReadonlyArray<Attachment>) => [
-  { type: "text" as const, text: prompt },
-  ...attachments.map((a) => ({
-    type: "resource_link" as const,
-    uri: pathToFileURL(a.hostPath).href,
-    name: a.name,
-    mimeType: a.mimeType,
-    size: a.size,
-  })),
-];
 
 const harnessError = (harness: AcpHarness, message: string, cause?: unknown) =>
   new HarnessError(
@@ -183,8 +195,7 @@ export const openSession = (
     const onPermission = (rpcId: P.RpcId, params: P.RequestPermissionParams) => {
       const turnId = activeTurn;
 
-      if (turnId === null || replaying)
-        return conn.respond(rpcId, { outcome: { outcome: "cancelled" } });
+      if (turnId === null || replaying) return conn.respond(rpcId, permissionCancelled);
       translator.toolCall(turnId, params.toolCall);
 
       const once = autoAllowed(permissionMode, params.toolCall.kind)
@@ -196,8 +207,15 @@ export const openSession = (
       pending.set(requestId, {
         rpcId,
         turnId,
-        toolCallId: params.toolCall.toolCallId,
-        options: params.options,
+        cancelled: permissionCancelled,
+        resolve: (decision) => {
+          const response = permissionResponse(params.options, decision);
+
+          if (Decision.guards.Deny(decision) || response.outcome.outcome === "cancelled")
+            translator.decline(turnId, params.toolCall.toolCallId);
+
+          return response;
+        },
       });
       emit(
         HarnessEvent.ApprovalRequested({
@@ -212,15 +230,41 @@ export const openSession = (
       return Effect.void;
     };
 
+    /** A form the agent asks the user to fill in becomes a question (Needs You). */
+    const onElicitation = (rpcId: P.RpcId, params: P.ElicitationParams) => {
+      const turnId = activeTurn;
+
+      if (turnId === null || replaying) return conn.respond(rpcId, elicitationCancelled);
+
+      // Only form mode is offered in `initialize`.
+      if (params.mode !== "form") return conn.respond(rpcId, { action: "decline" });
+      const requestId = RequestId.make(crypto.randomUUID());
+      pending.set(requestId, {
+        rpcId,
+        turnId,
+        cancelled: elicitationCancelled,
+        resolve: (decision) => elicitationResponse(params, decision),
+      });
+      emit(HarnessEvent.ApprovalRequested({ turnId, requestId, ...elicitationPrompt(params) }));
+
+      return Effect.void;
+    };
+
+    const refuse = (rpcId: P.RpcId, method: string) =>
+      conn.respondError(rpcId, P.ErrorCode.methodNotFound, `Polaris does not handle ${method}`);
+
     const onRequest = (rpcId: P.RpcId, method: string, params: P.RpcPayload) => {
-      const permission =
-        method === "session/request_permission" ? decodePermission(params) : Option.none();
+      const handled = Match.value(method).pipe(
+        Match.when("session/request_permission", () =>
+          Option.map(decodePermission(params), (p) => onPermission(rpcId, p))
+        ),
+        Match.when("elicitation/create", () =>
+          Option.map(decodeElicitation(params), (p) => onElicitation(rpcId, p))
+        ),
+        Match.orElse(() => Option.none())
+      );
 
-      const handled = Option.isSome(permission)
-        ? onPermission(rpcId, permission.value)
-        : conn.respondError(rpcId, P.ErrorCode.methodNotFound, `Polaris does not handle ${method}`);
-
-      Effect.runFork(Effect.ignore(handled));
+      Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(rpcId, method))));
     };
 
     const route = (sessionId: string) =>
@@ -238,8 +282,13 @@ export const openSession = (
 
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.
-    const polaris = yield* acpConstellation(conn, harness, options);
-    const mcpServers = [...polaris.mcpServers];
+    const polaris = yield* acpConstellation(config.bridge, harness, options);
+
+    const mcpServers = [
+      ...polaris.mcpServers,
+      ...(yield* acpToolServers(config.toolServers ?? {}, config.bridge, options)),
+    ];
+
     const start = newSession(conn, harness, options.cwd, mcpServers);
 
     const resume = (sessionId: string) =>
@@ -357,7 +406,7 @@ export const openSession = (
         pending.delete(requestId);
         emit(HarnessEvent.ApprovalWithdrawn({ requestId }));
 
-        return Effect.ignore(conn.respond(approval.rpcId, { outcome: { outcome: "cancelled" } }));
+        return Effect.ignore(conn.respond(approval.rpcId, approval.cancelled));
       });
 
     const endTurn = (turnId: TurnId, end: TurnEnd) =>
@@ -371,7 +420,9 @@ export const openSession = (
 
     let preamblePending = true;
 
-    const runPrompt = (input: TurnInput) =>
+    const inlineImages = caps?.promptCapabilities?.image === true;
+
+    const runPrompt = (input: TurnInput, blocks: ReadonlyArray<P.PromptBlock>) =>
       Effect.suspend(() => {
         const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
 
@@ -380,7 +431,7 @@ export const openSession = (
         return conn
           .request("session/prompt", {
             sessionId,
-            prompt: [...context, ...promptBlocks(input.prompt, input.attachments)],
+            prompt: [...context, ...blocks],
           } satisfies P.ClientParams["session/prompt"])
           .pipe(
             Effect.map((result) =>
@@ -399,10 +450,12 @@ export const openSession = (
         if (activeTurn !== null)
           return yield* fail("A Turn is already in progress; interrupt it first");
         yield* applyModel(input.model, input.effort);
+        // Read before the Turn starts: nothing waits between its start and `session/prompt`.
+        const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
         activeTurn = input.turnId;
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
         // Started now, so `session/prompt` is written before any `session/cancel` can be.
-        yield* Effect.forkIn(runPrompt(input), scope, { startImmediately: true });
+        yield* Effect.forkIn(runPrompt(input, blocks), scope, { startImmediately: true });
       });
 
     const interrupt = Effect.suspend(() => {
@@ -423,11 +476,7 @@ export const openSession = (
         if (approval === undefined)
           return yield* fail(`No open ${name} request ${requestId}; it may have been resolved`);
         pending.delete(requestId);
-        const response = permissionResponse(approval.options, decision);
-
-        if (Decision.guards.Deny(decision) || response.outcome.outcome === "cancelled")
-          translator.decline(approval.turnId, approval.toolCallId);
-        yield* conn.respond(approval.rpcId, response);
+        yield* conn.respond(approval.rpcId, approval.resolve(decision));
       });
 
     // --- Lifetime ----------------------------------------------------------

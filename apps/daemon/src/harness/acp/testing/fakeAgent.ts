@@ -2,7 +2,7 @@
  * A scriptable ACP agent for tests, run as its own process on stdio like a real
  * Harness. `FAKE_ACP_SCENARIO` names a JSON `Scenario`; every message it
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
- * as a `fake/mcp` message.
+ * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { Option, Predicate, Schema } from "effect";
@@ -20,8 +20,16 @@ const Step = Schema.Union([
   Schema.Struct({ waitForCancel: Schema.Literal(true) }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
-  /** Lists the tools of the first `http` MCP server it was given and calls one. */
-  Schema.Struct({ mcp: Schema.Struct({ tool: Schema.String, arguments: Json }) }),
+  /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
+  Schema.Struct({
+    mcp: Schema.Struct({
+      tool: Schema.String,
+      arguments: Json,
+      server: Schema.optional(Schema.String),
+    }),
+  }),
+  /** Sends `elicitation/create` with these fields and waits for the answer. */
+  Schema.Struct({ elicitation: Json }),
 ]);
 
 export const Scenario = Schema.Struct({
@@ -79,21 +87,30 @@ const log = process.env.FAKE_ACP_LOG;
 /** The session the agent serves: its own, or the one a client resumed. */
 let sessionId = scenario.sessionId ?? "fake-session";
 
-const HttpServer = Schema.Struct({ type: Schema.Literal("http"), url: Schema.String });
+const HttpServer = Schema.Struct({
+  type: Schema.Literal("http"),
+  name: Schema.String,
+  url: Schema.String,
+});
 
-const decodeServers = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
+const StdioServer = Schema.Struct({
+  name: Schema.String,
+  command: Schema.String,
+  args: Schema.Array(Schema.String),
+  env: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
+});
 
-const decodeHttp = Schema.decodeUnknownOption(HttpServer);
+const decodeServers = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Union([HttpServer, StdioServer]))
+);
 
-/** The `http` MCP server URLs the last `session/new`, `load` or `resume` carried. */
-let mcpUrls: ReadonlyArray<string> = [];
+type Server = typeof HttpServer.Type | typeof StdioServer.Type;
+
+/** The MCP servers the last `session/new`, `load` or `resume` carried. */
+let mcpServers: ReadonlyArray<Server> = [];
 
 const adoptServers = (message: Received) => {
-  const servers = Option.getOrElse(decodeServers(message.params?.mcpServers), () => []);
-
-  mcpUrls = servers.flatMap((server) =>
-    Option.match(decodeHttp(server), { onNone: () => [], onSome: (http) => [http.url] })
-  );
+  mcpServers = Option.getOrElse(decodeServers(message.params?.mcpServers), () => []);
 };
 
 const adopt = (message: Received) => {
@@ -103,35 +120,109 @@ const adopt = (message: Received) => {
   adoptServers(message);
 };
 
+/** A server's answer to one request. */
+const Reply = Schema.Struct({
+  id: Schema.Number,
+  result: Schema.optional(Schema.Unknown),
+  error: Schema.optional(Schema.Unknown),
+});
+
+type Reply = typeof Reply.Type;
+
+const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
+
+type McpRequest = (id: number, method: string, params: typeof Json.Type) => Promise<Reply | null>;
+
+interface McpClient {
+  readonly request: McpRequest;
+  readonly close: () => void;
+}
+
 /** One MCP request as a stateless streamable-HTTP client sends it. */
-const mcpRequest = async (url: string, id: number, method: string, params: typeof Json.Type) => {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+const httpClient = (url: string): McpClient => ({
+  request: async (id, method, params) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    });
+
+    return Option.getOrNull(decodeReply(await response.text()));
+  },
+  close: () => {},
+});
+
+/** The server as its own process: the agent's env plus the entry's, newline-delimited JSON-RPC. */
+const stdioClient = (server: typeof StdioServer.Type): McpClient => {
+  const child = Bun.spawn([server.command, ...server.args], {
+    env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
   });
 
-  return response.json();
+  const replies = new Map<number, (reply: Reply) => void>();
+
+  void (async () => {
+    let rest = "";
+
+    for await (const chunk of child.stdout) {
+      const lines = (rest + new TextDecoder().decode(chunk)).split("\n");
+      rest = lines.pop() ?? "";
+
+      for (const line of lines)
+        Option.map(decodeReply(line), (reply) => replies.get(reply.id)?.(reply));
+    }
+  })();
+
+  return {
+    request: (id, method, params) =>
+      new Promise((resolve) => {
+        replies.set(id, resolve);
+        void child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        void child.stdin.flush();
+      }),
+    close: () => void child.stdin.end(),
+  };
 };
 
-const mcpStep = async (step: { readonly tool: string; readonly arguments: typeof Json.Type }) => {
-  const url = mcpUrls[0];
+const clientFor = (server: Server): McpClient =>
+  "url" in server ? httpClient(server.url) : stdioClient(server);
+
+const mcpCalls = async (
+  client: McpClient,
+  step: { readonly tool: string; readonly arguments: typeof Json.Type }
+) => {
+  const outcome = {
+    initialize: await client.request(1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "fake-acp", version: "1" },
+    }),
+    list: await client.request(2, "tools/list", {}),
+    call: await client.request(3, "tools/call", { name: step.tool, arguments: step.arguments }),
+  };
+
+  client.close();
+
+  return outcome;
+};
+
+const mcpStep = async (step: {
+  readonly tool: string;
+  readonly arguments: typeof Json.Type;
+  readonly server?: string | undefined;
+}) => {
+  const server =
+    step.server === undefined ? mcpServers[0] : mcpServers.find((s) => s.name === step.server);
 
   const outcome =
-    url === undefined
-      ? { error: "no http MCP server" }
-      : {
-          initialize: await mcpRequest(url, 1, "initialize", {
-            protocolVersion: "2025-06-18",
-            capabilities: {},
-            clientInfo: { name: "fake-acp", version: "1" },
-          }),
-          list: await mcpRequest(url, 2, "tools/list", {}),
-          call: await mcpRequest(url, 3, "tools/call", {
-            name: step.tool,
-            arguments: step.arguments,
-          }),
-        };
+    server === undefined
+      ? { error: "no such MCP server" }
+      : await mcpCalls(clientFor(server), step);
 
   if (log) appendFileSync(log, `${JSON.stringify({ method: "fake/mcp", params: outcome })}\n`);
 };
@@ -170,6 +261,8 @@ const runStep = async (step: Step): Promise<string | null> => {
     await request("session/request_permission", { sessionId, ...step.permission });
   else if ("waitForCancel" in step) return waitForCancel();
   else if ("mcp" in step) await mcpStep(step.mcp);
+  else if ("elicitation" in step)
+    await request("elicitation/create", { sessionId, ...step.elicitation });
   else process.exit(step.exit);
 
   return null;
