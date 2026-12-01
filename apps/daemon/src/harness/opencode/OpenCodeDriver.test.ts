@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   ApprovalDecision,
   Attachment,
@@ -155,7 +155,9 @@ describe("OpenCode driver", () => {
     ]);
 
     const change = items(events).find(TurnItem.guards.FileChange);
-    expect(change?.changes.map((c) => [c.path, c.kind])).toEqual([[join(CWD, "a.txt"), "modify"]]);
+    expect(change?.changes.map((c) => [c.path, c.kind])).toEqual([
+      [resolve(CWD, "a.txt"), "modify"],
+    ]);
     expect(ofTag(events, "ItemDelta").map((e) => [e.itemId, e.text])).toContainEqual([
       "msg_233767eb1001D62I4CmGXdz7VZ:text:0",
       "done",

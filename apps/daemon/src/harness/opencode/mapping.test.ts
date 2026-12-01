@@ -129,7 +129,7 @@ describe("tool calls", () => {
     ).toEqual(
       TurnItem.cases.FileChange.make({
         id: "call_1",
-        changes: [{ path: "/repo/a.ts", kind: "modify" }],
+        changes: [{ path: resolve("/repo/a.ts"), kind: "modify" }],
         status: "running",
       })
     );
@@ -147,9 +147,9 @@ describe("tool calls", () => {
 
     expect(toolItem(written, "/repo")).toMatchObject({
       changes: [
-        { path: "/repo/b.ts", kind: "add" },
-        { path: "/repo/old/c.ts", kind: "delete" },
-        { path: "/repo/d.ts", kind: "modify" },
+        { path: resolve("/repo/b.ts"), kind: "add" },
+        { path: resolve("/repo/old/c.ts"), kind: "delete" },
+        { path: resolve("/repo/d.ts"), kind: "modify" },
       ],
     });
   });

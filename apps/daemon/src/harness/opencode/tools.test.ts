@@ -66,6 +66,13 @@ const callAs = (
 const hostedBy = (servers: ReadonlyArray<HostedMcp>, name: string) =>
   servers.find((server) => server.name === name)!;
 
+// A stdio child that echoes, on every platform (no /bin/cat on Windows).
+const CAT = {
+  command: process.execPath,
+  args: ["-e", "for await (const c of Bun.stdin.stream()) process.stdout.write(c)"],
+  env: {},
+};
+
 describe("the Daemon's tools in an OpenCode session", () => {
   test("a server is named for its session and hosted in its directory, with no token anywhere", async () => {
     const calls: Array<Schema.Json> = [];
@@ -153,7 +160,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
   });
 
   test("the ruleset hides every other session's servers and opens this one's, in every mode", async () => {
-    const browser = { command: "/bin/cat", args: [], env: {} };
+    const browser = CAT;
 
     const servers: ToolServers = {
       browser: { forSession: () => Effect.succeed(browser) },
@@ -262,7 +269,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
     async () => {
       // `cat` stands in for `agent-browser mcp`: what reaches its stdin comes back.
       const servers: ToolServers = {
-        browser: { forSession: () => Effect.succeed({ command: "/bin/cat", args: [], env: {} }) },
+        browser: { forSession: () => Effect.succeed(CAT) },
       };
 
       const { result } = await withSession(
