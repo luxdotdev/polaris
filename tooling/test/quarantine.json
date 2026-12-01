@@ -14,6 +14,20 @@
       "os": ["windows"],
       "issue": "ENG-964",
       "added": "2026-11-18"
+    },
+    {
+      "file": "apps/daemon/src/data/daemonSources.slow.test.ts",
+      "test": "execute, grid edits and write statements are refused in the Daemon; the file is unchanged",
+      "os": ["macos"],
+      "issue": "ENG-880",
+      "added": "2026-12-01"
+    },
+    {
+      "file": "apps/desktop/src/main/updates/updates.test.ts",
+      "test": "Polaris downloads the Update itself > disposal stops a download in flight and never asks Squirrel",
+      "os": ["linux"],
+      "issue": "ENG-969",
+      "added": "2026-12-01"
     }
   ]
 }
