@@ -4,7 +4,9 @@
  * Client (as the Desktop App) that pairs Extensions and registers Workspaces.
  */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { localEndpoint } from "@polaris/protocol/endpoint";
 import { connectRpc, socketTransport } from "@polaris/client";
 import {
   type ApprovalDecision,
@@ -97,9 +99,9 @@ export interface LaunchOptions {
 
 export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDaemon> => {
   const main = options.main ?? DAEMON_MAIN;
-  // A Unix socket path must stay short.
-  const home = mkdtempSync("/tmp/pl-sdk-");
-  const socketPath = join(home, "daemon.sock");
+  // A Unix socket path must stay short; Windows has no /tmp and listens on a named pipe.
+  const home = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "pl-sdk-"));
+  const socketPath = localEndpoint(home);
   const gatewayPort = freePort();
   const gatewayUrl = `ws://127.0.0.1:${gatewayPort}/polaris/rpc`;
   let child = spawnDaemon(home, gatewayPort, main);

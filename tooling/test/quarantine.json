@@ -14,6 +14,13 @@
       "os": ["windows"],
       "issue": "ENG-964",
       "added": "2026-11-18"
+    },
+    {
+      "file": "apps/daemon/src/data/daemonSources.slow.test.ts",
+      "test": "execute, grid edits and write statements are refused in the Daemon; the file is unchanged",
+      "os": ["macos"],
+      "issue": "ENG-880",
+      "added": "2026-12-01"
     }
   ]
 }
