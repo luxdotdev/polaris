@@ -15,7 +15,7 @@ import {
   type KnownHarnessKind,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import { type AcpHarness, COPILOT, GEMINI } from "../acp/harnesses.ts";
+import { ANTIGRAVITY, type AcpHarness, COPILOT } from "../acp/harnesses.ts";
 import { unsupportedOpenCode } from "../opencode/version.ts";
 
 /** The environment a probe resolves binaries and homes from (the Daemon's by default). */
@@ -227,7 +227,7 @@ const PROBERS: Record<KnownHarnessKind, Prober> = {
   claude,
   codex,
   opencode,
-  gemini: acpProber(GEMINI, "Gemini CLI"),
+  antigravity: acpProber(ANTIGRAVITY, "Antigravity CLI"),
   copilot: acpProber(COPILOT, "GitHub Copilot CLI"),
 };
 

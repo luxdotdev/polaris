@@ -176,7 +176,7 @@ const onHarness =
     return { ...model, sessions };
   };
 
-test.each(["claude", "codex", "opencode", "gemini", "copilot"] as const)(
+test.each(["claude", "codex", "opencode", "antigravity", "copilot"] as const)(
   "from a %s session the skill is installed for that Harness, the one the new session runs",
   async (harness) => {
     fake.answerOk("traces.settings", FRESH_SETTINGS);

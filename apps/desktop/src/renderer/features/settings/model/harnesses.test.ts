@@ -40,7 +40,13 @@ describe("harnessGroups", () => {
   test("one group per catalogue Harness, one row per Host", () => {
     const groups = harnessGroups([reported("studio", []), reported("vm", [])]);
 
-    expect(groups.map((g) => g.kind)).toEqual(["claude", "codex", "opencode", "gemini", "copilot"]);
+    expect(groups.map((g) => g.kind)).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity",
+      "copilot",
+    ]);
     expect(groups.every((g) => g.rows.length === 2)).toBe(true);
   });
 

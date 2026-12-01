@@ -177,7 +177,7 @@ const SEEDS: ReadonlyArray<Seed> = [
   {
     title: "Review: ENG-512 panels on a ground, the horizon, pill title bar",
     state: "idle",
-    harness: "gemini",
+    harness: "antigravity",
   },
   {
     title: "Spike GPUI review screen",

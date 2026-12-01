@@ -235,14 +235,14 @@ test("a Harness that can't hold an Inspector to its checkout gets no session: th
     Effect.gen(function* () {
       yield* claimMarked(
         undefined,
-        ConstellationSettings.make({ inspector: new HarnessSelection({ harness: "gemini" }) })
+        ConstellationSettings.make({ inspector: new HarnessSelection({ harness: "antigravity" }) })
       );
       const store = yield* EventStore;
       yield* wait(() => lostIn(store));
       const lost = yield* inspection;
 
       expect(lost.reason).toBe(
-        "Gemini CLI can't keep an inspector to its checkout. Choose Claude Code or Codex as the inspector in Settings → Constellations."
+        "Antigravity CLI can't keep an inspector to its checkout. Choose Claude Code or Codex as the inspector in Settings → Constellations."
       );
       expect((yield* store.model).sessions.has(lost.sessionId)).toBe(false);
       expect(w.turns.map((t) => t.sessionId)).not.toContain(lost.sessionId);

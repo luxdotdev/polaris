@@ -220,7 +220,6 @@ describe("probeHarness", () => {
   test.each([
     ["codex", "echo 'codex-cli 0.100.0'; exit 0", "exit 0", "0.100.0"],
     ["opencode", "echo 1.15.5; exit 0", "exit 0", "1.15.5"],
-    ["gemini", "echo 0.32.0; exit 0", "", "0.32.0"],
   ] as const)(
     "%s below its minimum is outdated, and sign-in isn't checked",
     async (kind, version, status, parsed) => {
@@ -336,23 +335,35 @@ describe("probeHarness", () => {
     expect(host.calls()).toEqual(["--version", "--version"]);
   });
 
-  test("Gemini CLI's --version writes into a scratch home, never the user's", async () => {
+  test("Antigravity CLI: agy below 1.5.21 is outdated; its app data under ~/.gemini says it has run", async () => {
     const host = fakeHost();
-    fakeBinary(host, "gemini", {
-      version:
-        '/bin/mkdir -p "${GEMINI_CLI_HOME:-$HOME}/.gemini" && echo "$GEMINI_CLI_HOME" >> "$POLARIS_TEST_CALLS"; echo 0.61.0; exit 0',
-      status: "",
+    fakeBinary(host, "agy", { version: "echo 1.5.20; exit 0", status: "" });
+
+    expect(await probe("antigravity", host.env)).toMatchObject({
+      status: "outdated",
+      version: "1.5.20",
+      minVersion: "1.5.21",
     });
 
-    expect(await probe("gemini", host.env)).toMatchObject({
+    fakeBinary(host, "agy", { version: "echo 1.5.21; exit 0", status: "" });
+    expect(await probe("antigravity", host.env)).toMatchObject({
       status: "needs-sign-in",
-      version: "0.61.0",
-      signInArgv: [host.exe("gemini")],
+      version: "1.5.21",
+      signInArgv: [host.exe("agy")],
     });
+    // Nothing was written to the home: `--version` runs without a scratch home.
     expect(readdirSync(host.home)).toEqual([]);
-    const [, scratch] = host.calls();
-    expect(scratch).toContain("polaris-probe-");
-    expect(() => readdirSync(scratch ?? "")).toThrow();
+
+    // Gemini CLI's own `~/.gemini` alone isn't Antigravity CLI having run.
+    mkdirSync(join(host.home, ".gemini"));
+    expect((await probe("antigravity", host.env)).status).toBe("needs-sign-in");
+
+    mkdirSync(join(host.home, ".gemini", "antigravity-cli"));
+    expect(await probe("antigravity", host.env)).toMatchObject({
+      status: "unknown",
+      detail: "Antigravity CLI reports its sign-in when a session starts",
+    });
+    expect(host.calls()).toEqual(["--version", "--version", "--version", "--version"]);
   });
 
   test("a failing --version is unknown", async () => {

@@ -34,7 +34,7 @@ import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import type { AcpCommands } from "./commands.ts";
-import { type AcpHarness, MODE_IDS } from "./harnesses.ts";
+import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { acpConstellation } from "./constellation.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
@@ -157,10 +157,6 @@ export const newSession = (
     );
 };
 
-/** The mode a permission mode selects among those a session offers, if any. */
-const modeFor = (mode: PermissionMode, available: ReadonlyArray<string>): string | null =>
-  MODE_IDS[mode].find((id) => available.includes(id)) ?? null;
-
 export const openSession = (
   config: SessionConfig,
   options: OpenOptions
@@ -198,9 +194,11 @@ export const openSession = (
       if (turnId === null || replaying) return conn.respond(rpcId, permissionCancelled);
       translator.toolCall(turnId, params.toolCall);
 
-      const once = autoAllowed(permissionMode, params.toolCall.kind)
-        ? allowOnce(params.options)
-        : null;
+      const once =
+        autoAllowed(permissionMode, params.toolCall.kind) ||
+        harness.preApproved?.(params.toolCall) === true
+          ? allowOnce(params.options)
+          : null;
 
       if (once !== null) return conn.respond(rpcId, once);
       const requestId = RequestId.make(crypto.randomUUID());
@@ -275,7 +273,8 @@ export const openSession = (
           if (Option.isSome(update) && !replaying) translator.update(activeTurn, update.value);
           const commands = decodeCommands(raw);
 
-          if (Option.isSome(commands)) config.commands?.record(options.cwd, commands.value);
+          if (Option.isSome(commands))
+            config.commands?.record(options.cwd, commands.value, harness.hiddenCommands);
         },
         onRequest,
       });

@@ -80,7 +80,7 @@ describe("bench mode", () => {
     // Point the real Harnesses at binaries that don't exist, so nothing real starts.
     const missing = {
       POLARIS_OPENCODE: "/nonexistent/opencode",
-      POLARIS_GEMINI: "/nonexistent/gemini",
+      POLARIS_ANTIGRAVITY: "/nonexistent/agy",
       POLARIS_COPILOT: "/nonexistent/copilot",
     };
 
@@ -130,7 +130,7 @@ describe("bench mode", () => {
           models: ["bench-large", "bench-small"],
         });
 
-      for (const kind of ["opencode", "gemini", "copilot"])
+      for (const kind of ["opencode", "antigravity", "copilot"])
         expect(byKind[kind]).toMatchObject({ available: false });
     } finally {
       for (const [key, value] of Object.entries(saved))

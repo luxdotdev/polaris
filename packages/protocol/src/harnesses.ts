@@ -41,8 +41,6 @@ export interface HarnessEntry<K extends string = string> {
   readonly testedVersion: string;
   /** The oldest version its driver works with; older installs report `outdated`. */
   readonly minVersion: string;
-  /** False until DESIGN.md gives the Harness an identity hue; Clients show a neutral tile. */
-  readonly hued?: false;
   readonly setup: HarnessSetup;
 }
 
@@ -92,22 +90,20 @@ export const HARNESS_CATALOGUE = [
     },
   }),
   // Driven through the Agent Client Protocol (ACP v1).
-  entry("gemini", {
-    name: "Gemini CLI",
-    hued: false,
-    testedVersion: "0.61.0",
-    // The first release with `--acp` (before it, only `--experimental-acp`).
-    minVersion: "0.33.0",
+  entry("antigravity", {
+    name: "Antigravity CLI",
+    testedVersion: "1.5.21",
+    // The release the driver was built against: `agy acp`'s modes and config options (ADR 0118).
+    minVersion: "1.5.21",
     setup: {
-      install: "Gemini CLI isn't installed on this host. See its setup guide.",
-      signIn: "Sign in to Gemini CLI in its own terminal: run gemini and pick how to sign in.",
-      signInCommand: ["gemini"],
-      docsUrl: "https://geminicli.com/docs/get-started/",
+      install: "Antigravity CLI isn't installed on this host. See its setup guide.",
+      signIn: "Sign in to Antigravity CLI in its own terminal: run agy and pick how to sign in.",
+      signInCommand: ["agy"],
+      docsUrl: "https://antigravity.google/docs/cli/getting-started",
     },
   }),
   entry("copilot", {
     name: "GitHub Copilot CLI",
-    hued: false,
     testedVersion: "1.0.89",
     // The first general-availability release; ACP, session load and effort predate it.
     minVersion: "1.0.0",
