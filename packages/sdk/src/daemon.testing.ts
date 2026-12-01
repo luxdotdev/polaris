@@ -4,7 +4,9 @@
  * Client (as the Desktop App) that pairs Extensions and registers Workspaces.
  */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { localEndpoint } from "@polaris/protocol/endpoint";
 import { connectRpc, socketTransport } from "@polaris/client";
 import {
   type ApprovalDecision,
@@ -95,11 +97,14 @@ export interface LaunchOptions {
   readonly main?: string;
 }
 
+/** Short for Unix socket paths; Windows has no /tmp. */
+const TEMP = process.platform === "win32" ? tmpdir() : "/tmp";
+
 export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDaemon> => {
   const main = options.main ?? DAEMON_MAIN;
-  // A Unix socket path must stay short.
-  const home = mkdtempSync("/tmp/pl-sdk-");
-  const socketPath = join(home, "daemon.sock");
+  // Windows listens on a named pipe, not daemon.sock.
+  const home = mkdtempSync(join(TEMP, "pl-sdk-"));
+  const socketPath = localEndpoint(home);
   const gatewayPort = freePort();
   const gatewayUrl = `ws://127.0.0.1:${gatewayPort}/polaris/rpc`;
   let child = spawnDaemon(home, gatewayPort, main);
@@ -171,7 +176,7 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
       await run((client) => client["extensions.revoke"]({ id: PairingId.make(known.id) }));
     },
     registerWorkspace: async () => {
-      const repo = mkdtempSync("/tmp/pl-sdk-repo-");
+      const repo = mkdtempSync(join(TEMP, "pl-sdk-repo-"));
       const git = (...args: Array<string>) => Bun.spawnSync(["git", ...args], { cwd: repo });
 
       git("init", "-q");

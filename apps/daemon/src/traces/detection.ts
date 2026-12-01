@@ -4,6 +4,7 @@ import { DetectedTraceExporter, TraceForwardTarget } from "@polaris/protocol";
 import { forwardHeaderNames, sameCollectorOrigin } from "./forwardHeaders.ts";
 import { secondExporterLine } from "./secondExporter.ts";
 import { read } from "../data/read.ts";
+import { isPolarisEndpoint } from "./polarisEndpoint.ts";
 import type { TraceEnvironment } from "./runtime.ts";
 
 export interface Collector {
@@ -27,21 +28,6 @@ const manifest = Schema.Struct({
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
-
-export const isPolarisEndpoint = (value: string | undefined) => {
-  if (value === undefined) return false;
-
-  try {
-    const url = new URL(value);
-
-    return (
-      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
-      /\/otlp\/[a-f0-9]{64}/.test(url.pathname)
-    );
-  } catch {
-    return false;
-  }
-};
 
 const endpoint = (value: string | undefined): string | null => {
   if (!value || value.length > 8192) return null;
