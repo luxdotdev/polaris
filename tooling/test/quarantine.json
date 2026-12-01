@@ -21,6 +21,13 @@
       "os": ["macos"],
       "issue": "ENG-880",
       "added": "2026-12-01"
+    },
+    {
+      "file": "apps/desktop/src/main/updates/updates.test.ts",
+      "test": "Polaris downloads the Update itself > disposal stops a download in flight and never asks Squirrel",
+      "os": ["linux"],
+      "issue": "ENG-969",
+      "added": "2026-12-01"
     }
   ]
 }
