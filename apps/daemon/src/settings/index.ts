@@ -12,7 +12,7 @@ import {
   settingKeys,
   type Group,
 } from "./registry.ts";
-import { isPolarisEndpoint } from "../traces/detection.ts";
+import { isPolarisEndpoint } from "../traces/polarisEndpoint.ts";
 
 const Saved = Schema.Struct({
   values: Schema.Record(Schema.String, Schema.Json),

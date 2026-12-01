@@ -16,11 +16,11 @@ import { polarisHome } from "../paths.ts";
 import {
   collectorFromEnvironment,
   detectExporters,
-  isPolarisEndpoint,
   publicCollector,
   type Collector,
   type ExporterDetection,
 } from "./detection.ts";
+import { isPolarisEndpoint } from "./polarisEndpoint.ts";
 import type { TraceEnvironment } from "./runtime.ts";
 import type { IngestContext } from "./ingest.ts";
 
