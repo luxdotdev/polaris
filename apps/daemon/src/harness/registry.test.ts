@@ -142,7 +142,7 @@ describe("bench mode", () => {
 
 describe("Constellation attachment (ENG-1016)", () => {
   // The supervisor attaches the Polaris MCP only where the registry's driver declares it.
-  test.each([false, true])("bench %p: Codex and Claude attach, OpenCode doesn't", async (bench) => {
+  test.each([false, true])("bench %p: Codex, Claude and OpenCode attach", async (bench) => {
     const declared = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -164,7 +164,7 @@ describe("Constellation attachment (ENG-1016)", () => {
     expect(Object.fromEntries(declared)).toEqual({
       codex: true,
       claude: true,
-      opencode: undefined,
+      opencode: true,
     });
   });
 });

@@ -138,6 +138,12 @@ const replies = (events: ReadonlyArray<HarnessEvent>) =>
     .flatMap(({ item }) => (TurnItem.guards.AssistantMessage(item) ? [item.text] : []))
     .join(" ");
 
+/** OpenCode's free tier ran out: the provider refused the Turn, so there is nothing to judge. */
+const outOfFreeUsage = (events: ReadonlyArray<HarnessEvent>) =>
+  events
+    .filter(HarnessEvent.$is("TurnEnded"))
+    .some((ended) => ended.error?.includes("Free usage limit reached") === true);
+
 test.skipIf(!enabled)(
   "a real OpenCode Turn: an approved command, and a Polaris tool only its own session can reach",
   async () => {
@@ -185,6 +191,12 @@ test.skipIf(!enabled)(
         );
       })
     );
+
+    if (outOfFreeUsage([...first, ...second])) {
+      console.warn("OpenCode e2e not judged: the free tier's usage limit is reached.");
+
+      return;
+    }
 
     expect(first.find(HarnessEvent.$is("CursorAssigned"))?.cursor).toStartWith("ses_");
     expect(first.find(HarnessEvent.$is("ApprovalRequested"))).toMatchObject({
