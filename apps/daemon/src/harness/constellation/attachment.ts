@@ -19,6 +19,8 @@ export interface ConstellationAttachment {
   readonly listTools?: () => Promise<ReadonlyArray<BoundTool>>;
   /** The Visuals setting as the session opened (`rich` when absent); `off` drops `visualize`. */
   readonly visuals?: VisualsLevel;
+  /** The binding's role; a driver that can't attach MCP may drop only a `Plain` one. */
+  readonly role?: McpBinding["_tag"];
 }
 
 const revoked = () =>
@@ -82,5 +84,6 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
     tools,
     listTools,
     visuals,
+    role: binding._tag,
   } satisfies ConstellationAttachment;
 });
