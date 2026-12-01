@@ -127,8 +127,14 @@ start. Directories older than a day are removed when the next one is made. On ma
   command that ran fails nothing, and a failed layer still keeps the Findings
   the Reviewer returned from the diff: mimicking the error can mark the layer
   failed but can't hide a Finding.
-- **OpenCode**: unchanged. Its supervised ruleset asks for
-  `external_directory`, and the Reviewer's policy denies every ask.
+- **OpenCode** (ENG-1042): no OS sandbox, so the session ruleset is the
+  boundary and there is no shell. Everything is denied but the reading tools
+  (`read`, `glob`, `grep`, `list`, `lsp`, the todo list), with `read` and
+  `list` denied again on the hidden paths; OpenCode drops a denied tool from
+  the Model's list, MCP tools included. The session runs in the checkout's
+  canonical path on the `plan` agent, and a permission mode change keeps the
+  ruleset (`harness/opencode/readOnly.ts`). Before, a supervised ruleset only
+  asked, and switching the mode replaced it.
 - **ACP agents** read with their own tools, which Polaris can't confine: a
   read-only session is refused, with a line naming the Harnesses that can review.
 

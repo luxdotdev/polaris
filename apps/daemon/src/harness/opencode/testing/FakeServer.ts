@@ -8,7 +8,7 @@ import { type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
 import { HarnessEvent, type HarnessSession } from "../../HarnessDriver.ts";
 import { openSession } from "../OpenCodeSession.ts";
-import type { Payload } from "../protocol.ts";
+import type { Payload, PermissionRuleset } from "../protocol.ts";
 import type { OpenCodeServer } from "../Server.ts";
 
 export interface RecordedRequest {
@@ -34,12 +34,29 @@ export interface FakeServer {
   readonly subscribed: (directory: string) => Promise<void>;
   /** The requests to a route so far (`"POST /session/ses_1/prompt_async"`). */
   readonly sent: (route: string) => ReadonlyArray<RecordedRequest>;
+  /**
+   * What OpenCode decides for a tool call: its build agent allows everything, then the
+   * session's rules (created, then each PATCH appended) apply, the last match winning.
+   */
+  readonly decide: (permission: string, pattern: string) => "allow" | "ask" | "deny";
+  /** Runs a tool's effect, as OpenCode would, only when `decide` allows it outright. */
+  readonly runTool: (permission: string, pattern: string, effect: () => void) => void;
   /** An `OpenCodeServer` whose lease hands out this fake. */
   readonly asServer: (passwordFile?: string) => OpenCodeServer;
   readonly stop: () => void;
 }
 
 export const FAKE_SESSION_ID = "ses_fake1";
+
+/** OpenCode's wildcard: `*` any run of characters, `?` one, the rest literal. */
+const wildcard = (pattern: string) =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")}$`,
+    "s"
+  );
 
 const session = (
   id: string,
@@ -62,11 +79,32 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
   const streams = new Map<ReadableStreamDefaultController<Uint8Array>, string>();
   const waiters: Array<{ directory: string; resolve: () => void }> = [];
   const encoder = new TextEncoder();
+  const rules: Array<PermissionRuleset[number]> = [];
+
+  const ruleset = (request: RecordedRequest) => {
+    // SAFETY: the driver's session bodies are `SessionCreateBody`/`SessionUpdateBody`.
+    const body = request.body as { readonly permission?: PermissionRuleset } | undefined;
+    rules.push(...(body?.permission ?? []));
+  };
 
   const routes = new Map<string, Handler>([
-    ["POST /session", (r) => session(sessionId, r.directory ?? "/")],
+    [
+      "POST /session",
+      (r) => {
+        ruleset(r);
+
+        return session(sessionId, r.directory ?? "/");
+      },
+    ],
     [`GET /session/${sessionId}`, (r) => session(sessionId, r.directory ?? "/")],
-    [`PATCH /session/${sessionId}`, (r) => session(sessionId, r.directory ?? "/")],
+    [
+      `PATCH /session/${sessionId}`,
+      (r) => {
+        ruleset(r);
+
+        return session(sessionId, r.directory ?? "/");
+      },
+    ],
     [`POST /session/${sessionId}/prompt_async`, () => null],
     [`POST /session/${sessionId}/abort`, () => true],
     [`POST /session/${sessionId}/summarize`, () => true],
@@ -142,6 +180,11 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
 
   const url = `http://127.0.0.1:${server.port}`;
 
+  const decide = (permission: string, pattern: string) =>
+    rules.findLast(
+      (rule) => wildcard(rule.permission).test(permission) && wildcard(rule.pattern).test(pattern)
+    )?.action ?? "allow";
+
   return {
     url,
     password,
@@ -161,6 +204,10 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
         ? Promise.resolve()
         : new Promise((resolve) => waiters.push({ directory, resolve })),
     sent: (route) => requests.filter((r) => `${r.method} ${r.path}` === route),
+    decide,
+    runTool: (permission, pattern, effect) => {
+      if (decide(permission, pattern) === "allow") effect();
+    },
     asServer: (passwordFile = "/nonexistent/opencode-server.password") => ({
       lease: Effect.succeed({ url, password, opencodePath: "/usr/local/bin/opencode" }),
       passwordFile,
@@ -215,6 +262,8 @@ export interface Options {
   readonly permissionMode?: PermissionMode;
   readonly model?: string | null;
   readonly sessionId?: string;
+  readonly cwd?: string;
+  readonly readOnly?: boolean;
   readonly setup?: (fake: FakeServer) => void;
 }
 
@@ -233,11 +282,12 @@ export const withSession = async <A>(
       fake.asServer("/home/user/.polaris/opencode-server.password"),
       {
         sessionId: SessionId.make("s1"),
-        cwd: CWD,
+        cwd: options.cwd ?? CWD,
         permissionMode: options.permissionMode ?? "supervised",
         model: options.model ?? null,
         effort: null,
         resumeCursor: options.resumeCursor ?? null,
+        readOnly: options.readOnly ?? false,
       }
     );
 
@@ -262,7 +312,7 @@ export const withSession = async <A>(
       });
 
     const emit = (...payloads: ReadonlyArray<unknown>) => {
-      for (const payload of payloads) fake.emit(CWD, payload);
+      for (const payload of payloads) fake.emit(options.cwd ?? CWD, payload);
     };
 
     return yield* body({ session, fake, events, emit, waitFor });

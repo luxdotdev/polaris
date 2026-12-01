@@ -18,16 +18,10 @@ import {
   type TurnInput,
 } from "../HarnessDriver.ts";
 import { clientFor, type OpenCodeClient } from "./Client.ts";
-import {
-  agentFor,
-  parseModelId,
-  permissionReply,
-  promptParts,
-  questionReply,
-  rulesetFor,
-} from "./mapping.ts";
+import { parseModelId, permissionReply, promptParts, questionReply } from "./mapping.ts";
 import { readCommands, slashCommandOf } from "./commands.ts";
 import * as P from "./protocol.ts";
+import { permissionsFor, type SessionPermissions, sessionPermissions } from "./readOnly.ts";
 import { type OpenCodeServer, opencodeError } from "./Server.ts";
 import { translatorFor, type Translator } from "./translate.ts";
 import { polarisContextWithoutTools } from "../../constellation/skills/preamble.ts";
@@ -85,9 +79,13 @@ const modelOf = (id: string | null) =>
       );
 
 /** Creates the OpenCode session, or checks the one being resumed exists; returns its id. */
-const createOrResume = (client: OpenCodeClient, options: OpenOptions) =>
+const createOrResume = (
+  client: OpenCodeClient,
+  options: OpenOptions,
+  permissions: SessionPermissions
+) =>
   Effect.gen(function* () {
-    const rules = rulesetFor(options.permissionMode);
+    const rules = permissions.ruleset;
 
     if (options.resumeCursor !== null) {
       const path = `/session/${encodeURIComponent(options.resumeCursor)}`;
@@ -101,7 +99,12 @@ const createOrResume = (client: OpenCodeClient, options: OpenOptions) =>
     }
 
     const model = yield* modelOf(options.model);
-    const body: P.SessionCreateBody = { permission: rules };
+
+    // A read-only session's agent is its own default too, so a Turn typed in the TUI plans.
+    const body: P.SessionCreateBody =
+      permissions.readOnly && permissions.agent !== undefined
+        ? { permission: rules, agent: permissions.agent }
+        : { permission: rules };
 
     if (model !== null) {
       const chosen: NonNullable<P.SessionCreateBody["model"]> = {
@@ -152,8 +155,10 @@ export const openSession = (
   options: OpenOptions
 ): Effect.Effect<HarnessSession, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
+    let permissions = yield* sessionPermissions(options);
+    const cwd = permissions.cwd;
     const handle = yield* server.lease;
-    const client = clientFor(handle, options.cwd);
+    const client = clientFor(handle, cwd);
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const connected = yield* Deferred.make<void>();
 
@@ -161,7 +166,7 @@ export const openSession = (
       Queue.offerUnsafe(events, event);
     };
 
-    const translator = translatorFor(options.cwd, emit, options.resumeCursor);
+    const translator = translatorFor(cwd, emit, options.resumeCursor);
     const abort = new AbortController();
     let closing = false;
     let finished = false;
@@ -200,7 +205,7 @@ export const openSession = (
         orElse: () => Effect.fail(opencodeError("OpenCode's event stream didn't connect")),
       })
     );
-    const sessionId = yield* createOrResume(client, options);
+    const sessionId = yield* createOrResume(client, options, permissions);
     const sessionPath = `/session/${encodeURIComponent(sessionId)}`;
     translator.setSessionId(sessionId);
     emit(HarnessEvent.CursorAssigned({ cursor: sessionId }));
@@ -218,14 +223,12 @@ export const openSession = (
       Effect.forkScoped
     );
 
-    let agent = agentFor(options.permissionMode);
-
     const prompt = (body: P.PromptAsyncBody) =>
       client
         .send(
           "POST",
           `${sessionPath}/prompt_async`,
-          agent === undefined ? body : { ...body, agent }
+          permissions.agent === undefined ? body : { ...body, agent: permissions.agent }
         )
         .pipe(Effect.asVoid);
 
@@ -288,14 +291,14 @@ export const openSession = (
 
           if (variant !== null) call.variant = variant;
 
-          if (agent !== undefined) call.agent = agent;
+          if (permissions.agent !== undefined) call.agent = permissions.agent;
 
           return yield* runCommand(input, call);
         }
 
         const body: P.PromptAsyncBody = {
           parts: promptParts(input.prompt, input.attachments, {
-            cwd: options.cwd,
+            cwd,
             kindOf: pathKind,
           }),
           system: polarisContextWithoutTools(),
@@ -361,18 +364,20 @@ export const openSession = (
       ),
       respond,
       setPermissionMode: (mode) =>
-        client
-          .send("PATCH", sessionPath, {
-            permission: rulesetFor(mode),
-          } satisfies P.SessionUpdateBody)
-          .pipe(Effect.andThen(Effect.sync(() => (agent = agentFor(mode)))), Effect.asVoid),
+        Effect.suspend(() => {
+          const next = permissionsFor(permissions, mode);
+
+          return client
+            .send("PATCH", sessionPath, { permission: next.ruleset } satisfies P.SessionUpdateBody)
+            .pipe(Effect.andThen(Effect.sync(() => (permissions = next))), Effect.asVoid);
+        }),
       terminalCommand: Effect.succeed(
         attachCommand({
           opencodePath: handle.opencodePath,
           passwordFile: server.passwordFile,
           url: handle.url,
           sessionId,
-          cwd: options.cwd,
+          cwd,
         })
       ),
     };

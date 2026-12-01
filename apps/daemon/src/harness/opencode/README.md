@@ -14,6 +14,7 @@ Implements `HarnessDriver` (`../HarnessDriver.ts`) for OpenCode by driving the u
 | `context.ts` | How full the context window is (`ContextUsed`), and compactions (ENG-571). |
 | `version.ts` | The versions the driver speaks to: OpenCode 2 is refused with a plain reason. |
 | `mapping.ts` | Pure translations: permission rulesets, Model ids, tool parts → `TurnItem`s, approvals, prompts. |
+| `readOnly.ts` | `sessionPermissions`: the one place a session's directory, ruleset and agent are decided, read-only (the Reviewer) included (ENG-1042). |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against the generated type. |
 | `generated/` | Types generated from the server's `/doc` OpenAPI by `generate.ts`, trimmed to what the driver uses. Generated from **opencode 1.18.33** (`generated/version.ts`). |
 | `testing/` | `FakeServer.ts` (real HTTP and SSE on loopback, scripted) and `events.ts` (event builders, fixture reader). |
@@ -93,6 +94,8 @@ A session carries a permission ruleset (`POST /session { permission }`, then `PA
 | auto-edits | supervised, plus `edit` allow |
 | auto | `*` allow; `external_directory` and `doom_loop` ask. OpenCode has no approval reviewer, so `auto` works freely inside the Workspace and asks to leave it. |
 | full-access | `*` allow |
+
+A read-only session (the Reviewer, ENG-1042; ADR 0055) is decided in `readOnly.ts`. OpenCode has no OS sandbox, so the ruleset is the boundary: `*` denied, then `read`, `glob`, `grep`, `list`, `lsp`, `todowrite` and `todoread` allowed, then `read` and `list` denied again on `harness/confinement.ts`'s hidden paths (the checkout's own git dir). So no edit, no shell, no `external_directory`, no web, no subagents and no MCP tools, and OpenCode drops the denied tools from the Model's list. It runs in the checkout's canonical path on the `plan` agent (the session's default agent too, for Turns typed in the TUI), and a permission mode change never replaces its ruleset. A checkout that holds home can't be confined, so the session doesn't start.
 
 Plan (ENG-466) uses supervised's ruleset and sends each prompt, steer and command to OpenCode's built-in `plan` agent (`agent: "plan"`); leaving plan sends them to the user's default agent again. The plan agent plans instead of building; the session ruleset still asks before any edit or command. Not yet run against a real opencode.
 

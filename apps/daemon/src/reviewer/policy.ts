@@ -21,7 +21,8 @@ export const reviewerShell = (
 ): ReviewerShell => {
   if (harness === "codex") return "checks";
 
-  if (harness !== "claude") return "git";
+  // OpenCode has no sandbox, so its read-only ruleset denies the shell (ADR 0055).
+  if (harness !== "claude") return "none";
 
   return claudeSandbox().available ? "checks" : "none";
 };
