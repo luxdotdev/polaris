@@ -104,6 +104,18 @@ describe("probeHarness", () => {
     }
   });
 
+  test("each report lists the permission modes its driver keeps: Cursor CLI's lacks supervised (ENG-1052)", async () => {
+    const host = fakeHost();
+
+    expect((await probe("cursor", host.env)).permissionModes).toEqual([
+      "plan",
+      "auto-edits",
+      "auto",
+      "full-access",
+    ]);
+    expect((await probe("claude", host.env)).permissionModes).toContain("supervised");
+  });
+
   test("Claude signed in is ready; its account details never leave the probe", async () => {
     const host = fakeHost();
     writeFileSync(join(host.home, ".claude.json"), "{}");
@@ -220,7 +232,6 @@ describe("probeHarness", () => {
   test.each([
     ["codex", "echo 'codex-cli 0.100.0'; exit 0", "exit 0", "0.100.0"],
     ["opencode", "echo 1.15.5; exit 0", "exit 0", "1.15.5"],
-    ["gemini", "echo 0.32.0; exit 0", "", "0.32.0"],
   ] as const)(
     "%s below its minimum is outdated, and sign-in isn't checked",
     async (kind, version, status, parsed) => {
@@ -335,23 +346,97 @@ describe("probeHarness", () => {
     expect(host.calls()).toEqual(["--version", "--version"]);
   });
 
-  test("Gemini CLI's --version writes into a scratch home, never the user's", async () => {
+  test("Antigravity CLI: agy below 1.5.21 is outdated; its app data under ~/.gemini says it has run", async () => {
     const host = fakeHost();
-    fakeBinary(host, "gemini", {
-      version:
-        '/bin/mkdir -p "${GEMINI_CLI_HOME:-$HOME}/.gemini" && echo "$GEMINI_CLI_HOME" >> "$POLARIS_TEST_CALLS"; echo 0.61.0; exit 0',
-      status: "",
+    fakeBinary(host, "agy", { version: "echo 1.5.20; exit 0", status: "" });
+
+    expect(await probe("antigravity", host.env)).toMatchObject({
+      status: "outdated",
+      version: "1.5.20",
+      minVersion: "1.5.21",
     });
 
-    expect(await probe("gemini", host.env)).toMatchObject({
+    fakeBinary(host, "agy", { version: "echo 1.5.21; exit 0", status: "" });
+    expect(await probe("antigravity", host.env)).toMatchObject({
       status: "needs-sign-in",
-      version: "0.61.0",
-      signInArgv: [host.exe("gemini")],
+      version: "1.5.21",
+      signInArgv: [host.exe("agy")],
+    });
+    // Nothing was written to the home: `--version` runs without a scratch home.
+    expect(readdirSync(host.home)).toEqual([]);
+
+    // Gemini CLI's own `~/.gemini` alone isn't Antigravity CLI having run.
+    mkdirSync(join(host.home, ".gemini"));
+    expect((await probe("antigravity", host.env)).status).toBe("needs-sign-in");
+
+    mkdirSync(join(host.home, ".gemini", "antigravity-cli"));
+    expect(await probe("antigravity", host.env)).toMatchObject({
+      status: "unknown",
+      detail: "Antigravity CLI reports its sign-in when a session starts",
+    });
+    expect(host.calls()).toEqual(["--version", "--version", "--version", "--version"]);
+  });
+
+  // What `cursor-agent --version` and `status` print (2026.12.01, captured).
+  const cursorBinary = (host: FakeHost, version: string, status: string) =>
+    fakeBinary(host, "cursor-agent", {
+      version: `/bin/mkdir -p "\${CURSOR_CONFIG_DIR:-$HOME/.cursor}"; echo '${version}'; exit 0`,
+      status: `if [ "$1" = "status" ]; then echo '${status}'; exit 0; fi`,
+    });
+
+  test("Cursor CLI's dated version with a build hash is the tested one, not a prerelease of it", async () => {
+    const host = fakeHost();
+    mkdirSync(join(host.home, ".cursor"));
+    cursorBinary(host, "2026.12.01-2cce722", "✓ Logged in as someone@example.com\nTeam: Acme");
+
+    const report = await probe("cursor", host.env);
+
+    expect(report).toMatchObject({
+      status: "ready",
+      version: "2026.12.01-2cce722",
+      detail: null,
+      olderThanTested: null,
+      signInArgv: [host.exe("cursor-agent"), "login"],
+    });
+    expect(JSON.stringify(report)).not.toContain("someone@example.com");
+    expect(host.calls()).toEqual(["--version", "status"]);
+  });
+
+  test("an older dated Cursor CLI is outdated; a newer one is usable without a note", async () => {
+    const old = fakeHost();
+    cursorBinary(old, "2026.11.30-0a1b2c3", "");
+
+    expect(await probe("cursor", old.env)).toMatchObject({
+      status: "outdated",
+      version: "2026.11.30-0a1b2c3",
+    });
+
+    const newer = fakeHost();
+    mkdirSync(join(newer.home, ".cursor"));
+    cursorBinary(newer, "2027.1.5-ffffff0", "✓ Logged in as someone@example.com");
+
+    expect(await probe("cursor", newer.env)).toMatchObject({
+      status: "ready",
+      olderThanTested: null,
+    });
+  });
+
+  test("Cursor CLI: 'Not logged in' needs sign-in; never run, status isn't asked and --version writes into a scratch dir", async () => {
+    const host = fakeHost();
+    cursorBinary(host, "2026.12.01-2cce722", "Not logged in");
+
+    expect(await probe("cursor", host.env)).toMatchObject({
+      status: "needs-sign-in",
+      detail: "Cursor CLI hasn't been run on this host yet",
     });
     expect(readdirSync(host.home)).toEqual([]);
-    const [, scratch] = host.calls();
-    expect(scratch).toContain("polaris-probe-");
-    expect(() => readdirSync(scratch ?? "")).toThrow();
+    expect(host.calls()).toEqual(["--version"]);
+
+    mkdirSync(join(host.home, ".cursor"));
+    expect(await probe("cursor", host.env)).toMatchObject({
+      status: "needs-sign-in",
+      detail: "not signed in",
+    });
   });
 
   test("a failing --version is unknown", async () => {

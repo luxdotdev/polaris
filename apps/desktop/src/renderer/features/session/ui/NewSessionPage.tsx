@@ -43,7 +43,7 @@ import {
   resolvePlacement,
   startCommand,
 } from "../model/newSession.ts";
-import { permissionModesOn } from "../model/intent.ts";
+import { permissionLabel, permissionModesOn, startingMode } from "../model/intent.ts";
 import { patchSessionUi, type SessionUi, uiKey, useSessionUi } from "../state.ts";
 import { promptFor, useMentionSearch } from "../../composer/index.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
@@ -255,13 +255,23 @@ export const NewSessionPage = ({
 
   const capabilities = host?.status.capabilities ?? [];
 
-  // A Host without plan mode starts the session supervised instead.
-  const permissionMode = permissionModeFor(
-    permissionPick ??
-      (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
-      "supervised",
-    capabilities
-  );
+  const chosenOption = options.find((o) => o.kind === chosen);
+  const offeredModes = permissionModesOn(capabilities, chosenOption?.permissionModes);
+
+  // A Host without plan mode starts the session supervised instead; a Harness that
+  // can't keep the mode asked for starts on auto-edits, with a note (ENG-1052).
+  const starting = startingMode({
+    wanted: permissionModeFor(
+      permissionPick ??
+        (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
+        "supervised",
+      capabilities
+    ),
+    offered: offeredModes,
+    harnessName: chosenOption?.name ?? chosen ?? "",
+  });
+
+  const permissionMode = starting.mode;
 
   const choices: Choices = {
     choice,
@@ -354,7 +364,7 @@ export const NewSessionPage = ({
             <PermissionChip
               value={permissionMode}
               onChange={setPermissionMode}
-              modes={permissionModesOn(capabilities)}
+              modes={offeredModes}
             />
           }
           value={ui.draft}
@@ -374,6 +384,11 @@ export const NewSessionPage = ({
           commands={commandList}
           mentions={mentions}
         />
+        {starting.note === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
+            {starting.note}, so this session starts on {permissionLabel(starting.mode)}.
+          </p>
+        )}
         <HarnessChoiceRow
           hostKey={hostKey}
           options={options}

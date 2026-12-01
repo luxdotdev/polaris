@@ -6,4 +6,6 @@ export { midnight, type MidnightColour, type ThemeColours } from "./midnight";
 
 export { moonlit } from "./moonlit";
 
+export { harnessHueSlug, harnessHueToken, HUED_HARNESS_KINDS } from "./harness";
+
 export { mobileFont, mobileType, mobileWeight, type MobileTextRole } from "./mobile-type";

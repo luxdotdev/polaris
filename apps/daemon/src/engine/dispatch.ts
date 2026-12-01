@@ -155,6 +155,27 @@ const make = Effect.gen(function* () {
       return Option.isSome(driver) && driver.value.capabilities[can] === true;
     });
 
+  /** For StartSession and SetPermissionMode: why the Harness can't keep the mode (ENG-1052). */
+  const modeRefusal = (command: Command) =>
+    Effect.gen(function* () {
+      if (
+        !Predicate.isTagged(command, "StartSession") &&
+        !Predicate.isTagged(command, "SetPermissionMode")
+      )
+        return null;
+
+      const harness = Predicate.isTagged(command, "StartSession")
+        ? command.harness
+        : (yield* store.model).sessions.get(command.sessionId)?.session.harness;
+
+      if (harness === undefined) return null;
+      const driver = yield* rt.registry.get(harness).pipe(Effect.option);
+
+      return Option.isSome(driver)
+        ? (driver.value.capabilities.refusedModes?.[command.permissionMode] ?? null)
+        : null;
+    });
+
   /** For BackgroundCommand: the ids of the session's commands running now. */
   const runningCommands = (command: Command): ReadonlyArray<string> =>
     Predicate.isTagged(command, "BackgroundCommand")
@@ -255,6 +276,7 @@ const make = Effect.gen(function* () {
       runningCommands: runningCommands(command),
       canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
       canCompact: yield* driverCan(command, "CompactSession", "compact"),
+      modeRefusal: yield* modeRefusal(command),
       namedTurn: yield* namedTurn(command),
       judgedSummary: yield* judgedSummary(command),
     };

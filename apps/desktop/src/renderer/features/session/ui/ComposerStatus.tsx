@@ -21,6 +21,7 @@ import {
 import type { DraftStatus } from "@polaris/client/continuity";
 import { useState } from "react";
 import type { SessionData } from "../../../store/plain.ts";
+import { useAvailability } from "../../harness/index.ts";
 import { send } from "../dispatch.ts";
 import { useHost } from "../hooks.ts";
 import { permissionCommand, permissionLabel, permissionModesOn } from "../model/intent.ts";
@@ -194,7 +195,13 @@ const Permission = ({
   readonly hostKey: string;
   readonly session: SessionData;
 }) => {
-  const modes = permissionModesOn(useHost(hostKey)?.status.capabilities ?? []);
+  const kept = useAvailability(hostKey).options.find((o) => o.kind === session.harness);
+
+  const modes = permissionModesOn(
+    useHost(hostKey)?.status.capabilities ?? [],
+    kept?.permissionModes
+  );
+
   const current = session.permissionMode;
 
   const pick = (mode: string) => {

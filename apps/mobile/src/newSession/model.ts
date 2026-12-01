@@ -236,6 +236,44 @@ export const permissionModeOn = (
   remembered: PermissionMode | undefined
 ): PermissionMode => permissionModeFor(remembered ?? "plan", host.capabilities);
 
+/** What a Harness can't do, for the note under the composer (rule/glossary-lowercase). */
+const CANT: Readonly<Record<PermissionMode, string>> = {
+  plan: "can't plan before editing",
+  supervised: "can't ask before edits",
+  "auto-edits": "can't edit without asking",
+  auto: "can't run in auto",
+  "full-access": "can't run with full access",
+};
+
+export interface StartingMode {
+  readonly mode: PermissionMode;
+  /** Why it isn't the mode asked for; null when it is. */
+  readonly note: string | null;
+}
+
+/**
+ * The mode a new session starts in: the one asked for when the Harness keeps it; otherwise
+ * auto-edits (or the first it keeps) with a note saying why (ENG-1052). As the Desktop App.
+ */
+export const startingMode = (input: {
+  readonly wanted: PermissionMode;
+  readonly offered: ReadonlyArray<PermissionOption>;
+  readonly harnessName: string;
+}): StartingMode => {
+  const offered = input.offered.map((p) => p.mode);
+  const [first] = offered;
+
+  if (first === undefined || offered.includes(input.wanted))
+    return { mode: input.wanted, note: null };
+
+  const mode = offered.includes("auto-edits") ? "auto-edits" : first;
+
+  return {
+    mode,
+    note: `${input.harnessName} ${CANT[input.wanted]}, so this session starts on ${permissionOption(mode).label}.`,
+  };
+};
+
 /** The mode each Host last started a session in, by Host id. */
 export type PermissionModes = Readonly<Record<string, PermissionMode>>;
 

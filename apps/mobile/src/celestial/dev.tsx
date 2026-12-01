@@ -14,7 +14,7 @@ import { Celestial } from "./Celestial.tsx";
 
 const BODIES = [...CELESTIAL_PLANETS, ...CELESTIAL_STARS, ...CELESTIAL_MOONS];
 
-const HARNESSES = ["claude", "codex", "opencode", "gemini"] as const;
+const HARNESSES = ["claude", "codex", "opencode", "antigravity"] as const;
 
 /** A store that always answers one theme, so each half of the sheet is a real ThemeProvider. */
 const fixed = (theme: ThemeName): AppearanceStore => ({

@@ -128,7 +128,8 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       updatedAt: at,
     });
 
-  if (session.permissionMode === "auto") {
+  // Every mode: a Harness can refuse one outright (Cursor CLI's supervised), not just auto's model.
+  {
     const registry = yield* HarnessRegistry;
 
     const driver = yield* registry
@@ -147,7 +148,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
           finding(
             "E-HARNESS-PERMISSIONS",
             error.message,
-            "Choose a model that supports auto, or change the lead's permission mode."
+            "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
           ),
         ])
       )

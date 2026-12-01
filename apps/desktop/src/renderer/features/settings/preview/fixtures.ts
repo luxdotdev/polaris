@@ -39,12 +39,12 @@ const MODELS: ReadonlyArray<readonly [string, string, number]> = [
   ["opencode", "anthropic/claude-sonnet-5-5", 21_000_000],
   ["opencode", "ollama/mellum2-12b-a2.5b:q4_k_m", 3_300_000],
   ["opencode", "google-vertex-anthropic/claude-opus-5-5@20261001", 990],
-  ["gemini", "gemini-3.5-pro-preview-11-2026", 140_000_000],
-  ["gemini", "gemini-3.5-flash-lite", 9_000_000],
+  ["antigravity", "gemini-4-neon-high", 140_000_000],
+  ["antigravity", "gemini-4-carbon-low", 9_000_000],
   ["claude", "claude-3-7-sonnet-latest", 1],
   ["codex", "o4-mini-deep-research-2026-06-26", 999],
   ["opencode", "deepseek/deepseek-v4-reasoner", 61_000_000],
-  ["gemini", "gemini-2.5-pro", 0],
+  ["antigravity", "gemini-4-hydrogen-xhigh", 0],
 ];
 
 const DAYS = 90;
@@ -62,7 +62,7 @@ const HEAVY_BUCKETS = MODELS.flatMap(([harness, model, perDay], m) =>
   }))
 );
 
-/** $/Mtok, so the Opus rows reach five figures over the range; Gemini 2.5 Pro has no price. */
+/** $/Mtok, so the Opus rows reach five figures over the range; Antigravity CLI has no price. */
 const RATE = new Map([
   ["claude", 3.1],
   ["codex", 1.4],

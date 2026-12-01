@@ -33,7 +33,7 @@ In scope:
 
 Out of scope:
 
-- vulnerabilities in the agents Polaris drives (Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI), in a model server you run for tab completion, or in other third-party software; report those to their maintainers;
+- vulnerabilities in the agents Polaris drives (Claude Code, Codex, OpenCode, Antigravity CLI, GitHub Copilot CLI), in a model server you run for tab completion, or in other third-party software; report those to their maintainers;
 - what an agent does with the permissions you grant it;
 - attacks that need an already compromised host, user account or SSH key;
 - the fact that the experimental Windows build is unsigned.

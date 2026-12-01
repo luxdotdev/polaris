@@ -95,8 +95,12 @@
   --color-harness-claude-code: light-dark(#c4562f, #d97757);
   --color-harness-codex: light-dark(#1e8a5c, #6fcba0);
   --color-harness-opencode: light-dark(#b8466a, #e59ac1);
+  --color-harness-antigravity: light-dark(#1880a0, #1dcaf7);
+  --color-harness-cursor: light-dark(#6e47cc, #b394f5);
   --color-harness-claude-code-text: light-dark(#ac4824, #d97757);
   --color-harness-codex-text: light-dark(#167550, #6fcba0);
+  --color-harness-antigravity-text: light-dark(#16748e, #1dcaf7);
+  --color-harness-cursor-text: light-dark(#6e47cc, #b394f5);
 
   /* Diffs and git status. */
   --color-diff-added: #3fb950;

@@ -97,6 +97,8 @@ export interface DecideContext {
   readonly canRunShellCommand?: boolean;
   /** For CompactSession: whether a `/compact` Turn compacts the session's Harness. */
   readonly canCompact?: boolean;
+  /** For StartSession and SetPermissionMode: why the Harness can't keep the mode; null if it can. */
+  readonly modeRefusal?: string | null;
   /**
    * The Turn the command names, looked up in memory or SQL (null if unknown):
    * ForkSession's `fromTurnId`, AcceptTurns' `throughTurnId`, AddComment's anchor Turn.
@@ -374,6 +376,7 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
     type: "session.start",
     session,
     turn: d.newTurn(session, command.prompt),
+    modeRefusal: d.ctx.modeRefusal ?? null,
   });
 };
 
@@ -681,7 +684,11 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
     PinSession: (c) => pinSession(d, c),
     SetResumeAtReset: (c) => setResumeAtReset(d, c),
     SetPermissionMode: (c) =>
-      onSession(d, c.sessionId, { type: "permissionMode.set", permissionMode: c.permissionMode }),
+      onSession(d, c.sessionId, {
+        type: "permissionMode.set",
+        permissionMode: c.permissionMode,
+        modeRefusal: ctx.modeRefusal ?? null,
+      }),
     SetSessionStartLimit: (c) =>
       d.withSession(c.sessionId, () => {
         const refusal = startLimitRefusal(model, c.sessionId, c.limit);

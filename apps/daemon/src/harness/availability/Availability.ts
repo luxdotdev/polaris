@@ -3,6 +3,7 @@
  * an ask after `STALE_AFTER`. No timers, so an idle Daemon stays idle.
  * A probe that fails or whose callers all left is never cached.
  */
+import { driverCapabilities, keptModes } from "../capabilities.ts";
 import { HARNESS_CATALOGUE, HarnessAvailability, HostHarnesses } from "@polaris/protocol";
 import {
   Clock,
@@ -61,6 +62,7 @@ const benchReady = (entry: (typeof HARNESS_CATALOGUE)[number]) =>
       olderThanTested: null,
       detail: null,
       signInArgv: null,
+      permissionModes: keptModes(driverCapabilities(entry.kind)),
     })
   );
 

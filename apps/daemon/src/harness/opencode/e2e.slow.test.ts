@@ -138,14 +138,41 @@ const replies = (events: ReadonlyArray<HarnessEvent>) =>
     .flatMap(({ item }) => (TurnItem.guards.AssistantMessage(item) ? [item.text] : []))
     .join(" ");
 
-/** OpenCode's free tier ran out: the provider refused the Turn, so there is nothing to judge. */
-const outOfFreeUsage = (events: ReadonlyArray<HarnessEvent>) =>
-  events
-    .filter(HarnessEvent.$is("TurnEnded"))
-    .some((ended) => ended.error?.includes("Free usage limit reached") === true);
+const EXHAUSTED = "Free usage limit reached";
 
-test.skipIf(!enabled)(
-  "a real OpenCode Turn: an approved command, and a Polaris tool only its own session can reach",
+/** Whether OpenCode's free tier still answers: one small real Turn, before any test is named. */
+const freeTierExhausted = async () =>
+  withDriver((driver, root) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = yield* driver.open({
+          sessionId: A,
+          cwd: root.repo,
+          permissionMode: "supervised",
+          model,
+          effort: null,
+          resumeCursor: null,
+        });
+
+        const events = yield* runTurn(session, "turn-0", "Reply with the single word OK.");
+
+        return events
+          .filter(HarnessEvent.$is("TurnEnded"))
+          .some((ended) => ended.error?.includes(EXHAUSTED) === true);
+      })
+    )
+  );
+
+// A refused Turn can't be judged, so the run names the skip instead of passing (AGENTS.md).
+const exhausted =
+  enabled && process.env.POLARIS_E2E_OPENCODE_MODEL === undefined
+    ? await freeTierExhausted()
+    : false;
+
+const realTurn = exhausted ? "skipped: OpenCode free tier exhausted. " : "";
+
+test.skipIf(!enabled || exhausted)(
+  `${realTurn}a real OpenCode Turn: an approved command, and a Polaris tool only its own session can reach`,
   async () => {
     const calls: Array<SessionId> = [];
     let serverPid = 0;
@@ -191,12 +218,6 @@ test.skipIf(!enabled)(
         );
       })
     );
-
-    if (outOfFreeUsage([...first, ...second])) {
-      console.warn("OpenCode e2e not judged: the free tier's usage limit is reached.");
-
-      return;
-    }
 
     expect(first.find(HarnessEvent.$is("CursorAssigned"))?.cursor).toStartWith("ses_");
     expect(first.find(HarnessEvent.$is("ApprovalRequested"))).toMatchObject({

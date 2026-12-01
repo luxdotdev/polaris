@@ -11,6 +11,7 @@ import {
   AttachmentId,
   CommandId,
   type HarnessKind,
+  type PermissionMode,
   type RequestId,
   type SessionId,
   type WorkspaceId,
@@ -53,6 +54,8 @@ export interface FakeHarnessSession {
   readonly stopped: Array<string>;
   /** Running commands the engine moved to the background (null: every one). */
   readonly backgrounded: Array<string | null>;
+  /** Permission modes the engine switched it to, in order. */
+  readonly modes: Array<PermissionMode>;
   interrupts: number;
   closed: boolean;
   /** Push a Harness event, as if the vendor process emitted it. */
@@ -99,6 +102,8 @@ export const makeFakeDriver = (
     readonly follow?: boolean;
     /** The Harness refuses each steer with this error, after recording it if `recorded`. */
     readonly refuseSteer?: HarnessError;
+    /** Permission modes it can't keep, with why, like Cursor CLI's supervised. */
+    readonly refusedModes?: Partial<Record<PermissionMode, string>>;
   } = {}
 ): FakeDriver => {
   const sessions: Array<FakeHarnessSession> = [];
@@ -141,6 +146,7 @@ export const makeFakeDriver = (
       // As the real drivers declare: Codex and Claude attach Constellations.
       constellations: options.constellations ?? (kind === "codex" || kind === "claude"),
       inspector: options.inspector ?? (kind === "codex" || kind === "claude"),
+      refusedModes: options.refusedModes ?? {},
     },
     probe: Effect.succeed({ available: true, version: "fake", detail: null }),
     open: (openOptions) =>
@@ -157,6 +163,7 @@ export const makeFakeDriver = (
           steerAttachments: [],
           stopped: [],
           backgrounded: [],
+          modes: [],
           interrupts: 0,
           closed: false,
           emit: (...events) => {
@@ -211,7 +218,7 @@ export const makeFakeDriver = (
             ),
           respond: (requestId, decision) =>
             Effect.sync(() => void session.responses.push({ requestId, decision })),
-          setPermissionMode: () => Effect.void,
+          setPermissionMode: (mode) => Effect.sync(() => void session.modes.push(mode)),
           terminalCommand: Effect.succeed([kind, "--resume", openOptions.resumeCursor ?? "new"]),
         };
       }),

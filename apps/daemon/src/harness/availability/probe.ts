@@ -15,7 +15,8 @@ import {
   type KnownHarnessKind,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import { type AcpHarness, COPILOT, GEMINI } from "../acp/harnesses.ts";
+import { ANTIGRAVITY, type AcpHarness, COPILOT, CURSOR } from "../acp/harnesses.ts";
+import { driverCapabilities, keptModes } from "../capabilities.ts";
 
 /** The environment a probe resolves binaries and homes from (the Daemon's by default). */
 export type ProbeEnv = Readonly<Record<string, string | undefined>>;
@@ -79,6 +80,20 @@ export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Eff
 /** `2.1.283 (Claude Code)`, `codex-cli 0.158.0`, `GitHub Copilot CLI 1.0.89.` → the version. */
 export const parseVersion = (text: string): string | null =>
   text.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]*\w)?)/)?.[1] ?? null;
+
+/** A date version with a build hash, as Cursor CLI's `2026.12.01-2cce722`. */
+const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-[0-9a-f]{6,})?$/;
+
+/** Semver, except that a dated version's build hash is ignored rather than read as a prerelease. */
+const comparable = (version: string): string => {
+  const dated = DATED.exec(version);
+
+  return dated === null ? version : dated.slice(1, 4).map(Number).join(".");
+};
+
+/** Orders two versions as `Bun.semver.order` does, with dated versions compared by date. */
+export const compareVersions = (a: string, b: string): -1 | 0 | 1 =>
+  Bun.semver.order(comparable(a), comparable(b));
 
 const ClaudeAuthStatus = Schema.fromJsonString(
   Schema.Struct({
@@ -219,12 +234,39 @@ const acpProber = (harness: AcpHarness, name: string): Prober => ({
     ),
 });
 
+/**
+ * Cursor CLI: `cursor-agent status` prints "Logged in as <email>" or "Not logged in", exiting 0
+ * either way. Only that is read; the email is never kept. Not run where it has never run.
+ */
+const cursor: Prober = {
+  ...acpProber(CURSOR, "Cursor CLI"),
+  signIn: (path, env) =>
+    Effect.gen(function* () {
+      if (!existsSync(CURSOR.configDir(env, home(env))))
+        return { status: "needs-sign-in", detail: "Cursor CLI hasn't been run on this host yet" };
+      const result = yield* runProbe([path, "status"], env);
+      const output = `${result.stdout}\n${result.stderr}`;
+
+      if (/not logged in/i.test(output))
+        return { status: "needs-sign-in", detail: "not signed in" };
+
+      if (result.exitCode === 0 && /logged in/i.test(output))
+        return { status: "ready", detail: null };
+
+      return {
+        status: "unknown",
+        detail: firstLine(result.stderr) ?? "`cursor-agent status` gave no answer",
+      };
+    }),
+};
+
 const PROBERS: Record<KnownHarnessKind, Prober> = {
   claude,
   codex,
   opencode,
-  gemini: acpProber(GEMINI, "Gemini CLI"),
+  antigravity: acpProber(ANTIGRAVITY, "Antigravity CLI"),
   copilot: acpProber(COPILOT, "GitHub Copilot CLI"),
+  cursor,
 };
 
 /** The binary a Harness runs as on this Host, or null when it isn't installed. */
@@ -253,7 +295,7 @@ const versionRun = (path: string, env: ProbeEnv, scratchHomeEnv: string | null) 
 
 /** The tested version, when `version` is older than it (but still at or above the minimum). */
 export const olderThanTested = (entry: HarnessEntry, version: string | null): string | null =>
-  version !== null && Bun.semver.order(version, entry.testedVersion) < 0
+  version !== null && compareVersions(version, entry.testedVersion) < 0
     ? entry.testedVersion
     : null;
 
@@ -268,6 +310,7 @@ const availability = (
     minVersion: entry.minVersion,
     signInKind: null,
     olderThanTested: fields.status === "outdated" ? null : olderThanTested(entry, fields.version),
+    permissionModes: keptModes(driverCapabilities(entry.kind)),
     ...fields,
   });
 
@@ -303,7 +346,7 @@ export const probeHarness = Effect.fn("harness.availability.probe")(function* (
     });
   const version = parseVersion(run.stdout);
 
-  if (version !== null && Bun.semver.order(version, entry.minVersion) < 0)
+  if (version !== null && compareVersions(version, entry.minVersion) < 0)
     return availability(entry, {
       status: "outdated",
       version,

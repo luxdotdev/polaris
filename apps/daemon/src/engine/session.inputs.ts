@@ -39,7 +39,14 @@ export type BarredTurn = (typeof Barred.Type)[number];
 
 export const eventSchemas = {
   // Client commands
-  "session.start": standard(Schema.Struct({ session: AgentSession, turn: Turn })),
+  "session.start": standard(
+    Schema.Struct({
+      session: AgentSession,
+      turn: Turn,
+      /** Why the Harness can't keep the session's permission mode (ENG-1052); null if it can. */
+      modeRefusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    })
+  ),
   "session.fork": standard(Schema.Struct({ session: AgentSession })),
   "turn.send": standard(
     Schema.Struct({
@@ -86,7 +93,13 @@ export const eventSchemas = {
       actor: Schema.optionalKey(Schema.NullOr(Actor)),
     })
   ),
-  "permissionMode.set": standard(Schema.Struct({ permissionMode: PermissionMode })),
+  "permissionMode.set": standard(
+    Schema.Struct({
+      permissionMode: PermissionMode,
+      /** Why the session's Harness can't keep the mode (ENG-1052); null if it can. */
+      modeRefusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    })
+  ),
   "model.set": standard(
     Schema.Struct({
       model: Schema.NullOr(ModelId),
@@ -223,6 +236,9 @@ export const normalizedInput = (input: SessionInput, at: string) => {
     return { ...input, queue: input.queue ?? false, approves: input.approves ?? true };
 
   if (input.type === "approval.respond") return { ...input, actor: input.actor ?? null };
+
+  if (input.type === "session.start" || input.type === "permissionMode.set")
+    return { ...input, modeRefusal: input.modeRefusal ?? null };
 
   if (input.type === "daemon.recover")
     return { ...input, stoppedFor: input.stoppedFor ?? input.cause };

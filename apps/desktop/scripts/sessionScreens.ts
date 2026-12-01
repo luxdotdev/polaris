@@ -52,6 +52,7 @@ const scrollFrames = `new Promise((resolve) => {
 const SHOT_SCENES = new Map([
   ["picker", "interrupted"],
   ["availability", "new"],
+  ["new-cursor", "new"],
   ["viewer", "attachments"],
   ["commands", "interrupted"],
   ["new-commands", "new"],
@@ -330,6 +331,13 @@ try {
 
     // The setup scene's Codex needs sign-in: choose it to show its setup line.
     if (scene === "setup") await page.getByTestId("harness-codex").click();
+
+    // Cursor CLI keeps no supervised: the composer starts on auto-edits, with its note.
+    if (scene === "new-cursor") {
+      await page.getByTestId("model-picker").first().click();
+      await page.getByTestId("pick-harness-cursor").click();
+      await page.keyboard.press("Escape");
+    }
 
     for (const density of densities) {
       for (const theme of themes) {
