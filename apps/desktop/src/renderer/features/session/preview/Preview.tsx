@@ -288,6 +288,10 @@ const HOSTS: Readonly<Record<"default" | "setup" | "none-ready", Readonly<Record
 const hostFor = (scene: Scene) =>
   HOSTS[scene === "setup" || scene === "none-ready" ? scene : "default"];
 
+const ALL_MODES = ["plan", "supervised", "auto-edits", "auto", "full-access"] as const;
+
+const CURSOR_MODES = ["plan", "auto-edits", "auto", "full-access"] as const;
+
 const availability = (scene: Scene) => {
   const probes = hostFor(scene);
 
@@ -303,6 +307,8 @@ const availability = (scene: Scene) => {
         signInKind: status === "ready" && entry.kind === "claude" ? "Claude Max" : null,
         detail: null,
         signInArgv: status === "not-installed" ? null : [...entry.setup.signInCommand],
+        // As the Daemon reports Cursor CLI's driver: no supervised (ENG-1052).
+        permissionModes: entry.kind === "cursor" ? CURSOR_MODES : ALL_MODES,
       };
     }),
     checkedAt: "2026-09-30T00:00:00.000Z",
