@@ -194,7 +194,7 @@ test.skipIf(process.platform === "win32")(
       Effect.gen(function* () {
         const f = yield* fixture;
         hostSettings(f.settingsPath).set("sessions.defaults", {
-          codex: { permissionMode: "full-access", effort: "high", model: "host-model" },
+          codex: { permissionMode: "plan", effort: "high", model: "host-model" },
         });
         const ready = yield* Deferred.make<void>();
         yield* Effect.forkChild(
@@ -329,7 +329,7 @@ test.skipIf(process.platform === "win32")(
         expect(session).toMatchObject({
           workspaceId: f.workspace.id,
           harness: "codex",
-          permissionMode: "full-access",
+          permissionMode: "plan",
           effort: "high",
           model: "host-model",
           starter: Starter.cases.AgentSession.make({ sessionId: caller }),

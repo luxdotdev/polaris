@@ -32,5 +32,7 @@ trusted: an agent can strip them. Only a process outside every session acts as t
 
 - Shared Codex/OpenCode servers remain read-only unattributed agents until ENG-1027 separates their process trees.
 - The same rule covers agents in any Harness, and any tool they run.
+- Windows has no peer credentials on its named pipe or Unix sockets, so a local connection there
+  acts as the user, as before this decision; ADR 0100's user-key gate still holds.
 - A process that escapes the tree (double-fork into launchd, `ssh localhost`) is not caught;
   ADR 0100's user-key gate still protects the user-only actions.
