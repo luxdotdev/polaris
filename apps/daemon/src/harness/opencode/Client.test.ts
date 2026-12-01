@@ -14,6 +14,7 @@ const serveBytewise = (body: string) => {
   const bytes = new TextEncoder().encode(body);
 
   server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: () =>
       new Response(
@@ -28,7 +29,7 @@ const serveBytewise = (body: string) => {
   });
 
   return clientFor({
-    url: `http://localhost:${server.port}`,
+    url: `http://127.0.0.1:${server.port}`,
     password: "secret",
     opencodePath: "opencode",
   });
