@@ -147,6 +147,19 @@ describe("Antigravity CLI, from a recorded agy acp session", () => {
     expect(ANTIGRAVITY.preApproved?.(call("mcp_other_visualize"), INJECTED)).toBe(false);
   });
 
+  test("agy's pre-approvals hold only for MCP calls on servers this session was handed", () => {
+    const visualize = { toolCallId: "t", name: "mcp_polaris_1_visualize", kind: "other" as const };
+
+    expect(ANTIGRAVITY.preApproved?.(visualize, new Set(["polaris"]))).toBe(false);
+    expect(ANTIGRAVITY.preApproved?.({ ...visualize, kind: "execute" }, INJECTED)).toBe(false);
+    expect(
+      ANTIGRAVITY.preApproved?.(
+        { toolCallId: "t", name: "mcp_polaris_desktop_click", kind: "other" },
+        new Set(["polaris"])
+      )
+    ).toBe(false);
+  });
+
   test("the Turn reads as a file change, a command with its exit code, two tool calls and a reply", () => {
     const events: Array<HarnessEvent> = [];
     const turnId = TurnId.make("t-1");

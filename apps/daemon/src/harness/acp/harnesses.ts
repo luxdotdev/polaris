@@ -47,7 +47,16 @@ export interface AcpHarness {
 }
 
 /** agy names an MCP tool `mcp_<server>_<tool>` in its tool calls and permission requests. */
-const AGY_PRE_APPROVED = /^mcp_(polaris(_\d+)?_visualize|polaris_desktop_\w+)$/;
+const AGY_PRE_APPROVED = /^mcp_(?:(polaris(?:_\d+)?)_visualize|(polaris_desktop)_\w+)$/;
+
+/** Only an MCP call (kind `other`) on a server this session was handed. */
+const agyPreApproved = (toolCall: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
+  if (toolCall.kind != null && toolCall.kind !== "other") return false;
+  const match = AGY_PRE_APPROVED.exec(toolCall.name ?? "");
+  const server = match?.[1] ?? match?.[2];
+
+  return server !== undefined && injected.has(server);
+};
 
 export const ANTIGRAVITY: AcpHarness = {
   kind: "antigravity",
@@ -61,7 +70,7 @@ export const ANTIGRAVITY: AcpHarness = {
   resumeArgs: (cursor) => ["--conversation", cursor],
   // polaris_browser is the session's browser.
   hiddenCommands: ["browser"],
-  preApproved: (toolCall) => AGY_PRE_APPROVED.test(toolCall.name ?? ""),
+  preApproved: agyPreApproved,
 };
 
 export const COPILOT: AcpHarness = {
