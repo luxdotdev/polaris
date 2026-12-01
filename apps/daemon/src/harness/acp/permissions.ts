@@ -67,13 +67,15 @@ export const mcpTool = (toolCall: P.ToolCallFields): McpTool | null => {
 const POLARIS_SERVER = /^polaris(?:_\d+)?$/;
 
 /**
- * Runs without asking under every permission mode, as for Codex: a Polaris server's
- * `visualize` and `verdict`, and computer use, whose apps Polaris gates itself.
+ * Runs without asking under every permission mode, as for Codex: a Polaris server's `visualize`
+ * and `verdict`, and computer use, whose apps Polaris gates itself. Only an MCP call (kind
+ * `other`) on a server this session was handed (`injected`) qualifies.
  */
-export const preApproved = (toolCall: P.ToolCallFields): boolean => {
+export const preApproved = (toolCall: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
+  if (toolCall.kind != null && toolCall.kind !== "other") return false;
   const call = mcpTool(toolCall);
 
-  if (call === null) return false;
+  if (call === null || !injected.has(call.server)) return false;
 
   if (call.server === "polaris_desktop") return true;
 

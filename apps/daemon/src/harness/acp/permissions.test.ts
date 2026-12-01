@@ -4,6 +4,8 @@ import { allowOnce, mcpTool, permissionResponse, preApproved } from "./permissio
 import type * as P from "./protocol.ts";
 import { CURSOR_SHELL_PERMISSION, cursorMcpPermission, cursorMcpUpdate } from "./testing/cursor.ts";
 
+const INJECTED = new Set(["polaris", "polaris_1", "polaris_browser", "polaris_desktop"]);
+
 const ONCE: P.PermissionOption = { optionId: "once", name: "Allow", kind: "allow_once" };
 
 const ALWAYS: P.PermissionOption = {
@@ -45,8 +47,8 @@ test.each([
 ] as const)(
   "Cursor CLI's MCP permission request: %s is pre-approved: %p",
   (_, server, tool, expected) => {
-    expect(preApproved(cursorMcpPermission(server, tool))).toBe(expected);
-    expect(preApproved(cursorMcpUpdate(server, tool))).toBe(expected);
+    expect(preApproved(cursorMcpPermission(server, tool), INJECTED)).toBe(expected);
+    expect(preApproved(cursorMcpUpdate(server, tool), INJECTED)).toBe(expected);
   }
 );
 
@@ -58,7 +60,17 @@ test("a server or tool with a hyphen is read from Cursor CLI's title whole", () 
 });
 
 test("a shell request, or a title that only looks like an MCP call, isn't pre-approved", () => {
-  expect(preApproved(CURSOR_SHELL_PERMISSION)).toBe(false);
-  expect(preApproved({ toolCallId: "x", title: "polaris: visualize" })).toBe(false);
+  expect(preApproved(CURSOR_SHELL_PERMISSION, INJECTED)).toBe(false);
+  expect(preApproved({ toolCallId: "x", title: "polaris: visualize" }, INJECTED)).toBe(false);
+});
+
+test("only an MCP call on a server this session was handed is pre-approved", () => {
+  const visualize = cursorMcpPermission("polaris", "visualize");
+
+  expect(preApproved(visualize, new Set(["polaris_desktop"]))).toBe(false);
+  expect(preApproved({ ...visualize, kind: "execute" }, INJECTED)).toBe(false);
+  expect(
+    preApproved({ ...cursorMcpUpdate("polaris_desktop", "click"), kind: "edit" }, INJECTED)
+  ).toBe(false);
   expect(mcpTool({ toolCallId: "x", title: "Edit File" })).toBeNull();
 });

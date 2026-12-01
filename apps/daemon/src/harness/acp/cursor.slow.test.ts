@@ -5,6 +5,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { ApprovalDecision, type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Exit, Scope } from "effect";
+import { join } from "node:path";
+import { DesktopMcp } from "../desktop/service.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { CURSOR } from "./harnesses.ts";
@@ -25,6 +27,18 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** A `polaris_desktop` server, so the session is handed that one and no `polaris`. */
+const desktop = DesktopMcp.of({
+  forSession: () =>
+    Effect.succeed({
+      tools: [],
+      instructions: "",
+      callSeconds: 60,
+      url: Effect.succeed("http://127.0.0.1:9/desktop"),
+    }),
+  bindRequests: () => Effect.void,
+});
+
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const openCursor = async (scenario: Scenario, permissionMode: PermissionMode) => {
@@ -40,7 +54,13 @@ const openCursor = async (scenario: Scenario, permissionMode: PermissionMode) =>
 
   const driver = await run(
     Scope.provide(
-      makeAcpDriver({ harness: CURSOR, binaryPath: () => fake.binary, listCwd: fake.dir }),
+      makeAcpDriver({
+        harness: CURSOR,
+        binaryPath: () => fake.binary,
+        listCwd: fake.dir,
+        bridgeDir: join(fake.dir, "bridge"),
+        desktop,
+      }),
       scope
     )
   );
@@ -125,7 +145,7 @@ test("supervised is refused, since Cursor CLI applies edits without asking: at o
   expect(fake.methods().filter((m) => m === "session/new")).toHaveLength(1);
 });
 
-test("a Polaris visualize or computer use call runs unasked; under auto-edits a shell command and other Polaris tools are asked", async () => {
+test("a computer use call on the session's own server runs unasked; under auto-edits a server it wasn't handed and a shell command are asked", async () => {
   const permission = (toolCall: P.ToolCallFields) => ({
     permission: { toolCall, options: CURSOR_PERMISSION_OPTIONS },
   });
@@ -135,9 +155,8 @@ test("a Polaris visualize or computer use call runs unasked; under auto-edits a 
       prompts: [
         {
           steps: [
-            permission(cursorMcpPermission("polaris", "visualize")),
             permission(cursorMcpPermission("polaris_desktop", "click")),
-            permission(cursorMcpPermission("polaris", "claim")),
+            permission(cursorMcpPermission("polaris", "visualize")),
             permission(CURSOR_SHELL_PERMISSION),
           ],
         },
@@ -166,11 +185,10 @@ test("a Polaris visualize or computer use call runs unasked; under auto-edits a 
   await waitFor("TurnEnded");
 
   expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toMatchObject([
-    { title: "polaris-claim: claim", kind: "tool" },
+    { title: "polaris-visualize: visualize", kind: "tool" },
     { title: "`echo hi`", kind: "command" },
   ]);
   expect(fake.received().flatMap((m) => (m.result === undefined ? [] : [m.result]))).toEqual([
-    { outcome: { outcome: "selected", optionId: "allow-once" } },
     { outcome: { outcome: "selected", optionId: "allow-once" } },
     { outcome: { outcome: "selected", optionId: "reject-once" } },
     { outcome: { outcome: "selected", optionId: "reject-once" } },

@@ -186,6 +186,8 @@ export const openSession = (
     /** True while `session/load` replays history the engine already has. */
     let replaying = false;
     const pending = new Map<RequestId, PendingApproval>();
+    /** The servers this session was handed; set once they are built, before any Turn. */
+    let injected: ReadonlySet<string> = new Set();
 
     const translator = newTranslator(options.cwd, {
       emit,
@@ -204,7 +206,8 @@ export const openSession = (
       translator.toolCall(turnId, params.toolCall);
 
       const once =
-        preApproved(params.toolCall) || autoAllowed(permissionMode, params.toolCall.kind)
+        (harness.preApprovesPolarisTools === true && preApproved(params.toolCall, injected)) ||
+        autoAllowed(permissionMode, params.toolCall.kind)
           ? allowOnce(params.options)
           : null;
 
@@ -295,6 +298,7 @@ export const openSession = (
       ...(yield* acpToolServers(config.toolServers ?? {}, config.bridge, options)),
     ];
 
+    injected = new Set(mcpServers.map((server) => server.name));
     const start = newSession(conn, harness, options.cwd, mcpServers);
 
     const resume = (sessionId: string) =>

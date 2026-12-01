@@ -34,6 +34,8 @@ export interface AcpHarness {
   readonly modeIds?: Partial<Record<PermissionMode, ReadonlyArray<string>>>;
   /** Permission modes it can't keep, with the reason a user reads; a session is refused them. */
   readonly refusedModes?: Partial<Record<PermissionMode, string>>;
+  /** Its permission requests name MCP server and tool as `permissions.ts` reads them. */
+  readonly preApprovesPolarisTools?: true;
 }
 
 export const GEMINI: AcpHarness = {
@@ -75,6 +77,7 @@ export const CURSOR: AcpHarness = {
   // ACP sessions live in `~/.cursor/acp-sessions`, which the TUI's `--resume` doesn't read.
   resumeArgs: null,
   modeIds: { plan: ["plan"], "auto-edits": ["agent"], auto: ["agent"], "full-access": ["agent"] },
+  preApprovesPolarisTools: true,
   refusedModes: {
     supervised:
       "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.",

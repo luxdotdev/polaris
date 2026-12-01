@@ -55,7 +55,7 @@ A read-only session gets none (the driver refuses to open one anyway). A missing
 
 **Cost.** The agent starts one bridge per entry: up to three `polaris` processes per session beside agent-browser. An idle bridge measured 14 MB RSS (compiled, darwin-arm64); it loads no Effect, and `main.ts` loads `platform/processes.ts` only on Windows, which took it down from 21 MB.
 
-**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode, except Codex's pre-approvals: a `polaris`/`polaris_<n>` server's `visualize` and `verdict`, and every `polaris_desktop` tool (whose apps Polaris gates itself), are allowed once without asking under every mode (`permissions.ts`, `preApproved`). ACP has no field naming the server and tool, so this reads Cursor CLI's naming (raw input `{providerIdentifier, toolName}`, or the request title `<server>-<tool>: <tool>`); other Harnesses' requests match nothing and are asked.
+**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode, except Codex's pre-approvals: a `polaris`/`polaris_<n>` server's `visualize` and `verdict`, and every `polaris_desktop` tool (whose apps Polaris gates itself), are allowed once without asking under every mode (`permissions.ts`, `preApproved`). ACP has no field naming the server and tool, so this reads Cursor CLI's naming (raw input `{providerIdentifier, toolName}`, or the request title `<server>-<tool>: <tool>`), only for a Harness that opts in (`preApprovesPolarisTools`, Cursor CLI alone), only for a request of kind `other`, and only on a server name this session was handed in `mcpServers`. Every other request is asked by the mode.
 
 ## Turns
 
