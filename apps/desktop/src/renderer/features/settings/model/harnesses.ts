@@ -66,6 +66,7 @@ const HOW_DRIVEN = new Map([
   ["opencode", "Driven through opencode serve · any provider you sign in to"],
   ["gemini", "Driven through the Agent Client Protocol"],
   ["copilot", "Driven through the Agent Client Protocol"],
+  ["cursor", "Driven through the Agent Client Protocol"],
 ]);
 
 const NOT_REPORTED: Readonly<Record<Exclude<HostProbe["kind"], "reported">, string>> = {

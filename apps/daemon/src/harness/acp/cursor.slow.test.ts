@@ -1,0 +1,190 @@
+/**
+ * Cursor CLI on the ACP driver, against the fake agent answering with what `cursor-agent acp`
+ * 2026.12.01 sent (`testing/cursor.ts`). The real CLI runs in `cursor.e2e.slow.test.ts`.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { ApprovalDecision, type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
+import { Effect, Exit, Scope } from "effect";
+import { HarnessEvent } from "../HarnessDriver.ts";
+import { makeAcpDriver } from "./AcpDriver.ts";
+import { CURSOR } from "./harnesses.ts";
+import {
+  CURSOR_INITIALIZE,
+  CURSOR_PERMISSION_OPTIONS,
+  CURSOR_SESSION,
+  CURSOR_SHELL_PERMISSION,
+  cursorMcpPermission,
+} from "./testing/cursor.ts";
+import type * as P from "./protocol.ts";
+import type { Scenario } from "./testing/fakeAgent.ts";
+import { collect, fakeBinary } from "./testing/harness.ts";
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+
+const openCursor = async (scenario: Scenario, permissionMode: PermissionMode) => {
+  const fake = fakeBinary({ initialize: CURSOR_INITIALIZE, setup: CURSOR_SESSION, ...scenario });
+  const scope = Effect.runSync(Scope.make());
+  const sessionScope = Effect.runSync(Scope.make());
+
+  cleanups.push(async () => {
+    await Effect.runPromise(Scope.close(sessionScope, Exit.void));
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    fake.remove();
+  });
+
+  const driver = await run(
+    Scope.provide(
+      makeAcpDriver({ harness: CURSOR, binaryPath: () => fake.binary, listCwd: fake.dir }),
+      scope
+    )
+  );
+
+  const session = await run(
+    Scope.provide(
+      driver.open({
+        sessionId: SessionId.make("s-1"),
+        cwd: fake.dir,
+        permissionMode,
+        model: null,
+        effort: null,
+        resumeCursor: null,
+      }),
+      sessionScope
+    )
+  );
+
+  return { fake, driver, session, ...collect(session) };
+};
+
+const modeSets = (fake: ReturnType<typeof fakeBinary>) =>
+  fake
+    .received()
+    .filter((m) => m.method === "session/set_config_option" && m.params?.configId === "mode")
+    .map((m) => m.params?.value);
+
+const SUPERVISED_REFUSAL =
+  "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.";
+
+test("auto-edits, auto and full access run Cursor CLI's agent mode; plan selects plan", async () => {
+  const { fake, session } = await openCursor({}, "plan");
+
+  await run(session.setPermissionMode("auto-edits"));
+  await run(session.setPermissionMode("plan"));
+  await run(session.setPermissionMode("full-access"));
+
+  expect(modeSets(fake)).toEqual(["plan", "agent", "plan", "agent"]);
+});
+
+test("supervised is refused, since Cursor CLI applies edits without asking: at open, on a switch and up front", async () => {
+  const { fake, driver, session } = await openCursor({}, "auto-edits");
+
+  const switched = await run(Effect.flip(session.setPermissionMode("supervised")));
+  expect(switched.message).toBe(SUPERVISED_REFUSAL);
+  expect(modeSets(fake)).toEqual([]);
+
+  const validated = await run(
+    Effect.flip(
+      driver.validatePermissionMode?.({
+        cwd: fake.dir,
+        model: null,
+        permissionMode: "supervised",
+      }) ?? Effect.void
+    )
+  );
+
+  expect(validated.message).toBe(SUPERVISED_REFUSAL);
+  expect(
+    await run(
+      driver.validatePermissionMode?.({ cwd: fake.dir, model: null, permissionMode: "auto" }) ??
+        Effect.void
+    )
+  ).toBeUndefined();
+
+  const opened = await run(
+    Effect.flip(
+      Effect.scoped(
+        driver.open({
+          sessionId: SessionId.make("s-2"),
+          cwd: fake.dir,
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          resumeCursor: null,
+        })
+      )
+    )
+  );
+
+  expect(opened.message).toBe(SUPERVISED_REFUSAL);
+  expect(fake.methods().filter((m) => m === "session/new")).toHaveLength(1);
+});
+
+test("a Polaris visualize or computer use call runs unasked; under auto-edits a shell command and other Polaris tools are asked", async () => {
+  const permission = (toolCall: P.ToolCallFields) => ({
+    permission: { toolCall, options: CURSOR_PERMISSION_OPTIONS },
+  });
+
+  const { fake, session, events, waitFor } = await openCursor(
+    {
+      prompts: [
+        {
+          steps: [
+            permission(cursorMcpPermission("polaris", "visualize")),
+            permission(cursorMcpPermission("polaris_desktop", "click")),
+            permission(cursorMcpPermission("polaris", "claim")),
+            permission(CURSOR_SHELL_PERMISSION),
+          ],
+        },
+      ],
+    },
+    "auto-edits"
+  );
+
+  await run(
+    session.sendTurn({
+      turnId: TurnId.make("t-1"),
+      prompt: "hi",
+      attachments: [],
+      model: null,
+      effort: null,
+    })
+  );
+
+  for (const count of [1, 2]) {
+    const asked = await waitFor("ApprovalRequested", count);
+
+    if (!HarnessEvent.$is("ApprovalRequested")(asked)) throw new Error("unreachable");
+    await run(session.respond(asked.requestId, ApprovalDecision.cases.Deny.make({ reason: null })));
+  }
+
+  await waitFor("TurnEnded");
+
+  expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toMatchObject([
+    { title: "polaris-claim: claim", kind: "tool" },
+    { title: "`echo hi`", kind: "command" },
+  ]);
+  expect(fake.received().flatMap((m) => (m.result === undefined ? [] : [m.result]))).toEqual([
+    { outcome: { outcome: "selected", optionId: "allow-once" } },
+    { outcome: { outcome: "selected", optionId: "allow-once" } },
+    { outcome: { outcome: "selected", optionId: "reject-once" } },
+    { outcome: { outcome: "selected", optionId: "reject-once" } },
+  ]);
+});
+
+test("Cursor CLI's Models come from its model config option; it has no effort option", async () => {
+  const { driver } = await openCursor({}, "auto-edits");
+  const models = await run(driver.listModels ?? Effect.succeed([]));
+
+  expect(models.map((m) => [m.id, m.name])).toEqual([
+    ["auto-smart[optimize_for=balanced]", "Auto Balance"],
+    ["composer-2.5[fast=true]", "composer-2.5"],
+    ["claude-sonnet-4-6[thinking=true,context=200k,effort=medium]", "claude-sonnet-4-6"],
+  ]);
+  expect(models.every((m) => m.efforts.length === 0)).toBe(true);
+});

@@ -7,7 +7,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { HARNESS_CATALOGUE, harnessEntry } from "@polaris/protocol";
+import { HARNESS_CATALOGUE, harnessEntry, type PermissionMode } from "@polaris/protocol";
 import { Deferred, Effect, RcRef, type Scope } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
@@ -119,12 +119,19 @@ export const makeAcpDriver = (
       })
     );
 
+    const refusedMode = (mode: PermissionMode) => {
+      const reason = harness.refusedModes?.[mode];
+
+      return reason === undefined ? Effect.void : Effect.fail(fail(reason));
+    };
+
     return {
       kind: harness.kind,
       capabilities: { steer: false, liveCoAttach: false, switchModel: true, constellations: true },
       probe: probeAcp(harness),
       listModels,
       listCommands: (cwd) => Effect.sync(() => commands.list(cwd)),
+      validatePermissionMode: (requested) => refusedMode(requested.permissionMode),
       open: (openOptions) =>
         Effect.gen(function* () {
           // An ACP agent reads files with its own tools, which Polaris can't hold to a checkout.
@@ -132,6 +139,7 @@ export const makeAcpDriver = (
             return yield* fail(
               `${name} can't keep the reviewer to its checkout. Choose Claude Code, Codex or OpenCode as the reviewer.`
             );
+          yield* refusedMode(openOptions.permissionMode);
           const { conn, path } = yield* RcRef.get(agent);
 
           return yield* openSession(

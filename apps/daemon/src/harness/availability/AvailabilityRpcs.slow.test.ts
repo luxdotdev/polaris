@@ -84,6 +84,7 @@ describe("harness.availability", () => {
       opencode: "not-installed",
       gemini: "not-installed",
       copilot: "not-installed",
+      cursor: "not-installed",
     });
     expect(second).toEqual(first);
     expect(statuses(refreshed)).toEqual({
@@ -92,6 +93,7 @@ describe("harness.availability", () => {
       opencode: "not-installed",
       gemini: "not-installed",
       copilot: "not-installed",
+      cursor: "not-installed",
     });
     expect(await host.probes()).toBe(2);
   });
@@ -155,6 +157,7 @@ describe("harness.availability", () => {
       opencode: "not-installed",
       gemini: "needs-sign-in",
       copilot: "not-installed",
+      cursor: "not-installed",
     });
     expect(report.harnesses.find((h) => h.harness === "gemini")?.version).toBe("0.61.0");
     expect(report.harnesses.find((h) => h.harness === "codex")?.version).toBe("bench");

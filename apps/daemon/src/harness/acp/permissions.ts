@@ -4,6 +4,7 @@
  * of the agent's options a decision picks.
  */
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
+import { Option, Schema } from "effect";
 import * as P from "./protocol.ts";
 
 /** Tool kinds each permission mode lets through without asking. */
@@ -29,6 +30,55 @@ const AUTO_ALLOWED: Record<PermissionMode, ReadonlySet<P.ToolKind>> = {
 /** Whether Polaris allows this tool call itself instead of asking. */
 export const autoAllowed = (mode: PermissionMode, kind: P.ToolKind | null | undefined): boolean =>
   mode === "full-access" || (kind != null && AUTO_ALLOWED[mode].has(kind));
+
+/** A call on an MCP server's tool, as the agent names it. */
+export interface McpTool {
+  readonly server: string;
+  readonly tool: string;
+}
+
+/** Cursor CLI's raw input for an MCP call (measured on 2026.12.01). */
+const McpRawInput = Schema.Struct({ providerIdentifier: Schema.String, toolName: Schema.String });
+
+const decodeMcpRawInput = Schema.decodeUnknownOption(McpRawInput);
+
+/**
+ * The MCP server and tool a call names: Cursor CLI's raw input, or its permission title
+ * `<server>-<tool>: <tool>`. Null for anything else, so other Harnesses' calls stay asked.
+ */
+export const mcpTool = (toolCall: P.ToolCallFields): McpTool | null => {
+  const raw = decodeMcpRawInput(toolCall.rawInput);
+
+  if (Option.isSome(raw)) return { server: raw.value.providerIdentifier, tool: raw.value.toolName };
+  const title = toolCall.title ?? "";
+  const colon = title.lastIndexOf(": ");
+
+  if (colon <= 0) return null;
+  const tool = title.slice(colon + 2);
+  const head = title.slice(0, colon);
+
+  if (tool === "" || !head.endsWith(`-${tool}`)) return null;
+  const server = head.slice(0, -tool.length - 1);
+
+  return server === "" ? null : { server, tool };
+};
+
+/** A Constellation attachment's server: `polaris`, `polaris_1`, … (`constellation.ts`). */
+const POLARIS_SERVER = /^polaris(?:_\d+)?$/;
+
+/**
+ * Runs without asking under every permission mode, as for Codex: a Polaris server's
+ * `visualize` and `verdict`, and computer use, whose apps Polaris gates itself.
+ */
+export const preApproved = (toolCall: P.ToolCallFields): boolean => {
+  const call = mcpTool(toolCall);
+
+  if (call === null) return false;
+
+  if (call.server === "polaris_desktop") return true;
+
+  return POLARIS_SERVER.test(call.server) && (call.tool === "visualize" || call.tool === "verdict");
+};
 
 export const approvalKind = (kind: P.ToolKind | null | undefined): ApprovalKind => {
   if (kind === "execute") return "command";

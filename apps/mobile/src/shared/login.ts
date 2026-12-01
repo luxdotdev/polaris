@@ -10,6 +10,7 @@ const LOGIN_NAMES = new Map<string, string>([
   ["codex", "ChatGPT"],
   ["gemini", "Google"],
   ["copilot", "GitHub Copilot"],
+  ["cursor", "Cursor"],
 ]);
 
 export const loginName = (harness: HarnessKind): string =>

@@ -44,6 +44,7 @@ import {
   autoAllowed,
   describe,
   permissionResponse,
+  preApproved,
 } from "./permissions.ts";
 import { promptBlocks } from "./prompt.ts";
 import * as P from "./protocol.ts";
@@ -158,8 +159,12 @@ export const newSession = (
 };
 
 /** The mode a permission mode selects among those a session offers, if any. */
-const modeFor = (mode: PermissionMode, available: ReadonlyArray<string>): string | null =>
-  MODE_IDS[mode].find((id) => available.includes(id)) ?? null;
+const modeFor = (
+  harness: AcpHarness,
+  mode: PermissionMode,
+  available: ReadonlyArray<string>
+): string | null =>
+  (harness.modeIds?.[mode] ?? MODE_IDS[mode]).find((id) => available.includes(id)) ?? null;
 
 export const openSession = (
   config: SessionConfig,
@@ -198,9 +203,10 @@ export const openSession = (
       if (turnId === null || replaying) return conn.respond(rpcId, permissionCancelled);
       translator.toolCall(turnId, params.toolCall);
 
-      const once = autoAllowed(permissionMode, params.toolCall.kind)
-        ? allowOnce(params.options)
-        : null;
+      const once =
+        preApproved(params.toolCall) || autoAllowed(permissionMode, params.toolCall.kind)
+          ? allowOnce(params.options)
+          : null;
 
       if (once !== null) return conn.respond(rpcId, once);
       const requestId = RequestId.make(crypto.randomUUID());
@@ -355,6 +361,7 @@ export const openSession = (
 
       if (modeConfig !== undefined) {
         const id = modeFor(
+          harness,
           permissionMode,
           choices(modeConfig).map((c) => c.value)
         );
@@ -366,6 +373,7 @@ export const openSession = (
         modes === null
           ? null
           : modeFor(
+              harness,
               permissionMode,
               modes.availableModes.map((m) => m.id)
             );
@@ -514,6 +522,10 @@ export const openSession = (
       respond,
       setPermissionMode: (mode) =>
         Effect.suspend(() => {
+          const refused = harness.refusedModes?.[mode];
+
+          // Cursor's mode and Polaris's answers stay as they were.
+          if (refused !== undefined) return Effect.fail(fail(refused));
           permissionMode = mode;
 
           return applyPermissionMode;

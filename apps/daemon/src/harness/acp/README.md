@@ -2,7 +2,7 @@
 
 One `HarnessDriver` (`../HarnessDriver.ts`) for every curated Harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP v1, stable methods only), driving the user's own, unmodified binary as an ACP agent on stdio. Linear: ENG-208; decisions in ENG-199; research in `docs/research/multi-model-harnesses.md`.
 
-Catalogue Harnesses on this driver: **Gemini CLI** (`gemini --acp`) and **GitHub Copilot CLI** (`copilot --acp`).
+Catalogue Harnesses on this driver: **Gemini CLI** (`gemini --acp`), **GitHub Copilot CLI** (`copilot --acp`) and **Cursor CLI** (`cursor-agent acp`; see "Cursor CLI" below).
 
 ## Files
 
@@ -55,7 +55,7 @@ A read-only session gets none (the driver refuses to open one anyway). A missing
 
 **Cost.** The agent starts one bridge per entry: up to three `polaris` processes per session beside agent-browser. An idle bridge measured 14 MB RSS (compiled, darwin-arm64); it loads no Effect, and `main.ts` loads `platform/processes.ts` only on Windows, which took it down from 21 MB.
 
-**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode. Codex's pre-approvals (`visualize`, `polaris_desktop`, whose apps Polaris gates itself) have no ACP equivalent: a request names the tool only in free text, which differs per Harness.
+**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode, except Codex's pre-approvals: a `polaris`/`polaris_<n>` server's `visualize` and `verdict`, and every `polaris_desktop` tool (whose apps Polaris gates itself), are allowed once without asking under every mode (`permissions.ts`, `preApproved`). ACP has no field naming the server and tool, so this reads Cursor CLI's naming (raw input `{providerIdentifier, toolName}`, or the request title `<server>-<tool>: <tool>`); other Harnesses' requests match nothing and are asked.
 
 ## Turns
 
@@ -124,12 +124,25 @@ No co-attach (`liveCoAttach: false`): the engine closes the session and hands of
 
 Side effects, measured with Gemini CLI 0.61.0 and Copilot CLI 1.0.89 in an empty home: `gemini --version` writes `~/.gemini/projects.json` temp files, so it runs with `GEMINI_CLI_HOME` on an empty scratch directory that is removed afterwards and the home stays empty. `copilot --version` unpacks its own package cache into `~/Library/Caches/copilot` (the same on every start of that version); nothing else.
 
+## Cursor CLI
+
+Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns (`testing/cursor.ts` holds the captures):
+
+- `initialize`: `loadSession`, `mcpCapabilities` http and sse, `promptCapabilities.image`, `sessionCapabilities.list`; no `resume`, no `close`. Resume is `session/load`; listing Models leaves its throwaway session open until the process stops.
+- Modes `agent`, `plan`, `ask` (also as the `mode` config option). `agent` applies file edits without a permission request and asks only for shell commands outside its allowlist (`~/.cursor/cli-config.json`). So auto-edits, auto and full access select `agent` (Polaris answers by mode as usual), plan selects `plan`, and **supervised is refused** at open, on a switch and in `validatePermissionMode` (`refusedModes`): Cursor can't ask before edits over ACP.
+- Models: the `model` config option, ids with bracketed parameters (`composer-2.5[fast=true]`); effort is part of the id, there is no `thought_level` option, so Models list no efforts.
+- MCP: it starts every stdio entry itself, with no trust prompt (no `--approve-mcps` needed over ACP), and calls tools through its own `CallDynamicTool`.
+- Read-only (the Reviewer) stays refused: its file tools read anywhere and `--sandbox enabled` only covers its shell (and would apply to the shared process).
+- No terminal handoff: ACP sessions live in `~/.cursor/acp-sessions`, which `cursor-agent --resume` doesn't read.
+
 ## Tests
 
 - `AcpDriver.slow.test.ts`: the driver against `testing/fakeAgent.ts` run as a real process. A full Turn (text, thoughts, a tool call, a plan, a title); approvals (Allow with remember, Deny marks declined, auto-allowed by mode); interrupt; one Turn at a time and no steer; not signed in; resume by `session/load` (replay dropped) and by `session/resume`; Model and effort via config options and `listModels`; permission mode → session mode; a form elicitation asked, answered and withdrawn; an image inline or linked by `promptCapabilities.image`; one shared process, a crash, and a new process after it; terminal handoff; close.
 - `constellation.slow.test.ts`: a worker's bridge entry in `session/new` and on resume for an agent with no `mcpCapabilities`; the fake agent starts the entry as a real `polaris mcp-bridge` process, lists the tools and calls `progress` through it to the real loopback endpoint; the spawn spec carries no token or URL, the file is 0600 and goes with the session.
 - `toolServers.slow.test.ts`: the three tool servers by name, the Browser's entry as agent-browser's own, a `polaris_desktop` call through the bridge to the real server over a fake agent-desktop, and no entry where the Host has no Simulator or desktop.
 - `bridgeFiles.test.ts`, `../../cli/mcpBridge.test.ts`, `elicitation.test.ts`: the files' lifetime and sweep; the relay's answers, cancellation and errors; forms as questions and decisions as content.
+- `cursor.slow.test.ts`: Cursor CLI's captured `initialize` and session on the fake agent: modes per permission mode, supervised refused, Polaris tools pre-approved and others asked, Models.
+- `cursor.e2e.slow.test.ts`: one real Turn on the signed-in Cursor CLI (skipped where it's missing or signed out): a worker's `progress` through the real bridge, asked and recorded; `visualize` run unasked.
 - `e2e.test.ts`: one real tiny Turn against an installed Harness (its own sign-in and quota):
 
   ```sh
@@ -147,6 +160,7 @@ Side effects, measured with Gemini CLI 0.61.0 and Copilot CLI 1.0.89 in an empty
 - Sign-in is only known when a session starts; availability reports `unknown` for an installed Harness that has run before.
 - Unstable ACP methods (`session/fork`, `session/set_model`, `providers/*`) aren't used, so Fork and Model choice on Harnesses without config options are unavailable.
 - URL-mode elicitation and elicitations outside a session (`requestId`-scoped, e.g. during sign-in) aren't offered or answered.
-- Tool calls on Polaris's own servers aren't pre-approved (see MCP servers, Approvals).
-- The bridge and the tool servers are tested against the fake agent only: no real ACP Harness has started them yet.
+- Tool calls on Polaris's own servers are pre-approved only where the Harness names them as Cursor CLI does (see MCP servers, Approvals).
+- The bridge has run under a real Harness only for Cursor CLI (`cursor.e2e.slow.test.ts`).
+- Cursor CLI: no supervised mode, no steer, no effort, no terminal handoff, no `session/close`.
 - Gemini CLI has no terminal handoff (see In Terminal).

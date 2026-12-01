@@ -355,6 +355,68 @@ describe("probeHarness", () => {
     expect(() => readdirSync(scratch ?? "")).toThrow();
   });
 
+  // What `cursor-agent --version` and `status` print (2026.12.01, captured).
+  const cursorBinary = (host: FakeHost, version: string, status: string) =>
+    fakeBinary(host, "cursor-agent", {
+      version: `/bin/mkdir -p "\${CURSOR_CONFIG_DIR:-$HOME/.cursor}"; echo '${version}'; exit 0`,
+      status: `if [ "$1" = "status" ]; then echo '${status}'; exit 0; fi`,
+    });
+
+  test("Cursor CLI's dated version with a build hash is the tested one, not a prerelease of it", async () => {
+    const host = fakeHost();
+    mkdirSync(join(host.home, ".cursor"));
+    cursorBinary(host, "2026.12.01-2cce722", "✓ Logged in as someone@example.com\nTeam: Acme");
+
+    const report = await probe("cursor", host.env);
+
+    expect(report).toMatchObject({
+      status: "ready",
+      version: "2026.12.01-2cce722",
+      detail: null,
+      olderThanTested: null,
+      signInArgv: [host.exe("cursor-agent"), "login"],
+    });
+    expect(JSON.stringify(report)).not.toContain("someone@example.com");
+    expect(host.calls()).toEqual(["--version", "status"]);
+  });
+
+  test("an older dated Cursor CLI is outdated; a newer one is usable without a note", async () => {
+    const old = fakeHost();
+    cursorBinary(old, "2026.11.30-0a1b2c3", "");
+
+    expect(await probe("cursor", old.env)).toMatchObject({
+      status: "outdated",
+      version: "2026.11.30-0a1b2c3",
+    });
+
+    const newer = fakeHost();
+    mkdirSync(join(newer.home, ".cursor"));
+    cursorBinary(newer, "2027.1.5-ffffff0", "✓ Logged in as someone@example.com");
+
+    expect(await probe("cursor", newer.env)).toMatchObject({
+      status: "ready",
+      olderThanTested: null,
+    });
+  });
+
+  test("Cursor CLI: 'Not logged in' needs sign-in; never run, status isn't asked and --version writes into a scratch dir", async () => {
+    const host = fakeHost();
+    cursorBinary(host, "2026.12.01-2cce722", "Not logged in");
+
+    expect(await probe("cursor", host.env)).toMatchObject({
+      status: "needs-sign-in",
+      detail: "Cursor CLI hasn't been run on this host yet",
+    });
+    expect(readdirSync(host.home)).toEqual([]);
+    expect(host.calls()).toEqual(["--version"]);
+
+    mkdirSync(join(host.home, ".cursor"));
+    expect(await probe("cursor", host.env)).toMatchObject({
+      status: "needs-sign-in",
+      detail: "not signed in",
+    });
+  });
+
   test("a failing --version is unknown", async () => {
     const host = fakeHost();
     fakeBinary(host, "codex", { version: "echo 'segfault' >&2; exit 139", status: "exit 0" });

@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
 
-export type AcpKind = "gemini" | "copilot";
+export type AcpKind = "gemini" | "copilot" | "cursor";
 
 export interface AcpHarness {
   readonly kind: AcpKind;
@@ -30,6 +30,10 @@ export interface AcpHarness {
   readonly scratchHomeEnv: string | null;
   /** argv after the binary that reopens a session in the Harness's own TUI; null when it can't. */
   readonly resumeArgs: ((cursor: string) => ReadonlyArray<string>) | null;
+  /** Its own session mode ids per permission mode, where `MODE_IDS` would pick a wrong one. */
+  readonly modeIds?: Partial<Record<PermissionMode, ReadonlyArray<string>>>;
+  /** Permission modes it can't keep, with the reason a user reads; a session is refused them. */
+  readonly refusedModes?: Partial<Record<PermissionMode, string>>;
 }
 
 export const GEMINI: AcpHarness = {
@@ -54,7 +58,30 @@ export const COPILOT: AcpHarness = {
   resumeArgs: (cursor) => [`--resume=${cursor}`],
 };
 
-export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [GEMINI, COPILOT];
+/**
+ * Cursor CLI's modes are `agent`, `plan` and `ask` (no edits or commands), measured on
+ * 2026.12.01. `agent` applies edits without asking and asks for commands outside its
+ * allowlist: auto-edits. Supervised, which asks before edits, is refused.
+ */
+export const CURSOR: AcpHarness = {
+  kind: "cursor",
+  binary: "cursor-agent",
+  binaryEnv: "POLARIS_CURSOR",
+  // A subcommand `--help` doesn't list; `cursor-agent acp --help` shows it.
+  acpArgs: ["acp"],
+  configDir: (env, home) => env.CURSOR_CONFIG_DIR || join(home, ".cursor"),
+  // `cursor-agent --version` writes `cli-config.json` into it.
+  scratchHomeEnv: "CURSOR_CONFIG_DIR",
+  // ACP sessions live in `~/.cursor/acp-sessions`, which the TUI's `--resume` doesn't read.
+  resumeArgs: null,
+  modeIds: { plan: ["plan"], "auto-edits": ["agent"], auto: ["agent"], "full-access": ["agent"] },
+  refusedModes: {
+    supervised:
+      "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.",
+  },
+};
+
+export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [GEMINI, COPILOT, CURSOR];
 
 /**
  * Session mode ids Harnesses use for each permission mode, most specific first.

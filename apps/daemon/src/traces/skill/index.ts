@@ -35,6 +35,7 @@ const FOLDERS: Readonly<Record<KnownHarnessKind, (at: SkillHome) => string>> = {
     join(set(env.XDG_CONFIG_HOME) ?? join(home, ".config"), "opencode", "skills"),
   gemini: ({ home }) => join(home, ".gemini", "skills"),
   copilot: ({ home }) => join(home, ".copilot", "skills"),
+  cursor: ({ home }) => join(home, ".cursor", "skills"),
 };
 
 /** The skill folders to write for `harness`; an unknown or absent one gets Claude's and Codex's. */

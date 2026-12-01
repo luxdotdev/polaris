@@ -118,6 +118,18 @@ export const HARNESS_CATALOGUE = [
       docsUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
     },
   }),
+  // Versions are dates with a build hash (`2026.12.01-2cce722`); the hash isn't compared.
+  entry("cursor", {
+    name: "Cursor CLI",
+    testedVersion: "2026.12.01",
+    minVersion: "2026.12.01",
+    setup: {
+      install: "Cursor CLI isn't installed on this host. See its setup guide.",
+      signIn: "Sign in to Cursor CLI in its own terminal.",
+      signInCommand: ["cursor-agent", "login"],
+      docsUrl: "https://cursor.com/docs/cli/overview",
+    },
+  }),
 ] as const;
 
 /** The kinds this build's catalogue lists. */
