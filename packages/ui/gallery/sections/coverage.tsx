@@ -120,7 +120,8 @@ function Choice() {
           { kind: "claude", caption: "Opus 5" },
           { kind: "codex", caption: "GPT-5.4 High" },
           { kind: "opencode", caption: "Bench Large · medium" },
-          { kind: "gemini", caption: "Bench Large · medium" },
+          { kind: "antigravity", caption: "Bench Large · medium" },
+          { kind: "cursor", caption: "Bench Large · medium" },
           { kind: "copilot", caption: "Bench Large · medium" },
         ]}
         others={[

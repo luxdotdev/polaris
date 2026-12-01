@@ -6,6 +6,7 @@ import {
   GIT_TINTS,
   GitStatusLetter,
   HarnessMark,
+  HUED_HARNESS_KINDS,
   PixelHandIcon,
   PixelPolarisIcon,
   SESSION_STATES,
@@ -25,21 +26,13 @@ export function IdentitySection() {
   return (
     <Section title="Tiles and harness marks">
       <div className="flex flex-wrap items-end gap-4">
-        {TILE_SIZES.map((size) => (
-          <Swatch key={`claude-${size}`} label={`claude ${size}`}>
-            <HarnessMark harness="claude" size={size} />
-          </Swatch>
-        ))}
-        {TILE_SIZES.map((size) => (
-          <Swatch key={`codex-${size}`} label={`codex ${size}`}>
-            <HarnessMark harness="codex" size={size} />
-          </Swatch>
-        ))}
-        {TILE_SIZES.map((size) => (
-          <Swatch key={`opencode-${size}`} label={`opencode ${size}`}>
-            <HarnessMark harness="opencode" size={size} />
-          </Swatch>
-        ))}
+        {HUED_HARNESS_KINDS.flatMap((kind) =>
+          TILE_SIZES.map((size) => (
+            <Swatch key={`${kind}-${size}`} label={`${kind} ${size}`}>
+              <HarnessMark harness={kind} size={size} />
+            </Swatch>
+          ))
+        )}
         <Swatch label="starlight 32">
           <Tile hue="starlight" size={32}>
             <PixelPolarisIcon className="text-starlight" />
@@ -58,10 +51,11 @@ export function IdentitySection() {
         </Swatch>
       </div>
       <div className="flex items-center gap-6">
-        <HarnessMark harness="claude" named />
-        <HarnessMark harness="codex" named />
-        <HarnessMark harness="opencode" named />
-        <HarnessMark harness="opencode" named state="working" />
+        {HUED_HARNESS_KINDS.map((kind) => (
+          <HarnessMark key={kind} harness={kind} named />
+        ))}
+        <HarnessMark harness="copilot" named />
+        <HarnessMark harness="cursor" named state="working" />
         <HarnessMark harness="claude" named state="working" />
       </div>
     </Section>

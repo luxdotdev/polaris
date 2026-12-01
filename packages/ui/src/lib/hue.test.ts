@@ -1,8 +1,9 @@
-import { HARNESS_CATALOGUE } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-import { harnessHue, harnessTextVar, hueSlug, hueVar, resolveTint, washVar } from "./hue";
+import { midnight, moonlit } from "../tokens";
+import { harnessHueSlug, harnessHueToken, HUED_HARNESS_KINDS } from "../tokens/harness";
+import { harnessHue, harnessTextVar, hueVar, resolveTint, washVar } from "./hue";
 
 const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
 
@@ -18,25 +19,36 @@ describe("harnessHue", () => {
     expect(harnessHue("codex").hue).toBe("codex");
   });
 
-  test("every hued catalogue Harness has its hue, wash and halo in both themes", () => {
-    for (const entry of HARNESS_CATALOGUE.filter((harness) => harness.hued !== false)) {
-      const slug = hueSlug(entry.name);
+  test("every hued kind has its hue, wash and halo in both themes, and in the Mobile tokens", () => {
+    for (const kind of HUED_HARNESS_KINDS) {
+      const slug = harnessHueSlug(kind);
+      const token = harnessHueToken(kind) ?? "";
 
       expect(tokens).toContain(`--color-harness-${slug}: light-dark(`);
       expect(assets.match(new RegExp(`--wash-${slug}: url`, "g"))?.length).toBe(3);
       expect(assets.match(new RegExp(`--halo-${slug}: url`, "g"))?.length).toBe(3);
+      expect(new Map(Object.entries(midnight)).get(token)).toMatch(/^#[0-9a-f]{6}$/);
+      expect(new Map(Object.entries(moonlit)).get(token)).toMatch(/^#[0-9a-f]{6}$/);
     }
   });
 
-  test("a catalogue Harness without a hue yet is neutral, named from the catalogue", () => {
-    expect(harnessHue("gemini")).toMatchObject({
-      name: "Gemini CLI",
-      handle: "@gemini",
+  test("Antigravity CLI and Cursor CLI are hued by kind, before the catalogue lists them", () => {
+    expect(harnessHue("antigravity").hue).toBe("antigravity");
+    expect(resolveTint("cursor")).toBe("cursor");
+    expect(hueVar("cursor")).toBe("var(--color-harness-cursor)");
+    expect(washVar("antigravity")).toBe("var(--wash-antigravity, none)");
+    expect(harnessHueToken("claude")).toBe("harnessClaudeCode");
+  });
+
+  test("a catalogue Harness without a hue is neutral, named from the catalogue", () => {
+    expect(harnessHue("copilot")).toMatchObject({
+      name: "GitHub Copilot CLI",
+      handle: "@copilot",
       hue: null,
     });
     expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
     expect(resolveTint("copilot")).toBe("neutral");
-    expect(washVar("gemini")).toBe("none");
+    expect(washVar("copilot")).toBe("none");
   });
 
   test("an unknown kind is neutral, named by its kind", () => {

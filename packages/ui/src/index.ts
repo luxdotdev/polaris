@@ -30,7 +30,6 @@ export { CopyProvider, type CopyState, type CopyWrite, useCopy, useCopyWrite } f
 export {
   haloVar,
   harnessHue,
-  hueSlug,
   resolveTint,
   type HarnessIdentity,
   harnessTextVar,
@@ -40,6 +39,8 @@ export {
   type IdentityHue,
   type TintHue,
 } from "./lib/hue";
+
+export { harnessHueSlug, harnessHueToken, HUED_HARNESS_KINDS } from "./tokens/harness";
 
 export * from "./icons/chrome";
 

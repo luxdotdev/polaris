@@ -6,6 +6,7 @@
   },
   "include": [
     "index.ts",
+    "harness.ts",
     "midnight.ts",
     "moonlit.ts",
     "mobile-type.ts",

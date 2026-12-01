@@ -1,11 +1,11 @@
 import { CELESTIAL_MOONS, CELESTIAL_PLANETS, CELESTIAL_STARS } from "@polaris/protocol";
 
-import { Celestial, type CelestialSize } from "../../src";
+import { Celestial, type CelestialSize, HUED_HARNESS_KINDS } from "../../src";
 import { Section, Swatch } from "./layout";
 
 const SIZES: readonly CelestialSize[] = [16, 24, 32];
 
-const HARNESSES = ["claude", "codex", "opencode"] as const;
+const HARNESSES = HUED_HARNESS_KINDS;
 
 const BODIES = [...CELESTIAL_PLANETS, ...CELESTIAL_STARS, ...CELESTIAL_MOONS];
 

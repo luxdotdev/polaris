@@ -4,6 +4,7 @@
  */
 import type { SessionState } from "@polaris/protocol";
 import { Match } from "effect";
+import { harnessColour } from "../../celestial/tones.ts";
 import type { MobileColours } from "../../theme/index.ts";
 import type { SessionRow } from "../model/home.ts";
 import { approvalDetail, askLine, hasUnreviewedTurns, quickQuestion } from "../model/lines.ts";
@@ -102,15 +103,9 @@ export const celestialLook = (state: SessionState): CelestialLook => ({
   dormant: state === "dormant" || state === "archived",
 });
 
-const HUES: ReadonlyMap<string, keyof MobileColours> = new Map([
-  ["claude", "harnessClaudeCode"],
-  ["codex", "harnessCodex"],
-  ["opencode", "harnessOpencode"],
-]);
-
-/** A Harness's hue in the theme; an unknown kind is neutral. */
+/** A Harness's hue in the theme; an unhued kind is neutral. */
 export const harnessHue = (colours: MobileColours, harness: string): string =>
-  colours[HUES.get(harness) ?? "textSubtle"];
+  harnessColour(colours, harness);
 
 /** The header badge's count, capped as "99+". */
 export const badgeCount = (count: number): string => (count > 99 ? "99+" : String(count));
