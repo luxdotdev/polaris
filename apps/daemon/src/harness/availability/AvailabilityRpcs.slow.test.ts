@@ -82,7 +82,7 @@ describe("harness.availability", () => {
       claude: "not-installed",
       codex: "needs-sign-in",
       opencode: "not-installed",
-      gemini: "not-installed",
+      antigravity: "not-installed",
       copilot: "not-installed",
       cursor: "not-installed",
     });
@@ -91,7 +91,7 @@ describe("harness.availability", () => {
       claude: "not-installed",
       codex: "ready",
       opencode: "not-installed",
-      gemini: "not-installed",
+      antigravity: "not-installed",
       copilot: "not-installed",
       cursor: "not-installed",
     });
@@ -143,7 +143,7 @@ describe("harness.availability", () => {
 
   test("the bench Daemon reports Claude Code and Codex ready; the others are probed", async () => {
     const host = fakeHost();
-    shellFake(host.env.PATH, "gemini", "echo 0.61.0");
+    shellFake(host.env.PATH, "agy", "echo 1.5.21");
 
     const report = await Effect.runPromise(
       Effect.flatMap(Availability, (availability) => availability.get(false)).pipe(
@@ -155,11 +155,11 @@ describe("harness.availability", () => {
       claude: "ready",
       codex: "ready",
       opencode: "not-installed",
-      gemini: "needs-sign-in",
+      antigravity: "needs-sign-in",
       copilot: "not-installed",
       cursor: "not-installed",
     });
-    expect(report.harnesses.find((h) => h.harness === "gemini")?.version).toBe("0.61.0");
+    expect(report.harnesses.find((h) => h.harness === "antigravity")?.version).toBe("1.5.21");
     expect(report.harnesses.find((h) => h.harness === "codex")?.version).toBe("bench");
     // The fake codex on PATH was never run: the bench stands in for it.
     expect(await host.probes()).toBe(0);

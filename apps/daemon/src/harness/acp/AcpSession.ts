@@ -34,7 +34,7 @@ import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import type { AcpCommands } from "./commands.ts";
-import { type AcpHarness, MODE_IDS } from "./harnesses.ts";
+import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { acpConstellation } from "./constellation.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
@@ -44,7 +44,6 @@ import {
   autoAllowed,
   describe,
   permissionResponse,
-  preApproved,
 } from "./permissions.ts";
 import { promptBlocks } from "./prompt.ts";
 import * as P from "./protocol.ts";
@@ -158,14 +157,6 @@ export const newSession = (
     );
 };
 
-/** The mode a permission mode selects among those a session offers, if any. */
-const modeFor = (
-  harness: AcpHarness,
-  mode: PermissionMode,
-  available: ReadonlyArray<string>
-): string | null =>
-  (harness.modeIds?.[mode] ?? MODE_IDS[mode]).find((id) => available.includes(id)) ?? null;
-
 export const openSession = (
   config: SessionConfig,
   options: OpenOptions
@@ -186,7 +177,7 @@ export const openSession = (
     /** True while `session/load` replays history the engine already has. */
     let replaying = false;
     const pending = new Map<RequestId, PendingApproval>();
-    /** The servers this session was handed; set once they are built, before any Turn. */
+    /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
 
     const translator = newTranslator(options.cwd, {
@@ -206,8 +197,8 @@ export const openSession = (
       translator.toolCall(turnId, params.toolCall);
 
       const once =
-        (harness.preApprovesPolarisTools === true && preApproved(params.toolCall, injected)) ||
-        autoAllowed(permissionMode, params.toolCall.kind)
+        autoAllowed(permissionMode, params.toolCall.kind) ||
+        harness.preApproved?.(params.toolCall, injected) === true
           ? allowOnce(params.options)
           : null;
 
@@ -284,7 +275,8 @@ export const openSession = (
           if (Option.isSome(update) && !replaying) translator.update(activeTurn, update.value);
           const commands = decodeCommands(raw);
 
-          if (Option.isSome(commands)) config.commands?.record(options.cwd, commands.value);
+          if (Option.isSome(commands))
+            config.commands?.record(options.cwd, commands.value, harness.hiddenCommands);
         },
         onRequest,
       });
@@ -365,9 +357,9 @@ export const openSession = (
 
       if (modeConfig !== undefined) {
         const id = modeFor(
-          harness,
           permissionMode,
-          choices(modeConfig).map((c) => c.value)
+          choices(modeConfig).map((c) => c.value),
+          harness
         );
 
         return setConfig(configChange(modeConfig, id));
@@ -377,9 +369,9 @@ export const openSession = (
         modes === null
           ? null
           : modeFor(
-              harness,
               permissionMode,
-              modes.availableModes.map((m) => m.id)
+              modes.availableModes.map((m) => m.id),
+              harness
             );
 
       if (modes === null || id === null || id === modes.currentModeId) return Effect.void;
@@ -528,7 +520,7 @@ export const openSession = (
         Effect.suspend(() => {
           const refused = harness.refusedModes?.[mode];
 
-          // Cursor's mode and Polaris's answers stay as they were.
+          // The Harness's mode and Polaris's answers stay as they were.
           if (refused !== undefined) return Effect.fail(fail(refused));
           permissionMode = mode;
 

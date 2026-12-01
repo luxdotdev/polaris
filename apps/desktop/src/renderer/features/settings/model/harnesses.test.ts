@@ -44,7 +44,7 @@ describe("harnessGroups", () => {
       "claude",
       "codex",
       "opencode",
-      "gemini",
+      "antigravity",
       "copilot",
       "cursor",
     ]);

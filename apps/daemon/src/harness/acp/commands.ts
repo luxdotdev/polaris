@@ -27,10 +27,18 @@ export const toCommand = (
 export class AcpCommands {
   readonly #byCwd = new Map<string, ReadonlyArray<SlashCommand>>();
 
-  record(cwd: string, update: typeof P.AvailableCommandsUpdate.Type): void {
+  /** `hidden` names commands left out, ones a Polaris tool stands in for. */
+  record(
+    cwd: string,
+    update: typeof P.AvailableCommandsUpdate.Type,
+    hidden: ReadonlyArray<string> = []
+  ): void {
     this.#byCwd.set(
       cwd,
-      update.availableCommands.map(toCommand).sort((a, b) => a.name.localeCompare(b.name))
+      update.availableCommands
+        .filter((command) => !hidden.includes(command.name))
+        .map(toCommand)
+        .sort((a, b) => a.name.localeCompare(b.name))
     );
   }
 

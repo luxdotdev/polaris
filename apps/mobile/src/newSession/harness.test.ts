@@ -50,7 +50,7 @@ describe("harnessOptions", () => {
         availability("claude", "ready"),
         availability("codex", "needs-sign-in"),
         availability("opencode", "not-installed"),
-        availability("gemini", "outdated")
+        availability("antigravity", "outdated")
       )
     );
 

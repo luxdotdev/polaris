@@ -1,6 +1,7 @@
 import { ApprovalDecision } from "@polaris/protocol";
 import { expect, test } from "bun:test";
-import { allowOnce, mcpTool, permissionResponse, preApproved } from "./permissions.ts";
+import { cursorPreApproved as preApproved, mcpTool } from "./harnesses.ts";
+import { allowOnce, permissionResponse } from "./permissions.ts";
 import type * as P from "./protocol.ts";
 import { CURSOR_SHELL_PERMISSION, cursorMcpPermission, cursorMcpUpdate } from "./testing/cursor.ts";
 

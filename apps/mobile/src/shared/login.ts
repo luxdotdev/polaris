@@ -8,7 +8,7 @@ import { harnessEntry, type HarnessKind, type PlanLimit, type ShareRole } from "
 const LOGIN_NAMES = new Map<string, string>([
   ["claude", "Claude"],
   ["codex", "ChatGPT"],
-  ["gemini", "Google"],
+  ["antigravity", "Google"],
   ["copilot", "GitHub Copilot"],
   ["cursor", "Cursor"],
 ]);

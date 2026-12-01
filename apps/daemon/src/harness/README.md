@@ -16,7 +16,7 @@ One driver per Harness (`claude/`, `codex/`, `opencode/`, `acp/`, and `bench/` f
 | Claude Code | SDK `supportedCommands()` from a `claude` started in `cwd` with no prompt, classified against a table checked with 2.1.286 | ~0.75–0.9 s |
 | Codex | app-server `skills/list` for `cwd`, `$CODEX_HOME/prompts`, and five built-ins | ~0.7 s |
 | OpenCode | its server's `GET /command` for `cwd` | one request (plus the server's start if none runs) |
-| ACP (Gemini, Copilot) | the latest `available_commands_update` a session in `cwd` sent | none |
+| ACP (Antigravity, Copilot) | the latest `available_commands_update` a session in `cwd` sent | none |
 
 Answers are cached per Harness and directory. **Nothing runs at idle**: no timers or watchers. An answer older than 60 s is served as is and read again in the background, once; `refresh` reads again before answering; concurrent askers share one listing, and a failed listing is never cached.
 
