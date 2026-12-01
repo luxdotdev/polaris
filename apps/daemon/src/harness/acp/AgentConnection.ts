@@ -1,8 +1,9 @@
 /**
  * One ACP agent process and its JSON-RPC connection (newline-delimited JSON on
  * stdio). A process serves every Agent Session of its Harness on this Host:
- * `session/update` notifications and `session/request_permission` requests are
- * routed to the session they name; anything else the agent asks is refused.
+ * `session/update` notifications and the agent's requests that name a session
+ * (`session/request_permission`, `elicitation/create`) are routed to it; anything
+ * else the agent asks is refused.
  */
 import { harnessEnv } from "../environment.ts";
 import { harnessProcesses } from "../processIdentity.ts";
@@ -34,10 +35,7 @@ export interface AgentConnection {
     method: "session/cancel",
     params: P.ClientParams["session/cancel"]
   ) => Effect.Effect<void, HarnessError>;
-  readonly respond: (
-    id: P.RpcId,
-    result: P.PermissionResponse
-  ) => Effect.Effect<void, HarnessError>;
+  readonly respond: (id: P.RpcId, result: P.ClientResponse) => Effect.Effect<void, HarnessError>;
   readonly respondError: (
     id: P.RpcId,
     code: number,
@@ -70,7 +68,7 @@ interface OutgoingMessage {
   readonly id?: P.RpcId;
   readonly method?: string;
   readonly params?: P.ClientParams[keyof P.ClientParams];
-  readonly result?: P.PermissionResponse;
+  readonly result?: P.ClientResponse;
   readonly error?: { readonly code: number; readonly message: string };
 }
 
@@ -118,7 +116,8 @@ const stderrTail = (stream: ReadableStream<Uint8Array>) => {
 /**
  * Spawns the agent, sends `initialize`, and returns the connection. Closing the
  * scope ends the process. Polaris never offers the agent file system or terminal
- * access (`fs`, `terminal` are false): the Harness uses its own tools.
+ * access (`fs`, `terminal` are false): the Harness uses its own tools. It does
+ * offer form elicitation, so the agent can ask the user questions.
  */
 export const spawnAgent = (
   options: SpawnOptions
@@ -268,7 +267,12 @@ export const spawnAgent = (
 
     const initialized = yield* rawRequest("initialize", {
       protocolVersion: P.PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        // Form questions reach the user as Needs You; URL mode isn't offered.
+        elicitation: { form: {} },
+      },
       clientInfo: { name: "polaris", title: "Polaris", version: options.clientVersion },
     } satisfies P.ClientParams["initialize"]).pipe(
       Effect.timeout("30 seconds"),

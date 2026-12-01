@@ -54,7 +54,7 @@ export const commandHelp = (selected: ReadonlyArray<AnnotatedCommand> = commands
     "Use JSON for array/object values, --flag=value, or -- before positional values starting with --.",
     "session start reads its prompt from stdin when omitted. --host <name> is not yet supported.",
     "Exit codes: 0 ok; 1 refused/NotGranted; 2 usage; 3 not found; 4 unreachable.",
-    "Existing commands: serve, bridge, install, uninstall, upgrade, version, selftest, lease, constellation, extension, tailscale, voice.",
+    "Existing commands: serve, bridge, install, uninstall, upgrade, version, selftest, lease, constellation, extension, tailscale, voice, mcp-bridge.",
   ].join("\n");
 
 const projectHost = (command: AnnotatedCommand, value: CommandValue) => {

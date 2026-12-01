@@ -67,4 +67,4 @@ export const polarisInstructions = (options: InstructionOptions): string =>
     .join("\n\n");
 
 export const polarisContextWithoutTools = () =>
-  `${polarisPreamble({})}\nConstellations need Codex, Claude Code or an ACP Harness that takes HTTP MCP servers.`;
+  `${polarisPreamble({})}\nConstellations need Codex, Claude Code or an ACP Harness.`;

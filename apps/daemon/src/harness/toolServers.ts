@@ -1,4 +1,4 @@
-/** The Daemon's own MCP servers that Claude Code and Codex sessions get unless read-only. */
+/** The Daemon's own MCP servers that Claude Code, Codex and ACP sessions get unless read-only. */
 import type { BrowserMcp } from "./browser/index.ts";
 import type { DesktopMcp } from "./desktop/index.ts";
 import type { SimulatorMcp } from "../simulator/service.ts";

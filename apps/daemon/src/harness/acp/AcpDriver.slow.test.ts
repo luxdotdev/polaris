@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   ApprovalDecision,
+  Attachment,
+  AttachmentId,
   type PermissionMode,
   SessionId,
   TurnId,
@@ -12,7 +17,7 @@ import { makeAcpDriver } from "./AcpDriver.ts";
 import { COPILOT } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
 import { type Collected, collect, type FakeBinary, fakeBinary } from "./testing/harness.ts";
-import { polarisContextWithoutTools } from "../../constellation/skills/preamble.ts";
+import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 
 interface OpenOptions {
   readonly permissionMode?: PermissionMode;
@@ -169,7 +174,7 @@ describe("ACP driver", () => {
 
   test("fresh and resumed sessions get hidden first-Turn context; only the user prompt is visible", async () => {
     for (const resumeCursor of [null, "acp-existing"]) {
-      const context = polarisContextWithoutTools();
+      const context = polarisInstructions({});
 
       const agent = await start({
         initialize: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
@@ -446,6 +451,144 @@ describe("ACP driver", () => {
         )
       ).message
     ).toMatch(/No open/);
+  });
+
+  test("the agent is offered form elicitation; its form becomes a question and the answer its content", async () => {
+    const agent = await start({
+      prompts: [
+        {
+          steps: [
+            {
+              elicitation: {
+                mode: "form",
+                message: "Which channel?",
+                requestedSchema: {
+                  type: "object",
+                  properties: {
+                    channel: { type: "string", title: "Channel", enum: ["beta", "prod"] },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const open = await agent.open();
+    await run(open.session.sendTurn(turn("t-1")));
+    const asked = await open.waitFor("ApprovalRequested");
+
+    expect(agent.received()[0]?.params?.clientCapabilities).toMatchObject({
+      elicitation: { form: {} },
+    });
+    expect(asked).toMatchObject({
+      kind: "question",
+      title: "Which channel?",
+      options: ["beta", "prod"],
+    });
+
+    if (!HarnessEvent.$is("ApprovalRequested")(asked)) throw new Error("unreachable");
+    await run(
+      open.session.respond(
+        asked.requestId,
+        ApprovalDecision.cases.Answer.make({ text: "prod", answers: [["prod"]] })
+      )
+    );
+    await open.waitFor("TurnEnded");
+
+    expect(agent.received().find((m) => m.id === 1000)?.result).toEqual({
+      action: "accept",
+      content: { channel: "prod" },
+    });
+  });
+
+  test("interrupting withdraws an open question and answers it cancel", async () => {
+    const agent = await start({
+      prompts: [
+        {
+          steps: [{ elicitation: { mode: "form", message: "Continue?" } }],
+          stopReason: "cancelled",
+        },
+      ],
+    });
+
+    const open = await agent.open();
+    await run(open.session.sendTurn(turn("t-1")));
+    const asked = await open.waitFor("ApprovalRequested");
+
+    if (!HarnessEvent.$is("ApprovalRequested")(asked)) throw new Error("unreachable");
+    await run(open.session.interrupt);
+    await open.waitFor("TurnEnded");
+
+    expect(open.events.filter(HarnessEvent.$is("ApprovalWithdrawn"))).toEqual([
+      HarnessEvent.ApprovalWithdrawn({ requestId: asked.requestId }),
+    ]);
+    expect(agent.received().find((m) => m.id === 1000)?.result).toEqual({ action: "cancel" });
+  });
+
+  test("an image attachment goes inline when the agent takes images, as a link when it doesn't", async () => {
+    const png = Buffer.from("not really a png, but bytes all the same");
+
+    for (const image of [true, false]) {
+      const agent = await start({
+        initialize: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image } } },
+      });
+
+      const path = join(agent.dir, "shot.png");
+      writeFileSync(path, png);
+      const notes = join(agent.dir, "notes.txt");
+      writeFileSync(notes, "hello");
+
+      const attachments = [
+        new Attachment({
+          id: AttachmentId.make("a-1"),
+          name: "shot.png",
+          mimeType: "image/png",
+          size: png.length,
+          hostPath: path,
+          width: null,
+          height: null,
+        }),
+        new Attachment({
+          id: AttachmentId.make("a-2"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          size: 5,
+          hostPath: notes,
+          width: null,
+          height: null,
+        }),
+      ];
+
+      const open = await agent.open();
+      await run(open.session.sendTurn({ ...turn("t-1", "Look"), attachments }));
+      await open.waitFor("TurnEnded");
+
+      const link = (name: string, file: string, mimeType: string, size: number) => ({
+        type: "resource_link",
+        uri: pathToFileURL(file).href,
+        name,
+        mimeType,
+        size,
+      });
+
+      const prompt = agent.received().find((m) => m.method === "session/prompt")?.params?.prompt;
+
+      expect(prompt).toEqual([
+        text(polarisInstructions({})),
+        text("Look"),
+        image
+          ? {
+              type: "image",
+              data: png.toString("base64"),
+              mimeType: "image/png",
+              uri: pathToFileURL(path).href,
+            }
+          : link("shot.png", path, "image/png", png.length),
+        link("notes.txt", notes, "text/plain", 5),
+      ]);
+    }
   });
 
   test("supervised lets reads through and asks for commands", async () => {

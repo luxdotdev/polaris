@@ -1,12 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { join } from "node:path";
-import { ConstellationId, TurnId, WorkspaceId } from "@polaris/protocol";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { TurnId } from "@polaris/protocol";
 import { Effect, Exit, Layer, Schema, Scope } from "effect";
-import {
-  polarisContextWithoutTools,
-  polarisInstructions,
-} from "../../constellation/skills/preamble.ts";
-import { McpBinding } from "../../mcp/binding.ts";
+import { polarisInstructions } from "../../constellation/skills/preamble.ts";
+import type { McpBinding } from "../../mcp/binding.ts";
 import { mcpHttp } from "../../mcp/http.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, workerBinding } from "../../mcp/testing.ts";
 import { McpTokens } from "../../mcp/tokens.ts";
@@ -23,11 +21,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-const httpMcp = {
-  protocolVersion: 1,
-  agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } },
-};
 
 /** A real loopback MCP endpoint whose Constellation commands are recorded. */
 const endpoint = async () => {
@@ -60,20 +53,28 @@ const open = async (
 ) => {
   const fake = fakeBinary(scenario);
   const scope = Effect.runSync(Scope.make());
+  const sessionScope = Effect.runSync(Scope.make());
+  const bridgeDir = join(fake.dir, "bridge");
 
   cleanups.push(async () => {
+    await Effect.runPromise(Scope.close(sessionScope, Exit.void));
     await Effect.runPromise(Scope.close(scope, Exit.void));
     fake.remove();
   });
 
   const driver = await Effect.runPromise(
     Scope.provide(
-      makeAcpDriver({ harness: COPILOT, binaryPath: () => fake.binary, listCwd: fake.dir }),
+      makeAcpDriver({
+        harness: COPILOT,
+        binaryPath: () => fake.binary,
+        listCwd: fake.dir,
+        bridgeDir,
+      }),
       scope
     )
   );
 
-  const session = Effect.runPromise(
+  const session = await Effect.runPromise(
     Scope.provide(
       driver.open({
         sessionId: attachment.sessionId,
@@ -84,11 +85,16 @@ const open = async (
         resumeCursor,
         constellations: [attachment],
       }),
-      scope
+      sessionScope
     )
   );
 
-  return { fake, session };
+  return {
+    fake,
+    session,
+    bridgeDir,
+    close: () => Effect.runPromise(Scope.close(sessionScope, Exit.void)),
+  };
 };
 
 /** What the fake agent's `mcp` step logged: its `tools/list` and `tools/call` answers. */
@@ -103,8 +109,23 @@ const decodeOutcome = Schema.decodeUnknownSync(
   })
 );
 
+/** The spawn spec an agent is handed for a stdio MCP server. */
+const decodeEntries = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      command: Schema.String,
+      args: Schema.Array(Schema.String),
+      env: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
+    })
+  )
+);
+
 const sent = (received: ReadonlyArray<Received>, method: string) =>
   received.find((message) => message.method === method)?.params;
+
+const tokenOf = (attachment: ConstellationAttachment) =>
+  new URL(attachment.url).pathname.split("/").at(-1) ?? "";
 
 const firstTurn = async (session: HarnessSession) => {
   const collected = collect(session);
@@ -120,23 +141,32 @@ const firstTurn = async (session: HarnessSession) => {
   await collected.waitFor("TurnEnded");
 };
 
-test("a worker's session/new carries its MCP URL; the agent lists the tools and progress reaches the Constellation", async () => {
+test("a stdio-only agent gets a worker's tools through the bridge: the spawn spec names a private file, never the token, and progress reaches the Constellation", async () => {
   const mcp = await endpoint();
   const attachment = await mcp.attach(workerBinding);
 
-  const { fake, session } = await open(
-    {
-      initialize: httpMcp,
-      prompts: [{ steps: [{ mcp: { tool: "progress", arguments: { note: "Checks passed" } } }] }],
-    },
+  // No `mcpCapabilities`: stdio is all the agent takes.
+  const { fake, session, bridgeDir, close } = await open(
+    { prompts: [{ steps: [{ mcp: { tool: "progress", arguments: { note: "Checks passed" } } }] }] },
     attachment
   );
 
-  await firstTurn(await session);
+  await firstTurn(session);
 
-  expect(sent(fake.received(), "session/new")?.mcpServers).toEqual([
-    { type: "http", name: "polaris", url: attachment.url, headers: [] },
-  ]);
+  const raw = sent(fake.received(), "session/new")?.mcpServers;
+  const [entry, ...others] = decodeEntries(raw);
+  const file = entry?.args.at(-1) ?? "";
+
+  expect(others).toEqual([]);
+  expect(entry).toMatchObject({ name: "polaris", env: [] });
+  expect(entry?.args.slice(-2)).toEqual(["mcp-bridge", file]);
+  expect(dirname(file)).toBe(bridgeDir);
+  expect(JSON.stringify(raw)).not.toContain(tokenOf(attachment));
+  expect(JSON.stringify(raw)).not.toContain("127.0.0.1");
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ url: attachment.url });
+
+  if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+
   expect(sent(fake.received(), "session/prompt")?.prompt).toEqual([
     { type: "text", text: polarisInstructions({ constellations: [attachment] }) },
     { type: "text", text: "Do the assignment" },
@@ -150,48 +180,27 @@ test("a worker's session/new carries its MCP URL; the agent lists the tools and 
     constellationId: workerBinding.constellationId,
     attemptId: workerBinding.attemptId,
   });
+
+  await close();
+  expect(existsSync(file)).toBe(false);
 });
 
-test("a resumed worker gets its MCP server again", async () => {
+test("a resumed worker gets its bridge entry again, on a file holding its URL", async () => {
   const mcp = await endpoint();
   const attachment = await mcp.attach(workerBinding);
-  const { fake, session } = await open({ initialize: httpMcp }, attachment, "earlier");
 
-  await session;
-
-  expect(sent(fake.received(), "session/resume")).toMatchObject({
-    sessionId: "earlier",
-    mcpServers: [{ type: "http", name: "polaris", url: attachment.url, headers: [] }],
-  });
-});
-
-test("without HTTP MCP a worker refuses to open, and a plain session opens without tools", async () => {
-  const mcp = await endpoint();
-  const worker = await open({}, await mcp.attach(workerBinding));
-
-  expect(
-    (
-      await worker.session.then(
-        () => null,
-        (e: Error) => e
-      )
-    )?.message
-  ).toContain("doesn't accept HTTP MCP servers");
-
-  const plain = await mcp.attach(
-    McpBinding.cases.Plain.make({
-      sessionId: workerBinding.sessionId,
-      constellationId: ConstellationId.make("plain"),
-      workspaceId: WorkspaceId.make("w"),
-    })
+  const { fake } = await open(
+    { initialize: { protocolVersion: 1, agentCapabilities: { loadSession: true } } },
+    attachment,
+    "earlier"
   );
 
-  const { fake, session } = await open({}, plain);
-  await firstTurn(await session);
+  const resumed = sent(fake.received(), "session/load");
+  const [entry] = decodeEntries(resumed?.mcpServers);
 
-  expect(sent(fake.received(), "session/new")?.mcpServers).toEqual([]);
-  expect(sent(fake.received(), "session/prompt")?.prompt).toEqual([
-    { type: "text", text: polarisContextWithoutTools() },
-    { type: "text", text: "Do the assignment" },
-  ]);
+  expect(resumed?.sessionId).toBe("earlier");
+  expect(entry?.name).toBe("polaris");
+  expect(JSON.parse(readFileSync(entry?.args.at(-1) ?? "", "utf8"))).toEqual({
+    url: attachment.url,
+  });
 });

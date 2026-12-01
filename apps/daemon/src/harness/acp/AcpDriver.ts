@@ -14,12 +14,14 @@ import { probeHarness } from "../availability/probe.ts";
 import { HarnessError, type HarnessDriver, type HarnessProbe } from "../HarnessDriver.ts";
 import { AcpCommands } from "./commands.ts";
 import { newSession, openSession } from "./AcpSession.ts";
+import type { ToolServers } from "../toolServers.ts";
 import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
+import { bridgeFiles } from "./bridgeFiles.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import { toModels } from "./models.ts";
 import type * as P from "./protocol.ts";
 
-export interface AcpDriverOptions {
+export interface AcpDriverOptions extends ToolServers {
   readonly harness: AcpHarness;
   /** The Harness binary, looked up each time the agent starts (it may be installed later). */
   readonly binaryPath: () => string | null;
@@ -27,6 +29,8 @@ export interface AcpDriverOptions {
   readonly clientVersion?: string;
   /** Where Model listing opens its throwaway session; defaults to `~/.polaris/acp/<kind>`. */
   readonly listCwd?: string;
+  /** Where sessions' bridge files go; defaults to `~/.polaris/mcp-bridge/<kind>`. */
+  readonly bridgeDir?: string;
 }
 
 interface Agent {
@@ -87,6 +91,16 @@ export const makeAcpDriver = (
     invalidate = RcRef.invalidate(agent);
     const commands = new AcpCommands();
 
+    const bridge = bridgeFiles(
+      options.bridgeDir ?? join(polarisHome(), "mcp-bridge", harness.kind)
+    );
+
+    const toolServers: ToolServers = {
+      browser: options.browser,
+      simulator: options.simulator,
+      desktop: options.desktop,
+    };
+
     const listModels = Effect.scoped(
       Effect.gen(function* () {
         const { conn } = yield* RcRef.get(agent);
@@ -120,7 +134,10 @@ export const makeAcpDriver = (
             );
           const { conn, path } = yield* RcRef.get(agent);
 
-          return yield* openSession({ harness, binaryPath: path, conn, commands }, openOptions);
+          return yield* openSession(
+            { harness, binaryPath: path, conn, commands, bridge, toolServers },
+            openOptions
+          );
         }),
     } satisfies HarnessDriver;
   });

@@ -1,6 +1,7 @@
 /**
  * `polaris_desktop`, the computer use MCP server the Daemon runs for each Agent Session (ENG-846,
- * ADR 0107): agent-desktop's commands as tools. Claude Code gets them in process, Codex over HTTP.
+ * ADR 0107): agent-desktop's commands as tools. Claude Code gets them in process, Codex over HTTP,
+ * an ACP Harness over HTTP through the stdio bridge.
  */
 import type { ComputerUseState, SessionId } from "@polaris/protocol";
 import { Duration, Effect, Layer, Match, Option, Predicate, type Scope, Stream } from "effect";

@@ -12,16 +12,22 @@
  *   polaris selftest               check this build's native libraries work here (exit 1 if not)
  *   polaris tailscale <on|off|status>  Remote Access over Tailscale (ADR 0076)
  *   polaris voice key <set|clear|status>   the voice provider's key in the Host's secure storage
+ *   polaris mcp-bridge <file>      (internal) relay stdio MCP to the Daemon's server named in <file>; an ACP Harness starts it
  *   polaris rules-scan             (internal) run the Rules' pattern scan; the Daemon starts it
  *   polaris data-sqlite            (internal) run one SQLite Data read; the Daemon starts it
  */
 // Every command loads only what it needs: `bridge` runs once per remote Client for as
 // long as it stays connected, and `serve` should not carry the install code.
 
-import { normalizeWindowsEnv } from "./platform/processes.ts";
+// Every import below is dynamic; this keeps the file a module, so it may await at the top.
+export {};
 
 // Windows names it `Path`: a copy of process.env (`{ ...process.env }`) would have no PATH.
-normalizeWindowsEnv();
+// Loaded only there: it brings Effect in, 7 MB on every `bridge` and `mcp-bridge` process.
+if (process.platform === "win32") {
+  const { normalizeWindowsEnv } = await import("./platform/processes.ts");
+  normalizeWindowsEnv();
+}
 
 const [command, ...args] = process.argv.slice(2);
 
@@ -87,6 +93,12 @@ switch (command) {
     const result = await selfTest();
     console.log(result.lines.join("\n"));
     process.exitCode = result.ok ? 0 : 1;
+    break;
+  }
+
+  case "mcp-bridge": {
+    const { runMcpBridge } = await import("./cli/mcpBridge.ts");
+    process.exit(await runMcpBridge(args));
     break;
   }
 

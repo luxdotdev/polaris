@@ -13,7 +13,7 @@
  * `POLARIS_CODEX`, `POLARIS_CLAUDE`, `POLARIS_OPENCODE`, `POLARIS_GEMINI` and
  * `POLARIS_COPILOT` can point at the binaries explicitly.
  * Requires `PlanLimitReporter`, where the drivers report what their Harness exposes, and
- * `BrowserMcp`, which gives Claude Code and Codex sessions the Browser's MCP server; with
+ * `BrowserMcp`, which gives Claude Code, Codex and ACP sessions the Browser's MCP server; with
  * `SimulatorMcp` in context they get the Simulator's too, and with `DesktopMcp` computer use
  * (`polaris_desktop`).
  */
@@ -214,6 +214,9 @@ export const harnessRegistryLayer = (options: RegistryOptions = {}) =>
                 makeAcpDriver({
                   harness,
                   binaryPath: () => binary(harness.binaryEnv, harness.binary),
+                  browser,
+                  simulator,
+                  desktop,
                 })
               ),
               Scope.provide(scope)

@@ -56,6 +56,7 @@ export const InitializeResponse = Schema.Struct({
       loadSession: Schema.optional(Schema.Boolean),
       promptCapabilities: Schema.optional(
         Schema.Struct({
+          /** The agent takes `image` blocks in a prompt. */
           image: Schema.optional(Schema.Boolean),
           embeddedContext: Schema.optional(Schema.Boolean),
         })
@@ -299,6 +300,47 @@ export const RequestPermissionParams = Schema.Struct({
 export type RequestPermissionParams = typeof RequestPermissionParams.Type;
 
 // ---------------------------------------------------------------------------
+// elicitation/create
+
+const EnumOption = Schema.Struct({
+  const: Schema.String,
+  title: Schema.String,
+  description: OptionalNullableString,
+});
+
+/** One form field; `enum`/`oneOf` make a string a single choice, `items` an array's choices. */
+export const ElicitationProperty = Schema.Struct({
+  type: Schema.String,
+  title: OptionalNullableString,
+  description: OptionalNullableString,
+  enum: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  oneOf: Schema.optional(Schema.NullOr(Schema.Array(EnumOption))),
+  default: Schema.optional(Schema.Unknown),
+  items: Schema.optional(
+    Schema.Struct({
+      enum: Schema.optional(Schema.Array(Schema.String)),
+      anyOf: Schema.optional(Schema.Array(EnumOption)),
+    })
+  ),
+});
+
+export type ElicitationProperty = typeof ElicitationProperty.Type;
+
+/** A session's elicitation; only `form` mode is offered, so only its schema is read. */
+export const ElicitationParams = Schema.Struct({
+  sessionId: Schema.String,
+  mode: Schema.String,
+  message: Schema.String,
+  requestedSchema: Schema.optional(
+    Schema.Struct({
+      properties: Schema.optional(Schema.Record(Schema.String, ElicitationProperty)),
+    })
+  ),
+});
+
+export type ElicitationParams = typeof ElicitationParams.Type;
+
+// ---------------------------------------------------------------------------
 // What the driver sends, typed by the SDK.
 
 export interface ClientParams {
@@ -314,6 +356,11 @@ export interface ClientParams {
 }
 
 export type PermissionResponse = Acp.RequestPermissionResponse;
+
+export type ElicitationResponse = Acp.CreateElicitationResponse;
+
+/** What the driver answers the agent's own requests with. */
+export type ClientResponse = PermissionResponse | ElicitationResponse;
 
 /** Methods the driver calls and awaits; `session/cancel` is a notification. */
 export type RequestMethod = Exclude<keyof ClientParams, "session/cancel">;
@@ -358,3 +405,8 @@ conforms<Conforms<Acp.SessionConfigOption["id"], typeof ConfigOption.fields.id>>
 
 /** An MCP server `session/new`, `session/load` and `session/resume` hand the agent. */
 export type McpServer = Acp.McpServer;
+
+/** The transport every ACP agent takes; the Daemon's servers all go in this way. */
+export type McpServerStdio = Acp.McpServerStdio;
+
+export type PromptBlock = Acp.ContentBlock;
