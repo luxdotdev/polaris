@@ -3,7 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { tempDir } from "../platform/tempDir.testing.ts";
-import { type BridgeIO, runMcpBridge } from "./mcpBridge.ts";
+import { runMcpBridge } from "./mcpBridge.ts";
+import { pipes } from "./stdioPipes.testing.ts";
 
 const Request = Schema.Struct({
   id: Schema.optional(Schema.Number),
@@ -50,61 +51,6 @@ const endpoint = () => {
   stops.push(() => server.stop(true));
 
   return { origin: `http://127.0.0.1:${server.port}`, aborted, seen };
-};
-
-/** A JSON-RPC message the test writes to the bridge. */
-interface Sent {
-  readonly jsonrpc: "2.0";
-  readonly id?: number;
-  readonly method: string;
-  readonly params?: { readonly requestId: number };
-}
-
-/** Stdin as the test feeds it, and every line the bridge wrote. */
-const pipes = () => {
-  const written: Array<unknown> = [];
-  const errors: Array<string> = [];
-  const waiters: Array<() => void> = [];
-  const queue: Array<string | null> = [];
-
-  const wake = () => {
-    for (const waiter of waiters.splice(0)) waiter();
-  };
-
-  async function* lines() {
-    for (;;) {
-      const next = queue.shift();
-
-      if (next === null) return;
-
-      if (next === undefined) await new Promise<void>((resolve) => waiters.push(resolve));
-      else yield next;
-    }
-  }
-
-  const io: BridgeIO = {
-    lines: lines(),
-    write: (line) => {
-      written.push(JSON.parse(line));
-      wake();
-    },
-    err: (text) => void errors.push(text),
-  };
-
-  const until = async (done: () => boolean) => {
-    while (!done()) await new Promise<void>((resolve) => waiters.push(resolve));
-  };
-
-  return {
-    io,
-    written,
-    errors,
-    send: (message: Sent | null) => {
-      queue.push(message === null ? null : JSON.stringify(message));
-      wake();
-    },
-    wrote: (count: number) => until(() => written.length >= count),
-  };
 };
 
 const targetFile = (url: string) => {

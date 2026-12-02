@@ -9,8 +9,8 @@ What each Harness gets, as of ENG-1041 (Polaris 0.12.0). Declared capabilities l
 | | Claude Code | Codex | OpenCode 2 | Antigravity CLI | Cursor CLI | Copilot |
 |---|---|---|---|---|---|---|
 | Driven over | Agent SDK | app-server | `/api` (2.4.3+) | ACP, `agy acp` | ACP, `cursor-agent acp` | ACP |
-| Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` |
-| `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | yes (`mcp_polaris_*`) | yes | no |
+| Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | one stdio `polaris mcp-gateway` (search, describe, call; ENG-1065) | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` |
+| `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | search, describe; a call whose targets all are | yes | no |
 | Constellation worker | yes | yes | yes | yes | yes | yes |
 | Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all |
 | Reviewer (read-only) | yes | yes | refused | refused | refused | refused |

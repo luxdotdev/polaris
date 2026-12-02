@@ -33,9 +33,9 @@ import {
 import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
+import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
-import { acpConstellation } from "./constellation.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
 import {
@@ -47,7 +47,7 @@ import {
 } from "./permissions.ts";
 import { promptBlocks } from "./prompt.ts";
 import * as P from "./protocol.ts";
-import { acpToolServers } from "./toolServers.ts";
+
 import { newTranslator } from "./translate.ts";
 
 export interface SessionConfig {
@@ -283,12 +283,8 @@ export const openSession = (
 
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.
-    const polaris = yield* acpConstellation(config.bridge, harness, options);
-
-    const mcpServers = [
-      ...polaris.mcpServers,
-      ...(yield* acpToolServers(config.toolServers ?? {}, config.bridge, options)),
-    ];
+    const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
+    const mcpServers = [...polaris.mcpServers];
 
     injected = new Set(mcpServers.map((server) => server.name));
     const start = newSession(conn, harness, options.cwd, mcpServers);

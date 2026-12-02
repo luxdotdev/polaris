@@ -57,8 +57,8 @@ const permissions = fromAgent("session/request_permission").map(({ params }) =>
   Schema.decodeUnknownSync(P.RequestPermissionParams)(params)
 );
 
-/** The servers a worker session is handed. */
-const INJECTED = new Set(["polaris", "polaris_1", "polaris_browser", "polaris_desktop"]);
+/** The one server an agy session is handed: the gateway. */
+const INJECTED = new Set(["polaris"]);
 
 /** Whether Polaris answers a recorded request itself, as `AcpSession` decides it. */
 const answeredByPolaris = (mode: PermissionMode, request: P.RequestPermissionParams) =>
@@ -120,11 +120,11 @@ describe("Antigravity CLI, from a recorded agy acp session", () => {
     expect(listed.every((c) => c.run === "text")).toBe(true);
   });
 
-  test("supervised asks for the write, the command and progress; visualize is pre-approved", () => {
+  test("supervised asks for each request recorded on direct servers: agy now gets only the gateway", () => {
     expect(permissions.map((p) => [p.toolCall.name, answeredByPolaris("supervised", p)])).toEqual([
       ["write_file", false],
       ["run_command", false],
-      ["mcp_polaris_visualize", true],
+      ["mcp_polaris_visualize", false],
       ["mcp_polaris_progress", false],
     ]);
   });
@@ -134,30 +134,6 @@ describe("Antigravity CLI, from a recorded agy acp session", () => {
     expect(permissions.map((p) => allowOnce(p.options))).toEqual(
       permissions.map(() => ({ outcome: { outcome: "selected", optionId: "allow" } }))
     );
-  });
-
-  test("polaris_desktop tools are pre-approved by agy's name for them; other servers' aren't", () => {
-    const call = (name: string) => ({ toolCallId: "t", name, kind: "other" as const });
-
-    expect(ANTIGRAVITY.preApproved?.(call("mcp_polaris_desktop_click"), INJECTED)).toBe(true);
-    expect(ANTIGRAVITY.preApproved?.(call("mcp_polaris_1_visualize"), INJECTED)).toBe(true);
-    expect(
-      ANTIGRAVITY.preApproved?.(call("mcp_polaris_browser_agent_browser_open"), INJECTED)
-    ).toBe(false);
-    expect(ANTIGRAVITY.preApproved?.(call("mcp_other_visualize"), INJECTED)).toBe(false);
-  });
-
-  test("agy's pre-approvals hold only for MCP calls on servers this session was handed", () => {
-    const visualize = { toolCallId: "t", name: "mcp_polaris_1_visualize", kind: "other" as const };
-
-    expect(ANTIGRAVITY.preApproved?.(visualize, new Set(["polaris"]))).toBe(false);
-    expect(ANTIGRAVITY.preApproved?.({ ...visualize, kind: "execute" }, INJECTED)).toBe(false);
-    expect(
-      ANTIGRAVITY.preApproved?.(
-        { toolCallId: "t", name: "mcp_polaris_desktop_click", kind: "other" },
-        new Set(["polaris"])
-      )
-    ).toBe(false);
   });
 
   test("the Turn reads as a file change, a command with its exit code, two tool calls and a reply", () => {
