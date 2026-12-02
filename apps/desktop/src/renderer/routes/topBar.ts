@@ -3,7 +3,13 @@
  * while there are at most 10, the machine bar from 11, and nothing at all in
  * machine mode with a single Host. Pure, so it is unit-tested.
  */
-import type { AgentSession, SessionState, Workspace, WorkspaceId } from "@polaris/protocol";
+import {
+  type AgentSession,
+  isWorkerSession,
+  type SessionState,
+  type Workspace,
+  type WorkspaceId,
+} from "@polaris/protocol";
 import type { HostView } from "../../shared/api.ts";
 import { acceleratorLabel, currentKeyPlatform, type KeyPlatform } from "../../shared/chord.ts";
 import { digitChord } from "../../shared/keymap.ts";
@@ -71,14 +77,16 @@ export const shownState = (entry: SessionEntry): SessionState =>
 
 /**
  * What a chip or machine tab shows. `quiet` sessions (dismissed from Needs You on this Mac)
- * count as Idle (waiting on nobody here), not as Needs You.
+ * count as Idle (waiting on nobody here), not as Needs You. Constellation workers count only
+ * while they need you, as in the session list; their Lead speaks for them otherwise.
  */
 export const summarize = (
-  entries: ReadonlyArray<SessionEntry>,
+  all: ReadonlyArray<SessionEntry>,
   quiet: (entry: SessionEntry) => boolean = () => false
 ): Summary => {
   let best: SessionEntry | null = null;
   const loud = (entry: SessionEntry) => needsYou(entry) && !quiet(entry);
+  const entries = all.filter((entry) => !isWorkerSession(entry.session) || loud(entry));
 
   const state = (entry: SessionEntry): SessionState => {
     if (loud(entry)) return "needs-you";
