@@ -46,6 +46,9 @@ const ALL = [
   "slugs",
   "tree",
   "startup",
+  "several",
+  "several-completed",
+  "several-menu",
 ];
 
 const scenes = flag("--scenes")?.split(",") ?? ALL;
@@ -164,9 +167,17 @@ try {
   page.on("pageerror", (error) => console.log(`screens: page error: ${error.message}`));
 
   for (const scene of scenes) {
-    await page.evaluate(`location.hash = "#constellation/${scene}"`);
+    // The open selector is the "several" scene with its menu clicked open.
+    const fixture = scene === "several-menu" ? "several" : scene;
+
+    await page.evaluate(`location.hash = "#constellation/${fixture}"`);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("constellation-tab").waitFor();
+
+    if (scene === "several-menu") {
+      await page.getByTestId("constellation-picker").click();
+      await page.getByTestId("constellation-picker-menu").waitFor();
+    }
 
     if (scene === "handed-unmerged") {
       await page.getByRole("button", { name: "Accept B1" }).click();

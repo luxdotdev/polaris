@@ -6,6 +6,7 @@ import { cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
+import { ConstellationPicker, type PickerProps } from "./picker.tsx";
 import { ConstellationMark } from "./glyphs.tsx";
 import { ProgressStrip } from "./strip.tsx";
 
@@ -19,6 +20,8 @@ export interface HeaderProps {
   readonly onStatsOpen: (open: boolean) => void;
   /** "led by this session" when the Lead's own view, else "led by {title}". */
   readonly ledBy: string;
+  /** The selector at the row's end; it hides itself with a single Constellation. */
+  readonly picker: Omit<PickerProps, "shownId">;
 }
 
 export const Header = (props: HeaderProps) => {
@@ -46,20 +49,23 @@ export const Header = (props: HeaderProps) => {
           onOpenChange={props.onStatsOpen}
         />
       )}
-      {top === null ? null : (
-        <button
-          type="button"
-          onClick={() => onJump(top)}
-          className="bg-needs-you-fill text-needs-you-text text-caption rounded-control ml-auto flex h-7 max-w-full min-w-0 cursor-default items-center gap-1.5 px-2.5 font-medium"
-          data-testid="constellation-attention"
-        >
-          <PixelHandIcon size={12} className="text-needs-you shrink-0" />
-          <span className="truncate">{top.text}</span>
-          <Kbd variant="plain" className="text-needs-you-text/70">
-            tab
-          </Kbd>
-        </button>
-      )}
+      <span className="ml-auto flex max-w-full min-w-0 items-center gap-3">
+        {top === null ? null : (
+          <button
+            type="button"
+            onClick={() => onJump(top)}
+            className="bg-needs-you-fill text-needs-you-text text-caption rounded-control flex h-7 max-w-full min-w-0 cursor-default items-center gap-1.5 px-2.5 font-medium"
+            data-testid="constellation-attention"
+          >
+            <PixelHandIcon size={12} className="text-needs-you shrink-0" />
+            <span className="truncate">{top.text}</span>
+            <Kbd variant="plain" className="text-needs-you-text/70">
+              tab
+            </Kbd>
+          </button>
+        )}
+        <ConstellationPicker {...props.picker} shownId={c.id} />
+      </span>
     </div>
   );
 };
