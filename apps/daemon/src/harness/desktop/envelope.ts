@@ -49,22 +49,27 @@ export const failure = (message: string): DesktopResult => ({
   isError: true,
 });
 
-export const HEADED_HINT =
-  "This app exposes no accessibility tree to act on. Take a screenshot of its screen, then use the headed tools (mouse_click, hover, drag, physical_click, physical_type) at the coordinates it shows. They need the user's approval.";
+const HEADED_TOOLS =
+  "the headed tools (mouse_click, hover, drag, physical_click, physical_type) at the coordinates it shows. They need the user's approval.";
+
+export const HEADED_HINT = `This app exposes no accessibility tree to act on. Take a screenshot of its screen, then use ${HEADED_TOOLS}`;
+
+export const UNSUPPORTED_HINT = `This element can't do that action. Use one its snapshot lists for it, act on another element, or take a screenshot and use ${HEADED_TOOLS}`;
 
 const SnapshotData = Schema.Struct({ ref_count: Schema.Number });
 
 const decodeSnapshot = Schema.decodeUnknownOption(SnapshotData);
 
-/** A snapshot with nothing to act on, or an action the element can't do, means: go headed. */
-export const needsHeaded = (envelope: Envelope): boolean => {
-  if (!envelope.ok) return envelope.error?.code === "ACTION_NOT_SUPPORTED";
+/** A snapshot with nothing to act on means go headed; an action the element can't do, try another. */
+export const headedHint = (envelope: Envelope): string | null => {
+  if (!envelope.ok)
+    return envelope.error?.code === "ACTION_NOT_SUPPORTED" ? UNSUPPORTED_HINT : null;
 
-  if (envelope.command !== "snapshot") return false;
+  if (envelope.command !== "snapshot") return null;
 
   return Option.match(decodeSnapshot(envelope.data), {
-    onNone: () => false,
-    onSome: (data) => data.ref_count === 0,
+    onNone: () => null,
+    onSome: (data) => (data.ref_count === 0 ? HEADED_HINT : null),
   });
 };
 
@@ -106,7 +111,7 @@ const withoutImage = (envelope: Envelope): Envelope => {
 
 export const resultOf = (parts: ResultParts): DesktopResult => {
   const envelope = withoutImage(parts.envelope);
-  const hint = needsHeaded(parts.envelope) ? HEADED_HINT : null;
+  const hint = headedHint(parts.envelope);
   const notes = [parts.note, hint].filter(Predicate.isNotNullish);
   // JSON.stringify drops a note that is undefined.
 
