@@ -20,6 +20,9 @@ import {
   setupsOf,
   type TaskData,
   type WorkerFacts,
+  type Led,
+  ledBy,
+  shownOf,
 } from "./model/index.ts";
 import type { MessageAuthority } from "@polaris/protocol";
 import { draftAbout, type Focus, leadKey, patchLeadUi, useLeadUi, useSignals } from "./state.ts";
@@ -59,19 +62,68 @@ export const useAllConstellations = (): Readonly<
   );
 };
 
-const leadRecord = (state: AppState, hostKey: string, leadSessionId: string) => {
-  for (const r of listOf(state, hostKey).byId.values())
-    if (r.constellation.leadSessionId === leadSessionId && r.constellation.state !== "archived")
-      return r;
+const leadRecord = (
+  state: AppState,
+  hostKey: string,
+  leadSessionId: string,
+  picked: string | null
+): ConstellationRecord | null =>
+  shownOf(ledRecords(state, hostKey, leadSessionId), picked)?.record ?? null;
 
-  return null;
+/** Filters before it allocates: most callers are session rows that lead nothing. */
+const ledRecords = (state: AppState, hostKey: string, leadSessionId: string) => {
+  const mine: Array<Led & { readonly record: ConstellationRecord }> = [];
+
+  for (const record of listOf(state, hostKey).byId.values()) {
+    const c = record.constellation;
+
+    if (c.leadSessionId === leadSessionId)
+      mine.push({ id: c.id, leadSessionId, state: c.state, createdAt: c.createdAt, record });
+  }
+
+  return mine.length === 0 ? [] : ledBy(mine, leadSessionId);
 };
 
-/** The Constellation this session leads, with its event-only extras; null for other sessions. */
+/**
+ * The Constellation this session's tab shows (its pick, else the running one, else the most
+ * recent), with its event-only extras; null for sessions that lead none.
+ */
 export const useLeadConstellation = (
   hostKey: string,
   leadSessionId: string
-): ConstellationRecord | null => useApp((s) => leadRecord(s, hostKey, leadSessionId));
+): ConstellationRecord | null => {
+  const picked = useLeadUi(leadKey(hostKey, leadSessionId)).shown;
+
+  return useApp((s) => leadRecord(s, hostKey, leadSessionId, picked));
+};
+
+/** One entry in the header's selector. */
+export interface LedConstellation {
+  readonly id: string;
+  readonly name: string;
+  readonly state: ConstellationRecord["constellation"]["state"];
+}
+
+const printLed = (list: ReadonlyArray<LedConstellation>) =>
+  list.map((c) => `${c.id}|${c.state}|${c.name}`).join("\n");
+
+/** Every Constellation this session leads or led, in the selector's order. */
+export const useLedConstellations = (
+  hostKey: string,
+  leadSessionId: string
+): ReadonlyArray<LedConstellation> => {
+  const select = useMemo(
+    () => (s: AppState) =>
+      ledRecords(s, hostKey, leadSessionId).map(({ record: { constellation: c } }) => ({
+        id: c.id,
+        name: c.name,
+        state: c.state,
+      })),
+    [hostKey, leadSessionId]
+  );
+
+  return useStable(select, printLed);
+};
 
 /** A snapshot that keeps its identity while its fingerprint holds, so frames don't re-render. */
 const useStable = <A>(select: (s: AppState) => A, print: (a: A) => string): A => {

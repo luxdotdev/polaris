@@ -42,6 +42,7 @@ createRoot(document.getElementById("root")!).render(
         statsOpen
         onStatsOpen={() => undefined}
         ledBy="led by this session"
+        picker={{ led: [], harness: null, onPick: () => undefined }}
       />
     </div>
   </TooltipProvider>

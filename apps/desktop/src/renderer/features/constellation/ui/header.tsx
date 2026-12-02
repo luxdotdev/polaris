@@ -6,6 +6,7 @@ import { cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
+import { ConstellationPicker, type PickerProps } from "./picker.tsx";
 import { ConstellationMark } from "./glyphs.tsx";
 import { ProgressStrip } from "./strip.tsx";
 
@@ -19,6 +20,8 @@ export interface HeaderProps {
   readonly onStatsOpen: (open: boolean) => void;
   /** "led by this session" when the Lead's own view, else "led by {title}". */
   readonly ledBy: string;
+  /** The selector at the row's end; it hides itself with a single Constellation. */
+  readonly picker: Omit<PickerProps, "shownId">;
 }
 
 export const Header = (props: HeaderProps) => {
@@ -38,27 +41,35 @@ export const Header = (props: HeaderProps) => {
         {c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}
       </span>
       {empty ? null : <ProgressStrip segments={segments} />}
-      {empty ? null : (
-        <StatsPopover
-          hostKey={props.hostKey}
-          record={record}
-          open={props.statsOpen}
-          onOpenChange={props.onStatsOpen}
-        />
-      )}
+      {/* Stats and the selector wrap as one, so the selector stays at the end of Stats' row. */}
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        {empty ? null : (
+          <StatsPopover
+            hostKey={props.hostKey}
+            record={record}
+            open={props.statsOpen}
+            onOpenChange={props.onStatsOpen}
+          />
+        )}
+        <span className="ml-auto flex min-w-0">
+          <ConstellationPicker {...props.picker} shownId={c.id} />
+        </span>
+      </span>
       {top === null ? null : (
-        <button
-          type="button"
-          onClick={() => onJump(top)}
-          className="bg-needs-you-fill text-needs-you-text text-caption rounded-control ml-auto flex h-7 max-w-full min-w-0 cursor-default items-center gap-1.5 px-2.5 font-medium"
-          data-testid="constellation-attention"
-        >
-          <PixelHandIcon size={12} className="text-needs-you shrink-0" />
-          <span className="truncate">{top.text}</span>
-          <Kbd variant="plain" className="text-needs-you-text/70">
-            tab
-          </Kbd>
-        </button>
+        <span className="flex basis-full justify-end">
+          <button
+            type="button"
+            onClick={() => onJump(top)}
+            className="bg-needs-you-fill text-needs-you-text text-caption rounded-control flex h-7 max-w-full min-w-0 cursor-default items-center gap-1.5 px-2.5 font-medium"
+            data-testid="constellation-attention"
+          >
+            <PixelHandIcon size={12} className="text-needs-you shrink-0" />
+            <span className="truncate">{top.text}</span>
+            <Kbd variant="plain" className="text-needs-you-text/70">
+              tab
+            </Kbd>
+          </button>
+        </span>
       )}
     </div>
   );

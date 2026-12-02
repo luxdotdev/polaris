@@ -8,6 +8,7 @@
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
 export type AcpKind = "antigravity" | "copilot" | "cursor";
@@ -40,22 +41,56 @@ export interface AcpHarness {
    * `injected` holds the MCP server names this session was handed.
    */
   readonly preApproved?: (toolCall: P.ToolCallFields, injected: ReadonlySet<string>) => boolean;
+  /**
+   * Gets every Polaris server behind one `polaris mcp-gateway` entry (search, describe, call)
+   * instead of one entry each: agy drops tool declarations past its size budget.
+   */
+  readonly toolGateway?: boolean;
   /** Its own session mode ids per permission mode; a mode it lists never falls back to `MODE_IDS`. */
   readonly modeIds?: Partial<Record<PermissionMode, ReadonlyArray<string>>>;
   /** Permission modes it can't keep, with the reason a user reads; a session is refused them. */
   readonly refusedModes?: Partial<Record<PermissionMode, string>>;
 }
 
-/** agy names an MCP tool `mcp_<server>_<tool>` in its tool calls and permission requests. */
-const AGY_PRE_APPROVED = /^mcp_(?:(polaris(?:_\d+)?)_visualize|(polaris_desktop)_\w+)$/;
+/** The gateway's call input as agy's raw input carries it: the tools each call names. */
+const GatewayCalls = Schema.Struct({
+  calls: Schema.NonEmptyArray(Schema.Struct({ tool: Schema.String })),
+});
 
-/** Only an MCP call (kind `other`) on a server this session was handed. */
-const agyPreApproved = (toolCall: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
-  if (toolCall.kind != null && toolCall.kind !== "other") return false;
-  const match = AGY_PRE_APPROVED.exec(toolCall.name ?? "");
-  const server = match?.[1] ?? match?.[2];
+const decodeGatewayCalls = Schema.decodeUnknownOption(GatewayCalls);
 
-  return server !== undefined && injected.has(server);
+/** What Polaris allows itself, as for Codex: `visualize`, and computer use, which gates its apps. */
+const preApprovedTarget = (name: string) => {
+  const target = parseTarget(name);
+
+  return (
+    target !== null &&
+    (target.server === "polaris_desktop" ||
+      (/^polaris(?:_\d+)?$/.test(target.server) && target.tool === "visualize"))
+  );
+};
+
+const AGY_GATEWAY = `mcp_${GATEWAY_NAME}_`;
+
+/**
+ * agy names an MCP tool `mcp_<server>_<tool>` (1.5.21). Through the gateway, `search` and
+ * `describe` only read; `call` is allowed when every call in it targets a pre-approved tool.
+ */
+export const agyPreApproved = (
+  toolCall: P.ToolCallFields,
+  injected: ReadonlySet<string>
+): boolean => {
+  if ((toolCall.kind != null && toolCall.kind !== "other") || !injected.has(GATEWAY_NAME))
+    return false;
+  const name = toolCall.name ?? "";
+
+  if (name === AGY_GATEWAY + GATEWAY_TOOLS.search || name === AGY_GATEWAY + GATEWAY_TOOLS.describe)
+    return true;
+
+  if (name !== AGY_GATEWAY + GATEWAY_TOOLS.call) return false;
+  const input = decodeGatewayCalls(toolCall.rawInput);
+
+  return Option.isSome(input) && input.value.calls.every((call) => preApprovedTarget(call.tool));
 };
 
 export const ANTIGRAVITY: AcpHarness = {
@@ -71,6 +106,7 @@ export const ANTIGRAVITY: AcpHarness = {
   // polaris_browser is the session's browser.
   hiddenCommands: ["browser"],
   preApproved: agyPreApproved,
+  toolGateway: true,
 };
 
 export const COPILOT: AcpHarness = {

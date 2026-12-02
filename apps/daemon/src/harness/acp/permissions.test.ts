@@ -1,8 +1,11 @@
 import { ApprovalDecision } from "@polaris/protocol";
 import { expect, test } from "bun:test";
-import { cursorPreApproved as preApproved, mcpTool } from "./harnesses.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Schema } from "effect";
+import { agyPreApproved, cursorPreApproved as preApproved, mcpTool } from "./harnesses.ts";
 import { allowOnce, permissionResponse } from "./permissions.ts";
-import type * as P from "./protocol.ts";
+import * as P from "./protocol.ts";
 import { CURSOR_SHELL_PERMISSION, cursorMcpPermission, cursorMcpUpdate } from "./testing/cursor.ts";
 
 const INJECTED = new Set(["polaris", "polaris_1", "polaris_browser", "polaris_desktop"]);
@@ -74,4 +77,55 @@ test("only an MCP call on a server this session was handed is pre-approved", () 
     preApproved({ ...cursorMcpUpdate("polaris_desktop", "click"), kind: "edit" }, INJECTED)
   ).toBe(false);
   expect(mcpTool({ toolCallId: "x", title: "Edit File" })).toBeNull();
+});
+
+/** Requests the real `agy acp` 1.5.21 sent through the gateway: a search, and a call. */
+const [agySearch, agyCall] = Schema.decodeUnknownSync(Schema.Array(P.RequestPermissionParams))(
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dir, "testing/fixtures/antigravity-gateway-permissions.json"),
+      "utf8"
+    )
+  )
+).map((request) => request.toolCall);
+
+const GATEWAY = new Set(["polaris"]);
+
+const agyCallOf = (...tools: ReadonlyArray<string>): P.ToolCallFields => ({
+  ...agyCall!,
+  rawInput: { calls: tools.map((tool) => ({ tool, arguments: {} })), toolSummary: "Run them" },
+});
+
+test("Antigravity CLI's gateway search and describe are pre-approved; they only read", () => {
+  expect(agyPreApproved(agySearch!, GATEWAY)).toBe(true);
+  expect(agyPreApproved({ ...agySearch!, name: "mcp_polaris_describe" }, GATEWAY)).toBe(true);
+});
+
+test.each([
+  ["the recorded status, browser and progress calls", null, false],
+  ["visualize alone", ["polaris.visualize"], true],
+  [
+    "a second attachment's visualize and computer use",
+    ["polaris_1.visualize", "polaris_desktop.click"],
+    true,
+  ],
+  ["Claude Code's name for computer use", ["mcp__polaris_desktop__snapshot"], true],
+  [
+    "visualize beside a browser tool",
+    ["polaris.visualize", "polaris_browser.agent_browser_open"],
+    false,
+  ],
+  ["another server's visualize", ["polarisx.visualize"], false],
+  ["no calls", [], false],
+] as const)("Antigravity CLI's gateway call with %s is pre-approved: %p", (_, tools, expected) => {
+  expect(agyPreApproved(tools === null ? agyCall! : agyCallOf(...tools), GATEWAY)).toBe(expected);
+});
+
+test("agy's gateway pre-approvals need the gateway handed to this session and an MCP call", () => {
+  const visualize = agyCallOf("polaris.visualize");
+
+  expect(agyPreApproved(visualize, new Set(["polaris_desktop"]))).toBe(false);
+  expect(agyPreApproved({ ...visualize, kind: "execute" }, GATEWAY)).toBe(false);
+  expect(agyPreApproved({ ...agySearch!, name: "mcp_polaris_visualize" }, GATEWAY)).toBe(false);
+  expect(agyPreApproved({ ...visualize, rawInput: '{"calls":[]}' }, GATEWAY)).toBe(false);
 });

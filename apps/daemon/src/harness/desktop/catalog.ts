@@ -6,7 +6,9 @@ import { Option, Schema } from "effect";
 
 const text = (description: string) => Schema.String.annotate({ description });
 
-const number = (description: string) => Schema.Number.annotate({ description });
+const number = (description: string) => Schema.Finite.annotate({ description });
+
+const integer = (description: string) => Schema.Int.annotate({ description });
 
 const optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(schema);
 
@@ -81,7 +83,7 @@ export interface DesktopTool {
   readonly parse: (input: Json) => Option.Option<ParsedCall>;
 }
 
-const ScreenOf = Schema.Struct({ screen: Schema.optionalKey(Schema.Number) });
+const ScreenOf = Schema.Struct({ screen: Schema.optionalKey(Schema.Int) });
 
 const decodeScreenOf = Schema.decodeUnknownOption(ScreenOf);
 
@@ -142,7 +144,7 @@ const snapshot = tool({
     interactive_only: optional(
       Schema.Boolean.annotate({ description: "Interactive elements only (default true)." })
     ),
-    max_depth: optional(number("The deepest level to read (default 10).")),
+    max_depth: optional(integer("The deepest level to read (default 10).")),
   }),
   headed: false,
   observes: true,
@@ -167,7 +169,7 @@ const find = tool({
     name: optional(text("The accessible name or label.")),
     value: optional(text("The current value.")),
     text: optional(text("Text in the name, value, title or description.")),
-    limit: optional(number("At most this many matches (default 50).")),
+    limit: optional(integer("At most this many matches (default 50).")),
   }),
   headed: false,
   observes: true,
@@ -251,7 +253,7 @@ const screenshot = tool({
     "Take a screenshot of an app's window, or of a whole screen. For headed coordinate input, screenshot the screen: its result says how image pixels map to screen points.",
   input: Schema.Struct({
     ...Scope,
-    screen: optional(number("A display index (0 is the primary); captures the whole screen.")),
+    screen: optional(integer("A display index (0 is the primary); captures the whole screen.")),
   }),
   headed: false,
   observes: true,
@@ -322,7 +324,7 @@ const mouseClick = tool({
     y: Y,
     app: App,
     button: optional(Button),
-    count: optional(number("Clicks (2 for a double click).")),
+    count: optional(integer("Clicks (2 for a double click).")),
   }),
   headed: true,
   observes: false,

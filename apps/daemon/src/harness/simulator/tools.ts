@@ -9,7 +9,7 @@ import { failure, type SimulatorSession, type ToolResult } from "./session.ts";
 const WATCH =
   "Prefer the simulator_* tools over xcrun simctl, adb or agent-device for UI work on an iOS Simulator or Android Emulator, so the user can watch it in the session's Simulator tab; builds and installs may still use the CLIs.";
 
-const Point = Schema.Tuple([Schema.Number, Schema.Number]);
+const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 
 export interface SimulatorTool {
   readonly name: string;
@@ -97,8 +97,8 @@ export const simulatorTools: ReadonlyArray<SimulatorTool> = [
       target: Schema.optionalKey(
         Schema.String.annotate({ description: 'A ref such as @e12, or a selector like label="OK"' })
       ),
-      x: Schema.optionalKey(Schema.Number),
-      y: Schema.optionalKey(Schema.Number),
+      x: Schema.optionalKey(Schema.Finite),
+      y: Schema.optionalKey(Schema.Finite),
     }),
     (session, { target, x, y }) => {
       if (target !== undefined) return session.tap([target]);
@@ -136,7 +136,7 @@ export const simulatorTools: ReadonlyArray<SimulatorTool> = [
     `Scrolls the content on screen: up, down, left, right, top or bottom; \`amount\` is the fraction of the screen (up to 0.8). ${WATCH}`,
     Schema.Struct({
       direction: Schema.Literals(["up", "down", "left", "right", "top", "bottom"]),
-      amount: Schema.optionalKey(Schema.Number),
+      amount: Schema.optionalKey(Schema.Finite),
     }),
     (session, { direction, amount }) => session.scroll(direction, amount)
   ),
