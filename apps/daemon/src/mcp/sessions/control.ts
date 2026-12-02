@@ -3,10 +3,11 @@ import {
   Command,
   CommandId,
   CommandRejected,
+  DEFAULT_PERMISSION_MODE,
   type AgentSession,
   type HarnessKind,
   ModelId,
-  type PermissionMode,
+  PermissionMode,
   type ReasoningEffort,
   SessionStartInput,
   SessionId,
@@ -44,14 +45,24 @@ export interface SessionDefaults {
 
 export type SessionDefaultsFor = (harness: HarnessKind) => SessionDefaults;
 
+/** With no Host default saved: the Harness's model and effort, in the default mode (ENG-1062). */
 export const safeSessionDefaults: SessionDefaultsFor = () => ({
   model: null,
   effort: null,
-  permissionMode: "supervised",
+  permissionMode: DEFAULT_PERMISSION_MODE,
 });
 
+const rank = (mode: PermissionMode) => PermissionMode.literals.indexOf(mode);
+
+/** A default never raises past the starting session's own mode, which would be refused. */
+const cappedAt = (mode: PermissionMode, own: PermissionMode | undefined) =>
+  own !== undefined && rank(mode) > rank(own) ? own : mode;
+
 export const sessionStartCommand = (
-  record: Pick<AgentSession, "workspaceId" | "harness">,
+  record: Pick<AgentSession, "workspaceId" | "harness"> & {
+    /** The starting session's own mode; unset when a Client starts it. */
+    readonly permissionMode?: PermissionMode;
+  },
   input: Omit<typeof StartInput.Type, "verb">,
   defaults: SessionDefaultsFor
 ) => {
@@ -64,7 +75,8 @@ export const sessionStartCommand = (
     workspaceId: input.workspaceId ?? record.workspaceId,
     harness,
     placement: input.placement ?? SessionPlacement.cases.InPlace.make({}),
-    permissionMode: input.permissionMode ?? selected.permissionMode,
+    permissionMode:
+      input.permissionMode ?? cappedAt(selected.permissionMode, record.permissionMode),
     model: model === null ? null : ModelId.make(model),
     effort: input.effort === undefined ? selected.effort : input.effort,
     serviceTier: input.serviceTier ?? null,
