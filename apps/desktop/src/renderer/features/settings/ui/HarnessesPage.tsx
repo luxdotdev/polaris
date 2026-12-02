@@ -3,7 +3,7 @@
  * host, then each harness's defaults for new sessions in its own card. Polaris never installs
  * a harness: a missing one links its setup guide, and sign-in runs the harness's own command.
  */
-import type { PermissionMode } from "@polaris/protocol";
+import { DEFAULT_PERMISSION_MODE, type PermissionMode } from "@polaris/protocol";
 import {
   cn,
   Dither,
@@ -265,7 +265,11 @@ const PERMISSIONS: ReadonlyArray<{ readonly value: PermissionMode; readonly labe
   { value: "full-access", label: "Full access" },
 ];
 
-const NONE: SessionDefault = { model: null, effort: null, permissionMode: "supervised" };
+const NONE: SessionDefault = {
+  model: null,
+  effort: null,
+  permissionMode: DEFAULT_PERMISSION_MODE,
+};
 
 /** The picker's models (shared cache); Claude Code's `default` row is our Default already. */
 const useModels = (hostKey: string | null, harness: string): ReadonlyArray<ModelData> =>

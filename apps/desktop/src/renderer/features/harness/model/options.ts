@@ -25,8 +25,8 @@ export interface HarnessOption {
   /** Ready, or the Host couldn't say: a session may start and the Daemon decides. */
   readonly startable: boolean;
   /**
-   * Offered in the pickers: ready or only needing sign-in (Polaris supports what the user
-   * already has). The rest live in the availability view, with their setup line and docs.
+   * Offered in the pickers: ready, only needing sign-in, or installed with a sign-in the Host
+   * can't check (an ACP Harness says it when a session starts). The rest live in the availability view.
    */
   readonly listed: boolean;
   readonly version: string | null;
@@ -59,6 +59,10 @@ const ALL_MODES: ReadonlyArray<PermissionMode> = [
 const STARTABLE: ReadonlySet<HarnessStatus> = new Set(["ready", "unknown"]);
 
 const LISTED: ReadonlySet<HarnessStatus> = new Set(["ready", "needs-sign-in"]);
+
+/** Listed: see `HarnessOption.listed`; an unknown without a version never ran its binary. */
+const isListed = (probe: Probe) =>
+  LISTED.has(probe.status) || (probe.status === "unknown" && probe.version !== null);
 
 /** A Harness's status in words (rule/glossary-lowercase); neutral, never a signal colour. */
 export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
@@ -108,7 +112,7 @@ const setupLine = (probe: Probe): string | null => {
   }
 };
 
-const option = (probe: Probe, listed = LISTED.has(probe.status)): HarnessOption => {
+const option = (probe: Probe, listed = isListed(probe)): HarnessOption => {
   const entry = harnessEntry(probe.harness);
 
   return {
@@ -241,4 +245,59 @@ export const readyOn = (perHost: ReadonlyArray<HarnessOption | undefined>): stri
   const ready = perHost.filter((o) => o?.status === "ready").length;
 
   return `Ready on ${ready} of ${perHost.length} ${perHost.length === 1 ? "host" : "hosts"}`;
+};
+
+/** When each Harness last ran a session (its newest session's last update), from a Host's sessions. */
+export const lastUsedOf = (
+  sessions: Iterable<{ readonly harness: HarnessKind; readonly updatedAt: string }>
+): LastUsed => {
+  const used = new Map<HarnessKind, string>();
+
+  for (const session of sessions) {
+    const seen = used.get(session.harness);
+
+    if (seen === undefined || seen < session.updatedAt)
+      used.set(session.harness, session.updatedAt);
+  }
+
+  return used;
+};
+
+/** The model card's Harness switch shows at most this many segments; the rest are under More. */
+export const MAX_SWITCH_SEGMENTS = 3;
+
+/**
+ * The switch's Harnesses by priority: the current one, then the listed ones as the cards order
+ * them (ready first, most recently used first).
+ */
+export const switchPriority = (
+  listed: ReadonlyArray<HarnessOption>,
+  lastUsed: LastUsed,
+  current: HarnessKind
+): ReadonlyArray<HarnessKind> => [
+  current,
+  ...byUse(listed, lastUsed)
+    .map((o) => o.kind)
+    .filter((kind) => kind !== current),
+];
+
+/**
+ * How many segments, taken in priority order, fit in `available` px beside a More button when
+ * any are left out: at least one (the current Harness), at most `MAX_SWITCH_SEGMENTS`.
+ */
+export const fitSegments = (
+  widths: ReadonlyArray<number>,
+  moreWidth: number,
+  available: number
+): number => {
+  const most = Math.min(MAX_SWITCH_SEGMENTS, widths.length);
+
+  for (let count = most; count > 1; count--) {
+    const more = count < widths.length ? moreWidth : 0;
+    const used = widths.slice(0, count).reduce((sum, w) => sum + w, 0) + more;
+
+    if (used <= available) return count;
+  }
+
+  return Math.min(1, widths.length);
 };

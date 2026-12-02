@@ -4,6 +4,7 @@
  * carries the selection and any proposal (`inlineSessionPrompt`). No new RPC: `StartSession`.
  */
 import {
+  DEFAULT_PERMISSION_MODE,
   type InlinePatch,
   type InlineRequest,
   inlineSessionPrompt,
@@ -49,8 +50,8 @@ export const openAsSession = async (
   ]);
 
   const permissionMode: PermissionMode = defaults.ok
-    ? (defaults.value[request.harness]?.permissionMode ?? "supervised")
-    : "supervised";
+    ? (defaults.value[request.harness]?.permissionMode ?? DEFAULT_PERMISSION_MODE)
+    : DEFAULT_PERMISSION_MODE;
 
   const started = await send(
     hostKey,

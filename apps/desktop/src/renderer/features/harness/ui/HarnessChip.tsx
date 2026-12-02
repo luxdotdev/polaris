@@ -8,11 +8,9 @@ import type { CelestialBody, HarnessKind } from "@polaris/protocol";
 import {
   harnessHue,
   HarnessPicker,
-  hueVar,
   InstrumentPopoverContent,
   Popover,
   PopoverTrigger,
-  SegmentedControl,
 } from "@polaris/ui";
 import { useRef, useState } from "react";
 import { useHost } from "../../session/hooks.ts";
@@ -28,6 +26,7 @@ import {
 } from "../model/models.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
+import { HarnessSwitch } from "./HarnessSwitch.tsx";
 import { FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
 
 export interface HarnessChipProps {
@@ -63,51 +62,6 @@ interface Staged {
   readonly effort: string | null;
   readonly serviceTier?: "default" | "priority" | null;
 }
-
-/** The header's Harness switch: this one and the others the Host lists; picking one closes. */
-const HarnessSwitch = ({
-  current,
-  options,
-  harnesses,
-}: {
-  readonly current: HarnessKind;
-  readonly options: ReadonlyArray<HarnessOption>;
-  readonly harnesses: NonNullable<HarnessChipProps["harnesses"]>;
-}) => {
-  const listed = options.some((o) => o.kind === current)
-    ? options
-    : [{ kind: current, name: harnessHue(current).name } as const, ...options];
-
-  if (listed.length < 2) return null;
-
-  return (
-    <SegmentedControl
-      aria-label="Harness"
-      pill
-      variant="fill"
-      className="w-auto"
-      value={current}
-      onValueChange={(kind) => {
-        const option = options.find((o) => o.kind === kind);
-
-        if (option !== undefined && kind !== current) harnesses.onPick(option);
-      }}
-      options={listed.map((o) => ({
-        value: o.kind,
-        label: (
-          <span
-            className="flex items-center gap-1.5 px-2.5 whitespace-nowrap"
-            title={"status" in o && o.kind !== current ? harnesses.verb(o) : undefined}
-            data-testid={`pick-harness-${o.kind}`}
-          >
-            <span className="size-2 shrink-0" style={{ background: hueVar(o.kind) }} />
-            {o.name}
-          </span>
-        ),
-      }))}
-    />
-  );
-};
 
 const footerStatus = (name: string, version: string | null, host: string | undefined) =>
   [version === null ? name : `${name} ${version}`, host].filter((p) => p !== undefined).join(" · ");
@@ -195,9 +149,11 @@ export const HarnessChip = (props: HarnessChipProps) => {
             control:
               harnesses === undefined ? undefined : (
                 <HarnessSwitch
+                  hostKey={hostKey}
                   current={harness}
                   options={listedOptions(options)}
-                  harnesses={harnesses}
+                  onPick={harnesses.onPick}
+                  verb={harnesses.verb}
                 />
               ),
           }}

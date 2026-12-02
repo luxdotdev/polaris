@@ -6,6 +6,7 @@ import { useHostSessionDefaults } from "../../settings/store.ts";
  */
 import { fastToggle } from "../../harness/model/fast.ts";
 import {
+  DEFAULT_PERMISSION_MODE,
   type Command,
   isKnownHarness,
   type PermissionMode,
@@ -16,7 +17,7 @@ import {
 import { Clearing, type Harness, Scene } from "@polaris/ui";
 import { useState } from "react";
 import { newSessionId } from "../../../commands.ts";
-import { emptyHostModel, type HostModel } from "../../../store/hostModel.ts";
+import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useSettings, withSavedModels } from "../../settings/index.ts";
@@ -27,7 +28,7 @@ import {
   NoHarnessChip,
   noneReady,
   HarnessChoiceRow,
-  type LastUsed,
+  lastUsedOf,
   type ModelChoice,
   SetupNote,
   useAvailability,
@@ -141,20 +142,6 @@ const sendAll = async (hostKey: string, commands: ReadonlyArray<Command>) => {
   return true;
 };
 
-/** When each Harness last ran a session on this Host (its newest session's last update). */
-const lastUsedOn = (model: HostModel): LastUsed => {
-  const used = new Map<string, string>();
-
-  for (const { session } of model.sessions.values()) {
-    const seen = used.get(session.harness);
-
-    if (seen === undefined || seen < session.updatedAt)
-      used.set(session.harness, session.updatedAt);
-  }
-
-  return used;
-};
-
 /** The composer's mono hint: the branch a new Worktree will take, once there's a prompt. */
 const branchLabel = (
   placement: PlacementChoice,
@@ -202,7 +189,7 @@ export const NewSessionPage = ({
     (staged) => patchSessionUi(key, (u) => ({ attachments: [...u.attachments, staged] }))
   );
 
-  const lastUsed = lastUsedOn(hostModel);
+  const lastUsed = lastUsedOf([...hostModel.sessions.values()].map(({ session }) => session));
   const fallback = defaultHarness(options, lastUsed);
 
   const choice: HarnessChoice | null =
@@ -264,7 +251,7 @@ export const NewSessionPage = ({
     wanted: permissionModeFor(
       permissionPick ??
         (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
-        "supervised",
+        DEFAULT_PERMISSION_MODE,
       capabilities
     ),
     offered: offeredModes,

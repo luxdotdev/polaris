@@ -44,19 +44,22 @@ const model = (id: string, name: string, isDefault = false) =>
   });
 
 describe("harnessOptions", () => {
-  test("offers ready and needs-sign-in harnesses only; only ready ones start", () => {
+  test("offers ready, needs-sign-in and installed-but-unchecked harnesses; those start but sign-in", () => {
     const options = harnessOptions(
       report(
         availability("claude", "ready"),
         availability("codex", "needs-sign-in"),
         availability("opencode", "not-installed"),
-        availability("antigravity", "outdated")
+        availability("antigravity", "unknown", { version: "1.5.21" }),
+        availability("cursor", "unknown"),
+        availability("copilot", "outdated")
       )
     );
 
     expect(options.map((o) => [o.name, o.startable])).toEqual([
       ["Claude Code", true],
       ["Codex", false],
+      ["Antigravity CLI", true],
     ]);
   });
 });

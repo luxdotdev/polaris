@@ -193,12 +193,12 @@ test("the sheet offers the Desktop App's five modes, without Plan on a host that
 });
 
 test.each([
-  [planning, undefined, "plan"],
-  [studio, undefined, "supervised"],
+  [planning, undefined, "auto"],
+  [studio, undefined, "auto"],
   [planning, "full-access", "full-access"],
   [studio, "auto", "auto"],
   [studio, "plan", "supervised"],
-] as const)("a host opens on its last mode or Plan (%#)", (host, remembered, mode) => {
+] as const)("a host opens on its last mode or auto (%#)", (host, remembered, mode) => {
   expect(permissionModeOn(host, remembered)).toBe(mode);
 });
 
