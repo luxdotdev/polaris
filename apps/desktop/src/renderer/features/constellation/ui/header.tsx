@@ -41,16 +41,22 @@ export const Header = (props: HeaderProps) => {
         {c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}
       </span>
       {empty ? null : <ProgressStrip segments={segments} />}
-      {empty ? null : (
-        <StatsPopover
-          hostKey={props.hostKey}
-          record={record}
-          open={props.statsOpen}
-          onOpenChange={props.onStatsOpen}
-        />
-      )}
-      <span className="ml-auto flex max-w-full min-w-0 items-center gap-3">
-        {top === null ? null : (
+      {/* Stats and the selector wrap as one, so the selector stays at the end of Stats' row. */}
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        {empty ? null : (
+          <StatsPopover
+            hostKey={props.hostKey}
+            record={record}
+            open={props.statsOpen}
+            onOpenChange={props.onStatsOpen}
+          />
+        )}
+        <span className="ml-auto flex min-w-0">
+          <ConstellationPicker {...props.picker} shownId={c.id} />
+        </span>
+      </span>
+      {top === null ? null : (
+        <span className="flex basis-full justify-end">
           <button
             type="button"
             onClick={() => onJump(top)}
@@ -63,9 +69,8 @@ export const Header = (props: HeaderProps) => {
               tab
             </Kbd>
           </button>
-        )}
-        <ConstellationPicker {...props.picker} shownId={c.id} />
-      </span>
+        </span>
+      )}
     </div>
   );
 };
