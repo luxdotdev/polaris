@@ -82,7 +82,7 @@ test("the Host reads as its own name, connected, on this network", () => {
   const host = sheetHost(connection, null);
 
   expect(host).toMatchObject({ hostName: "Mac Studio", state: "connected", route: "network" });
-  expect(permissionModeOn(host, undefined)).toBe("plan");
+  expect(permissionModeOn(host, undefined)).toBe("auto");
   expect(host.homeDir).not.toBeNull();
 });
 

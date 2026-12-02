@@ -324,3 +324,6 @@ export const permissionModeFor = (
   capabilities: ReadonlyArray<Capability>
 ): PermissionMode =>
   mode === "plan" && !capabilities.includes("session.plan-mode") ? "supervised" : mode;
+
+/** The mode a new session starts in unless the user picked or saved another (ENG-1062). */
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";

@@ -4,6 +4,7 @@
  * branch a new Worktree takes, and the command the first send dispatches.
  */
 import {
+  DEFAULT_PERMISSION_MODE,
   type AttachmentId,
   type Capability,
   Command,
@@ -234,7 +235,7 @@ export const permissionModesOn = (host: SheetHost): ReadonlyArray<PermissionOpti
 export const permissionModeOn = (
   host: SheetHost,
   remembered: PermissionMode | undefined
-): PermissionMode => permissionModeFor(remembered ?? "plan", host.capabilities);
+): PermissionMode => permissionModeFor(remembered ?? DEFAULT_PERMISSION_MODE, host.capabilities);
 
 /** What a Harness can't do, for the note under the composer (rule/glossary-lowercase). */
 const CANT: Readonly<Record<PermissionMode, string>> = {

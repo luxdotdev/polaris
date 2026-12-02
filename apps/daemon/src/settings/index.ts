@@ -1,7 +1,12 @@
 import { START_LIMIT_KEY } from "./sessionStartLimit.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { describeSetting, HostSessionDefaults, type SettingValue } from "@polaris/protocol";
+import {
+  DEFAULT_PERMISSION_MODE,
+  describeSetting,
+  HostSessionDefaults,
+  type SettingValue,
+} from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { polarisHome } from "../paths.ts";
 import {
@@ -207,7 +212,7 @@ export const hostSettings = (path = hostSettingsPath()) => ({
           [match[1]!]: {
             model: null,
             effort: null,
-            permissionMode: "supervised",
+            permissionMode: DEFAULT_PERMISSION_MODE,
             ...defaults[match[1]!],
             [match[2]!]: parsed,
           },

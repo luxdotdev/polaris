@@ -6,6 +6,7 @@ import { useHostSessionDefaults } from "../../settings/store.ts";
  */
 import { fastToggle } from "../../harness/model/fast.ts";
 import {
+  DEFAULT_PERMISSION_MODE,
   type Command,
   isKnownHarness,
   type PermissionMode,
@@ -250,7 +251,7 @@ export const NewSessionPage = ({
     wanted: permissionModeFor(
       permissionPick ??
         (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
-        "supervised",
+        DEFAULT_PERMISSION_MODE,
       capabilities
     ),
     offered: offeredModes,

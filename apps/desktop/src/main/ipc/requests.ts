@@ -17,7 +17,7 @@ import type { PredictionOutcomes } from "../prediction/outcomes.ts";
 import { predictionPreferenceView } from "../../shared/predictionPlacement.ts";
 import { clientCopy } from "../../shared/clientCopy.ts";
 import type { HostConnection, LiveSession } from "@polaris/client";
-import { FileContent, FileVersion } from "@polaris/protocol";
+import { DEFAULT_PERMISSION_MODE, FileContent, FileVersion } from "@polaris/protocol";
 import { Effect, flow, Match, Schema } from "effect";
 import type {
   FileVersionView,
@@ -380,7 +380,12 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (session) =>
       Effect.gen(function* () {
         yield* migrateSessionDefaults(session.client, ctx.settings().sessionDefaults ?? {});
-        const fields = value ?? { model: null, effort: null, permissionMode: "supervised" };
+
+        const fields = value ?? {
+          model: null,
+          effort: null,
+          permissionMode: DEFAULT_PERMISSION_MODE,
+        };
 
         for (const [field, settingValue] of Object.entries(fields)) {
           yield* session.client["settings.set"]({

@@ -3,7 +3,7 @@
  * role (spec §4, precedence 3), drawn as a star chart over the role rows; then the Inspector's
  * Harness and Model; then how many workers each host runs at once; then the permissions they inherit.
  */
-import type { PermissionMode } from "@polaris/protocol";
+import { DEFAULT_PERMISSION_MODE, type PermissionMode } from "@polaris/protocol";
 import {
   hueVar,
   SettingsButton,
@@ -394,7 +394,9 @@ const PERMISSION: Readonly<Record<PermissionMode, string>> = {
 
 const PermissionRow = ({ harness }: { readonly harness: string }) => {
   const modelHost = useModelHost();
-  const mode = useSessionDefault(harness, modelHost(harness))?.permissionMode ?? "supervised";
+
+  const mode =
+    useSessionDefault(harness, modelHost(harness))?.permissionMode ?? DEFAULT_PERMISSION_MODE;
 
   return (
     <div className="px-panel flex h-12 items-center gap-2.5">
