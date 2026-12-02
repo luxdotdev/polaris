@@ -30,6 +30,7 @@ export {
 export {
   defaultHarness,
   type LastUsed,
+  lastUsedOf,
   noneReady,
   reasonLine,
   type HarnessOption,

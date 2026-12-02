@@ -335,6 +335,11 @@ try {
     // Cursor CLI keeps no supervised: the composer starts on auto-edits, with its note.
     if (scene === "new-cursor") {
       await page.getByTestId("model-picker").first().click();
+
+      // Cursor CLI may sit under More when the header can't fit its segment.
+      if (!(await page.getByTestId("pick-harness-cursor").isVisible()))
+        await page.getByTestId("more-harnesses").click();
+
       await page.getByTestId("pick-harness-cursor").click();
       await page.keyboard.press("Escape");
     }

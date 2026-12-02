@@ -4,12 +4,15 @@ import {
   type AvailabilityReport,
   cardOptions,
   defaultHarness,
+  fitSegments,
   harnessOptions,
+  lastUsedOf,
   listedOptions,
   noneReady,
   otherCount,
   readyOn,
   reasonLine,
+  switchPriority,
 } from "./options.ts";
 
 const ALL_MODES: ReadonlyArray<PermissionMode> = [
@@ -228,5 +231,53 @@ describe("Harness options", () => {
 
     expect(readyOn([ready, not, undefined])).toBe("Ready on 1 of 3 hosts");
     expect(readyOn([ready])).toBe("Ready on 1 of 1 host");
+  });
+
+  test("last used is each harness's newest session", () => {
+    const used = lastUsedOf([
+      { harness: "claude", updatedAt: "2026-09-29T10:00:00.000Z" },
+      { harness: "codex", updatedAt: "2026-09-28T10:00:00.000Z" },
+      { harness: "claude", updatedAt: "2026-09-30T10:00:00.000Z" },
+    ]);
+
+    expect([...used]).toEqual([
+      ["claude", "2026-09-30T10:00:00.000Z"],
+      ["codex", "2026-09-28T10:00:00.000Z"],
+    ]);
+  });
+
+  test("the switch puts the current harness first, then ready ones by use", () => {
+    const listed = listedOptions(
+      harnessOptions(
+        report(
+          probe("a", "ready"),
+          probe("b", "needs-sign-in"),
+          probe("c", "ready"),
+          probe("d", "ready")
+        ),
+        []
+      )
+    );
+
+    const lastUsed = new Map([
+      ["b", "2026-10-02T10:00:00.000Z"],
+      ["d", "2026-10-01T10:00:00.000Z"],
+    ]);
+
+    expect(switchPriority(listed, lastUsed, "c")).toEqual(["c", "d", "a", "b"]);
+    // A current harness that isn't listed still leads.
+    expect(switchPriority(listed, lastUsed, "x")).toEqual(["x", "d", "a", "c", "b"]);
+  });
+
+  test("the switch shows the segments that fit beside More, one to three", () => {
+    // Everything fits: no More.
+    expect(fitSegments([100, 80], 40, 180)).toBe(2);
+    // Three of five fit only with room for More.
+    expect(fitSegments([100, 80, 90, 120, 90], 40, 310)).toBe(3);
+    expect(fitSegments([100, 80, 90, 120, 90], 40, 309)).toBe(2);
+    // Never more than three, however wide.
+    expect(fitSegments([50, 50, 50, 50], 40, 1000)).toBe(3);
+    // The current one stays even when nothing fits.
+    expect(fitSegments([140, 80], 40, 100)).toBe(1);
   });
 });
