@@ -6,8 +6,9 @@ import { Effect, Exit, Layer, Schema, Scope } from "effect";
 import { DesktopMcp } from "../desktop/index.ts";
 import { fakeDeps, fakeHost, fakeRunner, NO_DESKTOP, ok } from "../desktop/testing.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { decodeGatewayFile } from "../../cli/mcpGateway/file.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
-import { COPILOT } from "./harnesses.ts";
+import { type AcpHarness, ANTIGRAVITY, COPILOT } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
 import { collect, fakeBinary, type Received } from "./testing/harness.ts";
 
@@ -51,7 +52,12 @@ const desktopOn = async (deps: Parameters<typeof DesktopMcp.layerWith>[0]) => {
   );
 };
 
-const open = async (scenario: Scenario, servers: ToolServers, readOnly = false) => {
+const open = async (
+  scenario: Scenario,
+  servers: ToolServers,
+  readOnly = false,
+  harness: AcpHarness = COPILOT
+) => {
   const fake = fakeBinary(scenario);
   const scope = Effect.runSync(Scope.make());
 
@@ -63,7 +69,7 @@ const open = async (scenario: Scenario, servers: ToolServers, readOnly = false) 
   const driver = await Effect.runPromise(
     Scope.provide(
       makeAcpDriver({
-        harness: COPILOT,
+        harness,
         binaryPath: () => fake.binary,
         listCwd: fake.dir,
         bridgeDir: join(fake.dir, "bridge"),
@@ -191,4 +197,75 @@ test("a Host with no Simulator support and no desktop adds neither server", asyn
   );
 
   expect(sent(fake.received(), "session/new")?.mcpServers).toEqual([]);
+});
+
+test("Antigravity CLI gets every server behind one polaris gateway entry, and a call through it reaches agent-desktop", async () => {
+  const { runner, calls } = fakeRunner({
+    "list-apps": ok("list-apps", {
+      apps: [{ name: "TextEdit", bundle_id: "com.apple.TextEdit" }],
+    }),
+  });
+
+  const { fake, session } = await open(
+    {
+      prompts: [
+        {
+          steps: [
+            {
+              mcp: {
+                server: "polaris",
+                tool: "call",
+                arguments: { calls: [{ tool: "polaris_desktop.list_apps", arguments: {} }] },
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { browser, simulator, desktop: await desktopOn(fakeDeps(runner)) },
+    false,
+    ANTIGRAVITY
+  );
+
+  const collected = collect(session);
+  await Effect.runPromise(
+    session.sendTurn({
+      turnId: TurnId.make("t-1"),
+      prompt: "List the apps",
+      attachments: [],
+      model: null,
+      effort: null,
+    })
+  );
+  await collected.waitFor("TurnEnded");
+
+  const raw = sent(fake.received(), "session/new")?.mcpServers;
+  const [entry, ...others] = decodeEntries(raw);
+
+  expect(others).toEqual([]);
+  expect(entry?.name).toBe("polaris");
+  expect(entry?.args.at(-2)).toBe("mcp-gateway");
+  expect(entry?.env).toEqual([]);
+  expect(JSON.stringify(raw)).not.toContain("127.0.0.1");
+
+  const file = decodeGatewayFile(readFileSync(entry?.args.at(-1) ?? "", "utf8"));
+
+  expect(file?.backends.map((backend) => backend.name)).toEqual([
+    "polaris_browser",
+    "polaris_simulator",
+    "polaris_desktop",
+  ]);
+  expect(file?.backends[0]).toEqual({ name: "polaris_browser", ...BROWSER });
+  expect(file?.backends[1]).toEqual({ name: "polaris_simulator", url: SIMULATOR_URL });
+
+  const outcome = decodeOutcome(sent(fake.received(), "fake/mcp"));
+
+  expect(outcome.list.result.tools.map((tool) => tool.name)).toEqual([
+    "search",
+    "describe",
+    "call",
+  ]);
+  expect(outcome.call.result.content[0]?.text).toBe("#1 polaris_desktop.list_apps: ok");
+  expect(outcome.call.result.content[1]?.text).toContain("TextEdit");
+  expect(calls.some((args) => args.includes("list-apps"))).toBe(true);
 });

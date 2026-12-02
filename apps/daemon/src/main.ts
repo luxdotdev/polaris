@@ -13,6 +13,7 @@
  *   polaris tailscale <on|off|status>  Remote Access over Tailscale (ADR 0076)
  *   polaris voice key <set|clear|status>   the voice provider's key in the Host's secure storage
  *   polaris mcp-bridge <file>      (internal) relay stdio MCP to the Daemon's server named in <file>; an ACP Harness starts it
+ *   polaris mcp-gateway <file>     (internal) one stdio MCP server whose search/describe/call reach the servers in <file>; Antigravity CLI starts it
  *   polaris rules-scan             (internal) run the Rules' pattern scan; the Daemon starts it
  *   polaris data-sqlite            (internal) run one SQLite Data read; the Daemon starts it
  */
@@ -23,7 +24,7 @@
 export {};
 
 // Windows names it `Path`: a copy of process.env (`{ ...process.env }`) would have no PATH.
-// Loaded only there: it brings Effect in, 7 MB on every `bridge` and `mcp-bridge` process.
+// Loaded only there: it brings Effect in, 7 MB on every `bridge`, `mcp-bridge` and `mcp-gateway` process.
 if (process.platform === "win32") {
   const { normalizeWindowsEnv } = await import("./platform/processes.ts");
   normalizeWindowsEnv();
@@ -99,6 +100,12 @@ switch (command) {
   case "mcp-bridge": {
     const { runMcpBridge } = await import("./cli/mcpBridge.ts");
     process.exit(await runMcpBridge(args));
+    break;
+  }
+
+  case "mcp-gateway": {
+    const { runMcpGateway } = await import("./cli/mcpGateway/index.ts");
+    process.exit(await runMcpGateway(args));
     break;
   }
 

@@ -1,7 +1,8 @@
 /**
  * The MCP servers Polaris adds to an ACP session beside a Constellation's, under the names
  * Claude Code and Codex use: the Browser's (`polaris_browser`, agent-browser's own stdio server),
- * the Simulator's and computer use (`polaris_desktop`), both through the stdio bridge.
+ * the Simulator's and computer use (`polaris_desktop`), both through the stdio bridge, or all
+ * behind one gateway entry (`mcpServers.ts`).
  */
 import { Effect, type Scope } from "effect";
 import { SIMULATOR_MCP_NAME } from "../../simulator/service.ts";
@@ -9,10 +10,13 @@ import { BROWSER_MCP_NAME } from "../browser/index.ts";
 import { DESKTOP_MCP_NAME } from "../desktop/metadata.ts";
 import type { OpenOptions } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
+import type { BackendSpec } from "../../cli/mcpGateway/file.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import type * as P from "./protocol.ts";
 
 type Entries = Effect.Effect<ReadonlyArray<P.McpServerStdio>, never, Scope.Scope>;
+
+type Backends = Effect.Effect<ReadonlyArray<BackendSpec>, never, Scope.Scope>;
 
 /** A server whose bridge file can't be written is left out: the session opens without it. */
 const bridged = (bridge: BridgeFiles, options: OpenOptions, name: string, url: string): Entries =>
@@ -24,58 +28,58 @@ const bridged = (bridge: BridgeFiles, options: OpenOptions, name: string, url: s
   );
 
 /** Its env names the session's config file, which holds the relay URL: nothing here is secret. */
-const browserEntry = (browser: ToolServers["browser"], options: OpenOptions): Entries =>
+const browserBackend = (browser: ToolServers["browser"], options: OpenOptions): Backends =>
   Effect.gen(function* () {
     const server = browser === undefined ? null : yield* browser.forSession(options.sessionId);
 
     if (server === null) return [];
 
     return [
-      {
-        name: BROWSER_MCP_NAME,
-        command: server.command,
-        args: [...server.args],
-        env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
-      },
+      { name: BROWSER_MCP_NAME, command: server.command, args: [...server.args], env: server.env },
     ];
   });
 
-const simulatorEntry = (
-  simulator: ToolServers["simulator"],
-  bridge: BridgeFiles,
-  options: OpenOptions
-): Entries =>
+const simulatorBackend = (simulator: ToolServers["simulator"], options: OpenOptions): Backends =>
   Effect.gen(function* () {
     const server = simulator === undefined ? null : yield* simulator.forSession(options.sessionId);
 
-    return server === null ? [] : yield* bridged(bridge, options, SIMULATOR_MCP_NAME, server.url);
+    return server === null ? [] : [{ name: SIMULATOR_MCP_NAME, url: server.url }];
   });
 
-const desktopEntry = (
-  desktop: ToolServers["desktop"],
-  bridge: BridgeFiles,
-  options: OpenOptions
-): Entries =>
+const desktopBackend = (desktop: ToolServers["desktop"], options: OpenOptions): Backends =>
   Effect.gen(function* () {
     const server = desktop === undefined ? null : yield* desktop.forSession(options);
 
-    return server === null
-      ? []
-      : yield* bridged(bridge, options, DESKTOP_MCP_NAME, yield* server.url);
+    return server === null ? [] : [{ name: DESKTOP_MCP_NAME, url: yield* server.url }];
   });
 
-/** None for a read-only session; each service already leaves out what the Host can't run. */
-export const acpToolServers = (
-  servers: ToolServers,
-  bridge: BridgeFiles,
-  options: OpenOptions
-): Entries =>
+/** The servers besides a Constellation's; none for a read-only session, and none the Host can't run. */
+export const acpToolBackends = (servers: ToolServers, options: OpenOptions): Backends =>
   Effect.gen(function* () {
     if (options.readOnly === true) return [];
 
     return [
-      ...(yield* browserEntry(servers.browser, options)),
-      ...(yield* simulatorEntry(servers.simulator, bridge, options)),
-      ...(yield* desktopEntry(servers.desktop, bridge, options)),
+      ...(yield* browserBackend(servers.browser, options)),
+      ...(yield* simulatorBackend(servers.simulator, options)),
+      ...(yield* desktopBackend(servers.desktop, options)),
     ];
   });
+
+/** Each backend as its own entry: a URL through the stdio bridge, a command as it is. */
+export const acpToolServers = (
+  bridge: BridgeFiles,
+  options: OpenOptions,
+  backends: ReadonlyArray<BackendSpec>
+): Entries =>
+  Effect.forEach(backends, (backend): Entries =>
+    "url" in backend
+      ? bridged(bridge, options, backend.name, backend.url)
+      : Effect.succeed([
+          {
+            name: backend.name,
+            command: backend.command,
+            args: [...backend.args],
+            env: Object.entries(backend.env).map(([name, value]) => ({ name, value })),
+          },
+        ])
+  ).pipe(Effect.map((entries) => entries.flat()));

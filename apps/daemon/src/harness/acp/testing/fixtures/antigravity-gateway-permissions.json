@@ -1,0 +1,50 @@
+[
+  {
+    "sessionId": "ed056dc6-07a2-4f13-a1aa-392fd09483f8",
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_10172410551584667649",
+      "name": "mcp_polaris_search",
+      "args": { "query": "", "toolSummary": "Search Polaris MCP tools" },
+      "status": "pending",
+      "kind": "other",
+      "title": "Run mcp_polaris_search",
+      "rawInput": { "query": "", "toolSummary": "Search Polaris MCP tools" }
+    },
+    "options": [
+      { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+      { "optionId": "deny", "name": "Deny", "kind": "reject_once" }
+    ]
+  },
+  {
+    "sessionId": "ed056dc6-07a2-4f13-a1aa-392fd09483f8",
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_15395251150028440971",
+      "name": "mcp_polaris_call",
+      "args": {
+        "calls": [
+          { "tool": "polaris.status" },
+          { "tool": "polaris_browser.get_title" },
+          { "arguments": { "note": "agy e2e" }, "tool": "polaris.progress" }
+        ],
+        "toolSummary": "Run status, get_title, and progress"
+      },
+      "status": "pending",
+      "kind": "other",
+      "title": "Run mcp_polaris_call",
+      "rawInput": {
+        "calls": [
+          { "tool": "polaris.status" },
+          { "tool": "polaris_browser.get_title" },
+          { "arguments": { "note": "agy e2e" }, "tool": "polaris.progress" }
+        ],
+        "toolSummary": "Run status, get_title, and progress"
+      }
+    },
+    "options": [
+      { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+      { "optionId": "deny", "name": "Deny", "kind": "reject_once" }
+    ]
+  }
+]

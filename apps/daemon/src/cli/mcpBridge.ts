@@ -5,14 +5,23 @@
  */
 import { readFile } from "node:fs/promises";
 import { readLines } from "../lines.ts";
+import {
+  idOf,
+  isObject,
+  loopbackUrl,
+  parseJson,
+  refusal,
+  type RpcId,
+  SERVER_ERROR,
+  stringOf,
+  UNREACHABLE,
+} from "./mcpWire.ts";
 
 export interface BridgeIO {
   readonly lines: AsyncIterable<string>;
   readonly write: (line: string) => void;
   readonly err: (text: string) => void;
 }
-
-type RpcId = string | number;
 
 /** The fields of a JSON-RPC message the bridge reads; the line itself is relayed untouched. */
 interface Message {
@@ -21,32 +30,17 @@ interface Message {
   readonly cancels: RpcId | null;
 }
 
-/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-unsafe-dictionary-type -- Effect Schema would cost each bridge process 7 MB (acp/README.md, Cost) */
-const parse = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const idOf = (value: unknown): RpcId | null =>
-  typeof value === "string" || typeof value === "number" ? value : null;
-
 const decodeMessage = (line: string): Message | null => {
-  const value = parse(line);
+  const value = parseJson(line);
 
-  if (!isRecord(value)) return null;
-  const method = typeof value.method === "string" ? value.method : null;
+  if (!isObject(value)) return null;
+  const method = stringOf(value.method);
 
   return {
     id: idOf(value.id),
     method,
     cancels:
-      method === "notifications/cancelled" && isRecord(value.params)
+      method === "notifications/cancelled" && isObject(value.params)
         ? idOf(value.params.requestId)
         : null,
   };
@@ -54,27 +48,16 @@ const decodeMessage = (line: string): Message | null => {
 
 /** The URL in the session's file, or null when the file is missing or malformed. */
 const decodeTarget = (text: string): string | null => {
-  const value = parse(text);
+  const value = parseJson(text);
 
-  return isRecord(value) && typeof value.url === "string" ? value.url : null;
+  return isObject(value) ? stringOf(value.url) : null;
 };
 
 /** A server's answer as one line, whatever whitespace its JSON had; null when it isn't JSON. */
 const oneLine = (body: string): string | null => {
-  const value = parse(body);
+  const value = parseJson(body);
 
   return value === undefined ? null : JSON.stringify(value);
-};
-/* oxlint-enable */
-
-/** A JSON-RPC server error, in the range MCP leaves to implementations. */
-const SERVER_ERROR = -32000;
-
-/** Only the Daemon's own listeners: a file can't point the bridge anywhere else. */
-const loopbackUrl = (raw: string): string | null => {
-  const url = URL.canParse(raw) ? new URL(raw) : null;
-
-  return url !== null && url.protocol === "http:" && url.hostname === "127.0.0.1" ? raw : null;
 };
 
 const readTarget = async (file: string): Promise<string | null> => {
@@ -82,12 +65,6 @@ const readTarget = async (file: string): Promise<string | null> => {
 
   return url === null ? null : loopbackUrl(url);
 };
-
-/** Why a request got no answer from the Daemon, as the agent reads it. */
-const refusal = (status: number) =>
-  status === 401
-    ? "This session's Polaris tools are no longer available"
-    : `The Polaris Daemon answered HTTP ${status}`;
 
 const relay = (url: string, io: BridgeIO) => {
   const inFlight = new Map<string, AbortController>();
@@ -138,8 +115,7 @@ const relay = (url: string, io: BridgeIO) => {
       await post(line, id, controller.signal);
     } catch {
       // A cancelled request gets no response (MCP); anything else means the Daemon is gone.
-      if (id !== null && !controller.signal.aborted)
-        fail(id, "The Polaris Daemon isn't reachable on this host");
+      if (id !== null && !controller.signal.aborted) fail(id, UNREACHABLE);
     } finally {
       if (id !== null && inFlight.get(key(id)) === controller) inFlight.delete(key(id));
     }
