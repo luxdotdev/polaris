@@ -1,7 +1,27 @@
 import { expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { HarnessProcesses } from "./processIdentity.ts";
-import { linuxProcessIdentity } from "./processTable.ts";
+import { linuxProcessIdentity, parentPid, type ProcessIdentity } from "./processTable.ts";
+
+/** A process table where `hidden` PIDs belong to another user: their parent is readable, their start time isn't. */
+const fakeTable = (rows: Map<number, ProcessIdentity>, hidden: ReadonlySet<number> = new Set()) => {
+  const row = (pid: number) => {
+    const found = rows.get(pid);
+
+    if (!found) throw new Error("process vanished");
+
+    return found;
+  };
+
+  return {
+    identity: (pid: number) => {
+      if (hidden.has(pid)) throw new Error(`cannot inspect process ${pid}`);
+
+      return row(pid);
+    },
+    parentPid: (pid: number) => row(pid).parentPid,
+  };
+};
 
 test("the nearest registered Harness owns descendants; unrelated processes remain the user", () => {
   const table = new Map([
@@ -11,13 +31,7 @@ test("the nearest registered Harness owns descendants; unrelated processes remai
     [40, { parentPid: 1, started: "40" }],
   ]);
 
-  const roots = new HarnessProcesses((pid) => {
-    const row = table.get(pid);
-
-    if (!row) throw new Error("process vanished");
-
-    return row;
-  });
+  const roots = new HarnessProcesses(fakeTable(table));
 
   const actor = { kind: "agentSession", sessionId: SessionId.make("session-a") } as const;
   const unregister = roots.register(10, actor);
@@ -41,9 +55,32 @@ test("Linux comm with spaces and closing parentheses cannot shift parent or proc
 });
 
 test("an old process cleanup cannot remove a newer registration for its PID", () => {
-  const roots = new HarnessProcesses(() => ({ parentPid: 1, started: "1" }));
+  const roots = new HarnessProcesses({
+    identity: () => ({ parentPid: 1, started: "1" }),
+    parentPid: () => 1,
+  });
+
   const old = roots.register(10, { kind: "agentUnattributed", harnessServer: "old" });
   roots.register(10, { kind: "agentUnattributed", harnessServer: "new" });
   old();
   expect(roots.actorFor(10)).toEqual({ kind: "agentUnattributed", harnessServer: "new" });
 });
+
+test("a client under another user's process, as every SSH and Terminal session is on macOS, is the user", () => {
+  // bridge (30) ← zsh (20) ← root's sshd-session (10) ← launchd
+  const table = new Map([
+    [10, { parentPid: 1, started: "10" }],
+    [20, { parentPid: 10, started: "20" }],
+    [30, { parentPid: 20, started: "30" }],
+  ]);
+
+  const roots = new HarnessProcesses(fakeTable(table, new Set([10])));
+  expect(roots.actorFor(30)).toEqual({ kind: "user" });
+});
+
+test.skipIf(process.platform === "win32")(
+  "the live process table reads the parent of a process another user owns",
+  () => {
+    expect(parentPid(1)).toBe(0);
+  }
+);
