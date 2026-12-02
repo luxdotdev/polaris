@@ -9,7 +9,7 @@ import {
   unknownApp,
   UNSEEN_TARGET,
 } from "./authorize.ts";
-import { HEADED_HINT } from "./envelope.ts";
+import { HEADED_HINT, UNSUPPORTED_HINT } from "./envelope.ts";
 import { lockedMessage } from "./host.ts";
 import {
   type ActedOn,
@@ -192,7 +192,7 @@ describe("a call", () => {
     expect(textOf(result)).toContain(HEADED_HINT);
   });
 
-  test("an action the element can't do points at the headed tools too", async () => {
+  test("an action the element can't do says so, without claiming the app has no tree", async () => {
     const { runner } = fakeRunner({
       snapshot: ok("snapshot", { app: "Game", ref_count: 1, snapshot_id: "s2", tree: {} }),
       click: error("click", "ACTION_NOT_SUPPORTED"),
@@ -205,7 +205,8 @@ describe("a call", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain(HEADED_HINT);
+    expect(textOf(result)).toContain(UNSUPPORTED_HINT);
+    expect(textOf(result)).not.toContain("no accessibility tree");
   });
 
   test("a locked screen says so, and runs nothing", async () => {
