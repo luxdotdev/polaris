@@ -78,6 +78,9 @@ test("a client under another user's process, as every SSH and Terminal session i
   expect(roots.actorFor(30)).toEqual({ kind: "user" });
 });
 
-test("the live process table reads the parent of a process another user owns", () => {
-  expect(parentPid(1)).toBe(0);
-});
+test.skipIf(process.platform === "win32")(
+  "the live process table reads the parent of a process another user owns",
+  () => {
+    expect(parentPid(1)).toBe(0);
+  }
+);
