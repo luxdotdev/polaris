@@ -2,23 +2,10 @@
  * The sidebar's sections (Paper 12, 12b): Pinned on top in pin order, then the sessions,
  * then Reviews, a Reviewer's and walkthrough's own sessions. Pure, so it is tested.
  */
-import type { AgentSession } from "@polaris/protocol";
-import { needsYou } from "../../../routes/topBar.ts";
+import { isReviewSession, needsYou } from "../../../routes/topBar.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 
-type Identified = Pick<AgentSession, "cwd" | "title"> & {
-  readonly origin?: AgentSession["origin"];
-};
-
-/**
- * A Reviewer's or walkthrough's own read-only session: marked by the Daemon (`origin`), or,
- * for one started before that, run in a Review Checkout or titled "Reviewer · …".
- */
-export const isReviewSession = (session: Identified) =>
-  session.origin != null ||
-  /[/\\]\.review[/\\]/.test(session.cwd) ||
-  session.title.startsWith("Reviewer · ") ||
-  session.title.startsWith("Walkthrough · ");
+export { isReviewSession };
 
 export interface Sections<T> {
   readonly pinned: ReadonlyArray<T>;

@@ -63,6 +63,20 @@ export interface Summary {
 export const needsYou = (entry: SessionEntry) =>
   entry.session.state === "needs-you" || entry.pendingApprovals.length > 0;
 
+type Identified = Pick<AgentSession, "cwd" | "title"> & {
+  readonly origin?: AgentSession["origin"];
+};
+
+/**
+ * A Reviewer's or walkthrough's own read-only session: marked by the Daemon (`origin`), or,
+ * for one started before that, run in a Review Checkout or titled "Reviewer · …".
+ */
+export const isReviewSession = (session: Identified) =>
+  session.origin != null ||
+  /[/\\]\.review[/\\]/.test(session.cwd) ||
+  session.title.startsWith("Reviewer · ") ||
+  session.title.startsWith("Walkthrough · ");
+
 /** Sessions that count as active: everything but Archived. */
 export const activeSessions = (model: HostModel, workspaceId?: WorkspaceId) =>
   [...model.sessions.values()].filter(
@@ -77,8 +91,8 @@ export const shownState = (entry: SessionEntry): SessionState =>
 
 /**
  * What a chip or machine tab shows. `quiet` sessions (dismissed from Needs You on this Mac)
- * count as Idle (waiting on nobody here), not as Needs You. Constellation workers count only
- * while they need you, as in the session list; their Lead speaks for them otherwise.
+ * count as Idle (waiting on nobody here), not as Needs You. Constellation workers and review
+ * sessions count only while they need you, as in the session list, which folds them away.
  */
 export const summarize = (
   all: ReadonlyArray<SessionEntry>,
@@ -86,7 +100,11 @@ export const summarize = (
 ): Summary => {
   let best: SessionEntry | null = null;
   const loud = (entry: SessionEntry) => needsYou(entry) && !quiet(entry);
-  const entries = all.filter((entry) => !isWorkerSession(entry.session) || loud(entry));
+
+  const tucked = (entry: SessionEntry) =>
+    isWorkerSession(entry.session) || isReviewSession(entry.session);
+
+  const entries = all.filter((entry) => !tucked(entry) || loud(entry));
 
   const state = (entry: SessionEntry): SessionState => {
     if (loud(entry)) return "needs-you";

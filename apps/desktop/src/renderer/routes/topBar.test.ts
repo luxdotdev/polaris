@@ -82,22 +82,25 @@ describe("bar contents", () => {
     expect(summarize([]).state).toBeNull();
   });
 
-  test("a Constellation worker's chip state counts only while it needs you", () => {
+  test.each([
+    ["a Constellation worker", { worker: true }, "worker"],
+    ["a review session", {}, "Reviewer · Pull request #360"],
+  ])("%s counts on its chip only while it needs you", (_, mark, name) => {
     const model = hostModel([
       {
         id: "a",
         sessions: [
           { id: "1", state: "idle" },
-          { id: "2", state: "failed", worker: true },
-          { id: "3", state: "needs-you", worker: true },
+          { id: `${name} failed`, state: "failed", ...mark },
+          { id: `${name} asking`, state: "needs-you", ...mark },
         ],
       },
     ]);
 
-    const [lead, failed, asking] = [...model.sessions.values()];
+    const [mine, failed, asking] = [...model.sessions.values()];
 
-    expect(summarize([lead!, failed!]).state).toBe("idle");
-    expect(summarize([lead!, failed!, asking!]).state).toBe("needs-you");
+    expect(summarize([mine!, failed!]).state).toBe("idle");
+    expect(summarize([mine!, failed!, asking!]).state).toBe("needs-you");
   });
 
   test("a session dismissed from Needs You on this Mac doesn't count on its chip", () => {
