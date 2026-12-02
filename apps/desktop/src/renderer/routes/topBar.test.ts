@@ -82,6 +82,24 @@ describe("bar contents", () => {
     expect(summarize([]).state).toBeNull();
   });
 
+  test("a Constellation worker's chip state counts only while it needs you", () => {
+    const model = hostModel([
+      {
+        id: "a",
+        sessions: [
+          { id: "1", state: "idle" },
+          { id: "2", state: "failed", worker: true },
+          { id: "3", state: "needs-you", worker: true },
+        ],
+      },
+    ]);
+
+    const [lead, failed, asking] = [...model.sessions.values()];
+
+    expect(summarize([lead!, failed!]).state).toBe("idle");
+    expect(summarize([lead!, failed!, asking!]).state).toBe("needs-you");
+  });
+
   test("a session dismissed from Needs You on this Mac doesn't count on its chip", () => {
     const bar = barHosts({
       hosts: [hostView("local")],
