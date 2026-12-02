@@ -49,6 +49,8 @@ export interface LeadUi {
   /** The Claim card's review form, open on one Attempt. */
   readonly review: { readonly attemptId: string; readonly mode: ReviewMode } | null;
   readonly draft: MessageDraft | null;
+  /** The Constellation the user picked in the header's selector; null shows the default. */
+  readonly shown: string | null;
 }
 
 const EMPTY: LeadUi = {
@@ -62,6 +64,7 @@ const EMPTY: LeadUi = {
   menu: null,
   review: null,
   draft: null,
+  shown: null,
 };
 
 const store = createStore<Readonly<Record<string, LeadUi>>>(() => ({}));
@@ -79,6 +82,24 @@ export const patchLeadUi = (key: string, patch: (ui: LeadUi) => Partial<LeadUi>)
 
     return { ...s, [key]: { ...current, ...patch(current) } };
   });
+
+/** Shows another of the Lead's Constellations; focus, filters and open menus belong to the old one. */
+export const showConstellation = (key: string, id: string) =>
+  patchLeadUi(key, (ui) =>
+    ui.shown === id
+      ? {}
+      : {
+          shown: id,
+          focus: null,
+          selected: null,
+          folds: new Map(),
+          filter: "all",
+          query: "",
+          stats: false,
+          menu: null,
+          review: null,
+        }
+  );
 
 /**
  * Facts the renderer can't derive yet (liveness from the Harness slice, lease waits, handed-up

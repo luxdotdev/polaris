@@ -10,7 +10,7 @@ import { useHeight } from "./height.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
 import { constellationCommands } from "../client.ts";
-import { useFacts, useLeadBranch } from "../hooks.ts";
+import { useFacts, useLeadBranch, useLedConstellations } from "../hooks.ts";
 import { hostKeyOf } from "../../../store/store.ts";
 import {
   type AttentionItem,
@@ -28,7 +28,14 @@ import {
   type TaskRow,
 } from "../model/index.ts";
 import { type KeyAction, railKey } from "../model/keys.ts";
-import { draftAbout, leadKey, type LeadUi, patchLeadUi, useLeadUi } from "../state.ts";
+import {
+  draftAbout,
+  leadKey,
+  type LeadUi,
+  patchLeadUi,
+  showConstellation,
+  useLeadUi,
+} from "../state.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import { laneStyle } from "./lane.tsx";
 import { Filters, Header, KeyHints, type RowKeys } from "./header.tsx";
@@ -211,6 +218,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const actions = useTabActions(props, setDraft);
   const ui = useLeadUi(actions.key);
   const facts = useFacts(record);
+  const led = useLedConstellations(hostKey, c.leadSessionId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [cardRef, cardHeight] = useHeight();
@@ -315,6 +323,11 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         statsOpen={ui.stats}
         onStatsOpen={(stats) => patchLeadUi(actions.key, () => ({ stats }))}
         ledBy="led by this session"
+        picker={{
+          led,
+          harness: facts.lead.harness,
+          onPick: (id) => showConstellation(actions.key, id),
+        }}
       />
       {rail.large ? (
         <Filters

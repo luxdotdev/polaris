@@ -38,6 +38,7 @@ import { largeRecord } from "./large.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
 import { statsFixture } from "./stats.ts";
+import { formerRecords, gatewayRecord, PARITY } from "./several.ts";
 import {
   b1Model,
   LATER_DIGEST_TURN,
@@ -122,6 +123,8 @@ const SCENES = [
   "logbook-lost",
   "logbook-feed",
   "logbook-long",
+  "several",
+  "several-completed",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
@@ -131,6 +134,8 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   chrome: chromeRecord,
   failures: failuresRecord,
   ...worstRecords,
+  several: gatewayRecord,
+  "several-completed": gatewayRecord,
 };
 
 const recordFor = (scene: Scene): ConstellationRecord => {
@@ -257,6 +262,8 @@ const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
   "logbook-lost": { tab: "logbook", selected: "task:B5" },
   "logbook-feed": { tab: "logbook" },
   "logbook-long": { tab: "logbook", selected: "task:B1", focus: { kind: "task", taskId: "B1" } },
+  several: {},
+  "several-completed": { shown: PARITY },
 };
 
 const LEADS = new Map<Scene, () => SessionModel>([
@@ -301,13 +308,19 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
       open.flatMap((m) => (m.session === null ? [] : [[sessionKey(LOCAL, m.session.id), m]]))
     ),
     constellations: {
-      [LOCAL]: {
-        listed: new Map([[record.constellation.id, constellationSummaryOf(record.constellation)]]),
-        byId: new Map([[record.constellation.id, record]]),
-      },
+      [LOCAL]: constellationsOf(
+        scene.startsWith("several") ? [...formerRecords(), record] : [record]
+      ),
     },
   };
 };
+
+const constellationsOf = (records: ReadonlyArray<ConstellationRecord>) => ({
+  listed: new Map(
+    records.map((r) => [r.constellation.id, constellationSummaryOf(r.constellation)])
+  ),
+  byId: new Map(records.map((r) => [r.constellation.id, r])),
+});
 
 const bridge: PolarisApi = {
   request: (method) =>
