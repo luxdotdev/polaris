@@ -25,8 +25,8 @@ export interface HarnessOption {
   /** Ready, or the Host couldn't say: a session may start and the Daemon decides. */
   readonly startable: boolean;
   /**
-   * Offered in the pickers: ready or only needing sign-in (Polaris supports what the user
-   * already has). The rest live in the availability view, with their setup line and docs.
+   * Offered in the pickers: ready, only needing sign-in, or installed with a sign-in the Host
+   * can't check (an ACP Harness says it when a session starts). The rest live in the availability view.
    */
   readonly listed: boolean;
   readonly version: string | null;
@@ -59,6 +59,10 @@ const ALL_MODES: ReadonlyArray<PermissionMode> = [
 const STARTABLE: ReadonlySet<HarnessStatus> = new Set(["ready", "unknown"]);
 
 const LISTED: ReadonlySet<HarnessStatus> = new Set(["ready", "needs-sign-in"]);
+
+/** Listed: see `HarnessOption.listed`; an unknown without a version never ran its binary. */
+const isListed = (probe: Probe) =>
+  LISTED.has(probe.status) || (probe.status === "unknown" && probe.version !== null);
 
 /** A Harness's status in words (rule/glossary-lowercase); neutral, never a signal colour. */
 export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
@@ -108,7 +112,7 @@ const setupLine = (probe: Probe): string | null => {
   }
 };
 
-const option = (probe: Probe, listed = LISTED.has(probe.status)): HarnessOption => {
+const option = (probe: Probe, listed = isListed(probe)): HarnessOption => {
   const entry = harnessEntry(probe.harness);
 
   return {

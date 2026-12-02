@@ -92,19 +92,20 @@ describe("Harness options", () => {
     });
   });
 
-  test("only ready and needs-sign-in are listed; the rest count as other", () => {
+  test("ready, needs sign-in and installed with an unchecked sign-in are listed; the rest are other", () => {
     const options = harnessOptions(
       report(
         probe(first.kind, "ready"),
         probe(second.kind, "needs-sign-in"),
         probe(third.kind, "not-installed"),
         probe("zed", "outdated"),
-        probe("yak", "unknown")
+        probe("yak", "unknown"),
+        probe("gnu", "unknown", null)
       ),
       []
     );
 
-    expect(listedOptions(options).map((o) => o.kind)).toEqual([first.kind, second.kind]);
+    expect(listedOptions(options).map((o) => o.kind)).toEqual([first.kind, second.kind, "yak"]);
     expect(otherCount(options)).toBe(3);
   });
 

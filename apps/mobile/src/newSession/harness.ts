@@ -27,17 +27,22 @@ const STARTABLE: ReadonlySet<HarnessStatus> = new Set(["ready", "unknown"]);
 
 const LISTED: ReadonlySet<HarnessStatus> = new Set(["ready", "needs-sign-in"]);
 
-/** The Harnesses the sheet offers: ready or only needing sign-in, in the Host's order. */
+/** An unknown without a version never ran its binary; with one, the sign-in is only unchecked. */
+const isListed = (h: HarnessAvailability) =>
+  LISTED.has(h.status) || (h.status === "unknown" && h.version !== null);
+
+/**
+ * The Harnesses the sheet offers, in the Host's order: ready, only needing sign-in, or installed
+ * with a sign-in the Host can't check (an ACP Harness says it when a session starts).
+ */
 export const harnessOptions = (report: HostHarnesses): ReadonlyArray<HarnessOption> =>
-  report.harnesses
-    .filter((h) => LISTED.has(h.status))
-    .map((h) => ({
-      kind: h.harness,
-      name: harnessEntry(h.harness)?.name ?? h.harness,
-      status: h.status,
-      startable: STARTABLE.has(h.status),
-      permissionModes: h.permissionModes,
-    }));
+  report.harnesses.filter(isListed).map((h) => ({
+    kind: h.harness,
+    name: harnessEntry(h.harness)?.name ?? h.harness,
+    status: h.status,
+    startable: STARTABLE.has(h.status),
+    permissionModes: h.permissionModes,
+  }));
 
 /** A Harness that can't start a session yet: why, and what to do on the Host. */
 export interface NotReadyHarness {
