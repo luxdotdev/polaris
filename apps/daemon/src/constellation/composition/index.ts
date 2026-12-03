@@ -282,7 +282,7 @@ export const constellationServices = Layer.effectDiscard(
 
     const endpoint = yield* mcpHttp(
       commands,
-      0,
+      "stable",
       Option.isSome(engine) ? engine.value.requestSecret : undefined
     );
 

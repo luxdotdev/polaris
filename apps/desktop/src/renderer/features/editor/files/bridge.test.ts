@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
-import type { PolarisApi } from "../../../../shared/api.ts";
+import type {
+  SubscriptionInput,
+  SubscriptionItem,
+  SubscriptionListener,
+  PolarisApi,
+} from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { createBridgeFiles } from "./bridge.ts";
 
@@ -169,4 +174,38 @@ test("SVG defaults to preview and an explicit text open uses versioned text and 
     await files.write(source, text.replace('width="10"', 'width="20"'), version)
   ).toMatchObject({ kind: "written", version: { hash: "svg-v2" } });
   expect(sent).toEqual(["files.read", "files.readVersioned", "files.write"]);
+});
+
+test("an outside file receives legacy watch changes from its own parent", async () => {
+  const versions: unknown[] = [];
+  const inputs: unknown[] = [];
+  let changed: (items: readonly SubscriptionItem<"files.watch">[]) => void = () => undefined;
+  standInBridge({
+    request: async () => ({ ok: false, error: { code: "Unknown", message: "unused" } }),
+    // SAFETY: this test supplies only the files.watch batch consumed by the legacy watcher.
+    subscribe: ((
+      _kind: string,
+      input: SubscriptionInput<"files.watch">,
+      listener: SubscriptionListener<SubscriptionItem<"files.watch">>
+    ) => {
+      inputs.push(input);
+      changed = listener.items;
+
+      return () => undefined;
+    }) as PolarisApi["subscribe"],
+    onAppEvent: () => () => undefined,
+  });
+
+  const close = createBridgeFiles(() => false).watch(
+    { hostKey: "local", path: "/tmp/report.md", root: "/code/polaris" },
+    (version) => versions.push(version)
+  );
+
+  try {
+    changed([[{ path: "report.md", kind: "deleted" }]]);
+    expect(versions).toEqual([null]);
+    expect(inputs).toEqual([{ hostKey: "local", root: "/tmp" }]);
+  } finally {
+    close();
+  }
 });

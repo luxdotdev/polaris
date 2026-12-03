@@ -25,13 +25,15 @@ const HOST = "ubuntu-box";
 const Providers = ({
   children,
   windows = false,
+  empty = false,
 }: {
   readonly children: ReactNode;
   readonly windows?: boolean;
+  readonly empty?: boolean;
 }) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hostModels: { [HOST]: hostModel([{ id: "repo" }]) },
+    hostModels: { [HOST]: hostModel(empty ? [] : [{ id: "repo" }]) },
   }));
 
   const connection: Connection = {
@@ -88,14 +90,33 @@ test.each([
   expect(editorRoute.getState().request).toMatchObject({ hostKey: HOST, path });
 });
 
-test("a link to an HTML page outside every Workspace says so instead of doing nothing", async () => {
+test("a transcript link outside every Workspace opens in the Host fallback Workspace", () => {
   installFakeBridge();
   const view = message("Open [the gallery](/home/ubuntu/code/review-20261030/index.html).");
 
   fireEvent.click(view.getByRole("button", { name: "the gallery" }));
 
+  expect(editorRoute.getState().request).toMatchObject({
+    hostKey: HOST,
+    workspaceId: "repo",
+    path: "/home/ubuntu/code/review-20261030/index.html",
+    outside: true,
+  });
+});
+
+test("a file link only toasts when the Host has no Workspace", async () => {
+  installFakeBridge();
+
+  const view = render(
+    <Providers empty>
+      <Streamed text="Open [the report](/tmp/report.md)." live={false} />
+    </Providers>
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "the report" }));
+
   expect(editorRoute.getState().request).toBeNull();
-  expect(await page().findByText("Not in a workspace on this host")).not.toBeNull();
+  expect(await page().findByText("No workspace on this host")).not.toBeNull();
 });
 
 test.each([

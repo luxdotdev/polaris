@@ -7,7 +7,7 @@ import { commandShortcut } from "../../../shared/keymap.ts";
 
 export type OpenInEditor = (location: EditorLocation) => boolean;
 
-/** Opens a file in Edit; a file outside every Workspace on its Host says so in a toast. */
+/** Opens a file in Edit; a Host without a Workspace says so in a toast. */
 export const useOpenInEditor = (): OpenInEditor => {
   const { store } = useConnection();
   const navigation = useNavigation();
@@ -22,14 +22,14 @@ export const useOpenInEditor = (): OpenInEditor => {
         location
       );
 
-      if (!opened) {
+      if (!opened && (app.hostModels[location.hostKey]?.workspaces.size ?? 0) === 0) {
         const host = app.hosts.find((h) => h.key === location.hostKey)?.label ?? "this host";
 
         showToast({
           source: "starlight",
           icon: createElement(PixelFailedIcon, { size: 16 }),
-          title: `Not in a workspace on ${host}`,
-          message: `Add its folder as a workspace (${commandShortcut("workspace.add")}) to edit it.`,
+          title: `No workspace on ${host}`,
+          message: `Add a workspace on this host (${commandShortcut("workspace.add")}) to edit it.`,
         });
       }
 

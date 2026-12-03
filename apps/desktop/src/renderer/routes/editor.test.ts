@@ -89,6 +89,7 @@ describe("editorRequest", () => {
       line: 12,
       column: null,
       folder: false,
+      outside: false,
     });
   });
 
@@ -98,36 +99,68 @@ describe("editorRequest", () => {
     );
   });
 
-  test("null outside every Workspace, or on an unknown Host", () => {
-    expect(editorRequest(app, { hostKey: "local", path: "/tmp/a" })).toBeNull();
-    expect(editorRequest(app, { hostKey: "pi", path: "/code/polaris/a" })).toBeNull();
+  test("outside files use the selected Workspace on the same Host", () => {
+    expect(
+      editorRequest(
+        app,
+        { hostKey: "local", path: "/tmp/report.md" },
+        {
+          hostKey: "local",
+          workspaceId: "sightline",
+        }
+      )
+    ).toMatchObject({ workspaceId: "sightline", path: "/tmp/report.md", outside: true });
   });
 
-  test("a given Workspace narrows the search but never stands in for containment", () => {
-    const sightline = WorkspaceId.make("sightline");
+  test.each([null, "remote"])(
+    "selection on %s uses the Host's first sidebar Workspace",
+    (hostKey) => {
+      expect(
+        editorRequest(
+          app,
+          { hostKey: "local", path: "/tmp/a" },
+          {
+            hostKey,
+            workspaceId: "sightline",
+          }
+        )
+      ).toMatchObject({ workspaceId: "polaris", outside: true });
+    }
+  );
 
+  test("fallback follows sidebar order rather than map insertion, with hidden Workspaces last", () => {
+    const ordered = hostModel([{ id: "hidden", hidden: true }, { id: "older" }, { id: "newer" }]);
+    const reversed = { ...ordered, workspaces: new Map([...ordered.workspaces].reverse()) };
     expect(
-      editorRequest(app, { hostKey: "local", path: "/tmp/a", workspaceId: sightline })
-    ).toBeNull();
+      editorRequest({ hostModels: { local: reversed } }, { hostKey: "local", path: "/tmp/a" })
+        ?.workspaceId
+    ).toBe(WorkspaceId.make("older"));
     expect(
-      editorRequest(app, {
-        hostKey: "local",
-        path: "/Users/me/.codex/auth.json",
-        root: "/code/sightline",
-        workspaceId: sightline,
-      })
-    ).toBeNull();
+      editorRequest(
+        app,
+        { hostKey: "local", path: "/tmp/a" },
+        { hostKey: "local", workspaceId: "deleted" }
+      )?.workspaceId
+    ).toBe(WorkspaceId.make("polaris"));
+  });
+
+  test("unknown Hosts, empty Hosts and unresolved relative paths cannot open", () => {
+    expect(editorRequest(app, { hostKey: "pi", path: "/tmp/a" })).toBeNull();
     expect(
-      editorRequest(app, {
-        hostKey: "local",
-        path: "../../Users/me/.codex/auth.json",
-        root: "/code/sightline",
-        workspaceId: sightline,
-      })
+      editorRequest({ hostModels: { local: hostModel([]) } }, { hostKey: "local", path: "/tmp/a" })
     ).toBeNull();
+    expect(editorRequest(app, { hostKey: "local", path: "a" })).toBeNull();
+  });
+
+  test("a given Workspace that doesn't hold the file yields to the one that does, and never selects outside files", () => {
+    const workspaceId = WorkspaceId.make("sightline");
     expect(
-      editorRequest(app, { hostKey: "local", path: "/code/polaris/a.ts", workspaceId: sightline })
-    ).toBeNull();
+      editorRequest(app, { hostKey: "local", path: "/code/polaris/a.ts", workspaceId })
+    ).toMatchObject({ workspaceId: "polaris", path: "/code/polaris/a.ts", outside: false });
+    expect(editorRequest(app, { hostKey: "local", path: "/tmp/a", workspaceId })).toMatchObject({
+      workspaceId: "polaris",
+      outside: true,
+    });
   });
 
   test("a Review Checkout outside the Workspace folder opens in its Workspace", () => {
@@ -205,12 +238,13 @@ describe("openInEditor", () => {
     expect(calls).toEqual(["mode:edit"]);
   });
 
-  test("does nothing outside every Workspace", () => {
+  test("outside files select the fallback Workspace and enter Edit", () => {
     const { calls, actions } = recorder();
     const context = { app, actions, selected: { hostKey: null, workspaceId: null } };
 
-    expect(openInEditor(context, { hostKey: "local", path: "/tmp/a" })).toBe(false);
-    expect(calls).toEqual([]);
+    expect(openInEditor(context, { hostKey: "local", path: "/tmp/a" })).toBe(true);
+    expect(calls).toEqual(["ws:polaris", "mode:edit"]);
+    expect(editorRoute.getState().request).toMatchObject({ path: "/tmp/a", outside: true });
   });
 });
 

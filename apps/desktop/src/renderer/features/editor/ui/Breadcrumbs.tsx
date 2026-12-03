@@ -16,6 +16,7 @@ export interface BreadcrumbsProps {
   readonly hostKey: string;
   readonly path: string;
   readonly root: string;
+  readonly outside?: boolean;
 }
 
 const useSymbol = (path: string) => {
@@ -35,9 +36,13 @@ const useSymbol = (path: string) => {
   );
 };
 
-export const Breadcrumbs = ({ hostKey, path, root }: BreadcrumbsProps) => {
+export const Breadcrumbs = ({ hostKey, path, root, outside = false }: BreadcrumbsProps) => {
   const home = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir ?? null);
-  const parts = crumbs(path, root, home);
+
+  const parts = outside
+    ? [home !== null && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path]
+    : crumbs(path, root, home);
+
   const symbol = useSymbol(path);
 
   return (
@@ -46,6 +51,7 @@ export const Breadcrumbs = ({ hostKey, path, root }: BreadcrumbsProps) => {
         aria-label="Path"
         className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap"
       >
+        {outside ? <span className="shrink-0">Outside this workspace ·</span> : null}
         {parts.map((part, i) => (
           <Fragment key={`${i}-${part}`}>
             {i > 0 ? <span aria-hidden="true">/</span> : null}

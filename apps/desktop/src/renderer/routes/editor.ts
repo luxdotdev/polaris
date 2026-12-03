@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { AppState } from "../store/store.ts";
 import type { ShellActions } from "./navigation.ts";
+import { shownWorkspaces, hiddenWorkspaces } from "./topBar.ts";
 
 export interface EditorLocation {
   readonly hostKey: string;
@@ -35,6 +36,7 @@ export interface EditorOpenRequest {
   readonly line: number | null;
   readonly column: number | null;
   readonly folder: boolean;
+  readonly outside: boolean;
 }
 
 interface EditorRoute {
@@ -145,20 +147,33 @@ const positive = (n: number | null | undefined) =>
   n === null || n === undefined || !Number.isFinite(n) || n < 1 ? null : Math.floor(n);
 
 /**
- * The request for `location`, or null when no Workspace on its Host holds the file. Paths
- * come from agent output and pull requests, so a given `workspaceId` only narrows the search.
+ * The request for `location`, falling back to the selected Workspace on its Host for outside files.
+ * A given `workspaceId` narrows containment; it does not choose the outside-file fallback.
  */
 export const editorRequest = (
   app: Pick<AppState, "hostModels">,
-  location: EditorLocation
+  location: EditorLocation,
+  selected: OpenInEditorContext["selected"] = { hostKey: null, workspaceId: null }
 ): Omit<EditorOpenRequest, "seq"> | null => {
   const resolved = resolvePath(location.path, location.root);
   const model = app.hostModels[location.hostKey];
 
-  const place =
-    model === undefined ? null : placeFor(model, resolved, location.workspaceId ?? null);
+  if (model === undefined || !resolved.startsWith("/")) return null;
 
-  if (place === null || !place.path.startsWith("/")) return null;
+  // A given Workspace that doesn't hold the file yields to the one that does.
+  const contained =
+    placeFor(model, resolved, location.workspaceId ?? null) ?? placeFor(model, resolved);
+
+  const fallback =
+    (selected.hostKey === location.hostKey && selected.workspaceId !== null
+      ? model.workspaces.get(selected.workspaceId)
+      : undefined) ??
+    shownWorkspaces(model)[0] ??
+    hiddenWorkspaces(model)[0];
+
+  const place = contained ?? (fallback === undefined ? null : { id: fallback.id, path: resolved });
+
+  if (place === null) return null;
 
   return {
     hostKey: location.hostKey,
@@ -167,6 +182,7 @@ export const editorRequest = (
     line: positive(location.line),
     column: positive(location.column),
     folder: location.folder ?? false,
+    outside: contained === null,
   };
 };
 
@@ -179,9 +195,9 @@ export interface OpenInEditorContext {
   readonly selected: { readonly hostKey: string | null; readonly workspaceId: string | null };
 }
 
-/** Opens `location` in Edit; false when it isn't inside any Workspace on its Host. */
+/** Opens `location` in Edit; false when its Host has no Workspace or the location is invalid. */
 export const openInEditor = (context: OpenInEditorContext, location: EditorLocation): boolean => {
-  const request = editorRequest(context.app, location);
+  const request = editorRequest(context.app, location, context.selected);
 
   if (request === null) return false;
 

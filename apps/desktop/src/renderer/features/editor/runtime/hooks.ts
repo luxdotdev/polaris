@@ -1,4 +1,6 @@
 /** React views of the Editor's store: a Workspace's tabs, a file's state, the active editor. */
+import { useApp } from "../../../shell/hooks.ts";
+import { placeFor } from "../../../routes/editor.ts";
 import type { HarnessKind } from "@polaris/protocol";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -12,6 +14,7 @@ export interface TabView {
   /** Faint text after the label: a log tab's Host. */
   readonly detail?: string | undefined;
   readonly locked?: boolean | undefined;
+  readonly outside?: boolean | undefined;
   readonly path: string;
   readonly label: string;
   readonly preview: boolean;
@@ -37,6 +40,14 @@ export const useEditorTabs = (hostKey: string, workspaceId: string): TabsView =>
   const set = useEditor((s) => tabsOf(s, key));
   const agents = useEditor((s) => s.agentFiles[key]);
 
+  const outside = useApp(
+    useShallow((s) => {
+      const model = s.hostModels[hostKey];
+
+      return set.tabs.map((t) => model !== undefined && placeFor(model, t.path) === null);
+    })
+  );
+
   const dirty = useEditor(
     useShallow((s) => set.tabs.map((t) => dirtyOf(s.buffers[fileKey(hostKey, t.path)])))
   );
@@ -52,6 +63,7 @@ export const useEditorTabs = (hostKey: string, workspaceId: string): TabsView =>
       tabs: set.tabs.map((t, i) => ({
         id: tabId(t),
         path: t.path,
+        outside: outside[i] ?? false,
         view: t.view,
         locked: t.locked,
         label:
@@ -61,7 +73,7 @@ export const useEditorTabs = (hostKey: string, workspaceId: string): TabsView =>
         agent: agents?.get(t.path) ?? null,
       })),
     };
-  }, [set, agents, dirty]);
+  }, [set, agents, dirty, outside]);
 };
 
 export const useBuffer = (hostKey: string, path: string | null): BufferView | null =>

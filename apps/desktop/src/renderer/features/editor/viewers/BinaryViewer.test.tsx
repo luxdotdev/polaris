@@ -1,11 +1,15 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
+import { standInBridge } from "../../bridge.ts";
 import { BinaryViewer } from "./BinaryViewer.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
-test.each(["image/svg+xml", "application/pdf", "video/mp4", "application/zip"])(
+test.each(["application/pdf"])(
   "%s opens its lazy placeholder and closes the tab",
   async (mimeType) => {
     let closed = false;
@@ -30,3 +34,43 @@ test.each(["image/svg+xml", "application/pdf", "video/mp4", "application/zip"])(
     expect(closed).toBe(true);
   }
 );
+
+test("a non-image, non-PDF, non-media binary lazy-loads the hex grid", async () => {
+  const view = render(
+    <BinaryViewer
+      hostKey="host"
+      path="/file.bin"
+      status={{ size: 2048, mimeType: "application/zip" }}
+      onClose={() => {}}
+    />
+  );
+
+  const grid = await view.findByRole("grid", { name: "Hex bytes of /file.bin" });
+  expect(grid.getAttribute("aria-readonly")).toBe("true");
+  expect(view.queryByText("file.bin isn't text")).toBeNull();
+  expect(view.queryByRole("button", { name: "Close tab" })).toBeNull();
+});
+
+test.each(["image/svg+xml", "video/mp4"])("%s lazy-loads the real viewer", async (mimeType) => {
+  standInBridge({
+    request: async () => ({ ok: false, error: { code: "Offline", message: "Fake host offline" } }),
+    subscribe: () => () => {},
+    onAppEvent: () => () => {},
+  });
+
+  const view = render(
+    <BinaryViewer
+      hostKey="host"
+      path="/file.bin"
+      status={{ size: 2048, mimeType }}
+      onClose={() => {}}
+    />
+  );
+
+  expect((await view.findByText("Fake host offline")).textContent).toBe("Fake host offline");
+  expect(view.queryByText("file.bin isn't text")).toBeNull();
+
+  if (mimeType === "image/svg+xml")
+    expect(view.getByRole("button", { name: "Edit as text" }).textContent).toBe("Edit as text");
+  else expect(view.getByText("video/mp4 · 2,048 bytes").textContent).toContain("2,048 bytes");
+});
