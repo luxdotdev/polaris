@@ -136,3 +136,37 @@ test("a recognized binary opens from metadata without reading the text buffer", 
   });
   expect(sent).toEqual(["files.read"]);
 });
+
+test("SVG defaults to preview and an explicit text open uses versioned text and saves", async () => {
+  const text = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
+  const version = { size: text.length, hash: "svg-v1", mtimeMs: 1 };
+
+  const sent = host({
+    "files.read": {
+      ok: true,
+      value: { size: text.length, mimeType: "image/svg+xml", content: { kind: "text", text } },
+    },
+    "files.readVersioned": {
+      ok: true,
+      value: { version, mimeType: "image/svg+xml", content: { kind: "text", text } },
+    },
+    "files.write": {
+      ok: true,
+      value: { kind: "written", version: { ...version, hash: "svg-v2" } },
+    },
+  });
+
+  const files = createBridgeFiles(() => true);
+  const svg = { ...target, path: "/code/icon.svg" };
+  expect(await files.read(svg)).toEqual({
+    kind: "binary",
+    size: text.length,
+    mimeType: "image/svg+xml",
+  });
+  const source = { ...svg, asText: true };
+  expect(await files.read(source)).toEqual({ kind: "text", text, version });
+  expect(
+    await files.write(source, text.replace('width="10"', 'width="20"'), version)
+  ).toMatchObject({ kind: "written", version: { hash: "svg-v2" } });
+  expect(sent).toEqual(["files.read", "files.readVersioned", "files.write"]);
+});

@@ -81,11 +81,8 @@ export interface OpenBuffer {
   settle: ReturnType<typeof setTimeout> | null;
   autosave: ReturnType<typeof setTimeout> | null;
   flash: ReturnType<typeof setTimeout> | null;
-  /** Where the view was scrolled when its tab was last hidden. */
   scroll: StateEffect<unknown> | null;
-  /** A line to reveal once loaded. */
   reveal: { readonly line: number; readonly column: number } | null;
-  /** The first edit pins a preview tab. */
   readonly onEdit: (file: EditorFile) => void;
   readonly onDirectory: () => void;
   /** Set for an open the user asked for: it can't be read, so the caller drops the tab and says why. */
@@ -111,7 +108,6 @@ const drafts = (): DraftStore => {
   return store;
 };
 
-/** Shared inventory reads the same configured draft owner as open/close/save. */
 export const editorDraftStore = () => drafts();
 
 export const isConfigured = () => config !== null;
@@ -933,6 +929,15 @@ export const whenLoaded = (key: string): Promise<void> =>
 /** Test and preview hook: drop every open buffer. */
 export const resetBuffers = () => {
   for (const key of Array.from(open.keys())) releaseBuffer(key);
+};
+
+export const editImageAsText = (hostKey: string, path: string) => {
+  const buffer = open.get(fileKey(hostKey, path));
+
+  if (buffer === undefined) return;
+  buffer.target = { ...buffer.target, asText: true };
+  patchBuffer(buffer.key, { status: { kind: "loading" } });
+  void load(buffer);
 };
 
 export const openBuffers = () => [...open.values()];

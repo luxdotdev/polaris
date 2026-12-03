@@ -24,6 +24,8 @@ export type WriteResult =
 export type WatchListener = (version: FileVersion | null) => void;
 
 export interface FileTarget {
+  /** Explicit text mode for this open buffer (SVG preview action). */
+  readonly asText?: boolean;
   readonly hostKey: string;
   /** Absolute on the Host. */
   readonly path: string;

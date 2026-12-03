@@ -490,6 +490,14 @@ export interface RequestOutputs
   dispatch: { readonly sequence: number | null };
   "files.listDir": ReadonlyArray<FileEntry>;
   "files.stat": FileEntry;
+  "images.read": {
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+    readonly width: number;
+    readonly height: number;
+  };
+  "media.open": { readonly url: string };
+  "media.revoke": null;
   "files.read": {
     readonly size: number;
     readonly mimeType: string;

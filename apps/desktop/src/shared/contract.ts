@@ -367,6 +367,9 @@ export const RequestInputs = {
   dispatch: onHost({ commandId: CommandId, command: Command }),
   "files.listDir": onHost({ path: Schema.String }),
   "files.stat": onHost({ path: Schema.String }),
+  "images.read": onHost({ path: Schema.String }),
+  "media.open": onHost({ path: Schema.String }),
+  "media.revoke": Schema.Struct({ url: Schema.String }),
   "files.read": onHost({
     path: Schema.String,
     offset: Schema.NullOr(Schema.Int),
