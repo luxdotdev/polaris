@@ -37,7 +37,7 @@ const metadata = (kind: string) =>
       mimeType: "audio/wav",
     })),
     Match.orElse(() => ({
-      path: "/fixture/unsupported.webm",
+      path: `/fixture/${kind === "video" ? "sample" : "unsupported"}.webm`,
       size: 176444,
       mimeType: "video/webm",
     }))
@@ -61,7 +61,7 @@ function Evidence() {
     <TooltipProvider>
       <main className="bg-surface-sunken text-text-default flex h-full flex-col">
         <div className="gap-gap p-gap border-hairline flex border-b">
-          {["image", "audio", "video", "closed"].map((name) => (
+          {["image", "audio", "video", "unsupported", "closed"].map((name) => (
             <button className="px-row-x py-gap" key={name} onClick={() => setKind(name)}>
               {name}
             </button>

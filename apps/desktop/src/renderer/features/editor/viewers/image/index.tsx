@@ -7,6 +7,7 @@ import { fitScale, panLimit, zoomScale, type Size } from "./geometry.ts";
 
 export default function Viewer({ file }: ViewerProps) {
   const pane = useRef<HTMLDivElement>(null);
+  const [source, setSource] = useState(file);
   const [image, setImage] = useState<(Size & { url: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [size, setSize] = useState<Size>({ width: 1, height: 1 });
@@ -15,6 +16,14 @@ export default function Viewer({ file }: ViewerProps) {
   const drag = useRef<{ x: number; y: number; origin: typeof pan } | null>(null);
   const svg = file.mimeType === "image/svg+xml";
   const scale = image === null ? 1 : (zoom ?? fitScale(image, size));
+
+  if (source !== file) {
+    setSource(file);
+    setImage(null);
+    setError(null);
+    setZoom(null);
+    setPan({ x: 0, y: 0 });
+  }
 
   useEffect(() => {
     const abort = new AbortController();

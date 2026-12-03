@@ -3,11 +3,18 @@ import { polaris } from "../../../bridge.ts";
 import type { ViewerProps } from "../index.ts";
 
 export default function Viewer({ file }: ViewerProps) {
+  const [source, setSource] = useState(file);
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
   const audio = file.mimeType.startsWith("audio/");
   const type = audio ? "audio" : "video";
+
+  if (source !== file) {
+    setSource(file);
+    setUrl(null);
+    setError(null);
+  }
 
   useEffect(() => {
     let stopped = false;
@@ -39,7 +46,7 @@ export default function Viewer({ file }: ViewerProps) {
 
       if (lease !== null) void polaris().request("media.revoke", { url: lease });
     };
-  }, [file.hostKey, file.path]);
+  }, [file]);
 
   const attach = useCallback((element: HTMLMediaElement | null) => {
     if (element === null && player.current !== null) {
@@ -72,13 +79,11 @@ export default function Viewer({ file }: ViewerProps) {
           Opening {type}…
         </p>
       ) : audio ? (
-        <audio {...props}>
-          <track kind="captions" />
-        </audio>
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- Local files have no supplied sidecar captions; native controls expose embedded tracks.
+        <audio {...props} />
       ) : (
-        <video {...props}>
-          <track kind="captions" />
-        </video>
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- Local files have no supplied sidecar captions; native controls expose embedded tracks.
+        <video {...props} />
       )}
       <p className="text-caption text-text-subtle">
         {file.mimeType} · {file.size.toLocaleString()} bytes
