@@ -158,7 +158,8 @@ export const Tabs = ({ tabs, active, onSelect, onPin, onClose, menuFor }: TabsPr
                   }
                 }}
                 className={cn(
-                  "group/tab flex h-[30px] max-w-[240px] shrink-0 cursor-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-starlight items-center gap-2 rounded-full pr-2.5 pl-3 text-label select-none",
+                  "group/tab flex h-[30px] shrink-0 cursor-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-starlight items-center gap-2 rounded-full pr-2.5 pl-3 text-label select-none",
+                  tab.outside ? "max-w-[320px]" : "max-w-[240px]",
                   selected
                     ? "bg-fill-selected text-text-strong"
                     : "text-text-subtle hover:bg-fill-hover hover:text-text-default"
@@ -166,6 +167,9 @@ export const Tabs = ({ tabs, active, onSelect, onPin, onClose, menuFor }: TabsPr
               >
                 {tab.agent === null ? null : <Dither hue={tab.agent} size={12} moving />}
                 <span className={cn("truncate", tab.preview && "italic")}>{tab.label}</span>
+                {tab.outside ? (
+                  <span className="text-caption text-text-subtle shrink-0">outside workspace</span>
+                ) : null}
                 {tab.detail === undefined ? null : (
                   <span className="text-caption text-text-subtle shrink-0">{tab.detail}</span>
                 )}

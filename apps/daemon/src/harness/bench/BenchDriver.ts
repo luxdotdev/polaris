@@ -98,6 +98,8 @@ const BenchTurnScriptSchema = Schema.Struct({
   usageLimitResetsInMs: Schema.Number,
   /** Report the window broken down as Claude Code does (`./context.ts`), not the total only. */
   contextBreakdown: Schema.Boolean,
+  /** A final assistant message with this Markdown, e.g. links a smoke clicks; null sends none. */
+  reply: Schema.NullOr(Schema.String),
 });
 
 export type BenchTurnScript = typeof BenchTurnScriptSchema.Type;
@@ -119,7 +121,14 @@ export const DEFAULT_SCRIPT: BenchTurnScript = {
   usageLimit: false,
   usageLimitResetsInMs: 0,
   contextBreakdown: false,
+  reply: null,
 };
+
+/** The script's `reply` as a final assistant message, when it has one. */
+const scriptedReply = (script: BenchTurnScript, turnId: string) =>
+  script.reply === null
+    ? []
+    : [TurnItem.cases.AssistantMessage.make({ id: `${turnId}-scripted`, text: script.reply })];
 
 export const BENCH_PROMPT_PREFIX = "bench:";
 
@@ -459,6 +468,10 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
         const item = TurnItem.cases.AssistantMessage.make({ id: `${turnId}-reply`, text });
         yield* emit(HarnessEvent.ItemCompleted({ turnId, item }));
       }
+
+      yield* Effect.forEach(scriptedReply(script, turnId), (item) =>
+        emit(HarnessEvent.ItemCompleted({ turnId, item }))
+      );
 
       const usedTokens = Math.min(BENCH_CONTEXT_WINDOW, turns * BENCH_CONTEXT_PER_TURN);
 

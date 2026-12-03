@@ -1,6 +1,7 @@
 import * as P from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { LanguageApi, PolarisApi } from "../../../../shared/api.ts";
+import { placeFor } from "../../../routes/editor.ts";
 import type { AppState } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
 import type { EditorFile } from "../cm/extensions.ts";
@@ -152,6 +153,13 @@ export const createAppFormatting = (
       const binding = bindings.get(keyOf(file));
 
       captured.set(signal, binding);
+      const model = app().hostModels[file.hostKey];
+
+      if (binding === undefined && model !== undefined && placeFor(model, file.path) === null)
+        return Promise.resolve({
+          formatOnSave: false,
+          formatter: P.LanguageFormatterSelection.cases.None.make({}),
+        });
 
       return (
         binding?.port.settings(file, signal) ?? readFormatSettings(file, app(), bridge().languages)

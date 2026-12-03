@@ -1,3 +1,5 @@
+import { imageAdmission } from "../imageAdmission.ts";
+import { PREVIEW_IMAGE_MAX_BYTES } from "../../shared/languages.ts";
 import { loadSessionDefaults, migrateSessionDefaults } from "../hostSessionDefaults.ts";
 import type { CommandInstaller } from "../commandInstall.ts";
 import type { ClientSettingsBridge } from "../clientSettings.ts";
@@ -66,6 +68,10 @@ import type { PredictionBridge } from "../prediction/bridge.ts";
 
 /** What the handlers need from the app outside the Client runtime. */
 export interface RequestContext {
+  readonly media?: {
+    readonly open: (input: { hostKey: string; path: string }) => Promise<{ url: string }>;
+    readonly revoke: (url: string) => void;
+  };
   readonly commandInstaller?: CommandInstaller;
   readonly predictionBridge?: PredictionBridge;
   readonly predictionSettings?: PredictionSettings;
@@ -428,6 +434,52 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   "files.listDir": ({ hostKey, path }) =>
     onLive(hostKey, (s) => s.client["files.listDir"]({ path })),
   "files.stat": ({ hostKey, path }) => onLive(hostKey, (s) => s.client["files.stat"]({ path })),
+  "images.read": ({ hostKey, path }) =>
+    onLive(hostKey, (session) =>
+      Effect.gen(function* () {
+        const result = yield* session.client["files.read"]({
+          path,
+          offset: 0,
+          length: PREVIEW_IMAGE_MAX_BYTES,
+        });
+
+        const content = yield* fileContent(session, result.content);
+
+        return { ...result, content };
+      })
+    ).pipe(
+      Effect.flatMap((result) =>
+        Effect.try({
+          try: () => {
+            if (result.size > PREVIEW_IMAGE_MAX_BYTES)
+              throw new Error("Image exceeds the preview file limit");
+
+            const bytes =
+              result.content.kind === "text"
+                ? new TextEncoder().encode(result.content.text)
+                : result.content.bytes;
+
+            return { bytes, ...imageAdmission(bytes, result.mimeType) };
+          },
+          catch: (error): IpcError => ({ code: "ImageUnavailable", message: String(error) }),
+        })
+      )
+    ),
+  "media.open": (input) =>
+    Effect.tryPromise({
+      try: () => {
+        if (!ctx.media) throw new Error("Media unavailable");
+
+        return ctx.media.open(input);
+      },
+      catch: (error): IpcError => ({ code: "MediaUnavailable", message: String(error) }),
+    }),
+  "media.revoke": ({ url }) =>
+    Effect.sync(() => {
+      ctx.media?.revoke(url);
+
+      return null;
+    }),
   "files.read": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) =>
       Effect.flatMap(s.client["files.read"](payload), (read) =>

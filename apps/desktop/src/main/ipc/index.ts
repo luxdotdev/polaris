@@ -3,6 +3,8 @@
  * subscriptions per window. Only frames loaded from the app's own origin may
  * call in.
  */
+import { MediaTokens, MEDIA_SCHEME } from "../media.ts";
+import { protocol } from "electron";
 import { keybindingRecording } from "./keybindingRecording.ts";
 import { ipcMain, type WebContents, type WebFrameMain } from "electron";
 import { Cause, Effect, Exit, flow, Option, Schema } from "effect";
@@ -57,6 +59,76 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
 
   const handlers = requestHandlers(context);
   const windows = new Map<number, WindowSubscriptions>();
+  const media = new MediaTokens();
+  protocol.handle(MEDIA_SCHEME, (request) => media.respond(request));
+  const mediaOwners = new Map<number, ReturnType<typeof requestHandlers>>();
+
+  const observedMediaOwners = new WeakSet<WebContents>();
+
+  const handlersOf = (sender: WebContents) => {
+    const existing = mediaOwners.get(sender.id);
+
+    if (existing) return existing;
+
+    const read = (
+      hostKey: string,
+      path: string,
+      offset: number,
+      length: number,
+      signal?: AbortSignal
+    ) => runtime.runPromise(handlers["files.read"]({ hostKey, path, offset, length }), { signal });
+
+    const owned = requestHandlers({
+      ...context,
+      media: {
+        open: async ({ hostKey, path }) => {
+          const meta = await read(hostKey, path, 0, 1);
+
+          if (sender.isDestroyed() || mediaOwners.get(sender.id) !== owned)
+            throw new Error("Media viewer closed");
+
+          if (
+            !/^(audio|video)\//.test(meta.mimeType) ||
+            !Number.isSafeInteger(meta.size) ||
+            meta.size < 0
+          )
+            throw new Error("This file is not playable media");
+
+          return {
+            url: media.open(sender.id, {
+              size: meta.size,
+              mimeType: meta.mimeType,
+              read: async (offset, length, signal) => {
+                const result = await read(hostKey, path, offset, length, signal);
+
+                return result.content.kind === "text"
+                  ? new TextEncoder().encode(result.content.text)
+                  : result.content.bytes;
+              },
+            }),
+          };
+        },
+        revoke: (url) => media.revoke(sender.id, url),
+      },
+    });
+
+    mediaOwners.set(sender.id, owned);
+
+    const retire = () => {
+      media.retire(sender.id);
+      mediaOwners.delete(sender.id);
+    };
+
+    if (!observedMediaOwners.has(sender)) {
+      observedMediaOwners.add(sender);
+      sender.once("destroyed", retire);
+      sender.on("did-start-navigation", (details) => {
+        if (details.isMainFrame && !details.isSameDocument) retire();
+      });
+    }
+
+    return owned;
+  };
 
   ipcMain.on(CHANNELS.predictionOutcome, (event, message) => {
     if (!senderTrusted(event.senderFrame, trusted)) return;
@@ -108,7 +180,10 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
     const exit = await runtime.runPromiseExit(
       Effect.flatMap(decodeRequest(message), ({ method, input, trace }) => {
         const run = isRequestMethod(method)
-          ? requestRunner(handlers, method)(input)
+          ? requestRunner(
+              method.startsWith("media.") ? handlersOf(event.sender) : handlers,
+              method
+            )(input)
           : Effect.fail<IpcError>({ code: "UnknownMethod", message: `no method "${method}"` });
 
         return selfTraces === undefined ? run : selfTraces.withRendererTrace(trace, method, run);
@@ -151,6 +226,10 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
 
   return {
     dispose: () => {
+      media.dispose();
+      mediaOwners.clear();
+      protocol.unhandle(MEDIA_SCHEME);
+
       for (const subs of windows.values()) subs.dispose();
       windows.clear();
       void context.predictionBridge?.dispose();

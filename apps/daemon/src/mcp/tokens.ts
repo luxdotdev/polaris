@@ -27,6 +27,16 @@ export interface VisualizationLog {
   readonly shown: (sessionId: SessionId, id: string) => Effect.Effect<boolean, McpTokenError>;
 }
 
+/** The listener's last port: a Harness that outlives the Daemon keeps calling it. */
+export interface EndpointPort {
+  readonly read: Effect.Effect<number | null, McpTokenError>;
+  readonly record: (port: number) => Effect.Effect<void, McpTokenError>;
+}
+
+const PortRow = Schema.Struct({ port: Schema.Int });
+
+const decodePortRow = Schema.decodeUnknownOption(PortRow);
+
 export class McpTokens extends Context.Service<
   McpTokens,
   {
@@ -45,6 +55,8 @@ export class McpTokens extends Context.Service<
     readonly revokeAttempt: (attemptId: AttemptId) => Effect.Effect<void, McpTokenError>;
     /** The Visualizations `visualize` showed, by session, so `replaces` outlives a restart. */
     readonly visualizations: VisualizationLog;
+    /** The port the Host's MCP listener last bound, so the next Daemon can keep its URLs (ADR 0121). */
+    readonly listenPort: EndpointPort;
   }
 >()("polaris/mcp/Tokens") {
   static layer(path: string) {
@@ -68,6 +80,9 @@ export class McpTokens extends Context.Service<
         hash TEXT PRIMARY KEY, session_id TEXT NOT NULL, constellation_id TEXT NOT NULL, attempt_id TEXT,
         binding TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
       )`);
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS mcp_endpoint (id INTEGER PRIMARY KEY CHECK (id = 1), port INTEGER NOT NULL)"
+        );
         db.exec(`CREATE TABLE IF NOT EXISTS mcp_visualizations (
         session_id TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (session_id, id)
       )`);
@@ -166,6 +181,18 @@ export class McpTokens extends Context.Service<
             run(() => {
               db.query("UPDATE mcp_bindings SET revoked = 1 WHERE attempt_id = ?").run(id);
             }),
+          listenPort: {
+            read: run(() =>
+              Option.match(decodePortRow(db.query("SELECT port FROM mcp_endpoint").get()), {
+                onNone: () => null,
+                onSome: (row) => row.port,
+              })
+            ),
+            record: (port) =>
+              run(() => {
+                db.query("INSERT OR REPLACE INTO mcp_endpoint (id, port) VALUES (1, ?)").run(port);
+              }),
+          },
           visualizations: {
             record: (sessionId, id) =>
               run(() => {

@@ -3,6 +3,8 @@
  * path in a transcript): a folder outside the Workspace's own (a Worktree or a
  * Review Checkout) becomes the explorer's root; anything else opens its way down.
  */
+import { useApp } from "../../../../shell/hooks.ts";
+import { placeFor } from "../../../../routes/editor.ts";
 import { useEffect } from "react";
 import { polaris } from "../../../bridge.ts";
 import { dirname, isUnder } from "../model/paths.ts";
@@ -58,7 +60,21 @@ export const useReveal = (
   workspacePath: string,
   target: string | null
 ) => {
+  const outside = useApp((s) => {
+    const model = s.hostModels[hostKey];
+
+    return model !== undefined && target !== null && placeFor(model, target) === null;
+  });
+
   useEffect(() => {
-    if (target !== null) void reveal(key, hostKey, workspacePath, target);
-  }, [key, hostKey, workspacePath, target]);
+    if (target === null) return;
+
+    if (outside) {
+      patchExplorer(key, () => ({ reveal: null }));
+
+      return;
+    }
+
+    void reveal(key, hostKey, workspacePath, target);
+  }, [key, hostKey, workspacePath, target, outside]);
 };

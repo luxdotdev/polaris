@@ -18,6 +18,7 @@ const PROD_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
+  "media-src polaris-media:",
   "connect-src 'self'",
   "worker-src 'self' blob:",
   FRAME_SRC,
@@ -35,6 +36,7 @@ const devCsp = (devUrl: string) =>
     `style-src 'self' 'unsafe-inline' ${devUrl}`,
     `img-src 'self' data: blob: ${devUrl}`,
     `font-src 'self' ${devUrl}`,
+    "media-src polaris-media:",
     `connect-src 'self' ${devUrl} ${devUrl.replace(/^http/, "ws")}`,
     "worker-src 'self' blob:",
     FRAME_SRC,
@@ -46,6 +48,10 @@ const devCsp = (devUrl: string) =>
 /** Must run before `app` is ready. */
 export const registerAppScheme = () =>
   protocol.registerSchemesAsPrivileged([
+    {
+      scheme: "polaris-media",
+      privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
+    },
     {
       scheme: "app",
       privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },

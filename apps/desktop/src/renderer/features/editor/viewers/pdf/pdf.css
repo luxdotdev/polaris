@@ -1,0 +1,117 @@
+/* Portions adapted from mozilla/pdf.js@0a4153349 (Apache-2.0), web/pdf_viewer.css. */
+.pdf-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  color: var(--color-text-default);
+  background: var(--color-surface-sunken);
+}
+.pdf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--density-gap);
+  padding: var(--density-gap) var(--density-row-x);
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: var(--text-caption);
+}
+.pdf-toolbar button,
+.pdf-toolbar input,
+.pdf-toolbar select,
+.pdf-notice input {
+  background: var(--color-bg);
+  border: 1px solid var(--color-hairline);
+  border-radius: 4px;
+  padding: 2px var(--density-gap);
+  min-height: var(--density-row);
+  color: inherit;
+}
+.pdf-viewer :is(button, input, select, a):focus-visible {
+  outline: 2px solid var(--color-starlight);
+  outline-offset: 2px;
+}
+.pdf-toolbar button:disabled {
+  opacity: 0.45;
+}
+.pdf-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.pdf-page {
+  position: relative;
+  background: white;
+  color: black;
+  flex-shrink: 0;
+}
+.pdf-page canvas {
+  display: block;
+}
+.pdf-page-error {
+  position: absolute;
+  top: 0;
+  background: var(--color-bg);
+  color: var(--color-text-default);
+}
+.pdf-notice {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 24px;
+}
+.pdf-viewer .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-viewer .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.pdf-viewer .textLayer > :not(.markedContent),
+.pdf-viewer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-viewer .markedContent {
+  display: contents;
+}
+.pdf-viewer .textLayer ::selection {
+  background: Highlight;
+}
+.pdf-match {
+  position: absolute;
+  background: var(--color-text-subtle);
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.pdf-match-current {
+  outline: 2px solid var(--color-text-strong);
+  opacity: 0.5;
+}
