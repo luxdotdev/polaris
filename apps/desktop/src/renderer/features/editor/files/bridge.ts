@@ -33,7 +33,7 @@ const versionOf = (text: string, modifiedAt: string): FileVersion => ({
   hash: localHash(text),
 });
 
-const legacyRead = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
+const legacyRead = async ({ hostKey, path, asText }: FileTarget): Promise<ReadResult> => {
   const api = polaris();
   const stat = await api.request("files.stat", { hostKey, path });
 
@@ -48,7 +48,7 @@ const legacyRead = async ({ hostKey, path }: FileTarget): Promise<ReadResult> =>
 
   const mimeType = content.value.mimeType;
 
-  if (viewerFor({ path, mimeType }) !== "text")
+  if (!asText && viewerFor({ path, mimeType }) !== "text")
     return { kind: "binary", size: content.value.size, mimeType };
   const view = content.value.content;
   const text = view.kind === "text" ? view.text : decodeText(view.bytes);
@@ -83,7 +83,7 @@ const openRoot = (hostKey: string, root: string): RootWatch => {
       return;
     }
 
-    void legacyRead({ hostKey, path, root }).then((result) => {
+    void legacyRead({ hostKey, path, root, asText: true }).then((result) => {
       const version = result.kind === "text" ? result.version : null;
 
       for (const listener of set) listener(version);
@@ -147,9 +147,10 @@ const probe = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
     : { kind: "binary", size, mimeType };
 };
 
-const read = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
+const read = async ({ hostKey, path, asText }: FileTarget): Promise<ReadResult> => {
   if (
-    /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg|pdf|mp4|mov|webm|mp3|wav|zip|gz|tar|wasm|woff2?|ttf|otf)$/i.test(
+    !asText &&
+    /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg|pdf|mp4|mov|webm|mp3|wav|m4a|aac|ogg|flac|m4v|oga|opus|zip|gz|tar|wasm|woff2?|ttf|otf)$/i.test(
       path
     )
   )
@@ -166,7 +167,7 @@ const read = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
 
   const { content, version, mimeType } = result.value;
 
-  if (viewerFor({ path, mimeType }) !== "text")
+  if (!asText && viewerFor({ path, mimeType }) !== "text")
     return { kind: "binary", size: version.size, mimeType };
   const text = content.kind === "text" ? content.text : decodeText(content.bytes);
 
@@ -177,7 +178,7 @@ const read = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
 };
 
 const write = async (
-  { hostKey, path }: FileTarget,
+  { hostKey, path, asText }: FileTarget,
   text: string,
   expected: FileVersion | null
 ): Promise<WriteResult> => {
@@ -191,7 +192,10 @@ const write = async (
   if (result.value.kind === "written") return result.value;
 
   // Refused: read what is there now, so the conflict banner can compare it.
-  const current = result.value.current === null ? null : await read({ hostKey, path, root: "" });
+  const current =
+    result.value.current === null
+      ? null
+      : await read({ hostKey, path, root: "", asText: asText ?? false });
 
   return {
     kind: "changed-on-disk",

@@ -12,6 +12,7 @@ import {
   bufferOf,
   configureEditor,
   detachView,
+  editImageAsText,
   ensureBuffer,
   hasUnsaved,
   keepMine,
@@ -242,6 +243,31 @@ describe("editing", () => {
 
     expect(model(A).dirty).toBe(false);
   });
+});
+
+test("an SVG preview switches the existing buffer to CodeMirror and saves its edits", async () => {
+  const path = "/w/icon.svg";
+  const original = '<svg width="10" height="10"/>';
+  configure(
+    { [path]: original },
+    {},
+    {
+      read: (target) =>
+        target.asText
+          ? files.read(target)
+          : Promise.resolve({ kind: "binary", size: original.length, mimeType: "image/svg+xml" }),
+    }
+  );
+  const buffer = await open(path);
+  expect(viewOf(buffer.key)).toBeNull();
+  editImageAsText(HOST, path);
+  await whenLoaded(buffer.key);
+  expect(bufferOf(buffer.key)).toBe(buffer);
+  expect(text(path)).toBe(original);
+  replace(path, '<svg width="20" height="10"/>');
+  expect(await saveBuffer(buffer.key)).toBe(true);
+  expect(files.text(HOST, path)).toBe('<svg width="20" height="10"/>');
+  expect(model(path).dirty).toBe(false);
 });
 
 describe("saving", () => {

@@ -1,6 +1,7 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test, mock } from "bun:test";
+import { standInBridge } from "../../bridge.ts";
 import { BinaryViewer } from "./BinaryViewer.tsx";
 
 await mock.module("./pdf/document.ts", () => ({
@@ -11,33 +12,10 @@ await mock.module("./pdf/document.ts", () => ({
   TextLayer: class {},
 }));
 
-afterEach(cleanup);
-
-test.each(["image/svg+xml", "video/mp4"])(
-  "%s opens its lazy placeholder and closes the tab",
-  async (mimeType) => {
-    let closed = false;
-
-    const view = render(
-      <BinaryViewer
-        hostKey="host"
-        path="/file.bin"
-        status={{ size: 2048, mimeType }}
-        onClose={() => {
-          closed = true;
-        }}
-      />
-    );
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(view.getByRole("status").textContent).toContain("file.bin isn't text");
-    expect(view.getByRole("status").textContent).toContain("2 KB");
-    fireEvent.click(view.getByRole("button", { name: "Close tab" }));
-    expect(closed).toBe(true);
-  }
-);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 test("a non-image, non-PDF, non-media binary lazy-loads the hex grid", async () => {
   const view = render(
@@ -53,6 +31,30 @@ test("a non-image, non-PDF, non-media binary lazy-loads the hex grid", async () 
   expect(grid.getAttribute("aria-readonly")).toBe("true");
   expect(view.queryByText("file.bin isn't text")).toBeNull();
   expect(view.queryByRole("button", { name: "Close tab" })).toBeNull();
+});
+
+test.each(["image/svg+xml", "video/mp4"])("%s lazy-loads the real viewer", async (mimeType) => {
+  standInBridge({
+    request: async () => ({ ok: false, error: { code: "Offline", message: "Fake host offline" } }),
+    subscribe: () => () => {},
+    onAppEvent: () => () => {},
+  });
+
+  const view = render(
+    <BinaryViewer
+      hostKey="host"
+      path="/file.bin"
+      status={{ size: 2048, mimeType }}
+      onClose={() => {}}
+    />
+  );
+
+  expect((await view.findByText("Fake host offline")).textContent).toBe("Fake host offline");
+  expect(view.queryByText("file.bin isn't text")).toBeNull();
+
+  if (mimeType === "image/svg+xml")
+    expect(view.getByRole("button", { name: "Edit as text" }).textContent).toBe("Edit as text");
+  else expect(view.getByText("video/mp4 · 2,048 bytes").textContent).toContain("2,048 bytes");
 });
 
 test("a PDF lazy-loads its real loading notice and closes the tab", async () => {
