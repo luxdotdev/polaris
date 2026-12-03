@@ -148,3 +148,37 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
     removeTempDir(root);
   }
 });
+
+test("a stable listener moves off a port another process holds, and keeps the new one", async () => {
+  const root = newTempDir("polaris-mcp-port-", { short: true });
+
+  const listen = Effect.scoped(
+    Effect.map(mcpHttp(fakeCommands().commands, "stable"), (e) => e.origin)
+  );
+
+  const port = (origin: string) => Number(new URL(origin).port);
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const first = port(yield* listen);
+
+        const squatter = Bun.serve({
+          hostname: "127.0.0.1",
+          port: first,
+          fetch: () => new Response(),
+        });
+
+        const moved = yield* Effect.ensuring(
+          listen,
+          Effect.promise(() => squatter.stop(true))
+        );
+
+        expect(port(moved)).not.toBe(first);
+        expect(port(yield* listen)).toBe(port(moved));
+      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+});

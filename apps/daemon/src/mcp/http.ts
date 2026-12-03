@@ -28,7 +28,7 @@ import { sessionOriginTools } from "./sessions/origins.ts";
 import { Origins } from "../origins/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
-import { McpTokens } from "./tokens.ts";
+import { type EndpointPort, McpTokens } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import { attachInspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
@@ -200,10 +200,45 @@ const inspectionToolsFromContext = (commands: ConstellationCommands) =>
     }
   });
 
+/** The preferred port, else an ephemeral one when another process holds it. */
+const bindPreferred = <S>(serve: (port: number) => S, preferred: number | null): S => {
+  if (preferred === null) return serve(0);
+
+  try {
+    return serve(preferred);
+  } catch {
+    // A Harness still on the old URL can't reach this Daemon now.
+    return serve(0);
+  }
+};
+
+/** Binds the recorded port when it is free, and records the port it bound when that moved. */
+const bindStable = Effect.fnUntraced(function* <S extends { readonly port: number | undefined }>(
+  serve: (port: number) => S,
+  recorded: EndpointPort
+) {
+  const preferred = yield* recorded.read.pipe(Effect.orElseSucceed(() => null));
+  const server = bindPreferred(serve, preferred);
+
+  if (server.port !== undefined && server.port !== preferred)
+    yield* Effect.ignore(recorded.record(server.port));
+
+  return server;
+});
+
+const bind = <S extends { readonly port: number | undefined }>(
+  port: McpListenPort,
+  serve: (port: number) => S,
+  recorded: EndpointPort
+) => (port === "stable" ? bindStable(serve, recorded) : Effect.sync(() => serve(port)));
+
+/** A port to bind, or `stable`: the one this Host's listener last bound, when it is free (ADR 0121). */
+export type McpListenPort = number | "stable";
+
 /** One listener per Host; JSON responses only, with no SSE connection or per-session process. */
 export const mcpHttp = (
   commands: ConstellationCommands,
-  port = 0,
+  port: McpListenPort = 0,
   requestSecret?: SessionTools["requestSecret"],
   sessionDefaults?: SessionDefaultsFor
 ) =>
@@ -262,78 +297,77 @@ export const mcpHttp = (
 
     const active = new Map<string, AbortController>();
 
-    const server = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          hostname: "127.0.0.1",
-          port,
-          maxRequestBodySize: 1024 * 1024,
-          fetch: async (request) => {
-            const url = new URL(request.url);
+    const serve = (port: number) =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port,
+        maxRequestBodySize: 1024 * 1024,
+        fetch: async (request) => {
+          const url = new URL(request.url);
 
-            if (!loopbackRequest(request)) return new Response(null, { status: 403 });
-            const token = /^\/mcp\/([a-f0-9]{64})$/.exec(url.pathname)?.[1];
+          if (!loopbackRequest(request)) return new Response(null, { status: 403 });
+          const token = /^\/mcp\/([a-f0-9]{64})$/.exec(url.pathname)?.[1];
 
-            const binding =
-              token === undefined ? null : await Effect.runPromise(tokens.authenticate(token));
+          const binding =
+            token === undefined ? null : await Effect.runPromise(tokens.authenticate(token));
 
-            if (binding === null) return new Response(null, { status: 401 });
+          if (binding === null) return new Response(null, { status: 401 });
 
-            if (request.method !== "POST")
-              return new Response(null, { status: 405, headers: { Allow: "POST" } });
+          if (request.method !== "POST")
+            return new Response(null, { status: 405, headers: { Allow: "POST" } });
 
-            if (!request.headers.get("content-type")?.startsWith("application/json"))
-              return new Response(null, { status: 415 });
-            const version = request.headers.get("mcp-protocol-version");
+          if (!request.headers.get("content-type")?.startsWith("application/json"))
+            return new Response(null, { status: 415 });
+          const version = request.headers.get("mcp-protocol-version");
 
-            if (version !== null && !versions.includes(version))
-              return new Response(null, { status: 400 });
-            const json = decodeJson(await request.text());
+          if (version !== null && !versions.includes(version))
+            return new Response(null, { status: 400 });
+          const json = decodeJson(await request.text());
 
-            if (Option.isNone(json)) return rpcError(null, -32700, "Invalid JSON");
-            const message = decodeMessage(json.value);
+          if (Option.isNone(json)) return rpcError(null, -32700, "Invalid JSON");
+          const message = decodeMessage(json.value);
 
-            if (Option.isNone(message)) return rpcError(null, -32600, "Invalid JSON-RPC message");
+          if (Option.isNone(message)) return rpcError(null, -32600, "Invalid JSON-RPC message");
 
-            const key = (id: string | number) => `${token}:${JSON.stringify(id)}`;
+          const key = (id: string | number) => `${token}:${JSON.stringify(id)}`;
 
-            if (message.value.method === "notifications/cancelled") {
-              const cancelled = Schema.decodeUnknownOption(
-                Schema.Struct({ requestId: Schema.Union([Schema.String, Schema.Number]) })
-              )(message.value.params);
+          if (message.value.method === "notifications/cancelled") {
+            const cancelled = Schema.decodeUnknownOption(
+              Schema.Struct({ requestId: Schema.Union([Schema.String, Schema.Number]) })
+            )(message.value.params);
 
-              if (Option.isSome(cancelled)) active.get(key(cancelled.value.requestId))?.abort();
+            if (Option.isSome(cancelled)) active.get(key(cancelled.value.requestId))?.abort();
 
-              return new Response(null, { status: 202 });
-            }
+            return new Response(null, { status: 202 });
+          }
 
-            const controller = new AbortController();
-            const id = message.value.id;
+          const controller = new AbortController();
+          const id = message.value.id;
 
-            if (id !== undefined) active.set(key(id), controller);
+          if (id !== undefined) active.set(key(id), controller);
 
-            try {
-              return await responseFor(
-                binding,
-                message.value,
-                commands,
-                started,
-                {
-                  visualize: url.searchParams.get("visuals") !== "off",
-                },
-                AbortSignal.any([request.signal, controller.signal])
-              );
-            } finally {
-              if (id !== undefined && active.get(key(id)) === controller) active.delete(key(id));
-            }
-          },
-          error: () => new Response("MCP request failed", { status: 500 }),
-        })
-      ),
-      (listener) =>
-        Effect.promise(async () => {
-          await listener.stop(true);
-        })
+          try {
+            return await responseFor(
+              binding,
+              message.value,
+              commands,
+              started,
+              {
+                visualize: url.searchParams.get("visuals") !== "off",
+              },
+              AbortSignal.any([request.signal, controller.signal])
+            );
+          } finally {
+            if (id !== undefined && active.get(key(id)) === controller) active.delete(key(id));
+          }
+        },
+        error: () => new Response("MCP request failed", { status: 500 }),
+      });
+
+    const server = yield* Effect.acquireRelease(bind(port, serve, tokens.listenPort), (listener) =>
+      Effect.promise(async () => {
+        await listener.stop(true);
+      })
     );
 
     // Polaris's own notifications share `notify`'s window (constellation/attention.ts).

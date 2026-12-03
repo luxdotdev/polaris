@@ -15,7 +15,7 @@ import {
   PlanOperation,
   SetConstellationStateAction,
 } from "@polaris/protocol";
-import { Effect, Layer, Latch, Stream, Fiber, Option } from "effect";
+import { Effect, Layer, Latch, Stream, Fiber, Option, Schema } from "effect";
 import { Engine, EngineConfig } from "../../engine/Engine.ts";
 import { C, CID, HOST, LEAD, WS, G, task } from "../../engine/constellation.testing.ts";
 import { decideSession } from "../../engine/session.ts";
@@ -72,6 +72,7 @@ test("production composition acquires a slot before first Turn, installs MCP/env
   });
 
   let initialOpens = 0;
+  let workerUrl = "";
   const gate = Latch.makeUnsafe(false);
   let holds = 0;
 
@@ -299,6 +300,8 @@ test("production composition acquires a slot before first Turn, installs MCP/env
           const tool = harness.options.constellations![0]!.tools.find((t) => t.name === "status")!;
           const result = yield* Effect.promise(() => tool.call({}));
           expect(result.isError).not.toBe(true);
+          workerUrl = harness.options.constellations![0]!.url;
+          expect((yield* callOver(workerUrl, "status")).isError).not.toBe(true);
           harness.emit(
             HarnessEvent.ItemCompleted({
               turnId: harness.turns[0]!.turnId,
@@ -329,6 +332,10 @@ test("production composition acquires a slot before first Turn, installs MCP/env
             "The Daemon restarted; continue your Task"
           );
           expect((yield* store.model).constellations.get(CID)!.recoveries.size).toBe(1);
+          // Codex's app-server outlives the Daemon and keeps the first URL (ENG-1078).
+          expect((yield* callOver(workerUrl, "status")).isError).not.toBe(true);
+          const reopened = driver.sessions.at(-1)!.options.constellations![0]!.url;
+          expect(new URL(reopened).origin).toBe(new URL(workerUrl).origin);
         })
       ).pipe(Effect.provide(layer))
     );
@@ -348,6 +355,29 @@ test("production composition acquires a slot before first Turn, installs MCP/env
     removeTempDir(root);
   }
 });
+
+const decodeCallResult = Schema.decodeUnknownSync(
+  Schema.Struct({ result: Schema.Struct({ isError: Schema.optionalKey(Schema.Boolean) }) })
+);
+
+/** A tool call over HTTP, as a Harness holding the URL makes it. */
+const callOver = (url: string, name: string) =>
+  Effect.promise(async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: {} },
+      }),
+    });
+
+    expect(response.status).toBe(200);
+
+    return decodeCallResult(await response.json()).result;
+  });
 
 const exerciseHandover = Effect.fnUntraced(function* (driver: FakeDriver) {
   const graphs = yield* Constellations;
