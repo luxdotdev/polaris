@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
 import type { EditorFile } from "../api.ts";
 import { createFakeFiles, type FakeFiles, type FakeOptions } from "../files/fake.ts";
 import type { EditorFiles } from "../files/port.ts";
@@ -160,7 +161,11 @@ describe("opening", () => {
   });
 
   test.each([
-    ["binary", { [A]: "\u0000\u0001" }, { kind: "binary", size: 2 }],
+    [
+      "binary",
+      { [A]: "\u0000\u0001" },
+      { kind: "binary", size: 2, mimeType: "application/octet-stream" },
+    ],
     ["missing", {}, { kind: "missing" }],
   ] as const)("a %s file says so instead of showing text", async (_, seed, status) => {
     configure(seed);
@@ -487,4 +492,48 @@ describe("panes", () => {
     expect(pane.childNodes).toHaveLength(0);
     expect(editorStore.getState().active).toBeNull();
   });
+});
+
+test("large binaries bypass the text cap, refresh, close and restore without an editor or dirty state", async () => {
+  configure({ [A]: "x".repeat(EDITOR_FILE_MAX_BYTES + 1) }, { mimeTypes: { [A]: "image/png" } });
+  await open(A);
+  expect(statusOf(A)?.status).toEqual({
+    kind: "binary",
+    size: EDITOR_FILE_MAX_BYTES + 1,
+    mimeType: "image/png",
+  });
+  expect(viewOf(keyOf(A))).toBeNull();
+  expect(hasUnsaved(HOST, A)).toBe(false);
+  files.agentWrite(HOST, A, "changed");
+  await until(() => {
+    const status = statusOf(A)?.status;
+
+    return status?.kind === "binary" && status.size === 7;
+  }, "binary refresh");
+  releaseBuffer(keyOf(A));
+  expect(files.watching()).toBe(0);
+  await open(A);
+  expect(statusOf(A)?.status).toEqual({ kind: "binary", size: 7, mimeType: "image/png" });
+  expect(viewOf(keyOf(A))).toBeNull();
+});
+
+test("large text still observes the editor cap", async () => {
+  configure({ [A]: "x".repeat(EDITOR_FILE_MAX_BYTES + 1) });
+  await open(A);
+  expect(statusOf(A)?.status).toEqual({ kind: "too-large" });
+  expect(viewOf(keyOf(A))).toBeNull();
+});
+
+test("unmounting the text surface clears cursor and language status before a binary view", async () => {
+  configure({ [A]: "text", [B]: "\u0000" });
+  await open(A);
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  attachView(keyOf(A), pane);
+  pane.remove();
+  detachView(keyOf(A));
+  await open(B);
+  expect(editorStore.getState().active).toBeNull();
+  expect(editorStore.getState().cursor).toBeNull();
+  expect(viewOf(keyOf(B))).toBeNull();
 });

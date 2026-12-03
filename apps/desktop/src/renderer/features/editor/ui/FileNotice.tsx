@@ -78,3 +78,24 @@ export const FileNotice = ({ buffer, path, onClose }: FileNoticeProps) => {
     </div>
   );
 };
+
+export const BinaryNotice = ({
+  path,
+  size: bytes,
+  onClose,
+}: {
+  readonly path: string;
+  readonly size: number;
+  readonly onClose: () => void;
+}) => (
+  <div
+    role="status"
+    className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
+  >
+    <p className="text-body text-text-default">{baseName(path)} isn't text</p>
+    <p className="text-caption text-text-subtle">{size(bytes)}</p>
+    <Button size="sm" onClick={onClose}>
+      Close tab
+    </Button>
+  </div>
+);

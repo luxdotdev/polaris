@@ -34,6 +34,14 @@ const target = { hostKey: "local", path: "/code/polaris/huge.log", root: "/code/
 describe("a file over the editor limit", () => {
   test("the Daemon's EFBIG refusal reads as too large, not as an error", async () => {
     host({
+      "files.read": {
+        ok: true,
+        value: {
+          size: EDITOR_FILE_MAX_BYTES + 1,
+          mimeType: "text/plain",
+          content: { kind: "text", text: "head" },
+        },
+      },
       "files.readVersioned": {
         ok: false,
         error: { code: "FileError", message: "EFBIG: 8589934592 bytes is too large to open" },
@@ -47,6 +55,14 @@ describe("a file over the editor limit", () => {
 
   test("an older Daemon is never asked to read it whole", async () => {
     const sent = host({
+      "files.read": {
+        ok: true,
+        value: {
+          size: EDITOR_FILE_MAX_BYTES + 1,
+          mimeType: "text/plain",
+          content: { kind: "text", text: "head" },
+        },
+      },
       "files.stat": {
         ok: true,
         value: {
@@ -62,6 +78,61 @@ describe("a file over the editor limit", () => {
     const files = createBridgeFiles(() => false);
 
     expect(await files.read(target)).toEqual({ kind: "too-large" });
-    expect(sent).toEqual(["files.stat"]);
+    expect(sent).toEqual(["files.stat", "files.read"]);
   });
+});
+
+test("a normal text open keeps one request", async () => {
+  const sent = host({
+    "files.readVersioned": {
+      ok: true,
+      value: {
+        mimeType: "text/plain",
+        content: { kind: "text", text: "hello" },
+        version: { size: 5, hash: "v", mtimeMs: 1 },
+      },
+    },
+  });
+
+  expect(await createBridgeFiles(() => true).read(target)).toMatchObject({
+    kind: "text",
+    text: "hello",
+  });
+  expect(sent).toEqual(["files.readVersioned"]);
+});
+
+test("a large binary uses the MIME probe after the versioned size refusal", async () => {
+  host({
+    "files.readVersioned": { ok: false, error: { message: "EFBIG: too large" } },
+    "files.read": {
+      ok: true,
+      value: { size: 9e9, mimeType: "application/pdf", content: { kind: "text", text: "%PDF" } },
+    },
+  });
+
+  expect(await createBridgeFiles(() => true).read(target)).toEqual({
+    kind: "binary",
+    size: 9e9,
+    mimeType: "application/pdf",
+  });
+});
+
+test("a recognized binary opens from metadata without reading the text buffer", async () => {
+  const sent = host({
+    "files.read": {
+      ok: true,
+      value: {
+        size: 9e9,
+        mimeType: "image/png",
+        content: { kind: "bytes", bytes: Uint8Array.of(137, 80) },
+      },
+    },
+  });
+
+  expect(await createBridgeFiles(() => true).read({ ...target, path: "/huge.png" })).toEqual({
+    kind: "binary",
+    size: 9e9,
+    mimeType: "image/png",
+  });
+  expect(sent).toEqual(["files.read"]);
 });

@@ -7,9 +7,9 @@ import type { DiskText, FileVersion } from "../model/buffer.ts";
 
 export type ReadResult =
   | ({ readonly kind: "text" } & DiskText)
-  /** Not text: the Editor says so rather than showing bytes. */
-  | { readonly kind: "binary"; readonly size: number }
-  /** Over `EDITOR_FILE_MAX_BYTES`: the Daemon refuses to read it. */
+  /** Metadata for a lazy binary viewer; bytes are read only when the viewer needs them. */
+  | { readonly kind: "binary"; readonly size: number; readonly mimeType: string }
+  /** Text over `EDITOR_FILE_MAX_BYTES`. */
   | { readonly kind: "too-large" }
   | { readonly kind: "missing" };
 

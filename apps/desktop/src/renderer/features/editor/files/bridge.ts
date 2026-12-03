@@ -5,6 +5,7 @@
  * `files.watch` per Workspace root.
  */
 import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
+import { viewerFor } from "../viewers/index.ts";
 import { polaris } from "../../bridge.ts";
 import type { FileVersion } from "../model/buffer.ts";
 import {
@@ -36,7 +37,7 @@ const legacyRead = async ({ hostKey, path }: FileTarget): Promise<ReadResult> =>
   const stat = await api.request("files.stat", { hostKey, path });
 
   // An older Daemon reads whatever it is asked; the size is checked here first.
-  if (stat.ok && stat.value.size > EDITOR_FILE_MAX_BYTES) return { kind: "too-large" };
+  if (stat.ok && stat.value.size > EDITOR_FILE_MAX_BYTES) return probe({ hostKey, path, root: "" });
   const content = await api.request("files.read", { hostKey, path, offset: null, length: null });
 
   if (!content.ok) {
@@ -44,10 +45,15 @@ const legacyRead = async ({ hostKey, path }: FileTarget): Promise<ReadResult> =>
     throw new Error(content.error.message);
   }
 
+  const mimeType = content.value.mimeType;
+
+  if (viewerFor({ path, mimeType }) !== "text")
+    return { kind: "binary", size: content.value.size, mimeType };
   const view = content.value.content;
   const text = view.kind === "text" ? view.text : decodeText(view.bytes);
 
-  if (text === null || text.includes("\u0000")) return { kind: "binary", size: content.value.size };
+  if (text === null || text.includes("\u0000"))
+    return { kind: "binary", size: content.value.size, mimeType };
 
   return { kind: "text", text, version: versionOf(text, stat.ok ? stat.value.modifiedAt : "") };
 };
@@ -121,20 +127,46 @@ const legacyWatch = ({ hostKey, path, root }: FileTarget, listener: WatchListene
 
 const missing = (message: string) => /ENOENT|no such file|not found/i.test(message);
 
+const probe = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
+  const result = await polaris().request("files.read", { hostKey, path, offset: 0, length: 8192 });
+
+  if (!result.ok) {
+    if (missing(result.error.message)) return { kind: "missing" };
+    throw new Error(result.error.message);
+  }
+
+  const { size, mimeType } = result.value;
+
+  return viewerFor({ path, mimeType }) === "text"
+    ? { kind: "too-large" }
+    : { kind: "binary", size, mimeType };
+};
+
 const read = async ({ hostKey, path }: FileTarget): Promise<ReadResult> => {
+  if (
+    /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg|pdf|mp4|mov|webm|mp3|wav|zip|gz|tar|wasm|woff2?|ttf|otf)$/i.test(
+      path
+    )
+  )
+    return probe({ hostKey, path, root: "" });
+
   const result = await polaris().request("files.readVersioned", { hostKey, path });
 
   if (!result.ok) {
     if (missing(result.error.message)) return { kind: "missing" };
 
-    if (result.error.message.startsWith("EFBIG")) return { kind: "too-large" };
+    if (result.error.message.startsWith("EFBIG")) return probe({ hostKey, path, root: "" });
     throw new Error(result.error.message);
   }
 
-  const { content, version } = result.value;
+  const { content, version, mimeType } = result.value;
+
+  if (viewerFor({ path, mimeType }) !== "text")
+    return { kind: "binary", size: version.size, mimeType };
   const text = content.kind === "text" ? content.text : decodeText(content.bytes);
 
-  if (text === null || text.includes("\u0000")) return { kind: "binary", size: version.size };
+  if (text === null || text.includes("\u0000"))
+    return { kind: "binary", size: version.size, mimeType };
 
   return { kind: "text", text, version };
 };

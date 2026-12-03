@@ -4,7 +4,8 @@
  * ⌃⇥ cycles tabs; the pane starts the Editor on first mount.
  */
 import { EmptyState, PixelFolderIcon } from "@polaris/ui";
-import { useEffect, useMemo, useState } from "react";
+import { BinaryViewer } from "../viewers/BinaryViewer.tsx";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useCommands, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { bannerFor, type BannerAction } from "../model/banner.ts";
 import { fileKey, workspaceKey } from "../model/drafts.ts";
@@ -322,31 +323,38 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
         <Compare mine={mine} theirs={theirs} language={buffer.language} />
       ) : null}
       <div className={mine === null ? "relative flex min-h-0 flex-1 flex-col" : "hidden"}>
-        {rendered ? null : (
-          <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={active} />
-        )}
-        {ready ? null : (
-          <FileNotice
-            buffer={buffer}
-            path={active}
-            onClose={() => closeActiveTab(hostKey, workspaceId)}
-          />
-        )}
-        {rendered ? (
-          <MarkdownBuffer
-            key={JSON.stringify([hostKey, active, epoch, connectionState])}
-            ready={ready}
-            document={document}
-            epoch={epoch}
-            connectionState={connectionState}
-            bufferKey={fileKey(hostKey, active)}
-            hostLabel={hostLabel}
-          />
-        ) : (
-          <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={active}>
-            <CodeHost bufferKey={fileKey(hostKey, active)} ready={ready} focus />
-          </EditorMenu>
-        )}
+        <FileSurface
+          buffer={buffer}
+          hostKey={hostKey}
+          path={active}
+          onClose={() => closeActiveTab(hostKey, workspaceId)}
+        >
+          {rendered ? null : (
+            <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={active} />
+          )}
+          {ready ? null : (
+            <FileNotice
+              buffer={buffer}
+              path={active}
+              onClose={() => closeActiveTab(hostKey, workspaceId)}
+            />
+          )}
+          {rendered ? (
+            <MarkdownBuffer
+              key={JSON.stringify([hostKey, active, epoch, connectionState])}
+              ready={ready}
+              document={document}
+              epoch={epoch}
+              connectionState={connectionState}
+              bufferKey={fileKey(hostKey, active)}
+              hostLabel={hostLabel}
+            />
+          ) : (
+            <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={active}>
+              <CodeHost bufferKey={fileKey(hostKey, active)} ready={ready} focus />
+            </EditorMenu>
+          )}
+        </FileSurface>
       </div>
       <CloseDialog hostKey={hostKey} workspaceId={workspaceId} />
       {rendered ? null : <LanguagePanel hostKey={hostKey} path={active} />}
@@ -355,3 +363,22 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     </section>
   );
 };
+
+const FileSurface = ({
+  buffer,
+  hostKey,
+  path,
+  onClose,
+  children,
+}: {
+  readonly buffer: BufferView | null;
+  readonly hostKey: string;
+  readonly path: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) =>
+  buffer?.status.kind === "binary" ? (
+    <BinaryViewer hostKey={hostKey} path={path} status={buffer.status} onClose={onClose} />
+  ) : (
+    children
+  );

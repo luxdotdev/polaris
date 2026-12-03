@@ -3,6 +3,8 @@
  * rejected stale saves, and watches. Tests and the `#editor/...` previews
  * use it; `agentWrite` stands in for an Agent Session editing a file.
  */
+import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
+import { viewerFor } from "../viewers/index.ts";
 import type { FileVersion } from "../model/buffer.ts";
 import {
   byteSize,
@@ -29,6 +31,7 @@ export interface FakeFiles extends EditorFiles {
 export interface FakeOptions {
   /** Every read and write waits this long, like a remote Host. */
   readonly latencyMs?: number;
+  readonly mimeTypes?: Readonly<Record<string, string>>;
   /** Hosts whose Daemon predates `files.write`. */
   readonly readOnlyHosts?: ReadonlyArray<string>;
 }
@@ -106,9 +109,16 @@ export const createFakeFiles = (
 
       if (entry === undefined) return { kind: "missing" };
 
-      return entry.text.includes("\u0000")
-        ? { kind: "binary", size: entry.version.size }
-        : { kind: "text", text: entry.text, version: entry.version };
+      const mimeType =
+        options.mimeTypes?.[path] ??
+        (entry.text.includes("\u0000") ? "application/octet-stream" : "text/plain");
+
+      if (viewerFor({ path, mimeType }) !== "text")
+        return { kind: "binary", size: entry.version.size, mimeType };
+
+      if (entry.version.size > EDITOR_FILE_MAX_BYTES) return { kind: "too-large" };
+
+      return { kind: "text", text: entry.text, version: entry.version };
     },
     write,
     watch: ({ hostKey, path }, listener) => {
