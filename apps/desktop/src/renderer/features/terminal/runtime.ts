@@ -5,6 +5,7 @@
  */
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -14,6 +15,7 @@ import { clientPlatform } from "../../../shared/platform.ts";
 import { polaris } from "../bridge.ts";
 import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
+import { linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
@@ -135,6 +137,13 @@ const resize = (inst: Instance, cols: number, rows: number) => {
   }, RESIZE_DEBOUNCE_MS);
 };
 
+/** Opens a clicked link (plain URL or OSC 8) in the browser when the click asks for it. */
+const openLink = (event: MouseEvent, text: string) => {
+  const url = linkToOpen(event, text, clientPlatform());
+
+  if (url !== null) void polaris().request("shell.openExternal", { url });
+};
+
 /** SF Mono, then the token's stack; a Nerd Font, when installed, draws prompt glyphs SF Mono lacks. */
 const monoFamily = () => {
   const token = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
@@ -159,6 +168,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
     fontWeight: 400,
     fontWeightBold: 500,
     theme: terminalTheme(),
+    linkHandler: { activate: openLink },
   });
 
   const fit = new FitAddon();
@@ -167,6 +177,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
   element.className = "h-full w-full";
   term.loadAddon(fit);
   term.loadAddon(new Unicode11Addon());
+  term.loadAddon(new WebLinksAddon(openLink));
   term.unicode.activeVersion = "11";
 
   const inst: Instance = {
