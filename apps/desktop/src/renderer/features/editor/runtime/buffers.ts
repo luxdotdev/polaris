@@ -373,13 +373,25 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
   });
 };
 
+const watchUnreadable = (buffer: OpenBuffer, binary: boolean) => {
+  if (binary) patchBuffer(buffer.key, { draft: false });
+
+  if (buffer.unwatch !== null) return;
+  buffer.unwatch = need().files.watch(buffer.target, () => void load(buffer));
+};
+
+const loads = new WeakMap<OpenBuffer, number>();
+
 const load = async (buffer: OpenBuffer) => {
+  const generation = (loads.get(buffer) ?? 0) + 1;
+  loads.set(buffer, generation);
+  const current = () => open.get(buffer.key) === buffer && loads.get(buffer) === generation;
   const { files } = need();
 
   try {
     const result = await files.read(buffer.target);
 
-    if (!open.has(buffer.key)) return;
+    if (!current()) return;
 
     if (result.kind === "missing" && buffer.onUnreadable !== null) {
       buffer.onUnreadable(result);
@@ -388,7 +400,8 @@ const load = async (buffer: OpenBuffer) => {
     }
 
     if (result.kind !== "text") {
-      patchBuffer(buffer.key, { status: result });
+      patchBuffer(buffer.key, { status: result, deleted: false });
+      watchUnreadable(buffer, result.kind === "binary");
 
       return;
     }
@@ -397,7 +410,7 @@ const load = async (buffer: OpenBuffer) => {
     const groups = need().groups;
     const restored = await readRefactorState(groups, buffer.file.hostKey, buffer.file.path, legacy);
 
-    if (!open.has(buffer.key)) return;
+    if (!current()) return;
     mount(
       buffer,
       result,
@@ -407,8 +420,10 @@ const load = async (buffer: OpenBuffer) => {
 
     restoreRefactorDocument(buffer, restored.document);
 
+    buffer.unwatch?.();
     buffer.unwatch = files.watch(buffer.target, (version) => void onDiskChange(buffer, version));
   } catch (cause) {
+    if (!current()) return;
     const message = cause instanceof Error ? cause.message : String(cause);
 
     if (/EISDIR|is a directory/i.test(message)) {
@@ -725,9 +740,12 @@ export const detachView = (key: string) => {
   const buffer = open.get(key);
   const view = buffer?.view ?? null;
 
-  if (buffer === undefined || view === null || !view.dom.isConnected) return;
-  buffer.scroll = view.scrollSnapshot();
-  view.dom.remove();
+  if (buffer === undefined || view === null) return;
+
+  if (view.dom.isConnected) {
+    buffer.scroll = view.scrollSnapshot();
+    view.dom.remove();
+  }
 
   if (editorStore.getState().active?.view === view) activate(null);
 };
@@ -884,6 +902,8 @@ export const hasUnsaved = (hostKey: string, path: string): boolean => {
   const status = editorStore.getState().buffers[key]?.status;
 
   if (status?.kind === "ready") return status.model.dirty;
+
+  if (status?.kind === "binary") return false;
 
   return drafts().has(hostKey, path);
 };
