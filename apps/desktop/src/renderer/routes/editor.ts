@@ -159,10 +159,10 @@ export const editorRequest = (
   const model = app.hostModels[location.hostKey];
 
   if (model === undefined || !resolved.startsWith("/")) return null;
-  const contained = placeFor(model, resolved, location.workspaceId ?? null);
 
-  // A mismatching explicit Workspace keeps the existing refusal for a contained file.
-  if (contained === null && placeFor(model, resolved) !== null) return null;
+  // A given Workspace that doesn't hold the file yields to the one that does.
+  const contained =
+    placeFor(model, resolved, location.workspaceId ?? null) ?? placeFor(model, resolved);
 
   const fallback =
     (selected.hostKey === location.hostKey && selected.workspaceId !== null

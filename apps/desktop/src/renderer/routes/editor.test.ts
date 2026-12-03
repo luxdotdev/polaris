@@ -152,11 +152,11 @@ describe("editorRequest", () => {
     expect(editorRequest(app, { hostKey: "local", path: "a" })).toBeNull();
   });
 
-  test("an explicit Workspace still narrows contained files, but doesn't select outside files", () => {
+  test("a given Workspace that doesn't hold the file yields to the one that does, and never selects outside files", () => {
     const workspaceId = WorkspaceId.make("sightline");
     expect(
       editorRequest(app, { hostKey: "local", path: "/code/polaris/a.ts", workspaceId })
-    ).toBeNull();
+    ).toMatchObject({ workspaceId: "polaris", path: "/code/polaris/a.ts", outside: false });
     expect(editorRequest(app, { hostKey: "local", path: "/tmp/a", workspaceId })).toMatchObject({
       workspaceId: "polaris",
       outside: true,
