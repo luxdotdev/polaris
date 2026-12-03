@@ -4,6 +4,7 @@
  * on an older Daemon, `files.read` with a local hash, no saves, and one shared
  * `files.watch` per Workspace root.
  */
+import { dirname, isUnder } from "../explorer/model/paths.ts";
 import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
 import { polaris } from "../../bridge.ts";
 import type { FileVersion } from "../model/buffer.ts";
@@ -99,7 +100,11 @@ const openRoot = (hostKey: string, root: string): RootWatch => {
   return { listeners, close };
 };
 
-const legacyWatch = ({ hostKey, path, root }: FileTarget, listener: WatchListener) => {
+const legacyWatch = (
+  { hostKey, path, root: requestedRoot }: FileTarget,
+  listener: WatchListener
+) => {
+  const root = isUnder(path, requestedRoot) ? requestedRoot : dirname(path);
   const key = `${hostKey}\u0000${root}`;
   const watcher = roots.get(key) ?? openRoot(hostKey, root);
   const set = watcher.listeners.get(path) ?? new Set();

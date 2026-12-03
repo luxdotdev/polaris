@@ -1,0 +1,39 @@
+import "../../../test/dom.testing.ts";
+import { waitFor } from "@testing-library/react";
+import { afterEach, expect, test } from "bun:test";
+import { openFile } from "../api.ts";
+import { createFakeFiles } from "../files/fake.ts";
+import { fileKey, memoryKeyValue, readTabs, workspaceKey } from "../model/drafts.ts";
+import { loadTab, startEditor } from "./actions.ts";
+import { resetBuffers, viewOf, whenLoaded } from "./buffers.ts";
+import { editorStore } from "./store.ts";
+
+afterEach(resetBuffers);
+
+test("the first queued outside tab persists and loads again after editor startup", async () => {
+  const path = "/tmp/report.txt";
+  const kv = memoryKeyValue();
+  const files = createFakeFiles({ local: { [path]: "Report on disk" } });
+
+  const config = {
+    files,
+    kv,
+    prefs: () => ({ vim: false, autosave: false }),
+    canWrite: () => true,
+    hostLabel: () => "This Mac",
+    hostHome: () => null,
+  };
+
+  openFile({ hostKey: "local", workspaceId: "repo", path });
+  startEditor(config);
+  await whenLoaded(fileKey("local", path));
+  await waitFor(() => expect(readTabs(kv)[workspaceKey("local", "repo")]?.active).toBe(path));
+
+  resetBuffers();
+  editorStore.setState({ tabs: {} });
+  startEditor(config);
+  loadTab("local", "repo", path);
+  await whenLoaded(fileKey("local", path));
+  expect(editorStore.getState().tabs[workspaceKey("local", "repo")]?.active).toBe(path);
+  expect(viewOf(fileKey("local", path))?.state.doc.toString()).toBe("Report on disk");
+});

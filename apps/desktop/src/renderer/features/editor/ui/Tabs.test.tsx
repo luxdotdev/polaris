@@ -60,3 +60,18 @@ test("tabs that all fit have no fade", () => {
 
   expect(screen.getByRole("tablist").dataset["fade"]).toBe("none");
 });
+
+test("an outside tab names its absolute path and workspace relationship", () => {
+  const screen = render(
+    <Tabs
+      tabs={[{ ...tab(1), path: "/tmp/report.md", outside: true }]}
+      active="/repo/file1.ts"
+      onSelect={() => undefined}
+      onPin={() => undefined}
+      onClose={() => undefined}
+    />
+  );
+
+  expect(screen.getByRole("tab").textContent).toContain("/tmp/report.md");
+  expect(screen.getByRole("tab").textContent).toContain("outside workspace");
+});
