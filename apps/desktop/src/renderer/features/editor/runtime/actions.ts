@@ -376,16 +376,17 @@ export const startEditor = (config: EditorConfig) => {
 
   if (kv !== null) editorStore.setState({ tabs: readTabs(kv) });
 
+  if (kv !== null) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    unpersist = editorStore.subscribe((state, prev) => {
+      if (state.tabs === prev.tabs) return;
+
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => writeTabs(kv, editorStore.getState().tabs), 300);
+    });
+  }
+
   takeOpens(openFileNow);
   loadLazyExtensions();
-
-  if (kv === null) return;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  unpersist = editorStore.subscribe((state, prev) => {
-    if (state.tabs === prev.tabs) return;
-
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => writeTabs(kv, editorStore.getState().tabs), 300);
-  });
 };

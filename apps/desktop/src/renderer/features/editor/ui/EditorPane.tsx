@@ -311,7 +311,12 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
         locked={tabs.find((t) => t.id === activeId)?.locked ?? false}
       />
       {agent === null || rendered ? (
-        <Breadcrumbs hostKey={hostKey} path={active} root={root} />
+        <Breadcrumbs
+          hostKey={hostKey}
+          path={active}
+          root={root}
+          outside={fileTabs.find((t) => t.path === active)?.outside ?? false}
+        />
       ) : (
         <AgentStrip hostKey={hostKey} edit={agent} />
       )}

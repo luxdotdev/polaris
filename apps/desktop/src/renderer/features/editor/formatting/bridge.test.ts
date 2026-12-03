@@ -7,6 +7,7 @@ import {
   type LanguageRequestMethod,
   type LanguageRequestInput,
 } from "../../../../shared/languages.ts";
+import { hostModel } from "../../../routes/fixtures.testing.ts";
 import { initialState } from "../../../store/store.ts";
 import {
   bindFormatter,
@@ -311,4 +312,44 @@ test("with no formatter chosen, the first server that formats documents formats"
 
   expect(formattingProvider(chosen, [lint, ts])).toBe(lint);
   expect(() => formattingProvider(chosen, [ts])).toThrow("The selected formatter is unavailable.");
+});
+
+test("saving an outside file skips workspace formatter settings and writes the text", async () => {
+  const outside = { ...file, path: "/tmp/report.ts" };
+
+  const formatting = createAppFormatting(
+    () => ({ ...initialState, hostModels: { fixture: hostModel([{ id: "ws_fixture" }]) } }),
+    () => {
+      throw new Error("Outside saves must not consult workspace formatters");
+    }
+  );
+
+  let written = "";
+  const notices: string[] = [];
+
+  const coordinator = new SaveCoordinator(
+    {
+      snapshot: () => ({
+        file: outside,
+        text: "unchanged",
+        version: 1,
+        diskVersion: null,
+        reason: "manual",
+      }),
+      current: () => true,
+      apply: () => {
+        throw new Error("Must preserve text");
+      },
+      write: async () => {
+        written = "unchanged";
+
+        return true;
+      },
+    },
+    { ...formatting, failure: (_file, message) => notices.push(message) }
+  );
+
+  expect(await coordinator.save("manual")).toBe(true);
+  expect(written).toBe("unchanged");
+  expect(notices).toEqual([]);
 });
