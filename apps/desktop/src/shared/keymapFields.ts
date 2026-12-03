@@ -9,6 +9,7 @@ export const FIELD_CHORDS = {
   previousMatch: "Shift+Enter",
   matchCase: "Alt+C",
   regex: "Alt+R",
+  goToOffset: "CmdOrCtrl+Shift+L",
   folderUp: "CmdOrCtrl+Up",
   nextHost: "Ctrl+Tab",
   undo: "CmdOrCtrl+Z",

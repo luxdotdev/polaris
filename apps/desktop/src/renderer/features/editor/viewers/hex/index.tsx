@@ -1,19 +1,18 @@
 import { Button } from "@polaris/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ViewerProps } from "../index.ts";
-import { acceleratorLabel, currentKeyPlatform } from "../../../../../shared/chord.ts";
-import { COPY_LIMIT, offsetLabel, parseOffset, ROW_BYTES } from "./model.ts";
+import { acceleratorLabel, matches, parseChord } from "../../../../../shared/chord.ts";
+import { FIELD_CHORDS } from "../../../../../shared/keymap.ts";
+import { COPY_LIMIT, fileSizeLabel, offsetLabel, parseOffset, ROW_BYTES } from "./model.ts";
 import { HexRow } from "./HexRow.tsx";
 import { selectionText } from "./copy.ts";
 import { useHex } from "./useHex.ts";
 
-export default function Viewer({ file, onClose }: ViewerProps) {
-  return (
-    <HexViewer key={`${file.hostKey}:${file.path}:${file.size}`} file={file} onClose={onClose} />
-  );
+export default function Viewer({ file }: ViewerProps) {
+  return <HexViewer key={`${file.hostKey}:${file.path}:${file.size}`} file={file} />;
 }
 
-function HexViewer({ file, onClose }: ViewerProps) {
+function HexViewer({ file }: Pick<ViewerProps, "file">) {
   const {
     viewport,
     probe,
@@ -29,7 +28,8 @@ function HexViewer({ file, onClose }: ViewerProps) {
   } = useHex(file);
 
   const id = useId();
-  const goShortcut = acceleratorLabel("CmdOrCtrl+G", currentKeyPlatform());
+  const goShortcut = acceleratorLabel(FIELD_CHORDS.goToOffset);
+  const [selected, setSelected] = useState(false);
   const [anchor, setAnchor] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [offset, setOffset] = useState("");
@@ -37,15 +37,16 @@ function HexViewer({ file, onClose }: ViewerProps) {
   const [copying, setCopying] = useState(false);
   const offsetField = useRef<HTMLInputElement>(null);
   const copyController = useRef<AbortController | null>(null);
-  const count = file.size ? Math.abs(cursor - anchor) + 1 : 0;
+  const count = selected && file.size ? Math.abs(cursor - anchor) + 1 : 0;
   useEffect(() => () => copyController.current?.abort(), []);
 
   const select = (next: number, extend: boolean) => {
     if (!file.size) return;
     const clamped = Math.max(0, Math.min(file.size - 1, next));
+    setSelected(true);
     setCursor(clamped);
 
-    if (!extend) setAnchor(clamped);
+    if (!extend || !selected) setAnchor(clamped);
     reveal(clamped);
     viewport.current?.focus();
   };
@@ -77,7 +78,7 @@ function HexViewer({ file, onClose }: ViewerProps) {
   };
 
   const keyDown = (event: KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "g") {
+    if (matches(parseChord(FIELD_CHORDS.goToOffset), event)) {
       event.preventDefault();
       event.stopPropagation();
       offsetField.current?.focus();
@@ -87,6 +88,15 @@ function HexViewer({ file, onClose }: ViewerProps) {
     }
 
     if (event.target !== viewport.current || event.altKey || event.metaKey || event.ctrlKey) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setSelected(false);
+      setMessage("");
+
+      return;
+    }
+
     const destination = navigation(event.key, cursor, file.size, geometry.visible);
 
     if (destination === null) return;
@@ -106,15 +116,17 @@ function HexViewer({ file, onClose }: ViewerProps) {
     <div
       role="group"
       aria-label="Hex viewer"
-      className="bg-panel text-text-default flex h-full min-h-0 flex-col font-mono"
+      className="bg-panel text-text-default flex h-full min-h-0 flex-col font-sans"
     >
       <header className="border-hairline text-caption gap-gap px-row-x py-gap flex flex-wrap items-center border-b">
-        <span className="text-text-subtle min-w-0 truncate" title={file.mimeType}>
-          {file.mimeType}
+        <span
+          className="text-text-subtle min-w-0 truncate"
+          title={`${file.mimeType} · ${file.size.toLocaleString()} bytes`}
+        >
+          {file.mimeType} · {fileSizeLabel(file.size)}
         </span>
-        <span>{file.size.toLocaleString()} bytes</span>
         <form
-          className="gap-gap flex items-center"
+          className="border-hairline gap-gap pl-row-x ml-auto flex items-center border-l"
           onSubmit={(event) => {
             event.preventDefault();
             const next = parseOffset(offset, file.size);
@@ -129,41 +141,42 @@ function HexViewer({ file, onClose }: ViewerProps) {
             select(next, false);
           }}
         >
-          <label htmlFor={`${id}-offset`}>Offset</label>
+          <label htmlFor={`${id}-offset`}>Go to offset</label>
           <input
             ref={offsetField}
             id={`${id}-offset`}
             value={offset}
             onChange={(event) => setOffset(event.target.value)}
-            placeholder="0x00000000"
+            placeholder="0x…"
             title={`Go to offset (${goShortcut})`}
-            className="border-hairline bg-surface-sunken focus-visible:outline-starlight px-row-x py-gap w-[14ch] rounded border outline-offset-2"
+            className="border-hairline bg-surface-sunken focus-visible:outline-starlight px-row-x py-gap w-[14ch] rounded border font-mono outline-offset-2"
           />
           <Button size="sm" type="submit" disabled={!file.size}>
             Go
           </Button>
         </form>
-        <Button
-          size="sm"
-          disabled={!count || count > COPY_LIMIT || copying}
-          onClick={() => void copy(false)}
-        >
-          Copy hex
-        </Button>
-        <Button
-          size="sm"
-          disabled={!count || count > COPY_LIMIT || copying}
-          onClick={() => void copy(true)}
-        >
-          Copy text
-        </Button>
-        <Button size="sm" onClick={onClose}>
-          Close tab
-        </Button>
+        {selected ? (
+          <>
+            <Button
+              size="sm"
+              disabled={!count || count > COPY_LIMIT || copying}
+              onClick={() => void copy(false)}
+            >
+              Copy hex
+            </Button>
+            <Button
+              size="sm"
+              disabled={!count || count > COPY_LIMIT || copying}
+              onClick={() => void copy(true)}
+            >
+              Copy text
+            </Button>
+          </>
+        ) : null}
       </header>
-      <p id={`${id}-help`} className="text-micro text-text-subtle px-row-x py-gap">
-        Arrow keys move · Shift extends selection · Page Up/Down · Home/End · {goShortcut} goes to
-        offset
+      <p id={`${id}-help`} className="sr-only">
+        Arrow keys move; Shift extends selection; Page Up/Down; Home/End; Escape clears selection;{" "}
+        {goShortcut} goes to offset.
       </p>
       {reader?.error ? (
         <div role="alert" className="text-caption px-row-x py-gap">
@@ -184,6 +197,7 @@ function HexViewer({ file, onClose }: ViewerProps) {
         aria-colcount={17}
         aria-describedby={`${id}-help`}
         aria-activedescendant={
+          selected &&
           file.size &&
           Math.floor(cursor / ROW_BYTES) >= start &&
           Math.floor(cursor / ROW_BYTES) < end
@@ -196,7 +210,7 @@ function HexViewer({ file, onClose }: ViewerProps) {
           event.preventDefault();
           void copy(false);
         }}
-        className="text-code focus-visible:outline-starlight px-row-x min-h-0 flex-1 overflow-auto outline-offset-[-2px] focus-visible:outline"
+        className="text-code focus-visible:outline-starlight px-row-x min-h-0 flex-1 overflow-auto font-mono outline-offset-[-2px] focus-visible:outline"
       >
         {file.size === 0 ? (
           <p role="status">Empty file</p>
@@ -217,8 +231,8 @@ function HexViewer({ file, onClose }: ViewerProps) {
                   row={row}
                   size={file.size}
                   reader={reader}
-                  anchor={anchor}
-                  cursor={cursor}
+                  anchor={selected ? anchor : -1}
+                  cursor={selected ? cursor : -1}
                   select={select}
                   id={id}
                   top={scrollTop + (row - first) * rowHeight}
@@ -236,7 +250,9 @@ function HexViewer({ file, onClose }: ViewerProps) {
         {message ||
           (copying
             ? "Copying…"
-            : `${count.toLocaleString()} ${count === 1 ? "byte" : "bytes"} selected · 0x${offsetLabel(cursor, file.size)}`)}
+            : count === 0
+              ? "No bytes selected"
+              : `${count.toLocaleString()} ${count === 1 ? "byte" : "bytes"} selected · 0x${offsetLabel(cursor, file.size)}`)}
         {count > COPY_LIMIT ? " · Copy up to 1 MiB at a time" : ""}
       </footer>
     </div>

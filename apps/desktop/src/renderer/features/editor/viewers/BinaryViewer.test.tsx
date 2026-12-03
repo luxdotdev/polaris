@@ -31,23 +31,18 @@ test.each(["image/svg+xml", "application/pdf", "video/mp4"])(
   }
 );
 
-test("a non-image, non-PDF, non-media binary lazy-loads the hex grid and closes the tab", async () => {
-  let closed = false;
-
+test("a non-image, non-PDF, non-media binary lazy-loads the hex grid", async () => {
   const view = render(
     <BinaryViewer
       hostKey="host"
       path="/file.bin"
       status={{ size: 2048, mimeType: "application/zip" }}
-      onClose={() => {
-        closed = true;
-      }}
+      onClose={() => {}}
     />
   );
 
   const grid = await view.findByRole("grid", { name: "Hex bytes of /file.bin" });
   expect(grid.getAttribute("aria-readonly")).toBe("true");
   expect(view.queryByText("file.bin isn't text")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Close tab" }));
-  expect(closed).toBe(true);
+  expect(view.queryByRole("button", { name: "Close tab" })).toBeNull();
 });

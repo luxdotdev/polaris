@@ -79,3 +79,10 @@ export class ChunkCache {
     return [...this.chunks.values()].reduce((sum, bytes) => sum + bytes.byteLength, 0);
   }
 }
+
+export const fileSizeLabel = (size: number) => {
+  if (size < 1000) return `${size} bytes`;
+  const unit = Math.min(4, Math.floor(Math.log10(size) / 3));
+
+  return `${(size / 1000 ** unit).toFixed(1)} ${["bytes", "KB", "MB", "GB", "TB"][unit]}`;
+};
