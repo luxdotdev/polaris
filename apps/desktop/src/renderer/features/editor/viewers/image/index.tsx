@@ -8,7 +8,11 @@ import { fitScale, panLimit, zoomScale, type Size } from "./geometry.ts";
 export default function Viewer({ file }: ViewerProps) {
   const pane = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState(file);
-  const [image, setImage] = useState<(Size & { url: string }) | null>(null);
+
+  const [image, setImage] = useState<
+    (Size & { url: string; ready: boolean; release: () => void }) | null
+  >(null);
+
   const [error, setError] = useState<string | null>(null);
   const [size, setSize] = useState<Size>({ width: 1, height: 1 });
   const [zoom, setZoom] = useState<number | null>(null);
@@ -28,6 +32,12 @@ export default function Viewer({ file }: ViewerProps) {
   useEffect(() => {
     const abort = new AbortController();
     let url: string | null = null;
+
+    const release = () => {
+      if (url !== null) URL.revokeObjectURL(url);
+      url = null;
+    };
+
     void (async () => {
       const result = await polaris().request("images.read", {
         hostKey: file.hostKey,
@@ -38,7 +48,7 @@ export default function Viewer({ file }: ViewerProps) {
       abort.signal.throwIfAborted();
       const { bytes, mimeType, width, height } = result.value;
       url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType }));
-      setImage({ width, height, url });
+      setImage({ width, height, url, ready: false, release });
     })().catch((cause: unknown) => {
       if (!abort.signal.aborted)
         setError(cause instanceof Error ? cause.message : "Image unavailable");
@@ -47,7 +57,7 @@ export default function Viewer({ file }: ViewerProps) {
     return () => {
       abort.abort();
 
-      if (url !== null) URL.revokeObjectURL(url);
+      release();
     };
   }, [file]);
 
@@ -200,9 +210,17 @@ export default function Viewer({ file }: ViewerProps) {
         }}
       >
         {error !== null || image === null ? (
-          <p role="status" className="p-panel text-caption text-text-subtle">
-            {error ?? "Opening image…"}
-          </p>
+          <div
+            role="status"
+            className="gap-gap p-panel absolute inset-0 flex flex-col items-center justify-center text-center"
+          >
+            <p className="text-body text-text-default">
+              {error === null
+                ? "Opening image…"
+                : `Couldn't show ${file.path.split("/").pop() ?? "image"}`}
+            </p>
+            {error === null ? null : <p className="text-caption text-text-subtle">{error}</p>}
+          </div>
         ) : (
           <img
             src={image.url}
@@ -211,13 +229,23 @@ export default function Viewer({ file }: ViewerProps) {
             onLoad={(event) => {
               const element = event.currentTarget;
               setImage((current) =>
-                current === null
-                  ? null
-                  : { ...current, width: element.naturalWidth, height: element.naturalHeight }
+                current?.url !== element.src
+                  ? current
+                  : {
+                      ...current,
+                      ready: true,
+                      width: element.naturalWidth,
+                      height: element.naturalHeight,
+                    }
               );
             }}
-            onError={() => setError("Polaris can't preview this image")}
+            onError={() => {
+              image.release();
+              setImage(null);
+              setError("The image could not be decoded.");
+            }}
             style={{
+              visibility: image.ready ? "visible" : "hidden",
               position: "absolute",
               left: "50%",
               top: "50%",
