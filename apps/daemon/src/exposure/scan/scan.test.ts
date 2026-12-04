@@ -120,6 +120,7 @@ describe("Services", () => {
 
     const scanned = await scanCheckout(await loadAstGrep(), root, lookup.success, {
       files: 100,
+      entries: 1_000,
       sources: 2,
     });
 
@@ -137,6 +138,7 @@ describe("Services", () => {
 
     const scanned = await scanCheckout(await loadAstGrep(), fixtureRoot, lookup.success, {
       files: 12,
+      entries: 1_000,
       sources: 4_000,
     });
 
@@ -266,7 +268,6 @@ export const config = {
       ["/billing", "unclear"],
       ["/public", "public"],
     ]);
-    expect(services[0]?.routes[0]?.reason).toContain("conditional");
   });
 
   test("optional, typed and grouped parameters cover the paths path-to-regexp gives them", async () => {

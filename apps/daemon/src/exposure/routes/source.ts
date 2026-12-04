@@ -54,13 +54,70 @@ export const argsOf = (call: SgNode): ReadonlyArray<SgNode> =>
     .filter((child) => child.isNamed() && child.kind() !== "comment") ?? [];
 
 /** A string or substitution-free template literal's value. */
+const SIMPLE_ESCAPES = new Map([
+  ["n", "\n"],
+  ["t", "\t"],
+  ["r", "\r"],
+  ["b", "\b"],
+  ["f", "\f"],
+  ["v", "\v"],
+]);
+
+/** `\xHH`, `\uHHHH` or `\u{H…}` at the start of `rest` (after the backslash), and its length. */
+const codeEscape = (rest: string): { text: string; length: number } | undefined => {
+  const hex = /^x([0-9a-fA-F]{2})|^u([0-9a-fA-F]{4})|^u\{([0-9a-fA-F]{1,6})\}/.exec(rest);
+  const digits = hex?.[1] ?? hex?.[2] ?? hex?.[3];
+
+  if (hex === null || digits === undefined) return undefined;
+  const code = Number.parseInt(digits, 16);
+
+  return code > 0x10ffff ? undefined : { text: String.fromCodePoint(code), length: hex[0].length };
+};
+
+/** One escape after a backslash: its text and length, or undefined for octal and bad escapes. */
+const escapeAt = (rest: string): { text: string; length: number } | undefined => {
+  const char = rest[0] ?? "";
+
+  if (char === "x" || char === "u") return codeEscape(rest);
+
+  if (char === "0" && !/^\d/.test(rest.slice(1))) return { text: "\0", length: 1 };
+
+  if (/^\d/.test(char)) return undefined;
+
+  if (char === "\r" || char === "\n" || char === "\u2028" || char === "\u2029")
+    return { text: "", length: rest.startsWith("\r\n") ? 2 : 1 };
+
+  return { text: SIMPLE_ESCAPES.get(char) ?? char, length: 1 };
+};
+
+/** A literal's source text between its quotes, as the runtime reads it; undefined if it can't. */
+export const decodeLiteral = (raw: string): string | undefined => {
+  let decoded = "";
+
+  for (let at = 0; at < raw.length; at++) {
+    if (raw[at] !== "\\") {
+      decoded += raw[at];
+      continue;
+    }
+
+    const escaped = escapeAt(raw.slice(at + 1, at + 12));
+
+    if (escaped === undefined) return undefined;
+    decoded += escaped.text;
+    at += escaped.length;
+  }
+
+  return decoded;
+};
+
+/** A string literal's runtime value; undefined for anything else or anything it can't decode. */
 export const stringValue = (node: SgNode | null | undefined): string | undefined => {
   if (node === null || node === undefined) return undefined;
 
-  if (node.kind() === "string") return node.text().slice(1, -1);
+  if (node.kind() === "string") return decodeLiteral(node.text().slice(1, -1));
 
   if (node.kind() === "template_string" && !node.text().includes("${"))
-    return node.text().slice(1, -1);
+    return decodeLiteral(node.text().slice(1, -1));
 
   return undefined;
 };
