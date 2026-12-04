@@ -19,6 +19,7 @@ It covers the event store's group commit, receipts and gapless sequence (`apps/d
 | `shares.qnt` | Shared Sessions (ENG-941, ADR 0112 and 0113): Shares and the gate in front of a Teammate's requests, the Account Server's statement on a Teammate's connection, Comments, `SendFeedback` with Comment IDs, approvals: Needs You for Contributors, mutes, and the first answer recorded with its Actor, and only the owner reverting later Turns. Its instances are `shares` and five mutants that must violate `safety`. |
 | `turn-queue.qnt` | Queued Turns (ENG-941): in a shared session a Turn sent with one in flight waits in a first-in-first-out queue with its author, starts when that Turn completes, pauses when it is interrupted until someone resumes the queue, and is dropped when it fails; its author or the owner cancels or edits it. A Turn whose sender lost access while it waited never starts. Its instances are `turn_queue` and five mutants that must violate `safety`. |
 | `user-access.qnt` | User access (ENG-700, ENG-927, ADR 0114): `hello` enrols the first user key a Host sees, holds access for enrolled ones and opens a request for an unknown one (`present`); the user gate refuses user-only requests without access (`userAccessGateFor`, `decideUserAccess`); a connection that holds access allows, denies and revokes (`allow`, `deny`, `revoke`), never the last key (`LastEnrolledApp`), and a closing connection takes its request with it (`release`). `streams` are the admitted user-only requests and streams still open (`watch`): the gate races each against `onLost`, so a revoke or a reread that takes access ends them (`cut`). `stored` is `~/.polaris/user-access.json`, `initialised` whether the file is there, and `enrolled` what the gate decides with: the Daemon reads the file on a keyed `hello`, an allow or a revoke (`reread`), so deleting it (`forget`) is noticed then and brings first use back, while a file with no keys (`emptied`) enrols nobody and opens no request. `apps/daemon/src/userAccess/`, `transport/userAccess.ts` and the protocol's `userAccess.ts`. `verification/userAccess.model.slow.test.ts` runs random steps on the real registry against a reference that transcribes these actions; `transport/userAccess.test.ts` and `userAccess.enrolment.test.ts` check the scenarios over a real socket. Safety: a user-only request is allowed only on a connection holding access; a key is enrolled only on first use or by a connection that held access; a waiting key is never enrolled; requests are bounded and each has an open connection. An open user-only stream belongs to a connection that still holds access; keys are stored only with the file there. The spec's `user` is the protocol's table, where `any` is only a read or a watch (`userAccess.test.ts` lists each one) and every Command is `user`; checks behind the gate (`isUserCaller`) read the same `holds`, live. `transport/userAccess.hardening.test.ts` checks the file reset, running a program, an open stream at revoke and the emptied registry over a real socket. Not modelled: an unreadable file (enrols nobody), labels and codes. No event-store commit, acknowledgement or resume semantics change. |
+| `vulnerabilities.qnt` | Vulnerabilities (ENG-1085, ADR 0123): one Vulnerability's status as Sweeps find it, agents record fixes and the user dismisses and reopens. Fixed only when a Sweep that started after every standing fix, on another Harness or Model than each, no longer finds it; only the user dismisses and reopens; a Dismissed one stays Dismissed when found again; a Fixed one is Open again once a Sweep finds it. Its instances are `vulnerabilities` and four mutants that must violate `safety`. No event-store commit, acknowledgement, stream or resume semantics change. |
 | `rpc-admission.qnt` | Extension RPC reservations (ENG-418): `transport/rpcAdmission.ts` bounds requests before decoding/forking; `transport/server.ts` connects acquisition, terminal responses, handler finalization and disconnect. Active work retains capacity after disconnect. `transport/rpcAdmission.test.ts` exercises real granted handlers, socket/WebSocket floods, streaming cancellation, failures and token-less Client isolation. No event-store commit, acknowledgement or resume semantics change. |
 
 ## Running it
@@ -867,6 +868,50 @@ whose sender lost access since (a revoked Share, a Commenter, an unpaired Extens
 `approve` once the session approves for itself, whether never held or lost while queued by an
 Extension or a Teammate) cancelled as the next starts, and a Teammate whose Share lacks
 `approve` queuing without it.
+
+## Vulnerabilities (ENG-1085)
+
+`vulnerabilities.qnt` models one Vulnerability of one Workspace: its status, the Sweeps that
+ran, which found it, and the fixes recorded. A runner is one Harness and Model with one Agent
+Session. It is separate from `polaris.qnt`: the events commit through the store's one commit
+path under its lock, with command receipts as any command, and nothing about commits,
+streams, resume or recovery changes. The Host stream leaves the events out
+(`hostOmittedEventTypes`), as it does the review events; `vulnerabilities.watch` serves what
+they fold to.
+
+| Model | Real code |
+|---|---|
+| `Start(runner)` | `sweep_start` → `startSweep` (`apps/daemon/src/vulnerabilities/decider.ts`): `SweepStarted`, numbered `S-<n>`; refused (`E-SWEEP-RUNNING`) while the session's last Sweep runs |
+| `Find(runner)` | `vulnerability_record` → `record`: `VulnerabilityRecorded`, or `VulnerabilityFound` when a fingerprint or `known` matches; the fold (`store/vulnerabilities.ts`, `found`) credits the Sweep and makes a Fixed one Open |
+| `RecordFix(runner)` | `vulnerability_update { fix }` → `update`: `VulnerabilityUpdated` with a `VulnerabilityFix` stamped with the calling session's Harness and Model and `afterSweep`; Open only |
+| `Finish({ runner, noLongerFinds })` | `sweep_finish` → `finishSweep`: `SweepFinished`, and `VulnerabilityFixed` for each Open one `checkFix` verifies; `E-CONTRADICTION` when the Sweep found it |
+| `standing`, `verified` | `standingFixes`, `checkFix` (`packages/protocol/src/vulnerabilities.ts`) |
+| `Dismiss(by)`, `Reopen(by)` | `vulnerabilities.dismiss` and `vulnerabilities.reopen` → `dismiss`, `reopen`: the caller is `User` only when the RPC's connection is the user's (`vulnerabilities/rpc.ts`, `userOf`); an agent's tools carry no dismiss, only `proposeDismissal` |
+| `view.status`, `credits`, `fixes`, `fixedBy` | `Vulnerability.status`, `credits`, `fixes`, `fixedBy` in the Workspace's `VulnerabilityBook` (`ReadModel.vulnerabilities`, tables `vulnerabilities` and `sweeps`) |
+
+**Safety** (`safety`): `fixedIsConfirmed` (each time it became Fixed a fix stood, and the
+Sweep was numbered after every standing fix and ran on another runner than each),
+`fixedOnlyBySweep`, `onlyUserDismisses`, `dismissedStays` (only the user's reopen leaves
+Dismissed), `fixedReopensWhenFound` (nothing but a Sweep finding it leaves Fixed),
+`fixedHasItsSweep` and `oneRunningEach`. The mutants `vulnerabilities_same_runner_mutant`
+(the fixer's own Harness and Model confirms), `vulnerabilities_no_fix_mutant` (Fixed with no
+fix recorded), `vulnerabilities_agent_dismisses_mutant` and
+`vulnerabilities_find_reopens_mutant` (a find overrules the user's dismissal) must each
+violate it. The witnesses reach a Fixed one, one found again after Fixed, a Dismissed one a
+second Sweep found, a reopened one, and an Open one with a fix no Sweep has confirmed.
+
+**Left out, on purpose.** Dedupe by fingerprint and merging (two records of one flaw are
+one Vulnerability here; `decider.test.ts` covers both), Severity and its per-Sweep
+disagreements, evidence, coverage, dismissal reasons and proposals, the Risk Finding link,
+several Vulnerabilities per Sweep, and persistence (`service.test.ts` restarts the store).
+Sessions that change Harness or Model between calls are not modelled: a Sweep keeps the
+runner it started with, a fix the one it was recorded on.
+
+**Tested against real code.** `apps/daemon/src/vulnerabilities/decider.test.ts` drives the
+real decider and fold through each rule above; `service.test.ts` runs them over a real store
+and the user's RPCs; `mcp/tools/vulnerabilities.http.test.ts` runs the agent tools over real
+MCP HTTP with sessions on two Harnesses. No model-based test compares random steps against
+this model yet.
 
 ## Authenticated resource receipt challenges (M3.1 salvage)
 
