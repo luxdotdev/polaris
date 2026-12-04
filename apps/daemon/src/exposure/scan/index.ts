@@ -13,7 +13,7 @@ import {
   owner,
   type ServiceCandidate,
 } from "./services.ts";
-import { listFiles, MAX_SCANNED_FILES, readText } from "./walk.ts";
+import { listFiles, MAX_SCANNED_ENTRIES, MAX_SCANNED_FILES, readText } from "./walk.ts";
 
 export { originVariable } from "./origin.ts";
 
@@ -47,10 +47,15 @@ const readAll = async (root: string, paths: ReadonlyArray<string>) => {
 /** How far one scan reads: files listed in the checkout, and source files per Service. */
 export interface ScanLimits {
   readonly files: number;
+  readonly entries: number;
   readonly sources: number;
 }
 
-const LIMITS: ScanLimits = { files: MAX_SCANNED_FILES, sources: MAX_SERVICE_SOURCES };
+const LIMITS: ScanLimits = {
+  files: MAX_SCANNED_FILES,
+  entries: MAX_SCANNED_ENTRIES,
+  sources: MAX_SERVICE_SOURCES,
+};
 
 /** Source files grouped by the Service that holds them (the deepest Service folder). */
 const sourcesByService = async (
@@ -149,7 +154,7 @@ export const scanCheckout = async (
   environmentOf: EnvironmentOf,
   limits: ScanLimits = LIMITS
 ): Promise<Scanned> => {
-  const { files, truncated } = await listFiles(root, limits.files);
+  const { files, truncated } = await listFiles(root, limits);
   const packages = await readAll(root, files.filter(isPackageJson));
   const dockerfiles = await readAll(root, files.filter(isDockerfile));
   const apis = await httpApiDirs(root, files);

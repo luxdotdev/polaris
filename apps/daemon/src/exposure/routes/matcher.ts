@@ -7,6 +7,11 @@
 /** `unknown`: the matcher uses syntax outside the grammar, or the path is over the cap. */
 export type Coverage = "yes" | "no" | "unknown";
 
+/** In a route pattern's path: any one segment (`[id]`), and one or more (`[...slug]`). */
+export const ANY_SEGMENT = "\u0001";
+
+export const ANY_SEGMENTS = "\u0002";
+
 const MAX_MATCHER = 256;
 
 /** At most this many pieces, so one match is at most pieces × path length steps. */
@@ -28,7 +33,7 @@ interface Param {
   readonly modifier: Modifier;
 }
 
-type Piece =
+export type Piece =
   | { readonly kind: "literal"; readonly text: string }
   | { readonly kind: "choice"; readonly options: ReadonlyArray<string> }
   | Param;
@@ -163,7 +168,7 @@ const literalStep = (text: string, path: string, reached: Reached, next: Array<b
 
 const isDigit = (char: string) => char >= "0" && char <= "9";
 
-const notSlash = (char: string) => char !== "/";
+const notSlash = (char: string) => char !== "/" && char !== ANY_SEGMENTS;
 
 /** `.*` or `.+` after its prefix: repeating it reaches nothing more. */
 const wideStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
@@ -178,8 +183,15 @@ const wideStep = (piece: Param, path: string, reached: Reached, next: Array<bool
  * one (or the previous piece) ended, so each position is visited once.
  */
 const runStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
-  const ok = piece.pattern === "digits" ? isDigit : notSlash;
   const repeat = piece.modifier === "*" || piece.modifier === "+";
+
+  // Only `/:p*` and `/:p+` cover any number of segments.
+  const ok =
+    piece.pattern === "digits"
+      ? isDigit
+      : (char: string) =>
+          notSlash(char) || (char === ANY_SEGMENTS && repeat && piece.prefix === "/");
+
   const starts = Array.from({ length: path.length + 2 }, () => false);
   let body = Number.POSITIVE_INFINITY;
 
@@ -215,14 +227,19 @@ const step = (piece: Piece, path: string, reached: Reached) => {
   return next;
 };
 
-/** Whether an exclusion alternative is a prefix of `rest`; `.` is any one character. */
-const excludes = (alternative: string, rest: string) => {
+/** Whether an exclusion alternative is a prefix of `rest`: surely, maybe (a route's segment), or not. */
+const excludes = (alternative: string, rest: string): Coverage => {
   const tokens = alternative.match(/\\\.|./g) ?? [];
 
-  return (
-    rest.length >= tokens.length &&
-    tokens.every((token, index) => token === "." || token.at(-1) === rest[index])
-  );
+  for (const [index, token] of tokens.entries()) {
+    const char = rest[index];
+
+    if (char === ANY_SEGMENT || char === ANY_SEGMENTS) return "unknown";
+
+    if (char === undefined || (token !== "." && token.at(-1) !== char)) return "no";
+  }
+
+  return "yes";
 };
 
 const unknown = (): Coverage => "unknown";
@@ -230,28 +247,76 @@ const unknown = (): Coverage => "unknown";
 const exclusionMatcher = (alternatives: ReadonlyArray<string>) => {
   if (!alternatives.every((alternative) => EXCLUSION.test(alternative))) return unknown;
 
-  return (path: string): Coverage =>
-    alternatives.some((alternative) => excludes(alternative, path.slice(1))) ? "no" : "yes";
+  return (path: string): Coverage => {
+    const found = alternatives.map((alternative) => excludes(alternative, path.slice(1)));
+
+    if (found.includes("yes")) return "no";
+
+    return found.includes("unknown") ? "unknown" : "yes";
+  };
 };
 
-/** Whether `matcher` covers a path; syntax outside the grammar covers `unknown`. */
-export const pathMatcher = (matcher: string): ((path: string) => Coverage) => {
-  if (matcher.length > MAX_MATCHER) return unknown;
+/** A matcher read: its pieces, or the exclusion form's test; undefined outside the grammar. */
+export type Compiled =
+  | { readonly kind: "pieces"; readonly pieces: ReadonlyArray<Piece> }
+  | { readonly kind: "excluding"; readonly test: (path: string) => Coverage };
+
+export const compile = (matcher: string): Compiled | undefined => {
+  if (
+    matcher.length > MAX_MATCHER ||
+    matcher.includes(ANY_SEGMENT) ||
+    matcher.includes(ANY_SEGMENTS)
+  )
+    return undefined;
   const excluding = EXCLUDING.exec(matcher);
-  const pieces = excluding === null ? piecesOf(matcher) : undefined;
 
-  const match = excluding === null ? undefined : exclusionMatcher((excluding[1] ?? "").split("|"));
+  if (excluding !== null)
+    return { kind: "excluding", test: exclusionMatcher((excluding[1] ?? "").split("|")) };
+  const pieces = piecesOf(matcher);
 
-  if (match === undefined && pieces === undefined) return unknown;
+  return pieces === undefined ? undefined : { kind: "pieces", pieces };
+};
+
+/** Whether the pieces match all of `path`, one pass per piece. */
+export const matches = (pieces: ReadonlyArray<Piece>, path: string) => {
+  let reached = Array.from({ length: path.length + 1 }, (_, at) => at === 0);
+
+  for (const piece of pieces) reached = step(piece, path, reached);
+
+  return reached[path.length] === true;
+};
+
+const MAX_PREFIXES = 32;
+
+/**
+ * The literal text every match starts with, one per choice taken; undefined when too many.
+ * `complete` when the matcher has no parameter, so each prefix is a whole match.
+ */
+export const literalPrefixes = (pieces: ReadonlyArray<Piece>) => {
+  let prefixes = [""];
+
+  for (const piece of pieces) {
+    if (piece.kind === "param") return { prefixes, complete: false };
+    const options = piece.kind === "literal" ? [piece.text] : piece.options;
+    prefixes = prefixes.flatMap((prefix) => options.map((option) => prefix + option));
+
+    if (prefixes.length > MAX_PREFIXES) return undefined;
+  }
+
+  return { prefixes, complete: true };
+};
+
+/** Whether `matcher` covers a concrete path; syntax outside the grammar covers `unknown`. */
+export const pathMatcher = (matcher: string): ((path: string) => Coverage) => {
+  const compiled = compile(matcher);
+
+  if (compiled === undefined) return unknown;
 
   return (path) => {
     if (path.length > MAX_MATCHED_PATH) return "unknown";
 
-    if (match !== undefined) return match(path);
-    let reached = Array.from({ length: path.length + 1 }, (_, at) => at === 0);
+    if (compiled.kind === "excluding") return compiled.test(path);
 
-    for (const piece of pieces ?? []) reached = step(piece, path, reached);
-
-    return reached[path.length] === true ? "yes" : "no";
+    return matches(compiled.pieces, path) ? "yes" : "no";
   };
 };

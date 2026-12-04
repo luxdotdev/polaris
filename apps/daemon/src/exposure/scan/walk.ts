@@ -1,5 +1,5 @@
 /** The checkout's files, relative and POSIX, without dependencies, build output or VCS data. */
-import { readdir } from "node:fs/promises";
+import { opendir } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { read } from "../../data/read.ts";
 
@@ -32,47 +32,74 @@ export const MAX_SCANNED_FILES = 30_000;
 /** Files larger than this are skipped: generated bundles, not code anyone wrote routes in. */
 export const MAX_SOURCE_BYTES = 512 * 1024;
 
+/**
+ * The most directory entries one scan visits, files and folders alike. It bounds the work and
+ * the queue of folders still to list, however many empty folders a checkout holds.
+ */
+export const MAX_SCANNED_ENTRIES = 100_000;
+
+export interface ListLimits {
+  readonly files: number;
+  readonly entries: number;
+}
+
 export interface Listing {
   readonly files: ReadonlyArray<string>;
+  /** A limit ran out, so files past it weren't listed. */
   readonly truncated: boolean;
 }
 
-/** Breadth-first, so a cut-off scan keeps the shallow files where Services are declared. */
-export const listFiles = async (root: string, limit = MAX_SCANNED_FILES): Promise<Listing> => {
+interface Walk {
+  readonly root: string;
+  readonly files: Array<string>;
+  readonly limits: ListLimits;
+  entries: number;
+}
+
+/** One folder's subfolders worth scanning, its files appended to the walk; false once out of entries. */
+const listDirectory = async (walk: Walk, dir: string, dirs: Array<string>) => {
+  const handle = await opendir(join(walk.root, dir)).catch(() => undefined);
+
+  if (handle === undefined) return true;
   const files: Array<string> = [];
+  const found: Array<string> = [];
+
+  for await (const entry of handle) {
+    walk.entries += 1;
+
+    if (walk.entries > walk.limits.entries) return false;
+    const path = dir === "" ? entry.name : posix.join(dir, entry.name);
+
+    if (entry.isDirectory() && !SKIPPED.has(entry.name)) found.push(path);
+    else if (entry.isFile()) files.push(path);
+  }
+
+  walk.files.push(...files.sort());
+  dirs.push(...found.sort());
+
+  return true;
+};
+
+/** Breadth-first, so a cut-off scan keeps the shallow files where Services are declared. */
+export const listFiles = async (
+  root: string,
+  limits: ListLimits = { files: MAX_SCANNED_FILES, entries: MAX_SCANNED_ENTRIES }
+): Promise<Listing> => {
+  const walk: Walk = { root, files: [], limits, entries: 0 };
   let queue = [""];
 
   while (queue.length > 0) {
     const next: Array<string> = [];
 
     for (const dir of queue) {
-      const listed = await listDirectory(root, dir);
-      next.push(...listed.dirs);
-      files.push(...listed.files);
-
-      if (files.length >= limit) return { files: files.slice(0, limit), truncated: true };
+      if (!(await listDirectory(walk, dir, next)) || walk.files.length >= limits.files)
+        return { files: walk.files.slice(0, limits.files), truncated: true };
     }
 
     queue = next;
   }
 
-  return { files, truncated: false };
-};
-
-/** One folder's files and the subfolders worth scanning, sorted by name. */
-const listDirectory = async (root: string, dir: string) => {
-  const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => []);
-  const dirs: Array<string> = [];
-  const files: Array<string> = [];
-
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    const path = dir === "" ? entry.name : posix.join(dir, entry.name);
-
-    if (entry.isDirectory() && !SKIPPED.has(entry.name)) dirs.push(path);
-    else if (entry.isFile()) files.push(path);
-  }
-
-  return { dirs, files };
+  return { files: walk.files, truncated: false };
 };
 
 /**
