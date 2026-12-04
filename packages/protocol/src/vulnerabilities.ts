@@ -589,13 +589,39 @@ export const MergeVulnerabilities = Rpc.make("vulnerabilities.merge", {
   error: ChangeErrors,
 });
 
+/** What an import did; `sweep` is the Sweep it was recorded as (ENG-1087). */
+export class VulnerabilityImport extends Schema.Class<VulnerabilityImport>("VulnerabilityImport")({
+  sweep: Sweep,
+  /** The same report was imported before, as `sweep`: nothing changed. */
+  alreadyImported: Schema.Boolean,
+  /** New records. */
+  recorded: Schema.Array(VulnerabilityId),
+  /** Records the report found again, credited to `sweep`. */
+  foundAgain: Schema.Array(VulnerabilityId),
+  /** Dismissed from the report's suppressions. */
+  dismissed: Schema.Array(VulnerabilityId),
+  /** Results left out: not a failure, or without a location. */
+  skipped: Schema.Int,
+}) {}
+
+/**
+ * Import a SARIF 2.1.0 report or a Codex Security scan at `path` on the Host as a Sweep: the
+ * user only. A path is a `.sarif`/`.json` file or a Codex Security scan directory.
+ */
+export const ImportVulnerabilities = Rpc.make("vulnerabilities.import", {
+  payload: { ...Change, path: Line },
+  success: VulnerabilityImport,
+  error: ChangeErrors,
+});
+
 export class VulnerabilityRpcs extends RpcGroup.make(
   ListVulnerabilities,
   ReadVulnerability,
   WatchVulnerabilities,
   DismissVulnerability,
   ReopenVulnerability,
-  MergeVulnerabilities
+  MergeVulnerabilities,
+  ImportVulnerabilities
 ) {}
 
 /** Every Vulnerability RPC: the SDK's Client leaves them out, as none is open to Extensions. */
@@ -606,4 +632,5 @@ export const VULNERABILITY_RPC_TAGS = [
   "vulnerabilities.dismiss",
   "vulnerabilities.reopen",
   "vulnerabilities.merge",
+  "vulnerabilities.import",
 ] as const satisfies ReadonlyArray<RpcGroup.Rpcs<typeof VulnerabilityRpcs>["_tag"]>;

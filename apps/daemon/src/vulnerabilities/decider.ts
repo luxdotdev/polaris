@@ -26,6 +26,7 @@ import {
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { decideImport } from "./import/decide.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding {
@@ -495,4 +496,5 @@ export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
           )
         : merge(d, c),
     LinkFinding: (c) => linkFinding(d, c),
+    Import: (c) => decideImport(d, c.report),
   });

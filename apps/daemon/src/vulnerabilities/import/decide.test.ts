@@ -1,0 +1,339 @@
+import { describe, expect, test } from "bun:test";
+import {
+  checkFix,
+  type DismissalReason,
+  type Severity,
+  SweepId,
+  VulnerabilityLocation,
+} from "@polaris/protocol";
+import { listed } from "../../store/vulnerabilities.ts";
+import { VulnerabilityCommand } from "../commands.ts";
+import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v } from "../decider.testing.ts";
+import { codexFingerprint } from "./sarif.ts";
+import { codexScan, type Flagged, fixtureJson, importInto, log, sarif } from "./import.testing.ts";
+
+const SEMGREP = () => sarif(fixtureJson("semgrep.sarif"));
+
+/** The Vulnerability holding `fingerprint`'s value among its fingerprints. */
+const holding = (s: Scenario, value: string) => {
+  const found = listed(s.book).find((x) => x.fingerprints.some((f) => f.includes(value)));
+
+  if (found === undefined) throw new Error(`nothing holds ${value}`);
+
+  return found;
+};
+
+describe("an import is one finished Sweep", () => {
+  test("the fixture report records its failing results, with its coverage and source", () => {
+    const s = new Scenario();
+
+    expect(importInto(s, USER, SEMGREP())).toBeNull();
+
+    const [sweep] = s.book.sweeps.values();
+    expect(sweep?.endedAt).not.toBeNull();
+    expect(sweep?.source?.tool).toBe("Semgrep OSS");
+    expect(sweep?.sessionId).toBeNull();
+    expect(sweep?.harness).toBeNull();
+    // The pass result and the one without a location are skipped; the suppressed one is kept.
+    expect(listed(s.book).map((x) => x.title)).toEqual([
+      "SQL built from request input",
+      "Unescaped HTML from user input",
+      "Hard-coded API key",
+    ]);
+    expect(sweep?.coverage?.clean).toEqual(["app/health.py"]);
+
+    const sqli = holding(s, "4f1d0c0ffee1");
+    expect(sqli.cwe).toBe("CWE-89");
+    expect(sqli.severity).toBe("critical");
+    expect(sqli.suggestedFix).toBe("Pass the value as a bound parameter.");
+    expect(sqli.locations).toEqual([
+      VulnerabilityLocation.cases.Code.make({
+        path: "app/search.py",
+        lines: { start: 12, end: 13 },
+      }),
+    ]);
+  });
+
+  test("CodeQL's rules in extensions, message strings and base URIs are read", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(fixtureJson("codeql.sarif")));
+    const [one] = listed(s.book);
+
+    expect(one?.title).toBe("Uncontrolled data used in path expression");
+    expect(one?.description).toBe("This path depends on a user-provided value.");
+    expect(one?.severity).toBe("high");
+    expect(one?.cwe).toBe("CWE-22");
+    expect(one?.locations).toEqual([
+      VulnerabilityLocation.cases.Code.make({
+        path: "src/files.ts",
+        lines: { start: 21, end: 21 },
+      }),
+    ]);
+  });
+
+  test("only the user or an agent session imports", () => {
+    const s = new Scenario();
+
+    expect(importInto(s, DAEMON, SEMGREP())).toBe("E-USER-ONLY");
+    expect(s.book.sweeps.size).toBe(0);
+  });
+
+  test("an agent's import runs beside its own running Sweep and leaves it running", () => {
+    const s = new Scenario();
+    s.start(OPUS);
+
+    expect(importInto(s, OPUS, SEMGREP())).toBeNull();
+    expect(s.record(OPUS, draft("SQL injection in the search route"))).toBeNull();
+    expect([...s.book.sweeps.values()].map((x) => x.endedAt === null)).toEqual([true, false]);
+  });
+});
+
+describe("re-import is idempotent", () => {
+  test("the same report again decides no events and leaves the book as it was", () => {
+    const s = new Scenario();
+    importInto(s, USER, SEMGREP());
+    const before = s.book;
+    const logged = s.log.length;
+
+    expect(importInto(s, USER, SEMGREP())).toBeNull();
+    expect(s.log.length).toBe(logged);
+    expect(s.book).toBe(before);
+  });
+
+  test("a new report of the same flaws credits them, recording none twice", () => {
+    const s = new Scenario();
+    importInto(s, USER, SEMGREP());
+    importInto(s, USER, sarif(fixtureJson("semgrep.sarif"), "digest-2"));
+
+    expect(listed(s.book)).toHaveLength(3);
+    expect(listed(s.book).map((x) => x.credits.map((c) => String(c.sweepId)))).toEqual([
+      ["S-1", "S-2"],
+      ["S-1", "S-2"],
+      ["S-1", "S-2"],
+    ]);
+  });
+
+  test("two results with one fingerprint in a report are one record", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ fingerprint: "same" }, { fingerprint: "same", rule: 0 }])));
+
+    expect(listed(s.book)).toHaveLength(1);
+  });
+
+  test("a scan's findings.json and its SARIF agree on Codex Security's fingerprint", () => {
+    const s = new Scenario();
+    importInto(s, USER, codexScan());
+    importInto(s, USER, sarif(fixtureJson("codex-scan", "exports", "results.sarif"), "sarif-1"));
+
+    expect(listed(s.book)).toHaveLength(2);
+    expect(s.at(1).fingerprints).toContain(
+      codexFingerprint(
+        "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000001"
+      )
+    );
+    expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
+  });
+});
+
+describe("an imported Sweep never makes a Vulnerability Fixed", () => {
+  /** V-1 imported by S-1, then fixed by an Opus session. */
+  const fixedAfterImport = () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ fingerprint: "a" }, { fingerprint: "b" }])));
+    s.fix(OPUS, 1);
+
+    return s;
+  };
+
+  test("a complete report of the same analysis that lacks it no longer finds it, and it stays Open", () => {
+    const s = fixedAfterImport();
+    importInto(s, USER, sarif(log([{ fingerprint: "b", rule: 1 }, {}]), "digest-2"));
+    const sweep = s.book.sweeps.get(SweepId.make("S-2"));
+
+    expect(sweep?.noLongerFound).toEqual([v(1)]);
+    expect(s.at(1).status).toBe("open");
+    expect(sweep === undefined ? null : checkFix(s.at(1), sweep)).toBe("imported");
+  });
+
+  test("an agent's Sweep on another Harness does make it Fixed", () => {
+    const s = fixedAfterImport();
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("fixed");
+  });
+
+  test("a report of another analysis says nothing of what it lacks", () => {
+    const s = fixedAfterImport();
+    importInto(s, USER, sarif(log([{ fingerprint: "b" }], "semgrep/nightly/"), "digest-2"));
+
+    expect([...s.book.sweeps.values()][1]?.noLongerFound).toEqual([]);
+  });
+
+  test("a result marked absent is no longer found", () => {
+    const s = fixedAfterImport();
+    importInto(
+      s,
+      USER,
+      sarif(log([{ fingerprint: "a", baselineState: "absent" }], "other/"), "digest-2")
+    );
+
+    expect([...s.book.sweeps.values()][1]?.noLongerFound).toEqual([v(1)]);
+    expect(listed(s.book)).toHaveLength(2);
+  });
+
+  test("a partial Codex Security scan says nothing of what it lacks", () => {
+    const s = new Scenario();
+    importInto(s, USER, codexScan());
+    const partial = { documentType: "codex-security.coverage", completeness: "partial" };
+    const lacking = { ...codexScan("codex-2", partial), records: [] };
+
+    importInto(s, USER, lacking);
+    expect([...s.book.sweeps.values()][1]?.noLongerFound).toEqual([]);
+
+    importInto(s, USER, { ...codexScan("codex-3"), records: [] });
+    expect([...s.book.sweeps.values()][2]?.noLongerFound).toEqual([v(1), v(2)]);
+  });
+});
+
+test("an import that finds a Fixed Vulnerability reopens it", () => {
+  const s = new Scenario();
+  s.start(OPUS);
+  const recorded = draft("SQL injection in the search route");
+  s.send(
+    OPUS,
+    VulnerabilityCommand.Record({
+      draft: recorded,
+      fingerprints: ["sarif:semgrep oss:rule-0:matchBasedId/v1=a"],
+      known: null,
+    })
+  );
+  s.finish(OPUS);
+  s.fix(OPUS, 1);
+  s.sweep(CODEX, [1]);
+  expect(s.at(1).status).toBe("fixed");
+
+  importInto(s, USER, sarif(log([{ fingerprint: "a" }])));
+
+  expect(s.at(1).status).toBe("open");
+  expect(s.at(1).fixedBy).toBeNull();
+  expect(listed(s.book)).toHaveLength(1);
+});
+
+describe("Severity, as GitHub code scanning maps it", () => {
+  const CASES: ReadonlyArray<readonly [string, Flagged, Severity]> = [
+    ["security-severity 9.0 is Critical", { score: "9.0", level: "note" }, "critical"],
+    ["security-severity 8.9 is High", { score: "8.9" }, "high"],
+    ["security-severity 7.0 is High", { score: "7.0" }, "high"],
+    ["security-severity 6.9 is Medium", { score: "6.9", level: "error" }, "medium"],
+    ["security-severity 4.0 is Medium", { score: "4.0" }, "medium"],
+    ["security-severity 3.9 is Low", { score: "3.9", word: "critical" }, "low"],
+    ["the rule's security-severity counts", { ruleScore: "9.5" }, "critical"],
+    ["a tool's own severity word comes next", { word: "Critical", level: "note" }, "critical"],
+    ["level error is High", { level: "error" }, "high"],
+    ["level warning is Medium", { level: "warning" }, "medium"],
+    ["level note is Low", { level: "note" }, "low"],
+    ["level none is Low", { level: "none" }, "low"],
+    ["the rule's default level counts", { ruleLevel: "error" }, "high"],
+    ["no level at all is SARIF's default, warning", {}, "medium"],
+    ["a score out of range is ignored", { score: "12", level: "error" }, "high"],
+  ];
+
+  for (const [name, flagged, expected] of CASES)
+    test(name, () => {
+      const s = new Scenario();
+      importInto(s, USER, sarif(log([flagged])));
+
+      expect(s.at(1).severity).toBe(expected);
+    });
+
+  test("Codex Security's own levels", () => {
+    const s = new Scenario();
+    importInto(s, USER, codexScan());
+
+    expect([s.at(1).severity, s.at(2).severity]).toEqual(["high", "low"]);
+  });
+});
+
+describe("suppressions dismiss, as GitHub's dismissal reasons", () => {
+  const CASES: ReadonlyArray<readonly [string, DismissalReason]> = [
+    ["False positive: the sample key", "false-positive"],
+    ["false-positive", "false-positive"],
+    ["Only used in tests", "used-in-tests"],
+    ["Test fixture", "used-in-tests"],
+    ["Mitigated by the WAF rule", "mitigated"],
+    ["Won't fix: legacy endpoint", "wont-fix"],
+    ["Accepted risk", "wont-fix"],
+    ["Reviewed", "wont-fix"],
+  ];
+
+  for (const [justification, reason] of CASES)
+    test(`"${justification}" is ${reason}, and the dismissal names the import`, () => {
+      const s = new Scenario();
+      importInto(s, USER, sarif(log([{ justification }])));
+      const dismissal = s.at(1).dismissal;
+
+      expect(s.at(1).status).toBe("dismissed");
+      expect(dismissal?.reason).toBe(reason);
+      expect(dismissal?.imported).toMatchObject({
+        tool: "Semgrep OSS",
+        justification,
+        sweepId: "S-1",
+      });
+    });
+
+  test("a suppression under review or rejected dismisses nothing", () => {
+    const s = new Scenario();
+    importInto(
+      s,
+      USER,
+      sarif(
+        log([{ status: "underReview" }, { status: "rejected", justification: "False positive" }])
+      )
+    );
+
+    expect([s.at(1).status, s.at(2).status]).toEqual(["open", "open"]);
+  });
+
+  test("an agent's import proposes the dismissal; only the user dismisses", () => {
+    const s = new Scenario();
+    importInto(s, OPUS, sarif(log([{ justification: "False positive: docs" }])));
+
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).proposedDismissal?.reason).toBe("false-positive");
+    expect(s.at(1).proposedDismissal?.note).toBe("Semgrep OSS suppression: False positive: docs");
+  });
+
+  test("the user reopens an imported dismissal like any other", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ justification: "Won't fix" }])));
+
+    expect(s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }))).toBeNull();
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).dismissal).toBeNull();
+  });
+
+  test("a suppression found again on a Dismissed record leaves it as it is", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ justification: "Won't fix" }])));
+    const dismissed = s.at(1).dismissal;
+    importInto(s, USER, sarif(log([{ justification: "False positive" }]), "digest-2"));
+
+    expect(s.at(1).dismissal).toEqual(dismissed);
+  });
+});
+
+test("Codex Security's validated finding is Proved, its coverage kept", () => {
+  const s = new Scenario();
+  importInto(s, USER, codexScan());
+  const [sweep] = s.book.sweeps.values();
+
+  expect(s.at(1).evidence._tag).toBe("Proved");
+  expect(s.at(2).evidence._tag).toBe("Reasoned");
+  expect(s.at(1).cwe).toBe("CWE-862");
+  expect(sweep?.scope).toBe("Codex Security scan of acme-api");
+  expect(sweep?.source?.version).toBe("0.1.32");
+  expect(sweep?.coverage).toMatchObject({
+    clean: ["Session sign-in routes", "Webhook signature check"],
+    notChecked: ["Admin impersonation", "apps/mobile", "vendor/**"],
+  });
+});
