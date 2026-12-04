@@ -1,10 +1,6 @@
-/** Thousands of records (an imported report) mount a screenful, and links open the record asked. */
-import { VulnerabilityId } from "@polaris/protocol";
+/** Thousands of records (an imported report) mount a screenful, and focus stays in the list. */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
-import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
-import { useShellActions } from "../../../shell/hooks.ts";
-import { DEFAULT_FACETS } from "../model/facets.ts";
 import { updateView } from "../model/store.ts";
 import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
 import { fixtureSweeps, importedSweeps, importedVulnerabilities } from "../preview/records.ts";
@@ -52,42 +48,66 @@ test("a few thousand Sweeps mount only a screenful", async () => {
   expect(within(screen.getByTestId("sweep-detail")).getByText("Imported run 2000")).toBeTruthy();
 });
 
-/** A conversation row's "Open in Vulnerabilities", as V2 sends it. */
-const OpenLink = ({ id }: { readonly id: string }) => {
-  const actions = useShellActions();
+const sweepTitle = () => screen.getByTestId("sweep-detail").querySelector("h2")?.textContent;
 
-  return (
-    <button
-      type="button"
-      data-testid="link"
-      onClick={() =>
-        openVulnerabilities(actions, {
-          view: "vulnerabilities",
-          ...AT,
-          vulnerabilityId: VulnerabilityId.make(id),
+const LISTS = [
+  {
+    name: "Vulnerabilities",
+    list: "vulnerabilities-list",
+    row: "vulnerability-row",
+    far: "Imported finding 500",
+    next: "Imported finding 1",
+    title: detailTitle,
+    setup: () =>
+      mount(fixtureVulnerabilitiesApi({ vulnerabilities: imported, sweeps: fixtureSweeps(NOW) })),
+  },
+  {
+    name: "Sweeps",
+    list: "sweeps-list",
+    row: "sweep-row",
+    far: "Imported run 1500",
+    next: "Imported run 1999",
+    title: sweepTitle,
+    setup: () => {
+      updateView(AT, { tab: "sweeps" });
+      mount(
+        fixtureVulnerabilitiesApi({
+          vulnerabilities: imported.slice(0, 1),
+          sweeps: importedSweeps(NOW, 2000),
         })
-      }
-    >
-      Open
-    </button>
-  );
-};
+      );
+    },
+  },
+] as const;
 
-test("a link to a record the filters hide selects it and shows its status", async () => {
-  mount(fixtureVulnerabilitiesApi(), <OpenLink id="V-11" />);
-  await waitFor(() => expect(screen.getAllByTestId("vulnerability-row").length).toBe(7));
+for (const { name, list, row, far, next, title, setup } of LISTS)
+  test(`${name}: a focused row scrolled far out stays focused, and Down still moves the selection`, async () => {
+    setup();
 
-  act(() => updateView(AT, { facets: { ...DEFAULT_FACETS, status: "fixed", text: "reset" } }));
-  fireEvent.click(screen.getByTestId("link"));
+    const selected = await waitFor(() => {
+      const found = screen
+        .getAllByTestId(row)
+        .find((r) => r.getAttribute("aria-current") === "true");
 
-  await waitFor(() =>
-    expect(screen.getByTestId("vulnerability-detail").textContent).toContain("Dismissed")
-  );
+      if (found === undefined) throw new Error("no selected row yet");
 
-  const selected = screen
-    .getAllByTestId("vulnerability-row")
-    .filter((r) => r.getAttribute("aria-current") === "true");
+      return found;
+    });
 
-  expect(selected).toHaveLength(1);
-  expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(1);
-});
+    act(() => selected.focus());
+    expect(document.activeElement).toBe(selected);
+
+    const scroller = screen.getByTestId(list);
+
+    act(() => {
+      scroller.scrollTop = 56 * 500;
+      fireEvent.scroll(scroller);
+    });
+    await waitFor(() => expect(screen.getByText(far)).toBeTruthy());
+
+    expect(selected.isConnected).toBe(true);
+    expect(document.activeElement).toBe(selected);
+
+    fireEvent.keyDown(selected, { key: "ArrowDown" });
+    await waitFor(() => expect(title()).toBe(next));
+  });
