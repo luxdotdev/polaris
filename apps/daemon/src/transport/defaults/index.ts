@@ -12,6 +12,7 @@ import { coreDefaults } from "./core.ts";
 import { featureDefaults } from "./features.ts";
 import { hostDefaults } from "./host.ts";
 import { requestDefaults } from "./requests.ts";
+import { exposureDefaults } from "./exposure.ts";
 import type { DefaultOptions } from "./shared.ts";
 import { userAccessDefaults } from "./userAccess.ts";
 import { workspaceDefaults } from "./workspace.ts";
@@ -24,5 +25,6 @@ export const defaultHandlers = (options: DefaultOptions) =>
     userAccessDefaults(options),
     workspaceDefaults,
     featureDefaults,
-    requestDefaults
+    requestDefaults,
+    exposureDefaults
   );

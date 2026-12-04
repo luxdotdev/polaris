@@ -18,6 +18,7 @@ import { dataTools } from "./data.ts";
 import { profileTool } from "./profile.ts";
 import { traceTools } from "./traces.ts";
 import { requestTools } from "./requests.ts";
+import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import {
   toolFactory,
@@ -214,6 +215,7 @@ export const constellationTools = (
     settingsTool(binding.sessionId, sessions),
     ...traceTools(binding.sessionId, sessions),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
+    exposureTool(binding.sessionId, sessions),
     profileTool(binding.sessionId, sessions),
     ...(options.visualize === false
       ? []

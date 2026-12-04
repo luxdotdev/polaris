@@ -53,6 +53,7 @@ export const WORKER_TOOL_NAMES = [
   "trace_compare",
   "compare",
   "send_request",
+  "exposure",
   "profile",
   "visualize",
 ];
@@ -89,6 +90,7 @@ export const LEAD_TOOL_NAMES = [
   "trace_compare",
   "compare",
   "send_request",
+  "exposure",
   "profile",
   "visualize",
 ];

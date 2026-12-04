@@ -1,0 +1,338 @@
+// Real loopback HTTP through the real send engine, Origin Approvals and EventStore (ADR 0098).
+import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ApprovalDecision, type RequestId } from "@polaris/protocol";
+import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
+import { started } from "../data/approvals.testing.ts";
+import { decideSession } from "../engine/session.ts";
+import { FileSearchLive } from "../files/FileSearch.ts";
+import { nodeOwner, runWithSends, sessionId, tunnelOwner } from "../mcp/tools/requests.testing.ts";
+import {
+  OriginApprovals,
+  registerOriginGate,
+  type OwnerLookup,
+} from "../requests/approvals/index.ts";
+import { withServer } from "../requests/sends.testing.ts";
+import { RequestSends } from "../requests/sendsService.ts";
+import { EventStore } from "../store/EventStore.ts";
+import { withTraceFixture, type TraceFixture } from "../traces/testing.ts";
+import { writeFixture } from "./fixtures.testing.ts";
+import { sessionExposureTools } from "./agent.ts";
+import { exposureLayer } from "./layer.ts";
+import { Exposure } from "./service.ts";
+
+const turn = started.turns[0]!.id;
+
+const SERVER = `import express from "express";
+const app = express();
+app.get("/health", (req, res) => res.send("ok"));
+app.get("/me", requireAuth, (req, res) => res.json(req.user));
+app.get("/account", (req, res) => res.redirect("/login"));
+app.post("/orders", requireAuth, (req, res) => res.json({}));
+`;
+
+interface Hit {
+  readonly method: string;
+  readonly path: string;
+  readonly credentials: boolean;
+}
+
+/** An app that answers like the code above, and remembers every request it got. */
+const app = (hits: Array<Hit>) => (request: Request) => {
+  const { pathname } = new URL(request.url);
+  hits.push({
+    method: request.method,
+    path: pathname,
+    credentials: request.headers.has("authorization") || request.headers.has("cookie"),
+  });
+
+  if (pathname === "/health") return new Response("ok");
+
+  if (pathname === "/me") return new Response(null, { status: 401 });
+
+  if (pathname === "/account")
+    return new Response(null, { status: 302, headers: { location: "/login" } });
+
+  return new Response(null, { status: 404 });
+};
+
+const checkout = (fixture: TraceFixture, origin: string) =>
+  writeFixture(fixture.root, {
+    "package.json": JSON.stringify({ name: "api", dependencies: { express: "5" } }),
+    "src/server.ts": SERVER,
+    ".polaris/services.json": JSON.stringify({ services: { ".": { origin } } }),
+  });
+
+const run = (
+  fixture: TraceFixture,
+  owners: OwnerLookup,
+  program: Effect.Effect<
+    void,
+    unknown,
+    Exposure | EventStore | RequestSends | OriginApprovals | Scope.Scope
+  >
+) =>
+  runWithSends(
+    fixture,
+    owners,
+    Effect.gen(function* () {
+      yield* registerOriginGate;
+      yield* program;
+    }).pipe(
+      Effect.provide(
+        exposureLayer({ probes: { owners, platform: "darwin" }, settleMs: 50 }).pipe(
+          Layer.provide(FileSearchLive())
+        )
+      )
+    )
+  );
+
+const outcomes = (service: {
+  routes: ReadonlyArray<{
+    method: string;
+    path: string;
+    probe: { outcome: string; status: number | null } | null;
+  }>;
+}) =>
+  service.routes.map((route) => [
+    route.method,
+    route.path,
+    route.probe?.outcome,
+    route.probe?.status ?? null,
+  ]);
+
+const allow = (requestId: RequestId) =>
+  Effect.gen(function* () {
+    const store = yield* EventStore;
+    yield* store.commit({
+      commandId: null,
+      decide: (model) =>
+        Effect.succeed(
+          decideSession(model.sessions.get(sessionId), {
+            type: "approval.respond",
+            requestId,
+            decision: ApprovalDecision.cases.Allow.make({ remember: true, originScope: "reads" }),
+            resolvedBy: "test",
+          }).events
+        ),
+    });
+  });
+
+test("the view's probe of a Local Origin sends one unauthenticated GET per read route, through Requests", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        nodeOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+
+          const { service, approval } = yield* exposure.probe(fixture.root, ".", {
+            kind: "user",
+            sessionId,
+          });
+
+          expect(approval).toBeNull();
+          expect(outcomes(service)).toEqual([
+            ["GET", "/account", "sign-in", 302],
+            ["GET", "/health", "open", 200],
+            ["GET", "/me", "sign-in", 401],
+            ["POST", "/orders", "skipped", null],
+          ]);
+          expect(hits.map((hit) => `${hit.method} ${hit.path}`).sort()).toEqual([
+            "GET /account",
+            "GET /health",
+            "GET /me",
+          ]);
+          expect(hits.some((hit) => hit.credentials)).toBe(false);
+
+          const log = yield* (yield* RequestSends).page(fixture.root);
+          expect(log.sends.map((send) => send.by.kind)).toEqual(["user", "user", "user"]);
+          expect(new Set(log.sends.map((send) => send.id))).toEqual(
+            new Set(service.routes.flatMap((route) => route.probe?.sendId ?? []))
+          );
+        })
+      );
+    });
+  }));
+
+test("a Remote Origin is probed only once the user approves it: an agent's probe asks, the view's never does", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        tunnelOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+          const sends = yield* RequestSends;
+
+          const viewed = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          expect(viewed.service.routes.map((route) => route.probe?.outcome)).toEqual([
+            "awaiting-approval",
+            "awaiting-approval",
+            "awaiting-approval",
+            "skipped",
+          ]);
+
+          const asked = yield* exposure.probe(fixture.root, ".", {
+            kind: "agent",
+            sessionId,
+            turn,
+            grant: null,
+          });
+
+          expect(asked.approval?.origin).toBe(base);
+          expect(
+            asked.service.routes.filter((route) => route.probe?.outcome === "awaiting-approval")
+          ).toHaveLength(3);
+
+          const cards = [
+            ...(yield* (yield* EventStore).model).sessions.get(sessionId)!.pending.values(),
+          ];
+
+          expect(cards.map((card) => card.origin?.origin)).toEqual([asked.approval?.origin]);
+
+          expect(hits).toEqual([]);
+          expect((yield* sends.page(fixture.root)).sends).toEqual([]);
+
+          yield* allow(asked.approval!.approvalId);
+
+          const approved = yield* exposure.probe(fixture.root, ".", {
+            kind: "agent",
+            sessionId,
+            turn,
+            grant: asked.approval!.approvalId,
+          });
+
+          expect(approved.approval).toBeNull();
+          expect(outcomes(approved.service).slice(0, 3)).toEqual([
+            ["GET", "/account", "sign-in", 302],
+            ["GET", "/health", "open", 200],
+            ["GET", "/me", "sign-in", 401],
+          ]);
+          expect(hits).toHaveLength(3);
+
+          // The user remembered reads at this origin, so the view's probe now sends too.
+          const remembered = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          expect(remembered.service.routes[1]?.probe?.outcome).toBe("open");
+          expect(hits).toHaveLength(6);
+        })
+      );
+    });
+  }));
+
+test("the exposure tool's probe waits for the user's answer, then probes in the same call", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        tunnelOwner,
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          const tools = sessionExposureTools(store, yield* Exposure, yield* OriginApprovals);
+          const call = yield* Effect.forkScoped(tools.probe(sessionId, "."));
+
+          const card = yield* Effect.promise(() =>
+            waitForValue(async () =>
+              Effect.runPromise(
+                Effect.map(
+                  store.model,
+                  (model) => [...model.sessions.get(sessionId)!.pending.keys()][0]
+                )
+              )
+            )
+          );
+
+          expect(hits).toEqual([]);
+          yield* allow(card);
+          const answer = yield* Fiber.join(call);
+
+          expect(answer.kind).toBe("probed");
+          expect(answer.kind === "probed" ? outcomes(answer.result.service)[1] : undefined).toEqual(
+            ["GET", "/health", "open", 200]
+          );
+        })
+      );
+    });
+  }));
+
+test("the feed sends the snapshot, then again after a probe and after a new route", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        nodeOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+          const seen: Array<ReadonlyArray<string>> = [];
+
+          const feed = yield* exposure.watch(fixture.root).pipe(
+            Stream.map((snapshot) =>
+              snapshot.services[0]!.routes.map(
+                (route) => `${route.method} ${route.path} ${route.probe?.outcome ?? "-"}`
+              )
+            ),
+            Stream.tap((routes) => Effect.sync(() => seen.push(routes))),
+            Stream.take(3),
+            Stream.runDrain,
+            Effect.forkScoped
+          );
+
+          yield* Effect.promise(() => waitFor(() => seen.length === 1));
+          yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          yield* Effect.promise(() => waitFor(() => seen.length === 2));
+          writeFileSync(
+            join(fixture.root, "src/server.ts"),
+            `${SERVER}app.get("/status", (req, res) => res.send("up"));\n`
+          );
+          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+
+          expect(seen[0]).toContain("GET /health -");
+          expect(seen[1]).toContain("GET /health open");
+          expect(seen[2]).toContain("GET /status -");
+        })
+      );
+    });
+  }));
+
+const waitFor = async (ready: () => boolean, timeoutMs = 10_000) => {
+  const until = Date.now() + timeoutMs;
+
+  while (!ready()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await Bun.sleep(10);
+  }
+};
+
+const waitForValue = async <A>(
+  read: () => Promise<A | undefined>,
+  timeoutMs = 10_000
+): Promise<A> => {
+  const until = Date.now() + timeoutMs;
+
+  for (;;) {
+    const value = await read();
+
+    if (value !== undefined) return value;
+
+    if (Date.now() > until) throw new Error("timed out");
+    await Bun.sleep(10);
+  }
+};

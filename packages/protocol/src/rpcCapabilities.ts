@@ -263,6 +263,8 @@ export const RPC_CAPABILITIES = {
   "requests.send.get": "requests",
   "requests.curl.parse": "requests",
   "requests.curl.format": "requests",
+  "exposure.watch": "exposure",
+  "exposure.probe": "exposure",
   "browser.host": browser,
   "browser.claim": browser,
   "browser.release": browser,

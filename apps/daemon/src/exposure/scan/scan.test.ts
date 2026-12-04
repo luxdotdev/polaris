@@ -1,0 +1,150 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import type { ExposureService } from "@polaris/protocol";
+import { suiteTempDir } from "../../platform/tempDir.testing.ts";
+import { loadAstGrep } from "../../rules/patterns/native.ts";
+import { writeFixture } from "../fixtures.testing.ts";
+import { scanCheckout } from "./index.ts";
+
+const dirs = suiteTempDir("exposure-scan-");
+
+let services: ReadonlyArray<ExposureService> = [];
+
+const scan = async (files: Record<string, string>) => {
+  const root = dirs();
+  writeFixture(root, files);
+
+  return scanCheckout(await loadAstGrep(), root);
+};
+
+beforeAll(async () => {
+  const root = dirs();
+  writeFixture(root);
+  services = await scanCheckout(await loadAstGrep(), root);
+});
+
+const service = (id: string) => services.find((candidate) => candidate.id === id);
+
+const route = (id: string, method: string, path: string) =>
+  service(id)?.routes.find((candidate) => candidate.method === method && candidate.path === path);
+
+describe("Services", () => {
+  test("each deployed part is a Service; the workspace root and a library are not", () => {
+    expect(services.map((found) => [found.id, found.kind, found.frameworks.join(",")])).toEqual([
+      ["apps/api", "api", "express,docker"],
+      ["apps/billing", "api", "effect"],
+      ["apps/edge", "api", "hono"],
+      ["apps/web", "web", "next"],
+      ["workers/mailer", "worker", "docker"],
+    ]);
+  });
+
+  test.each([
+    ["apps/api", "https://api.shop.example", "configured"],
+    ["apps/web", "http://localhost:3001", "inferred"],
+    ["apps/edge", "http://localhost:8787", "inferred"],
+    ["apps/billing", "http://localhost:5050", "inferred"],
+    ["workers/mailer", null, null],
+  ])("%s answers at %s", (id, origin, source) => {
+    expect(service(id)?.origin ?? null).toBe(origin);
+    expect<string | null>(service(id)?.originSource ?? null).toBe(source);
+  });
+
+  test("a Dockerfile's EXPOSE gives the origin when nothing else does", async () => {
+    const [found] = await scan({
+      "api/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "api/Dockerfile": "FROM node\nEXPOSE 8080\n",
+    });
+
+    expect(found?.origin).toBe("http://localhost:8080");
+  });
+
+  test("an Effect package is a Service only when it builds an HttpApi", async () => {
+    const found = await scan({
+      "lib/package.json": JSON.stringify({ dependencies: { effect: "4" } }),
+      "lib/src/index.ts": "export const one = Effect.succeed(1);\n",
+    });
+
+    expect(found).toEqual([]);
+  });
+});
+
+describe("routes and sign-in", () => {
+  test.each([
+    // Express: middleware order, a router from another file, a guard passed inline.
+    ["apps/api", "GET", "/health", "public", "apps/api/src/server.ts:8"],
+    ["apps/api", "GET", "/catalog", "unclear", "apps/api/src/server.ts:15"],
+    ["apps/api", "GET", "/orders", "required", "apps/api/src/routes/orders.ts:5"],
+    ["apps/api", "POST", "/orders/:id/refund", "required", "apps/api/src/routes/orders.ts:9"],
+    ["apps/api", "GET", "/me", "required", "apps/api/src/server.ts:13"],
+    // Hono: a scoped bearerAuth, a sub-app mounted with route().
+    ["apps/edge", "GET", "/", "public", "apps/edge/src/index.ts:8"],
+    ["apps/edge", "GET", "/admin/stats", "required", "apps/edge/src/index.ts:9"],
+    ["apps/edge", "GET", "/users/:id", "unclear", "apps/edge/src/users.ts:5"],
+    // Next.js: route groups drop out of the path; middleware's matcher; auth() in the handler.
+    ["apps/web", "GET", "/", "public", "apps/web/app/page.tsx:1"],
+    [
+      "apps/web",
+      "GET",
+      "/dashboard/[team]",
+      "required",
+      "apps/web/app/(app)/dashboard/[team]/page.tsx:1",
+    ],
+    ["apps/web", "GET", "/api/orders", "required", "apps/web/app/api/orders/route.ts:3"],
+    ["apps/web", "POST", "/api/orders", "public", "apps/web/app/api/orders/route.ts:9"],
+    ["apps/web", "*", "/api/legacy", "public", "apps/web/pages/api/legacy.ts:1"],
+    // Effect HttpApi: group middleware covers only endpoints added before it; prefixes nest.
+    ["apps/billing", "GET", "/v2/invoices/:id", "required", "apps/billing/src/main.ts:6"],
+    ["apps/billing", "POST", "/v2/invoices/:id/pay", "required", "apps/billing/src/api.ts:11"],
+    ["apps/billing", "GET", "/v2/invoices/plans", "public", "apps/billing/src/main.ts:7"],
+  ])("%s %s %s is %s, handled at %s", (id, method, path, signIn, handler) => {
+    const found = route(id, method, path);
+
+    expect<string | undefined>(found?.signIn).toBe(signIn);
+    expect(found === undefined ? undefined : `${found.handler.file}:${found.handler.line}`).toBe(
+      handler
+    );
+  });
+
+  test("each route says which guard requires sign-in, and where", () => {
+    expect(route("apps/edge", "GET", "/admin/stats")?.reason).toBe(
+      "Guarded by bearerAuth (apps/edge/src/index.ts:7)"
+    );
+    expect(route("apps/web", "GET", "/dashboard/[team]")?.reason).toContain("middleware.ts");
+  });
+
+  test("Express settings reads and unmounted helpers aren't routes", () => {
+    expect(service("apps/api")?.routes.map((found) => `${found.method} ${found.path}`)).toEqual([
+      "GET /catalog",
+      "GET /health",
+      "GET /me",
+      "GET /orders",
+      "POST /orders/:id/refund",
+    ]);
+  });
+
+  test("Hono basePath and Clerk's protected-route matcher", async () => {
+    const [edge, web] = await scan({
+      "edge/package.json": JSON.stringify({ dependencies: { hono: "4" } }),
+      "edge/index.ts": `import { Hono } from "hono";
+const app = new Hono().basePath("/api");
+app.get("/ping", (c) => c.text("pong"));
+export default app;
+`,
+      "web/package.json": JSON.stringify({ dependencies: { next: "16" } }),
+      "web/src/middleware.ts": `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+const isProtectedRoute = createRouteMatcher(["/account(.*)"]);
+export default clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) await auth.protect();
+});
+`,
+      "web/src/app/account/page.tsx": "export default function Account() {}\n",
+      "web/src/app/pricing/page.tsx": "export default function Pricing() {}\n",
+    });
+
+    expect(edge?.routes.map((found) => found.path)).toEqual(["/api/ping"]);
+    expect(web?.routes.map((found) => [found.path, found.signIn])).toEqual([
+      ["/account", "required"],
+      ["/pricing", "public"],
+    ]);
+  });
+});
