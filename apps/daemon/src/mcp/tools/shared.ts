@@ -11,6 +11,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import { graphData } from "../../constellation/data.ts";
+import { encodeStatusTasks } from "../../constellation/statusJson.ts";
 import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
@@ -134,6 +135,15 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
   });
 };
 
+/** Status JSON: `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
+const statusJson = (result: ConstellationResult) =>
+  JSON.stringify({
+    tasks: encodeStatusTasks(result),
+    constellation: result.constellation,
+    projections: result.projections,
+    proposals: result.proposals,
+  });
+
 const resultText = (
   result: ConstellationResult,
   json: boolean,
@@ -143,7 +153,7 @@ const resultText = (
   content: [
     {
       type: "text",
-      text: `${summary ?? result.summary}\nRevision: ${result.revision}\n${json ? `${JSON.stringify({ constellation: result.constellation, projections: result.projections, proposals: result.proposals })}\n` : ""}Next: ${next ?? result.next}`,
+      text: `${summary ?? result.summary}\nRevision: ${result.revision}\n${json ? `${statusJson(result)}\n` : ""}Next: ${next ?? result.next}`,
     },
   ],
 });

@@ -18,6 +18,8 @@ const model = (id: string, patch: Partial<ModelData> = {}): ModelData => ({
   efforts: ["low", "medium", "high"],
   defaultEffort: "medium",
   isDefault: false,
+  security: false,
+  gate: null,
   ...patch,
 });
 

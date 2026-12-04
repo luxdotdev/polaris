@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Model, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Option, Scope } from "effect";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, result } from "./fakeClaude.ts";
 import { listClaudeModels } from "./models.ts";
@@ -144,10 +144,9 @@ describe("Claude Models", () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));
   });
 
-  test("an older Claude Code that refuses a control request still runs the Turn", async () => {
+  test("an older Claude Code that refuses an effort change still runs the Turn", async () => {
     const fake = new FakeClaude();
     fake.refuses.add("applyFlagSettings");
-    fake.refuses.add("setModel");
     const scope = Effect.runSync(Scope.make());
 
     const session = await Effect.runPromise(
@@ -175,6 +174,41 @@ describe("Claude Models", () => {
 
     expect(Exit.isSuccess(sent)).toBe(true);
     expect((await fake.nextInput(0)).message).toMatchObject({ role: "user" });
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  });
+
+  test("a Model switch Claude Code refuses fails the Turn; it never runs on the old Model", async () => {
+    const fake = new FakeClaude();
+    fake.refuses.add("setModel");
+    const scope = Effect.runSync(Scope.make());
+
+    const session = await Effect.runPromise(
+      makeClaudeDriver({ query: fake.query, claudePath })
+        .open({
+          sessionId: SessionId.make("s1"),
+          cwd: "/work",
+          permissionMode: "supervised",
+          model: "opus",
+          effort: null,
+          resumeCursor: null,
+        })
+        .pipe(Scope.provide(scope))
+    );
+
+    const sent = await Effect.runPromiseExit(
+      session.sendTurn({
+        turnId: TurnId.make("t1"),
+        prompt: "hi",
+        attachments: [],
+        model: "sonnet",
+        effort: null,
+      })
+    );
+
+    expect(Option.getOrUndefined(Exit.findErrorOption(sent))?.message).toBe(
+      "Claude Code couldn't switch to sonnet, so the Turn wasn't sent."
+    );
+    expect(fake.inputs).toEqual([]);
     await Effect.runPromise(Scope.close(scope, Exit.void));
   });
 });
