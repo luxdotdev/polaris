@@ -33,6 +33,7 @@ import {
   SessionId,
   SubagentId,
   TurnId,
+  VulnerabilityId,
   WorkspaceId,
   WorktreeId,
 } from "./ids.ts";
@@ -66,6 +67,7 @@ import {
   SummaryLayer,
   Walkthrough,
   Verdict,
+  Severity,
 } from "./review.ts";
 
 export const DomainEvent = Schema.TaggedUnion({
@@ -228,6 +230,13 @@ export const DomainEvent = Schema.TaggedUnion({
   },
   /** Adds Findings, or replaces those with the same id (a Reviewer follow-up revising one). */
   RiskFindingsRecorded: { summaryId: RiskSummaryId, findings: Schema.Array(RiskFinding) },
+  /** The Finding is on a change that fixes the Vulnerability: it points at it and takes its Severity. */
+  RiskFindingLinked: {
+    summaryId: RiskSummaryId,
+    findingId: RiskFindingId,
+    vulnerabilityId: VulnerabilityId,
+    severity: Severity,
+  },
   RiskFindingResolved: {
     summaryId: RiskSummaryId,
     findingId: RiskFindingId,
