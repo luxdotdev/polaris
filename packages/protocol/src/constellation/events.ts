@@ -22,8 +22,11 @@ import {
   EvidenceTier,
   FailureKind,
   HostResource,
+  LoopReading,
+  LoopStop,
   ResourceLease,
   Revision,
+  RoundNumber,
   StallAudit,
   Task,
   TaskDefinition,
@@ -42,6 +45,10 @@ const graph = { constellationId: ConstellationId, revision: Revision };
 const attempt = { ...graph, attemptId: AttemptId, attemptRevision: Revision };
 
 const task = { ...graph, taskId: TaskId, taskRevision: Revision };
+
+const loop = { ...graph, taskId: TaskId, round: RoundNumber, at: Timestamp };
+
+const loopActor = { by: Schema.Literals(["user", "lead"]), actor: optionalNullable(Actor) };
 
 /** Field sets shared with DomainEvent so persisted and streamed events use one codec. */
 export const constellationEventFields = {
@@ -120,6 +127,11 @@ export const constellationEventFields = {
     evidence: EvidenceTier,
     /** Absent on events written before Accept recorded its merge's findings. */
     findings: Schema.optionalKey(Schema.Array(ConstellationFinding)),
+    /**
+     * The labels of receipts that failed, kept only where a Loop's exit condition reads the
+     * Round's checks: there a failed check is accepted, and the Loop runs another Round.
+     */
+    failedChecks: Schema.optionalKey(Schema.Array(Schema.String)),
   },
   /** `by` is null on events written before it was recorded. */
   AttemptRejected: {
@@ -212,6 +224,32 @@ export const constellationEventFields = {
     text: Schema.NonEmptyString,
     actor: optionalNullable(Actor),
   },
+  /**
+   * The Daemon checked a Loop's exit condition after `round` (ADR 0122). `met` is decided from
+   * the reading; `after` is the Task whose acceptance completed the Round.
+   */
+  LoopChecked: {
+    ...loop,
+    reading: LoopReading,
+    met: Schema.Boolean,
+    after: Schema.NullOr(TaskId),
+  },
+  /** Round `round` began: the Loop's children are ready for new Attempts. Round 1 is implicit. */
+  LoopRoundStarted: loop,
+  /** The exit condition held after `round`: the Loop is done. */
+  LoopExited: loop,
+  /**
+   * The Loop stops for the Lead after `round`: it was the cap and the condition did not hold
+   * (`cap`), or the Daemon could not run the check (`check`).
+   */
+  LoopStopped: { ...loop, cause: LoopStop },
+  LoopCapRaised: { ...graph, taskId: TaskId, cap: RoundNumber, at: Timestamp, ...loopActor },
+  /** A Loop stopped on its check runs again: the Daemon checks `round` once more. */
+  LoopRecheckRequested: { ...loop, ...loopActor },
+  /** Ended early: no new Round starts, and running Attempts finish. */
+  LoopEnded: { ...loop, reason: optionalNullable(Schema.String), ...loopActor },
+  /** The Lead handed a stopped Loop up to the user. */
+  LoopHandedUp: { ...loop, reason: optionalNullable(Schema.String) },
   /** Journal the single automatic Continue; replay consumes its durable marker. */
   AttemptRecoveryContinued: {
     ...attempt,

@@ -144,6 +144,14 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     InspectionRecorded: hostEvent,
     InspectionEnded: hostEvent,
     AttemptRecoveryContinued: hostEvent,
+    LoopChecked: hostEvent,
+    LoopRoundStarted: hostEvent,
+    LoopExited: hostEvent,
+    LoopStopped: hostEvent,
+    LoopCapRaised: hostEvent,
+    LoopRecheckRequested: hostEvent,
+    LoopEnded: hostEvent,
+    LoopHandedUp: hostEvent,
     ResourceDeclared: hostEvent,
     ResourceRemoved: hostEvent,
     ResourceLeaseCanceled: hostEvent,
@@ -205,74 +213,13 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     QueuedTurnCancelled: bySessionId,
   });
 
-/**
- * Event types the Host stream leaves out: per-item output, checkpoints and
- * context usage only matter to a Client that has the session open.
- */
-export const sessionOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
-  "TurnItemCompleted",
-  "CheckpointRecorded",
-  "SessionContextUsed",
-  "SessionCompacted",
-];
-
-/**
- * Risk Summaries and Verdicts: recorded on the Host, but served by the
- * review RPCs (`review.watchRiskSummary`, `review.verdicts`), not the Host stream.
- */
-export const reviewOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
-  "RiskSummaryStarted",
-  "RiskSummaryLayerChanged",
-  "RiskFindingsRecorded",
-  "RiskFindingResolved",
-  "RiskSummaryEnded",
-  "VerdictRecorded",
-];
-
-/**
- * A Constellation's contents: served by its own `constellation.subscribe` stream. The Host
- * stream keeps only the events that change its listing (started, state, Lead).
- */
-export const constellationOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
-  "TaskDeclared",
-  "TaskEdited",
-  "TaskCanceled",
-  "TaskProposed",
-  "ProposalAccepted",
-  "ProposalDeclined",
-  "AttemptStarted",
-  "AttemptProgressed",
-  "AttemptClaimed",
-  "ClaimApproved",
-  "ClaimHandedUp",
-  "AttemptBlocked",
-  "AttemptUnblocked",
-  "AttemptNudged",
-  "AttemptAccepted",
-  "AttemptRejected",
-  "AttemptSettled",
-  "GatePromoted",
-  "NotificationQueued",
-  "LeadNotified",
-  "OperatorMessageSent",
-  "OperatorMessageResolved",
-  "PeerMessage",
-  "LogbookNoted",
-  "InspectionStarted",
-  "InspectionRecorded",
-  "InspectionEnded",
-  "AttemptRecoveryContinued",
-];
-
-/** Everything the Host stream leaves out. */
-export const hostOmittedEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
-  ...sessionOnlyEventTypes,
-  ...reviewOnlyEventTypes,
-  ...constellationOnlyEventTypes,
-];
-
-export const isHostStreamEvent = (event: DomainEvent): boolean =>
-  !hostOmittedEventTypes.includes(event._tag);
+export {
+  constellationOnlyEventTypes,
+  hostOmittedEventTypes,
+  isHostStreamEvent,
+  reviewOnlyEventTypes,
+  sessionOnlyEventTypes,
+} from "./hostStream.ts";
 
 export { approvalCapability, eventCapability, gatingCapabilities } from "./eventCapability.ts";
 
@@ -583,6 +530,14 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   InspectionRecorded: () => keep,
   InspectionEnded: () => keep,
   AttemptRecoveryContinued: () => keep,
+  LoopChecked: () => keep,
+  LoopRoundStarted: () => keep,
+  LoopExited: () => keep,
+  LoopStopped: () => keep,
+  LoopCapRaised: () => keep,
+  LoopRecheckRequested: () => keep,
+  LoopEnded: () => keep,
+  LoopHandedUp: () => keep,
   ResourceDeclared: resourceProjection,
   ResourceRemoved: resourceProjection,
   ResourceLeaseCanceled: resourceProjection,

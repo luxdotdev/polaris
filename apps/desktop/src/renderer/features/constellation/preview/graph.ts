@@ -508,6 +508,7 @@ export const c1Record = (
           criteria: [],
           suggested: null,
           inspect: null,
+          loop: null,
           group: B,
           parent: null,
         },

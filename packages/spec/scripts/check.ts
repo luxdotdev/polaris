@@ -756,6 +756,24 @@ simulateWitnessed(
   "leaseStep"
 );
 
+// A Loop needs a parent, a complete Round and a check in a row (ENG-1089).
+simulateWitnessed(
+  "current_constellations",
+  [
+    "witnessLoopRound",
+    "witnessLoopExited",
+    "witnessLoopChecksExit",
+    "witnessLoopCapped",
+    "witnessLoopUnchecked",
+    "witnessLoopEnded",
+    "witnessLoopRaised",
+    "witnessLoopHandedUp",
+    "witnessFixTask",
+  ],
+  "constellations.qnt",
+  "loopStep"
+);
+
 simulateWitnessed(
   "constellation_delivery_relay",
   ["witnessReconnectAck", "witnessRetry"],

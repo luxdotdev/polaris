@@ -399,6 +399,15 @@ const stepFor = (event: Event, at: string): Step =>
         ),
       AttemptRecoveryContinued: ({ attemptId, attemptRevision }) =>
         patchAttempt(attemptId, attemptRevision, () => ({})),
+      // Loops reach this fold with the Snapshot only: no Client view announces them yet.
+      LoopChecked: () => (r: ConstellationRecord) => r,
+      LoopRoundStarted: () => (r: ConstellationRecord) => r,
+      LoopExited: () => (r: ConstellationRecord) => r,
+      LoopStopped: () => (r: ConstellationRecord) => r,
+      LoopCapRaised: () => (r: ConstellationRecord) => r,
+      LoopRecheckRequested: () => (r: ConstellationRecord) => r,
+      LoopEnded: () => (r: ConstellationRecord) => r,
+      LoopHandedUp: () => (r: ConstellationRecord) => r,
     })
   );
 

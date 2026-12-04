@@ -1,0 +1,187 @@
+/**
+ * The Loop half of the independent reference fold (ADR 0122). It keeps a Round counter per
+ * Loop and throws when the log does something a Loop may not, without the decider's helpers.
+ */
+import { type ConstellationEvent, LoopReading } from "@polaris/protocol";
+import { Match } from "effect";
+import type { Reference, RefLoop } from "./constellation.reference.testing.ts";
+
+type LoopEvent = Extract<ConstellationEvent, { _tag: `Loop${string}` }>;
+
+const STOPPED = new Set(["capped", "unchecked"]);
+
+const fail = (what: string): never => {
+  throw new Error(`reference: ${what}`);
+};
+
+const under = (ref: Reference, loopId: string, taskId: string) => {
+  let parent = ref.tasks.get(taskId)?.parent ?? null;
+
+  while (parent !== null) {
+    if (parent === loopId) return true;
+    parent = ref.tasks.get(parent)?.parent ?? null;
+  }
+
+  return false;
+};
+
+/** The Loop that holds a Task, by ancestry. */
+export const referenceLoop = (ref: Reference, taskId: string): RefLoop | undefined =>
+  [...ref.loops.values()].find((loop) => under(ref, loop.taskId, taskId));
+
+/** The Tasks that run in a Loop's current Round: live leaves, less other Rounds' fix Tasks. */
+const roundLeaves = (ref: Reference, loop: RefLoop) =>
+  [...ref.tasks.values()].filter(
+    (task) =>
+      under(ref, loop.taskId, task.id) &&
+      !task.canceled &&
+      ![...ref.tasks.values()].some((child) => child.parent === task.id && !child.canceled) &&
+      (task.round === null || task.round === loop.round)
+  );
+
+const latestOn = (ref: Reference, taskId: string) =>
+  [...ref.attempts.values()].findLast((a) => a.taskId === taskId);
+
+export const referenceRoundComplete = (ref: Reference, loop: RefLoop) => {
+  const leaves = roundLeaves(ref, loop);
+
+  return (
+    leaves.length > 0 &&
+    leaves.every((task) => {
+      const attempt = latestOn(ref, task.id);
+
+      return attempt?.state === "accepted" && attempt.round === loop.round;
+    })
+  );
+};
+
+/** A fixed child's acceptance from an earlier Round does not count while the Loop counts Rounds. */
+export const referenceStale = (ref: Reference, taskId: string, round: number | null) => {
+  const loop = referenceLoop(ref, taskId);
+
+  return (
+    loop !== undefined &&
+    loop.status !== "ended" &&
+    ref.tasks.get(taskId)?.round === null &&
+    round !== loop.round
+  );
+};
+
+/** Declared Loops follow their Tasks: a new one opens Round 1 running. */
+export const syncReferenceLoops = (ref: Reference) => {
+  for (const task of ref.tasks.values()) {
+    const old = ref.loops.get(task.id);
+
+    if (task.cap === null) ref.loops.delete(task.id);
+    else if (old === undefined)
+      ref.loops.set(task.id, {
+        taskId: task.id,
+        cap: task.cap,
+        round: 1,
+        status: "running",
+        verdicts: new Map(),
+        handedUp: false,
+      });
+    else old.cap = task.cap;
+  }
+};
+
+const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopChecked" }>) => {
+  if (loop.status !== "running" || e.round !== loop.round || loop.verdicts.has(e.round))
+    fail("a Loop was checked outside its running, unchecked Round");
+
+  if (!referenceRoundComplete(ref, loop)) fail("a Loop was checked before its Round completed");
+
+  const ran = LoopReading.match(e.reading, {
+    Checks: () => true,
+    Command: (r) => r.exitCode !== null,
+    Count: (r) => r.count !== null,
+  });
+
+  if (e.met && !ran) fail("a check that did not run met its condition");
+  loop.verdicts.set(e.round, e.met ? "met" : ran ? "unmet" : "unrun");
+};
+
+const stopped = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopStopped" }>) => {
+  const verdict = loop.verdicts.get(e.round);
+
+  if (loop.status !== "running" || e.round !== loop.round) fail("a Loop stopped out of turn");
+
+  if (e.cause === "cap" && (verdict !== "unmet" || loop.round < loop.cap))
+    fail("a Loop stopped at its cap without an unmet check on its last Round");
+
+  if (e.cause === "check" && verdict !== "unrun") fail("a Loop stopped on a check that ran");
+  loop.status = e.cause === "cap" ? "capped" : "unchecked";
+};
+
+const roundStarted = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopRoundStarted" }>) => {
+  if (
+    loop.status !== "running" ||
+    e.round !== loop.round + 1 ||
+    e.round > loop.cap ||
+    loop.verdicts.get(loop.round) !== "unmet"
+  )
+    fail("a Round started without an unmet check under the cap");
+  loop.round = e.round;
+};
+
+const capRaised = (
+  ref: Reference,
+  loop: RefLoop,
+  e: Extract<LoopEvent, { _tag: "LoopCapRaised" }>
+) => {
+  if (e.cap <= loop.cap || loop.status === "exited" || loop.status === "ended")
+    fail("a cap was not raised, or was raised on a closed Loop");
+  loop.cap = e.cap;
+  const task = ref.tasks.get(e.taskId);
+
+  if (task !== undefined) task.cap = e.cap;
+
+  if (loop.status === "capped") loop.status = "running";
+
+  if (loop.status === "running") loop.handedUp = false;
+};
+
+const exited = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopExited" }>) => {
+  if (loop.status !== "running" || loop.verdicts.get(e.round) !== "met")
+    fail("a Loop exited without a met check");
+  loop.status = "exited";
+};
+
+const rechecked = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopRecheckRequested" }>) => {
+  if (loop.status !== "unchecked") fail("a recheck was asked of a Loop whose check ran");
+  loop.status = "running";
+  loop.handedUp = false;
+  loop.verdicts.delete(e.round);
+};
+
+const ended = (loop: RefLoop) => {
+  if (loop.status !== "running" && !STOPPED.has(loop.status)) fail("a closed Loop ended");
+  loop.status = "ended";
+  loop.handedUp = false;
+};
+
+const handedUp = (loop: RefLoop) => {
+  if (!STOPPED.has(loop.status) || loop.handedUp) fail("a Loop was handed up while running");
+  loop.handedUp = true;
+};
+
+export const foldReferenceLoop = (ref: Reference, e: LoopEvent) => {
+  const found = ref.loops.get(e.taskId);
+
+  if (found === undefined) return fail("a Loop event names no Loop");
+  const loop = found;
+
+  Match.value(e).pipe(
+    Match.tagsExhaustive({
+      LoopChecked: (event) => checked(ref, loop, event),
+      LoopRoundStarted: (event) => roundStarted(loop, event),
+      LoopExited: (event) => exited(loop, event),
+      LoopStopped: (event) => stopped(loop, event),
+      LoopCapRaised: (event) => capRaised(ref, loop, event),
+      LoopRecheckRequested: (event) => rechecked(loop, event),
+      LoopEnded: () => ended(loop),
+      LoopHandedUp: () => handedUp(loop),
+    })
+  );
+};

@@ -41,6 +41,47 @@ runtime does not provision Worktrees or start vendor processes. W/L must provide
 its preparation/startup callbacks and connect the liveness producer to their
 normalized Harness drain and durable delivery queue.
 
+## Loops
+
+A Loop is a Parent with an exit condition and a Round cap (ADR 0122): `Task.loop { until, cap }`, declared by `plan`. Each Round gives the Loop's fixed children new Attempts (`Attempt.round`); no edge is added or moved. Its status is `engine/loop.ts`'s machine, reached by folding the Loop's events (`loop/fold.ts` into `Constellation.loops`); nothing keeps an actor.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> running: plan (loop)
+    running --> running: LoopRoundStarted (unmet, under the cap)
+    running --> exited: LoopExited (the condition held)
+    running --> capped: LoopStopped (cap)
+    running --> unchecked: LoopStopped (check not run)
+    capped --> running: RaiseCap (starts the next Round)
+    unchecked --> running: Recheck
+    running --> ended: End
+    capped --> ended: End
+    unchecked --> ended: End
+    exited --> [*]
+    ended --> [*]
+```
+
+| Module | What |
+|---|---|
+| `loop/model.ts` | Pure reads of the fold: the Loop a Task sits in, a Round's Attempts, whether a Round is complete and its check due, what a reading means for a condition. |
+| `loop/plan.ts` | What a plan may do: one Loop per subtree with at least one Task, a definition and members that stay once Rounds began, and the Round a fix Task belongs to. |
+| `loop/decide.ts` | The check's outcome (exit, next Round, stop) and the `Loop` command: End, RaiseCap, Recheck (Lead or user) and HandUp (Lead). |
+| `loop/check.ts`, `loop/process.ts`, `loop/summary.ts` | Reading a condition on this Host: the command in the Loop's checkout, or a count. |
+| `loop/runner.ts`, `loop/host.ts` | The Daemon's side: delivery calls `refresh` on every graph event; one check runs per Loop and its reading is committed through the journal (`loopChecked`). |
+
+**Rounds.** A Round is complete when every live leaf under the Loop has its latest Attempt accepted in that Round. An acceptance from an earlier Round does not count while the Loop counts Rounds, so the children read ready again and the Lead dispatches them; a Gate behind the Loop waits until it exits or ends. A Task the Lead maps under a running Loop is a fix Task: it is stamped with the current Round (`Task.round`) and belongs to that Round alone. An ended Loop reads as a plain Parent.
+
+**Exit conditions**, read once per complete Round:
+
+- `Command`: run in the Loop's checkout (the lead branch's, as a Gate's) under the Host's shell with the allowlisted environment (ADR 0054), a 10-minute limit and the last 64 KB of output. Exit 0 meets it. `LoopChecked` records the exact command, the exit code and a short summary with a count when the output names one, so status reads "31 errors · was 48". It runs only when the Workspace is Trusted on this Host and the Lead's permission mode is `auto` or `full-access`; otherwise, and on a timeout or a failed start, it is recorded as not run.
+- `Count`: open Vulnerabilities at or above a Severity reaching a bound. `LoopChecks.count` is the store's seam; until a Host has one the reading is not run.
+- `Checks`: every check on the Round's accepted Claims passed, with at least one known outcome. Read from the fold in the commit of the Accept that completes the Round, so it needs no Daemon run.
+
+**Stops.** A reading that is not run stops the Loop `unchecked`; an unmet one at the cap stops it `capped`. Either queues a `Loop` notification, so the Lead gets a Turn, and the Loop projects `blocked`. The Lead raises the cap, rechecks, ends the Loop, or hands it up; a handed-up Loop is the user's (`attention.ts`, "needs your decision"), and leaving the stop clears the hand-up. Loop events, the `Loop` notification and the `constellation.loop` RPC require the `constellation.loops` capability.
+
+`constellation.loop.test.ts` covers the decider, `loop/*.test.ts` the checks, the runner and the capability gate, and `verification/constellation.loop.slow.test.ts` runs random sequences against a reference fold that counts Rounds on its own; its traces replay against the Quint spec (`packages/spec/README.md`).
+
 ## Inspection
 
 An Inspection is a step on a Claim's review (ADR 0119): `inspection/decide.ts` holds the decider
