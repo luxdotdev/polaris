@@ -125,6 +125,7 @@ export const RPC_CAPABILITIES = {
   "constellation.message": constellation,
   "constellation.status": constellation,
   "constellation.set_state": constellation,
+  "constellation.loop": "constellation.loops",
   "constellation.worker.block": constellation,
   "constellation.worker.claim": constellation,
   "constellation.worker.ask": constellation,

@@ -3,7 +3,8 @@ import {
   AttemptProgress,
   ConstellationProposal,
   type WorkerLiveness,
-  type ConstellationEvent,
+  Constellation,
+  ConstellationEvent,
   type ConstellationId,
   ConstellationStreamItem,
   type Sequence,
@@ -18,6 +19,7 @@ import {
   stampKey,
 } from "../store/constellation.ts";
 import type { EventStore } from "../store/EventStore.ts";
+import { graphData } from "./data.ts";
 import { finding, refusal } from "./decision.ts";
 import type { BranchStatusService } from "./transfers/branches.ts";
 import type { ConstellationLivenessService } from "./liveness.ts";
@@ -59,6 +61,23 @@ const mayReceive = (
 ) =>
   !Predicate.isTagged(event, "LogbookNoted") ||
   (record !== undefined && canReadLogbook(binding, record, event.taskId));
+
+/** The graph as this Client decodes it: a pending notification it has no tag for is left out. */
+const decodable = (graph: Constellation, decodes: (event: ConstellationEvent) => boolean) => {
+  const pendingNotifications = graph.pendingNotifications.filter((notification) =>
+    decodes(
+      ConstellationEvent.cases.NotificationQueued.make({
+        constellationId: graph.id,
+        revision: graph.revision,
+        notification,
+      })
+    )
+  );
+
+  return pendingNotifications.length === graph.pendingNotifications.length
+    ? graph
+    : new Constellation({ ...graphData(graph), pendingNotifications });
+};
 
 /** Subscribe before the cut, replay at the cut, then send only committed events beyond it. */
 export const subscribeConstellation = (
@@ -115,7 +134,7 @@ export const subscribeConstellation = (
         head.push(
           ConstellationStreamItem.cases.Snapshot.make({
             sequence: cut,
-            constellation: record.graph,
+            constellation: decodable(record.graph, decodes),
             projections: enrichProjections(record, facts, { fetchedAttempts: fetched }),
             ...journalOf(record),
           })

@@ -119,7 +119,7 @@ describe("projections", () => {
       constellationId: record.constellation.id,
       revision: 38,
       proposalId: proposed.proposalId,
-      task: { ...Struct.omit(proposed.task, []), revision: 1, canceled: false },
+      task: { ...Struct.omit(proposed.task, []), round: null, revision: 1, canceled: false },
     });
 
     const mapped = applyEnvelopes(

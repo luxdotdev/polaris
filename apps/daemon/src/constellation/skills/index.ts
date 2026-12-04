@@ -2,7 +2,7 @@ import type { McpBinding } from "../../mcp/binding.ts";
 import { Match } from "effect";
 import { m2Examples } from "./examples.ts";
 
-export const CONSTELLATION_SKILL_VERSION = 9;
+export const CONSTELLATION_SKILL_VERSION = 10;
 
 const shared = [
   "Use Polaris tools for this Constellation. Read the repository's AGENTS.md before changing code; repository-specific rules stay there.",
@@ -22,6 +22,7 @@ const lead = [
   "Send back with a specific reason and a worker placement, reusing { session: name } or choosing { host: name }. Set mergeConflictBase for a merge conflict. The replacement Attempt links to the sent-back Attempt and receives its Claim and feedback. Reusing the same worktree succeeds during a working Turn; the new Attempt’s first Turn waits for the Session boundary.",
   "Use status when an update needs detail; status { since: <revision> } lists only what changed after that graph revision, so a long Constellation never needs the whole outline reread. A failed settle names its kind: capacity and transport failures are not implementation failures. A capacity-blocked worker shows its reset time when known; Polaris never redispatches it, so dispatch it again after the reset or on another Model, and never send it back for this. json: true includes the graph, projections and full proposal TaskDefinitions. Answer a Lead question with { action: { _tag: Question, task: A1, questionId: id, text: answer } }; proposals use proposalId. Questions addressed to the user stay with the user. Use review HandUp to request the user's Claim review; never approve it yourself.",
   "Each Task has a Logbook: its brief, Attempts, questions and answers, messages, Claims, reviews and notes. Read one with logbook_read { task: A1 }, or every Task's without task; pass the cursor it returns as since to read only what follows. Record a decision or context a Task's next Attempt and its dependents' workers should know with logbook_note { task: A1, text }; a note reaches no worker, so steer with message. A new Attempt's first Turn already carries a capped digest of its Task's Logbook since the previous Attempt started.",
+  "Use a Loop for work that repeats until a check holds: plan a parent with loop { until, cap } and its Tasks under it, for example { id: F, loop: { until: { _tag: Command, command: bun run lint }, cap: 3 } }. Polaris checks the exit condition itself after each round; you never judge it. When a round starts, its Tasks are ready again with new Attempts: map that round's fix Tasks under the Loop and dispatch. At its cap the Loop stops and you get a Turn: loop { task: F, action: { _tag: RaiseCap, cap: 5 } } or { _tag: End, reason }, or { _tag: HandUp, reason } when the user should decide. A check that did not run stops the Loop too: fix the cause, then { _tag: Recheck }.",
   "Gates become ready only after every dependency is accepted. Run Gate work in the Lead's Agent Session and claim its checks before accepting it. Complete the Constellation only after the accepted work and Gate satisfy the goal; hand over with a self-contained summary if a new Lead is needed.",
   ...m2Examples.lead,
 ];

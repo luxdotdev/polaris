@@ -1,0 +1,251 @@
+import { setDefaultTimeout, test } from "bun:test";
+import {
+  Attempt,
+  AttemptCause,
+  AttemptId,
+  Claim,
+  Constellation,
+  ConstellationId,
+  ConstellationNotification,
+  ConstellationSettings,
+  ExitCondition,
+  LoopReading,
+  NotificationItem,
+  Task,
+  TaskId,
+} from "../../../protocol/src/constellation/domain.ts";
+import { DomainEvent } from "../../../protocol/src/events.ts";
+import { HostId, SessionId, WorkspaceId } from "../../../protocol/src/ids.ts";
+import type { ConstellationTrace } from "./index.ts";
+import { expectVerdicts } from "./harness.testing.ts";
+
+const host = HostId.make("lead-host");
+
+const lead = SessionId.make("lead");
+
+const worker = SessionId.make("worker");
+
+const constellationId = ConstellationId.make("graph");
+
+const E = DomainEvent.cases;
+
+const time = "2026-10-01T00:00:00Z";
+
+const graph = { constellationId, revision: 1 };
+
+const L = TaskId.make("L");
+
+const A = TaskId.make("A");
+
+const command = "bun run lint";
+
+const round = (n: number) => ({ ...graph, taskId: L, round: n, at: time });
+
+/** Loop L over Task A, running, with Round cap `cap`. */
+const started = (cap: number) => [
+  E.ConstellationStarted.make({
+    ...graph,
+    constellation: new Constellation({
+      id: constellationId,
+      workspaceId: WorkspaceId.make("workspace"),
+      hostId: host,
+      leadSessionId: lead,
+      name: "Graph",
+      state: "planning",
+      revision: 0,
+      settings: new ConstellationSettings({}),
+      tasks: [],
+      attempts: [],
+      pendingNotifications: [],
+      createdAt: time,
+      updatedAt: time,
+    }),
+  }),
+  E.TaskDeclared.make({
+    ...graph,
+    task: new Task({
+      id: L,
+      title: "L",
+      brief: "",
+      kind: "task",
+      loop: { until: ExitCondition.cases.Command.make({ command }), cap },
+      revision: 1,
+      canceled: false,
+    }),
+  }),
+  E.TaskDeclared.make({
+    ...graph,
+    task: new Task({
+      id: A,
+      title: "A",
+      brief: "Run A",
+      kind: "task",
+      parent: L,
+      revision: 1,
+      canceled: false,
+    }),
+  }),
+  E.ConstellationStateChanged.make({ ...graph, state: "running" }),
+];
+
+/** One Attempt on A from start to Accept, stamped with `stamp` as its Round. */
+const attempt = (id: string, stamp: number, previous: string | null) => {
+  const attemptId = AttemptId.make(id);
+  const target = { ...graph, attemptId, attemptRevision: 2 };
+  const head = `head-${id}`;
+
+  return [
+    E.AttemptStarted.make({
+      ...graph,
+      attempt: new Attempt({
+        id: attemptId,
+        taskId: A,
+        revision: 1,
+        cause:
+          previous === null
+            ? AttemptCause.cases.Initial.make({})
+            : AttemptCause.cases.Followup.make({ ref: AttemptId.make(previous) }),
+        by: lead,
+        sessionId: worker,
+        hostId: host,
+        worktree: "/temp/A",
+        branch: "polaris/graph/A",
+        base: "base",
+        state: "working",
+        round: stamp,
+        claimedAt: null,
+        approvedByUserAt: null,
+        handedUpAt: null,
+        handedUpReason: null,
+        nudgedAt: null,
+        startedAt: time,
+      }),
+    }),
+    E.AttemptClaimed.make({
+      ...target,
+      claim: new Claim({
+        branch: "polaris/graph/A",
+        head,
+        commits: [head],
+        receipts: [],
+        notDone: [],
+        followups: [],
+        questions: [],
+        outsideArea: [],
+        decisions: [],
+        summary: "Done",
+      }),
+    }),
+    E.NotificationQueued.make({
+      ...graph,
+      notification: new ConstellationNotification({
+        id: `settle-${id}`,
+        queuedAt: time,
+        item: NotificationItem.cases.Settled.make({ attemptId, state: "review" }),
+      }),
+    }),
+    E.AttemptAccepted.make({ ...target, mergedHead: head, receipts: [], evidence: "asserted" }),
+  ];
+};
+
+const checked = (n: number, exitCode: number | null) =>
+  E.LoopChecked.make({
+    ...round(n),
+    reading: LoopReading.cases.Command.make({ command, exitCode, summary: "", count: null }),
+    met: exitCode === 0,
+    after: A,
+  });
+
+const told = (id: string, n: number, outcome: "round" | "exited" | "capped" | "unchecked") =>
+  E.NotificationQueued.make({
+    ...graph,
+    notification: new ConstellationNotification({
+      id,
+      queuedAt: time,
+      item: NotificationItem.cases.Loop.make({ taskId: L, round: n, outcome }),
+    }),
+  });
+
+const next = (n: number) => [
+  checked(n, 1),
+  E.LoopRoundStarted.make(round(n + 1)),
+  told(`r${n}`, n + 1, "round"),
+];
+
+const capped = (n: number) => [
+  checked(n, 1),
+  E.LoopStopped.make({ ...round(n), cause: "cap" }),
+  told(`c${n}`, n, "capped"),
+];
+
+const batch = (events: ReadonlyArray<DomainEvent>) => ({ hostId: host, events });
+
+const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
+  version: 1,
+  ownerHostId: host,
+  batches,
+});
+
+setDefaultTimeout(600_000);
+
+test("Loops replay against complete Rounds, the cap and each Attempt's Round", async () => {
+  const one = [batch(started(2)), batch(attempt("a1", 1, null))];
+  const two = [...one, batch(next(1)), batch(attempt("a2", 2, "a1"))];
+
+  await expectVerdicts([
+    ["an unmet check starts Round 2 with a new Attempt", trace(two), true],
+    [
+      "a met check exits the Loop",
+      trace([...one, batch([checked(1, 0), E.LoopExited.make(round(1)), told("x", 1, "exited")])]),
+      true,
+    ],
+    [
+      "a check before the Round's Task is accepted",
+      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), batch(next(1))]),
+      false,
+    ],
+    [
+      "a second check of a Round with no new Attempt",
+      trace([...one, batch(next(1)), batch(capped(2))]),
+      false,
+    ],
+    [
+      "an exit on a check that did not pass",
+      trace([...one, batch([checked(1, 1), E.LoopExited.make(round(1)), told("x", 1, "exited")])]),
+      false,
+    ],
+    [
+      "a Round past the cap",
+      trace([batch(started(1)), batch(attempt("a1", 1, null)), batch(next(1))]),
+      false,
+    ],
+    [
+      "an Attempt stamped with the Round before",
+      trace([...one, batch(next(1)), batch(attempt("a2", 1, "a1"))]),
+      false,
+    ],
+    [
+      "a raised cap runs the Round the old cap stopped",
+      trace([
+        ...two,
+        batch(capped(2)),
+        batch([
+          E.LoopCapRaised.make({ ...graph, taskId: L, cap: 3, at: time, by: "user" }),
+          E.LoopRoundStarted.make(round(3)),
+          told("r2", 3, "round"),
+        ]),
+        batch(attempt("a3", 3, "a2")),
+      ]),
+      true,
+    ],
+    [
+      "a Round started on an ended Loop",
+      trace([
+        ...one,
+        batch([E.LoopEnded.make({ ...round(1), by: "lead" })]),
+        batch([E.LoopCapRaised.make({ ...graph, taskId: L, cap: 5, at: time, by: "user" })]),
+      ]),
+      false,
+    ],
+  ]);
+});

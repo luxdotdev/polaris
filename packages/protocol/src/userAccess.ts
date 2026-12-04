@@ -287,6 +287,7 @@ export const USER_RPCS = {
   "constellation.repository.prepare": "user",
   "constellation.review": "user",
   "constellation.set_state": "user",
+  "constellation.loop": "user",
   "constellation.stats": "any",
   "constellation.status": "any",
   "constellation.subscribe": "any",

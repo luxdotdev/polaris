@@ -3,8 +3,10 @@ import {
   type DomainEvent,
   type AttemptId,
   type FailureKind,
+  type LoopReading,
   type SessionId,
   type StallAudit,
+  type TaskId,
   type TurnId,
   NotificationItem,
   inspecting,
@@ -17,6 +19,8 @@ import { connectionObserved, inputDelivered, handoverCompleted } from "./journal
 import { currentAttempt } from "./attempts.ts";
 import { endInspection } from "./inspection/decide.ts";
 import { GraphDecision, refusal } from "./decision.ts";
+import { advanceLoops, loopChecked } from "./loop/decide.ts";
+import { promote } from "./promote.ts";
 import { auditIsNew } from "./stall.ts";
 
 /** Trusted Daemon inputs; these are never accepted from an RPC payload. */
@@ -65,6 +69,13 @@ export type ConstellationJournalInput =
       readonly attemptId: AttemptId;
       readonly inspectionId: string;
       readonly reason: string;
+    }
+  /** The Daemon's reading of a Loop's command or count after a Round (ADR 0122). */
+  | {
+      readonly type: "loopChecked";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly reading: LoopReading;
     }
   | {
       readonly type: "recoveryContinued";
@@ -355,6 +366,15 @@ export const decideConstellationJournal = (
     case "inspectionLost":
       inspectionLost(d, input);
       break;
+    case "loopChecked":
+      loopChecked(d, input);
+      break;
+  }
+
+  // An exit can complete a Loop's dependents, as an Accept does.
+  if (d.findings.length === 0 && input.type === "loopChecked") {
+    advanceLoops(d);
+    promote(d);
   }
 
   return d.findings.length > 0

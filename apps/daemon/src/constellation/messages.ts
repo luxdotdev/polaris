@@ -4,6 +4,7 @@ import type { GraphCommand } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
+import { fixRound } from "./loop/plan.ts";
 import { validateGraph, validateTaskId } from "./plan.ts";
 
 /** Who an operator message is from: the binding is the user's or the Lead's. */
@@ -88,7 +89,14 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
       return;
     }
 
-    const task = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
+    const drafted = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
+
+    const task = new Task({
+      ...taskData(proposal.task),
+      round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
+      revision: 0,
+      canceled: false,
+    });
 
     validateTaskId(
       d,

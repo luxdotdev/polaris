@@ -273,6 +273,7 @@ export const RPC_GRANTS = {
   "constellation.repository.prepare": "client",
   "constellation.review": "client",
   "constellation.set_state": "client",
+  "constellation.loop": "client",
   "constellation.stats": "client",
   "constellation.status": "client",
   "constellation.subscribe": "client",

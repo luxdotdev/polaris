@@ -7,7 +7,8 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import type { GraphCommand } from "../engine/constellation.inputs.ts";
-import { patchedTaskData, taskData } from "./data.ts";
+import { declaredTaskData, patchedTaskData, taskData } from "./data.ts";
+import { stampRounds, validateLoops } from "./loop/plan.ts";
 import { GraphDecision } from "./decision.ts";
 import { cancelBlockTarget } from "./blocked.ts";
 import { latestAttempt } from "./projections.ts";
@@ -49,6 +50,7 @@ export const validateTaskId = (d: GraphDecision, id: string, fix: string) => {
 /** Validate the resulting graph, so forward references and removing a dependency in the same batch work. */
 export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   validateParents(d, tasks);
+  validateLoops(d, tasks);
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks.filter((t) => !t.canceled)) {
@@ -85,6 +87,7 @@ const suggestedId = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, "-");
 export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
   const candidate = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
   const changed = new Set<TaskId>();
+  const added = new Set<TaskId>();
   const cancelRoots = new Set<TaskId>();
 
   for (const op of command.operations) {
@@ -115,7 +118,10 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
             `Task ${id} already exists`,
             `Edit ${id} at revision ${current.revision}.`
           );
-        else candidate.set(id, new Task({ ...taskData(task), revision: 0, canceled: false }));
+        else {
+          added.add(id);
+          candidate.set(id, new Task({ ...taskData(task), revision: 0, canceled: false }));
+        }
       },
       Edit: ({ task, revision }) => {
         if (current === undefined)
@@ -177,13 +183,14 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
       );
   }
 
+  stampRounds(d.record.graph, candidate, added);
   const cancellations = cancelSubtrees(d, candidate, cancelRoots);
   const declarations = new Map(candidate);
 
   for (const task of cancellations)
     candidate.set(
       task.id,
-      new Task({ ...taskData(task), revision: task.revision + 1, canceled: true })
+      new Task({ ...declaredTaskData(task), revision: task.revision + 1, canceled: true })
     );
   validateGraph(d, [...candidate.values()]);
 

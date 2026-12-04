@@ -63,6 +63,7 @@ export const LEAD_TOOL_NAMES = [
   "review",
   "answer",
   "message",
+  "loop",
   "logbook_read",
   "logbook_note",
   "status",

@@ -335,6 +335,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "constellation",
   "constellation.defaults",
   "constellation.logbook",
+  "constellation.loops",
   "extensions",
   "remote-access",
   "host.restart",
