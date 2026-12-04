@@ -19,6 +19,12 @@ directly. It shares the Severity names with Risk Findings but weighs impact by w
 Risk Finding on the change that fixes a Vulnerability links to it and takes its Severity. Fixed is set
 only by a later Sweep on a different Harness or Model from the fix; only the user dismisses.
 
+The status rules hold in the Daemon's decider, and the events carry what it decided (`reopens`); a
+fold decides no status. They fail closed where the Daemon can't know: on one Harness, a Model that is
+unknown, or named only by an alias the Harness resolves, never counts as different (ENG-1099). A
+merge changes a status only as a reopening would, and neither a merge nor a record lowers a Severity.
+A find reopens a Fixed Vulnerability only from a Sweep started after the one that confirmed its fix.
+
 ## Considered Options
 
 - Widening Risk Finding to cover code outside a change: one record type, but the Risk Summary would
