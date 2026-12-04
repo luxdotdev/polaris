@@ -3,12 +3,14 @@ import "../test/dom.testing.ts";
 import "../app/slots.tsx";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
+import { applyPreset, DEFAULT_VIEWS } from "../../shared/views.ts";
+import { saveViews } from "../features/settings/index.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
@@ -136,4 +138,53 @@ test("with the traces capability, ⌘5 opens Traces", () => {
   expect(tracesTab().hasAttribute("disabled")).toBe(false);
   press(commands, "Digit5");
   expect(selected()).toEqual(["Traces"]);
+});
+
+describe("views (Settings → Views)", () => {
+  afterEach(() => {
+    act(() => void saveViews(DEFAULT_VIEWS));
+  });
+
+  const press = (digit: number) => ({
+    code: `Digit${digit}`,
+    metaKey: true,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    typing: false,
+  });
+
+  test("the switch holds the preset's views, numbered ⌘1–⌘n by position", () => {
+    const { navigation, commands } = mount();
+
+    act(() => void saveViews(applyPreset("security")));
+
+    expect(tabs().map((tab) => tab.textContent)).toEqual([
+      "Orchestrate",
+      "Review",
+      "Edit",
+      "Vulnerabilities",
+      "Exposure",
+    ]);
+    act(() => void commands.handleKey(press(4)));
+    expect(navigation.store.getState().mode).toBe("vulnerabilities");
+    act(() => void commands.handleKey(press(6)));
+    expect(navigation.store.getState().mode).toBe("vulnerabilities");
+  });
+
+  test("the palette still opens a hidden view, dashed at the end until the user leaves it", () => {
+    const { navigation, commands } = mount();
+
+    act(() => void saveViews(applyPreset("minimal")));
+    act(() => void commands.run("view.traces"));
+
+    expect(navigation.store.getState().mode).toBe("traces");
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Orchestrate", "Edit", "Traces"]);
+    expect(selected()).toEqual(["Traces"]);
+    expect(tabs().at(-1)?.className).toContain("border-dashed");
+
+    act(() => void commands.handleKey(press(2)));
+
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Orchestrate", "Edit"]);
+  });
 });
