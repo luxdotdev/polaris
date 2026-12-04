@@ -86,6 +86,19 @@ export const listingOf = (state: ModelsState): Listing => ({
   state: state.loading ? "loading" : state.error === null ? "answered" : "failed",
 });
 
-/** The latest listing, waiting for it when none has answered yet or a refresh is under way. */
-export const currentListing = async (hostKey: string, harness: HarnessKind): Promise<Listing> =>
-  listingOf(await fetchModels(hostKey, harness, false));
+/**
+ * The newest listing, waiting for it when none has answered yet or a refresh is under way. A
+ * refresh started during the wait supersedes what was awaited, so it waits again for that one.
+ */
+export const currentListing = async (hostKey: string, harness: HarnessKind): Promise<Listing> => {
+  const key = listingKey(hostKey, harness);
+
+  for (;;) {
+    const request = fetchModels(hostKey, harness, false);
+    const state = await request;
+    const newest = requests.get(key);
+
+    // A failed newest request is dropped, so there's nothing newer to wait for.
+    if (newest === request || newest === undefined) return listingOf(state);
+  }
+};

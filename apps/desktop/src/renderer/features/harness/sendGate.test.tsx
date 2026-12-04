@@ -20,6 +20,7 @@ import { openAsSession } from "../editor-inline/data/openAsSession.ts";
 import { send } from "../session/dispatch.ts";
 import { forkCommand } from "../session/model/intent.ts";
 import { startAgent } from "../traces/ui/setup/actions.ts";
+import { fetchModels } from "./listings.ts";
 import { useHarnessModels } from "./live.ts";
 import { connectModelGate } from "./sendGate.ts";
 
@@ -242,3 +243,31 @@ test.each([
     expect(dispatched(bridge)).toEqual(sent);
   }
 );
+
+test("a send waiting on a listing that a refresh supersedes decides on the refresh's answer", async () => {
+  const { hostKey, bridge } = host("granted", SOL.id);
+  const answers: Array<(daybreak: DaybreakAccess) => void> = [];
+
+  bridge.answer(
+    "harness.models",
+    (input) =>
+      new Promise((resolve) =>
+        answers.push((daybreak) =>
+          resolve({ ok: true, value: listing(input.harness, daybreak, "unknown") })
+        )
+      )
+  );
+
+  // The send waits on the first listing; a refresh starts before it answers and answers first.
+  const sending = switchToDaybreak(hostKey);
+
+  await Bun.sleep(1);
+  void fetchModels(hostKey, "codex", true);
+  await Bun.sleep(1);
+  answers[1]?.("notGranted");
+  await Bun.sleep(1);
+  answers[0]?.("granted");
+
+  expect(await sending).toBe(false);
+  expect(dispatched(bridge)).toEqual([]);
+});

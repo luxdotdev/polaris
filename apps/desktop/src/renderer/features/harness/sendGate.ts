@@ -1,7 +1,7 @@
 /**
  * The access check at the send boundary (ENG-1084): every command the Desktop App sends that
- * carries a Model (a new session, a Model switch, a Fork) passes here first, whichever view sent
- * it. A Model the Harness account can't run is refused with the Daemon's words and never sent.
+ * carries a Model (a new session, a Model switch, a Fork) and every feed that runs one (an inline
+ * proposal, a commit message) passes here first. A Model the account can't run is never sent.
  */
 import type { Command, HarnessKind, ModelGate } from "@polaris/protocol";
 import { Match } from "effect";
@@ -50,16 +50,56 @@ const sentModel = (hostKey: string, command: Command): Sent | null =>
   );
 
 /**
- * Why `command` can't be sent: the account can't run the Model it carries. Null, at once, for a
- * command with no gated Model, so every other command still leaves without waiting.
+ * Why the account can't run `model` on this Host's `harness` (its gate's Harness when unknown),
+ * from the newest listing. Null, at once, for a Model no gate holds, so its send never waits.
  */
+export const accessRefusal = (
+  hostKey: string,
+  harness: HarnessKind | undefined,
+  model: string | null
+): Promise<string | null> | null => {
+  const gate = gateOfId(model);
+
+  if (gate === null) return null;
+
+  return currentListing(hostKey, harness ?? HARNESS_OF_GATE[gate]).then((listing) =>
+    refusal(listing, model)
+  );
+};
+
+/** Why `command` can't be sent: the account can't run the Model it carries. */
 export const modelRefusal = (hostKey: string, command: Command): Promise<string | null> | null => {
   const sent = sentModel(hostKey, command);
-  const gate = sent === null ? null : gateOfId(sent.model);
 
-  if (sent === null || gate === null) return null;
+  return sent === null ? null : accessRefusal(hostKey, sent.harness, sent.model);
+};
 
-  return currentListing(hostKey, sent.harness ?? HARNESS_OF_GATE[gate]).then((listing) =>
-    refusal(listing, sent.model)
-  );
+/**
+ * Opens a feed that runs `model` (`inline.propose`, `commit.suggestMessage`) only once the
+ * account may run it; else `refused` gets the Daemon's words. The returned stop works throughout.
+ */
+export const whenGranted = (
+  hostKey: string,
+  harness: HarnessKind,
+  model: string | null,
+  open: () => () => void,
+  refused: (message: string) => void
+): (() => void) => {
+  const checking = accessRefusal(hostKey, harness, model);
+
+  if (checking === null) return open();
+  let stopped = false;
+  let close: (() => void) | null = null;
+
+  void checking.then((denied) => {
+    if (stopped) return;
+
+    if (denied === null) close = open();
+    else refused(denied);
+  });
+
+  return () => {
+    stopped = true;
+    close?.();
+  };
 };

@@ -15,7 +15,7 @@ export {
 
 export { harnessBackgroundsCommands } from "./listings.ts";
 
-export { connectModelGate, modelRefusal } from "./sendGate.ts";
+export { connectModelGate, modelRefusal, whenGranted } from "./sendGate.ts";
 
 export { limitAge } from "./model/limits.ts";
 
