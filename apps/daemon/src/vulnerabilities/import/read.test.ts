@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { Effect, Result } from "effect";
 import { loadImport } from "./index.ts";
 import { FIXTURES, log } from "./import.testing.ts";
@@ -159,7 +159,24 @@ describe("an import is refused whole", () => {
     );
     symlinkSync(join(elsewhere, "real-scan"), join(scans, "via"));
 
-    expect(await refusal(join(scans, "via", "findings.json"), [scans])).toContain("outside");
+    expect(await refusal(join(scans, "via", "findings.json"), [scans])).toContain("symlink");
+  });
+
+  test("a root a user's symlink redirects, at it or above it, allows nothing", async () => {
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    cpSync(join(FIXTURES, "semgrep.sarif"), join(elsewhere, "report.sarif"));
+    const report = join(elsewhere, "report.sarif");
+
+    // Beneath a root the system's own symlinks lead to (macOS's /var), the report is read.
+    expect(Result.isSuccess(await load(report, [elsewhere]))).toBe(true);
+
+    symlinkSync(sep, join(dir, "scans"));
+    expect(await refusal(report, [join(dir, "scans")])).toContain("outside");
+
+    symlinkSync(sep, join(dir, "home"));
+    const redirected = join(dir, "home", elsewhere);
+    expect(await refusal(join(redirected, "report.sarif"), [redirected])).toContain("outside");
   });
 
   test("nothing at the path", async () => {
