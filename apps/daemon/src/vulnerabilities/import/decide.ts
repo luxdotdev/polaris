@@ -18,11 +18,10 @@ import {
   VulnerabilityId,
   VulnerabilityImport,
   VulnerabilityLink,
-  VulnerabilityList,
   VulnerabilityLocation,
   VulnerabilityRefused,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import {
   foldVulnerabilityEvent,
   listed,
@@ -32,12 +31,8 @@ import {
 } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
-import {
-  IMPORT_LIMITS,
-  type ImportedRecord,
-  type ImportedReport,
-  importRefused,
-} from "./report.ts";
+import { budgetRefusal } from "../listSize.ts";
+import type { ImportedRecord, ImportedReport } from "./report.ts";
 
 const events = DomainEvent.cases;
 
@@ -197,32 +192,6 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
   if (own) suppress(d, decided, sweep, target.id, record);
 };
 
-const encodeList = Schema.encodeSync(VulnerabilityList);
-
-/** The Workspace's list as a feed's snapshot sends it, in bytes of JSON. */
-export const listBytes = (book: VulnerabilityBook) =>
-  Buffer.byteLength(
-    JSON.stringify(
-      encodeList(
-        new VulnerabilityList({ vulnerabilities: listed(book), sweeps: [...book.sweeps.values()] })
-      )
-    )
-  );
-
-const MiB = 1024 * 1024;
-
-/** The import refused when the Workspace's list after it would pass `IMPORT_LIMITS.listBytes`. */
-const oversized = (book: VulnerabilityBook) => {
-  const bytes = listBytes(book);
-
-  if (bytes <= IMPORT_LIMITS.listBytes) return null;
-
-  return importRefused(
-    `With this report, the Workspace's Vulnerabilities would be ${(bytes / MiB).toFixed(1)} MiB as Clients receive them; an import keeps them under ${IMPORT_LIMITS.listBytes / MiB} MiB`,
-    "Nothing of it was imported. Filter the report to fewer results, then import it again."
-  );
-};
-
 /**
  * Open records the report no longer finds: those it marks absent, and, for a complete report,
  * those an earlier import of the same analysis found.
@@ -307,7 +276,8 @@ export const decideImport = (
     if (sweep !== undefined && checkFix(v, sweep) === "verified")
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
-  const refused = oversized(decided.book);
+  // A feed's snapshot carries the whole list in one frame.
+  const refused = budgetRefusal(decided.book, "E-IMPORT");
 
   return refused === null ? Effect.succeed(decided.events) : Effect.fail(refused);
 };
