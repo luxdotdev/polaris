@@ -1,6 +1,6 @@
 /**
  * Picking a Model for a running session (DESIGN.md Harness picker): `SetModel` between Turns,
- * else a Fork. Every pick, `/model` and `/fast` goes through `onModel`, behind the access check.
+ * else a Fork. `dispatch` refuses a Model the account can't run (`harness/sendGate.ts`).
  */
 import { Commands, newSessionId } from "../../../commands.ts";
 import type { SessionData } from "../../../store/plain.ts";
@@ -68,8 +68,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
     });
   };
 
-  // Every Model this session sends (picker, /model, /fast, a Fork on it) passes the access check.
-  const onModel = access.gate("Couldn't switch", (choice: ModelChoice) => {
+  const onModel = (choice: ModelChoice) => {
     if (change.kind === "set")
       void send(
         hostKey,
@@ -77,7 +76,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
         "Couldn't switch"
       );
     else if (change.kind === "fork") fork(session.harness, choice);
-  });
+  };
 
   const blocked = change.kind === "blocked" ? change.reason : undefined;
 

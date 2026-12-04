@@ -15,7 +15,8 @@ import {
 import { useRef, useState } from "react";
 import { useHost } from "../../session/hooks.ts";
 import { gateModel } from "../granted.ts";
-import { listingOf, useAvailability, useHarnessModels } from "../live.ts";
+import { listingOf } from "../listings.ts";
+import { useAvailability, useHarnessModels } from "../live.ts";
 import {
   choose,
   effortFor,

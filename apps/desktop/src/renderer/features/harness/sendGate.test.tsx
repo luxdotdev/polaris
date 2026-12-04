@@ -1,0 +1,244 @@
+import "../../test/dom.testing.ts";
+import {
+  type AgentSession,
+  type Command,
+  type DaybreakAccess,
+  ModelId,
+  SessionId,
+  TurnId,
+  WorkspaceId,
+} from "@polaris/protocol";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, expect, test } from "bun:test";
+import { createStore } from "zustand/vanilla";
+import { Commands, newSessionId, Placement } from "../../commands.ts";
+import { hostModel, hostView } from "../../routes/fixtures.testing.ts";
+import { type AppState, initialState } from "../../store/store.ts";
+import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
+import { openAsSession } from "../editor-inline/data/openAsSession.ts";
+import { send } from "../session/dispatch.ts";
+import { forkCommand } from "../session/model/intent.ts";
+import { startAgent } from "../traces/ui/setup/actions.ts";
+import { useHarnessModels } from "./live.ts";
+import { connectModelGate } from "./sendGate.ts";
+
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+  connectModelGate(null);
+});
+
+const DAYBREAK = "gpt-daybreak-blue-latest";
+
+const SOL = {
+  id: "gpt-6.1-sol",
+  name: "GPT-6.1-Sol",
+  description: null,
+  efforts: ["low", "medium", "high"],
+  defaultEffort: "medium",
+  isDefault: true,
+  security: false,
+  gate: null,
+};
+
+const listing = (harness: string, daybreak: DaybreakAccess, cvp: "granted" | "unknown") => ({
+  harness,
+  // codex/models.ts leaves Daybreak Blue out of a catalog that hasn't granted it.
+  models:
+    daybreak === "granted" ? [SOL, { ...SOL, id: DAYBREAK, gate: "daybreak" as const }] : [SOL],
+  switchesModel: true,
+  backgroundsCommands: false,
+  runsShellCommands: false,
+  steersAttachments: false,
+  access: { daybreak, cvp },
+  fetchedAt: "2026-12-04T00:00:00.000Z",
+});
+
+let hosts = 0;
+
+/** A Host with one Codex session on `model`, its Models answering with `daybreak` access. */
+const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK) => {
+  hosts += 1;
+  const hostKey = `boundary-${hosts}`;
+  const bridge = installFakeBridge();
+  const base = hostModel([{ id: "w1", sessions: [{ id: "s1", state: "idle" }] }]);
+  const entry = base.sessions.get("s1");
+
+  if (entry === undefined) throw new Error("the fixture has a session");
+  const session: AgentSession = { ...entry.session, harness: "codex", model, effort: "high" };
+
+  bridge.answer("harness.models", (input) => ({
+    ok: true,
+    value: listing(input.harness, input.harness === "codex" ? daybreak : "unknown", "unknown"),
+  }));
+  bridge.answerOk("dispatch", { sequence: null });
+
+  connectModelGate(
+    createStore<AppState>(() => ({
+      ...initialState,
+      hosts: [hostView(hostKey)],
+      hostModels: {
+        [hostKey]: { ...base, sessions: new Map([["s1", { ...entry, session }]]) },
+      },
+    }))
+  );
+
+  return { hostKey, bridge, session };
+};
+
+/** What reached the Daemon: each command's tag and the Model it named. */
+const dispatched = (bridge: FakeBridge): ReadonlyArray<ReadonlyArray<string | null>> =>
+  bridge
+    .sent("dispatch")
+    .map(({ command }) => [command._tag, "model" in command ? command.model : null]);
+
+const settle = () =>
+  act(async () => {
+    await Bun.sleep(5);
+  });
+
+test.each([
+  ["notGranted", []],
+  ["granted", [["StartSession", DAYBREAK]]],
+] as const)(
+  "Traces setup copying a session's Daybreak Blue, %s, sends %j",
+  async (daybreak, sent) => {
+    const { hostKey, bridge, session } = host(daybreak);
+
+    const started = await startAgent(
+      { hostKey, workspaceId: "w1", session, placement: Placement.InPlace() },
+      "Set up tracing"
+    );
+
+    expect(started === null).toBe(sent.length === 0);
+    expect(dispatched(bridge)).toEqual(sent);
+  }
+);
+
+const fork = (hostKey: string, harness: string, model: string | null) =>
+  send(
+    hostKey,
+    forkCommand({
+      sessionId: newSessionId(),
+      fromSessionId: SessionId.make("s1"),
+      fromTurnId: TurnId.make("t1"),
+      harness,
+      model: model === null ? null : ModelId.make(model),
+      effort: null,
+    }),
+    "Couldn't fork"
+  );
+
+test("a Fork that keeps its parent's Daybreak Blue is refused when the account isn't granted it", async () => {
+  const { hostKey, bridge } = host("notGranted");
+
+  expect(await fork(hostKey, "codex", null)).toBe(false);
+  expect(dispatched(bridge)).toEqual([]);
+});
+
+test("the same Fork onto a Model the account can run, or onto another Harness, is sent", async () => {
+  const { hostKey, bridge } = host("notGranted");
+
+  expect(await fork(hostKey, "codex", SOL.id)).toBe(true);
+  expect(await fork(hostKey, "claude", null)).toBe(true);
+  expect(dispatched(bridge)).toEqual([
+    ["ForkSession", SOL.id],
+    ["ForkSession", null],
+  ]);
+});
+
+test("Open as session from an inline edit with a refused Model starts nothing", async () => {
+  const { hostKey, bridge } = host("notGranted", null);
+
+  bridge.refuse("attachments.stage", { code: "Unsupported", message: "not in this test" });
+  bridge.answerOk("settings.getSessionDefaults", {});
+
+  const started = await openAsSession(
+    hostKey,
+    {
+      workspaceId: WorkspaceId.make("w1"),
+      path: "src/auth.ts",
+      content: "export const check = () => true;\n",
+      selection: { from: 0, to: 10 },
+      prompt: "Harden this",
+      harness: "codex",
+      model: ModelId.make(DAYBREAK),
+      effort: null,
+    },
+    null,
+    null
+  );
+
+  expect(started).toBeNull();
+  expect(dispatched(bridge)).toEqual([]);
+});
+
+test("Claude Code's mythos alias isn't sent from an account whose listing didn't grant CVP", async () => {
+  const { hostKey, bridge } = host("unknown", null);
+
+  const start: Command = Commands.StartSession({
+    sessionId: newSessionId(),
+    workspaceId: WorkspaceId.make("w1"),
+    harness: "claude",
+    placement: Placement.InPlace(),
+    permissionMode: "auto",
+    model: ModelId.make("mythos"),
+    effort: null,
+    prompt: "Audit",
+    attachments: [],
+  });
+
+  expect(await send(hostKey, start, "Couldn't start the session")).toBe(false);
+  expect(dispatched(bridge)).toEqual([]);
+});
+
+test("a command carrying no gated Model goes straight out, without asking for the Models", async () => {
+  const { hostKey, bridge } = host("notGranted", SOL.id);
+
+  await send(
+    hostKey,
+    Commands.SetModel({
+      sessionId: SessionId.make("s1"),
+      model: ModelId.make(SOL.id),
+      effort: null,
+    }),
+    "Couldn't switch"
+  );
+  expect(dispatched(bridge)).toEqual([["SetModel", SOL.id]]);
+  expect(bridge.sent("harness.models")).toEqual([]);
+});
+
+const switchToDaybreak = (hostKey: string) =>
+  send(
+    hostKey,
+    Commands.SetModel({
+      sessionId: SessionId.make("s1"),
+      model: ModelId.make(DAYBREAK),
+      effort: null,
+    }),
+    "Couldn't switch"
+  );
+
+test.each([
+  ["granted", "notGranted", []],
+  ["notGranted", "granted", [["SetModel", DAYBREAK]]],
+] as const)(
+  "Daybreak %s, then %s on a refresh from another picker: every reader and the send see it",
+  async (before, after, sent) => {
+    const { hostKey, bridge } = host(before, SOL.id);
+    const composer = renderHook(() => useHarnessModels(hostKey, "codex"));
+    const forkPicker = renderHook(() => useHarnessModels(hostKey, "codex"));
+
+    await settle();
+    bridge.answerOk("harness.models", listing("codex", after, "unknown"));
+    await act(async () => {
+      forkPicker.result.current.refresh();
+      await Bun.sleep(5);
+    });
+
+    expect(composer.result.current.access.daybreak).toBe(after);
+    await switchToDaybreak(hostKey);
+    expect(dispatched(bridge)).toEqual(sent);
+  }
+);

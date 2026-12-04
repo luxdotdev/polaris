@@ -1,12 +1,12 @@
 /**
- * The one access check on every Model the Desktop App sends (ENG-1084): the composer's picker
- * and slash commands, a Fork, and a new session. A Model the Harness account can't run is
- * never sent; the user reads the Daemon's words instead. See `model/security.ts`.
+ * The access check in the views (ENG-1084): the picker's send, and a new session's saved Model.
+ * `sendGate.ts` makes the same check on every command sent; see `model/security.ts`.
  */
 import type { HarnessKind } from "@polaris/protocol";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
-import { listingOf, useHarnessModels } from "./live.ts";
+import { listingOf } from "./listings.ts";
+import { useHarnessModels } from "./live.ts";
 import type { ModelChoice } from "./model/models.ts";
 import {
   awaitingAccess,
@@ -38,8 +38,6 @@ export interface ModelGateView {
   readonly listing: Listing;
   /** Why the account can't run `model`, or null. */
   readonly refusal: (model: string | null) => string | null;
-  /** `send`, behind the check: "Couldn't switch" over the refusal when it can't go. */
-  readonly gate: (title: string, send: (choice: ModelChoice) => void) => (c: ModelChoice) => void;
 }
 
 export const useModelGate = (hostKey: string, harness: HarnessKind | null): ModelGateView => {
@@ -49,7 +47,6 @@ export const useModelGate = (hostKey: string, harness: HarnessKind | null): Mode
   return {
     listing,
     refusal: (model) => refusal(listing, model),
-    gate: (title, send) => gateModel(listing, title, send),
   };
 };
 
