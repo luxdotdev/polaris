@@ -34,6 +34,7 @@ import { ignoredTierNotes } from "./serviceTier.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
+import { constellationAgreements } from "./sweeps/index.ts";
 import {
   graphFree,
   prepareVerdict,
@@ -168,6 +169,7 @@ const make = Effect.gen(function* () {
       sessions: model.sessions,
       now: Date.now(),
       liveness: observed,
+      agreements: constellationAgreements(model.vulnerabilities, record.graph),
     };
 
     const result = graphResult(

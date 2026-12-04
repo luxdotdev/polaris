@@ -123,6 +123,7 @@ const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
     fixed: sweep.fixed,
     startedAt: sweep.startedAt,
     endedAt: sweep.endedAt,
+    pairing: sweep.pairing,
     ...patch,
   });
 

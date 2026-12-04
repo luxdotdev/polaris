@@ -19,6 +19,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Result, Stream } from "effect";
+import { sweepPairingOf } from "../constellation/sweeps/index.ts";
 import type { ServiceError } from "../services.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
@@ -135,7 +136,8 @@ export class Vulnerabilities extends Context.Service<
       });
 
       const agent = Effect.fnUntraced(function* (sessionId: SessionId) {
-        const session = (yield* store.model).sessions.get(sessionId)?.session;
+        const model = yield* store.model;
+        const session = model.sessions.get(sessionId)?.session;
 
         if (session === undefined)
           return yield* new NotFound({ what: "Agent session", id: sessionId });
@@ -148,6 +150,7 @@ export class Vulnerabilities extends Context.Service<
             // What the session is set to run on: no driver reports the Model it ran on
             // (ENG-1099), so the rules count a default or an alias as unknown (`compareModels`).
             model: canonicalModel(session.model) === null ? null : session.model,
+            pairing: sweepPairingOf(model.constellations, sessionId),
           }),
         };
       });
