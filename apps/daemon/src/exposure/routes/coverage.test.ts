@@ -24,3 +24,12 @@ test.each<[string, string, Coverage]>([
 ])("%s covers %s: %s", (matcher, route, expected) => {
   expect(routeCoverage(matcher)(route)).toBe(expected);
 });
+
+test("a route with more optional catch-alls than the variant cap is unknown, not expanded", () => {
+  const route = (count: number) =>
+    Array.from({ length: count }, (_, at) => `/[[...s${at}]]`).join("");
+
+  expect(routeCoverage("/(.*)")(route(4))).toBe("unknown");
+  expect(routeCoverage("/(.*)")(route(30))).toBe("unknown");
+  expect(routeCoverage("/(.*)")("/[[...a]]/[[...b]]/[[...c]]")).toBe("yes");
+});

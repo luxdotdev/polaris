@@ -117,7 +117,15 @@ const guardsFor = (
     const name = node.text();
 
     if (security.has(name))
-      return [{ signIn: "required" as const, label: name, file, line: lineOf(node) }];
+      return [
+        {
+          signIn: "unclear" as const,
+          label: name,
+          file,
+          line: lineOf(node),
+          note: "declares a security scheme; Polaris doesn't read whether it refuses anonymous requests",
+        },
+      ];
     const guard = guardOf(name, file, lineOf(node));
 
     return guard === undefined ? [] : [guard];

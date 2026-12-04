@@ -92,17 +92,17 @@ users.get("/:id", (c) => {
 export default users;
 `,
 
-  // Next.js: middleware guards /dashboard, an API route checks auth() itself.
+  // Next.js: Clerk's middleware guards /dashboard, an API route reads auth() itself.
   "apps/web/package.json": pkg(
     "web",
     { next: "16.0.0", react: "19.2.0" },
     { dev: "next dev -p 3001" }
   ),
-  "apps/web/middleware.ts": `import { NextResponse } from "next/server";
+  "apps/web/middleware.ts": `import { clerkMiddleware } from "@clerk/nextjs/server";
 
-export function middleware(request) {
-  if (!request.cookies.get("session")) return NextResponse.redirect(new URL("/login", request.url));
-}
+export default clerkMiddleware(async (auth) => {
+  await auth.protect();
+});
 
 export const config = {
   matcher: ["/dashboard/:path*"],

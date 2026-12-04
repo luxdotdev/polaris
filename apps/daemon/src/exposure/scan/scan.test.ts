@@ -162,12 +162,12 @@ describe("routes and sign-in", () => {
     // Express: middleware order, a router from another file, a guard passed inline.
     ["apps/api", "GET", "/health", "public", "apps/api/src/server.ts:8"],
     ["apps/api", "GET", "/catalog", "unclear", "apps/api/src/server.ts:15"],
-    ["apps/api", "GET", "/orders", "required", "apps/api/src/routes/orders.ts:5"],
-    ["apps/api", "POST", "/orders/:id/refund", "required", "apps/api/src/routes/orders.ts:9"],
-    ["apps/api", "GET", "/me", "required", "apps/api/src/server.ts:13"],
+    ["apps/api", "GET", "/orders", "unclear", "apps/api/src/routes/orders.ts:5"],
+    ["apps/api", "POST", "/orders/:id/refund", "unclear", "apps/api/src/routes/orders.ts:9"],
+    ["apps/api", "GET", "/me", "unclear", "apps/api/src/server.ts:13"],
     // Hono: a scoped bearerAuth, a sub-app mounted with route().
     ["apps/edge", "GET", "/", "public", "apps/edge/src/index.ts:8"],
-    ["apps/edge", "GET", "/admin/stats", "required", "apps/edge/src/index.ts:9"],
+    ["apps/edge", "GET", "/admin/stats", "unclear", "apps/edge/src/index.ts:9"],
     ["apps/edge", "GET", "/users/:id", "unclear", "apps/edge/src/users.ts:5"],
     // Next.js: route groups drop out of the path; middleware's matcher; auth() in the handler.
     ["apps/web", "GET", "/", "public", "apps/web/app/page.tsx:1"],
@@ -178,12 +178,12 @@ describe("routes and sign-in", () => {
       "required",
       "apps/web/app/(app)/dashboard/[team]/page.tsx:1",
     ],
-    ["apps/web", "GET", "/api/orders", "required", "apps/web/app/api/orders/route.ts:3"],
+    ["apps/web", "GET", "/api/orders", "unclear", "apps/web/app/api/orders/route.ts:3"],
     ["apps/web", "POST", "/api/orders", "public", "apps/web/app/api/orders/route.ts:9"],
     ["apps/web", "*", "/api/legacy", "public", "apps/web/pages/api/legacy.ts:1"],
     // Effect HttpApi: group middleware covers only endpoints added before it; prefixes nest.
-    ["apps/billing", "GET", "/v2/invoices/:id", "required", "apps/billing/src/main.ts:6"],
-    ["apps/billing", "POST", "/v2/invoices/:id/pay", "required", "apps/billing/src/api.ts:11"],
+    ["apps/billing", "GET", "/v2/invoices/:id", "unclear", "apps/billing/src/main.ts:6"],
+    ["apps/billing", "POST", "/v2/invoices/:id/pay", "unclear", "apps/billing/src/api.ts:11"],
     ["apps/billing", "GET", "/v2/invoices/plans", "public", "apps/billing/src/main.ts:7"],
   ])("%s %s %s is %s, handled at %s", (id, method, path, signIn, handler) => {
     const found = route(id, method, path);
@@ -194,11 +194,34 @@ describe("routes and sign-in", () => {
     );
   });
 
-  test("each route says which guard requires sign-in, and where", () => {
+  test("each route says which guard it found, and where", () => {
     expect(route("apps/edge", "GET", "/admin/stats")?.reason).toBe(
-      "Guarded by bearerAuth (apps/edge/src/index.ts:7)"
+      "bearerAuth (apps/edge/src/index.ts:7) looks like a sign-in guard by its name; Polaris doesn't read what it enforces"
     );
     expect(route("apps/web", "GET", "/dashboard/[team]")?.reason).toContain("middleware.ts");
+  });
+
+  test("a guard's name and a handler's own checks are hints, never proof of sign-in", async () => {
+    const [api, web] = await scan({
+      "api/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "api/server.ts": `import express from "express";
+const app = express();
+app.get("/me", requireAuth, (req, res) => res.json(req.user));
+app.listen(3000);
+`,
+      "web/package.json": JSON.stringify({ dependencies: { next: "16" } }),
+      "web/app/api/me/route.ts": `import { getServerSession } from "next-auth";
+export async function GET() {
+  const session = await getServerSession();
+  return Response.json({ session, code: 401 });
+}
+`,
+    });
+
+    expect(api?.routes.map((found) => [found.path, found.signIn])).toEqual([["/me", "unclear"]]);
+    expect(web?.routes.map((found) => [found.path, found.signIn])).toEqual([
+      ["/api/me", "unclear"],
+    ]);
   });
 
   test("Express settings reads and unmounted helpers aren't routes", () => {
@@ -233,11 +256,15 @@ export default clerkMiddleware(async (auth, req) => {
     expect(edge?.routes.map((found) => found.path)).toEqual(["/api/ping"]);
     expect(web?.routes.map((found) => [found.path, found.signIn])).toEqual([
       ["/account", "required"],
-      ["/pricing", "public"],
+      ["/pricing", "unclear"],
     ]);
   });
 
-  /** A Next.js app whose middleware calls auth, with `matcher` and pages under `app/`. */
+  /** Clerk's middleware protecting every route it runs on. */
+  const PROTECT = `import { clerkMiddleware } from "@clerk/nextjs/server";
+export default clerkMiddleware(async (auth) => { await auth.protect(); });`;
+
+  /** A Next.js app with this middleware and pages under `app/`. */
   const nextApp = (middleware: string, pages: ReadonlyArray<string>) =>
     scan({
       "package.json": JSON.stringify({ dependencies: { next: "16" } }),
@@ -252,7 +279,7 @@ export default clerkMiddleware(async (auth, req) => {
 
   test("a conditional matcher never makes a route required, and a condition's value isn't a path", async () => {
     const services = await nextApp(
-      `export function middleware(request) { return Response.redirect("/login"); }
+      `${PROTECT}
 export const config = {
   matcher: [
     { source: "/admin/:path*", has: [{ type: "header", key: "x-protected" }] },
@@ -272,7 +299,7 @@ export const config = {
 
   test("optional, typed and grouped parameters cover the paths path-to-regexp gives them", async () => {
     const services = await nextApp(
-      `export function middleware(request) { return Response.redirect("/login"); }
+      `${PROTECT}
 export const config = { matcher: ["/team/:id?", "/report/:id(\\\\d+)", "/(admin|staff)/:path*"] };
 `,
       ["/team", "/report/1", "/admin", "/staff/users", "/guest"]
@@ -291,7 +318,7 @@ export const config = { matcher: ["/team/:id?", "/report/:id(\\\\d+)", "/(admin|
     [["/blog/:slug?"], "required"],
     [["/blog/:slug?", "/docs/:page{-:part}?"], "unclear"],
   ])(
-    "Clerk's public list %j: a page it lists is public, the rest %s",
+    "Clerk's public list %j: a page it lists is unclear, the rest %s",
     async (publicPaths, rest) => {
       const services = await nextApp(
         `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
@@ -304,7 +331,7 @@ export default clerkMiddleware(async (auth, req) => {
       );
 
       expect(signIns(services)).toEqual([
-        ["/blog", "public"],
+        ["/blog", "unclear"],
         ["/settings", rest],
       ]);
     }

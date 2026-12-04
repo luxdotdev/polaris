@@ -13,8 +13,10 @@ const signIns = (middleware: string, routes: ReadonlyArray<string>): ReadonlyArr
   );
 };
 
-const redirecting = (matcher: string) =>
-  `export function middleware(request) { return Response.redirect("/login"); }
+const CLERK = `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";`;
+
+const protecting = (matcher: string) => `${CLERK}
+export default clerkMiddleware(async (auth) => { await auth.protect(); });
 export const config = { matcher: [${JSON.stringify(matcher)}] };`;
 
 test.each([
@@ -29,47 +31,58 @@ test.each([
     ["required", "required", "public"],
   ],
 ])("matcher %s covers a route pattern only for all its values", (matcher, routes, expected) => {
-  expect(signIns(redirecting(matcher), routes)).toEqual(expected);
+  expect(signIns(protecting(matcher), routes)).toEqual(expected);
 });
 
 test.each([
-  [
-    "clerkMiddleware with no callback",
-    `import { clerkMiddleware } from "@clerk/nextjs/server";
-export default clerkMiddleware();`,
-  ],
+  ["clerkMiddleware with no callback", `${CLERK}\nexport default clerkMiddleware();`],
   ["auth exported as middleware", `export { auth as middleware } from "@/auth";`],
   [
     "protect in a helper, not the middleware",
-    `import { clerkMiddleware } from "@clerk/nextjs/server";
+    `${CLERK}
 export const guard = async (auth) => { await auth.protect(); };
 export default clerkMiddleware();`,
   ],
   [
     "protect without await",
-    `import { clerkMiddleware } from "@clerk/nextjs/server";
-export default clerkMiddleware((auth) => { auth.protect(); });`,
+    `${CLERK}\nexport default clerkMiddleware((auth) => { auth.protect(); });`,
   ],
   [
     "protect inside try",
-    `import { clerkMiddleware } from "@clerk/nextjs/server";
-export default clerkMiddleware(async (auth) => { try { await auth.protect(); } catch {} });`,
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { try { await auth.protect(); } catch {} });`,
   ],
   [
-    "protect under a condition it can't read",
-    `import { clerkMiddleware } from "@clerk/nextjs/server";
-export default clerkMiddleware(async (auth, req) => { if (req.headers.get("x-a")) await auth.protect(); });`,
+    "protect after an early return",
+    `${CLERK}\nexport default clerkMiddleware(async (auth, req) => { if (req.nextUrl.pathname === "/") return; await auth.protect(); });`,
   ],
   [
-    "a redirect to somewhere other than sign-in",
-    `export function middleware(req) { return Response.redirect("/oauth/start"); }`,
+    "protect under a condition other than a route list",
+    `${CLERK}\nexport default clerkMiddleware(async (auth, req) => { if (req.headers.get("x-a")) await auth.protect(); });`,
   ],
   [
-    "a refusal behind an unread early return",
-    `export function middleware(req) {
-  if (req.nextUrl.pathname.startsWith("/team")) return;
-  return Response.redirect("/login");
-}`,
+    "a clerkMiddleware not imported from Clerk",
+    `const clerkMiddleware = (f) => f;\nexport default clerkMiddleware(async (auth) => { await auth.protect(); });`,
+  ],
+  [
+    "a commented-out next-auth re-export",
+    `// export { default } from "next-auth/middleware";\nexport function middleware() {}`,
+  ],
+  ["a re-export from another module", `export { default } from "next-auth/middleware-helpers";`],
+  [
+    "a session check that's a double negation",
+    `export function middleware(req) { const session = req.cookies.get("s"); if (!!session) return new Response(null, { status: 401 }); }`,
+  ],
+  [
+    "a 401 in a JSON payload, which is HTTP 200",
+    `export function middleware(req) { if (!req.cookies.get("session")) return Response.json({ status: 401 }); }`,
+  ],
+  [
+    "a session cookie's mere presence",
+    `export function middleware(req) { if (!req.cookies.get("session")) return NextResponse.redirect(new URL("/login", req.url)); }`,
+  ],
+  [
+    "a middleware whose name suggests auth",
+    `export function middleware(req) { return requireAuth(req); }`,
   ],
 ])("%s is unclear, never required", (_, middleware) => {
   expect(signIns(middleware, ["/team/[id]", "/team"])).toEqual(["unclear", "unclear"]);
@@ -77,47 +90,52 @@ export default clerkMiddleware(async (auth, req) => { if (req.headers.get("x-a")
 
 test.each([
   [
-    "Clerk's protect on its route list",
-    `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+    "Clerk's protect on a literal route list",
+    `${CLERK}
 const isProtected = createRouteMatcher(["/team(.*)"]);
 export default clerkMiddleware(async (auth, req) => { if (isProtected(req)) await auth.protect(); });`,
   ],
   [
-    "a session check that redirects",
-    `export function middleware(request) {
-  if (!request.cookies.get("session")) return NextResponse.redirect(new URL("/login", request.url));
-}`,
+    "Clerk's protect, unconditional, as an exported const",
+    `${CLERK}\nexport const middleware = clerkMiddleware(async (auth) => { await auth.protect(); });`,
   ],
-  [
-    "a 401 after a public early return",
-    `import { createRouteMatcher } from "@clerk/nextjs/server";
-const isPublic = createRouteMatcher(["/"]);
-export const middleware = async (req) => {
-  if (isPublic(req)) return;
-  return new Response(null, { status: 401 });
-};`,
-  ],
-  ["next-auth's middleware", `export { default } from "next-auth/middleware";`],
+  ["next-auth's middleware re-exported", `export { default } from "next-auth/middleware";`],
 ])("%s refuses anonymous requests", (_, middleware) => {
   expect(signIns(middleware, ["/team/[id]", "/team"])).toEqual(["required", "required"]);
 });
 
+test("a route list with anything but string literals is unclear", () => {
+  const middleware = `${CLERK}
+const isProtected = createRouteMatcher(["/team(.*)", \`/\${prefix}\`]);
+export default clerkMiddleware(async (auth, req) => { if (isProtected(req)) await auth.protect(); });`;
+
+  expect(signIns(middleware, ["/team", "/billing"])).toEqual(["required", "unclear"]);
+});
+
 test("a Clerk public list's escapes are read as the runtime reads them", () => {
-  const middleware = `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+  const middleware = `${CLERK}
 const isPublic = createRouteMatcher(["/team/\\x31"]);
 export default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await auth.protect(); });`;
 
   expect(signIns(middleware, ["/team/1", "/team/x31", "/team/[id]"])).toEqual([
-    "public",
+    "unclear",
     "required",
     "unclear",
   ]);
 });
 
 test("the public list is the one negated, whatever it's called", () => {
-  const middleware = `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+  const middleware = `${CLERK}
 const isPublicRoute = createRouteMatcher(["/account(.*)"]);
 export default clerkMiddleware(async (auth, req) => { if (isPublicRoute(req)) await auth.protect(); });`;
 
-  expect(signIns(middleware, ["/account", "/pricing"])).toEqual(["required", "public"]);
+  expect(signIns(middleware, ["/account", "/pricing"])).toEqual(["required", "unclear"]);
+});
+
+test("a large middleware with an unclosed redirect call is read in linear time", () => {
+  const middleware = `export function middleware(req) { ${"redirect(".repeat(48_000)} }`;
+  const started = performance.now();
+
+  expect(signIns(middleware, ["/team"])).toEqual(["unclear"]);
+  expect(performance.now() - started).toBeLessThan(5_000);
 });
