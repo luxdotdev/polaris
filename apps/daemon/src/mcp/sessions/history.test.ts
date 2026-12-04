@@ -356,6 +356,27 @@ test("a pair's worker can't read or search its sibling's session, the Lead's or 
   expect(own).toContain("The tenant id check is missing on export.");
 });
 
+test("a name its own session shares with one held from it opens its own, and lists no candidate", async () => {
+  const [shared, heldOnly] = await run(
+    Effect.gen(function* () {
+      const tools = yield* pairedWorld;
+
+      yield* create(ELSEWHERE, "Security review · claude", AWAY);
+      yield* create(SELF, "Groceries", AWAY);
+
+      const read = (session: string) =>
+        tools.readHistory(TWO, { session, turns: 2, since: null }).pipe(Effect.map(textOf));
+
+      return [yield* read("security review · claude"), yield* read("groceries")];
+    })
+  );
+
+  expect(shared).toContain(`Session ${TWO}`);
+  expect(shared).toContain("The tenant id check is missing on export.");
+  // Two sessions held from it carry the name: it learns neither which nor how many.
+  expect(heldOnly).toBe("Withheld groceries (SR)");
+});
+
 test("its Workspace and Host searches, its list and a Turn id reach its own session only", async () => {
   const [workspace, host, listed, turnOfSibling] = await run(
     Effect.gen(function* () {

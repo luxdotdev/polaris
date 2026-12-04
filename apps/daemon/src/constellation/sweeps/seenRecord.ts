@@ -46,7 +46,8 @@ const attemptsOf = (record: ConstellationRecord, withheld: ReadonlySet<TaskId>) 
 
 /**
  * The record as the caller may read it: its sibling pairs' Attempts keep their state and lose
- * their Claim, reasons and Inspection, and their questions, proposals and messages are left out.
+ * their Claim, reasons and Inspection, and their questions, progress, proposals and messages are
+ * left out, with the Lead's digests and handovers.
  */
 export const seenRecord = (
   visibility: PairingVisibility,
@@ -67,6 +68,10 @@ export const seenRecord = (
       // The Lead's queue quotes Claims, questions and messages; a worker needs none of it.
       pendingNotifications: [],
     }),
+    // Nor of its digests and handovers, which carry the same.
+    digests: [],
+    handovers: [],
+    progress: new Map([...record.progress].filter(([attemptId]) => !attempts.has(attemptId))),
     proposals: new Map([...record.proposals].filter(([, p]) => !attempts.has(p.by))),
     messages: new Map(
       [...record.messages].filter(
@@ -77,6 +82,8 @@ export const seenRecord = (
 };
 
 /** Whether a graph event is about a sibling pair, so a `since` read leaves its line out. */
+export const withheldAttempts = attemptsOf;
+
 export const withheldEvent = (
   record: ConstellationRecord,
   withheld: ReadonlySet<TaskId>,

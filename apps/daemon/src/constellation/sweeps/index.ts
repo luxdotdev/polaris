@@ -26,6 +26,7 @@ export {
   seenProjections,
   seenRecord,
   seenRejection,
+  withheldAttempts,
   withheldEvent,
   withheldTasks,
 } from "./seenRecord.ts";
