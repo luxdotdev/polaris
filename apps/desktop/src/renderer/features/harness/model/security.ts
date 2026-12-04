@@ -1,0 +1,116 @@
+/**
+ * Gated security Models in the picker (ENG-1084, DESIGN.md Harness picker): the Security
+ * filter, the access badges, and why a gated Model can't be picked. `access` is the Harness
+ * account's, as `harness.models` reports it; `daybreak` comes from Codex, `cvp` from Claude.
+ */
+import { MODEL_ACCESS_DENIED, type ModelAccess, type ModelGate } from "@polaris/protocol";
+import type { Plain } from "../../../../shared/api.ts";
+import { defaultChoice, findModel, type ModelChoice, type ModelData } from "./models.ts";
+
+export type AccessData = Plain<ModelAccess>;
+
+/** Codex's Daybreak Blue, the one Model the Daybreak program gates. */
+export const DAYBREAK_BLUE = "gpt-daybreak-blue-latest";
+
+export const UNKNOWN_ACCESS: AccessData = { daybreak: "unknown", cvp: "unknown" };
+
+export type ModelFilter = "all" | "security";
+
+/** The Models the filter leaves; "all" leaves the list as it is. */
+export const filterModels = (
+  filter: ModelFilter,
+  models: ReadonlyArray<ModelData>
+): ReadonlyArray<ModelData> => (filter === "security" ? models.filter((m) => m.security) : models);
+
+/** Whether the Security filter is worth offering: the Harness lists a security Model. */
+export const offersSecurity = (models: ReadonlyArray<ModelData>) => models.some((m) => m.security);
+
+/** The badge on a Model's row: only for access the account has been granted. */
+export const accessBadge = (model: ModelData, access: AccessData): string | null => {
+  if (model.gate === "daybreak") return access.daybreak === "granted" ? "Daybreak access" : null;
+
+  return model.security && access.cvp === "granted" ? "CVP: Defense Access" : null;
+};
+
+/** The short badge beside the selected Model in the composer chip. */
+export const chipBadge = (model: ModelData | undefined, access: AccessData): string | null =>
+  model !== undefined && model.gate !== "daybreak" && accessBadge(model, access) !== null
+    ? "CVP"
+    : null;
+
+/** The access program a Model id needs, listed or not, as the Daemon names them (`gateOf`). */
+export const gateOfId = (id: string | null): ModelGate | null => {
+  if (id === null) return null;
+  const base = id.replace(/\[[^\]]*\]$/, "");
+
+  if (base === DAYBREAK_BLUE) return "daybreak";
+
+  return base === "mythos" || base.startsWith("claude-mythos-") ? "mythos" : null;
+};
+
+/** A Harness's `harness.models` answer as the gate reads it. */
+export interface Listing {
+  readonly models: ReadonlyArray<ModelData>;
+  readonly access: AccessData;
+  /** "answered" once the Harness listed its Models; a failed listing leaves access unknown. */
+  readonly state: "loading" | "answered" | "failed";
+}
+
+/**
+ * Why the account can't run `model`, or null when nothing says so. Daybreak is refused when
+ * not granted; Mythos when the Harness listed its Models without granting CVP (it lists
+ * Mythos only for accounts that have it). Unknown access is left to the Daemon.
+ */
+export const refusal = (listing: Listing, model: string | null): string | null => {
+  const gate = findModel(listing.models, model)?.gate ?? gateOfId(model);
+
+  if (gate === "daybreak")
+    return listing.access.daybreak === "notGranted" ? MODEL_ACCESS_DENIED.daybreak : null;
+
+  if (gate === "mythos")
+    return listing.state === "answered" && listing.access.cvp !== "granted"
+      ? MODEL_ACCESS_DENIED.mythos
+      : null;
+
+  return null;
+};
+
+/** Whether a send of `model` must wait: it is gated and the listing that decides isn't in. */
+export const awaitingAccess = (listing: Listing, model: string | null) =>
+  listing.state === "loading" && gateOfId(model) !== null;
+
+/** Why a listed Model's row can't be picked, or null when it can. */
+export const unavailableReason = (model: ModelData, access: AccessData): string | null =>
+  refusal({ models: [model], access, state: "answered" }, model.id);
+
+export interface GrantedChoice {
+  readonly choice: ModelChoice | null;
+  /** Why a saved or remembered Model was set aside, and what starts instead; null when kept. */
+  readonly note: string | null;
+}
+
+/**
+ * A saved or remembered Model the account can't run gives way to the Harness's default among
+ * the Models it can, so a new session never starts on a refused one.
+ */
+export const grantedChoice = (
+  harness: string,
+  choice: ModelChoice | null,
+  listing: Listing
+): GrantedChoice => {
+  const reason = choice === null ? null : refusal(listing, choice.model);
+
+  if (reason === null) return { choice, note: null };
+
+  const fallback = defaultChoice(
+    harness,
+    listing.models.filter((m) => refusal(listing, m.id) === null)
+  );
+
+  const name =
+    fallback?.model == null
+      ? "the default model"
+      : (findModel(listing.models, fallback.model)?.name ?? fallback.model);
+
+  return { choice: fallback, note: `${reason}, so this session starts on ${name}.` };
+};
