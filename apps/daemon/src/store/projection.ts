@@ -24,6 +24,7 @@ import {
   Turn,
   type TurnId,
   TurnItem,
+  VulnerabilityRefused,
   Workspace,
   type WorkspaceId,
   Worktree,
@@ -40,6 +41,12 @@ import { replyText } from "./userTurns.ts";
 import { storeError } from "./errors.ts";
 import { projectReviewEvent } from "./review.ts";
 import { json } from "./json.ts";
+import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
+import {
+  loadVulnerabilityBooks,
+  purgeVulnerabilityRows,
+  writeVulnerabilityRows,
+} from "./vulnerabilityRows.ts";
 import { EventJson } from "./eventJson.ts";
 import {
   emptyModel,
@@ -74,7 +81,7 @@ export const CommentJson = json(Comment);
 export const QueueJson = json(Schema.Array(QueuedTurn));
 
 export const RejectionJson = json(
-  Schema.Union([CommandRejected, NotFound, NotGranted, ConstellationRejected])
+  Schema.Union([CommandRejected, NotFound, NotGranted, ConstellationRejected, VulnerabilityRefused])
 );
 
 export { storeError };
@@ -150,6 +157,7 @@ const purgeWorkspaceRows = (sql: SqlClient.SqlClient, workspaceId: WorkspaceId) 
       sql`DELETE FROM sessions WHERE workspace_id = ${workspaceId}`,
       sql`DELETE FROM worktrees WHERE workspace_id = ${workspaceId}`,
       sql`DELETE FROM workspaces WHERE id = ${workspaceId}`,
+      ...purgeVulnerabilityRows(sql, workspaceId),
     ],
     { discard: true }
   );
@@ -298,6 +306,17 @@ const reviewRow =
   (event: DomainEvent): Projection =>
   ({ sql, envelope }) =>
     projectReviewEvent(sql, event, envelope.sequence, envelope.occurredAt);
+
+const NO_BOOKS: VulnerabilityBooks = new Map();
+
+const vulnerabilityRows =
+  (event: VulnerabilityEvent): Projection =>
+  ({ sql, before, after }) =>
+    writeVulnerabilityRows(
+      sql,
+      { before: before.vulnerabilities ?? NO_BOOKS, after: after.vulnerabilities ?? NO_BOOKS },
+      event
+    );
 
 const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Projection>({
   // Graph and lease events persist in the log; they do not change session tables.
@@ -456,16 +475,16 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   TurnQueued: ({ turn }) => queueRow(turn.sessionId),
   QueuedTurnEdited: (event) => queueRow(event.sessionId),
   QueuedTurnCancelled: (event) => queueRow(event.sessionId),
-  SweepStarted: () => () => Effect.void,
-  SweepFinished: () => () => Effect.void,
-  VulnerabilityRecorded: () => () => Effect.void,
-  VulnerabilityFound: () => () => Effect.void,
-  VulnerabilityUpdated: () => () => Effect.void,
-  VulnerabilityDismissalProposed: () => () => Effect.void,
-  VulnerabilityDismissed: () => () => Effect.void,
-  VulnerabilityReopened: () => () => Effect.void,
-  VulnerabilityFixed: () => () => Effect.void,
-  VulnerabilitiesMerged: () => () => Effect.void,
+  SweepStarted: vulnerabilityRows,
+  SweepFinished: vulnerabilityRows,
+  VulnerabilityRecorded: vulnerabilityRows,
+  VulnerabilityFound: vulnerabilityRows,
+  VulnerabilityUpdated: vulnerabilityRows,
+  VulnerabilityDismissalProposed: vulnerabilityRows,
+  VulnerabilityDismissed: vulnerabilityRows,
+  VulnerabilityReopened: vulnerabilityRows,
+  VulnerabilityFixed: vulnerabilityRows,
+  VulnerabilitiesMerged: vulnerabilityRows,
 });
 
 /** Persist what `envelope` changed between the read model `before` it and `after` it. */
@@ -619,6 +638,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       worktrees: byId(worktrees.map((row) => WorktreeJson.decode(row.data))),
       sessions: new Map(records.map((record) => [record.session.id, record])),
       reviewCheckouts: byId(checkouts.map((row) => ReviewCheckoutJson.decode(row.data))),
+      vulnerabilities: yield* loadVulnerabilityBooks(sql),
     };
 
     if (Predicate.isTagged(limitEvent, "HostSessionStartLimitChanged"))

@@ -1,0 +1,401 @@
+/**
+ * Vulnerabilities and Sweeps in the read model (ADR 0123): each Workspace's book, folded
+ * from its Vulnerability events. The decider in `../vulnerabilities/` validates against it.
+ */
+import {
+  type DomainEvent,
+  type EvidenceAttachment,
+  highestSeverity,
+  recordNumber,
+  Sweep,
+  SweepCredit,
+  type SweepId,
+  Vulnerability,
+  VulnerabilityEvidence,
+  type VulnerabilityId,
+  VulnerabilityLink,
+  type VulnerabilityLocation,
+  VULNERABILITY_EVENT_TAGS,
+  VULNERABILITY_LIMITS,
+  type WorkspaceId,
+} from "@polaris/protocol";
+import { Match } from "effect";
+
+/** One Workspace's Vulnerabilities (merged-away records included) and Sweeps, in the order numbered. */
+export interface VulnerabilityBook {
+  readonly vulnerabilities: ReadonlyMap<VulnerabilityId, Vulnerability>;
+  readonly sweeps: ReadonlyMap<SweepId, Sweep>;
+}
+
+export const emptyBook: VulnerabilityBook = { vulnerabilities: new Map(), sweeps: new Map() };
+
+export type VulnerabilityEvent = Extract<
+  DomainEvent,
+  { readonly _tag: (typeof VULNERABILITY_EVENT_TAGS)[number] }
+>;
+
+const TAGS: ReadonlySet<string> = new Set(VULNERABILITY_EVENT_TAGS);
+
+export const isVulnerabilityEvent = (event: DomainEvent): event is VulnerabilityEvent =>
+  TAGS.has(event._tag);
+
+/** The Workspace a Vulnerability event belongs to. */
+export const workspaceOf = (event: VulnerabilityEvent): WorkspaceId =>
+  Match.valueTags(event, {
+    SweepStarted: ({ sweep }) => sweep.workspaceId,
+    SweepFinished: (e) => e.workspaceId,
+    VulnerabilityRecorded: ({ vulnerability }) => vulnerability.workspaceId,
+    VulnerabilityFound: (e) => e.workspaceId,
+    VulnerabilityUpdated: (e) => e.workspaceId,
+    VulnerabilityDismissalProposed: (e) => e.workspaceId,
+    VulnerabilityDismissed: (e) => e.workspaceId,
+    VulnerabilityReopened: (e) => e.workspaceId,
+    VulnerabilityFixed: (e) => e.workspaceId,
+    VulnerabilitiesMerged: (e) => e.workspaceId,
+  });
+
+/** The record `id` names now: itself, or the one it was merged into. */
+export const resolveVulnerability = (
+  book: VulnerabilityBook,
+  id: VulnerabilityId
+): Vulnerability | undefined => {
+  const found = book.vulnerabilities.get(id);
+
+  if (found === undefined || found.mergedInto === null) return found;
+
+  return book.vulnerabilities.get(found.mergedInto);
+};
+
+/** The Workspace's Vulnerabilities as lists show them: no merged-away record. */
+export const listed = (book: VulnerabilityBook): ReadonlyArray<Vulnerability> =>
+  [...book.vulnerabilities.values()].filter((v) => v.mergedInto === null);
+
+/** The listed Vulnerability holding one of `fingerprints`, oldest first. */
+export const byFingerprint = (
+  book: VulnerabilityBook,
+  fingerprints: ReadonlyArray<string>
+): Vulnerability | undefined =>
+  listed(book).find((v) => v.fingerprints.some((f) => fingerprints.includes(f)));
+
+// ── Patching ────────────────────────────────────────────────────────────────
+
+type VulnerabilityPatch = Partial<typeof Vulnerability.Type>;
+
+const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
+  new Vulnerability({
+    id: v.id,
+    workspaceId: v.workspaceId,
+    title: v.title,
+    severity: v.severity,
+    locations: v.locations,
+    description: v.description,
+    attackScenario: v.attackScenario,
+    suggestedFix: v.suggestedFix,
+    evidence: v.evidence,
+    cwe: v.cwe,
+    status: v.status,
+    dismissal: v.dismissal,
+    proposedDismissal: v.proposedDismissal,
+    fingerprints: v.fingerprints,
+    credits: v.credits,
+    fixes: v.fixes,
+    fixedBy: v.fixedBy,
+    links: v.links,
+    mergedInto: v.mergedInto,
+    merged: v.merged,
+    recordedAt: v.recordedAt,
+    updatedAt: v.updatedAt,
+    ...patch,
+  });
+
+const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
+  new Sweep({
+    id: sweep.id,
+    workspaceId: sweep.workspaceId,
+    sessionId: sweep.sessionId,
+    harness: sweep.harness,
+    model: sweep.model,
+    scope: sweep.scope,
+    coverage: sweep.coverage,
+    found: sweep.found,
+    noLongerFound: sweep.noLongerFound,
+    fixed: sweep.fixed,
+    startedAt: sweep.startedAt,
+    endedAt: sweep.endedAt,
+    ...patch,
+  });
+
+const changeVulnerability = (
+  book: VulnerabilityBook,
+  id: VulnerabilityId,
+  at: string,
+  patch: (v: Vulnerability) => VulnerabilityPatch
+): VulnerabilityBook => {
+  const v = book.vulnerabilities.get(id);
+
+  if (v === undefined) return book;
+  const vulnerabilities = new Map(book.vulnerabilities);
+
+  vulnerabilities.set(id, patchVulnerability(v, { ...patch(v), updatedAt: at }));
+
+  return { ...book, vulnerabilities };
+};
+
+const changeSweep = (
+  book: VulnerabilityBook,
+  id: SweepId,
+  patch: (sweep: Sweep) => Partial<typeof Sweep.Type>
+): VulnerabilityBook => {
+  const sweep = book.sweeps.get(id);
+
+  if (sweep === undefined) return book;
+  const sweeps = new Map(book.sweeps);
+
+  sweeps.set(id, patchSweep(sweep, patch(sweep)));
+
+  return { ...book, sweeps };
+};
+
+// ── Merging what two records hold ───────────────────────────────────────────
+
+const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => [
+  ...new Map(items.map((item) => [key(item), item])).values(),
+];
+
+/** A location, link or attachment as a key: the same content is the same entry. */
+const text = (value: VulnerabilityLocation | VulnerabilityLink | EvidenceAttachment) =>
+  JSON.stringify(value);
+
+const withId = <A extends string>(ids: ReadonlyArray<A>, id: A): ReadonlyArray<A> =>
+  ids.includes(id) ? ids : [...ids, id];
+
+const joinLocations = (
+  a: ReadonlyArray<VulnerabilityLocation>,
+  b: ReadonlyArray<VulnerabilityLocation>
+) => unique([...a, ...b], text).slice(0, VULNERABILITY_LIMITS.locations);
+
+const joinLinks = (a: ReadonlyArray<VulnerabilityLink>, b: ReadonlyArray<VulnerabilityLink>) =>
+  unique([...a, ...b], text);
+
+/** Proved replaces Reasoned and adds its attachments to Proved; Reasoned never replaces Proved. */
+export const joinEvidence = (
+  held: VulnerabilityEvidence,
+  added: VulnerabilityEvidence | null
+): VulnerabilityEvidence => {
+  if (added === null || !VulnerabilityEvidence.guards.Proved(added)) return held;
+
+  if (!VulnerabilityEvidence.guards.Proved(held)) return added;
+
+  const all: ReadonlyArray<EvidenceAttachment> = unique(
+    [...held.attachments, ...added.attachments],
+    text
+  );
+
+  const [first, ...rest] = all.slice(0, VULNERABILITY_LIMITS.attachments);
+
+  return first === undefined
+    ? held
+    : VulnerabilityEvidence.cases.Proved.make({ attachments: [first, ...rest] });
+};
+
+/** One credit per Sweep, oldest Sweep first; a Sweep credited twice keeps its later Severity. */
+const joinCredits = (a: ReadonlyArray<SweepCredit>, b: ReadonlyArray<SweepCredit>) =>
+  unique([...a, ...b], (credit) => credit.sweepId).toSorted(
+    (x, y) => recordNumber(x.sweepId) - recordNumber(y.sweepId)
+  );
+
+const severityOf = (credits: ReadonlyArray<SweepCredit>, fallback: Vulnerability["severity"]) =>
+  highestSeverity(credits) ?? fallback;
+
+/** A Vulnerability that is Open again: nothing of a dismissal or a verified fix stays. */
+const reopened = { status: "open", dismissal: null, fixedBy: null } as const;
+
+/** `reopened` when `open`, else the standing of `v` as it is. */
+const standingOf = (v: Vulnerability, open: boolean) =>
+  open ? reopened : { status: v.status, dismissal: v.dismissal, fixedBy: v.fixedBy };
+
+// ── The fold ────────────────────────────────────────────────────────────────
+
+type Of<T extends VulnerabilityEvent["_tag"]> = Extract<VulnerabilityEvent, { readonly _tag: T }>;
+
+const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string) =>
+  changeSweep(
+    changeVulnerability(book, e.vulnerabilityId, at, (v) => {
+      const credits = joinCredits(v.credits, [
+        new SweepCredit({ sweepId: e.sweepId, severity: e.severity, at }),
+      ]);
+
+      return {
+        credits,
+        severity: severityOf(credits, v.severity),
+        locations: joinLocations(v.locations, e.locations),
+        evidence: joinEvidence(v.evidence, e.evidence),
+        fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
+        ...standingOf(v, v.status === "fixed"),
+      };
+    }),
+    e.sweepId,
+    (sweep) => ({ found: withId(sweep.found, e.vulnerabilityId) })
+  );
+
+const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: string) =>
+  changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
+    evidence: joinEvidence(v.evidence, e.evidence),
+    suggestedFix: e.suggestedFix ?? v.suggestedFix,
+    fixes: e.fix === null ? v.fixes : [...v.fixes, e.fix],
+    links: joinLinks(v.links, [
+      ...(e.sessionId === null
+        ? []
+        : [VulnerabilityLink.cases.Session.make({ sessionId: e.sessionId })]),
+      ...(e.fix === null || e.fix.commit === null
+        ? []
+        : [VulnerabilityLink.cases.Commit.make({ sha: e.fix.commit })]),
+      ...e.links,
+    ]),
+  }));
+
+const renamed = (
+  ids: ReadonlyArray<VulnerabilityId>,
+  from: VulnerabilityId,
+  into: VulnerabilityId
+) =>
+  ids.includes(from)
+    ? unique(
+        ids.map((id) => (id === from ? into : id)),
+        String
+      )
+    : ids;
+
+/** `into` takes what `from` holds; `from` and the records merged into it point at `into`. */
+const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: string) => {
+  const from = book.vulnerabilities.get(e.from);
+  const into = book.vulnerabilities.get(e.into);
+
+  if (from === undefined || into === undefined) return book;
+  const credits = joinCredits(from.credits, into.credits);
+  const open = from.status === "open" || into.status === "open";
+
+  const joined = patchVulnerability(into, {
+    credits,
+    severity: severityOf(credits, into.severity),
+    locations: joinLocations(into.locations, from.locations),
+    evidence: joinEvidence(into.evidence, from.evidence),
+    fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
+    fixes: [...into.fixes, ...from.fixes].toSorted((a, b) => a.afterSweep - b.afterSweep),
+    links: joinLinks(into.links, from.links),
+    suggestedFix: into.suggestedFix ?? from.suggestedFix,
+    cwe: into.cwe ?? from.cwe,
+    proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
+    merged: unique([...into.merged, ...from.merged, from.id], String),
+    ...standingOf(into, open),
+    updatedAt: at,
+  });
+
+  const vulnerabilities = new Map(book.vulnerabilities);
+
+  for (const [id, v] of book.vulnerabilities)
+    if (id === e.from || v.mergedInto === e.from)
+      vulnerabilities.set(id, patchVulnerability(v, { mergedInto: e.into, updatedAt: at }));
+
+  vulnerabilities.set(e.into, joined);
+
+  const sweeps = new Map(
+    [...book.sweeps].map(([id, sweep]): [SweepId, Sweep] => {
+      const lists = {
+        found: renamed(sweep.found, e.from, e.into),
+        noLongerFound: renamed(sweep.noLongerFound, e.from, e.into),
+        fixed: renamed(sweep.fixed, e.from, e.into),
+      };
+
+      const same =
+        lists.found === sweep.found &&
+        lists.noLongerFound === sweep.noLongerFound &&
+        lists.fixed === sweep.fixed;
+
+      return [id, same ? sweep : patchSweep(sweep, lists)];
+    })
+  );
+
+  return { vulnerabilities, sweeps };
+};
+
+const recorded = (book: VulnerabilityBook, vulnerability: Vulnerability): VulnerabilityBook => {
+  if (book.vulnerabilities.has(vulnerability.id)) return book;
+
+  const added: VulnerabilityBook = {
+    ...book,
+    vulnerabilities: new Map([...book.vulnerabilities, [vulnerability.id, vulnerability]]),
+  };
+
+  return vulnerability.credits.reduce(
+    (next, credit) =>
+      changeSweep(next, credit.sweepId, (sweep) => ({
+        found: withId(sweep.found, vulnerability.id),
+      })),
+    added
+  );
+};
+
+/** Fold one Vulnerability event, recorded `at`, into its Workspace's book. */
+export const foldVulnerabilityEvent = (
+  book: VulnerabilityBook,
+  event: VulnerabilityEvent,
+  at: string
+): VulnerabilityBook =>
+  Match.valueTags(event, {
+    SweepStarted: ({ sweep }) =>
+      book.sweeps.has(sweep.id)
+        ? book
+        : { ...book, sweeps: new Map([...book.sweeps, [sweep.id, sweep]]) },
+    SweepFinished: (e) =>
+      changeSweep(book, e.sweepId, () => ({
+        coverage: e.coverage,
+        noLongerFound: e.noLongerFound,
+        endedAt: at,
+      })),
+    VulnerabilityRecorded: ({ vulnerability }) => recorded(book, vulnerability),
+    VulnerabilityFound: (e) => found(book, e, at),
+    VulnerabilityUpdated: (e) => updated(book, e, at),
+    VulnerabilityDismissalProposed: (e) =>
+      changeVulnerability(book, e.vulnerabilityId, at, () => ({ proposedDismissal: e.proposal })),
+    VulnerabilityDismissed: (e) =>
+      changeVulnerability(book, e.vulnerabilityId, at, () => ({
+        status: "dismissed",
+        dismissal: e.dismissal,
+        proposedDismissal: null,
+        fixedBy: null,
+      })),
+    VulnerabilityReopened: (e) =>
+      changeVulnerability(book, e.vulnerabilityId, at, () => ({
+        ...reopened,
+        proposedDismissal: null,
+      })),
+    VulnerabilityFixed: (e) =>
+      changeSweep(
+        changeVulnerability(book, e.vulnerabilityId, at, () => ({
+          status: "fixed",
+          fixedBy: e.sweepId,
+          proposedDismissal: null,
+        })),
+        e.sweepId,
+        (sweep) => ({ fixed: withId(sweep.fixed, e.vulnerabilityId) })
+      ),
+    VulnerabilitiesMerged: (e) => merged(book, e, at),
+  });
+
+// ── In the read model ───────────────────────────────────────────────────────
+
+export type VulnerabilityBooks = ReadonlyMap<WorkspaceId, VulnerabilityBook>;
+
+/** The books with one Vulnerability event folded in; the same map when nothing changed. */
+export const foldVulnerabilities = (
+  books: VulnerabilityBooks,
+  event: VulnerabilityEvent,
+  at: string
+): VulnerabilityBooks => {
+  const workspaceId = workspaceOf(event);
+  const before = books.get(workspaceId) ?? emptyBook;
+  const after = foldVulnerabilityEvent(before, event, at);
+
+  return after === before ? books : new Map([...books, [workspaceId, after]]);
+};

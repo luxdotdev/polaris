@@ -1,0 +1,456 @@
+import { describe, expect, test } from "bun:test";
+import {
+  Actor,
+  DomainEvent,
+  EvidenceAttachment,
+  LineRange,
+  RiskFinding,
+  RiskFindingId,
+  RiskSummaryId,
+  VulnerabilityEvidence,
+  VulnerabilityLink,
+} from "@polaris/protocol";
+import { listed } from "../store/vulnerabilities.ts";
+import { VulnerabilityCommand } from "./commands.ts";
+import { CODEX, draft, OPUS, OPUS_AGAIN, Scenario, SONNET, USER, v } from "./decider.testing.ts";
+
+const INJECTION = draft("SQL injection in the search route");
+
+const TRAVERSAL = draft("Path traversal in the export route", "medium", "src/api/export.ts");
+
+/** A Workspace with V-1 recorded by an Opus session's Sweep, which then finished. */
+const recorded = () => {
+  const s = new Scenario();
+
+  s.start(OPUS);
+  s.record(OPUS, INJECTION);
+  s.finish(OPUS);
+
+  return s;
+};
+
+const dismissing = (number: number) =>
+  VulnerabilityCommand.Dismiss({
+    vulnerabilityId: v(number),
+    reason: "false-positive",
+    note: "The term is bound, not concatenated.",
+  });
+
+const proposing = (number: number) =>
+  VulnerabilityCommand.Update({
+    vulnerabilityId: v(number),
+    evidence: null,
+    suggestedFix: null,
+    fix: null,
+    proposeDismissal: { reason: "used-in-tests", note: "Only the fixture server serves it." },
+    links: [],
+  });
+
+describe("Fixed needs a later Sweep on another Harness or Model than the fix", () => {
+  test("a Sweep on the fix's own Harness and Model leaves it Open", () => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+
+    expect(s.sweep(OPUS_AGAIN, [1])).toBeNull();
+    expect(s.at(1).status).toBe("open");
+    expect(s.book.sweeps.get(s.at(1).credits[0]!.sweepId)?.fixed).toEqual([]);
+  });
+
+  test.each([
+    ["another Model of the same Harness", SONNET],
+    ["another Harness", CODEX],
+  ])("a later Sweep on %s makes it Fixed", (_name, sweeper) => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+    s.sweep(sweeper, [1]);
+
+    const fixed = s.at(1);
+    const by = [...s.book.sweeps.values()].at(-1);
+
+    expect(fixed.status).toBe("fixed");
+    expect(fixed.fixedBy).toBe(by?.id ?? null);
+    expect(by?.fixed).toEqual([v(1)]);
+    expect(by?.noLongerFound).toEqual([v(1)]);
+  });
+
+  test("recording a fix alone never makes it Fixed", () => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).fixes.map((fix) => [fix.harness, fix.model, fix.commit])).toEqual([
+      ["claude", "claude-opus-5-5", "0a1b2c3d"],
+    ]);
+  });
+
+  test("a Sweep that no longer finds it stays Open while no fix is recorded", () => {
+    const s = recorded();
+
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("open");
+  });
+
+  test("a Sweep that started before the fix was recorded can't confirm it", () => {
+    const s = recorded();
+
+    s.start(CODEX);
+    s.fix(OPUS, 1);
+    s.finish(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("open");
+
+    s.sweep(SONNET, [1]);
+
+    expect(s.at(1).status).toBe("fixed");
+  });
+
+  test("a Sweep on the Model of one of two fixes can't confirm either", () => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+    s.fix(CODEX, 1);
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("open");
+
+    s.sweep(SONNET, [1]);
+
+    expect(s.at(1).status).toBe("fixed");
+  });
+
+  test("a fix is refused on a Vulnerability that isn't Open", () => {
+    const s = recorded();
+
+    s.send(USER, dismissing(1));
+
+    expect(s.fix(OPUS, 1)).toBe("E-NOT-OPEN");
+    expect(s.at(1).fixes).toEqual([]);
+  });
+});
+
+describe("a Fixed Vulnerability reopens only when a later Sweep finds it again", () => {
+  const fixed = () => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+    s.sweep(CODEX, [1]);
+
+    return s;
+  };
+
+  test("the user can't reopen it", () => {
+    const s = fixed();
+
+    expect(s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }))).toBe("E-FIXED");
+    expect(s.at(1).status).toBe("fixed");
+  });
+
+  test("a Sweep recording the same flaw reopens it, and its old fix no longer stands", () => {
+    const s = fixed();
+
+    s.start(SONNET);
+    s.record(SONNET, INJECTION);
+    s.finish(SONNET);
+
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).fixedBy).toBeNull();
+    expect(listed(s.book)).toHaveLength(1);
+
+    // The earlier fix did not hold, so another independent Sweep alone can't close it.
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("open");
+
+    s.fix(OPUS, 1);
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("fixed");
+  });
+});
+
+describe("only the user dismisses", () => {
+  test("an agent's dismissal is refused and leaves it Open", () => {
+    const s = recorded();
+
+    expect(s.send(OPUS, dismissing(1))).toBe("E-USER-ONLY");
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).dismissal).toBeNull();
+  });
+
+  test("an agent proposes with a reason, and it stays Open until the user decides", () => {
+    const s = recorded();
+
+    expect(s.send(OPUS, proposing(1))).toBeNull();
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).proposedDismissal).toMatchObject({
+      reason: "used-in-tests",
+      note: "Only the fixture server serves it.",
+      sessionId: "opus-session",
+    });
+
+    expect(s.send(USER, dismissing(1))).toBeNull();
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(1).dismissal).toMatchObject({
+      reason: "false-positive",
+      by: Actor.cases.Client.make({}),
+    });
+    expect(s.at(1).proposedDismissal).toBeNull();
+  });
+
+  test("a Dismissed one reopens for the user, and never for an agent", () => {
+    const s = recorded();
+
+    s.send(USER, dismissing(1));
+
+    const reopen = VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) });
+
+    expect(s.send(CODEX, reopen)).toBe("E-USER-ONLY");
+    expect(s.at(1).status).toBe("dismissed");
+
+    expect(s.send(USER, reopen)).toBeNull();
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).dismissal).toBeNull();
+    expect(s.send(USER, reopen)).toBe("E-ALREADY-OPEN");
+  });
+
+  test("a Sweep that finds a Dismissed one again is credited and leaves it Dismissed", () => {
+    const s = recorded();
+
+    s.send(USER, dismissing(1));
+    s.start(CODEX);
+
+    expect(s.record(CODEX, INJECTION)).toBeNull();
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(1).credits.map((credit) => String(credit.sweepId))).toEqual(["S-1", "S-2"]);
+  });
+
+  test("a Sweep can't make a Dismissed one Fixed", () => {
+    const s = recorded();
+
+    s.fix(OPUS, 1);
+    s.send(USER, dismissing(1));
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("dismissed");
+  });
+});
+
+describe("recording", () => {
+  test("the same flaw recorded twice is one Vulnerability, credited to both Sweeps", () => {
+    const s = recorded();
+
+    s.start(CODEX);
+    s.record(CODEX, {
+      ...INJECTION,
+      severity: "critical",
+      title: "SQL Injection in the `search` route.",
+    });
+
+    expect(listed(s.book).map((x) => String(x.id))).toEqual(["V-1"]);
+    expect(s.at(1).credits.map((c) => [String(c.sweepId), c.severity])).toEqual([
+      ["S-1", "high"],
+      ["S-2", "critical"],
+    ]);
+    // Disagreements are kept; the highest ranks.
+    expect(s.at(1).severity).toBe("critical");
+    expect(s.book.sweeps.get(s.at(1).credits[1]!.sweepId)?.found).toEqual([v(1)]);
+  });
+
+  test("a different flaw gets the next id", () => {
+    const s = recorded();
+
+    s.start(CODEX);
+    s.record(CODEX, TRAVERSAL);
+
+    expect(listed(s.book).map((x) => [String(x.id), x.title])).toEqual([
+      ["V-1", INJECTION.title],
+      ["V-2", TRAVERSAL.title],
+    ]);
+  });
+
+  test("a record naming a known Vulnerability credits the Sweep instead of adding one", () => {
+    const s = recorded();
+
+    s.start(CODEX);
+
+    expect(s.record(CODEX, draft("Unsanitised term reaches the database", "low"), 1)).toBeNull();
+    expect(listed(s.book)).toHaveLength(1);
+    expect(s.at(1).title).toBe(INJECTION.title);
+    expect(s.record(CODEX, TRAVERSAL, 9)).toBe("E-UNKNOWN");
+  });
+
+  test("it needs a running Sweep, and a session runs one at a time", () => {
+    const s = new Scenario();
+
+    expect(s.record(OPUS, INJECTION)).toBe("E-NO-SWEEP");
+    expect(s.start(OPUS)).toBeNull();
+    expect(s.start(OPUS, "the worker")).toBe("E-SWEEP-RUNNING");
+    expect(s.start(CODEX, "the worker")).toBeNull();
+    expect(s.finish(OPUS)).toBeNull();
+    expect(s.record(OPUS, INJECTION)).toBe("E-NO-SWEEP");
+    expect(
+      [...s.book.sweeps.values()].map((x) => [String(x.id), x.scope, x.endedAt !== null])
+    ).toEqual([
+      ["S-1", "the API", true],
+      ["S-2", "the worker", false],
+    ]);
+  });
+
+  test("the user's Clients don't run Sweeps", () => {
+    const s = new Scenario();
+
+    expect(s.start(USER)).toBe("E-AGENT-ONLY");
+    expect(s.book.sweeps.size).toBe(0);
+  });
+
+  test("Proved evidence replaces Reasoned, and Reasoned never replaces Proved", () => {
+    const s = recorded();
+
+    const repro = EvidenceAttachment.cases.Repro.make({
+      command: "curl 'localhost:3000/search?q=%27'",
+      output: '500 syntax error at or near "\'"',
+    });
+
+    s.start(CODEX);
+    s.record(CODEX, {
+      ...INJECTION,
+      evidence: VulnerabilityEvidence.cases.Proved.make({ attachments: [repro] }),
+    });
+    s.finish(CODEX);
+    s.start(SONNET);
+    s.record(SONNET, INJECTION);
+
+    expect(s.at(1).evidence).toEqual(
+      VulnerabilityEvidence.cases.Proved.make({ attachments: [repro] })
+    );
+  });
+
+  test("a Sweep can't both find a Vulnerability and no longer find it", () => {
+    const s = recorded();
+
+    s.start(CODEX);
+    s.record(CODEX, INJECTION);
+
+    expect(s.finish(CODEX, [1])).toBe("E-CONTRADICTION");
+    expect(s.finish(CODEX, [7])).toBe("E-UNKNOWN");
+    expect(s.finish(CODEX)).toBeNull();
+  });
+});
+
+describe("duplicates merge", () => {
+  /** V-1 (high, Opus) and V-2 (medium, Codex): one flaw recorded under two titles. */
+  const twice = () => {
+    const s = recorded();
+
+    s.start(CODEX);
+    s.record(CODEX, draft("Search term is concatenated into SQL", "medium"));
+    s.finish(CODEX);
+
+    return s;
+  };
+
+  const merging = (from: number, into: number) =>
+    VulnerabilityCommand.Merge({ from: v(from), into: v(into) });
+
+  test("the kept record takes the other's credits, and the other's id names it", () => {
+    const s = twice();
+
+    expect(s.send(USER, merging(2, 1))).toBeNull();
+    expect(listed(s.book).map((x) => String(x.id))).toEqual(["V-1"]);
+    expect(s.at(2).id).toBe(v(1));
+    expect(s.at(1).merged).toEqual([v(2)]);
+    expect(s.at(1).credits.map((c) => [String(c.sweepId), c.severity])).toEqual([
+      ["S-1", "high"],
+      ["S-2", "medium"],
+    ]);
+    expect(s.book.sweeps.get(s.at(1).credits[1]!.sweepId)?.found).toEqual([v(1)]);
+  });
+
+  test("a later record of the merged-away flaw lands on the kept one", () => {
+    const s = twice();
+
+    s.send(USER, merging(2, 1));
+    s.start(SONNET);
+    s.record(SONNET, draft("Search term is concatenated into SQL", "critical"));
+
+    expect(listed(s.book)).toHaveLength(1);
+    expect(s.at(1).severity).toBe("critical");
+  });
+
+  test("merging an Open record into a Dismissed one leaves it Open", () => {
+    const s = twice();
+
+    s.send(USER, dismissing(1));
+
+    expect(s.send(USER, merging(2, 1))).toBeNull();
+    expect(s.at(1).status).toBe("open");
+    expect(s.at(1).dismissal).toBeNull();
+  });
+
+  test("merging a Dismissed record into an Open one keeps it Open", () => {
+    const s = twice();
+
+    s.send(USER, dismissing(2));
+    s.send(USER, merging(2, 1));
+
+    expect(s.at(1).status).toBe("open");
+  });
+
+  test("an agent may merge, and a dismissal still reaches the kept record by either id", () => {
+    const s = twice();
+
+    expect(s.send(SONNET, merging(2, 1))).toBeNull();
+    expect(s.send(USER, dismissing(2))).toBeNull();
+    expect(s.at(1).status).toBe("dismissed");
+  });
+
+  test("a record merges once, and never into itself", () => {
+    const s = twice();
+
+    expect(s.send(USER, merging(1, 1))).toBe("E-SAME");
+    expect(s.send(USER, merging(2, 1))).toBeNull();
+    expect(s.send(USER, merging(2, 1))).toBe("E-MERGED");
+    expect(s.send(USER, merging(1, 2))).toBe("E-SAME");
+    expect(s.send(USER, merging(5, 1))).toBe("E-UNKNOWN");
+  });
+});
+
+test("a Risk Finding linked to a Vulnerability points at it and takes its Severity", () => {
+  const s = recorded();
+  const summaryId = RiskSummaryId.make("summary-1");
+
+  const finding = new RiskFinding({
+    id: RiskFindingId.make("finding-1"),
+    identity: "agent:src/api/search.ts:abc",
+    source: "agent",
+    ruleId: null,
+    path: "src/api/search.ts",
+    lines: new LineRange({ start: 10, end: 14, side: "new" }),
+    severity: "low",
+    confidence: 0.8,
+    title: "The search term is now bound",
+    reason: "This change parameterises the query.",
+    suggestion: null,
+    status: "open",
+    resolution: null,
+  });
+
+  expect(
+    s.send(CODEX, VulnerabilityCommand.LinkFinding({ vulnerabilityId: v(1), summaryId, finding }))
+  ).toBeNull();
+
+  expect(s.at(1).links).toContainEqual(
+    VulnerabilityLink.cases.RiskFinding.make({ summaryId, findingId: finding.id })
+  );
+
+  const revised = s.log.findLast(DomainEvent.guards.RiskFindingsRecorded);
+
+  expect(revised?.summaryId).toBe(summaryId);
+  expect(revised?.findings.map((f) => [f.id, f.severity, f.vulnerabilityId, f.title])).toEqual([
+    [finding.id, "high", v(1), "The search term is now bound"],
+  ]);
+});
