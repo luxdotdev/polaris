@@ -138,6 +138,30 @@ describe("an import is refused whole", () => {
     expect(await refusal("inside/../outside.sarif", [inside])).toContain("outside");
   });
 
+  test("a scan directory whose exports, or a file in it, lead outside the roots", async () => {
+    const scans = join(dir, "scans");
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(join(scans, "scan"), { recursive: true });
+    mkdirSync(join(elsewhere, "exports"), { recursive: true });
+    cpSync(
+      join(FIXTURES, "codex-scan", "exports", "results.sarif"),
+      join(elsewhere, "exports", "results.sarif")
+    );
+    symlinkSync(join(elsewhere, "exports"), join(scans, "scan", "exports"));
+
+    expect(await refusal(join(scans, "scan"), [scans])).toContain("exports is a symlink");
+
+    // A directory on the way that points elsewhere: the file's real path is checked too.
+    mkdirSync(join(elsewhere, "real-scan"));
+    cpSync(
+      join(FIXTURES, "codex-scan", "findings.json"),
+      join(elsewhere, "real-scan", "findings.json")
+    );
+    symlinkSync(join(elsewhere, "real-scan"), join(scans, "via"));
+
+    expect(await refusal(join(scans, "via", "findings.json"), [scans])).toContain("outside");
+  });
+
   test("nothing at the path", async () => {
     expect(await refusal("missing.sarif")).toContain("Can't import missing.sarif");
   });

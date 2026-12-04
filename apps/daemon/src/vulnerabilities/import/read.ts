@@ -4,7 +4,7 @@
  * while it is read; and, for an agent, the path must lie under one of its roots.
  */
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 import { IMPORT_LIMITS, importRefused } from "./report.ts";
@@ -22,8 +22,41 @@ const inside = (root: string, path: string) => {
   return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
 };
 
+/** Whether `path`'s real directory lies under one of `roots`; any path when `roots` is null. */
+const allowed = async (path: string, roots: ReadonlyArray<string> | null) => {
+  if (roots === null) return true;
+  const real = await realpath(path).catch(() => null);
+
+  if (real === null) return false;
+  const reals = await Promise.all(roots.map((root) => realpath(root).catch(() => null)));
+
+  return reals.some((root) => root !== null && inside(root, real));
+};
+
+type Roots = ReadonlyArray<string> | null;
+
+/** The opened file is the one at a real path under `roots`, whatever was swapped meanwhile. */
+const confined = async (path: string, opened: { ino: number; dev: number }, roots: Roots) => {
+  if (roots === null) return;
+  const real = await realpath(path).catch(() => null);
+  const there = real === null ? null : await stat(real).catch(() => null);
+
+  if (
+    real === null ||
+    there === null ||
+    there.ino !== opened.ino ||
+    there.dev !== opened.dev ||
+    !(await allowed(real, roots))
+  )
+    throw new Unreadable(`${basename(path)} is outside the places this session may import from`);
+};
+
 /** The file's bytes, or `Unreadable`; `null` when it doesn't exist and `optional`. */
-const readBounded = async (path: string, optional: boolean): Promise<Uint8Array | null> => {
+const readBounded = async (
+  path: string,
+  optional: boolean,
+  roots: Roots
+): Promise<Uint8Array | null> => {
   const before = await lstat(path).catch(() => null);
 
   if (before === null) {
@@ -47,6 +80,7 @@ const readBounded = async (path: string, optional: boolean): Promise<Uint8Array 
 
     if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev)
       throw new Unreadable(`${basename(path)} changed while it was read`);
+    await confined(path, opened, roots);
     const buffer = Buffer.alloc(IMPORT_LIMITS.bytes + 1);
     let length = 0;
 
@@ -94,8 +128,8 @@ export type ImportFiles =
       readonly manifest: ReadFile | null;
     };
 
-const optionalFile = async (dir: string, name: string) => {
-  const bytes = await readBounded(join(dir, name), true);
+const optionalFile = async (dir: string, name: string, roots: Roots) => {
+  const bytes = await readBounded(join(dir, name), true, roots);
 
   return bytes === null ? null : parsed(name, bytes);
 };
@@ -105,11 +139,15 @@ const isCodexFindings = Schema.is(
 );
 
 /** A scan directory: its findings.json, else its exported SARIF. */
-const readScanDirectory = async (dir: string): Promise<ImportFiles> => {
-  const findings = await optionalFile(dir, "findings.json");
+const readScanDirectory = async (dir: string, roots: Roots): Promise<ImportFiles> => {
+  const findings = await optionalFile(dir, "findings.json", roots);
 
   if (findings === null) {
-    const sarif = await optionalFile(join(dir, "exports"), "results.sarif");
+    const exports = join(dir, "exports");
+
+    if ((await lstat(exports).catch(() => null))?.isSymbolicLink() === true)
+      throw new Unreadable("exports is a symlink");
+    const sarif = await optionalFile(exports, "results.sarif", roots);
 
     if (sarif === null)
       throw new Unreadable("the directory holds neither findings.json nor exports/results.sarif");
@@ -120,20 +158,20 @@ const readScanDirectory = async (dir: string): Promise<ImportFiles> => {
   return {
     kind: "codex-security",
     findings,
-    coverage: await optionalFile(dir, "coverage.json"),
-    manifest: await optionalFile(dir, "scan-manifest.json"),
+    coverage: await optionalFile(dir, "coverage.json", roots),
+    manifest: await optionalFile(dir, "scan-manifest.json", roots),
   };
 };
 
-const readFiles = async (path: string): Promise<ImportFiles> => {
-  const stat = await lstat(path).catch(() => null);
+const readFiles = async (path: string, roots: Roots): Promise<ImportFiles> => {
+  const entry = await lstat(path).catch(() => null);
 
-  if (stat === null) throw new Unreadable("nothing is there");
+  if (entry === null) throw new Unreadable("nothing is there");
 
-  if (stat.isSymbolicLink()) throw new Unreadable("it is a symlink");
+  if (entry.isSymbolicLink()) throw new Unreadable("it is a symlink");
 
-  if (stat.isDirectory()) return readScanDirectory(path);
-  const file = parsed(basename(path), (await readBounded(path, false)) ?? new Uint8Array());
+  if (entry.isDirectory()) return readScanDirectory(path, roots);
+  const file = parsed(basename(path), (await readBounded(path, false, roots)) ?? new Uint8Array());
 
   if (!isCodexFindings(file.json)) return { kind: "sarif", file };
   const dir = resolve(path, "..");
@@ -141,20 +179,9 @@ const readFiles = async (path: string): Promise<ImportFiles> => {
   return {
     kind: "codex-security",
     findings: file,
-    coverage: await optionalFile(dir, "coverage.json"),
-    manifest: await optionalFile(dir, "scan-manifest.json"),
+    coverage: await optionalFile(dir, "coverage.json", roots),
+    manifest: await optionalFile(dir, "scan-manifest.json", roots),
   };
-};
-
-/** Whether `path`'s real directory lies under one of `roots`; any path when `roots` is null. */
-const allowed = async (path: string, roots: ReadonlyArray<string> | null) => {
-  if (roots === null) return true;
-  const real = await realpath(path).catch(() => null);
-
-  if (real === null) return false;
-  const reals = await Promise.all(roots.map((root) => realpath(root).catch(() => null)));
-
-  return reals.some((root) => root !== null && inside(root, real));
 };
 
 export interface ImportPath {
@@ -173,7 +200,7 @@ export const readImport = ({ path, base, roots }: ImportPath) =>
 
       if (!(await allowed(absolute, roots)))
         throw new Unreadable("it is outside this session's workspace and the Codex Security scans");
-      const files = await readFiles(absolute);
+      const files = await readFiles(absolute, roots);
 
       const read =
         files.kind === "sarif"
