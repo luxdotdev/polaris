@@ -83,13 +83,7 @@ const run = (
     Effect.gen(function* () {
       yield* registerOriginGate;
       yield* program;
-    }).pipe(
-      Effect.provide(
-        exposureLayer({ probes: { owners, platform: "darwin" }, settleMs: 50 }).pipe(
-          Layer.provide(FileSearchLive())
-        )
-      )
-    )
+    }).pipe(Effect.provide(exposureLayer({ settleMs: 50 }).pipe(Layer.provide(FileSearchLive()))))
   );
 
 const outcomes = (service: {
@@ -167,7 +161,38 @@ test("the view's probe of a Local Origin sends one unauthenticated GET per read 
     });
   }));
 
-test("a Remote Origin is probed only once the user approves it: an agent's probe asks, the view's never does", () =>
+test("the view's probe of a Remote Origin sends without asking, as any Send the user makes", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        tunnelOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+
+          const viewed = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
+
+          expect(viewed.approval).toBeNull();
+          expect(outcomes(viewed.service).slice(0, 3)).toEqual([
+            ["GET", "/account", "sign-in", 302],
+            ["GET", "/health", "open", 200],
+            ["GET", "/me", "sign-in", 401],
+          ]);
+          expect(hits).toHaveLength(3);
+          expect((yield* (yield* EventStore).model).sessions.get(sessionId)!.pending.size).toBe(0);
+          expect(
+            (yield* (yield* RequestSends).page(fixture.root)).sends.map((send) => send.by.kind)
+          ).toEqual(["user", "user", "user"]);
+        })
+      );
+    });
+  }));
+
+test("an agent's probe of a Remote Origin waits on an Origin Approval and sends nothing until it's allowed", () =>
   withTraceFixture((fixture) => {
     const hits: Array<Hit> = [];
 
@@ -181,14 +206,6 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
           const exposure = yield* Exposure;
           const sends = yield* RequestSends;
 
-          const viewed = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
-          expect(viewed.service.routes.map((route) => route.probe?.outcome)).toEqual([
-            "awaiting-approval",
-            "awaiting-approval",
-            "awaiting-approval",
-            "skipped",
-          ]);
-
           const asked = yield* exposure.probe(
             fixture.root,
             ".",
@@ -197,16 +214,18 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
           );
 
           expect(asked.approval?.origin).toBe(base);
-          expect(
-            asked.service.routes.filter((route) => route.probe?.outcome === "awaiting-approval")
-          ).toHaveLength(3);
+          expect(asked.service.routes.map((route) => route.probe?.outcome)).toEqual([
+            "awaiting-approval",
+            "awaiting-approval",
+            "awaiting-approval",
+            "skipped",
+          ]);
 
           const cards = [
             ...(yield* (yield* EventStore).model).sessions.get(sessionId)!.pending.values(),
           ];
 
-          expect(cards.map((card) => card.origin?.origin)).toEqual([asked.approval?.origin]);
-
+          expect(cards.map((card) => card.origin?.origin)).toEqual([base]);
           expect(hits).toEqual([]);
           expect((yield* sends.page(fixture.root)).sends).toEqual([]);
 
@@ -226,17 +245,11 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
             ["GET", "/me", "sign-in", 401],
           ]);
           expect(hits).toHaveLength(3);
-
-          // The user remembered reads at this origin, so the view's probe now sends too.
-          const remembered = yield* exposure.probe(
-            fixture.root,
-            ".",
-            { kind: "user", sessionId },
-            ENV
-          );
-
-          expect(remembered.service.routes[1]?.probe?.outcome).toBe("open");
-          expect(hits).toHaveLength(6);
+          expect((yield* sends.page(fixture.root)).sends.map((send) => send.by.kind)).toEqual([
+            "agent",
+            "agent",
+            "agent",
+          ]);
         })
       );
     });

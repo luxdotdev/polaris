@@ -163,9 +163,8 @@ export const WatchExposure = Rpc.make("exposure.watch", {
 });
 
 /**
- * Probes one Service's read routes without credentials, from the Host, as the user's Sends.
- * A Remote Origin is probed only under a remembered Origin Approval; without one every route is
- * `awaiting-approval` and nothing is sent (an agent's `exposure` probe asks for one instead).
+ * Probes one Service's read routes without credentials, from the Host, as the user's Sends:
+ * like any Send the user makes, never held for an Origin Approval (only agents' probes are).
  */
 export const ProbeExposure = Rpc.make("exposure.probe", {
   payload: { sessionId: SessionId, service: Name, ...InEnvironment },

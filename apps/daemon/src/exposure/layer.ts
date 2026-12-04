@@ -1,5 +1,5 @@
 /**
- * Exposure over the Daemon's Requests and Origin Approvals: scans a checkout on demand, keeps
+ * Exposure over the Daemon's Requests (whose gate holds agents' probes): scans a checkout on demand, keeps
  * each Service's latest probe in memory, and re-sends the snapshot after code or a probe changes.
  */
 import { realpath } from "node:fs/promises";
@@ -12,13 +12,6 @@ import {
 import { Clock, Duration, Effect, Layer, PubSub, Queue, Stream } from "effect";
 import { FileSearch } from "../files/FileSearch.ts";
 import { subscribeDirectoryChanges } from "../files/watch.ts";
-import {
-  originLocality,
-  parseOrigin,
-  type LocalityProbes,
-} from "../requests/approvals/locality.ts";
-import { OriginApprovals } from "../requests/approvals/service.ts";
-import { scopeAllows } from "../requests/approvals/store.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { loadAstGrep } from "../rules/patterns/native.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
@@ -30,7 +23,6 @@ import { Exposure } from "./service.ts";
 export const EXPOSURE_SETTLE_MS = 300;
 
 export interface ExposureOptions {
-  readonly probes?: LocalityProbes;
   readonly settleMs?: number;
   readonly budgetMs?: number;
 }
@@ -74,7 +66,6 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
     Exposure,
     Effect.gen(function* () {
       const sends = yield* RequestSends;
-      const approvals = yield* OriginApprovals;
       const search = yield* FileSearch;
       const probed = new Map<string, Map<string, Probed>>();
       const changes = yield* PubSub.sliding<string>(64);
@@ -107,22 +98,8 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
           scannedAt,
         }));
 
-      const userMay: ProbeDeps["userMay"] = (origin) =>
-        Effect.gen(function* () {
-          const parsed = parseOrigin(origin);
-
-          if (parsed === undefined) return false;
-
-          if ((yield* Effect.promise(() => originLocality(parsed, options.probes))) === "local")
-            return true;
-          const rules = yield* approvals.rules.pipe(Effect.orElseSucceed(() => []));
-
-          return scopeAllows(rules.find((rule) => rule.origin === parsed.origin)?.scope, false);
-        });
-
       const deps: ProbeDeps = {
         sends,
-        userMay,
         ...(options.budgetMs === undefined ? undefined : { budgetMs: options.budgetMs }),
       };
 
