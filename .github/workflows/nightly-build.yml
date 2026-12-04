@@ -1,7 +1,7 @@
 name: Nightly build
 
-# A signed build of main each night (ENG-976, docs/adr/0057): the newest main commit whose required
-# lane (the CI check) passed becomes vX.Y.Z-nightly.YYYYMMDD, the next patch's prerelease, so the
+# A signed build of main each night (ENG-976, docs/adr/0057): main's newest commit, whether or not
+# its CI passed (ENG-1081), becomes vX.Y.Z-nightly.YYYYMMDD, the next patch's prerelease, so the
 # Stable Release supersedes it. release.yml builds and signs it (environment `nightly`: main only,
 # no reviewer) and publishes a prerelease, macOS and Windows only. Nights with nothing new since the
 # last nightly are skipped; the newest 7 nightlies are kept. By hand: gh workflow run nightly-build.yml
@@ -31,7 +31,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      checks: read
     outputs:
       skip: ${{ steps.plan.outputs.skip }}
       sha: ${{ steps.plan.outputs.sha }}

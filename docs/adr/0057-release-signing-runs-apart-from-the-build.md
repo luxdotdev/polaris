@@ -112,8 +112,8 @@ These tests do not verify a live npm publisher configuration or a GitHub-hosted 
 
 A signed build of main ships each night, and nobody is awake to approve it, so its signing
 runs without a reviewer. `nightly-build.yml` (schedule and `workflow_dispatch`, main only)
-plans with `tooling/release/nightly.py`: the newest main commit whose `CI` check (the required
-lane) passed, as `vX.Y.Z-nightly.YYYYMMDD`, X.Y.Z the next patch after main's version, so the
+plans with `tooling/release/nightly.py`: main's newest commit (see Amendment: nightlies don't wait
+for CI), as `vX.Y.Z-nightly.YYYYMMDD`, X.Y.Z the next patch after main's version, so the
 Stable Release supersedes it. A night with nothing new since the newest nightly is skipped. The
 `tag` job commits the version onto that commit and pushes only the tag, then calls `release.yml`
 with `channel: nightly`, the tag and the tag's commit. Every job above runs as before, checked
@@ -162,3 +162,11 @@ against a fake `gh` and `git`. Tag protection rules must let the workflow token 
 `v*-nightly.*` tags; a ruleset that lets only the workflow create, move or delete them closes the
 window where someone else's tag races tonight's, an owner setting. Run the workflow once by hand
 on main before its first scheduled night.
+
+## Amendment: nightlies don't wait for CI (ENG-1081, 2026-12-04)
+
+The nightly used to build the newest main commit whose `CI` check passed. CI has been flaky
+enough that nightlies lagged main by days, and a nightly is a test build, so it now builds main's
+newest commit whatever its CI says. A commit that doesn't build still fails the release run, which
+publishes nothing. The skip rules are unchanged: nothing new since the newest nightly, or today's
+already published.
