@@ -35,6 +35,8 @@ module vulnerabilities_model {
   const BUG_LAST_CREDIT_WINS: bool
   /** Any Sweep's find reopens a Fixed one, however early the Sweep started. */
   const BUG_ANY_FIND_REOPENS: bool
+  /** Two Fixed records merged keep the kept one's Sweep, even when the other's is later. */
+  const BUG_MERGE_KEEPS_ITS_SWEEP: bool
 
   type Runner = { harness: int, model: int }
 
@@ -64,12 +66,14 @@ module vulnerabilities_model {
     fixedBy: int,
     /** The record it was merged into; 0 while it stands. */
     mergedInto: int,
-    // Ghost: the highest Severity a Sweep ever gave it, or a record merged into it.
+    // Ghosts: the highest Severity a Sweep ever gave it, or a record merged into it; and
+    // the latest Sweep that made it, or a Fixed record merged into it, Fixed (0 unless Fixed).
     peak: int,
+    confirmedBy: int,
   }
   /**
    * A status change: who made it (`user`, `agent`, or `sweep` for a find or a finish), the
-   * Sweep whose find it rests on, and the Sweep that had made the record Fixed (0: none).
+   * Sweep whose find it rests on, and the latest Sweep that had made it Fixed (0: none).
    */
   type Change = { record: int, was: str, now: str, by: str, sweep: int, fixedBy: int }
   type Outcome = Nothing | Done | Refused
@@ -101,7 +105,7 @@ module vulnerabilities_model {
     | Merge({ by: str, dup: int, into: int })
 
   pure val blank: Record = {
-    status: "none", credits: Map(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0,
+    status: "none", credits: Map(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0, confirmedBy: 0,
   }
   pure val empty: View = {
     records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
@@ -158,8 +162,10 @@ module vulnerabilities_model {
     val r = v.records.get(id)
     {
       ...v,
-      records: v.records.set(id, { ...r, status: now, fixedBy: if (now == "fixed") sweep else 0 }),
-      changes: v.changes.union(Set({ record: id, was: r.status, now: now, by: by, sweep: sweep, fixedBy: r.fixedBy })),
+      records: v.records.set(id, {
+        ...r, status: now, fixedBy: if (now == "fixed") sweep else 0, confirmedBy: if (now == "fixed") sweep else 0,
+      }),
+      changes: v.changes.union(Set({ record: id, was: r.status, now: now, by: by, sweep: sweep, fixedBy: r.confirmedBy })),
       last: Done,
     }
   }
@@ -256,11 +262,14 @@ module vulnerabilities_model {
       val found = lastFound(if (f.status == "open") f else t)
       val kept = {
         status: now, credits: joined(f.credits, t.credits), fixes: f.fixes.union(t.fixes),
-        fixedBy: if (now == "fixed") t.fixedBy else 0, mergedInto: 0, peak: highest(f.peak, t.peak),
+        // Two Fixed records: the later confirming Sweep stands.
+        fixedBy: if (now != "fixed") 0 else if (BUG_MERGE_KEEPS_ITS_SWEEP) t.fixedBy else highest(f.fixedBy, t.fixedBy),
+        mergedInto: 0, peak: highest(f.peak, t.peak),
+        confirmedBy: if (now == "fixed") highest(f.confirmedBy, t.confirmedBy) else 0,
       }
       val noted = Set(
-        { record: dup, was: f.status, now: now, by: by, sweep: found, fixedBy: f.fixedBy },
-        { record: into, was: t.status, now: now, by: by, sweep: found, fixedBy: t.fixedBy },
+        { record: dup, was: f.status, now: now, by: by, sweep: found, fixedBy: f.confirmedBy },
+        { record: into, was: t.status, now: now, by: by, sweep: found, fixedBy: t.confirmedBy },
       ).filter(c => c.was != c.now)
       {
         ...v,
@@ -320,7 +329,7 @@ module vulnerabilities_model {
   val onlyUserDismisses = view.changes.forall(c => c.now == "dismissed" implies (c.by == "user" and c.was == "open"))
   /** A Dismissed one stays Dismissed until the user reopens it, by hand or by merging. */
   val dismissedStays = view.changes.forall(c => c.was == "dismissed" implies (c.by == "user" and c.now == "open"))
-  /** A Fixed one is Open again only on a find by a Sweep started after the one that fixed it. */
+  /** A Fixed one is Open again only on a find by a Sweep started after every Sweep that fixed it. */
   val fixedReopensOnLaterFind = view.changes.forall(c => c.was == "fixed" implies (c.now == "open" and c.sweep > c.fixedBy))
   /** No record and no merge lowers a Severity. */
   val severityNeverDrops = live.forall(id => severity(view.records.get(id)) == view.records.get(id).peak)
@@ -350,7 +359,8 @@ module vulnerabilities_model {
 module vulnerabilities {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   pure def found(runner: Runner, record: int): Event = Find({ runner: runner, record: record, severity: 2 })
@@ -466,6 +476,16 @@ module vulnerabilities {
     .then(publish(Merge({ by: "user", dup: 1, into: 2 })))
     .expect(view.last == Refused and status(1) == "fixed" and status(2) == "dismissed" and safety)
 
+  run twoFixedRecordsKeepTheLaterSweepTest = fixedAndOpen
+    .then(publish(Start(SONNET)))
+    .then(publish(RecordFix({ runner: OPUS, record: 2 })))
+    .then(publish(Start(CODEX))).then(publish(swept(CODEX, 2)))
+    .expect(status(2) == "fixed" and view.records.get(2).fixedBy == 4)
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 4)
+    .then(publish(found(SONNET, 1)))
+    .expect(status(1) == "fixed" and view.lateFind and safety)
+
   run mergeKeepsTheHigherSeverityTest = init
     .then(publish(Start(OPUS)))
     .then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
@@ -480,7 +500,8 @@ module vulnerabilities {
 module vulnerabilities_same_runner_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run confirmsItsOwnFixTest = init
@@ -496,7 +517,8 @@ module vulnerabilities_same_runner_mutant {
 module vulnerabilities_no_fix_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run fixedWithoutAFixTest = init
@@ -511,7 +533,8 @@ module vulnerabilities_no_fix_mutant {
 module vulnerabilities_agent_dismisses_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run agentDismissesTest = init
@@ -524,7 +547,8 @@ module vulnerabilities_agent_dismisses_mutant {
 module vulnerabilities_find_reopens_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run findOverrulesTheUserTest = init
@@ -538,7 +562,8 @@ module vulnerabilities_find_reopens_mutant {
 module vulnerabilities_unknown_model_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run unknownModelConfirmsTest = init
@@ -554,7 +579,8 @@ module vulnerabilities_unknown_model_mutant {
 module vulnerabilities_merge_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run mergeUndoesTheDismissalTest = init
@@ -570,7 +596,8 @@ module vulnerabilities_merge_mutant {
 module vulnerabilities_last_credit_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run mergeLowersTheSeverityTest = init
@@ -585,7 +612,8 @@ module vulnerabilities_last_credit_mutant {
 module vulnerabilities_any_find_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
-    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false
   ).*
 
   run earlierSweepReopensTest = init
@@ -595,6 +623,29 @@ module vulnerabilities_any_find_mutant {
     .then(publish(RecordFix({ runner: OPUS, record: 1 })))
     .then(publish(Start(CODEX)))
     .then(publish(Finish({ runner: CODEX, gone: 1 })))
+    .then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
+    .expect(view.records.get(1).status == "open" and not(safety))
+}
+
+/** Two Fixed records merged keep the earlier Sweep, so a Sweep in between reopens the result. */
+module vulnerabilities_merge_sweep_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=true
+  ).*
+
+  run sweepInBetweenReopensTest = init
+    .then(publish(Start(OPUS)))
+    .then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Find({ runner: OPUS, record: 2, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(RecordFix({ runner: OPUS, record: 1 })))
+    .then(publish(Start(CODEX))).then(publish(Finish({ runner: CODEX, gone: 1 })))
+    .then(publish(Start(SONNET)))
+    .then(publish(RecordFix({ runner: OPUS, record: 2 })))
+    .then(publish(Start(CODEX))).then(publish(Finish({ runner: CODEX, gone: 2 })))
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
     .then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
     .expect(view.records.get(1).status == "open" and not(safety))
 }

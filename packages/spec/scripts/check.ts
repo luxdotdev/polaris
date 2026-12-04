@@ -581,6 +581,13 @@ for (const mutant of VULNERABILITY_MUTANTS) {
   );
 }
 
+// Too deep for the random simulation (unfound in 200000 traces): its scenario alone shows it.
+run("Vulnerabilities merge_sweep regression witness", [
+  "test",
+  "vulnerabilities.qnt",
+  "--main=vulnerabilities_merge_sweep_mutant",
+]);
+
 run("typecheck languages.qnt", ["typecheck", "languages.qnt"]);
 
 run("language contract scenarios", ["test", "languages.qnt", "--main=languages_test"]);
