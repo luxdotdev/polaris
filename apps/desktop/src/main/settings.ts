@@ -57,6 +57,7 @@ export const Settings = Schema.Struct({
   codeFont: Schema.optionalKey(ClientSettingFields.codeFont),
   codeFontSize: Schema.optionalKey(ClientSettingFields.codeFontSize),
   wordWrap: Schema.optionalKey(ClientSettingFields.wordWrap),
+  views: Schema.optionalKey(ClientSettingFields.views),
   /** Legacy only: imported by each Host on first connect; new choices live on that Host. */
   sessionDefaults: Schema.optionalKey(Schema.Record(Schema.String, SessionDefault)),
   /** Settings → Sessions; each missing field takes its default. */

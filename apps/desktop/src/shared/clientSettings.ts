@@ -14,6 +14,7 @@ import {
   SessionPrefs,
 } from "./contract.ts";
 import { DEFAULT_SESSION_PREFS } from "./sessionPrefs.ts";
+import { DEFAULT_VIEWS, ViewsSetting } from "./views.ts";
 import {
   DEFAULT_PREDICTION_PREFERENCES,
   PredictionPreferences,
@@ -83,6 +84,11 @@ export const ClientSettingFields = {
   codeFontSize: setting(CodeFontSize, {
     description: "Code font size in pixels at the default text size.",
     default: 13,
+  }),
+  views: setting(ViewsSetting, {
+    description:
+      "Top-level views in this Client's title bar: the View Preset (minimal, full-stack, security) that last filled them, and the views shown (orchestrate is always shown; ⌘1–⌘n follow their order). Hiding a view never removes its tools from agents.",
+    default: DEFAULT_VIEWS,
   }),
   wordWrap: setting(Schema.Boolean, {
     description: "Wrap long lines in the Editor, Review and Changes.",
