@@ -19,6 +19,7 @@ import { profileTool } from "./profile.ts";
 import { traceTools } from "./traces.ts";
 import { requestTools } from "./requests.ts";
 import { requestSecretTool } from "./secret.ts";
+import { vulnerabilityTools } from "./vulnerabilities.ts";
 import {
   toolFactory,
   rejection,
@@ -215,6 +216,7 @@ export const constellationTools = (
     ...traceTools(binding.sessionId, sessions),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
     profileTool(binding.sessionId, sessions),
+    ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ...(options.visualize === false
       ? []
       : [visualizeTool(binding.sessionId, visualizationsFor(commands))]),
