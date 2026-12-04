@@ -56,8 +56,12 @@ export const installVulnerabilitiesLayout = () => {
   });
 };
 
-export const mount = (api: FixtureApi, extra: ReactNode = null) => {
-  const store = createStore<AppState>(() => vulnerabilitiesAppState());
+export const mount = (
+  api: FixtureApi,
+  extra: ReactNode = null,
+  state: (s: AppState) => AppState = (s) => s
+) => {
+  const store = createStore<AppState>(() => state(vulnerabilitiesAppState()));
 
   const connection: Connection = {
     store,

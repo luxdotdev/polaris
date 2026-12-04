@@ -7,6 +7,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { DEFAULT_FACETS, type Facets } from "./facets.ts";
 import { atKey, type VulnerabilitiesAt } from "./feed.ts";
+import type { LinkProblem } from "./intent.ts";
 
 export type SidebarTab = "vulnerabilities" | "sweeps";
 
@@ -26,6 +27,8 @@ export interface VulnerabilitiesView {
   readonly openSweep: SweepId | null;
   /** A record a link asked for, shown once the feed has it (`revealFacets`). */
   readonly focus: VulnerabilityId | null;
+  /** A record a link asked for that this Workspace doesn't have. */
+  readonly missing: VulnerabilityId | null;
 }
 
 export const EMPTY_VIEW: VulnerabilitiesView = {
@@ -35,6 +38,7 @@ export const EMPTY_VIEW: VulnerabilitiesView = {
   open: null,
   openSweep: null,
   focus: null,
+  missing: null,
 };
 
 const store = createStore<Readonly<Record<string, VulnerabilitiesView>>>(() => ({}));
@@ -49,7 +53,17 @@ export const useVulnerabilitiesView = (at: VulnerabilitiesAt) =>
 
 /** Opens `id` from a link: its tab, the record, and once it arrives, facets that show it. */
 export const focusVulnerability = (at: VulnerabilitiesAt, id: VulnerabilityId) =>
-  updateView(at, { tab: "vulnerabilities", open: id, focus: id });
+  updateView(at, { tab: "vulnerabilities", open: id, focus: id, missing: null });
+
+/** Why the last link couldn't open its Workspace; cleared when the user moves on. */
+export const linkProblemStore = createStore<{ readonly problem: LinkProblem | null }>(() => ({
+  problem: null,
+}));
+
+export const useLinkProblem = () => useStore(linkProblemStore, (s) => s.problem);
 
 /** Tests and previews start each scene from nothing. */
-export const resetViews = () => store.setState({}, true);
+export const resetViews = () => {
+  store.setState({}, true);
+  linkProblemStore.setState({ problem: null });
+};

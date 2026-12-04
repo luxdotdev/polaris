@@ -10,9 +10,9 @@ import type {
   VulnerabilityId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useVulnerabilitiesIntent, vulnerabilitiesRoute } from "../../../routes/vulnerabilities.ts";
@@ -23,10 +23,13 @@ import { DEFAULT_FACETS, revealFacets, shown } from "../model/facets.ts";
 import type { VulnerabilitiesAt, VulnerabilityBook } from "../model/feed.ts";
 import {
   focusVulnerability,
+  linkProblemStore,
   readView,
   updateView,
+  useLinkProblem,
   useVulnerabilitiesView,
 } from "../model/store.ts";
+import { decodeIntent, type LinkProblem, linkProblem } from "../model/intent.ts";
 import { Age } from "./bits.tsx";
 import { Detail } from "./detail/Detail.tsx";
 import { useChanges } from "./detail/useChanges.ts";
@@ -116,7 +119,7 @@ const useReveal = (at: VulnerabilitiesAt, book: VulnerabilityBook) => {
     if (focus === null) return;
     const v = book.vulnerabilities.find((r) => r.id === focus);
 
-    if (v === undefined) updateView(at, { focus: null });
+    if (v === undefined) updateView(at, { focus: null, open: null, missing: focus });
     else updateView(at, { focus: null, open: v.id, facets: revealFacets(v, readView(at).facets) });
   }, [at, book, focus]);
 };
@@ -128,7 +131,9 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
   useReveal(at, book);
 
   const open: Vulnerability | undefined =
-    book.vulnerabilities.find((v) => v.id === view.open) ?? list[0];
+    view.missing === null
+      ? (book.vulnerabilities.find((v) => v.id === view.open) ?? list[0])
+      : undefined;
 
   const changes = useChanges(at);
   const handlers = useHandlers(at);
@@ -141,10 +146,18 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
           all={book.vulnerabilities}
           facets={view.facets}
           openId={open?.id ?? null}
-          onOpen={(id: VulnerabilityId) => updateView(at, { open: id })}
+          onOpen={(id: VulnerabilityId) => updateView(at, { open: id, missing: null })}
           onShowAll={() => updateView(at, { facets: { ...view.facets, status: null } })}
         />
       </div>
+      {view.missing === null ? null : (
+        <Centered
+          testId="vulnerability-missing"
+          icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+          title={`${view.missing} isn’t in this workspace`}
+          fact="It may have been merged into another record, or recorded on another host."
+        />
+      )}
       {open === undefined ? null : (
         <Detail
           key={open.id}
@@ -290,36 +303,80 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
 };
 
 /**
- * A link's intent (`openVulnerabilities`): its Workspace, then the record it names, once. A link
- * to another Workspace selects that one first.
+ * A link's intent (`openVulnerabilities`), decoded and dropped when malformed. It opens its exact
+ * Host and Workspace, or says why it can't; it never falls back to another Workspace.
  */
 const useIntent = (selected: { hostKey: string | null; workspaceId: WorkspaceId | null }) => {
-  const intent = useVulnerabilitiesIntent();
+  const raw = useVulnerabilitiesIntent();
   const { selectWorkspace } = useShellActions();
+  const hosts = useApp((s) => s.hosts);
+  const models = useApp((s) => s.hostModels);
 
   useEffect(() => {
-    if (intent === null) return;
+    if (raw === null) return;
     vulnerabilitiesRoute.setState({ intent: null });
+    const intent = decodeIntent(raw);
+
+    if (intent === null) return;
     const at = { hostKey: intent.hostKey, workspaceId: intent.workspaceId };
+    const problem = linkProblem(at, hosts, models);
+
+    linkProblemStore.setState({ problem });
+
+    if (problem !== null) return;
 
     if (at.hostKey !== selected.hostKey || at.workspaceId !== selected.workspaceId)
       selectWorkspace(at);
 
-    if (intent.vulnerabilityId === null) updateView(at, { tab: "vulnerabilities" });
+    if (intent.vulnerabilityId === null) updateView(at, { tab: "vulnerabilities", missing: null });
     else focusVulnerability(at, intent.vulnerabilityId);
-  }, [intent, selectWorkspace, selected.hostKey, selected.workspaceId]);
+  }, [raw, hosts, models, selectWorkspace, selected.hostKey, selected.workspaceId]);
 };
+
+/** A link's problem stays until the user selects a Workspace or dismisses it. */
+const useClearProblemOnMove = (hostKey: string | null, workspaceId: WorkspaceId | null) => {
+  const first = useRef(true);
+
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+
+      return;
+    }
+
+    linkProblemStore.setState({ problem: null });
+  }, [hostKey, workspaceId]);
+};
+
+const LinkProblemNotice = ({ problem }: { readonly problem: LinkProblem }) => (
+  <div className="grid flex-1 place-items-center" data-testid="vulnerabilities-link-problem">
+    <div className="flex flex-col items-center gap-3">
+      <EmptyState
+        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+        title={problem.title}
+        fact={problem.fact}
+      />
+      <Button size="sm" onClick={() => linkProblemStore.setState({ problem: null })}>
+        Show the selected workspace
+      </Button>
+    </div>
+  </div>
+);
 
 export const VulnerabilitiesMode = () => {
   const { hostKey, workspaceId } = useSelection();
+  const problem = useLinkProblem();
 
   useIntent({ hostKey, workspaceId });
+  useClearProblemOnMove(hostKey, workspaceId);
 
   return (
     <>
       <TopBar />
       <main className="flex min-h-0 flex-1 flex-col">
-        {hostKey === null || workspaceId === null ? (
+        {problem !== null ? (
+          <LinkProblemNotice problem={problem} />
+        ) : hostKey === null || workspaceId === null ? (
           <Centered
             testId="vulnerabilities-no-workspace"
             icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
