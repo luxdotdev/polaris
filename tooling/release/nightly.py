@@ -1,7 +1,7 @@
 """Plan, tag and prune the nightly builds of main for nightly-build.yml (docs/adr/0057).
 
-  plan   picks the newest main commit whose required lane (the CI check) passed, and the
-         nightly version for it: vX.Y.Z-nightly.YYYYMMDD, X.Y.Z the next patch after main's
+  plan   picks main's newest commit, whether or not its CI passed (a nightly is a test
+         build), and the nightly version for it: vX.Y.Z-nightly.YYYYMMDD, X.Y.Z the next patch after main's
          version (or main's own version while it is a prerelease). It skips when the newest
          nightly Release was built from that commit, or when today's nightly is published.
          Writes skip, reason, sha, version and tag to $GITHUB_OUTPUT.
@@ -27,8 +27,6 @@ from pathlib import Path
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"({NUMBER})\.({NUMBER})\.({NUMBER})(?:-([0-9A-Za-z.-]+))?")
 NIGHTLY_TAG = re.compile(rf"v({NUMBER})\.({NUMBER})\.({NUMBER})-nightly\.([0-9]{{8}})")
-REQUIRED_CHECK = "CI"
-SEARCHED_COMMITS = 30
 RELEASES_PER_PAGE = 100
 RAW = ("-H", "Accept: application/vnd.github.raw")
 BOT = ["-c", "user.name=github-actions[bot]",
@@ -75,21 +73,8 @@ def release_exists(repo: str, tag: str) -> bool:
     return gh_json_or_none(f"repos/{repo}/releases/tags/{tag}") is not None
 
 
-def required_lane_passed(repo: str, sha: str) -> bool:
-    runs = gh_json(f"repos/{repo}/commits/{sha}/check-runs?check_name={REQUIRED_CHECK}&filter=latest")
-    return any(
-        run["name"] == REQUIRED_CHECK
-        and run["app"]["slug"] == "github-actions"
-        and run["conclusion"] == "success"
-        for run in runs["check_runs"]
-    )
-
-
-def newest_green_commit(repo: str) -> str | None:
-    for commit in gh_json(f"repos/{repo}/commits?sha=main&per_page={SEARCHED_COMMITS}"):
-        if required_lane_passed(repo, commit["sha"]):
-            return commit["sha"]
-    return None
+def main_head(repo: str) -> str:
+    return gh_json(f"repos/{repo}/commits/main")["sha"]
 
 
 def nightly_version(main_version: str, date: str) -> str:
@@ -107,10 +92,7 @@ def desktop_version(repo: str, ref: str) -> str:
 
 
 def plan(repo: str, date: str) -> dict:
-    sha = newest_green_commit(repo)
-    if sha is None:
-        return {"skip": "true", "reason": f"no passing CI in main's last {SEARCHED_COMMITS} commits"}
-
+    sha = main_head(repo)
     published = nightly_releases(repo)
     if published:
         last = published[0]["tag_name"]

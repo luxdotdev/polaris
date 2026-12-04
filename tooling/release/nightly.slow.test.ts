@@ -113,25 +113,18 @@ const setup = (answers: Answers) => {
   return { root, run, outputs, calls };
 };
 
-const checks = (conclusion: string | null, slug = "github-actions") => ({
-  check_runs: [{ name: "CI", app: { slug }, conclusion }],
-});
-
 const release = (tag: string, draft = false) => ({ tag_name: tag, draft, prerelease: true });
 
-/** main: c3 (CI running), c2 (CI green), c1 (green). */
+/** main's head is c2; no check-runs are answered, so asking whether CI passed fails the run. */
 const main = (releases: ReadonlyArray<GitHubJson>, extra: Answers = {}) => ({
-  [`repos/${REPO}/commits?sha=main&per_page=30`]: [{ sha: "c3" }, { sha: "c2" }, { sha: "c1" }],
-  [`repos/${REPO}/commits/c3/check-runs?check_name=CI&filter=latest`]: checks(null),
-  [`repos/${REPO}/commits/c2/check-runs?check_name=CI&filter=latest`]: checks("success"),
-  [`repos/${REPO}/commits/c1/check-runs?check_name=CI&filter=latest`]: checks("success"),
+  [`repos/${REPO}/commits/main`]: { sha: "c2" },
   [`repos/${REPO}/contents/apps/desktop/package.json?ref=c2`]: { version: "0.11.0" },
   [`repos/${REPO}/releases?per_page=100&page=1`]: releases,
   ...extra,
 });
 
 describe("nightly plan", () => {
-  test("builds the newest commit whose CI passed, as the next patch's nightly", () => {
+  test("builds main's newest commit, whatever its CI says, as the next patch's nightly", () => {
     const { run, outputs } = setup(
       main([release("v0.11.1-nightly.20261118")], {
         [`repos/${REPO}/commits/v0.11.1-nightly.20261118`]: { parents: [{ sha: "c1" }] },
@@ -162,21 +155,6 @@ describe("nightly plan", () => {
     });
   });
 
-  test("a check named CI from another app does not count as the required lane", () => {
-    const { run, outputs } = setup(
-      main([], {
-        [`repos/${REPO}/commits/c2/check-runs?check_name=CI&filter=latest`]: checks(
-          "success",
-          "impostor"
-        ),
-        [`repos/${REPO}/contents/apps/desktop/package.json?ref=c1`]: { version: "0.11.0" },
-      })
-    );
-
-    expect(run("plan").ok).toBe(true);
-    expect(outputs().sha).toBe("c1");
-  });
-
   test("while main carries a prerelease, the nightly is of that version, not the next patch", () => {
     const { run, outputs } = setup(
       main([], {
@@ -200,18 +178,6 @@ describe("nightly plan", () => {
       skip: "true",
       reason: "v0.11.1-nightly.20261119 is already published",
     });
-  });
-
-  test("skips when no recent main commit passed CI", () => {
-    const { run, outputs } = setup(
-      main([], {
-        [`repos/${REPO}/commits/c2/check-runs?check_name=CI&filter=latest`]: checks("failure"),
-        [`repos/${REPO}/commits/c1/check-runs?check_name=CI&filter=latest`]: checks(null),
-      })
-    );
-
-    expect(run("plan").ok).toBe(true);
-    expect(outputs().skip).toBe("true");
   });
 });
 
