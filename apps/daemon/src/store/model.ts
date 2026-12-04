@@ -601,6 +601,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   RiskSummaryStarted: () => keep,
   RiskSummaryLayerChanged: () => keep,
   RiskFindingsRecorded: () => keep,
+  RiskFindingLinked: () => keep,
   RiskFindingResolved: () => keep,
   RiskSummaryEnded: () => keep,
   VerdictRecorded: () => keep,

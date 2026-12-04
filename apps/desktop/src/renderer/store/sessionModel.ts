@@ -386,6 +386,7 @@ const fold = (event: DomainEvent): Fold =>
       RiskSummaryStarted: () => same,
       RiskSummaryLayerChanged: () => same,
       RiskFindingsRecorded: () => same,
+      RiskFindingLinked: () => same,
       RiskFindingResolved: () => same,
       RiskSummaryEnded: () => same,
       VerdictRecorded: () => same,

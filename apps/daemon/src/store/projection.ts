@@ -464,6 +464,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   RiskSummaryStarted: reviewRow,
   RiskSummaryLayerChanged: reviewRow,
   RiskFindingsRecorded: reviewRow,
+  RiskFindingLinked: reviewRow,
   RiskFindingResolved: reviewRow,
   RiskSummaryEnded: reviewRow,
   VerdictRecorded: reviewRow,
