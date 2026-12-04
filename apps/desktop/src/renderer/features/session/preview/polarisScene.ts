@@ -3,7 +3,7 @@ import { TurnItem } from "@polaris/protocol";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import type { ToolInput } from "../model/items.ts";
 import { model, session, turn, view } from "./fixtures.ts";
-import { vulnerabilityCalls } from "./vulnerabilityCalls.ts";
+import { type RecordedOutput, vulnerabilityCalls } from "./vulnerabilityCalls.ts";
 
 const I = TurnItem.cases;
 
@@ -58,7 +58,7 @@ export const polarisTools = (): SessionModel => {
     id: string,
     name: string,
     input: string,
-    output: string | null,
+    output: RecordedOutput,
     status: Status = "completed"
   ) =>
     I.ToolCall.make({

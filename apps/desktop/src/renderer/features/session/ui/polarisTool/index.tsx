@@ -65,6 +65,7 @@ const Foot = ({
   const { openTask } = useSessionChrome();
   const openSession = useOpenSession();
   const openVulnerabilities = useOpenVulnerabilities();
+  const link = view.vulnerabilities;
   const links = openTask === undefined ? [] : view.links;
   const sessions = openSession === null ? [] : view.sessions;
 
@@ -87,12 +88,12 @@ const Foot = ({
           Open {session.title}
         </Button>
       ))}
-      {view.vulnerabilities === null || openVulnerabilities === null ? null : (
+      {link === null || openVulnerabilities === null ? null : (
         <Button
           variant="ghost"
           size="sm"
-          title={view.vulnerabilities.id ?? undefined}
-          onClick={openVulnerabilities}
+          title={link.id ?? undefined}
+          onClick={() => openVulnerabilities(link.id)}
           data-testid="polaris-tool-open-vulnerabilities"
         >
           Open in Vulnerabilities

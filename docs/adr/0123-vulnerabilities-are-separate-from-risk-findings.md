@@ -25,6 +25,14 @@ unknown, or named only by an alias the Harness resolves, never counts as differe
 merge changes a status only as a reopening would, and neither a merge nor a record lowers a Severity.
 A find reopens a Fixed Vulnerability only from a Sweep started after the one that confirmed its fix.
 
+Each Vulnerability tool answers the agent in text and, beside it, Clients in a typed view
+(`VulnerabilityToolView`) in the MCP result's `_meta` under `polaris/vulnerabilities`. A conversation
+row reads only that view and the call's input, never the text: an agent writes titles, and a title
+can name a status or carry a newline and a forged record line. The view goes in `_meta`, not
+`structuredContent`, because Claude Code (2.1.333) hands `structuredContent` to the model in place of
+the text, while `_meta` reaches the recorded tool result (Claude Code's `tool_use_result`, Codex's MCP
+result) and not the model.
+
 ## Considered Options
 
 - Widening Risk Finding to cover code outside a change: one record type, but the Risk Summary would

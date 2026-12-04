@@ -62,11 +62,11 @@ const BUILDERS = new Map<string, Builder>([
   ["notify", tool(inputs.NotifyInput, notify)],
   ["visualize", tool(visualization.VisualizeInput, visualization.visualize)],
   ["request_secret", tool(inputs.RequestSecretInput, requestSecret)],
-  ["sweep_start", tool(vulnerabilities.StartInput, vulnerabilities.sweepStart)],
-  ["vulnerability_record", tool(vulnerabilities.RecordInput, vulnerabilities.record)],
-  ["vulnerability_update", tool(vulnerabilities.UpdateInput, vulnerabilities.update)],
-  ["sweep_finish", tool(vulnerabilities.FinishInput, vulnerabilities.sweepFinish)],
-  ["vulnerabilities", tool(vulnerabilities.QueryInput, vulnerabilities.query)],
+  ["sweep_start", vulnerabilities.sweepStart],
+  ["vulnerability_record", vulnerabilities.record],
+  ["vulnerability_update", vulnerabilities.update],
+  ["sweep_finish", vulnerabilities.sweepFinish],
+  ["vulnerabilities", vulnerabilities.query],
 ]);
 
 const unknownTool = (name: string): Built => {

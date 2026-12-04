@@ -1,24 +1,29 @@
 /**
  * The Vulnerability tools as rows (ADR 0123): `sweep_start`, `vulnerability_record`,
- * `vulnerability_update`, `sweep_finish` and `vulnerabilities`, each with its Severity as a
- * badge and a foot link into the Vulnerabilities view.
+ * `vulnerability_update`, `sweep_finish` and `vulnerabilities`. Each reads its input and the
+ * view Polaris put in `_meta`; without a view the row says what was asked, and Show raw the rest.
  */
-import { DISMISSAL_REASON_LABELS, DismissalReason, Severity } from "@polaris/protocol";
-import { Schema } from "effect";
-import type { ToolResult } from "./result.ts";
-import type { Built, FieldRow, Head, ProseRow, Segment, Well } from "./types.ts";
 import {
-  asLine,
+  DISMISSAL_REASON_LABELS,
+  DismissalReason,
+  Severity,
+  type SweepRowView,
+  VulnerabilityToolView,
+} from "@polaris/protocol";
+import { Match, Schema } from "effect";
+import type { Built, FieldRow, Head, ProseRow, Segment, ToolCallItem, Well } from "./types.ts";
+import { decodeInput } from "./inputs.ts";
+import {
   badge,
-  labelled,
-  outcomeLines,
-  recordLine,
-  recordLines,
+  capped,
+  cappedProse,
+  EVIDENCE_LABEL,
+  oneLine,
+  rowLine,
   runnerSegment,
-  sweepFinished,
-  sweepStarted,
-} from "./vulnerabilityReply.ts";
-import { clip, count, shortHead } from "./words.ts";
+  viewOf,
+} from "./vulnerabilityView.ts";
+import { count, shortHead } from "./words.ts";
 
 const Str = Schema.String;
 
@@ -40,9 +45,9 @@ const Proof = Schema.Struct({
   transcript: opt(Str),
 });
 
-export const StartInput = Schema.Struct({ scope: opt(Str) });
+const StartInput = Schema.Struct({ scope: opt(Str) });
 
-export const RecordInput = Schema.Struct({
+const RecordInput = Schema.Struct({
   title: opt(Str),
   severity: opt(Severity),
   locations: opt(Schema.Array(Location)),
@@ -51,10 +56,9 @@ export const RecordInput = Schema.Struct({
   suggestedFix: opt(Str),
   proof: opt(Schema.Array(Proof)),
   cwe: opt(Str),
-  known: opt(Str),
 });
 
-export const UpdateInput = Schema.Struct({
+const UpdateInput = Schema.Struct({
   id: opt(Str),
   proof: opt(Schema.Array(Proof)),
   suggestedFix: opt(Str),
@@ -64,20 +68,26 @@ export const UpdateInput = Schema.Struct({
   duplicateOf: opt(Str),
 });
 
-export const FinishInput = Schema.Struct({
+const FinishInput = Schema.Struct({
   clean: opt(Schema.Array(Str)),
   notChecked: opt(Schema.Array(Str)),
-  noLongerFinds: opt(Schema.Array(Str)),
 });
 
-export const QueryInput = Schema.Struct({
+const QueryInput = Schema.Struct({
   status: opt(Str),
   path: opt(Str),
   id: opt(Str),
   sweep: opt(Str),
 });
 
-const mono = (text: string): Segment => ({ text, mono: true });
+/** The view when it is the one this tool gives; anything else reads as no view. */
+const tagged = <const T extends VulnerabilityToolView["_tag"]>(item: ToolCallItem, tag: T) => {
+  const view = viewOf(item);
+
+  return view !== null && VulnerabilityToolView.isAnyOf([tag])(view) ? view : null;
+};
+
+const mono = (text: string): Segment => ({ text: oneLine(text, 80), mono: true });
 
 const where = (location: typeof Location.Type) => {
   if (location.service !== undefined)
@@ -109,18 +119,22 @@ const prose = (label: string, text: string | undefined, isMono = false): Array<P
 const proofRows = (proof: ReadonlyArray<typeof Proof.Type> | undefined) =>
   (proof ?? []).flatMap((one, i) => prose(i === 0 ? "Proof" : "", proofText(one), true));
 
-const well = (parts: Partial<Extract<Well, { kind: "vulnerabilities" }>>): Well => ({
-  kind: "vulnerabilities",
-  rows: [],
-  prose: [],
-  heading: null,
-  lines: [],
-  more: null,
-  ...parts,
-});
+const well = (parts: Partial<Extract<Well, { kind: "vulnerabilities" }>>): Well => {
+  const lines = capped(parts.lines ?? []);
+
+  return {
+    kind: "vulnerabilities",
+    heading: null,
+    ...parts,
+    rows: (parts.rows ?? []).slice(0, 10),
+    prose: cappedProse(parts.prose ?? []),
+    lines: lines.shown,
+    more: parts.more ?? lines.more,
+  };
+};
 
 const fact = (label: string, value: ReadonlyArray<Segment>): Array<FieldRow> =>
-  value.length === 0 ? [] : [{ label, value }];
+  value.length === 0 ? [] : [{ label, value: value.slice(0, 10) }];
 
 const head = (
   verbs: Head["verbs"],
@@ -129,77 +143,71 @@ const head = (
   caption: string | null = null
 ): Head => ({ verbs, subject, detail, caption });
 
-const sweepWell = (
-  id: string | null,
-  runner: string | null,
-  rest: Partial<Parameters<typeof well>[0]>
-) =>
-  well({
-    rows: [
-      ...fact("Sweep", id === null ? [] : [mono(id)]),
-      ...fact("Runs on", runner === null ? [] : [runnerSegment(runner)]),
-    ],
-    ...rest,
-  });
+const sweepRows = (sweep: SweepRowView) => {
+  const runner = runnerSegment(sweep);
+
+  return [...fact("Sweep", [mono(sweep.id)]), ...fact("Runs on", runner === null ? [] : [runner])];
+};
+
+const listed = (items: ReadonlyArray<string> | undefined) =>
+  items === undefined || items.length === 0 ? undefined : items.join("\n");
 
 /** "Started sweep · sign-in and sessions", opening to the Open records it should re-check. */
-export const sweepStart = ({ scope }: typeof StartInput.Type, result: ToolResult | null): Built => {
-  const started = sweepStarted(result?.summary ?? "");
-  const { lines, more } = recordLines(result?.body ?? []);
+export const sweepStart = (item: ToolCallItem): Built => {
+  const { scope } = decodeInput(StartInput, item);
+  const view = tagged(item, "SweepStarted");
+  const open = view === null ? null : capped(view.open, view.openTotal);
 
   return {
     head: head(
       ["Starting sweep", "Started sweep", "start a sweep"],
-      scope === undefined ? null : { text: clip(scope) },
+      scope === undefined ? null : { text: oneLine(scope, 120) },
       [],
-      lines.length === 0
+      view === null || view.openTotal === 0
         ? null
-        : `${count(lines.length, "open vulnerability", "open vulnerabilities")} to re-check`
+        : `${count(view.openTotal, "open vulnerability", "open vulnerabilities")} to re-check`
     ),
     well:
-      result === null
+      view === null
         ? null
-        : sweepWell(started?.id ?? null, started?.runner ?? null, {
-            heading: lines.length === 0 ? null : "Open in this workspace",
-            lines,
-            more,
+        : well({
+            rows: sweepRows(view.sweep),
+            heading: view.openTotal === 0 ? null : "Open in this workspace",
+            lines: (open?.shown ?? []).map(rowLine),
+            more: open?.more ?? null,
           }),
     links: [],
     vulnerabilities: { id: null },
   };
 };
 
-/** The reply's standing for a record found again: the one thing worth reading folded. */
-const standing = (result: ToolResult | null) => {
-  const said = [result?.summary ?? "", ...(result?.body ?? [])].join("\n");
-
-  if (said.includes("It stays Dismissed")) return "stays dismissed";
-
-  if (said.includes("It stays Fixed")) return "stays fixed";
-
-  if (said.includes("that fix did not hold")) return "fix didn't hold";
-
-  return said.startsWith("Already recorded as") ? "already recorded" : null;
-};
+const STANDING = {
+  new: null,
+  "found-again": "already recorded",
+  "fix-did-not-hold": "fix didn't hold",
+  "stays-fixed": "stays fixed",
+  "stays-dismissed": "stays dismissed",
+} as const;
 
 /** "Recorded V-12 · High · Proved · SQL injection in search". */
-export const record = (input: typeof RecordInput.Type, result: ToolResult | null): Built => {
-  const line = recordLine(result?.body[0]);
-  const id = line?.id ?? input.known ?? null;
-  const severity = line?.severity ?? input.severity;
+export const record = (item: ToolCallItem): Built => {
+  const input = decodeInput(RecordInput, item);
+  const view = tagged(item, "Recorded");
+  const v = view?.vulnerability;
+  const severity = v?.severity ?? input.severity;
+  const title = v?.title ?? input.title;
   const proved = (input.proof?.length ?? 0) > 0;
-  const evidence = line?.evidence ?? (proved ? "Proved" : "Reasoned");
-  const title = line?.title ?? input.title;
+  const evidence = v === undefined ? (proved ? "Proved" : "Reasoned") : EVIDENCE_LABEL[v.evidence];
 
   return {
     head: head(
       ["Recording", "Recorded", "record"],
-      id === null ? null : mono(id),
+      v === undefined ? null : mono(v.id),
       [
         ...(severity === undefined ? [] : [badge(severity)]),
-        { text: title === undefined ? `· ${evidence}` : `· ${evidence} · ${clip(title)}` },
+        { text: title === undefined ? `· ${evidence}` : `· ${evidence} · ${oneLine(title)}` },
       ],
-      standing(result)
+      view === null ? null : STANDING[view.standing]
     ),
     well: well({
       rows: [
@@ -218,13 +226,27 @@ export const record = (input: typeof RecordInput.Type, result: ToolResult | null
       ],
     }),
     links: [],
-    vulnerabilities: { id },
+    vulnerabilities: { id: v?.id ?? null },
   };
+};
+
+const dismissalHead = (
+  input: typeof UpdateInput.Type,
+  subject: Segment | null,
+  marks: ReadonlyArray<Segment>
+) => {
+  const reason = input.proposeDismissal?.reason;
+
+  return head(
+    ["Proposing dismissing", "Proposed dismissing", "propose dismissing"],
+    subject,
+    [...marks, ...(reason === undefined ? [] : [{ text: `· ${DISMISSAL_REASON_LABELS[reason]}` }])],
+    "you decide"
+  );
 };
 
 const updateHead = (input: typeof UpdateInput.Type, marks: ReadonlyArray<Segment>): Head => {
   const subject = input.id === undefined ? null : mono(input.id);
-  const dismissal = input.proposeDismissal;
 
   if (input.duplicateOf !== undefined)
     return head(["Merging", "Merged", "merge"], subject, [
@@ -233,23 +255,11 @@ const updateHead = (input: typeof UpdateInput.Type, marks: ReadonlyArray<Segment
       ...marks,
     ]);
 
-  if (dismissal !== undefined) {
-    const reason =
-      dismissal.reason === undefined
-        ? []
-        : [{ text: `· ${DISMISSAL_REASON_LABELS[dismissal.reason]}` }];
-
-    return head(
-      ["Proposing dismissing", "Proposed dismissing", "propose dismissing"],
-      subject,
-      [...marks, ...reason],
-      "you decide"
-    );
-  }
+  if (input.proposeDismissal !== undefined) return dismissalHead(input, subject, marks);
 
   if (input.fix !== undefined) {
-    const commit =
-      input.fix.commit === undefined ? [] : [{ text: "·" }, mono(shortHead(input.fix.commit))];
+    const sha = input.fix.commit;
+    const commit = sha === undefined ? [] : [{ text: "·" }, mono(shortHead(sha))];
 
     return head(
       ["Recording a fix for", "Recorded a fix for", "record a fix for"],
@@ -271,14 +281,19 @@ const updateHead = (input: typeof UpdateInput.Type, marks: ReadonlyArray<Segment
   ]);
 };
 
+/** What the update was about, as Polaris answered: the merged record, or the one updated. */
+const updatedRecord = (item: ToolCallItem) =>
+  tagged(item, "Merged")?.into ?? tagged(item, "Updated")?.vulnerability ?? null;
+
 /** "Proposed dismissing V-9 · False positive", "Recorded a fix for V-9", "Merged V-9 into V-4". */
-export const update = (input: typeof UpdateInput.Type, result: ToolResult | null): Built => {
-  const line = recordLine(result?.body[0]);
-  const fix = input.fix;
-  const dismissal = input.proposeDismissal;
+export const update = (item: ToolCallItem): Built => {
+  const input = decodeInput(UpdateInput, item);
+  const v = updatedRecord(item);
+  const { fix, proposeDismissal: dismissal } = input;
+  const reason = dismissal?.reason;
 
   return {
-    head: updateHead(input, line === null ? [] : [badge(line.severity)]),
+    head: updateHead(input, v === null ? [] : [badge(v.severity)]),
     well: well({
       rows: fact(
         "Commits",
@@ -289,11 +304,8 @@ export const update = (input: typeof UpdateInput.Type, result: ToolResult | null
           "Dismiss as",
           dismissal === undefined
             ? undefined
-            : [
-                dismissal.reason === undefined ? null : DISMISSAL_REASON_LABELS[dismissal.reason],
-                dismissal.note,
-              ]
-                .filter((part) => part != null)
+            : [reason === undefined ? undefined : DISMISSAL_REASON_LABELS[reason], dismissal.note]
+                .filter((part) => part !== undefined)
                 .join(": ")
         ),
         ...prose(
@@ -305,29 +317,26 @@ export const update = (input: typeof UpdateInput.Type, result: ToolResult | null
         ...prose("Suggested fix", input.suggestedFix),
         ...proofRows(input.proof),
       ],
-      lines: line === null ? [] : [asLine(line)],
+      lines: v === null ? [] : [rowLine(v)],
     }),
     links: [],
-    vulnerabilities: { id: line?.id ?? input.duplicateOf ?? input.id ?? null },
+    vulnerabilities: { id: v?.id ?? null },
   };
 };
 
-const listed = (items: ReadonlyArray<string> | undefined) =>
-  items === undefined || items.length === 0 ? undefined : items.join("\n");
+const OUTCOME = {
+  fixed: "fixed, confirmed by this sweep",
+  "stays-open": "stays open",
+  "not-open": "wasn't open; nothing changed",
+} as const;
 
 /** "Finished sweep · 14 checked · 2 not checked", opening to what came of each record. */
-export const sweepFinish = (input: typeof FinishInput.Type, result: ToolResult | null): Built => {
-  const finished = sweepFinished(result?.summary ?? "");
+export const sweepFinish = (item: ToolCallItem): Built => {
+  const input = decodeInput(FinishInput, item);
+  const view = tagged(item, "SweepFinished");
   const clean = input.clean?.length ?? 0;
   const notChecked = input.notChecked?.length ?? 0;
-
-  const caption =
-    finished === null
-      ? null
-      : [
-          `found ${finished.found}`,
-          ...(finished.fixed > 0 ? [`${finished.fixed} fixed`] : []),
-        ].join(" · ");
+  const sweep = view?.sweep;
 
   return {
     head: head(
@@ -340,98 +349,125 @@ export const sweepFinish = (input: typeof FinishInput.Type, result: ToolResult |
           ),
         },
       ],
-      caption
+      sweep === undefined
+        ? null
+        : [`found ${sweep.found}`, ...(sweep.fixed > 0 ? [`${sweep.fixed} fixed`] : [])].join(" · ")
     ),
-    well: sweepWell(finished?.id ?? null, null, {
+    well: well({
+      rows: sweep === undefined ? [] : sweepRows(sweep),
       prose: [
         ...prose("Checked", listed(input.clean)),
         ...prose("Not checked", listed(input.notChecked)),
       ],
-      heading: finished === null || finished.noLongerFinds === 0 ? null : "No longer found",
-      lines: outcomeLines(result?.body ?? []),
+      heading: view === null || view.outcomes.length === 0 ? null : "No longer found",
+      lines: (view?.outcomes ?? []).map((outcome) => ({
+        id: outcome.id,
+        severity: null,
+        title: OUTCOME[outcome.outcome],
+        note:
+          outcome.reason === null
+            ? []
+            : [{ text: oneLine(outcome.reason, 400), tone: "faint" as const }],
+      })),
     }),
     links: [],
     vulnerabilities: { id: null },
   };
 };
 
-/** One record read in full: its line, then each labelled part of the reply. */
-const readOne = (id: string, result: ToolResult | null): Built => {
-  const line = recordLine(result?.summary);
-  const parts = labelled(result?.body ?? []);
+/** Parts that are code or ids read in mono: a location, a proof, a Sweep's files and records. */
+const MONO_FIELDS = new Set([
+  "Weakness",
+  "Where",
+  "Proof",
+  "Merged here",
+  "Found",
+  "No longer found",
+  "Made fixed",
+  "Checked",
+  "Not checked",
+]);
+
+const fieldsProse = (fields: ReadonlyArray<{ readonly label: string; readonly text: string }>) =>
+  fields.map((part) => ({ label: part.label, text: part.text, mono: MONO_FIELDS.has(part.label) }));
+
+/** One record read in full: its parts, as Polaris listed them. */
+const readOne = (id: string, item: ToolCallItem): Built => {
+  const view = tagged(item, "Detail");
+  const v = view?.vulnerability;
 
   return {
     head: head(
       ["Reading", "Read", "read"],
-      mono(id),
-      line === null ? [] : [badge(line.severity), { text: `· ${clip(line.title)}` }]
+      mono(v?.id ?? id),
+      v === undefined ? [] : [badge(v.severity), { text: `· ${oneLine(v.title)}` }]
     ),
     well:
-      result === null
+      view === null || v === undefined
         ? null
         : well({
-            rows: fact(
-              "Status",
-              line === null ? [] : [{ text: `${line.evidence} · ${line.status}` }]
-            ),
-            prose: parts.map((part) => ({ label: part.label, text: part.text })),
+            rows: fact("Status", [{ text: `${EVIDENCE_LABEL[v.evidence]} · ${v.status}` }]),
+            prose: fieldsProse(view.fields),
           }),
     links: [],
     // Its reply's first line is the record, which the row already reads as.
     reply: null,
-    vulnerabilities: { id: line?.id ?? id },
+    vulnerabilities: { id: v?.id ?? null },
   };
 };
 
-const readSweep = (id: string, result: ToolResult | null): Built => ({
-  head: head(["Reading sweep", "Read sweep", "read sweep"], mono(id), []),
-  well:
-    result === null
-      ? null
-      : sweepWell(id, null, {
-          prose: labelled(result.body).map((part) => ({ label: part.label, text: part.text })),
-        }),
-  links: [],
-  vulnerabilities: { id: null },
-});
+const readSweep = (id: string, item: ToolCallItem): Built => {
+  const view = tagged(item, "SweepDetail");
 
-const SWEEP_LINE = /^S-\d+ · /;
-
-const MATCHED = /^(\d+) (?:(\w+) )?Vulnerabilities/;
-
-/** "4 open" or "none" from "4 open Vulnerabilities, highest severity first:". */
-const matched = (summary: string) => {
-  if (summary.startsWith("No ")) return "none match";
-  const match = MATCHED.exec(summary);
-
-  return match === null
-    ? null
-    : [match[1], match[2]].filter((part) => part !== undefined).join(" ");
+  return {
+    head: head(["Reading sweep", "Read sweep", "read sweep"], mono(view?.sweep.id ?? id), []),
+    well:
+      view === null ? null : well({ rows: sweepRows(view.sweep), prose: fieldsProse(view.fields) }),
+    links: [],
+    vulnerabilities: { id: null },
+  };
 };
 
 /** "Read vulnerabilities · open", opening to the ranked list and the latest Sweeps. */
-export const query = (input: typeof QueryInput.Type, result: ToolResult | null): Built => {
-  if (input.id !== undefined) return readOne(input.id, result);
+export const query = (item: ToolCallItem): Built => {
+  const input = decodeInput(QueryInput, item);
 
-  if (input.sweep !== undefined) return readSweep(input.sweep, result);
-  const { lines, more } = recordLines(result?.body ?? []);
-  const sweeps = (result?.body ?? []).filter((line) => SWEEP_LINE.test(line));
+  if (input.id !== undefined) return readOne(input.id, item);
+
+  if (input.sweep !== undefined) return readSweep(input.sweep, item);
+  const view = tagged(item, "Listed");
   const filter = [input.status ?? "open", ...(input.path === undefined ? [] : [input.path])];
+  const list = view === null ? null : capped(view.vulnerabilities, view.total);
 
   return {
     head: head(
       ["Reading vulnerabilities", "Read vulnerabilities", "read vulnerabilities"],
       null,
-      [{ text: filter.join(" · ") }],
-      result === null ? null : matched(result.summary)
+      [{ text: oneLine(filter.join(" · "), 120) }],
+      view === null
+        ? null
+        : Match.value(view.total).pipe(
+            Match.when(0, () => "none match"),
+            Match.orElse((total) =>
+              view.status === "all" ? `${total}` : `${total} ${view.status}`
+            )
+          )
     ),
     well:
-      result === null
+      view === null
         ? null
         : well({
-            lines,
-            more,
-            prose: prose("Sweeps", listed(sweeps), true),
+            lines: (list?.shown ?? []).map(rowLine),
+            more: list?.more ?? null,
+            prose: prose(
+              "Sweeps",
+              listed(
+                view.sweeps.map(
+                  (s) => `${s.id} · ${oneLine(s.scope, 80)} · found ${s.found}, fixed ${s.fixed}`
+                )
+              ),
+              true
+            ),
           }),
     links: [],
     vulnerabilities: { id: null },
