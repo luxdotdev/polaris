@@ -19,7 +19,7 @@ import {
   VulnerabilityId,
   WorkspaceId,
 } from "./ids.ts";
-import { ModelId } from "./models.ts";
+import { addedNullable, ModelId } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
 
 export const VULNERABILITIES_CAPABILITY = "vulnerabilities";
@@ -156,11 +156,23 @@ export class DismissalProposal extends Schema.Class<DismissalProposal>("Dismissa
   at: Timestamp,
 }) {}
 
+/** A suppression in an imported report the user's import dismissed by (ENG-1087). */
+export class ImportedDismissal extends Schema.Class<ImportedDismissal>("ImportedDismissal")({
+  /** The tool that wrote the report, as its driver names itself (`Semgrep`, `CodeQL`). */
+  tool: Schema.String,
+  /** The suppression's justification; null when it gave none. */
+  justification: Schema.NullOr(Schema.String),
+  /** The Sweep the import was recorded as. */
+  sweepId: SweepId,
+}) {}
+
 export class Dismissal extends Schema.Class<Dismissal>("Dismissal")({
   reason: DismissalReason,
   note: Schema.NullOr(Schema.String),
   by: Actor,
   at: Timestamp,
+  /** Set when the user's import dismissed it from a suppression, not the user by hand. */
+  imported: addedNullable(ImportedDismissal),
 }) {}
 
 /** What a Vulnerability points at: the sessions that worked on it, commits, and Risk Findings. */
@@ -233,14 +245,36 @@ export class SweepCoverage extends Schema.Class<SweepCoverage>("SweepCoverage")(
   notChecked: CoverageList,
 }) {}
 
-/** One agent's security pass over a named part of a Workspace (CONTEXT.md: Sweep). */
+/** The report an imported Sweep was read from (ENG-1087). */
+export class SweepSource extends Schema.Class<SweepSource>("SweepSource")({
+  /** The tool that wrote it, as its driver names itself (`Semgrep`, `CodeQL`, `Codex Security`). */
+  tool: Schema.String,
+  version: Schema.NullOr(Schema.String),
+  /** SARIF's `automationDetails.id` or Codex Security's scan id: a run of one kind of analysis. */
+  category: Schema.NullOr(Schema.String),
+  /** `sarif` or `codex-security`. */
+  format: Schema.Literals(["sarif", "codex-security"]),
+  /** sha256 of what was read: the same report imported again is recognised. */
+  digest: Schema.String,
+}) {}
+
+/**
+ * One security pass over a named part of a Workspace (CONTEXT.md: Sweep): an agent's, or a
+ * scanner's report imported into it (`source`).
+ */
 export class Sweep extends Schema.Class<Sweep>("Sweep")({
   id: SweepId,
   workspaceId: WorkspaceId,
-  sessionId: SessionId,
-  /** The Harness and Model the session ran on when the Sweep started. */
-  harness: HarnessKind,
+  /** The agent session that swept or imported; null for the user's import. */
+  sessionId: Schema.NullOr(SessionId),
+  /**
+   * The Harness and Model the session ran on when the Sweep started; null for an import,
+   * whose scanner is no Harness.
+   */
+  harness: Schema.NullOr(HarnessKind),
   model: Schema.NullOr(ModelId),
+  /** Set for an imported report; an imported Sweep never makes a Vulnerability Fixed. */
+  source: addedNullable(SweepSource),
   /** The part of the Workspace it covers, as the agent named it. */
   scope: Schema.String,
   /** Null until it finishes. */
@@ -335,6 +369,7 @@ export const compareModels = (
 
 /**
  * Whether `sweep`, which no longer finds `vulnerability`, makes it Fixed:
+ * - `imported`: the Sweep is an imported report, which confirms no fix;
  * - `no-fix`: no fix is recorded since it was last found;
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
@@ -344,6 +379,7 @@ export const compareModels = (
  */
 export const FixCheck = Schema.Literals([
   "verified",
+  "imported",
   "no-fix",
   "not-later",
   "same-harness-and-model",
@@ -353,6 +389,8 @@ export const FixCheck = Schema.Literals([
 export type FixCheck = typeof FixCheck.Type;
 
 export const checkFix = (vulnerability: Vulnerability, sweep: Sweep): FixCheck => {
+  if (sweep.source !== null || sweep.harness === null) return "imported";
+
   const fixes = standingFixes(vulnerability);
 
   if (fixes.length === 0) return "no-fix";
