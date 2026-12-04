@@ -18,7 +18,7 @@ import type {
   ConstellationContext,
   RecordedCheck,
 } from "../engine/constellation.inputs.ts";
-import { type ConstellationRecord, stampKey } from "../store/constellation.ts";
+import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults } from "./defaults.ts";
@@ -34,6 +34,16 @@ import { ignoredTierNotes } from "./serviceTier.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
+import {
+  constellationAgreements,
+  pairingVisibility,
+  SEES_EVERYTHING,
+  seenProjections,
+  seenRecord,
+  seenRejection,
+  withheldEvent,
+  withheldTasks,
+} from "./sweeps/index.ts";
 import {
   graphFree,
   prepareVerdict,
@@ -115,6 +125,12 @@ const occupied = (model: ReadModel, id: ConstellationId) =>
       .flatMap((r) => r.graph.attempts.filter(activeAttempt).map((a) => a.sessionId))
   );
 
+/** What `binding` may not see of running paired Sweeps: nothing is kept from the user or the Lead. */
+export const visibilityOf = (model: ReadModel, binding: ConstellationBinding) =>
+  binding.kind === "session"
+    ? pairingVisibility(model.constellations, binding.sessionId)
+    : SEES_EVERYTHING;
+
 const authorize = (model: ReadModel, id: ConstellationId, binding: ConstellationBinding) => {
   const record = model.constellations.get(id);
 
@@ -149,11 +165,23 @@ const make = Effect.gen(function* () {
     binding: ConstellationBinding,
     id: ConstellationId,
     json: boolean,
-    view: StatusView = {}
+    input: StatusView = {}
   ) {
     const model = yield* store.model;
-    const record = yield* authorize(model, id, binding);
-    const { since, task } = view;
+    const full = yield* authorize(model, id, binding);
+    // A pair's worker reads the graph without its sibling pairs' work (ENG-1102).
+    const visibility = visibilityOf(model, binding);
+    const withheld = withheldTasks(visibility, full);
+    const record = seenRecord(visibility, full);
+    const { since, task } = input;
+
+    const view: StatusView =
+      withheld.size === 0 && visibility.sides.length === 0
+        ? input
+        : {
+            ...input,
+            held: { tasks: withheld, agreement: (review) => visibility.hidesAgreement(id, review) },
+          };
 
     if (task !== undefined && !record.graph.tasks.some((t) => t.id === task))
       return yield* refusal(record, [
@@ -168,15 +196,21 @@ const make = Effect.gen(function* () {
       sessions: model.sessions,
       now: Date.now(),
       liveness: observed,
+      agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
+        (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
+      ),
     };
 
     const result = graphResult(
       record,
       null,
       json,
-      enrichProjections(record, observed, {
-        fetchedAttempts: yield* branches.read(record.graph),
-      }),
+      seenProjections(
+        withheld,
+        enrichProjections(record, observed, {
+          fetchedAttempts: yield* branches.read(record.graph),
+        })
+      ),
       model.sessions,
       host,
       view
@@ -193,8 +227,14 @@ const make = Effect.gen(function* () {
         )
       );
 
+    const shown = events.filter((envelope) => {
+      const event = graphEvent(envelope.event);
+
+      return event === null || !withheldEvent(full, withheld, event);
+    });
+
     return new ConstellationResult({
-      summary: statusSince(record, events, since, model.sessions, host, view),
+      summary: statusSince(record, shown, since, model.sessions, host, view),
       next: result.next,
       revision: result.revision,
       sequence: result.sequence,
@@ -401,13 +441,18 @@ const make = Effect.gen(function* () {
 
     if (verdict) return verdictResult(record.graph.revision, commit.sequence);
 
+    const visibility = visibilityOf(model, binding);
+
     const result = graphResult(
-      record,
+      seenRecord(visibility, record),
       commit.sequence,
       true,
-      enrichProjections(record, yield* liveness.read(record), {
-        fetchedAttempts: yield* branches.read(record.graph),
-      }),
+      seenProjections(
+        withheldTasks(visibility, record),
+        enrichProjections(record, yield* liveness.read(record), {
+          fetchedAttempts: yield* branches.read(record.graph),
+        })
+      ),
       model.sessions
     );
 
@@ -435,7 +480,20 @@ const make = Effect.gen(function* () {
   ) =>
     Predicate.isTagged(input, "Inspect")
       ? decided(binding, commandId, input).pipe(Effect.mapError(graphFree))
-      : decided(binding, commandId, input);
+      : decided(binding, commandId, input).pipe(
+          // A refusal's graph slice shows a sibling pair no more than status would.
+          Effect.catchTag("ConstellationRejected", (error) =>
+            Effect.flatMap(store.model, (model) =>
+              Effect.fail(
+                seenRejection(
+                  visibilityOf(model, binding),
+                  model.constellations.get(input.constellationId),
+                  error
+                )
+              )
+            )
+          )
+        );
 
   return {
     command,

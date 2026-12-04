@@ -30,11 +30,13 @@ export const where = (location: VulnerabilityLocation) =>
     Route: ({ service, route }) => (route === null ? service : `${service} ${route}`),
   });
 
-const evidenceName = (v: Vulnerability) =>
+type Shown = Pick<Vulnerability, "id" | "severity" | "evidence" | "status" | "locations" | "title">;
+
+const evidenceName = (v: Pick<Vulnerability, "evidence">) =>
   Predicate.isTagged(v.evidence, "Proved") ? "Proved" : "Reasoned";
 
 /** `V-3 · High · Proved · Open · src/api/search.ts:10-14 · SQL injection in the search route`. */
-export const oneLine = (v: Vulnerability) =>
+export const oneLine = (v: Shown) =>
   [
     v.id,
     capital(v.severity),

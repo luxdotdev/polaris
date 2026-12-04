@@ -154,6 +154,8 @@ export * from "./origins.ts";
 
 export * from "./vulnerabilities.ts";
 
+export * from "./sweepAgreement.ts";
+
 export * from "./vulnerabilityToolView.ts";
 
 export * from "./schemaDiff.ts";

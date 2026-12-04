@@ -7,6 +7,8 @@ import { DataError, type DataSource, WorkspaceId } from "@polaris/protocol";
 import { Effect, Fiber, Layer, Stream } from "effect";
 import { developerMode, makeTestDeveloperMode } from "../traces/self/testing.ts";
 import { fileSecrets } from "../secrets/index.ts";
+import { sweepingEvents } from "../constellation/sweeps/testing.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { DataSourceAccess } from "./access.ts";
 import { daemonSources } from "./daemonSources.ts";
 import { DataQueries, DataSources } from "./index.ts";
@@ -44,7 +46,7 @@ const withDaemon = <A, E>(
     readonly queries: DataQueries["Service"];
     readonly sources: DataSources["Service"];
     readonly set: (mode: ReturnType<typeof developerMode>) => Effect.Effect<void>;
-  }) => Effect.Effect<A, E>
+  }) => Effect.Effect<A, E, EventStore>
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -191,6 +193,47 @@ test("agents query a Daemon Source while Developer Mode is on, and lose it when 
       );
 
       expect(gone).toMatchObject({ code: "E-DATA-UNKNOWN-SOURCE" });
+    })
+  ));
+
+test("a pair's worker of running paired Sweeps queries and describes no Daemon Source; the user still does", () =>
+  withDaemon(({ queries, set }) =>
+    Effect.gen(function* () {
+      yield* set(on);
+
+      const state = { ...agent, source: "Daemon · state" };
+      const read = queries.query({ ...state, sql: "SELECT body FROM events" });
+
+      expect((yield* read).rows).toEqual([["first"]]);
+
+      // This session becomes the worker of SR-1 while SR's pairs sweep.
+      yield* (yield* EventStore).commit({
+        commandId: null,
+        decide: () => Effect.succeed([...sweepingEvents(sessionId)]),
+      });
+
+      const refusal = {
+        code: "E-DATA-DENIED",
+        message:
+          "This session is a pair of SR's paired Sweeps and works alone until SR settles: it can't read the Daemon's own databases.",
+      };
+
+      expect(yield* Effect.flip(read)).toMatchObject(refusal);
+      expect(
+        yield* Effect.flip(queries.describe({ ...state, tool: "describe", table: "events" }))
+      ).toMatchObject(refusal);
+      expect(
+        yield* Effect.flip(queries.describe({ ...state, tool: "describe", sample: 5 }))
+      ).toMatchObject(refusal);
+
+      // The user, in that session's Data view, is no pair.
+      const mine = yield* queries.query({
+        sessionId,
+        source: "Daemon · state",
+        sql: "SELECT body FROM events",
+      });
+
+      expect(mine.rows).toEqual([["first"]]);
     })
   ));
 

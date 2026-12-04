@@ -6,6 +6,7 @@ import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Effect, Option, Schema } from "effect";
+import type { SessionId } from "@polaris/protocol";
 import type { McpBinding } from "./binding.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Notifier, notifier, type SessionTools, sessionTools } from "./sessions/index.ts";
@@ -34,7 +35,9 @@ import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
 import { type EndpointPort, McpTokens } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
-import { attachInspectionTools } from "./inspection/catalog.ts";
+import type { HeldRefusal } from "../constellation/sweeps/index.ts";
+import { heldFromPairs } from "./sessions/pairs.ts";
+import { attachInspectionTools, type InspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
 import { paths } from "../paths.ts";
@@ -132,7 +135,10 @@ const responseFor = async (
 };
 
 /** The agent trace tools, when Traces runs here; Self-Traces read while Developer Mode is on. */
-const traceToolsFromContext = (sources: Parameters<typeof sessionTraceTools>[3]) =>
+const traceToolsFromContext = (
+  sources: Parameters<typeof sessionTraceTools>[3],
+  held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>
+) =>
   Effect.gen(function* () {
     const store = yield* Effect.serviceOption(TraceStore);
     const runtime = yield* Effect.serviceOption(TraceRuntime);
@@ -146,7 +152,9 @@ const traceToolsFromContext = (sources: Parameters<typeof sessionTraceTools>[3])
       runtime.value,
       sessions.value,
       sources,
-      Option.isSome(developerMode) ? developerMode.value.current : undefined
+      Option.isSome(developerMode) ? developerMode.value.current : undefined,
+      undefined,
+      (sessionId) => held(sessionId, "Polaris's own traces")
     );
   });
 
@@ -210,7 +218,10 @@ const attachControl = (
       });
   });
 
-const inspectionToolsFromContext = (commands: ConstellationCommands) =>
+const inspectionToolsFromContext = (
+  commands: ConstellationCommands,
+  held: InspectionTools["held"]
+) =>
   Effect.gen(function* () {
     const mode = yield* Effect.serviceOption(DeveloperModeState);
     const inspection = yield* Effect.serviceOption(DesktopInspection);
@@ -221,6 +232,7 @@ const inspectionToolsFromContext = (commands: ConstellationCommands) =>
         enabled: Effect.map(mode.value.current, (value) => value.effective),
         logs: (lines, stream) => recentDaemonLogs(directory, lines, stream),
         snapshot: inspection.value.snapshot,
+        held,
       });
     }
   });
@@ -270,7 +282,8 @@ export const mcpHttp = (
   Effect.gen(function* () {
     const tokens = yield* McpTokens;
     const store = yield* Effect.serviceOption(EventStore);
-    yield* inspectionToolsFromContext(commands);
+    const held = heldFromPairs(Option.getOrUndefined(store));
+    yield* inspectionToolsFromContext(commands, held);
 
     const started: LeadStarted = (sessionId, id) =>
       Effect.ignore(tokens.advanceLeads(sessionId, id));
@@ -297,7 +310,7 @@ export const mcpHttp = (
           ? sessionDataTools(store.value, sources.value, queries.value)
           : undefined;
 
-      const traces = yield* traceToolsFromContext(Option.getOrUndefined(sources));
+      const traces = yield* traceToolsFromContext(Option.getOrUndefined(sources), held);
 
       if (traces !== undefined) Object.assign(sessions, { traces });
 

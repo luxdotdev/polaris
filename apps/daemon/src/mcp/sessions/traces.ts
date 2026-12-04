@@ -1,10 +1,12 @@
 import {
   type DeveloperMode,
+  type SessionId,
   TraceAvailability,
   TraceError,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
 import type { DataSources } from "../../data/index.ts";
 import type { TraceRuntime, TraceSessions, TraceStore } from "../../traces/index.ts";
 import type { TraceSessionTools, TraceToolContext, TracesInput } from "../tools/traces.ts";
@@ -44,7 +46,9 @@ export const sessionTraceTools = (
   sources?: Pick<DataSources["Service"], "list">,
   developerMode?: Effect.Effect<DeveloperMode>,
   /** Overrides `trace_capture`'s wait for late batches (tests). */
-  captureGraceMs?: number
+  captureGraceMs?: number,
+  /** Why a session may not read Self-Traces now: a pair of running paired Sweeps. */
+  held: (sessionId: SessionId) => Effect.Effect<HeldRefusal | null> = () => Effect.succeed(null)
 ): TraceSessionTools => {
   /** As the Traces view's `readScopes`: only a session in the Polaris Workspace, while on. */
   const selfReadable = (workspaceId: WorkspaceId) =>
@@ -85,7 +89,7 @@ export const sessionTraceTools = (
         fix: "Use an existing turn number or turn all.",
       });
     const { turn: _turn, scope: _scope, attributes, ...filter } = input;
-    const self = yield* selfReadable(context.workspaceId);
+    const self = (yield* held(id)) === null && (yield* selfReadable(context.workspaceId));
 
     return {
       checkout: context.checkout,
@@ -107,6 +111,9 @@ export const sessionTraceTools = (
       if (input.scope !== "self") return yield* checkoutContext(id, input);
 
       const session = yield* sessions.session(id);
+      const alone = yield* held(id);
+
+      if (alone !== null) return yield* new TraceError({ code: "E-TRACE-UNAVAILABLE", ...alone });
 
       if (!(yield* selfReadable(session.workspaceId))) return yield* selfOff();
 

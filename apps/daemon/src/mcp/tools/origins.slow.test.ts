@@ -10,6 +10,7 @@ import { Effect, Layer } from "effect";
 import { CheckpointsLive } from "../../git/Checkpoints.ts";
 import { gitText } from "../../git/git.ts";
 import { makeRepo } from "../../git/testing.ts";
+import { ONE, sweepingEvents } from "../../constellation/sweeps/testing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -200,6 +201,42 @@ test("origins names the session and Turn behind agent lines, committed or not, a
       expect(turn.text).toContain(`Turn ${turnId} is Turn 1 of 1`);
       expect(turn.text).toContain(`Prompt: ${PROMPT}`);
       expect(turn.text).toContain(`Assistant: re: ${PROMPT}`);
+    }).pipe(Effect.provide(layer(repo)))
+  );
+}, 30_000);
+
+test("origins holds another session's Turns from a pair's worker of running paired Sweeps", async () => {
+  const repo = await makeRepo();
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const workspace = yield* registerWorkspace(repo);
+      const turnId = yield* firstTurn(workspace, AGENT, PROMPT);
+      yield* firstTurn(workspace, ONE, "Sweep src for security flaws");
+      const sha = yield* commitAll(repo, "Add computeTotal");
+      const call = yield* toolsFor(ONE);
+
+      expect((yield* call("origins", { path: "src/total.ts" })).text).toContain(
+        `Turn 1 · ${turnId}`
+      );
+
+      // ONE becomes the worker of SR-1 while SR's pairs sweep.
+      yield* (yield* EventStore).commit({
+        commandId: null,
+        decide: () => Effect.succeed([...sweepingEvents()]),
+      });
+
+      for (const query of [{ path: "src/total.ts" }, { commit: sha }]) {
+        const held = yield* call("origins", query);
+
+        expect(held.error).toBe(false);
+        expect(held.text).toContain(
+          "1 other Agent Session wrote them too; you work alone until SR settles, so their Turns are held from you."
+        );
+        expect(held.text).not.toContain(AGENT);
+        expect(held.text).not.toContain(turnId);
+        expect(held.text).not.toContain(PROMPT);
+      }
     }).pipe(Effect.provide(layer(repo)))
   );
 }, 30_000);
