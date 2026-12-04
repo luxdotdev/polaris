@@ -74,7 +74,7 @@ stateDiagram-v2
 
 **Exit conditions**, read once per complete Round:
 
-- `Command`: run in the Loop's checkout (the lead branch's, as a Gate's) under the Host's shell with the allowlisted environment (ADR 0054), a 10-minute limit and the last 64 KB of output. Exit 0 meets it. `LoopChecked` records the exact command, the exit code and a short summary with a count when the output names one, so status reads "31 errors · was 48". It runs only when the Workspace is Trusted on this Host and the Lead's permission mode is `auto` or `full-access`; otherwise, and on a timeout or a failed start, it is recorded as not run.
+- `Command`: run in the Loop's checkout (the lead branch's, as a Gate's) under the Host's shell with the allowlisted environment (ADR 0054), a 10-minute limit and the last 64 KB of output. Exit 0 meets it. `LoopChecked` records the exact command, the exit code and a short summary with a count when the output names one, so status reads "31 errors · was 48". It runs only when the Workspace is Trusted on this Host and the Lead's permission mode is `auto` or `full-access`; otherwise, and on a timeout or a failed start, it is recorded as not run. The Daemon runs it itself, outside the Lead's Harness: no sandbox and no per-command review apply to it, in `auto` either, so Trust and the recorded command text are what the user has.
 - `Count`: open Vulnerabilities at or above a Severity reaching a bound. `LoopChecks.count` is the store's seam; until a Host has one the reading is not run.
 - `Checks`: every check on the Round's accepted Claims passed, with at least one known outcome. Read from the fold in the commit of the Accept that completes the Round, so it needs no Daemon run.
 
