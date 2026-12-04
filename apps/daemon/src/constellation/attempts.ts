@@ -9,7 +9,7 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import { Match, Option, Predicate } from "effect";
-import type { GraphCommand } from "../engine/constellation.inputs.ts";
+import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
@@ -397,12 +397,43 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
 };
 
 /** Inside a Loop that exits on its Round's checks, a Claim's failed check is its finding. */
-const readsChecks = (d: GraphDecision, attempt: Attempt) => {
-  const holder = enclosingLoop(d.record.graph.tasks, attempt.taskId);
-  const loop = holder === undefined ? undefined : loopOf(d.record.graph, holder.id);
+const readsChecks = (graph: Constellation, attempt: Attempt) => {
+  const holder = enclosingLoop(graph.tasks, attempt.taskId);
+  const loop = holder === undefined ? undefined : loopOf(graph, holder.id);
 
   return loop?.status === "running" && Predicate.isTagged(loop.until, "Checks");
 };
+
+/**
+ * A Claim's receipts as an Accept reads them, for the Lead's review and an Inspector's verdict
+ * alike: the evidence tier, the failed checks a checks Loop reads, and why it would be refused.
+ */
+export const weighReceipts = (
+  graph: Constellation,
+  attempt: Attempt,
+  recordedChecks: ReadonlyArray<RecordedCheck>,
+  receipts: ReadonlyArray<CheckReceipt>
+) => {
+  const failed: Array<string> | undefined = readsChecks(graph, attempt) ? [] : undefined;
+  const refusals: Array<{ code: string; message: string; fix: string }> = [];
+
+  const tier = evidence(
+    {
+      ctx: { recordedChecks },
+      reject: (code, message, fix) => void refusals.push({ code, message, fix }),
+    },
+    receipts,
+    failed
+  );
+
+  return { tier, failedChecks: failed ?? [], refusals };
+};
+
+/** The Accept event's evidence fields; `failedChecks` only when a check failed. */
+export const acceptedEvidence = (weighed: ReturnType<typeof weighReceipts>) =>
+  weighed.failedChecks.length === 0
+    ? { evidence: weighed.tier }
+    : { evidence: weighed.tier, failedChecks: weighed.failedChecks };
 
 const accept = (
   d: GraphDecision,
@@ -411,25 +442,22 @@ const accept = (
 ) => {
   acceptable(d, attempt, action.mergedHead);
   const receipts = [...(attempt.claim?.receipts ?? []), ...action.receipts];
-  const failed = readsChecks(d, attempt) ? [] : undefined;
-  const tier = evidence(d, receipts, failed);
+  const weighed = weighReceipts(d.record.graph, attempt, d.ctx.recordedChecks, receipts);
+
+  for (const refusal of weighed.refusals) d.reject(refusal.code, refusal.message, refusal.fix);
 
   if (d.findings.length > 0) return;
 
-  const base = {
-    ...d.fields(),
-    attemptId: attempt.id,
-    attemptRevision: attempt.revision + 1,
-    mergedHead: action.mergedHead,
-    receipts,
-    evidence: tier,
-    findings: d.ctx.mergeFindings ?? [],
-  };
-
   d.emit(
-    ConstellationEvent.cases.AttemptAccepted.make(
-      failed === undefined || failed.length === 0 ? base : { ...base, failedChecks: failed }
-    )
+    ConstellationEvent.cases.AttemptAccepted.make({
+      ...d.fields(),
+      attemptId: attempt.id,
+      attemptRevision: attempt.revision + 1,
+      mergedHead: action.mergedHead,
+      receipts,
+      findings: d.ctx.mergeFindings ?? [],
+      ...acceptedEvidence(weighed),
+    })
   );
   d.notify(NotificationItem.cases.Settled.make({ attemptId: attempt.id, state: "accepted" }));
 };

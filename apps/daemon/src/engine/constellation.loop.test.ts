@@ -70,8 +70,8 @@ const looped = (until: ExitCondition, cap = 3) =>
 
 let serial = 0;
 
-/** One Attempt on `id` from dispatch to Accept, with the Claim's receipts. */
-const run = (
+/** One Attempt on `id` from dispatch to its Claim in review, with the Claim's receipts. */
+const claimedOn = (
   record: ConstellationRecord,
   id: TaskId,
   receipts: ReadonlyArray<typeof CheckReceipt.Type> = []
@@ -121,6 +121,17 @@ const run = (
       claimProbe: { dirtyPaths: [], branch: attempt.branch, head },
     })
   );
+
+  return { inReview, attempt, head };
+};
+
+/** One Attempt on `id` from dispatch to the Lead's Accept. */
+const run = (
+  record: ConstellationRecord,
+  id: TaskId,
+  receipts: ReadonlyArray<typeof CheckReceipt.Type> = []
+) => {
+  const { inReview, attempt, head } = claimedOn(record, id, receipts);
 
   return apply(
     inReview,
@@ -260,6 +271,48 @@ test("a checks exit condition is read from the Round's accepted Claims, with no 
 
   const passing = run(run(failing, C1, [reported("lint", 0)]), C2, [reported("recheck", 0)]);
   expect(loopOf(passing.graph, L)?.status).toBe("exited");
+});
+
+test("an Inspector's Accept of a Claim with a failed check keeps a checks Loop running", () => {
+  const start = planned([
+    loop(checks),
+    new TaskDefinition({
+      id: C1,
+      title: C1,
+      brief: "Run C1",
+      kind: "task",
+      parent: L,
+      inspect: { accept: true },
+    }),
+  ]);
+
+  const { inReview, attempt } = claimedOn(start, C1, [reported("lint", 1)]);
+  const inspection = inReview.graph.attempts.at(-1)!.inspection!;
+
+  const accepted = apply(
+    inReview,
+    C.Inspect.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      inspectionId: inspection.id,
+      verdict: "approve",
+      reason: "Reads right.",
+    }),
+    ctx({
+      binding: { kind: "session", sessionId: inspection.sessionId },
+      inspectorMerge: { refusal: null },
+    })
+  );
+
+  expect(accepted.graph.attempts.at(-1)).toMatchObject({
+    state: "accepted",
+    failedChecks: ["lint"],
+  });
+  expect(loopOf(accepted.graph, L)).toMatchObject({ status: "running", round: 2 });
+  expect(loopOf(accepted.graph, L)!.rounds[0]).toMatchObject({
+    met: false,
+    reading: { failed: ["C1: lint"] },
+  });
 });
 
 test("a Round whose Claims report no check never exits a checks Loop", () => {
