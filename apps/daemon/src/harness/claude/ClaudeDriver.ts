@@ -74,7 +74,7 @@ import { shellCommandMessage } from "./shellInput.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
 import { listClaudeCommands } from "./commands.ts";
 import { isEffortLevel, listClaudeModelAccess, listClaudeModels } from "./models.ts";
-import { validateModel } from "./mythos.ts";
+import { claudeAccountKey, claudeConfigFile, switchModel, validateModel } from "./mythos.ts";
 import {
   approvalKind,
   describeToolCall,
@@ -629,11 +629,8 @@ const openSession = Effect.fnUntraced(function* (
     if (model !== running.model) {
       yield* validateModel(q, permissionMode, model, options);
 
-      const switched = yield* tryControl(`switching to ${model ?? "the default Model"}`, () =>
-        q.setModel(model ?? undefined)
-      );
-
-      if (switched) running.model = model;
+      yield* switchModel(q, model);
+      running.model = model;
     }
 
     if (effort === running.effort) return;
@@ -865,6 +862,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HarnessDriv
     probe,
     listModels: listClaudeModels(driver),
     listModelAccess: listClaudeModelAccess(driver),
+    accountKey: Effect.sync(() => claudeAccountKey(claudeConfigFile())),
     listCommands: listClaudeCommands(driver),
     validatePermissionMode: (requested) => validateClaudePermissionMode(driver, requested),
     open: (open) => openSession(driver, open),

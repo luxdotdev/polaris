@@ -3,7 +3,7 @@
  * access check (access itself is read in `models.ts`), and the copy for `cyberPolicy`.
  * `daybreakRed` is never requested: the only program this module produces is `daybreakBlue`.
  */
-import { MODEL_ACCESS_DENIED } from "@polaris/protocol";
+import { type ModelAccessDenied, modelAccessDenied } from "@polaris/protocol";
 import type { CyberAccessProgram } from "./generated/v2/CyberAccessProgram.ts";
 import { Effect } from "effect";
 import { readableError } from "./mapping.ts";
@@ -16,18 +16,25 @@ import { requireDaybreak } from "./models.ts";
 export const cyberProgramFor = (model: string | null): CyberAccessProgram | null =>
   model === DAYBREAK_BLUE ? "daybreakBlue" : null;
 
-/** A failed Turn's message: Codex's `cyberPolicy` on Daybreak Blue reads as missing access. */
-export const turnError = (
-  error: { readonly message: string; readonly codexErrorInfo?: unknown },
-  model: string | null
-): string => {
+type CodexTurnError = { readonly message: string; readonly codexErrorInfo?: unknown };
+
+/** Why a Turn failed, as `TurnEnded` carries it. */
+export interface TurnFailure {
+  readonly message: string;
+  readonly denied?: ModelAccessDenied;
+}
+
+/** Why a Turn failed: Codex's `cyberPolicy` on Daybreak Blue is a typed `ModelAccessDenied`. */
+export const turnFailure = (error: CodexTurnError, model: string | null): TurnFailure => {
   const said = readableError(error.message);
 
-  if (error.codexErrorInfo !== "cyberPolicy") return said;
+  if (error.codexErrorInfo !== "cyberPolicy") return { message: said };
 
-  return model === DAYBREAK_BLUE
-    ? MODEL_ACCESS_DENIED.daybreak
-    : `OpenAI's cybersecurity policy stopped this Turn. Codex said: ${said}`;
+  if (model !== DAYBREAK_BLUE)
+    return { message: `OpenAI's cybersecurity policy stopped this Turn. Codex said: ${said}` };
+  const denied = modelAccessDenied("codex", model, "daybreak");
+
+  return { message: denied.message, denied };
 };
 
 /** `turn/start` with codex 0.172's experimental `cyberAccessProgram`. */

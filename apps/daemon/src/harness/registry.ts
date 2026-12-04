@@ -58,6 +58,7 @@ export const lazyDriver = (
     ...extra,
     probe: Effect.flatMap(loaded, (driver) => driver.probe),
     listModels: Effect.flatMap(loaded, (driver) => driver.listModels ?? unlisted(kind)),
+    accountKey: Effect.flatMap(loaded, (driver) => driver.accountKey ?? Effect.succeed(null)),
     listModelAccess: Effect.flatMap(loaded, (driver) =>
       modelListing({ ...driver, listModels: driver.listModels ?? unlisted(kind) })
     ),
