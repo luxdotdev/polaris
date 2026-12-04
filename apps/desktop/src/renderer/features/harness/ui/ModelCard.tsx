@@ -3,8 +3,17 @@
  * effort as a full-width track, fast mode and the Plan Limits.
  */
 import type { HarnessKind } from "@polaris/protocol";
-import { CheckIcon, ChevronRightIcon, cn, EffortTrack, harnessHue, KICKER } from "@polaris/ui";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import {
+  Badge,
+  CheckIcon,
+  ChevronRightIcon,
+  cn,
+  EffortTrack,
+  harnessHue,
+  KICKER,
+  SegmentedControl,
+} from "@polaris/ui";
+import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
 import { useHarnessRunning, usePlanLimits } from "../live.ts";
 import {
@@ -17,6 +26,12 @@ import {
   windowName,
 } from "../model/limits.ts";
 import { effortFor, effortNote, type ModelData } from "../model/models.ts";
+import {
+  accessBadge,
+  type AccessData,
+  type ModelFilter,
+  unavailableReason,
+} from "../model/security.ts";
 
 const ROW =
   "rounded-control flex h-8 w-full shrink-0 cursor-default items-center gap-2 px-2.5 text-left text-body outline-none hover:bg-fill-hover focus-visible:bg-fill-hover focus-visible:outline-starlight focus-visible:outline-2";
@@ -35,39 +50,84 @@ const roveRows = (event: KeyboardEvent<HTMLElement>) => {
   next.focus();
 };
 
+/** An access badge: neutral, outlined so it still reads on the selected row's fill. */
+export const AccessBadge = ({ children }: { readonly children: string }) => (
+  <Badge className="border-hairline border bg-transparent" data-testid="access-badge">
+    {children}
+  </Badge>
+);
+
 const ModelRow = ({
   model,
+  access,
   checked,
   onPick,
 }: {
   readonly model: ModelData;
+  readonly access: AccessData;
   readonly checked: boolean;
   readonly onPick: () => void;
-}) => (
-  <button
-    type="button"
-    role="radio"
-    aria-checked={checked}
-    data-row=""
-    data-selected={checked ? "" : undefined}
-    className={cn(ROW, checked ? "bg-fill-selected text-text-strong" : "text-text-default")}
-    onClick={onPick}
-    data-testid="model-option"
-  >
-    <span className="min-w-0 flex-1 truncate" title={model.name}>
-      {model.name}
-    </span>
-    {model.isDefault ? <span className={KICKER}>default</span> : null}
-    <span className="flex w-4 shrink-0 justify-center">
-      {checked ? <CheckIcon size={14} /> : null}
-    </span>
-  </button>
-);
+}) => {
+  const badge = accessBadge(model, access);
+  const reason = unavailableReason(model, access);
+  const reasonId = useId();
+
+  if (reason !== null)
+    return (
+      <div
+        role="radio"
+        aria-checked={false}
+        aria-disabled
+        aria-describedby={reasonId}
+        tabIndex={-1}
+        data-row=""
+        className={cn(ROW, "h-auto flex-col items-start gap-0 py-1.5 hover:bg-transparent")}
+        data-testid="model-option"
+      >
+        <span className="text-text-faint w-full truncate" title={model.name}>
+          {model.name}
+        </span>
+        <span id={reasonId} className="text-caption text-text-subtle">
+          {reason}
+        </span>
+      </div>
+    );
+
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      data-row=""
+      data-selected={checked ? "" : undefined}
+      className={cn(ROW, checked ? "bg-fill-selected text-text-strong" : "text-text-default")}
+      onClick={onPick}
+      data-testid="model-option"
+    >
+      <span className="min-w-0 flex-1 truncate" title={model.name}>
+        {model.name}
+      </span>
+      {model.isDefault ? <span className={KICKER}>default</span> : null}
+      {badge === null ? null : <AccessBadge>{badge}</AccessBadge>}
+      <span className="flex w-4 shrink-0 justify-center">
+        {checked ? <CheckIcon size={14} /> : null}
+      </span>
+    </button>
+  );
+};
+
+const FILTERS = [
+  { value: "all", label: "All" },
+  { value: "security", label: "Security" },
+] as const;
 
 export interface ModelsWellProps {
   readonly top: ReadonlyArray<ModelData>;
   readonly more: ReadonlyArray<ModelData>;
   readonly shown: string | null;
+  readonly access: AccessData;
+  /** The remembered filter; left out when the Harness lists no security Model. */
+  readonly filter?: { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void };
   readonly note?: string | undefined;
   readonly blocked?: string | undefined;
   readonly loading: boolean;
@@ -83,12 +143,23 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
 
 /** The Models: the newest four, the rest behind "More models", then refresh and setup. */
 export const ModelsWell = (props: ModelsWellProps) => {
-  const { top, more, shown, onPick } = props;
+  const { top, more, shown, access, filter, onPick } = props;
   // A pick from the longer list keeps it open.
   const [expanded, setExpanded] = useState(() => more.some((m) => m.id === shown));
 
   return (
     <div className="flex flex-col p-1" onKeyDown={roveRows}>
+      {filter === undefined || props.blocked !== undefined ? null : (
+        <div className="flex px-1.5 pt-1 pb-1.5">
+          <SegmentedControl
+            variant="well"
+            aria-label="Show models"
+            options={FILTERS}
+            value={filter.value}
+            onValueChange={filter.onChange}
+          />
+        </div>
+      )}
       {props.note === undefined ? null : <Line>{props.note}</Line>}
       {props.blocked === undefined ? null : <Line>{props.blocked}</Line>}
       {props.loading ? <Line>Loading…</Line> : null}
@@ -96,7 +167,13 @@ export const ModelsWell = (props: ModelsWellProps) => {
       {props.blocked === undefined ? (
         <div role="radiogroup" aria-label="Model" className="flex flex-col gap-px">
           {top.map((m) => (
-            <ModelRow key={m.id} model={m} checked={m.id === shown} onPick={() => onPick(m)} />
+            <ModelRow
+              key={m.id}
+              model={m}
+              access={access}
+              checked={m.id === shown}
+              onPick={() => onPick(m)}
+            />
           ))}
           {more.length === 0 ? null : (
             <button
@@ -116,7 +193,13 @@ export const ModelsWell = (props: ModelsWellProps) => {
           )}
           {expanded
             ? more.map((m) => (
-                <ModelRow key={m.id} model={m} checked={m.id === shown} onPick={() => onPick(m)} />
+                <ModelRow
+                  key={m.id}
+                  model={m}
+                  access={access}
+                  checked={m.id === shown}
+                  onPick={() => onPick(m)}
+                />
               ))
             : null}
         </div>

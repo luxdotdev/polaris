@@ -13,6 +13,7 @@ import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { type LimitData, upsertLimit } from "./model/limits.ts";
 import type { ModelData } from "./model/models.ts";
+import { type AccessData, UNKNOWN_ACCESS } from "./model/security.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
@@ -229,6 +230,8 @@ export interface ModelsState {
   readonly runsShellCommands: boolean;
   /** The Harness takes attachments in a steer (`Steer.attachments`); false from older Daemons. */
   readonly steersAttachments: boolean;
+  /** The account's gated access (Daybreak, CVP); unknown until the Harness answers. */
+  readonly access: AccessData;
   readonly error: string | null;
   readonly loading: boolean;
 }
@@ -239,6 +242,7 @@ const NO_MODELS: ModelsState = {
   backgroundsCommands: false,
   runsShellCommands: false,
   steersAttachments: false,
+  access: UNKNOWN_ACCESS,
   error: null,
   loading: true,
 };
