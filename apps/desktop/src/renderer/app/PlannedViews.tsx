@@ -1,14 +1,10 @@
 /**
- * Vulnerabilities and Exposure are registered views (Settings → Views, the Security preset)
- * whose screens haven't landed yet (DESIGN.md, Vulnerabilities and Exposure, proposed).
+ * Exposure is a registered view (Settings → Views, the Security preset) whose screen hasn't
+ * landed yet (DESIGN.md, Exposure, proposed).
  */
 import { LaterMode } from "../features/empty/index.ts";
 
 const PLANNED = {
-  vulnerabilities: {
-    title: "Vulnerabilities isn't built yet",
-    fact: "Agents' sweeps and the vulnerabilities they find will show here, per workspace.",
-  },
   exposure: {
     title: "Exposure isn't built yet",
     fact: "What each service lets anyone reach without signing in will show here.",
