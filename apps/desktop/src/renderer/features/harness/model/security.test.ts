@@ -5,6 +5,7 @@ import {
   accessBadge,
   chipBadge,
   filterModels,
+  grantedChoice,
   unavailableReason,
 } from "./security.ts";
 
@@ -81,4 +82,31 @@ test("the Security filter keeps only security-focused Models, in the Harness's o
     daybreak.id,
   ]);
   expect(filterModels("all", listed)).toEqual(listed);
+});
+
+describe("a saved Model the account can't run", () => {
+  const codex = [{ ...sol, isDefault: true }, daybreak];
+  const saved = { model: daybreak.id, effort: "high" };
+
+  test("gives way to the Harness default, saying why", () => {
+    expect(grantedChoice("codex", saved, codex, access("notGranted", "unknown"))).toEqual({
+      choice: { model: sol.id, effort: null },
+      note: "Daybreak access isn't granted for this ChatGPT account, so this session starts on gpt-6.1-sol.",
+    });
+  });
+
+  test.each([
+    ["Daybreak granted", access("granted", "unknown")],
+    ["Daybreak unknown: the Harness decides", access("unknown", "unknown")],
+  ])("is kept with %s", (_, a) => {
+    expect(grantedChoice("codex", saved, codex, a)).toEqual({ choice: saved, note: null });
+  });
+
+  test("never falls back to a refused default", () => {
+    const daybreakFirst = [{ ...daybreak, isDefault: true }, sol];
+
+    expect(
+      grantedChoice("codex", saved, daybreakFirst, access("notGranted", "unknown")).choice?.model
+    ).toBe(sol.id);
+  });
 });

@@ -46,7 +46,11 @@ const CLAUDE = [
 
 const CODEX = [
   row("gpt-6.1-sol", "GPT-6.1-Sol", { isDefault: true }),
-  row("gpt-daybreak-blue-latest", "Daybreak Blue", { security: true, gate: "daybreak" }),
+  row("gpt-daybreak-blue-latest", "Daybreak Blue", {
+    security: true,
+    gate: "daybreak",
+    efforts: ["low", "medium", "high"],
+  }),
 ];
 
 let hosts = 0;
@@ -224,4 +228,22 @@ test("Daybreak Blue with Daybreak is badged and picked like any Model", async ()
   });
   open(screen);
   expect(picked.map((p) => p.model)).toEqual(["gpt-daybreak-blue-latest"]);
+});
+
+test("a session already on Daybreak Blue without Daybreak can't send it again through effort", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: CODEX,
+    access: { daybreak: "notGranted", cvp: "unknown" },
+    model: "gpt-daybreak-blue-latest",
+  });
+
+  open(screen);
+  // Its effort bar would stage { model: Daybreak Blue, effort } and send it on close.
+  expect(screen.queryByTestId("effort-bar")).toBeNull();
+  expect(shownModels(screen)).toContain(
+    "Daybreak BlueDaybreak access isn't granted for this ChatGPT account"
+  );
+  open(screen);
+  expect(picked).toEqual([]);
 });

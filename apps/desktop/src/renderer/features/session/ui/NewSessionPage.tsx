@@ -32,6 +32,7 @@ import {
   type ModelChoice,
   SetupNote,
   useAvailability,
+  useGrantedChoice,
   useSignIn,
 } from "../../harness/index.ts";
 import { hasCapability, useHost } from "../hooks.ts";
@@ -199,6 +200,12 @@ export const NewSessionPage = ({
 
   const chosen = harnessOf({ choice, fork });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const saved = withSavedModels(models, defaults);
+  // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
+  const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
+
+  const startModels: Models =
+    chosen === null || gated.note === null ? saved : { ...saved, [chosen]: gated.choice };
 
   const commandList = useComposerCommands({
     hostKey,
@@ -209,7 +216,7 @@ export const NewSessionPage = ({
     toggleFast: fastToggle(
       chosen === "codex" && hasCapability(host, "session.service-tier"),
       undefined,
-      withSavedModels(models, defaults).codex ?? { model: null, effort: null },
+      startModels.codex ?? { model: null, effort: null },
       (next) => setModels({ ...models, codex: next })
     ),
   });
@@ -263,7 +270,7 @@ export const NewSessionPage = ({
   const choices: Choices = {
     choice,
     startable: option?.startable ?? choice?.kind === "fork",
-    models: withSavedModels(models, defaults),
+    models: startModels,
     permissionMode,
     placement: where,
     branchPrefix: prefs.branchPrefix,
@@ -374,6 +381,11 @@ export const NewSessionPage = ({
         {starting.note === null ? null : (
           <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
             {starting.note}, so this session starts on {permissionLabel(starting.mode)}.
+          </p>
+        )}
+        {gated.note === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="model-note">
+            {gated.note}
           </p>
         )}
         <HarnessChoiceRow
