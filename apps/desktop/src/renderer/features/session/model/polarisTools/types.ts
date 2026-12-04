@@ -1,5 +1,5 @@
 /** What a Polaris tool row shows (DESIGN.md, Polaris tools in the conversation). */
-import type { TurnItem } from "@polaris/protocol";
+import type { Severity, TurnItem } from "@polaris/protocol";
 
 export type ToolCallItem = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
@@ -12,6 +12,23 @@ export interface Segment {
   readonly tone?: "failed" | "faint";
   /** A Harness kind: its hue dot leads the text (the worker it names). */
   readonly hue?: string;
+  /** A Severity: drawn as its badge, `text` being its label (rule/severity-is-a-badge). */
+  readonly severity?: Severity;
+}
+
+/** A Vulnerability a well lists: id, Severity badge (none when the reply didn't say), title. */
+export interface VulnerabilityLine {
+  readonly id: string;
+  readonly severity: Severity | null;
+  readonly title: string;
+  readonly note: ReadonlyArray<Segment>;
+}
+
+/** A label over wrapped text: a description, an attack scenario, what a Sweep checked. */
+export interface ProseRow {
+  readonly label: string;
+  readonly text: string;
+  readonly mono?: boolean;
 }
 
 export interface FieldRow {
@@ -57,7 +74,17 @@ export type Well =
   | { readonly kind: "tail"; readonly text: string }
   | { readonly kind: "banner"; readonly title: string; readonly body: string }
   | { readonly kind: "turns"; readonly turns: ReadonlyArray<TurnLine> }
-  | { readonly kind: "history"; readonly rows: ReadonlyArray<HistoryRow> };
+  | { readonly kind: "history"; readonly rows: ReadonlyArray<HistoryRow> }
+  | {
+      readonly kind: "vulnerabilities";
+      /** One-line facts first: the Sweep, where it ran, a record's places. */
+      readonly rows: ReadonlyArray<FieldRow>;
+      readonly prose: ReadonlyArray<ProseRow>;
+      readonly heading: string | null;
+      readonly lines: ReadonlyArray<VulnerabilityLine>;
+      /** What the list left out ("… and 4 more"). */
+      readonly more: string | null;
+    };
 
 /** A session a history row names, which opens from it. */
 export interface SessionRef {
@@ -94,6 +121,14 @@ export interface Built {
   readonly links: ReadonlyArray<TaskLink>;
   /** Sessions the foot opens (the one `read_history` read); none if absent. */
   readonly sessions?: ReadonlyArray<SessionRef>;
+  /** The foot's words in place of Polaris's first line; null for none. */
+  readonly reply?: string | null;
+  /** The foot opens the Vulnerabilities view, at this record when the call named one. */
+  readonly vulnerabilities?: VulnerabilitiesLink;
+}
+
+export interface VulnerabilitiesLink {
+  readonly id: string | null;
 }
 
 /** Polaris refused the call: its finding, which the agent reads and acts on. */
@@ -118,6 +153,7 @@ export interface PolarisToolView {
   readonly links: ReadonlyArray<TaskLink>;
   /** Sessions the foot opens, on the row's own Host. */
   readonly sessions: ReadonlyArray<SessionRef>;
+  readonly vulnerabilities: VulnerabilitiesLink | null;
   /** A `notify` call's title and body, which find its banner in the Desktop App's record. */
   readonly notice: { readonly title: string; readonly body: string } | null;
   /** Behind Show raw: the real name, input and result. */
