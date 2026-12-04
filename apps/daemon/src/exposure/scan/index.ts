@@ -311,7 +311,7 @@ export const scanCheckout = async (
 
     return { services, listingTruncated: truncated };
   } finally {
-    extractor.close();
+    await extractor.close();
     scans.live -= 1;
   }
 };

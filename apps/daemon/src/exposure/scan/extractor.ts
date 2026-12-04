@@ -5,7 +5,6 @@
  * the next Service gets a fresh one. Its memory is checked only while a job runs.
  */
 import { fileURLToPath } from "node:url";
-import type { Subprocess } from "bun";
 import { Option, Schema } from "effect";
 import type { ScanLimit } from "@polaris/protocol";
 import type { AstGrep } from "../../rules/patterns/native.ts";
@@ -51,8 +50,8 @@ export interface Extractor {
     limits?: Partial<Limits>,
     signal?: AbortSignal
   ) => Promise<Outcome>;
-  /** Ends the child, if one is running. */
-  readonly close: () => void;
+  /** Ends the child, if one is running, once it has exited. */
+  readonly close: () => Promise<void>;
 }
 
 const childCommand = (): ReadonlyArray<string> =>
@@ -76,7 +75,7 @@ export const resetChildPeak = () => {
 };
 
 /** Reads a stream line by line, giving up on a line longer than `MAX_REPLY_CHARS`. */
-const lineReader = (stream: ReadableStream<Uint8Array>) => {
+export const lineReader = (stream: ReadableStream<Uint8Array>) => {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -96,7 +95,12 @@ const lineReader = (stream: ReadableStream<Uint8Array>) => {
 
       searched = buffer.length;
 
-      if (buffer.length > MAX_REPLY_CHARS) return undefined;
+      if (buffer.length > MAX_REPLY_CHARS) {
+        void reader.cancel().catch(() => undefined);
+
+        return undefined;
+      }
+
       const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
 
       if (done || value === undefined) return undefined;
@@ -105,12 +109,17 @@ const lineReader = (stream: ReadableStream<Uint8Array>) => {
   };
 };
 
-interface Child {
-  readonly proc: Subprocess<"pipe", "pipe", "ignore">;
+/** The extraction child as the extractor drives it: a line in, a line out, and a kill. */
+export interface ChildHandle {
+  readonly pid: number;
+  /** Writes and flushes one line; rejects once the child's stdin is gone. */
+  readonly send: (line: string) => Promise<void>;
   readonly next: () => Promise<string | undefined>;
+  readonly kill: () => void;
+  readonly exited: Promise<unknown>;
 }
 
-const spawnChild = (): Child => {
+const spawnChild = (): ChildHandle => {
   const proc = Bun.spawn([...childCommand()], {
     env: childEnv(),
     stdin: "pipe",
@@ -118,73 +127,98 @@ const spawnChild = (): Child => {
     stderr: "ignore",
   });
 
-  counts.live += 1;
-  counts.peak = Math.max(counts.peak, counts.live);
-
-  return { proc, next: lineReader(proc.stdout) };
+  return {
+    pid: proc.pid,
+    send: async (line) => {
+      await proc.stdin.write(line);
+      await proc.stdin.flush();
+    },
+    next: lineReader(proc.stdout),
+    kill: () => proc.kill("SIGKILL"),
+    exited: proc.exited,
+  };
 };
+
+/** How long a killed child is awaited before the job settles regardless. */
+export const EXIT_WAIT_MS = 2_000;
 
 const DEFAULT_LIMITS: Limits = { deadlineMs: EXTRACT_DEADLINE_MS, memoryBytes: MAX_CHILD_BYTES };
 
-/** Extraction in a child process; jobs run one at a time. */
-export const childExtractor = (): Extractor => {
-  let child: Child | undefined;
+/** What the extractor starts and weighs: the real child and `residentBytes`, or fakes in tests. */
+export interface ChildDeps {
+  readonly spawn: () => ChildHandle;
+  readonly weigh: (pid: number) => number | null;
+}
+
+const REAL: ChildDeps = { spawn: spawnChild, weigh: residentBytes };
+
+/** Extraction in a child process; jobs run one at a time, and a killed child is awaited. */
+export const childExtractor = (deps: ChildDeps = REAL): Extractor => {
+  let child: ChildHandle | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
-  const end = () => {
-    if (child === undefined) return;
-    child.proc.kill("SIGKILL");
+  const end = async () => {
+    const ending = child;
+
+    if (ending === undefined) return;
     child = undefined;
+    ending.kill();
+    await Promise.race([ending.exited, Bun.sleep(EXIT_WAIT_MS)]).catch(() => undefined);
     counts.live -= 1;
+  };
+
+  const start = () => {
+    const started = deps.spawn();
+    counts.live += 1;
+    counts.peak = Math.max(counts.peak, counts.live);
+
+    return started;
   };
 
   const run = (job: ExtractJob, limits: Limits, signal: AbortSignal | undefined) =>
     new Promise<Outcome>((resolve, reject) => {
       if (signal?.aborted === true) return reject(signal.reason);
-      const current = (child ??= spawnChild());
+      const current = (child ??= start());
       let done = false;
 
+      /** Stops the job's timers once; false if it had already stopped. */
       const settle = () => {
+        if (done) return false;
         done = true;
         clearTimeout(timer);
         clearInterval(weigh);
         signal?.removeEventListener("abort", abort);
+
+        return true;
       };
 
       const cutOff = (reason: Cut) => {
-        if (done) return;
-        settle();
-        end();
-        resolve(cut(reason));
+        if (settle()) void end().then(() => resolve(cut(reason)));
       };
 
       const abort = () => {
-        if (done) return;
-        settle();
-        end();
-        reject(signal?.reason);
+        if (settle()) void end().then(() => reject(signal?.reason));
       };
 
       const timer = setTimeout(() => cutOff("timeout"), limits.deadlineMs);
 
       const weighNow = () => {
-        if ((residentBytes(current.proc.pid) ?? 0) > limits.memoryBytes) cutOff("memory");
+        if ((deps.weigh(current.pid) ?? 0) > limits.memoryBytes) cutOff("memory");
       };
 
       const weigh = setInterval(weighNow, MEMORY_CHECK_MS);
 
       signal?.addEventListener("abort", abort, { once: true });
       weighNow();
-      void current.proc.stdin.write(`${JSON.stringify(job)}\n`);
-      void current.proc.stdin.flush();
+
+      if (done) return;
+      void current.send(`${JSON.stringify(job)}\n`).catch(() => cutOff("failed"));
 
       void current.next().then((line) =>
         Option.match(line === undefined ? Option.none() : decode(line), {
           onNone: () => cutOff("failed"),
           onSome: (extracted) => {
-            if (done) return;
-            settle();
-            resolve({ cut: null, extracted });
+            if (settle()) resolve({ cut: null, extracted });
           },
         })
       );
@@ -197,7 +231,7 @@ export const childExtractor = (): Extractor => {
 
       return next;
     },
-    close: end,
+    close: () => queue.then(end),
   };
 };
 
@@ -208,5 +242,5 @@ export const inProcessExtractor = (napi: AstGrep): Extractor => ({
 
     return { cut: null, extracted: await extract(napi, job) };
   },
-  close: () => {},
+  close: async () => {},
 });
