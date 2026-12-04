@@ -9,6 +9,8 @@
  * - Only the user dismisses and reopens; a Dismissed one stays Dismissed when found again.
  * - A find reopens a Fixed one only from a Sweep started after the one that made it Fixed.
  * - A merge changes a status only as a reopening would, and never lowers a Severity.
+ * - An imported report (ENG-1087) is a Sweep by a scanner, no Harness: it finds, credits and
+ *   reopens as any Sweep, but confirms no fix (`checkFix` answers `imported`).
  *
  * The decider is `apps/daemon/src/vulnerabilities/decider.ts`, the rules `checkFix`,
  * `compareModels` and `reopensFixed` in the protocol's `vulnerabilities.ts`, the fold
@@ -37,6 +39,8 @@ module vulnerabilities_model {
   const BUG_ANY_FIND_REOPENS: bool
   /** Two Fixed records merged keep the kept one's Sweep, even when the other's is later. */
   const BUG_MERGE_KEEPS_ITS_SWEEP: bool
+  /** An imported report confirms a fix: a scanner is another Harness than any fix's. */
+  const BUG_IMPORT_CONFIRMS: bool
 
   type Runner = { harness: int, model: int }
 
@@ -46,7 +50,9 @@ module vulnerabilities_model {
   pure val DEFAULTED: Runner = { harness: 0, model: 0 }
   /** Another Harness, on its default. */
   pure val CODEX: Runner = { harness: 1, model: 0 }
-  pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX)
+  /** A scanner whose report is imported (`Sweep.source`): no Harness, no Model. */
+  pure val SCANNER: Runner = { harness: -1, model: 0 }
+  pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, SCANNER)
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
   pure val MAX_SWEEPS = 6
@@ -125,6 +131,8 @@ module vulnerabilities_model {
   /** `standingFixes`: the fixes recorded since a Sweep last found it. */
   pure def standing(r: Record): Set[Fix] = r.fixes.filter(f => f.afterSweep >= lastFound(r))
 
+  /** An imported Sweep's runner: `Sweep.harness` is null. */
+  pure def imported(r: Runner): bool = r.harness < 0
   /** `compareModels` is `distinct`, or the Harnesses differ. */
   pure def independent(a: Runner, b: Runner): bool =
     a.harness != b.harness or (a.model > 0 and b.model > 0 and a.model != b.model)
@@ -135,13 +143,15 @@ module vulnerabilities_model {
     else independent(a, b)
   /** `checkFix` is `verified`. */
   pure def verified(r: Record, s: Sweep): bool = and {
+    BUG_IMPORT_CONFIRMS or not(imported(s.runner)),
     BUG_NO_FIX_NEEDED or standing(r).size() > 0,
     standing(r).forall(f => f.afterSweep < s.id),
     standing(r).forall(f => passes(f.runner, s.runner)),
   }
   /** `checkFix` otherwise: why the Sweep leaves it Open. */
   pure def unverified(r: Record, s: Sweep): str =
-    if (standing(r).size() == 0) "no-fix"
+    if (imported(s.runner)) "imported"
+    else if (standing(r).size() == 0) "no-fix"
     else if (standing(r).exists(f => f.afterSweep >= s.id)) "not-later"
     else if (standing(r).exists(f => f.runner == s.runner and f.runner.model > 0)) "same-harness-and-model"
     else "unknown-model"
@@ -200,11 +210,11 @@ module vulnerabilities_model {
       else credited
     }
 
-  /** A fix never changes the status. */
+  /** A fix never changes the status; a scanner records none. */
   pure def recordFix(v: View, runner: Runner, record: int): View = {
     val id = named(v, record)
     val r = v.records.get(id)
-    if (r.status != "open" or r.fixes.size() >= MAX_FIXES) refused(v)
+    if (imported(runner) or r.status != "open" or r.fixes.size() >= MAX_FIXES) refused(v)
     else withRecord({ ...v, last: Done }, id, { ...r, fixes: r.fixes.union(Set({ runner: runner, afterSweep: v.sweeps.length() })) })
   }
 
@@ -335,10 +345,12 @@ module vulnerabilities_model {
   val severityNeverDrops = live.forall(id => severity(view.records.get(id)) == view.records.get(id).peak)
   val fixedHasItsSweep = live.forall(id => (view.records.get(id).status == "fixed") iff (view.records.get(id).fixedBy > 0))
   val oneRunningEach = RUNNERS.forall(r => running(view, r).length() <= 1)
+  /** An imported report never made one Fixed. */
+  val importConfirmsNothing = view.confirmed.forall(c => not(imported(c.runner)))
 
   val safety = all {
     fixedIsConfirmed, fixedOnlyBySweep, onlyUserDismisses, dismissedStays, fixedReopensOnLaterFind,
-    severityNeverDrops, fixedHasItsSweep, oneRunningEach,
+    severityNeverDrops, fixedHasItsSweep, oneRunningEach, importConfirmsNothing,
   }
 
   // States the simulation must reach, or `safety` proves little.
@@ -352,6 +364,9 @@ module vulnerabilities_model {
   val witnessLateFind = view.lateFind
   val witnessMerged = STANDING.exists(id => view.records.get(id).mergedInto > 0)
   val witnessMergeReopened = view.changes.exists(c => c.was != "open" and c.now == "open" and c.by != "sweep" and c.sweep > 0)
+  val witnessImportLeftOpen = view.leftOpen.contains("imported")
+  val witnessImportReopened = view.changes.exists(c =>
+    c.was == "fixed" and c.by == "sweep" and imported(view.sweeps[c.sweep - 1].runner))
   val witnessDisagreement = live.exists(id =>
     view.records.get(id).credits.keys().exists(s => view.records.get(id).credits.get(s) < severity(view.records.get(id))))
 }
@@ -360,7 +375,7 @@ module vulnerabilities {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   pure def found(runner: Runner, record: int): Event = Find({ runner: runner, record: record, severity: 2 })
@@ -494,6 +509,21 @@ module vulnerabilities {
     .expect(severity(view.records.get(2)) == 2 and view.records.get(2).credits == Map(1 -> 2))
     .then(publish(Find({ runner: OPUS, record: 2, severity: 1 })))
     .expect(severity(view.records.get(2)) == 2 and safety)
+
+  /** A report that no longer finds a fixed record leaves it Open; an agent's Sweep confirms. */
+  run importNeverFixesTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(SCANNER))).then(publish(swept(SCANNER, 1)))
+    .expect(status(1) == "open" and view.leftOpen.contains("imported"))
+    .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "fixed" and safety)
+
+  /** A later report that finds a Fixed record reopens it, as any later Sweep's find does. */
+  run importReopensFixedTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
+    .then(publish(Start(SCANNER))).then(publish(found(SCANNER, 1)))
+    .expect(status(1) == "open" and safety)
 }
 
 /** The fixer's own Harness and Model confirms its fix. */
@@ -501,7 +531,7 @@ module vulnerabilities_same_runner_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run confirmsItsOwnFixTest = init
@@ -518,7 +548,7 @@ module vulnerabilities_no_fix_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run fixedWithoutAFixTest = init
@@ -534,7 +564,7 @@ module vulnerabilities_agent_dismisses_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run agentDismissesTest = init
@@ -548,7 +578,7 @@ module vulnerabilities_find_reopens_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run findOverrulesTheUserTest = init
@@ -563,7 +593,7 @@ module vulnerabilities_unknown_model_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run unknownModelConfirmsTest = init
@@ -580,7 +610,7 @@ module vulnerabilities_merge_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run mergeUndoesTheDismissalTest = init
@@ -597,7 +627,7 @@ module vulnerabilities_last_credit_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run mergeLowersTheSeverityTest = init
@@ -613,7 +643,7 @@ module vulnerabilities_any_find_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run earlierSweepReopensTest = init
@@ -632,7 +662,7 @@ module vulnerabilities_merge_sweep_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=true
+    BUG_MERGE_KEEPS_ITS_SWEEP=true, BUG_IMPORT_CONFIRMS=false
   ).*
 
   run sweepInBetweenReopensTest = init
@@ -648,4 +678,21 @@ module vulnerabilities_merge_sweep_mutant {
     .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
     .then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
     .expect(view.records.get(1).status == "open" and not(safety))
+}
+
+/** ENG-1087: an imported report confirms a fix, since a scanner is no fix's Harness. */
+module vulnerabilities_import_confirms_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=true
+  ).*
+
+  run importConfirmsTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(RecordFix({ runner: OPUS, record: 1 })))
+    .then(publish(Start(SCANNER)))
+    .then(publish(Finish({ runner: SCANNER, gone: 1 })))
+    .expect(view.records.get(1).status == "fixed" and not(safety))
 }

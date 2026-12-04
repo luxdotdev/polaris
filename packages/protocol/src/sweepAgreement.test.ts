@@ -30,6 +30,7 @@ const sweep = (
     sessionId: SessionId.make(`sweeper-${number}`),
     harness: side?.harness ?? "claude",
     model: side?.model ?? null,
+    source: null,
     scope: "apps/api",
     coverage: null,
     found: [],

@@ -60,6 +60,7 @@ export const WORKER_TOOL_NAMES = [
   "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
+  "vulnerabilities_import",
   "visualize",
 ];
 
@@ -102,6 +103,7 @@ export const LEAD_TOOL_NAMES = [
   "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
+  "vulnerabilities_import",
   "visualize",
 ];
 
