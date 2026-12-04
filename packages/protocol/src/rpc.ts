@@ -100,7 +100,15 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import { addedArray, addedNullable, Model, optionalArray, optionalNullable } from "./models.ts";
+import {
+  addedArray,
+  addedNullable,
+  Model,
+  ModelAccess,
+  optionalArray,
+  optionalNullable,
+  unknownModelAccess,
+} from "./models.ts";
 import {
   ReviewCheckout,
   ReviewCheckoutStatus,
@@ -274,6 +282,11 @@ export class HarnessModels extends Schema.Class<HarnessModels>("HarnessModels")(
   runsShellCommands: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
     Schema.withConstructorDefault(Effect.succeed(false))
+  ),
+  /** The account's gated access (Daybreak, CVP); all unknown from older Daemons. */
+  access: ModelAccess.pipe(
+    Schema.withDecodingDefaultKey(Effect.sync(unknownModelAccess)),
+    Schema.withConstructorDefault(Effect.sync(unknownModelAccess))
   ),
   /** When the Daemon last asked the Harness; the list is cached per Host. */
   fetchedAt: Timestamp,
