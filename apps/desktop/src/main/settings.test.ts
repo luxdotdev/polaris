@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { RequestInputs } from "../shared/contract.ts";
 import { DEFAULT_SESSION_PREFS, isBranchPrefix } from "../shared/sessionPrefs.ts";
-import { appearanceOf, readSettings, sessionPrefsOf, type Settings } from "./settings.ts";
+import {
+  appearanceOf,
+  readSettings,
+  sessionPrefsOf,
+  type Settings,
+  writeSettings,
+} from "./settings.ts";
 import { updatePolicy } from "./machines/updateFacts.ts";
 
 test("Daemon update settings and the last result survive an app restart", () => {
@@ -93,5 +99,44 @@ describe("Settings → Sessions", () => {
 
     expect(decode({ patch: { branchPrefix: "lucas/" } })._tag).toBe("Some");
     expect(decode({ patch: { branchPrefix: "a b" } })._tag).toBe("None");
+  });
+});
+
+describe("a stored views value that no longer decodes", () => {
+  const stored = {
+    theme: "light",
+    hosts: [{ alias: "studio" }],
+    keybindings: { "settings.open": "CmdOrCtrl+;" },
+    views: { preset: "minimal", visible: ["never-existed"] },
+  };
+
+  const rawFile = (json: Schema.Json) => {
+    const path = join(mkdtempSync(join(tmpdir(), "polaris-settings-")), "settings.json");
+
+    writeFileSync(path, JSON.stringify(json));
+
+    return path;
+  };
+
+  test("falls back to Full-stack alone; every other setting and Host survives", () => {
+    const settings = readSettings(rawFile(stored));
+
+    expect(settings.views).toBeUndefined();
+    expect(settings.theme).toBe("light");
+    expect(settings.hosts).toEqual([{ alias: "studio" }]);
+    expect(settings.keybindings).toEqual({ "settings.open": "CmdOrCtrl+;" });
+  });
+
+  test("the next write keeps everything else", () => {
+    const path = rawFile(stored);
+
+    writeSettings({ path, settings: { ...readSettings(path), density: "compact" } });
+
+    expect(readSettings(path)).toEqual({
+      theme: "light",
+      density: "compact",
+      hosts: [{ alias: "studio" }],
+      keybindings: { "settings.open": "CmdOrCtrl+;" },
+    });
   });
 });

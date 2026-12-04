@@ -15,6 +15,7 @@ interface Input {
   sessions: (patch: SessionPrefsPatch) => void;
   appearance: () => void;
   keybindings: () => void;
+  views: () => void;
   updates: Pick<AppUpdates, "setAutomatic" | "setChannel">;
   prediction: () => {
     settings: PredictionSettings;
@@ -96,4 +97,6 @@ export const clientPreferenceApplier =
     input.appearance();
 
     if (key === "keybindings") input.keybindings();
+
+    if (key === "views") input.views();
   };

@@ -23,6 +23,7 @@ import { useNav, useSelection, useShellActions } from "../shell/hooks.ts";
 import { Sidebar } from "../shell/sidebar/Sidebar.tsx";
 import { TitleBar } from "../shell/TitleBar.tsx";
 import { TopBar } from "../shell/TopBar.tsx";
+import { PlannedView } from "./PlannedViews.tsx";
 import { slots } from "./slots.tsx";
 import { warmModes } from "./warmModes.ts";
 
@@ -70,6 +71,10 @@ const Body = () => {
   }
 
   if (mode === "review") return <Review key="review" />;
+
+  // A static empty state: no pane boundary needed until the views land.
+  if (mode === "vulnerabilities" || mode === "exposure")
+    return <PlannedView key={mode} view={mode} />;
 
   if (mode === "edit" || mode === "data" || mode === "traces" || mode === "requests") {
     const View = MODE_VIEWS[mode];
