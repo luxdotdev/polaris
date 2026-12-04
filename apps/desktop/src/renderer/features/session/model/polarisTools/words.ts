@@ -54,4 +54,6 @@ export const checkOf = (receipt: typeof Receipt.Type): CheckMark => {
   return { label, state: exit != null && exit !== 0 ? "failed" : "reported" };
 };
 
-export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+/** A sentence mid-row; an id or acronym that starts it ("V-2 is…", "CI failed") keeps its case. */
+export const lowerFirst = (text: string) =>
+  /^[A-Z][A-Z0-9-]/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
