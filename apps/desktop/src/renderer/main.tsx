@@ -6,6 +6,7 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
 import { arcadeCommands } from "./features/arcade/index.ts";
+import { connectModelGate } from "./features/harness/index.ts";
 import { onNeedsYouEvent } from "./features/needs-you/index.ts";
 import { bannerEntry, recordBanner } from "./features/session/index.ts";
 import { applyAppearance } from "./appearance.ts";
@@ -40,6 +41,8 @@ installCrashReporting();
 const api = traceRequests(window.polaris);
 
 const connection = connect(api);
+
+connectModelGate(connection.store);
 
 const storage = (() => {
   try {

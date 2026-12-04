@@ -1,9 +1,13 @@
-/** The real proposer: `inline.propose` on the file's Host, through the main process's feed. */
+/**
+ * The real proposer: `inline.propose` on the file's Host, through the main process's feed; never
+ * for a Model the account can't run (`harness/sendGate.ts`).
+ */
 import { Match } from "effect";
 import { polaris } from "../../bridge.ts";
+import { whenGranted } from "../../harness/sendGate.ts";
 import type { Proposer } from "./proposer.ts";
 
-export const liveProposer: Proposer = (hostKey, request, handlers) => {
+const propose: Proposer = (hostKey, request, handlers) => {
   let proposed = false;
 
   return polaris().subscribe(
@@ -30,3 +34,12 @@ export const liveProposer: Proposer = (hostKey, request, handlers) => {
     }
   );
 };
+
+export const liveProposer: Proposer = (hostKey, request, handlers) =>
+  whenGranted(
+    hostKey,
+    request.harness,
+    request.model,
+    () => propose(hostKey, request, handlers),
+    handlers.onFailed
+  );
