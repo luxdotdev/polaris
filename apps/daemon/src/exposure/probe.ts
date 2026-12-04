@@ -1,7 +1,7 @@
 /**
  * The live probe: one unauthenticated GET per read route, sent through Requests (ADR 0098), so
- * every probe is in the Send Log with its Trace and an agent's probe passes the Origin Approval
- * gate. Writes are never probed.
+ * every probe is in the Send Log with its Trace. An agent's probe passes the Origin Approval gate;
+ * the user's own, like any Send they make, is never gated. Writes are never probed.
  */
 import {
   ExposureError,
@@ -95,8 +95,6 @@ export interface ProbeReport {
 
 export interface ProbeDeps {
   readonly sends: RequestSends["Service"];
-  /** Whether the user may send to this origin unasked: Local, or a remembered Origin Approval. */
-  readonly userMay: (origin: string) => Effect.Effect<boolean>;
   readonly budgetMs?: number;
 }
 
@@ -117,9 +115,6 @@ const awaiting = (url: string, at: number, note: string): RouteProbe => ({
   note,
   at,
 });
-
-const NOT_APPROVED =
-  "This origin is remote and has no remembered Origin Approval, so nothing was sent. Ask an agent to probe it with the exposure tool, then approve the origin.";
 
 const target = (url: string) =>
   RequestTarget.cases.Inline.make({ request: { method: "GET", url, headers: [] } });
@@ -182,13 +177,6 @@ export const probeService = Effect.fn("Exposure.probe")(function* (
     );
 
   const planned = reads.slice(0, MAX_PROBE_ROUTES);
-
-  if (by.kind === "user" && !(yield* deps.userMay(origin))) {
-    for (const route of planned)
-      results.set(routeKey(route), awaiting(urlOf(route), started, NOT_APPROVED));
-
-    return { results, approval: null } satisfies ProbeReport;
-  }
 
   let approval: OriginApprovalRequired | null = null;
   const deadline = started + (deps.budgetMs ?? PROBE_BUDGET_MS);
