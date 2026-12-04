@@ -510,6 +510,7 @@ export const c1Record = (
           inspect: null,
           group: B,
           parent: null,
+          sweep: null,
         },
         at: ago(2),
       },
