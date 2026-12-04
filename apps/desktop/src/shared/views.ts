@@ -23,7 +23,7 @@ export type ViewId = typeof ViewId.Type;
 /** The view that can never be hidden. */
 export const ALWAYS_SHOWN: ViewId = "orchestrate";
 
-export const PRESET_IDS = ["minimal", "full-stack", "security"] as const;
+export const PRESET_IDS = ["minimal", "full-stack", "security", "all-in"] as const;
 
 export const ViewPresetId = Schema.Literals(PRESET_IDS);
 
@@ -33,6 +33,7 @@ export const VIEW_PRESETS: Readonly<Record<ViewPresetId, ReadonlyArray<ViewId>>>
   minimal: ["orchestrate", "edit"],
   "full-stack": ["orchestrate", "review", "edit", "data", "traces", "requests"],
   security: ["orchestrate", "review", "edit", "vulnerabilities", "exposure"],
+  "all-in": VIEW_IDS,
 };
 
 export const DEFAULT_PRESET: ViewPresetId = "full-stack";
