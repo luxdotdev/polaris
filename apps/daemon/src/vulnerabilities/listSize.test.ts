@@ -8,8 +8,9 @@ import {
 } from "@polaris/protocol";
 import { Schema } from "effect";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { VulnerabilityCommand } from "./commands.ts";
-import { draft, OPUS, Scenario, v } from "./decider.testing.ts";
+import { graphsOf, ONE, sweeping } from "../constellation/sweeps/testing.ts";
+import { type VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { agent, draft, OPUS, Scenario, v } from "./decider.testing.ts";
 import { LIST_BUDGET_BYTES, measureList } from "./listSize.ts";
 
 /** Control characters: each one six bytes as JSON, the worst a text can expand. */
@@ -68,13 +69,37 @@ test("it stops at the first record past the budget, and inside its text", () => 
   expect(cut.bytes).toBeLessThanOrEqual(budget + 6);
 });
 
-test("an agent's record or update that would pass the budget is refused, naming it", () => {
-  const s = new Scenario();
-  s.start(OPUS);
+/** An agent with a Sweep running: one of no pair, or the worker of one pair of paired Sweeps. */
+const SWEEPERS: ReadonlyArray<readonly [string, () => readonly [Scenario, VulnerabilityCaller]]> = [
+  [
+    "an agent",
+    () => {
+      const s = new Scenario();
+      s.start(OPUS);
+
+      return [s, OPUS];
+    },
+  ],
+  [
+    "a paired worker",
+    () => {
+      const s = new Scenario();
+      const worker = agent(ONE, "codex", "daybreak-blue");
+
+      s.graphs = graphsOf(sweeping());
+      s.start(worker);
+
+      return [s, worker];
+    },
+  ],
+];
+
+test.each(SWEEPERS)("%s's record or update that would pass the budget is refused", (_, make) => {
+  const [s, caller] = make();
   let refused: string | null = null;
   let n = 0;
 
-  for (; refused === null && n < 100; n += 1) refused = s.record(OPUS, heavy(n));
+  for (; refused === null && n < 100; n += 1) refused = s.record(caller, heavy(n));
 
   expect(refused).toBe("E-TOO-LARGE");
   expect(listed(s.book)).toHaveLength(n - 1);
@@ -102,6 +127,6 @@ test("an agent's record or update that would pass the budget is refused, naming 
     links: [],
   });
 
-  expect(s.send(OPUS, growing)).toBe("E-TOO-LARGE");
+  expect(s.send(caller, growing)).toBe("E-TOO-LARGE");
   expect(LIST_BUDGET_BYTES).toBe(8 * 1024 * 1024);
 });
