@@ -60,6 +60,8 @@ const GROUPS: ReadonlyArray<GroupSource> = [
           "minimal",
           "full-stack",
           "security",
+          "all-in",
+          "all views",
           "custom",
           "modes",
           "title bar",
