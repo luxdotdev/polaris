@@ -52,7 +52,8 @@ const LIMITS: Readonly<Record<ScanLimit, string>> = {
   walk: "the router walk ran out of steps",
   sources: `more than ${MAX_SERVICE_SOURCES} source files`,
   listing: "the checkout listing stopped first",
-  timeout: `reading its code took over ${EXTRACT_DEADLINE_MS / 1000} s`,
+  bytes: "the scan's read budget ran out first",
+  timeout: `reading its code ran out of time (${EXTRACT_DEADLINE_MS / 1000} s per service)`,
   failed: "reading its code failed",
 };
 

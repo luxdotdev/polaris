@@ -27,6 +27,7 @@ import { withTraceFixture, type TraceFixture } from "../traces/testing.ts";
 import { writeFixture } from "./fixtures.testing.ts";
 import { sessionExposureTools } from "./agent.ts";
 import { exposureLayer } from "./layer.ts";
+import { resetWorkerPeak, workerCounts } from "./scan/extractor.ts";
 import { Exposure } from "./service.ts";
 
 const turn = started.turns[0]!.id;
@@ -491,3 +492,46 @@ const waitForValue = async <A>(
     await Bun.sleep(10);
   }
 };
+
+test("concurrent snapshots scan one at a time, so the Daemon runs at most one extraction worker", () =>
+  withTraceFixture((fixture) => {
+    checkout(fixture, "http://localhost:4000");
+    resetWorkerPeak();
+
+    return run(
+      fixture,
+      nodeOwner,
+      Effect.gen(function* () {
+        const exposure = yield* Exposure;
+
+        const snapshots = yield* Effect.all(
+          Array.from({ length: 3 }, () => exposure.snapshot(fixture.root, ENV)),
+          { concurrency: "unbounded" }
+        );
+
+        expect(snapshots.map((snapshot) => snapshot.services.length)).toEqual([1, 1, 1]);
+        expect(workerCounts()).toEqual({ live: 0, peak: 1 });
+      })
+    );
+  }));
+
+test("an abandoned snapshot ends its extraction worker", () =>
+  withTraceFixture((fixture) => {
+    checkout(fixture, "http://localhost:4000");
+
+    return run(
+      fixture,
+      nodeOwner,
+      Effect.gen(function* () {
+        const exposure = yield* Exposure;
+        const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
+
+        for (let waited = 0; waited < 400 && workerCounts().live === 0; waited++)
+          yield* Effect.sleep("5 millis");
+
+        expect(workerCounts().live).toBe(1);
+        yield* Fiber.interrupt(scanning);
+        expect(workerCounts().live).toBe(0);
+      })
+    );
+  }));

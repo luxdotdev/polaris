@@ -5,7 +5,13 @@ import { loadAstGrep } from "../../rules/patterns/native.ts";
 import { writeFixture } from "../fixtures.testing.ts";
 import { environmentLookup } from "./environment.ts";
 import type { ExtractJob } from "./extract.ts";
-import { inProcessExtractor, workerExtractor, type Extractor } from "./extractor.ts";
+import {
+  inProcessExtractor,
+  resetWorkerPeak,
+  workerCounts,
+  workerExtractor,
+  type Extractor,
+} from "./extractor.ts";
 import { SCAN_LIMITS, scanCheckout } from "./index.ts";
 
 const dirs = suiteTempDir("exposure-extract-");
@@ -36,6 +42,7 @@ const apiJob = async (): Promise<ExtractJob> => {
     dockerfile: null,
     environment: {},
     paths: ["apps/api/src/server.ts", "apps/api/src/routes/orders.ts", "apps/api/src/auth.ts"],
+    sourceBytes: 1024 * 1024,
   };
 };
 
@@ -80,4 +87,46 @@ test("a scan reports a Service that timed out as incomplete and still scans the 
   expect(api?.routes).toEqual([]);
   expect(api?.origin).toBe("http://localhost:4000");
   expect(web?.routes.length).toBeGreaterThan(0);
+});
+
+const until = async (ready: () => boolean) => {
+  while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
+test("an abort ends the running worker at once and drops the jobs queued behind it", async () => {
+  const job = await apiJob();
+  const extractor = open();
+  const controller = new AbortController();
+  resetWorkerPeak();
+  const started = performance.now();
+
+  const outcomes = Promise.allSettled([
+    extractor.extract(job, 10_000, controller.signal),
+    extractor.extract(job, 10_000, controller.signal),
+  ]);
+
+  await until(() => workerCounts().live === 1);
+  controller.abort(new Error("scan abandoned"));
+
+  expect((await outcomes).map((outcome) => outcome.status)).toEqual(["rejected", "rejected"]);
+  expect(workerCounts()).toEqual({ live: 0, peak: 1 });
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+test("a route too long to send back is dropped, and the Service says routes are missing", async () => {
+  const root = dirs();
+
+  writeFixture(root, {
+    "server.ts": `import express from "express";
+const app = express();
+app.get("/${"a".repeat(2_000)}", (req, res) => res.send("long"));
+app.get("/short", (req, res) => res.send("ok"));
+`,
+  });
+
+  const job: ExtractJob = { ...(await apiJob()), root, id: ".", paths: ["server.ts"] };
+  const { extracted } = await inProcessExtractor(await loadAstGrep()).extract(job);
+
+  expect(extracted?.routes.map((route) => route.path)).toEqual(["/short"]);
+  expect(extracted?.incomplete).toEqual(["routes"]);
 });

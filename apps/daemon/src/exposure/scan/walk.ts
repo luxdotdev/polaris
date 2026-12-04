@@ -111,3 +111,28 @@ export const readText = async (root: string, path: string) => {
 
   return text === "" ? undefined : text;
 };
+
+/** Bytes one scan may still hold of a kind of file; once a file doesn't fit, nothing more is read. */
+export interface ByteBudget {
+  left: number;
+  exhausted: boolean;
+}
+
+export const byteBudget = (bytes: number): ByteBudget => ({ left: bytes, exhausted: false });
+
+/** `readText`, counted against `budget`: undefined once a file doesn't fit what's left. */
+export const readCounted = async (root: string, path: string, budget: ByteBudget) => {
+  if (budget.exhausted) return undefined;
+  const text = await readText(root, path);
+  const bytes = text === undefined ? 0 : Buffer.byteLength(text);
+
+  if (bytes > budget.left) {
+    budget.exhausted = true;
+
+    return undefined;
+  }
+
+  budget.left -= bytes;
+
+  return text;
+};

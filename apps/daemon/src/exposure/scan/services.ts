@@ -154,8 +154,28 @@ export const detectServices = (
   return [...services.values()].sort((a, b) => a.id.localeCompare(b.id));
 };
 
-/** The Service a file belongs to: the deepest Service folder that holds it. */
-export const owner = (ids: ReadonlyArray<string>, file: string) =>
-  ids
-    .filter((id) => id === "." || file.startsWith(`${id}/`))
-    .sort((a, b) => b.length - a.length)[0];
+/** The Service a file belongs to: the deepest Service folder that holds it, one lookup per parent. */
+export const owner = (ids: ReadonlySet<string>, file: string) => {
+  for (let dir = posix.dirname(file); ; dir = posix.dirname(dir)) {
+    if (ids.has(dir)) return dir;
+
+    if (dir === "." || dir === "/") return undefined;
+  }
+};
+
+/** Folders whose `package.json` depends on Effect: the only ones whose code may build an HttpApi. */
+export const effectPackageDirs = (packages: ReadonlyMap<string, string>) => {
+  const dirs = new Set<string>();
+
+  for (const [path, text] of packages) {
+    const manifest = decodePackage(text);
+
+    const deps = Option.isSome(manifest)
+      ? { ...manifest.value.devDependencies, ...manifest.value.dependencies }
+      : {};
+
+    if (EFFECT_PACKAGES.some((name) => name in deps)) dirs.add(dirOf(path));
+  }
+
+  return dirs;
+};

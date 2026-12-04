@@ -4,17 +4,25 @@ import type { ExposureService, ScanLimit } from "@polaris/protocol";
 import { isSource } from "../routes/index.ts";
 import { ENV_FILE, PRIVATE_ENV_FILE } from "../../requests/format/index.ts";
 import { originWithoutCode, type ExtractJob } from "./extract.ts";
-import { workerExtractor, type Extractor } from "./extractor.ts";
+import { EXTRACT_DEADLINE_MS, workerExtractor, type Extractor } from "./extractor.ts";
 import { originVariable } from "./origin.ts";
 import {
   buildsHttpApi,
   detectServices,
+  effectPackageDirs,
   isDockerfile,
   isPackageJson,
   owner,
   type ServiceCandidate,
 } from "./services.ts";
-import { listFiles, MAX_SCANNED_ENTRIES, MAX_SCANNED_FILES, readText } from "./walk.ts";
+import {
+  byteBudget,
+  listFiles,
+  MAX_SCANNED_ENTRIES,
+  MAX_SCANNED_FILES,
+  readCounted,
+  type ByteBudget,
+} from "./walk.ts";
 
 export { originVariable } from "./origin.ts";
 
@@ -33,11 +41,11 @@ export const affectsScan = (path: string) =>
 /** A Service's Requests variables in the chosen environment, by Service id. */
 export type EnvironmentOf = (id: string) => Promise<Readonly<Record<string, string>>>;
 
-const readAll = async (root: string, paths: ReadonlyArray<string>) => {
+const readAll = async (root: string, paths: ReadonlyArray<string>, budget: ByteBudget) => {
   const texts = new Map<string, string>();
 
   for (const path of paths) {
-    const text = await readText(root, path);
+    const text = await readCounted(root, path, budget);
 
     if (text !== undefined) texts.set(path, text);
   }
@@ -45,23 +53,36 @@ const readAll = async (root: string, paths: ReadonlyArray<string>) => {
   return texts;
 };
 
-/** How far one scan reads: files listed in the checkout, and source files per Service. */
+/**
+ * How far one scan reads: files listed, source files per Service, UTF-8 bytes of manifests kept,
+ * of code read for Effect detection, and of code read across all Services, and its time.
+ */
 export interface ScanLimits {
   readonly files: number;
   readonly entries: number;
   readonly sources: number;
+  readonly manifestBytes: number;
+  readonly detectionBytes: number;
+  readonly sourceBytes: number;
+  readonly deadlineMs: number;
 }
+
+const MIB = 1024 * 1024;
 
 export const SCAN_LIMITS: ScanLimits = {
   files: MAX_SCANNED_FILES,
   entries: MAX_SCANNED_ENTRIES,
   sources: MAX_SERVICE_SOURCES,
+  manifestBytes: 8 * MIB,
+  detectionBytes: 16 * MIB,
+  sourceBytes: 32 * MIB,
+  deadlineMs: 60_000,
 };
 
 /** Source file paths grouped by the Service that holds them (the deepest Service folder). */
 const sourcesByService = (
   files: ReadonlyArray<string>,
-  ids: ReadonlyArray<string>,
+  ids: ReadonlySet<string>,
   limit: number,
   cut: Set<string>
 ) => {
@@ -81,20 +102,22 @@ const sourcesByService = (
   return grouped;
 };
 
-/** Package folders: the folders of every `package.json`, for scoping Effect's HttpApi check. */
-const httpApiDirs = async (root: string, files: ReadonlyArray<string>) => {
-  const dirs = files.flatMap((path) =>
-    isPackageJson(path) ? [path.replace(/\/?package\.json$/, "") || "."] : []
-  );
-
+/** Effect packages whose code builds an HttpApi; each file is read, tested and let go. */
+const httpApiDirs = async (
+  root: string,
+  files: ReadonlyArray<string>,
+  packages: ReadonlyMap<string, string>,
+  budget: ByteBudget
+) => {
+  const dirs = new Set([...packages.keys()].map((path) => posix.dirname(path)));
+  const effect = effectPackageDirs(packages);
   const found = new Set<string>();
 
   for (const file of files) {
-    if (!isSource(file)) continue;
-    const dir = owner(dirs, file);
+    const dir = isSource(file) ? owner(dirs, file) : undefined;
 
-    if (dir === undefined || found.has(dir)) continue;
-    const text = await readText(root, file);
+    if (dir === undefined || !effect.has(dir) || found.has(dir)) continue;
+    const text = await readCounted(root, file, budget);
 
     if (text !== undefined && buildsHttpApi(text)) found.add(dir);
   }
@@ -102,13 +125,36 @@ const httpApiDirs = async (root: string, files: ReadonlyArray<string>) => {
   return found;
 };
 
+interface Run {
+  readonly extractor: Extractor;
+  readonly signal: AbortSignal | undefined;
+  readonly endsAt: number;
+  readonly sources: ByteBudget;
+}
+
+/** One Service's extraction within what's left of the scan's time and bytes. */
+const extractIn = async (run: Run, job: ExtractJob) => {
+  const left = run.endsAt - performance.now();
+
+  if (left <= 0) return { cut: "timeout" as const, extracted: null };
+
+  if (run.sources.left <= 0 && job.paths.length > 0)
+    return { cut: "bytes" as const, extracted: null };
+
+  const outcome = await run.extractor.extract(job, Math.min(EXTRACT_DEADLINE_MS, left), run.signal);
+
+  run.sources.left -= outcome.extracted?.sourceBytes ?? 0;
+
+  return outcome;
+};
+
 const toService = async (
-  extractor: Extractor,
+  run: Run,
   job: ExtractJob,
   candidate: ServiceCandidate,
   limited: ReadonlyArray<ScanLimit>
 ): Promise<ExposureService> => {
-  const outcome = await extractor.extract(job);
+  const outcome = await extractIn(run, { ...job, sourceBytes: run.sources.left });
 
   const found = outcome.extracted ?? {
     routes: [],
@@ -126,32 +172,41 @@ const toService = async (
     origin: found.origin,
     originSource: found.originSource,
     routes: found.routes,
-    incomplete: [...found.incomplete, ...limited],
+    incomplete: [...new Set([...found.incomplete, ...limited])],
     probedAt: null,
   };
 };
 
 export interface Scanned {
   readonly services: ReadonlyArray<ExposureService>;
-  /** The listing stopped at `limits.files`, so Services past it may be missing. */
+  /** The listing or a byte budget stopped early, so Services may be missing. */
   readonly listingTruncated: boolean;
 }
 
 /**
  * Every Service in the checkout at `root`, sorted by id; no probes. Listing and manifests are
  * read here; each Service's code is read and extracted by `extractor`, a worker by default.
+ * Rejects with the signal's reason once it aborts, ending the running worker.
  */
 export const scanCheckout = async (
   root: string,
   environmentOf: EnvironmentOf,
   limits: ScanLimits = SCAN_LIMITS,
-  extractor: Extractor = workerExtractor()
+  extractor: Extractor = workerExtractor(),
+  signal?: AbortSignal
 ): Promise<Scanned> => {
   try {
-    const { files, truncated } = await listFiles(root, limits);
-    const packages = await readAll(root, files.filter(isPackageJson));
-    const dockerfiles = await readAll(root, files.filter(isDockerfile));
-    const apis = await httpApiDirs(root, files);
+    const endsAt = performance.now() + limits.deadlineMs;
+    const listing = await listFiles(root, limits);
+    const { files } = listing;
+    const manifests = byteBudget(limits.manifestBytes);
+    const packages = await readAll(root, files.filter(isPackageJson), manifests);
+    const dockerfiles = await readAll(root, files.filter(isDockerfile), manifests);
+    signal?.throwIfAborted();
+    const detection = byteBudget(limits.detectionBytes);
+    const apis = await httpApiDirs(root, files, packages, detection);
+    signal?.throwIfAborted();
+    const truncated = listing.truncated || manifests.exhausted || detection.exhausted;
 
     const candidates = detectServices(
       { packages, dockerfiles, buildsHttpApi: (dir) => apis.has(dir) },
@@ -162,11 +217,12 @@ export const scanCheckout = async (
 
     const paths = sourcesByService(
       files,
-      candidates.map((candidate) => candidate.id),
+      new Set(candidates.map((candidate) => candidate.id)),
       limits.sources,
       cut
     );
 
+    const run: Run = { extractor, signal, endsAt, sources: byteBudget(limits.sourceBytes) };
     const services: Array<ExposureService> = [];
 
     for (const candidate of candidates) {
@@ -180,12 +236,14 @@ export const scanCheckout = async (
           candidate.dockerfile === null ? null : (dockerfiles.get(candidate.dockerfile) ?? null),
         environment: await environmentOf(candidate.id),
         paths: paths.get(candidate.id) ?? [],
+        sourceBytes: 0,
       };
 
       services.push(
-        await toService(extractor, job, candidate, [
+        await toService(run, job, candidate, [
           ...(cut.has(candidate.id) ? ["sources" as const] : []),
-          ...(truncated ? ["listing" as const] : []),
+          ...(listing.truncated ? ["listing" as const] : []),
+          ...(manifests.exhausted || detection.exhausted ? ["bytes" as const] : []),
         ])
       );
     }
