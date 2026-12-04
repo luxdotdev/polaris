@@ -18,15 +18,15 @@ import { fingerprintsOf } from "../fingerprint.ts";
 import { severityOfWord } from "./mapping.ts";
 import { workspacePath } from "./paths.ts";
 import {
-  capped,
-  clip,
+  CODEX_TOOL,
+  codexFingerprint,
   firstCwe,
+  Fit,
   IMPORT_LIMITS,
   type ImportedRecord,
   type ImportedReport,
   importRefused,
 } from "./report.ts";
-import { codexFingerprint } from "./sarif.ts";
 
 const LIMIT = VULNERABILITY_LIMITS;
 
@@ -86,8 +86,6 @@ export const CodexManifest = Schema.Struct({
 
 type CodexManifest = typeof CodexManifest.Type;
 
-export const CODEX_TOOL = "Codex Security";
-
 /** Codex Security's severities, `informational` as Low; Medium when it names none. */
 const severityOf = (finding: Finding): Severity => {
   const level = finding.severity?.level?.trim().toLowerCase();
@@ -95,11 +93,14 @@ const severityOf = (finding: Finding): Severity => {
   return level === "informational" ? "low" : (severityOfWord(level) ?? "medium");
 };
 
-const locationsOf = (finding: Finding, root: string | null) => {
+const locationsOf = (finding: Finding, root: string | null, fit: Fit, at: string) => {
   const places = [...(finding.locations ?? []), ...(finding.codeEvidence ?? [])];
 
   const locations = places.flatMap(({ path, startLine, endLine }) => {
-    const where = path === undefined ? null : clip(workspacePath(path, null, root), LIMIT.line);
+    const where =
+      path === undefined
+        ? null
+        : fit.text(workspacePath(path, null, root), LIMIT.line, `${at}: a location's path`);
 
     const lines =
       startLine === undefined || !Number.isInteger(startLine) || startLine < 1
@@ -109,56 +110,79 @@ const locationsOf = (finding: Finding, root: string | null) => {
     return where === null ? [] : [VulnerabilityLocation.cases.Code.make({ path: where, lines })];
   });
 
-  return [...new Map(locations.map((l) => [JSON.stringify(l), l])).values()].slice(
-    0,
-    LIMIT.locations
-  );
+  const unique = [...new Map(locations.map((l) => [JSON.stringify(l), l])).values()];
+
+  return fit.count(unique, LIMIT.locations, `${at}: locations`);
 };
 
 /** Proved when Codex Security validated it, with its validation as the excerpt. */
-const evidenceOf = (finding: Finding) => {
+const evidenceOf = (finding: Finding, fit: Fit, at: string) => {
   const validation = finding.validation;
+  const told = [validation?.method, validation?.summary].filter((t) => t !== undefined);
 
-  const excerpt = clip(
-    [validation?.method, validation?.summary].filter((t) => t !== undefined).join("\n\n"),
-    LIMIT.text
+  if (validation?.status !== "validated" || told.join("").trim() === "")
+    return VulnerabilityEvidence.cases.Reasoned.make({});
+
+  const excerpt = fit.text(
+    `${CODEX_TOOL}: ${told.join("\n\n")}`,
+    LIMIT.text,
+    `${at}: its validation`
   );
 
-  if (validation?.status !== "validated" || excerpt === null)
-    return VulnerabilityEvidence.cases.Reasoned.make({});
+  if (excerpt === null) return VulnerabilityEvidence.cases.Reasoned.make({});
 
   return VulnerabilityEvidence.cases.Proved.make({
     attachments: [
-      EvidenceAttachment.cases.Transcript.make({
-        sessionId: null,
-        turnId: null,
-        excerpt: clip(`${CODEX_TOOL}: ${excerpt}`, LIMIT.text) ?? excerpt,
-      }),
+      EvidenceAttachment.cases.Transcript.make({ sessionId: null, turnId: null, excerpt }),
     ],
   });
 };
 
 const decodeDraft = Schema.decodeUnknownEffect(VulnerabilityDraft);
 
-const recordOf = (finding: Finding, n: number, root: string | null) =>
+/** The finding's own fingerprint, as given and as stored, within the limit. */
+const ownFingerprint = (finding: Finding, fit: Fit, at: string) => {
+  const own = finding.fingerprints?.primary ?? finding.findingId;
+
+  if (own === undefined) return [];
+  const stored = codexFingerprint(own);
+  fit.text(stored, IMPORT_LIMITS.fingerprint, `${at}: its fingerprint`);
+
+  return [stored];
+};
+
+const recordOf = (finding: Finding, n: number, input: CodexInput, fit: Fit) =>
   Effect.gen(function* () {
-    const locations = locationsOf(finding, root);
+    const at = `finding ${n + 1}`;
+    const locations = locationsOf(finding, input.root, fit, at);
 
     if (locations.length === 0) return null;
-    const title = clip(finding.title, LIMIT.title) ?? "Codex Security finding";
 
-    const description = clip(finding.summary ?? finding.rootCause?.summary, LIMIT.text) ?? title;
+    const title =
+      fit.text(finding.title, LIMIT.title, `${at}: its title`) ?? "Codex Security finding";
 
-    const draft = yield* decodeDraft({
+    const description =
+      fit.text(finding.summary ?? finding.rootCause?.summary, LIMIT.text, `${at}: its summary`) ??
+      title;
+
+    const fields = {
       title,
       severity: severityOf(finding),
       locations,
       description,
-      attackScenario: clip(finding.attackPath?.summary, LIMIT.text) ?? description,
-      suggestedFix: clip(finding.remediation, LIMIT.text),
-      evidence: evidenceOf(finding),
+      attackScenario:
+        fit.text(finding.attackPath?.summary, LIMIT.text, `${at}: its attack path`) ?? description,
+      suggestedFix: fit.text(finding.remediation, LIMIT.text, `${at}: its remediation`),
+      evidence: evidenceOf(finding, fit, at),
       cwe: firstCwe(finding.taxonomy?.cwe ?? []),
-    }).pipe(
+    };
+
+    const own = ownFingerprint(finding, fit, at);
+    const over = fit.refusal(input.label);
+
+    if (over !== null) return yield* over;
+
+    const draft = yield* decodeDraft(fields).pipe(
       Effect.mapError(() =>
         importRefused(
           `Finding ${n + 1} of the Codex Security scan can't be recorded as a Vulnerability`,
@@ -167,15 +191,11 @@ const recordOf = (finding: Finding, n: number, root: string | null) =>
       )
     );
 
-    const own = finding.fingerprints?.primary ?? finding.findingId;
     const code = finding.codeEvidence?.find((e) => e.code !== undefined)?.code ?? null;
 
     return {
       draft,
-      fingerprints: [
-        ...(own === undefined ? [] : [codexFingerprint(own)]),
-        ...fingerprintsOf(draft, code),
-      ],
+      fingerprints: [...own, ...fingerprintsOf(draft, code)],
       suppression: null,
     } satisfies ImportedRecord;
   });
@@ -183,20 +203,26 @@ const recordOf = (finding: Finding, n: number, root: string | null) =>
 const CLEAN = new Set(["no_issue_found", "rejected"]);
 
 /** Surfaces it found nothing in are clean; deferred, excluded and follow-up ones not checked. */
-const coverageOf = (coverage: CodexCoverage | null) => {
+const coverageOf = (coverage: CodexCoverage | null, fit: Fit) => {
   if (coverage === null) return new SweepCoverage({ clean: [], notChecked: [] });
   const surfaces = coverage.surfaces ?? [];
   const label = (s: (typeof surfaces)[number]) => (s.label === undefined ? [] : [s.label]);
 
   return new SweepCoverage({
-    clean: capped(surfaces.filter((s) => CLEAN.has(s.disposition ?? "")).flatMap(label)),
-    notChecked: capped([
-      ...surfaces.filter((s) => s.disposition === "needs_follow_up").flatMap(label),
-      ...(coverage.deferred ?? []).flatMap((d) =>
-        d.paths !== undefined && d.paths.length > 0 ? d.paths : (d.reason ?? d.id ?? [])
-      ),
-      ...(coverage.explicitExclusions ?? []).flatMap((e) => e.pattern ?? []),
-    ]),
+    clean: fit.entries(
+      surfaces.filter((s) => CLEAN.has(s.disposition ?? "")).flatMap(label),
+      "the coverage's surfaces checked clean"
+    ),
+    notChecked: fit.entries(
+      [
+        ...surfaces.filter((s) => s.disposition === "needs_follow_up").flatMap(label),
+        ...(coverage.deferred ?? []).flatMap((d) =>
+          d.paths !== undefined && d.paths.length > 0 ? d.paths : (d.reason ?? d.id ?? [])
+        ),
+        ...(coverage.explicitExclusions ?? []).flatMap((e) => e.pattern ?? []),
+      ],
+      "the coverage's parts not checked"
+    ),
   });
 };
 
@@ -240,11 +266,12 @@ export const readCodexSecurity = (input: CodexInput) =>
         "Split the scan."
       );
 
+    const fit = new Fit();
     const records: Array<ImportedRecord> = [];
     let skipped = 0;
 
     for (const [n, finding] of findings.findings.entries()) {
-      const record = yield* recordOf(finding, n, input.root);
+      const record = yield* recordOf(finding, n, input, fit);
 
       if (record === null) skipped += 1;
       else records.push(record);
@@ -252,20 +279,37 @@ export const readCodexSecurity = (input: CodexInput) =>
 
     const target = manifest?.scan?.target?.displayName;
     const partial = coverage?.completeness === "partial" ? ", partial" : "";
+    const covered = coverageOf(coverage, fit);
+
+    const version = fit.text(
+      manifest?.scan?.producer?.version,
+      IMPORT_LIMITS.source,
+      "the plugin's version"
+    );
+
+    const scope =
+      fit.text(
+        `${CODEX_TOOL} scan of ${target ?? input.label}${partial}`,
+        LIMIT.line,
+        "the scope"
+      ) ?? CODEX_TOOL;
+
+    const over = fit.refusal(input.label);
+
+    if (over !== null) return yield* over;
 
     return {
       source: new SweepSource({
         tool: CODEX_TOOL,
-        version: manifest?.scan?.producer?.version ?? null,
+        version,
         // Each scan has its own id; scans of one Workspace are one kind of analysis.
         category: null,
         format: "codex-security",
         digest: input.digest,
       }),
-      scope:
-        clip(`${CODEX_TOOL} scan of ${target ?? input.label}${partial}`, LIMIT.line) ?? CODEX_TOOL,
+      scope,
       records,
-      coverage: coverageOf(coverage),
+      coverage: covered,
       absent: [],
       complete: coverage?.completeness === "complete",
       skipped,

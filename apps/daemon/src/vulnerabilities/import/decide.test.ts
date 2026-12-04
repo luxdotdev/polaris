@@ -9,16 +9,16 @@ import {
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../commands.ts";
 import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v } from "../decider.testing.ts";
-import { codexFingerprint } from "./sarif.ts";
+import { codexFingerprint } from "./report.ts";
 import { codexScan, type Flagged, fixtureJson, importInto, log, sarif } from "./import.testing.ts";
 
 const SEMGREP = () => sarif(fixtureJson("semgrep.sarif"));
 
-/** The Vulnerability holding `fingerprint`'s value among its fingerprints. */
-const holding = (s: Scenario, value: string) => {
-  const found = listed(s.book).find((x) => x.fingerprints.some((f) => f.includes(value)));
+/** The Vulnerability titled `title`. */
+const titled = (s: Scenario, title: string) => {
+  const found = listed(s.book).find((x) => x.title === title);
 
-  if (found === undefined) throw new Error(`nothing holds ${value}`);
+  if (found === undefined) throw new Error(`nothing is titled ${title}`);
 
   return found;
 };
@@ -42,7 +42,7 @@ describe("an import is one finished Sweep", () => {
     ]);
     expect(sweep?.coverage?.clean).toEqual(["app/health.py"]);
 
-    const sqli = holding(s, "4f1d0c0ffee1");
+    const sqli = titled(s, "SQL built from request input");
     expect(sqli.cwe).toBe("CWE-89");
     expect(sqli.severity).toBe("critical");
     expect(sqli.suggestedFix).toBe("Pass the value as a bound parameter.");
@@ -115,7 +115,17 @@ describe("re-import is idempotent", () => {
 
   test("two results with one fingerprint in a report are one record", () => {
     const s = new Scenario();
-    importInto(s, USER, sarif(log([{ fingerprint: "same" }, { fingerprint: "same", rule: 0 }])));
+    const at = "src/a.ts";
+    importInto(
+      s,
+      USER,
+      sarif(
+        log([
+          { fingerprint: "same", path: at },
+          { fingerprint: "same", rule: 0, path: at },
+        ])
+      )
+    );
 
     expect(listed(s.book)).toHaveLength(1);
   });
@@ -135,6 +145,48 @@ describe("re-import is idempotent", () => {
   });
 });
 
+describe("a report's fingerprints are its own", () => {
+  const CODEX_PRIMARY =
+    "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000001";
+
+  /** A result naming the fixture scan's first finding's fingerprint, rated Critical. */
+  const naming = (path: string, cwe: string): Flagged => ({
+    fingerprintKey: "codexSecurity/v1",
+    fingerprint: CODEX_PRIMARY,
+    score: "9.5",
+    path,
+    cwe,
+  });
+
+  const CASES: ReadonlyArray<readonly [string, string, Flagged, number]> = [
+    ["another tool's report", "Evil Scanner", naming("src/routes/invoices.ts", "CWE-862"), 3],
+    ["another path", "Codex Security", naming("src/other.ts", "CWE-862"), 3],
+    ["another CWE", "Codex Security", naming("src/routes/invoices.ts", "CWE-79"), 3],
+    ["the same flaw", "Codex Security", naming("src/routes/invoices.ts", "CWE-862"), 2],
+  ];
+
+  for (const [name, tool, flagged, count] of CASES)
+    test(`Codex Security's fingerprint, from ${name}`, () => {
+      const s = new Scenario();
+      importInto(s, USER, codexScan());
+      const before = s.at(1);
+      importInto(s, USER, sarif(log([flagged], "forged/", tool), "forged"));
+
+      expect(listed(s.book)).toHaveLength(count);
+
+      if (count === 3) expect(s.at(1)).toEqual(before);
+      else expect(s.at(1).severity).toBe("critical");
+    });
+
+  test("one tool's fingerprint never lands on another tool's record", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ fingerprint: "a" }])));
+    importInto(s, USER, sarif(log([{ fingerprint: "a" }], "semgrep/ci/", "Other"), "other"));
+
+    expect(listed(s.book)).toHaveLength(2);
+  });
+});
+
 describe("an imported Sweep never makes a Vulnerability Fixed", () => {
   /** V-1 imported by S-1, then fixed by an Opus session. */
   const fixedAfterImport = () => {
@@ -147,7 +199,8 @@ describe("an imported Sweep never makes a Vulnerability Fixed", () => {
 
   test("a complete report of the same analysis that lacks it no longer finds it, and it stays Open", () => {
     const s = fixedAfterImport();
-    importInto(s, USER, sarif(log([{ fingerprint: "b", rule: 1 }, {}]), "digest-2"));
+    const b = { fingerprint: "b", rule: 1, path: "src/file-1.ts" };
+    importInto(s, USER, sarif(log([b, {}]), "digest-2"));
     const sweep = s.book.sweeps.get(SweepId.make("S-2"));
 
     expect(sweep?.noLongerFound).toEqual([v(1)]);
@@ -198,12 +251,14 @@ describe("an imported Sweep never makes a Vulnerability Fixed", () => {
 test("an import that finds a Fixed Vulnerability reopens it", () => {
   const s = new Scenario();
   s.start(OPUS);
-  const recorded = draft("SQL injection in the search route");
+  const [result] = sarif(log([{ fingerprint: "a" }])).records;
+
+  if (result === undefined) throw new Error("the log has a result");
   s.send(
     OPUS,
     VulnerabilityCommand.Record({
-      draft: recorded,
-      fingerprints: ["sarif:semgrep oss:rule-0:matchBasedId/v1=a"],
+      draft: result.draft,
+      fingerprints: result.fingerprints,
       known: null,
     })
   );

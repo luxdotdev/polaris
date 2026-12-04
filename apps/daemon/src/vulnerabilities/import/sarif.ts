@@ -22,9 +22,10 @@ import {
 } from "./mapping.ts";
 import { shortDigest, workspacePath } from "./paths.ts";
 import {
-  capped,
-  clip,
+  CODEX_TOOL,
+  codexFingerprint,
   firstCwe,
+  Fit,
   IMPORT_LIMITS,
   type ImportedRecord,
   type ImportedReport,
@@ -35,16 +36,17 @@ import { type Result, type Rule, type Run, SarifLog } from "./sarifSchema.ts";
 
 const LIMIT = VULNERABILITY_LIMITS;
 
-/** Codex Security's own fingerprint: its findings.json and SARIF of one scan agree on it. */
+/** Codex Security's fingerprint key; only a Codex Security run's results are taken at their word. */
 export const CODEX_FINGERPRINT_KEY = "codexSecurity/v1";
-
-export const codexFingerprint = (value: string) => `codex-security:${value}`;
 
 /** What one run's results are read against. */
 interface RunContext {
   readonly run: Run;
   readonly tool: string;
   readonly root: string | null;
+  /** The run is Codex Security's, whose fingerprints are its findings.json's. */
+  readonly codex: boolean;
+  readonly fit: Fit;
 }
 
 const fail = "fail";
@@ -83,16 +85,17 @@ const messageOf = (result: Result, rule: Rule | undefined): string | null => {
 const baseOf = ({ run }: RunContext, baseId: string | undefined) =>
   baseId === undefined ? null : (run.originalUriBaseIds?.[baseId]?.uri ?? null);
 
-const locationsOf = (context: RunContext, result: Result) => {
+const locationsOf = (context: RunContext, result: Result, at: string) => {
   const locations = (result.locations ?? []).flatMap((location) => {
     const physical = location.physicalLocation;
     const uri = physical?.artifactLocation?.uri;
 
     if (uri === undefined || uri.trim() === "") return [];
 
-    const path = clip(
+    const path = context.fit.text(
       workspacePath(uri, baseOf(context, physical?.artifactLocation?.uriBaseId), context.root),
-      LIMIT.line
+      LIMIT.line,
+      `${at}: a location's path`
     );
 
     const start = physical?.region?.startLine;
@@ -105,10 +108,9 @@ const locationsOf = (context: RunContext, result: Result) => {
     return path === null ? [] : [VulnerabilityLocation.cases.Code.make({ path, lines })];
   });
 
-  return [...new Map(locations.map((l) => [JSON.stringify(l), l])).values()].slice(
-    0,
-    LIMIT.locations
-  );
+  const unique = [...new Map(locations.map((l) => [JSON.stringify(l), l])).values()];
+
+  return context.fit.count(unique, LIMIT.locations, `${at}: locations`);
 };
 
 const snippetOf = (result: Result) =>
@@ -143,34 +145,54 @@ const cweOf = (result: Result, rule: Rule | undefined) =>
   );
 
 /** A suppression that dismisses: accepted, or with no status (SARIF's default). */
-export const suppressionOf = (result: Result): ImportedSuppression | null => {
+export const suppressionOf = (result: Result, fit: Fit, at: string): ImportedSuppression | null => {
   const accepted = result.suppressions?.find(
     (s) => s.status === undefined || s.status === "accepted"
   );
 
   if (accepted === undefined) return null;
-  const justification = clip(accepted.justification, LIMIT.line);
+  const justification = fit.text(accepted.justification, LIMIT.line, `${at}: a justification`);
 
   return { reason: dismissalReasonOf(justification), justification };
 };
 
-/** The tool's fingerprints, keyed by tool and rule so two tools' line hashes never meet. */
+/**
+ * The tool's fingerprints, digested with its name and rule so two tools' hashes never meet, and
+ * `codexSecurity/v1` as Codex Security's own only in a Codex Security run.
+ */
 const fingerprintsFrom = (
   context: RunContext,
   result: Result,
   ruleId: string,
-  fallback: ReadonlyArray<string>
+  fallback: ReadonlyArray<string>,
+  at: string
 ) => {
+  const { fit } = context;
   const tool = context.tool.toLowerCase();
 
-  const given = Object.entries({ ...result.fingerprints, ...result.partialFingerprints }).map(
-    ([key, value]) =>
-      key === CODEX_FINGERPRINT_KEY
-        ? codexFingerprint(value)
-        : `sarif:${tool}:${ruleId}:${key}=${value}`
+  const entries = fit.count(
+    Object.entries({ ...result.fingerprints, ...result.partialFingerprints }),
+    IMPORT_LIMITS.fingerprints,
+    `${at}: fingerprints`
   );
 
-  return given.length > 0 ? given : [`sarif:${tool}:${ruleId}:${shortDigest(fallback)}`];
+  const given = entries.map(([key, value]) => {
+    fit.text(key, IMPORT_LIMITS.fingerprint, `${at}: a fingerprint's key`);
+    fit.text(value, IMPORT_LIMITS.fingerprint, `${at}: a fingerprint`);
+
+    return context.codex && key === CODEX_FINGERPRINT_KEY
+      ? codexFingerprint(value)
+      : `sarif:${tool}:${shortDigest([ruleId, key, value])}`;
+  });
+
+  return given.length > 0 ? given : [`sarif:${tool}:${shortDigest([ruleId, ...fallback])}`];
+};
+
+/** The message's first line when it fits a title; the message itself is the description. */
+const headingOf = (message: string | null) => {
+  const line = message?.split("\n")[0]?.trim();
+
+  return line !== undefined && line.length <= LIMIT.title ? line : undefined;
 };
 
 const draftOf = (
@@ -178,26 +200,39 @@ const draftOf = (
   result: Result,
   rule: Rule | undefined,
   ruleId: string,
-  locations: ReadonlyArray<VulnerabilityLocation>
+  locations: ReadonlyArray<VulnerabilityLocation>,
+  at: string
 ) => {
+  const { fit } = context;
   const message = messageOf(result, rule);
 
   const title =
-    clip(rule?.shortDescription?.text ?? rule?.name ?? message?.split("\n")[0], LIMIT.title) ??
-    clip(ruleId, LIMIT.title) ??
+    fit.text(
+      rule?.shortDescription?.text ?? rule?.name ?? headingOf(message),
+      LIMIT.title,
+      `${at}: its rule's title`
+    ) ??
+    fit.text(ruleId, LIMIT.title, `${at}: its rule id, as a title`) ??
     "Result";
 
   const attackScenario =
-    clip(rule?.fullDescription?.text ?? rule?.fullDescription?.markdown, LIMIT.text) ??
-    `${context.tool} reported ${ruleId} here; its report states no attack scenario.`;
+    fit.text(
+      rule?.fullDescription?.text ?? rule?.fullDescription?.markdown,
+      LIMIT.text,
+      `${at}: its rule's description`
+    ) ?? `${context.tool} reported ${ruleId} here; its report states no attack scenario.`;
 
-  const help = clip(rule?.help?.text ?? rule?.help?.markdown, LIMIT.text);
+  const help = fit.text(
+    rule?.help?.text ?? rule?.help?.markdown,
+    LIMIT.text,
+    `${at}: its rule's help`
+  );
 
   return {
     title,
     severity: resultSeverity(result, rule),
     locations,
-    description: clip(message, LIMIT.text) ?? title,
+    description: fit.text(message, LIMIT.text, `${at}: its message`) ?? title,
     attackScenario,
     suggestedFix: help === attackScenario ? null : help,
     evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
@@ -208,16 +243,32 @@ const draftOf = (
 const decodeDraft = Schema.decodeUnknownEffect(VulnerabilityDraft);
 
 /** One failing result as a record; null when it isn't one (another kind, no location). */
-const recordOf = (context: RunContext, result: Result, n: number) =>
+const recordOf = (context: RunContext, result: Result, n: number, label: string) =>
   Effect.gen(function* () {
+    const at = `result ${n + 1} of ${context.tool}`;
     const rule = ruleOf(context, result);
-    const ruleId = clip(result.ruleId ?? result.rule?.id ?? rule?.id, LIMIT.line) ?? "unknown";
-    const locations = locationsOf(context, result);
+
+    const ruleId =
+      context.fit.text(
+        result.ruleId ?? result.rule?.id ?? rule?.id,
+        LIMIT.line,
+        `${at}: its rule id`
+      ) ?? "unknown";
+
+    const locations = locationsOf(context, result, at);
     const [first] = locations;
 
     if (first === undefined) return null;
+    const fields = draftOf(context, result, rule, ruleId, locations, at);
+    const snippet = snippetOf(result);
+    const fallback = [JSON.stringify(first), snippet ?? "", messageOf(result, rule) ?? ""];
+    const given = fingerprintsFrom(context, result, ruleId, fallback, at);
+    const suppression = suppressionOf(result, context.fit, at);
+    const over = context.fit.refusal(label);
 
-    const draft = yield* decodeDraft(draftOf(context, result, rule, ruleId, locations)).pipe(
+    if (over !== null) return yield* over;
+
+    const draft = yield* decodeDraft(fields).pipe(
       Effect.mapError(() =>
         importRefused(
           `Result ${n + 1} of ${context.tool} (${ruleId}) can't be recorded as a Vulnerability`,
@@ -226,21 +277,18 @@ const recordOf = (context: RunContext, result: Result, n: number) =>
       )
     );
 
-    const snippet = snippetOf(result);
-    const fallback = [JSON.stringify(first), snippet ?? "", messageOf(result, rule) ?? ""];
-
     const byCode =
       snippet === null ? [] : fingerprintsOf(draft, snippet).filter((f) => f.includes(":c:"));
 
-    return {
-      draft,
-      fingerprints: [...fingerprintsFrom(context, result, ruleId, fallback), ...byCode],
-      suppression: suppressionOf(result),
-    } satisfies ImportedRecord;
+    return { draft, fingerprints: [...given, ...byCode], suppression } satisfies ImportedRecord;
   });
 
 /** What the runs checked clean (artifacts without results) and what they could not check. */
-const coverageOf = (contexts: ReadonlyArray<RunContext>, flagged: ReadonlySet<string>) => {
+const coverageOf = (
+  contexts: ReadonlyArray<RunContext>,
+  flagged: ReadonlySet<string>,
+  fit: Fit
+) => {
   const clean = contexts.flatMap((context) =>
     (context.run.artifacts ?? []).flatMap(({ location }) => {
       const uri = location?.uri;
@@ -263,10 +311,14 @@ const coverageOf = (contexts: ReadonlyArray<RunContext>, flagged: ReadonlySet<st
     ])
   );
 
-  return new SweepCoverage({ clean: capped(clean), notChecked: capped(notChecked) });
+  return new SweepCoverage({
+    clean: fit.entries(clean, "the coverage's files checked clean"),
+    notChecked: fit.entries(notChecked, "the coverage's parts not checked"),
+  });
 };
 
-const toolOf = (run: Run) => clip(run.tool.driver.name, LIMIT.line) ?? "SARIF";
+const toolOf = (run: Run, fit: Fit) =>
+  fit.text(run.tool.driver.name, IMPORT_LIMITS.source, "the tool's name") ?? "SARIF";
 
 const decodeLog = Schema.decodeUnknownEffect(SarifLog);
 
@@ -292,7 +344,14 @@ export const readSarif = (input: SarifInput) =>
       )
     );
 
-    const contexts = log.runs.map((run) => ({ run, tool: toolOf(run), root: input.root }));
+    const fit = new Fit();
+
+    const contexts = log.runs.map((run): RunContext => {
+      const tool = toolOf(run, fit);
+
+      return { run, tool, root: input.root, codex: tool === CODEX_TOOL, fit };
+    });
+
     const total = log.runs.reduce((n, run) => n + (run.results?.length ?? 0), 0);
 
     if (total > IMPORT_LIMITS.results)
@@ -302,15 +361,16 @@ export const readSarif = (input: SarifInput) =>
       );
 
     const records: Array<ImportedRecord> = [];
-    const absent: Array<ReadonlyArray<string>> = [];
+    const absent: Array<ImportedRecord> = [];
     let skipped = 0;
 
     for (const context of contexts)
       for (const [n, result] of (context.run.results ?? []).entries()) {
-        const record = (result.kind ?? fail) === fail ? yield* recordOf(context, result, n) : null;
+        const record =
+          (result.kind ?? fail) === fail ? yield* recordOf(context, result, n, input.label) : null;
 
         if (record === null) skipped += 1;
-        else if (result.baselineState === "absent") absent.push(record.fingerprints);
+        else if (result.baselineState === "absent") absent.push(record);
         else records.push(record);
       }
 
@@ -323,19 +383,33 @@ export const readSarif = (input: SarifInput) =>
     const tools = [...new Set(contexts.map((c) => c.tool))];
     const driver = log.runs[0]?.tool.driver;
     const category = log.runs.find((run) => run.automationDetails?.id)?.automationDetails?.id;
-    const tool = tools.join(" + ") || "SARIF";
+    const tool = fit.text(tools.join(" + "), IMPORT_LIMITS.source, "the tools' names") ?? "SARIF";
+    const source = IMPORT_LIMITS.source;
+    const coverage = coverageOf(contexts, flagged, fit);
+
+    const version = fit.text(
+      driver?.semanticVersion ?? driver?.version,
+      source,
+      "the tool's version"
+    );
+
+    const kind = fit.text(category, source, "the run's category (automationDetails.id)");
+    const scope = fit.text(`${tool} report ${input.label}`, LIMIT.line, "the scope") ?? tool;
+    const over = fit.refusal(input.label);
+
+    if (over !== null) return yield* over;
 
     return {
       source: new SweepSource({
         tool,
-        version: driver?.semanticVersion ?? driver?.version ?? null,
-        category: category ?? null,
+        version,
+        category: kind,
         format: "sarif",
         digest: input.digest,
       }),
-      scope: clip(`${tool} report ${input.label}`, LIMIT.line) ?? tool,
+      scope,
       records,
-      coverage: coverageOf(contexts, flagged),
+      coverage,
       absent,
       complete: true,
       skipped,
