@@ -24,6 +24,8 @@ export interface VulnerabilitiesView {
   /** Null shows the first in the list. */
   readonly open: VulnerabilityId | null;
   readonly openSweep: SweepId | null;
+  /** A record a link asked for, shown once the feed has it (`revealFacets`). */
+  readonly focus: VulnerabilityId | null;
 }
 
 export const EMPTY_VIEW: VulnerabilitiesView = {
@@ -32,6 +34,7 @@ export const EMPTY_VIEW: VulnerabilitiesView = {
   sweepFacets: { state: null, runner: null, text: "" },
   open: null,
   openSweep: null,
+  focus: null,
 };
 
 const store = createStore<Readonly<Record<string, VulnerabilitiesView>>>(() => ({}));
@@ -43,6 +46,10 @@ export const updateView = (at: VulnerabilitiesAt, change: Partial<Vulnerabilitie
 
 export const useVulnerabilitiesView = (at: VulnerabilitiesAt) =>
   useStore(store, (s) => s[atKey(at)] ?? EMPTY_VIEW);
+
+/** Opens `id` from a link: its tab, the record, and once it arrives, facets that show it. */
+export const focusVulnerability = (at: VulnerabilitiesAt, id: VulnerabilityId) =>
+  updateView(at, { tab: "vulnerabilities", open: id, focus: id });
 
 /** Tests and previews start each scene from nothing. */
 export const resetViews = () => store.setState({}, true);

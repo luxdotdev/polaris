@@ -16,9 +16,16 @@ import {
   foundBy,
 } from "../model/coverage.ts";
 import { Age, Kicker, Runner } from "./bits.tsx";
+import { VirtualRows } from "./VirtualRows.tsx";
 
 /** How many clean entries show before "n more". */
 const CLEAN_SHOWN = 6;
+
+/** Not-checked parts shown before "n more"; an imported report can list thousands. */
+const NOT_CHECKED_SHOWN = 24;
+
+/** Found records listed in the detail; the rest open as the Vulnerabilities list, by this Sweep. */
+const FOUND_SHOWN = 50;
 
 const SEGMENTS = [
   { part: "clean", label: "Checked, found nothing", fill: "bg-text-subtle" },
@@ -64,46 +71,50 @@ const SweepRow = ({
   const parts = coverageParts(sweep);
 
   return (
-    <li>
-      <button
-        type="button"
-        aria-current={selected ? "true" : undefined}
-        data-testid="sweep-row"
-        onClick={onOpen}
-        className={cn(
-          "hover:bg-fill-hover focus-visible:ring-starlight flex w-full cursor-default items-center gap-3 rounded-[10px] border border-transparent px-2.5 py-gap text-left outline-none focus-visible:ring-2",
-          selected && "bg-fill-selected border-hairline"
-        )}
-      >
-        <span className="text-micro text-text-subtle w-6 shrink-0 font-mono">
-          {sweepLabel(sweep.id)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-body text-text-strong truncate">{sweep.scope}</span>
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Runner harness={sweep.harness} model={sweep.model} />
-            <span className="text-caption text-text-subtle shrink-0">
-              · {sweep.found.length === 0 ? "nothing found" : `${sweep.found.length} found`}
-            </span>
+    <button
+      type="button"
+      aria-current={selected ? "true" : undefined}
+      data-testid="sweep-row"
+      onClick={onOpen}
+      className={cn(
+        "hover:bg-fill-hover focus-visible:ring-starlight flex w-full cursor-default items-center gap-3 rounded-[10px] border border-transparent px-2.5 py-gap text-left outline-none focus-visible:ring-2",
+        selected && "bg-fill-selected border-hairline"
+      )}
+    >
+      <span className="text-micro text-text-subtle w-6 shrink-0 font-mono">
+        {sweepLabel(sweep.id)}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-body text-text-strong truncate">{sweep.scope}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Runner harness={sweep.harness} model={sweep.model} />
+          <span className="text-caption text-text-subtle shrink-0">
+            · {sweep.found.length === 0 ? "nothing found" : `${sweep.found.length} found`}
           </span>
         </span>
-        <span className="flex w-[120px] shrink-0 flex-col gap-1">
-          {parts === null ? (
-            <span className="text-caption text-text-subtle">running</span>
-          ) : (
-            <>
-              <Bar parts={parts} />
-              <span className="text-micro text-text-subtle tabular truncate">
-                {coverageShort(parts)}
-              </span>
-            </>
-          )}
-        </span>
-        <Age at={sweep.endedAt ?? sweep.startedAt} />
-      </button>
-    </li>
+      </span>
+      <span className="flex w-[120px] shrink-0 flex-col gap-1">
+        {parts === null ? (
+          <span className="text-caption text-text-subtle">running</span>
+        ) : (
+          <>
+            <Bar parts={parts} />
+            <span className="text-micro text-text-subtle tabular truncate">
+              {coverageShort(parts)}
+            </span>
+          </>
+        )}
+      </span>
+      <Age at={sweep.endedAt ?? sweep.startedAt} />
+    </button>
   );
 };
+
+const sweepKey = (s: Sweep) => s.id;
+
+const sweepId = (s: Sweep) => s.id;
+
+const SWEEP_ESTIMATE = 56;
 
 export const SweepList = ({
   sweeps,
@@ -113,19 +124,24 @@ export const SweepList = ({
   readonly sweeps: ReadonlyArray<Sweep>;
   readonly openId: SweepId | null;
   readonly onOpen: (id: SweepId) => void;
-}) => (
-  <div className="flex min-h-0 flex-col overflow-y-auto p-1.5" data-testid="sweeps-list">
-    {sweeps.length === 0 ? (
-      <p className="text-caption text-text-subtle px-2.5 py-2">No sweeps match these filters.</p>
-    ) : (
-      <ul className="flex flex-col gap-0.5" aria-label="Sweeps">
-        {sweeps.map((s) => (
-          <SweepRow key={s.id} sweep={s} selected={s.id === openId} onOpen={() => onOpen(s.id)} />
-        ))}
-      </ul>
-    )}
-  </div>
-);
+}) =>
+  sweeps.length === 0 ? (
+    <p className="text-caption text-text-subtle px-4 py-3.5" data-testid="sweeps-list">
+      No sweeps match these filters.
+    </p>
+  ) : (
+    <VirtualRows
+      rows={sweeps}
+      keyOf={sweepKey}
+      idOf={sweepId}
+      estimate={() => SWEEP_ESTIMATE}
+      render={(s) => <SweepRow sweep={s} selected={s.id === openId} onOpen={() => onOpen(s.id)} />}
+      openId={openId}
+      onOpen={onOpen}
+      label="Sweeps"
+      testId="sweeps-list"
+    />
+  );
 
 const Coverage = ({ parts }: { readonly parts: CoverageParts }) => (
   <section className="flex flex-col gap-2" aria-label="Coverage" data-testid="sweep-coverage">
@@ -157,12 +173,15 @@ const Found = ({
   sweep,
   vulnerabilities,
   onOpenVulnerability,
+  onShowFound,
 }: {
   readonly sweep: Sweep;
   readonly vulnerabilities: ReadonlyArray<Vulnerability>;
   readonly onOpenVulnerability: (v: Vulnerability) => void;
+  readonly onShowFound: (sweep: Sweep) => void;
 }) => {
   const found = foundBy(sweep.id, vulnerabilities);
+  const more = found.length - FOUND_SHOWN;
 
   if (found.length === 0) return null;
 
@@ -172,7 +191,7 @@ const Found = ({
         Found · {found.length} · as {sweepLabel(sweep.id)} rated them
       </Kicker>
       <ul className="flex flex-col">
-        {found.map(({ vulnerability: v, severity }) => (
+        {found.slice(0, FOUND_SHOWN).map(({ vulnerability: v, severity }) => (
           <li key={v.id} className="flex h-8 items-center gap-3">
             <span className="flex w-[78px] shrink-0">
               <SeverityBadge severity={severity} />
@@ -196,6 +215,15 @@ const Found = ({
           </li>
         ))}
       </ul>
+      {more <= 0 ? null : (
+        <button
+          type="button"
+          onClick={() => onShowFound(sweep)}
+          className="text-caption text-text-subtle hover:text-text-default cursor-default self-start"
+        >
+          {more} more · open as a list
+        </button>
+      )}
     </section>
   );
 };
@@ -243,12 +271,14 @@ export const SweepDetail = ({
   sessionTitle,
   onOpenSession,
   onOpenVulnerability,
+  onShowFound,
 }: {
   readonly sweep: Sweep;
   readonly vulnerabilities: ReadonlyArray<Vulnerability>;
   readonly sessionTitle: string | null;
   readonly onOpenSession: (sessionId: SessionId) => void;
   readonly onOpenVulnerability: (v: Vulnerability) => void;
+  readonly onShowFound: (sweep: Sweep) => void;
 }) => {
   const parts = coverageParts(sweep);
 
@@ -292,8 +322,13 @@ export const SweepDetail = ({
         sweep={sweep}
         vulnerabilities={vulnerabilities}
         onOpenVulnerability={onOpenVulnerability}
+        onShowFound={onShowFound}
       />
-      <PathList title="Not checked" paths={sweep.coverage?.notChecked ?? []} limit={null} />
+      <PathList
+        title="Not checked"
+        paths={sweep.coverage?.notChecked ?? []}
+        limit={NOT_CHECKED_SHOWN}
+      />
       <PathList
         title="Checked, found nothing"
         paths={sweep.coverage?.clean ?? []}

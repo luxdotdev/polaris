@@ -1,52 +1,12 @@
 /** The Vulnerabilities view end to end on the fixture api, recording what it asks of it. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
-import { TooltipProvider } from "@polaris/ui";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
-import { createStore } from "zustand/vanilla";
-import { createCommandRegistry } from "../../../routes/commands.ts";
-import { createNavigation } from "../../../routes/navigation.ts";
-import { AppProvider } from "../../../shell/hooks.ts";
-import type { AppState, Connection } from "../../../store/store.ts";
-import { VulnerabilitiesLayer } from "../data/hooks.tsx";
-import { resetViews } from "../model/store.ts";
-import { HOST, vulnerabilitiesAppState } from "../preview/appState.ts";
-import { type FixtureApi, fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
-import { PARCELBOX } from "../preview/records.ts";
-import { VulnerabilitiesMode } from "./VulnerabilitiesMode.tsx";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
+import { mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
 
-const mount = (api: FixtureApi) => {
-  const store = createStore<AppState>(() => vulnerabilitiesAppState());
-
-  const connection: Connection = {
-    store,
-    openSession: () => () => undefined,
-    setDensity: () => undefined,
-    setAppearance: () => undefined,
-  };
-
-  const navigation = createNavigation({ app: store, storage: null });
-
-  navigation.actions.selectWorkspace({ hostKey: HOST, workspaceId: PARCELBOX });
-  navigation.actions.setMode("vulnerabilities");
-  render(
-    <AppProvider
-      value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
-    >
-      <TooltipProvider>
-        <VulnerabilitiesLayer api={api}>
-          <VulnerabilitiesMode />
-        </VulnerabilitiesLayer>
-      </TooltipProvider>
-    </AppProvider>
-  );
-};
-
-afterEach(() => {
-  cleanup();
-  resetViews();
-});
+installVulnerabilitiesLayout();
 
 const titles = () =>
   screen.getAllByTestId("vulnerability-row").map((r) => r.querySelector(".text-body")?.textContent);
