@@ -5,15 +5,14 @@
  * until the user refreshes.
  */
 import type { HarnessKind } from "@polaris/protocol";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { type LimitData, upsertLimit } from "./model/limits.ts";
-import type { ModelData } from "./model/models.ts";
-import { type AccessData, type Listing, UNKNOWN_ACCESS } from "./model/security.ts";
+import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
@@ -220,92 +219,17 @@ export const useRunningHarnesses = (): ReadonlySet<string> => {
   return new Set(joined === "" ? [] : joined.split("\u0000"));
 };
 
-export interface ModelsState {
-  readonly models: ReadonlyArray<ModelData>;
-  /** The Harness can change an Agent Session's Model between Turns (`SetModel`). */
-  readonly switchesModel: boolean;
-  /** The Harness can move a running command into the background (`BackgroundCommand`). */
-  readonly backgroundsCommands: boolean;
-  /** The Harness takes the user's shell commands (`RunShellCommand`); false from older Daemons. */
-  readonly runsShellCommands: boolean;
-  /** The Harness takes attachments in a steer (`Steer.attachments`); false from older Daemons. */
-  readonly steersAttachments: boolean;
-  /** The account's gated access (Daybreak, CVP); unknown until the Harness answers. */
-  readonly access: AccessData;
-  readonly error: string | null;
-  readonly loading: boolean;
-}
-
-const NO_MODELS: ModelsState = {
-  models: [],
-  switchesModel: false,
-  backgroundsCommands: false,
-  runsShellCommands: false,
-  steersAttachments: false,
-  access: UNKNOWN_ACCESS,
-  error: null,
-  loading: true,
-};
-
-const modelCache = new Map<string, Promise<ModelsState>>();
-
-/** What each listing answered, for code that can't wait on it (a shortcut's `enabled`). */
-const answered = new Map<string, ModelsState>();
-
-/** Whether the Harness on this Host said it can move a running command into the background. */
-export const harnessBackgroundsCommands = (hostKey: string, harness: HarnessKind): boolean =>
-  answered.get(`${hostKey}\u0000${harness}`)?.backgroundsCommands === true;
-
-const fetchModels = (hostKey: string, harness: HarnessKind, refresh: boolean) => {
-  const key = `${hostKey}\u0000${harness}`;
-  const cached = modelCache.get(key);
-
-  if (cached !== undefined && !refresh) return cached;
-
-  const request = polaris()
-    .request("harness.models", { hostKey, harness, refresh })
-    .then((result): ModelsState =>
-      result.ok
-        ? { ...result.value, error: null, loading: false }
-        : { ...NO_MODELS, error: result.error.message, loading: false }
-    );
-
-  // A failure is asked again the next time a picker opens.
-  void request.then((state) =>
-    state.error === null ? void answered.set(key, state) : modelCache.delete(key)
-  );
-  modelCache.set(key, request);
-
-  return request;
-};
-
-/** A Harness's Models on a Host, cached per Host and Harness; `refresh` asks the Harness again. */
+/** A Harness's Models on a Host, shared per Host and Harness; `refresh` asks the Harness again. */
 export const useHarnessModels = (hostKey: string, harness: HarnessKind, enabled = true) => {
-  const [state, setState] = useState<{ key: string; value: ModelsState } | null>(null);
-  const [round, setRound] = useState(0);
-  const key = `${hostKey}\u0000${harness}`;
+  const key = listingKey(hostKey, harness);
+  const value = useStore(listings, (s) => s[key]);
 
   useEffect(() => {
-    if (!enabled) return undefined;
-    let current = true;
+    if (enabled) void fetchModels(hostKey, harness, false);
+  }, [enabled, hostKey, harness]);
 
-    void fetchModels(hostKey, harness, round > 0).then((value) => {
-      if (current) setState({ key, value });
-    });
-
-    return () => {
-      current = false;
-    };
-  }, [enabled, hostKey, harness, key, round]);
-
-  const value = state?.key === key ? state.value : NO_MODELS;
-
-  return { ...value, refresh: () => setRound(round + 1) };
+  return {
+    ...(enabled && value !== undefined ? value : NO_MODELS),
+    refresh: () => void fetchModels(hostKey, harness, true),
+  };
 };
-
-/** The listing as the access gate reads it (`model/security.ts`). */
-export const listingOf = (state: ModelsState): Listing => ({
-  models: state.models,
-  access: state.access,
-  state: state.loading ? "loading" : state.error === null ? "answered" : "failed",
-});

@@ -7,16 +7,19 @@ export {
   refreshAvailability,
   useAvailability,
   useAvailabilityReports,
-  harnessBackgroundsCommands,
   useHarnessModels,
   useHarnessRunning,
   useRunningHarnesses,
   usePlanLimits,
 } from "./live.ts";
 
+export { harnessBackgroundsCommands } from "./listings.ts";
+
+export { connectModelGate, modelRefusal } from "./sendGate.ts";
+
 export { limitAge } from "./model/limits.ts";
 
-export { gateModel, useGrantedChoice, useModelGate } from "./granted.ts";
+export { useGrantedChoice, useModelGate } from "./granted.ts";
 
 export {
   choose,
