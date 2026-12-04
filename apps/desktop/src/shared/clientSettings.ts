@@ -87,7 +87,7 @@ export const ClientSettingFields = {
   }),
   views: setting(ViewsSetting, {
     description:
-      "Top-level views in this Client's title bar: the View Preset (minimal, full-stack, security) that last filled them, and the views shown (orchestrate is always shown; ⌘1–⌘n follow their order). Hiding a view never removes its tools from agents.",
+      "Top-level views in this Client's title bar: the View Preset (minimal, full-stack, security, all-in) that last filled them, and the views shown (orchestrate is always shown; ⌘1–⌘n follow their order). Hiding a view never removes its tools from agents.",
     default: DEFAULT_VIEWS,
   }),
   wordWrap: setting(Schema.Boolean, {
