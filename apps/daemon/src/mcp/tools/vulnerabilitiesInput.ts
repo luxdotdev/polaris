@@ -3,8 +3,6 @@ import {
   Cwe,
   DismissalReason,
   EvidenceAttachment,
-  RiskFindingId,
-  RiskSummaryId,
   type SessionId,
   Severity,
   VULNERABILITY_LIMITS,
@@ -99,12 +97,6 @@ export const UpdateInput = Schema.Struct({
   duplicateOf: Schema.optionalKey(VulnerabilityId).annotate({
     description: "This is the same flaw as that one: merge it into it. Pass it with id alone.",
   }),
-  riskFinding: Schema.optionalKey(
-    Schema.Struct({ summaryId: RiskSummaryId, findingId: RiskFindingId }).annotate({
-      description:
-        "A Risk Finding on a change that fixes it: the Finding takes this Vulnerability's Severity. Pass it with id alone.",
-    })
-  ),
 });
 
 const CoverageInput = Schema.Array(Line).check(Schema.isMaxLength(LIMIT.coverage));
@@ -223,22 +215,16 @@ export const draftOf = (sessionId: SessionId, input: typeof RecordInput.Type) =>
 export const commitLinks = (commits: ReadonlyArray<string> | undefined) =>
   (commits ?? []).map((sha) => VulnerabilityLink.cases.Commit.make({ sha }));
 
-/** `duplicateOf` and `riskFinding` each stand alone: one call, one command. */
+/** `duplicateOf` stands alone: one call, one command. */
 export const updateKind = (input: typeof UpdateInput.Type) => {
-  const { id: _id, duplicateOf, riskFinding, ...fields } = input;
-  const others = Object.keys(fields).length;
+  const { id: _id, duplicateOf, ...fields } = input;
 
-  if (duplicateOf !== undefined && riskFinding === undefined && others === 0)
-    return Effect.succeed({ kind: "merge" as const, into: duplicateOf });
+  if (duplicateOf === undefined) return Effect.succeed({ kind: "update" as const });
 
-  if (riskFinding !== undefined && duplicateOf === undefined && others === 0)
-    return Effect.succeed({ kind: "link" as const, finding: riskFinding });
-
-  if (duplicateOf === undefined && riskFinding === undefined)
-    return Effect.succeed({ kind: "update" as const });
-
-  return bad(
-    "duplicateOf and riskFinding each go in a call of their own",
-    "Call vulnerability_update once with { id, duplicateOf } or { id, riskFinding }, and again for the rest."
-  );
+  return Object.keys(fields).length === 0
+    ? Effect.succeed({ kind: "merge" as const, into: duplicateOf })
+    : bad(
+        "duplicateOf goes in a call of its own",
+        "Call vulnerability_update once with { id, duplicateOf }, and again for the rest."
+      );
 };

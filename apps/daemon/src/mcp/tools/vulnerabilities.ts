@@ -315,20 +315,6 @@ const update = (caller: ToolCaller, sessions: SessionTools) =>
           return text([`Merged ${input.id} into ${into.id}.`, oneLine(into), "Next: Continue."]);
         }
 
-        if (kind.kind === "link") {
-          const book = yield* tools
-            .linkFinding(caller.sessionId, id, input.id, kind.finding)
-            .pipe(Effect.mapError(failed));
-
-          const v = yield* named(book, input.id);
-
-          return text([
-            `Linked Risk Finding ${kind.finding.findingId} to ${v.id}; the Finding now has its Severity.`,
-            oneLine(v),
-            "Next: Continue.",
-          ]);
-        }
-
         const book = yield* tools
           .run(
             caller.sessionId,

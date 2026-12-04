@@ -7,7 +7,7 @@ import type {
   DismissalReason,
   HarnessKind,
   ModelId,
-  RiskFinding,
+  RiskFindingId,
   RiskSummaryId,
   SessionId,
   SweepCoverage,
@@ -62,11 +62,11 @@ export type VulnerabilityCommand = Data.TaggedEnum<{
   Reopen: { readonly vulnerabilityId: VulnerabilityId };
   /** `from` is the same flaw as `into`. */
   Merge: { readonly from: VulnerabilityId; readonly into: VulnerabilityId };
-  /** `finding` is on a change that fixes the Vulnerability: it takes its Severity. */
+  /** The Finding is on a change that fixes the Vulnerability: it takes its Severity. */
   LinkFinding: {
     readonly vulnerabilityId: VulnerabilityId;
     readonly summaryId: RiskSummaryId;
-    readonly finding: RiskFinding;
+    readonly findingId: RiskFindingId;
   };
 }>;
 
