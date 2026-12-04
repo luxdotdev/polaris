@@ -67,11 +67,11 @@ export const addTask = (definition: TaskDefinition) =>
 
 export const NEW = WorkerPlacement.cases.New.make({ hostId: HOST });
 
-const dispatchBoth = (before: ConstellationRecord) => {
+const dispatchBoth = (before: ConstellationRecord, one = ONE, two = TWO) => {
   const decision = decideConstellation(
     before,
     C.Dispatch.make({ constellationId: CID, tasks: [{ taskId: SR, worker: NEW }] }),
-    ctx({ attempts: [draft(SR1, "w1", ONE), draft(SR2, "w2", TWO)] })
+    ctx({ attempts: [draft(SR1, "w1", one), draft(SR2, "w2", two)] })
   );
 
   if (decision.rejection !== null) throw new Error(JSON.stringify(decision.rejection.findings));
@@ -86,8 +86,8 @@ export const sweeping = (others: ReadonlyArray<TaskDefinition> = []): Constellat
   return foldDecision(before, dispatchBoth(before));
 };
 
-/** The same, as the events that did it, to commit into a store. */
-export const sweepingEvents = (): ReadonlyArray<DomainEvent> => {
+/** The same, as the events that did it, to commit into a store; `one` works SR-1 and `two` SR-2. */
+export const sweepingEvents = (one = ONE, two = TWO): ReadonlyArray<DomainEvent> => {
   const plan = decideConstellation(
     undefined,
     C.Plan.make({
@@ -105,7 +105,7 @@ export const sweepingEvents = (): ReadonlyArray<DomainEvent> => {
 
   if (plan.rejection !== null) throw new Error(JSON.stringify(plan.rejection.findings));
 
-  return [...plan.events, ...dispatchBoth(foldDecision(undefined, plan.events))];
+  return [...plan.events, ...dispatchBoth(foldDecision(undefined, plan.events), one, two)];
 };
 
 export const graphsOf = (record: ConstellationRecord): ConstellationRecords =>

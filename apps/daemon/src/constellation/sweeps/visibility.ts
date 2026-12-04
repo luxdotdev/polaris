@@ -134,6 +134,34 @@ export const pairingVisibility = (
   };
 };
 
+/** A refusal's two lines, in whichever error the surface answers with. */
+export interface HeldRefusal {
+  readonly message: string;
+  readonly fix: string;
+}
+
+/**
+ * Why `caller` may not read `what`, one of the Host's own records (its databases, logs, traces
+ * or the Desktop App's view): it is a pair of running paired Sweeps, and they hold every
+ * session's work unfiltered. Null when it may.
+ */
+export const hostRecordsHeld = (
+  records: ConstellationRecords,
+  caller: SessionId,
+  what: string
+): HeldRefusal | null => {
+  const reviews = pairingVisibility(records, caller)
+    .sides.map((side) => side.review)
+    .join(", ");
+
+  return reviews === ""
+    ? null
+    : {
+        message: `This session is a pair of ${reviews}'s paired Sweeps and works alone until ${reviews} settles: it can't read ${what}.`,
+        fix: `Sweep from the code in your own worktree; ${reviews}'s pairs are compared when it settles.`,
+      };
+};
+
 /** What the Vulnerabilities decider needs of the graphs, read under its commit lock. */
 export interface PairedSweeps {
   /** The pairing a Sweep the caller starts now gets; null for the user and any other session. */

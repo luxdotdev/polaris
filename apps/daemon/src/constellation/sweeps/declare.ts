@@ -44,6 +44,7 @@ const brief = (review: Task, sweep: Paired, pair: SweepPair) =>
     `Sweep ${pair.scope ?? sweep.scope} for security flaws. You are one of ${sweep.pairs.length} agents ${partitioned(sweep) ? "each sweeping a part of" : "sweeping"} ${sweep.scope} for ${review.id}, each on its own Harness and Model; Polaris compares what each of you records.`,
     `Call sweep_start { scope: ${JSON.stringify(pair.scope ?? sweep.scope)} } before you look. Record each flaw with vulnerability_record as you find it, add proof with vulnerability_update, and end with sweep_finish { clean, notChecked }.`,
     `Work alone. Sweep from the code, not from what is already recorded: record what you find yourself, with the Severity you would give it. Don't message ${review.id}'s other workers or read their Agent Sessions, and write no report file: what you record with the Sweep tools is your report.`,
+    `Stay in your own worktree. Don't open another pair's worktree, and don't read its branch or refs: no git log --all, git branch -a, or git show or git diff of a branch that isn't yours. Publish nothing until ${review.id} settles: no push, pull request, issue or comment about what you found.`,
     "Change no files. After sweep_finish, claim your branch's head as it is, with no commits, and name your Sweep's id in the summary.",
     review.brief,
   ]

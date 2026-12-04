@@ -33,6 +33,8 @@ export {
 
 export {
   type ConstellationRecords,
+  type HeldRefusal,
+  hostRecordsHeld,
   NO_PAIRED_SWEEPS,
   type PairedSide,
   type PairedSweeps,
