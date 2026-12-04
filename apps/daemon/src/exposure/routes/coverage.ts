@@ -20,15 +20,19 @@ const CATCH_ALL = /^\[\.\.\.[^\]]+\]$/;
 
 const DYNAMIC = /^\[[^\].]+\]$/;
 
+/** At most this many symbolic paths per route: each `[[...slug]]` doubles them. */
+export const MAX_VARIANTS = 8;
+
 /** The route's paths as symbolic strings, one per variant of an optional catch-all. */
 const variants = (route: string): ReadonlyArray<string> | undefined => {
   if (route === "/") return ["/"];
   let built = [""];
 
   for (const segment of route.split("/").slice(1)) {
-    if (OPTIONAL_CATCH_ALL.test(segment))
+    if (OPTIONAL_CATCH_ALL.test(segment)) {
+      if (built.length * 2 > MAX_VARIANTS) return undefined;
       built = built.flatMap((path) => [path, `${path}/${ANY_SEGMENTS}`]);
-    else if (CATCH_ALL.test(segment)) built = built.map((path) => `${path}/${ANY_SEGMENTS}`);
+    } else if (CATCH_ALL.test(segment)) built = built.map((path) => `${path}/${ANY_SEGMENTS}`);
     else if (DYNAMIC.test(segment)) built = built.map((path) => `${path}/${ANY_SEGMENT}`);
     else if (/[[\]]/.test(segment)) return undefined;
     else built = built.map((path) => `${path}/${segment}`);

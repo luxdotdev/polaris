@@ -15,7 +15,7 @@ export { isSource, type SourceFile } from "./source.ts";
 
 const at = (guard: Guard) => `${guard.label} (${guard.file}:${guard.line})`;
 
-/** The strongest claim the guards support: any required guard wins, then any unclear one. */
+/** The strongest claim the guards support: a `required` guard (only Next.js middleware gives one) wins, then any unclear one. */
 const settle = (route: FoundRoute): ExposureRoute => {
   const required = route.guards.find((guard) => guard.signIn === "required");
   const unclear = route.guards.find((guard) => guard.signIn === "unclear");
@@ -30,13 +30,6 @@ const settle = (route: FoundRoute): ExposureRoute => {
   if (required !== undefined)
     return { ...base, signIn: "required", reason: `Guarded by ${at(required)}` };
 
-  if (route.inline?.signIn === "required")
-    return {
-      ...base,
-      signIn: "required",
-      reason: `The handler refuses without ${route.inline.label}`,
-    };
-
   if (unclear !== undefined)
     return {
       ...base,
@@ -48,7 +41,7 @@ const settle = (route: FoundRoute): ExposureRoute => {
     return {
       ...base,
       signIn: "unclear",
-      reason: `The handler reads ${route.inline.label} but doesn't refuse without it`,
+      reason: `The handler reads ${route.inline.label}; whether it refuses without it is for the probe to settle`,
     };
 
   return { ...base, signIn: "public", reason: "No guard, middleware or handler check for sign-in" };
