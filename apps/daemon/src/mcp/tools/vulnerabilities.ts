@@ -61,7 +61,9 @@ import {
 } from "./vulnerabilitiesInput.ts";
 import {
   detailFields,
+  firstEntries,
   outcomeViews,
+  refusedView,
   rowView,
   standingOf,
   sweepFields,
@@ -146,6 +148,14 @@ const epochOf = (sessions: SessionTools, caller: ToolCaller, epoch: Epoch) => {
   );
 };
 
+/** A refusal as the agent reads it, with its findings in the view for Clients. */
+const refusedWithView = <R>(effect: Effect.Effect<McpToolResult, ConstellationRejected, R>) =>
+  effect.pipe(
+    Effect.catchTag("ConstellationRejected", (error) =>
+      Effect.succeed(withView(errorResult(error), refusedView(error)))
+    )
+  );
+
 /** A tool that commits: its command id comes from the call, so a retry acts once. */
 const committing = <S extends Schema.Decoder<unknown>>(
   tool: {
@@ -180,7 +190,7 @@ const committing = <S extends Schema.Decoder<unknown>>(
             return run(decoded, call.id).pipe(Effect.tapError(() => Effect.sync(call.rejected)));
           })
         ),
-        Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
+        refusedWithView
       )
     ),
 });
@@ -221,7 +231,7 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
           said,
           View.SweepStarted.make({
             sweep: sweepView(sweep),
-            open: rankVulnerabilities(open).slice(0, DEFAULT_LIMIT).map(rowView),
+            open: firstEntries(rankVulnerabilities(open), DEFAULT_LIMIT).map(rowView),
             openTotal: open.length,
           })
         );
@@ -435,7 +445,7 @@ const finish = (caller: ToolCaller, sessions: SessionTools) =>
           ]),
           View.SweepFinished.make({
             sweep: sweepView(sweep),
-            outcomes: outcomeViews(book, sweep, left),
+            ...outcomeViews(book, sweep, left),
           })
         );
       })
@@ -483,44 +493,47 @@ const overview = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
     said,
     View.Listed.make({
       status,
-      vulnerabilities: rankVulnerabilities(found)
-        .slice(0, input.limit ?? DEFAULT_LIMIT)
-        .map(rowView),
+      vulnerabilities: firstEntries(rankVulnerabilities(found), input.limit ?? DEFAULT_LIMIT).map(
+        rowView
+      ),
       total: found.length,
       sweeps: sweeps.map(sweepView),
+      sweepsTotal: book.sweeps.size,
     })
   );
 };
 
 const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
   ...sessionTool("vulnerabilities", QUERY, QueryInput, (input) =>
-    Effect.gen(function* () {
-      const tools = yield* access(sessions);
-      const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
+    refusedWithView(
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+        const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
 
-      if (input.id !== undefined) {
-        const v = yield* named(book, input.id);
+        if (input.id !== undefined) {
+          const v = yield* named(book, input.id);
 
-        return withView(
-          text(detail(v)),
-          View.Detail.make({ vulnerability: rowView(v), fields: detailFields(v) })
-        );
-      }
-
-      if (input.sweep === undefined) return overview(book, input);
-      const sweep = book.sweeps.get(input.sweep);
-
-      return sweep === undefined
-        ? yield* rejection(
-            "E-UNKNOWN",
-            `${input.sweep} is not a Sweep of this workspace`,
-            "Call vulnerabilities to list the Sweeps that ran here."
-          )
-        : withView(
-            text(sweepDetail(sweep)),
-            View.SweepDetail.make({ sweep: sweepView(sweep), fields: sweepFields(sweep) })
+          return withView(
+            text(detail(v)),
+            View.Detail.make({ vulnerability: rowView(v), fields: detailFields(v) })
           );
-    })
+        }
+
+        if (input.sweep === undefined) return overview(book, input);
+        const sweep = book.sweeps.get(input.sweep);
+
+        return sweep === undefined
+          ? yield* rejection(
+              "E-UNKNOWN",
+              `${input.sweep} is not a Sweep of this workspace`,
+              "Call vulnerabilities to list the Sweeps that ran here."
+            )
+          : withView(
+              text(sweepDetail(sweep)),
+              View.SweepDetail.make({ sweep: sweepView(sweep), fields: sweepFields(sweep) })
+            );
+      })
+    )
   ),
   annotations: { readOnlyHint: true },
 });

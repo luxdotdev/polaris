@@ -31,7 +31,10 @@ row reads only that view and the call's input, never the text: an agent writes t
 can name a status or carry a newline and a forged record line. The view goes in `_meta`, not
 `structuredContent`, because Claude Code (2.1.333) hands `structuredContent` to the model in place of
 the text, while `_meta` reaches the recorded tool result (Claude Code's `tool_use_result`, Codex's MCP
-result) and not the model.
+result) and not the model. A refusal carries its findings in the view too. The view's schema bounds
+it (50 entries a list, 2,000 characters a text), the Daemon cuts to those bounds and says how much it
+left out, and a Client treats a view past them, or none, as no answer: the row shows only the tool
+and its state.
 
 ## Considered Options
 

@@ -1,6 +1,7 @@
 /** The view each Vulnerability tool puts in its result's `_meta` for Clients (ADR 0123). */
 import {
   checkFix,
+  type ConstellationRejected,
   DISMISSAL_REASON_LABELS,
   EvidenceAttachment,
   standingFixes,
@@ -8,6 +9,8 @@ import {
   SweepOutcome,
   type Vulnerability,
   type VulnerabilityId,
+  VIEW_MAX_ENTRIES,
+  VIEW_MAX_TEXT,
   VULNERABILITY_VIEW_META,
   VulnerabilityToolView,
 } from "@polaris/protocol";
@@ -16,27 +19,58 @@ import type { McpToolResult } from "./shared.ts";
 import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
 import { link, runner, stillOpen, where } from "./vulnerabilitiesFormat.ts";
 
+/** Text cut to the view's bound, ending "…" when cut. */
+export const clipped = (text: string) =>
+  text.length <= VIEW_MAX_TEXT ? text : `${text.slice(0, VIEW_MAX_TEXT - 1)}…`;
+
+const clippedOrNull = (text: string | null) => (text === null ? null : clipped(text));
+
+/** Room kept at the end of a joined field for its "… and N more" line. */
+const TAIL = 40;
+
+/** As many of `items` as fit the view's bounds, one a line, the last one cut if it must be. */
+const fitted = (items: ReadonlyArray<string>) => {
+  const kept: Array<string> = [];
+  let room = VIEW_MAX_TEXT - TAIL;
+
+  for (const item of items.slice(0, VIEW_MAX_ENTRIES)) {
+    const line = item.length <= room ? item : `${item.slice(0, Math.max(room - 1, 0))}…`;
+
+    kept.push(line);
+    room -= line.length + 1;
+
+    if (line !== item || room <= 0) break;
+  }
+
+  return kept;
+};
+
+/** The first entries a view's list holds. */
+export const firstEntries = <A>(items: ReadonlyArray<A>, limit = VIEW_MAX_ENTRIES) =>
+  items.slice(0, Math.min(limit, VIEW_MAX_ENTRIES));
+
 export const rowView = (v: Vulnerability) => ({
   id: v.id,
-  title: v.title,
+  title: clipped(v.title),
   severity: v.severity,
   evidence: Predicate.isTagged(v.evidence, "Proved") ? ("proved" as const) : ("reasoned" as const),
   status: v.status,
-  where: v.locations[0] === undefined ? null : where(v.locations[0]),
+  where: v.locations[0] === undefined ? null : clipped(where(v.locations[0])),
 });
 
 export const sweepView = (sweep: Sweep) => ({
   id: sweep.id,
-  scope: sweep.scope,
-  harness: sweep.harness,
-  model: sweep.model,
+  scope: clipped(sweep.scope),
+  harness: clippedOrNull(sweep.harness),
+  model: clippedOrNull(sweep.model),
   finished: sweep.endedAt !== null,
   found: sweep.found.length,
   noLongerFound: sweep.noLongerFound.length,
   fixed: sweep.fixed.length,
 });
 
-const field = (label: string, text: string | null) => (text === null ? [] : [{ label, text }]);
+const field = (label: string, text: string | null) =>
+  text === null ? [] : [{ label, text: clipped(text) }];
 
 const proof = (item: EvidenceAttachment) =>
   EvidenceAttachment.match(item, {
@@ -45,8 +79,13 @@ const proof = (item: EvidenceAttachment) =>
     Transcript: ({ excerpt }) => excerpt,
   });
 
-const joined = (label: string, items: ReadonlyArray<string>) =>
-  field(label, items.length === 0 ? null : items.join("\n"));
+const joined = (label: string, items: ReadonlyArray<string>) => {
+  if (items.length === 0) return [];
+  const kept = fitted(items);
+  const more = items.length - kept.length;
+
+  return field(label, [...kept, ...(more === 0 ? [] : [`… and ${more} more`])].join("\n"));
+};
 
 /** One record in full, part by part: what `vulnerabilities { id }` says in its text. */
 export const detailFields = (v: Vulnerability) => [
@@ -104,8 +143,18 @@ export const withView = (result: McpToolResult, view: VulnerabilityToolView): Mc
   _meta: { [VULNERABILITY_VIEW_META]: encode(view) },
 });
 
+/** The view of a refusal: the findings the agent read, bounded. */
+export const refusedView = (error: ConstellationRejected) =>
+  VulnerabilityToolView.cases.Refused.make({
+    findings: firstEntries(error.findings).map((finding) => ({
+      code: clipped(finding.code),
+      message: clipped(finding.message),
+      fix: clipped(finding.fix),
+    })),
+  });
+
 /** What a finished Sweep came to for each record it named: the structured form of its text. */
-export const outcomeViews = (
+const allOutcomes = (
   book: VulnerabilityBook,
   sweep: Sweep,
   untouched: ReadonlyArray<VulnerabilityId>
@@ -122,12 +171,23 @@ export const outcomeViews = (
       {
         id,
         outcome: "stays-open" as const,
-        reason: check === "verified" ? "it was found again" : stillOpen(check),
+        reason: clipped(check === "verified" ? "it was found again" : stillOpen(check)),
       },
     ];
   }),
   ...untouched.map((id) => ({ id, outcome: "not-open" as const, reason: null })),
 ];
+
+/** The first outcomes a view holds, and how many there were. */
+export const outcomeViews = (
+  book: VulnerabilityBook,
+  sweep: Sweep,
+  untouched: ReadonlyArray<VulnerabilityId>
+) => {
+  const all = allOutcomes(book, sweep, untouched);
+
+  return { outcomes: firstEntries(all), outcomesTotal: all.length };
+};
 
 /** How a record stands for the agent that just recorded it. */
 export const standingOf = (v: Vulnerability, isNew: boolean) => {
