@@ -7,10 +7,12 @@ import {
   VULNERABILITY_LIMITS,
   VulnerabilityLocation,
 } from "@polaris/protocol";
+import { Effect } from "effect";
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../commands.ts";
-import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v } from "../decider.testing.ts";
-import { listBytes } from "./decide.ts";
+import { decide } from "../decider.ts";
+import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v, WORKSPACE } from "../decider.testing.ts";
+import { measureList } from "../listSize.ts";
 import { codexFingerprint, IMPORT_LIMITS } from "./report.ts";
 import { codexScan, type Flagged, fixtureJson, importInto, log, sarif } from "./import.testing.ts";
 
@@ -267,7 +269,7 @@ describe("a Workspace's list stays within what a feed's frame carries", () => {
   const text = "x".repeat(VULNERABILITY_LIMITS.text);
 
   /** `n` results in files of their own, each record's texts at V1's limit. */
-  const bulky = (n: number, name: string) => {
+  const bulky = (n: number, name: string, long = text) => {
     const results = Array.from({ length: n }, (_, i) => ({
       fingerprint: `${name}-${i}`,
       path: `src/${name}-${i}.ts`,
@@ -279,15 +281,30 @@ describe("a Workspace's list stays within what a feed's frame carries", () => {
       ...report,
       records: report.records.map((r) => ({
         ...r,
-        draft: { ...r.draft, description: text, attackScenario: text, suggestedFix: text },
+        draft: { ...r.draft, description: long, attackScenario: long, suggestedFix: long },
       })),
     };
   };
 
-  test("an import that would pass the budget is refused whole", () => {
+  test("an import that would pass the budget is refused whole, counted only to the budget", () => {
     const s = new Scenario();
+    // Control characters, six bytes each as JSON: about 144 MB were it all written out.
+    const report = bulky(IMPORT_LIMITS.records, "all", "\u0001".repeat(VULNERABILITY_LIMITS.text));
 
-    expect(importInto(s, USER, bulky(IMPORT_LIMITS.records, "all"))).toBe("E-IMPORT");
+    const deciding = {
+      book: s.book,
+      workspaceId: WORKSPACE,
+      caller: USER,
+      at: "2026-12-04T10:00:00Z",
+    };
+
+    const refusal = Effect.runSync(
+      Effect.flip(decide(deciding, VulnerabilityCommand.Import({ report })))
+    );
+
+    expect(refusal.code).toBe("E-IMPORT");
+    expect(refusal.message).toContain("counted past 8.0 MiB");
+    expect(importInto(s, USER, report)).toBe("E-IMPORT");
     expect(s.book.sweeps.size).toBe(0);
     expect(listed(s.book)).toHaveLength(0);
   });
@@ -298,7 +315,7 @@ describe("a Workspace's list stays within what a feed's frame carries", () => {
 
     const s = new Scenario();
     expect(importInto(s, USER, bulky(200, "a"))).toBeNull();
-    expect(listBytes(s.book)).toBeLessThanOrEqual(IMPORT_LIMITS.listBytes);
+    expect(measureList(s.book).within).toBe(true);
 
     expect(importInto(s, USER, bulky(200, "b"))).toBe("E-IMPORT");
     expect(listed(s.book)).toHaveLength(200);
