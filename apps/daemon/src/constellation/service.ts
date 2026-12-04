@@ -126,7 +126,7 @@ const occupied = (model: ReadModel, id: ConstellationId) =>
   );
 
 /** What `binding` may not see of running paired Sweeps: nothing is kept from the user or the Lead. */
-const visibilityOf = (model: ReadModel, binding: ConstellationBinding) =>
+export const visibilityOf = (model: ReadModel, binding: ConstellationBinding) =>
   binding.kind === "session"
     ? pairingVisibility(model.constellations, binding.sessionId)
     : SEES_EVERYTHING;

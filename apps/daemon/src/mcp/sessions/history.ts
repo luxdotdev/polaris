@@ -187,7 +187,24 @@ const readable = (reader: Reader, session: AgentSession, reference: string) =>
       )
     : Effect.succeed(session);
 
-/** An exact id, then a unique id prefix, then a unique exact title (case-insensitive). */
+/** The sessions a prefix or a title names: the id prefix first, then the exact title. */
+const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
+  const lower = reference.toLowerCase();
+
+  const prefixed =
+    reference.length >= PREFIX_MINIMUM
+      ? sessions.filter((session) => session.id.startsWith(reference))
+      : [];
+
+  return prefixed.length > 0
+    ? prefixed
+    : sessions.filter((session) => session.title.toLowerCase() === lower);
+};
+
+/**
+ * An exact id, then a unique id prefix, then a unique exact title (case-insensitive), among the
+ * sessions the reader may read: one held from it is no candidate, and is never listed.
+ */
 const resolveSession = (model: ReadModel, reader: Reader, reference: string | null) => {
   if (reference === null) return Effect.succeed(reader.session);
 
@@ -196,21 +213,16 @@ const resolveSession = (model: ReadModel, reader: Reader, reference: string | nu
 
   if (exact !== undefined) return readable(reader, exact, reference);
 
-  const lower = reference.toLowerCase();
-
-  const prefixed =
-    reference.length >= PREFIX_MINIMUM
-      ? sessions.filter((session) => session.id.startsWith(reference))
-      : [];
-
-  const matches =
-    prefixed.length > 0
-      ? prefixed
-      : sessions.filter((session) => session.title.toLowerCase() === lower);
-
+  const every = named(sessions, reference);
+  const matches = every.filter((session) => !reader.visibility.hidesSession(session.id));
   const [only] = matches;
 
-  if (matches.length === 1 && only !== undefined) return readable(reader, only, reference);
+  if (matches.length === 1 && only !== undefined) return Effect.succeed(only);
+
+  // Only held sessions carry the name: say why, without saying which or how many.
+  const [heldOne] = every;
+
+  if (matches.length === 0 && heldOne !== undefined) return readable(reader, heldOne, reference);
 
   return Effect.fail(
     new Unresolved({
