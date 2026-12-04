@@ -46,6 +46,7 @@ import { ClientSettingsRpcs } from "./clientSettings.ts";
 import { PresenceRpcs } from "./presence.ts";
 import { DataRpcs } from "./data.ts";
 import { REQUESTS_RPC_TAGS, RequestsRpcs } from "./requests.ts";
+import { VULNERABILITY_RPC_TAGS, VulnerabilityRpcs } from "./vulnerabilities.ts";
 import {
   ProfilesRpcs,
   TraceCompareRpcs,
@@ -100,7 +101,15 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import { addedArray, addedNullable, Model, optionalArray, optionalNullable } from "./models.ts";
+import {
+  addedArray,
+  addedNullable,
+  Model,
+  ModelAccess,
+  optionalArray,
+  optionalNullable,
+  unknownModelAccess,
+} from "./models.ts";
 import {
   ReviewCheckout,
   ReviewCheckoutStatus,
@@ -274,6 +283,11 @@ export class HarnessModels extends Schema.Class<HarnessModels>("HarnessModels")(
   runsShellCommands: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
     Schema.withConstructorDefault(Effect.succeed(false))
+  ),
+  /** The account's gated access (Daybreak, CVP); all unknown from older Daemons. */
+  access: ModelAccess.pipe(
+    Schema.withDecodingDefaultKey(Effect.sync(unknownModelAccess)),
+    Schema.withConstructorDefault(Effect.sync(unknownModelAccess))
   ),
   /** When the Daemon last asked the Harness; the list is cached per Host. */
   fetchedAt: Timestamp,
@@ -782,7 +796,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
   .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs)
   .merge(BrowserStackRpcs, DeveloperModeRpcs, SelfTraceRpcs, SimulatorRpcs, RequestsRpcs)
-  .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs);
+  .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs, VulnerabilityRpcs);
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is
 // too deep for the linter's single-program checker (TS2589), which types every Client as `any`.
@@ -806,11 +820,12 @@ export const ExtensionDaemonRpcs = DaemonRpcs.omit("dispatch")
   .middleware(GrantGate);
 
 /**
- * What the SDK's Client calls: `ExtensionDaemonRpcs` without Requests and computer use, which only
+ * What the SDK's Client calls: `ExtensionDaemonRpcs` without Requests, computer use and Vulnerabilities, which only
  * the Desktop App may call (RPC_GRANTS: client); leaving them out keeps the client type within
  * the checker's depth.
  */
 export const ExtensionClientRpcs = ExtensionDaemonRpcs.omit(
   ...REQUESTS_RPC_TAGS,
-  ...COMPUTER_USE_RPC_TAGS
+  ...COMPUTER_USE_RPC_TAGS,
+  ...VULNERABILITY_RPC_TAGS
 );

@@ -1,5 +1,7 @@
-/** The View menu's commands: the six views, the output rail, and word wrap; part of KEYMAP. */
+/** The View menu's commands: the eight views, the output rail, and word wrap; part of KEYMAP. */
 import type { KeyBinding } from "./keymap.ts";
+import type { KeyPlatform } from "./chord.ts";
+import { VIEW_IDS, viewPosition, type ViewId, type ViewsSetting } from "./views.ts";
 
 export type ViewCommandId =
   | "view.orchestrate"
@@ -8,6 +10,8 @@ export type ViewCommandId =
   | "view.data"
   | "view.traces"
   | "view.requests"
+  | "view.vulnerabilities"
+  | "view.exposure"
   | "view.output"
   | "view.wordWrap";
 
@@ -70,6 +74,28 @@ export const VIEW_BINDINGS: ReadonlyArray<KeyBinding> = [
     },
   },
   {
+    id: "view.vulnerabilities",
+    title: "Vulnerabilities",
+    keys: [],
+    menu: "View",
+    palette: {
+      group: "app",
+      title: "Go to Vulnerabilities",
+      keywords: ["view", "mode", "security", "sweep", "finding"],
+    },
+  },
+  {
+    id: "view.exposure",
+    title: "Exposure",
+    keys: [],
+    menu: "View",
+    palette: {
+      group: "app",
+      title: "Go to Exposure",
+      keywords: ["view", "mode", "security", "routes", "service", "probe", "public"],
+    },
+  },
+  {
     id: "view.output",
     title: "Show or hide output",
     keys: ["CmdOrCtrl+Alt+B"],
@@ -87,3 +113,33 @@ export const VIEW_BINDINGS: ReadonlyArray<KeyBinding> = [
     },
   },
 ];
+
+/** Each view's command: the palette and menu open hidden views too. */
+export const VIEW_COMMANDS: Readonly<Record<ViewId, ViewCommandId>> = {
+  orchestrate: "view.orchestrate",
+  review: "view.review",
+  edit: "view.edit",
+  data: "view.data",
+  traces: "view.traces",
+  requests: "view.requests",
+  vulnerabilities: "view.vulnerabilities",
+  exposure: "view.exposure",
+};
+
+const VIEW_OF = new Map<string, ViewId>(VIEW_IDS.map((view) => [VIEW_COMMANDS[view], view]));
+
+/** The view a command opens, if it is one of the eight. */
+export const viewOfCommand = (id: string): ViewId | undefined => VIEW_OF.get(id);
+
+/** ⌘1–⌘9 (Alt on Windows and Linux) by place in the visible switch; a hidden view has none. */
+export const positionalViewKeys = (
+  view: ViewId,
+  views: ViewsSetting,
+  platform: KeyPlatform
+): ReadonlyArray<string> => {
+  const at = viewPosition(views, view);
+
+  if (at === null || at > 8) return [];
+
+  return [`${platform === "mac" ? "CmdOrCtrl" : "Alt"}+${at + 1}`];
+};

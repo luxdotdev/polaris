@@ -40,6 +40,11 @@ import { carriedBy, type CommentEvent, foldComment } from "./comments.ts";
 import { foldQueuedTurn, leftQueue, type QueuedTurnEvent } from "./queuedTurns.ts";
 import { foldConstellation, graphEvent, type ConstellationRecord } from "./constellation.ts";
 import { purgeWorkspace } from "./removal.ts";
+import {
+  foldVulnerabilities,
+  type VulnerabilityBooks,
+  type VulnerabilityEvent,
+} from "./vulnerabilities.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
 import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
@@ -81,7 +86,11 @@ export interface ReadModel {
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
+  /** Each Workspace's Vulnerabilities and Sweeps (`vulnerabilities.ts`); absent when none has any. */
+  readonly vulnerabilities?: VulnerabilityBooks;
 }
+
+const NO_BOOKS: VulnerabilityBooks = new Map();
 
 export const emptyModel: ReadModel = {
   sequence: 0,
@@ -96,130 +105,14 @@ export const emptyModel: ReadModel = {
 /** Turns kept per session in memory; the Turn in flight is the latest, so always among them. */
 export const RECENT_TURNS = 32;
 
-// ── Stream classification ───────────────────────────────────────────────────
-
-const hostEvent = () => null;
-
-const bySessionId = (event: { readonly sessionId: SessionId }) => event.sessionId;
-
-const byTurn = (event: { readonly turn: Turn }) => event.turn.sessionId;
-
-/** The Agent Session an event belongs to, or null for Host-level events. */
-export const sessionOf: (event: DomainEvent) => SessionId | null =
-  DomainEvent.match<SessionId | null>({
-    ConstellationStarted: hostEvent,
-    ConstellationStateChanged: hostEvent,
-    LeadChanged: hostEvent,
-    LeadHandoverRequested: hostEvent,
-    LeadHandoverCancelled: hostEvent,
-    AttemptInterrupted: hostEvent,
-    AttemptStale: hostEvent,
-    AttemptFresh: hostEvent,
-    WorkerInputDelivered: hostEvent,
-    TaskDeclared: hostEvent,
-    TaskEdited: hostEvent,
-    TaskCanceled: hostEvent,
-    TaskProposed: hostEvent,
-    ProposalAccepted: hostEvent,
-    ProposalDeclined: hostEvent,
-    AttemptStarted: hostEvent,
-    AttemptProgressed: hostEvent,
-    AttemptClaimed: hostEvent,
-    ClaimApproved: hostEvent,
-    ClaimHandedUp: hostEvent,
-    AttemptBlocked: hostEvent,
-    AttemptUnblocked: hostEvent,
-    AttemptNudged: hostEvent,
-    AttemptAccepted: hostEvent,
-    AttemptRejected: hostEvent,
-    AttemptSettled: hostEvent,
-    GatePromoted: hostEvent,
-    NotificationQueued: hostEvent,
-    LeadNotified: hostEvent,
-    OperatorMessageSent: hostEvent,
-    OperatorMessageResolved: hostEvent,
-    PeerMessage: hostEvent,
-    LogbookNoted: hostEvent,
-    InspectionStarted: hostEvent,
-    InspectionRecorded: hostEvent,
-    InspectionEnded: hostEvent,
-    AttemptRecoveryContinued: hostEvent,
-    LoopChecked: hostEvent,
-    LoopRoundStarted: hostEvent,
-    LoopExited: hostEvent,
-    LoopStopped: hostEvent,
-    LoopCapRaised: hostEvent,
-    LoopRecheckRequested: hostEvent,
-    LoopEnded: hostEvent,
-    LoopHandedUp: hostEvent,
-    ResourceDeclared: hostEvent,
-    ResourceRemoved: hostEvent,
-    ResourceLeaseCanceled: hostEvent,
-    ResourceLeaseQueued: hostEvent,
-    ResourceLeased: hostEvent,
-    ResourceReleased: hostEvent,
-
-    WorkspaceRegistered: hostEvent,
-    WorkspaceUpdated: hostEvent,
-    WorkspaceRemoved: hostEvent,
-    WorktreeDetected: hostEvent,
-    WorktreeRemoved: hostEvent,
-    SessionCreated: (event) => event.session.id,
-    SessionGrantRemembered: bySessionId,
-    SessionStartLimitChanged: bySessionId,
-    HostSessionStartLimitChanged: hostEvent,
-    SessionStateChanged: bySessionId,
-    SessionRenamed: bySessionId,
-    SessionPinned: bySessionId,
-    SessionResumeAtResetChanged: bySessionId,
-    SessionCursorUpdated: bySessionId,
-    SessionPermissionModeChanged: bySessionId,
-    SessionModelChanged: bySessionId,
-    SessionSetupChanged: bySessionId,
-    SessionContextUsed: bySessionId,
-    SessionCompacted: bySessionId,
-    SessionReplySuggested: bySessionId,
-    SessionNotified: bySessionId,
-    SessionBackgroundTasksChanged: bySessionId,
-    SessionBackgroundCommandFailed: bySessionId,
-    TurnStarted: byTurn,
-    TurnItemCompleted: bySessionId,
-    TurnEnded: byTurn,
-    SubagentStarted: (event) => event.subagent.sessionId,
-    SubagentEnded: (event) => event.subagent.sessionId,
-    ApprovalRequested: (event) => event.request.sessionId,
-    ApprovalResolved: bySessionId,
-    ApprovalWithdrawn: bySessionId,
-    CheckpointRecorded: bySessionId,
-    TurnsAccepted: bySessionId,
-    TurnsReverted: bySessionId,
-    SessionPullRequestLinked: bySessionId,
-    ReviewCheckoutOpened: hostEvent,
-    ReviewCheckoutChanged: hostEvent,
-    ReviewCheckoutRemoved: hostEvent,
-    RiskSummaryStarted: hostEvent,
-    RiskSummaryLayerChanged: hostEvent,
-    RiskFindingsRecorded: hostEvent,
-    RiskFindingResolved: hostEvent,
-    RiskSummaryEnded: hostEvent,
-    VerdictRecorded: hostEvent,
-    CommentAdded: (event) => event.comment.sessionId,
-    CommentEdited: bySessionId,
-    CommentResolved: bySessionId,
-    CommentReopened: bySessionId,
-    CommentOutdated: bySessionId,
-    TurnQueued: (event) => event.turn.sessionId,
-    QueuedTurnEdited: bySessionId,
-    QueuedTurnCancelled: bySessionId,
-  });
-
 export {
   constellationOnlyEventTypes,
   hostOmittedEventTypes,
   isHostStreamEvent,
   reviewOnlyEventTypes,
+  sessionOf,
   sessionOnlyEventTypes,
-} from "./hostStream.ts";
+} from "./eventStreams.ts";
 
 export { approvalCapability, eventCapability, gatingCapabilities } from "./eventCapability.ts";
 
@@ -486,6 +379,15 @@ const foldQueuedTurnEvent =
   ({ model, at }) =>
     foldQueuedTurn(model, event, at);
 
+const foldVulnerabilityEvent =
+  (event: VulnerabilityEvent): Reducer =>
+  ({ model, at }) => {
+    const before = model.vulnerabilities ?? NO_BOOKS;
+    const vulnerabilities = foldVulnerabilities(before, event, at);
+
+    return vulnerabilities === before ? model : { ...model, vulnerabilities };
+  };
+
 const foldCommentEvent =
   (event: CommentEvent): Reducer =>
   ({ model, at }) =>
@@ -707,6 +609,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   RiskSummaryStarted: () => keep,
   RiskSummaryLayerChanged: () => keep,
   RiskFindingsRecorded: () => keep,
+  RiskFindingLinked: () => keep,
   RiskFindingResolved: () => keep,
   RiskSummaryEnded: () => keep,
   VerdictRecorded: () => keep,
@@ -718,6 +621,16 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   TurnQueued: foldQueuedTurnEvent,
   QueuedTurnEdited: foldQueuedTurnEvent,
   QueuedTurnCancelled: foldQueuedTurnEvent,
+  SweepStarted: foldVulnerabilityEvent,
+  SweepFinished: foldVulnerabilityEvent,
+  VulnerabilityRecorded: foldVulnerabilityEvent,
+  VulnerabilityFound: foldVulnerabilityEvent,
+  VulnerabilityUpdated: foldVulnerabilityEvent,
+  VulnerabilityDismissalProposed: foldVulnerabilityEvent,
+  VulnerabilityDismissed: foldVulnerabilityEvent,
+  VulnerabilityReopened: foldVulnerabilityEvent,
+  VulnerabilityFixed: foldVulnerabilityEvent,
+  VulnerabilitiesMerged: foldVulnerabilityEvent,
 });
 
 export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel => {

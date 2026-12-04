@@ -1,0 +1,472 @@
+/**
+ * The Vulnerability tools (ADR 0123), on every binding: `sweep_start`, `vulnerability_record`,
+ * `vulnerability_update`, `sweep_finish` and `vulnerabilities`, over the calling session's Workspace.
+ */
+import {
+  type CommandId,
+  type ConstellationRejected,
+  type NotFound,
+  recordNumber,
+  standingFixes,
+  SweepCoverage,
+  SweepId,
+  type Vulnerability,
+  VulnerabilityId,
+  type VulnerabilityRefused,
+  VulnerabilityStatus,
+} from "@polaris/protocol";
+import { Effect, Match, Schema } from "effect";
+import type { ServiceError } from "../../services.ts";
+import {
+  listed,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../../store/vulnerabilities.ts";
+import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
+import { runningSweep } from "../../vulnerabilities/decider.ts";
+import { fingerprintsOf, locationKey } from "../../vulnerabilities/fingerprint.ts";
+import type { SessionTools } from "../sessions/index.ts";
+import { splitRequestId } from "./idempotency.ts";
+import { sessionTool, text } from "./session.ts";
+import {
+  errorResult,
+  jsonSchema,
+  rejection,
+  withRequestId,
+  type BoundTool,
+  type McpToolResult,
+  type ToolCaller,
+} from "./shared.ts";
+import {
+  detail,
+  dismissalLine,
+  listing,
+  oneLine,
+  outcomes,
+  runner,
+  sweepDetail,
+  sweepLine,
+} from "./vulnerabilitiesFormat.ts";
+import {
+  commitLinks,
+  draftOf,
+  FinishInput,
+  Line,
+  provedBy,
+  RecordInput,
+  UpdateInput,
+  updateKind,
+} from "./vulnerabilitiesInput.ts";
+
+const START =
+  'Start a Sweep: your security pass over one part of this workspace. Call it before looking for flaws; scope names the part ("the auth routes", "apps/api"). It answers the Sweep\'s id and the Open Vulnerabilities already recorded here, so you re-check the ones in your scope instead of recording them twice. One Sweep runs per session; end it with sweep_finish.';
+
+const RECORD =
+  "Record a security flaw you found in your running Sweep (sweep_start first). Give a title, severity (critical: anyone, without signing in, takes control; high; medium; low: a hardening gap), locations, a description, the attack scenario (who does what and gets what), and proof when you have it: with proof it is Proved, without it is Reasoned. Polaris matches it against the workspace's records: a flaw already recorded answers its existing id and credits your Sweep, keeping your severity beside the others. Pass known when you know the id.";
+
+const UPDATE =
+  "Add to a recorded Vulnerability: proof, a suggestedFix, commits, or fix when you fixed it in this session. A fix never makes it Fixed: that takes a later Sweep on a different harness or model that no longer finds it. proposeDismissal asks the user to dismiss it (false-positive, wont-fix, used-in-tests, mitigated) with a note saying why; only the user dismisses. duplicateOf merges it into the Vulnerability it repeats.";
+
+const FINISH =
+  "End your running Sweep. clean lists what you checked and found nothing in, notChecked what in scope you did not get to: both are kept, so the next Sweep knows where to look. noLongerFinds names earlier Open Vulnerabilities in your scope you looked for and no longer find; each becomes Fixed only when a fix was recorded before your Sweep started and by a different harness or model than yours, and the answer says which.";
+
+const QUERY =
+  "Read this workspace's Vulnerabilities, ranked by severity, then Proved before Reasoned. status is open (default), fixed, dismissed or all; path keeps those with a location containing it; id opens one in full (description, attack scenario, evidence, fixes, who found it); sweep opens one Sweep's coverage. Read it before fixing a flaw, and before a Sweep to see what is known.";
+
+const DEFAULT_LIMIT = 30;
+
+type Failure = VulnerabilityRefused | NotFound | ServiceError;
+
+const failed = (error: Failure): ConstellationRejected =>
+  Match.value(error).pipe(
+    Match.tag("VulnerabilityRefused", (e) => rejection(e.code, e.message, e.fix)),
+    Match.tag("NotFound", (e) =>
+      rejection(
+        "E-NOT-FOUND",
+        `No ${e.what} "${e.id}" on this Host`,
+        "Call vulnerabilities to see what is recorded in this workspace."
+      )
+    ),
+    Match.tag("ServiceError", () =>
+      rejection("E-STORE", "The Vulnerabilities couldn't be saved", "Try again shortly.")
+    ),
+    Match.exhaustive
+  );
+
+const notReady = rejection(
+  "E-NOT-READY",
+  "Vulnerabilities aren't running on this Host",
+  "Continue without them, and say what you found in your reply."
+);
+
+const access = (sessions: SessionTools) =>
+  sessions.vulnerabilities === undefined
+    ? Effect.fail(notReady)
+    : Effect.succeed(sessions.vulnerabilities);
+
+/** The schema's own words, so the agent can fix the field it got wrong. */
+const invalid = (name: string, error: Schema.SchemaError) =>
+  rejection(
+    "E-INPUT",
+    `Invalid input for ${name}: ${error.message.slice(0, 400)}`,
+    "Use the fields in this tool's input schema."
+  );
+
+/**
+ * Which of the session's Sweeps a call belongs to, so the same input in a later Sweep is a
+ * new call and not a retry: `finished` for starting one, `latest` for work inside one.
+ */
+type Epoch = "finished" | "latest" | "none";
+
+const epochOf = (sessions: SessionTools, caller: ToolCaller, epoch: Epoch) => {
+  if (epoch === "none" || sessions.vulnerabilities === undefined) return Effect.succeed("");
+
+  return sessions.vulnerabilities.book(caller.sessionId).pipe(
+    Effect.map(({ book }) => {
+      const own = [...book.sweeps.values()].filter((one) => one.sessionId === caller.sessionId);
+      const last = epoch === "latest" ? own.at(-1) : own.findLast((one) => one.endedAt !== null);
+
+      return String(last?.id ?? "");
+    }),
+    // The call itself reports what is wrong with the session.
+    Effect.orElseSucceed(() => "")
+  );
+};
+
+/** A tool that commits: its command id comes from the call, so a retry acts once. */
+const committing = <S extends Schema.Decoder<unknown>>(
+  tool: {
+    readonly name: string;
+    readonly description: string;
+    readonly schema: S;
+    readonly epoch: Epoch;
+  },
+  caller: ToolCaller,
+  sessions: SessionTools,
+  run: (input: S["Type"], id: CommandId) => Effect.Effect<McpToolResult, ConstellationRejected>
+): BoundTool => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: withRequestId(jsonSchema(tool.schema)),
+  call: (input) =>
+    Effect.runPromise(
+      splitRequestId(input).pipe(
+        Effect.flatMap(({ requestId, rest }) =>
+          Effect.map(
+            Schema.decodeUnknownEffect(tool.schema)(rest, { onExcessProperty: "error" }),
+            (decoded) => ({ decoded, requestId, rest })
+          )
+        ),
+        Effect.mapError((error) => invalid(tool.name, error)),
+        Effect.flatMap(({ decoded, requestId, rest }) =>
+          Effect.flatMap(epochOf(sessions, caller, tool.epoch), (epoch) => {
+            // An explicit key stands alone: its id is a pure function of the key and input.
+            const keyed = requestId === undefined ? { input: rest, epoch } : rest;
+            const call = caller.ids.begin(caller.sessionId, tool.name, requestId, keyed);
+
+            return run(decoded, call.id).pipe(Effect.tapError(() => Effect.sync(call.rejected)));
+          })
+        ),
+        Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
+      )
+    ),
+});
+
+const StartInput = Schema.Struct({ scope: Line });
+
+const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "sweep_start", description: START, schema: StartInput, epoch: "finished" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+
+        const book = yield* tools
+          .run(caller.sessionId, id, VulnerabilityCommand.StartSweep({ scope: input.scope }))
+          .pipe(Effect.mapError(failed));
+
+        const sweep = runningSweep(book, caller.sessionId);
+
+        if (sweep === undefined)
+          return text(["That Sweep has finished.", "Next: Call sweep_start for a new one."]);
+        const open = listed(book).filter((v) => v.status === "open");
+
+        return text([
+          `Sweep ${sweep.id} started on ${sweep.scope} (${runner(sweep)}).`,
+          ...(open.length === 0
+            ? ["No Open Vulnerabilities are recorded in this workspace."]
+            : [
+                `Open Vulnerabilities in this workspace (${open.length}); re-check the ones in your scope:`,
+                ...listing(open, DEFAULT_LIMIT),
+              ]),
+          "Next: Record each flaw with vulnerability_record (known for one listed here), then call sweep_finish with what you checked and which of these you no longer find.",
+        ]);
+      })
+  );
+
+/** What the record's history means for the agent that just found it. */
+const standing = (v: Vulnerability): ReadonlyArray<string> => {
+  if (v.status === "dismissed")
+    return [
+      `${dismissalLine(v) ?? "Dismissed by the user"}. It stays Dismissed; your Sweep is credited.`,
+    ];
+
+  if (v.status === "fixed")
+    return [
+      `It stays Fixed: Sweep ${v.fixedBy ?? "?"} confirmed its fix after your Sweep started. Your Sweep is credited. If it is still there, finish this Sweep, start a new one and record it again: that reopens it.`,
+    ];
+
+  return v.fixes.length > 0 && standingFixes(v).length === 0
+    ? [
+        "A fix was recorded for it before; finding it again means that fix did not hold. It is Open.",
+      ]
+    : [];
+};
+
+const recorded = (book: VulnerabilityBook, v: Vulnerability, caller: ToolCaller) => {
+  const sweep = runningSweep(book, caller.sessionId);
+  const first = v.credits[0]?.sweepId;
+
+  return text([
+    first !== undefined && first === sweep?.id
+      ? `Recorded ${v.id}.`
+      : `Already recorded as ${v.id}, first found by Sweep ${first ?? "?"}; your Sweep is credited too.`,
+    oneLine(v),
+    ...standing(v),
+    `Next: Add proof with vulnerability_update { id: "${v.id}", proof } when you have it, and keep sweeping.`,
+  ]);
+};
+
+const record = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "vulnerability_record", description: RECORD, schema: RecordInput, epoch: "latest" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+        const draft = yield* draftOf(caller.sessionId, input);
+        const fingerprints = fingerprintsOf(draft, input.code ?? null);
+        const known = input.known ?? null;
+
+        const book = yield* tools
+          .run(caller.sessionId, id, VulnerabilityCommand.Record({ draft, fingerprints, known }))
+          .pipe(Effect.mapError(failed));
+
+        // The same lookup the decider made, on the book that now holds the record.
+        const v =
+          known === null
+            ? listed(book).find((one) => one.fingerprints.some((f) => fingerprints.includes(f)))
+            : resolveVulnerability(book, known);
+
+        return v === undefined
+          ? yield* rejection("E-STORE", "The record couldn't be read back", "Call vulnerabilities.")
+          : recorded(book, v, caller);
+      })
+  );
+
+const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
+  const found = resolveVulnerability(book, id);
+
+  return found === undefined
+    ? Effect.fail(
+        rejection(
+          "E-UNKNOWN",
+          `${id} is not a Vulnerability of this workspace`,
+          "Call vulnerabilities to list the ones recorded here."
+        )
+      )
+    : Effect.succeed(found);
+};
+
+const updated = (v: Vulnerability, input: typeof UpdateInput.Type) =>
+  text([
+    `Updated ${v.id}.`,
+    oneLine(v),
+    ...(input.fix === undefined
+      ? []
+      : [
+          `Your fix is recorded. ${v.id} stays Open until a later Sweep on a different harness or model no longer finds it.`,
+        ]),
+    ...(input.proposeDismissal === undefined
+      ? []
+      : ["Your proposal to dismiss it is recorded; the user decides. It stays Open until then."]),
+    "Next: Continue.",
+  ]);
+
+const update = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "vulnerability_update", description: UPDATE, schema: UpdateInput, epoch: "none" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+        const kind = yield* updateKind(input);
+
+        if (kind.kind === "merge") {
+          const book = yield* tools
+            .run(
+              caller.sessionId,
+              id,
+              VulnerabilityCommand.Merge({ from: input.id, into: kind.into })
+            )
+            .pipe(Effect.mapError(failed));
+
+          const into = yield* named(book, kind.into);
+
+          return text([`Merged ${input.id} into ${into.id}.`, oneLine(into), "Next: Continue."]);
+        }
+
+        const book = yield* tools
+          .run(
+            caller.sessionId,
+            id,
+            VulnerabilityCommand.Update({
+              vulnerabilityId: input.id,
+              evidence: yield* provedBy(caller.sessionId, input.proof),
+              suggestedFix: input.suggestedFix ?? null,
+              fix:
+                input.fix === undefined
+                  ? null
+                  : { commit: input.fix.commit ?? null, note: input.fix.note ?? null },
+              proposeDismissal: input.proposeDismissal ?? null,
+              links: commitLinks(input.commits),
+            })
+          )
+          .pipe(Effect.mapError(failed));
+
+        return updated(yield* named(book, input.id), input);
+      })
+  );
+
+/** The ids the Sweep left as they were: not Open when it finished. */
+const untouched = (
+  book: VulnerabilityBook,
+  asked: ReadonlyArray<VulnerabilityId>,
+  kept: ReadonlyArray<VulnerabilityId>
+) =>
+  asked.flatMap((id) => {
+    const v = resolveVulnerability(book, id);
+
+    return v === undefined || kept.includes(v.id)
+      ? []
+      : [`${v.id}: was not Open when your Sweep finished; nothing changed`];
+  });
+
+const finish = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "sweep_finish", description: FINISH, schema: FinishInput, epoch: "latest" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+        const noLongerFinds = input.noLongerFinds ?? [];
+
+        const book = yield* tools
+          .run(
+            caller.sessionId,
+            id,
+            VulnerabilityCommand.FinishSweep({
+              coverage: new SweepCoverage({ clean: input.clean, notChecked: input.notChecked }),
+              noLongerFinds,
+            })
+          )
+          .pipe(Effect.mapError(failed));
+
+        const sweep = [...book.sweeps.values()].findLast(
+          (one) => one.sessionId === caller.sessionId && one.endedAt !== null
+        );
+
+        if (sweep === undefined)
+          return yield* rejection(
+            "E-STORE",
+            "The Sweep couldn't be read back",
+            "Call vulnerabilities."
+          );
+
+        return text([
+          `Sweep ${sweep.id} finished: found ${sweep.found.length}, no longer finds ${sweep.noLongerFound.length}, made ${sweep.fixed.length} Fixed.`,
+          ...outcomes(book, sweep),
+          ...untouched(book, noLongerFinds, sweep.noLongerFound),
+          "Next: Report what you found; the user decides what to dismiss.",
+        ]);
+      })
+  );
+
+const QueryInput = Schema.Struct({
+  status: Schema.optionalKey(Schema.Union([VulnerabilityStatus, Schema.Literal("all")])),
+  path: Schema.optionalKey(Line),
+  id: Schema.optionalKey(VulnerabilityId),
+  sweep: Schema.optionalKey(SweepId),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+
+const matching = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
+  const status = input.status ?? "open";
+
+  return listed(book).filter(
+    (v) =>
+      (status === "all" || v.status === status) &&
+      (input.path === undefined ||
+        v.locations.some((location) => locationKey(location).includes(input.path ?? "")))
+  );
+};
+
+const overview = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
+  const found = matching(book, input);
+  const status = input.status ?? "open";
+
+  const sweeps = [...book.sweeps.values()]
+    .toSorted((a, b) => recordNumber(b.id) - recordNumber(a.id))
+    .slice(0, 5);
+
+  return text([
+    found.length === 0
+      ? `No ${status === "all" ? "" : `${status} `}Vulnerabilities match in this workspace.`
+      : `${found.length} ${status === "all" ? "" : `${status} `}Vulnerabilities, highest severity first:`,
+    ...listing(found, input.limit ?? DEFAULT_LIMIT),
+    ...(sweeps.length === 0
+      ? ["No Sweep has run in this workspace."]
+      : [`Sweeps, newest first (${book.sweeps.size}):`, ...sweeps.map(sweepLine)]),
+    'Next: Open one with vulnerabilities { id: "V-1" }, or a Sweep with { sweep: "S-1" }.',
+  ]);
+};
+
+const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
+  ...sessionTool("vulnerabilities", QUERY, QueryInput, (input) =>
+    Effect.gen(function* () {
+      const tools = yield* access(sessions);
+      const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
+
+      if (input.id !== undefined) return text(detail(yield* named(book, input.id)));
+
+      if (input.sweep === undefined) return overview(book, input);
+      const sweep = book.sweeps.get(input.sweep);
+
+      return sweep === undefined
+        ? yield* rejection(
+            "E-UNKNOWN",
+            `${input.sweep} is not a Sweep of this workspace`,
+            "Call vulnerabilities to list the Sweeps that ran here."
+          )
+        : text(sweepDetail(sweep));
+    })
+  ),
+  annotations: { readOnlyHint: true },
+});
+
+/** Every binding: any Agent Session may sweep, record, fix and read its Workspace's Vulnerabilities. */
+export const vulnerabilityTools = (
+  caller: ToolCaller,
+  sessions: SessionTools
+): ReadonlyArray<BoundTool> => [
+  sweepStart(caller, sessions),
+  record(caller, sessions),
+  update(caller, sessions),
+  finish(caller, sessions),
+  query(caller, sessions),
+];

@@ -10,10 +10,12 @@
 import { harnessEnv } from "../environment.ts";
 import { mkdirSync } from "node:fs";
 import type { EffortLevel, ModelInfo, Options } from "@anthropic-ai/claude-agent-sdk";
-import { Model } from "@polaris/protocol";
+import { Model, ModelAccess } from "@polaris/protocol";
 import { Effect } from "effect";
 import { polarisHome } from "../../paths.ts";
-import { HarnessError } from "../HarnessDriver.ts";
+import { HarnessError, type ModelListing } from "../HarnessDriver.ts";
+import { gateOf, isSecurityModel } from "../modelAccess.ts";
+import { cvpAccess } from "./mythos.ts";
 import type { QueryFn } from "./ClaudeDriver.ts";
 import { Inbox } from "./inbox.ts";
 import { claudeExecutable } from "./executable.ts";
@@ -36,14 +38,21 @@ export const toModel = (info: ModelInfo): Model =>
     // Claude Code doesn't say which level a Model defaults to.
     defaultEffort: null,
     isDefault: info.value === DEFAULT_ROW,
+    security: isSecurityModel(info.resolvedModel ?? info.value),
+    gate: gateOf(info.resolvedModel ?? info.value),
   });
 
 const LIST_TIMEOUT = "30 seconds";
 
-export const listClaudeModels = (driver: {
-  readonly query: QueryFn;
-  readonly claudePath: () => string | null;
-}): Effect.Effect<ReadonlyArray<Model>, HarnessError> =>
+type Lister = { readonly query: QueryFn; readonly claudePath: () => string | null };
+
+export const listClaudeModels = (
+  driver: Lister
+): Effect.Effect<ReadonlyArray<Model>, HarnessError> =>
+  Effect.map(listClaudeModelAccess(driver), (listing) => listing.models);
+
+/** The Models with CVP access, which a listed Mythos Model grants. */
+export const listClaudeModelAccess = (driver: Lister): Effect.Effect<ModelListing, HarnessError> =>
   Effect.gen(function* () {
     const claudePath = driver.claudePath();
 
@@ -102,5 +111,8 @@ export const listClaudeModels = (driver: {
       })
     );
 
-    return infos.map(toModel);
+    return {
+      models: infos.map(toModel),
+      access: new ModelAccess({ daybreak: "unknown", cvp: cvpAccess(infos) }),
+    };
   });

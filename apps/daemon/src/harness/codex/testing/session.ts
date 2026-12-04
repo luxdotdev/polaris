@@ -67,6 +67,7 @@ export const sessionWith =
     handler: Handler,
     body: (h: Harness) => Effect.Effect<A, unknown>,
     options: {
+      readonly model?: string | null;
       readonly resumeCursor?: string;
       readonly serviceTier?: "default" | "priority";
       readonly permissionMode?: PermissionMode;

@@ -666,9 +666,10 @@ export interface SubscriptionListener<A> {
 
 // ── App events ──────────────────────────────────────────────────────────────
 
-export type Route = "orchestrate" | "review" | "edit" | "data" | "traces" | "requests";
+export type Route = import("./views.ts").ViewId;
 
 export type AppEvent =
+  | { readonly kind: "views"; readonly views: import("./views.ts").ViewsSetting }
   | {
       readonly kind: "keybindings";
       readonly keybindings: import("./keybindingOverrides.ts").KeybindingOverrides;
