@@ -1,16 +1,22 @@
 // -*- mode: Bluespec; -*-
 /**
- * Vulnerabilities (ENG-1085, ADR 0123): the status of one Vulnerability in a Workspace as
- * Sweeps find it, agents record fixes, and the user dismisses and reopens. It becomes Fixed
- * only when a Sweep that started after every standing fix, on another Harness or Model than
- * each of them, no longer finds it; only the user dismisses and reopens; a Dismissed one
- * stays Dismissed when found again; a Fixed one is Open again once a Sweep finds it. The
- * decider is `apps/daemon/src/vulnerabilities/decider.ts`, the rule `checkFix` in the
- * protocol's `vulnerabilities.ts`, the fold `apps/daemon/src/store/vulnerabilities.ts`;
- * README.md, "Vulnerabilities", maps the names.
+ * Vulnerabilities (ENG-1085, ADR 0123): the statuses and Severities of two records of one
+ * flaw in a Workspace, as Sweeps find them, agents record fixes and merge them, and the user
+ * dismisses, reopens and merges. The rules:
+ * - Fixed only when a Sweep that started after every standing fix, and is independent of
+ *   each, no longer finds it. Independent is another Harness, or on one Harness two Models
+ *   both known and different: an unknown Model is never independent.
+ * - Only the user dismisses and reopens; a Dismissed one stays Dismissed when found again.
+ * - A find reopens a Fixed one only from a Sweep started after the one that made it Fixed.
+ * - A merge changes a status only as a reopening would, and never lowers a Severity.
  *
- * A runner is one Harness and Model as a small integer, with one Agent Session each. Sweeps
- * are numbered from 1 in the order they start, as `S-<n>` is.
+ * The decider is `apps/daemon/src/vulnerabilities/decider.ts`, the rules `checkFix`,
+ * `compareModels` and `reopensFixed` in the protocol's `vulnerabilities.ts`, the fold
+ * `apps/daemon/src/store/vulnerabilities.ts`; README.md, "Vulnerabilities", maps the names.
+ *
+ * A runner is a Harness and a Model, with one Agent Session each; Model 0 is unknown (none
+ * set, a default, or an alias the Harness resolves). Sweeps are numbered from 1 in the order
+ * they start, as `S-<n>` is. A Severity is 1 (lowest) to 2.
  */
 module vulnerabilities_model {
   /** A Sweep on the Harness and Model of a fix confirms that fix. */
@@ -21,267 +27,574 @@ module vulnerabilities_model {
   const BUG_AGENT_DISMISSES: bool
   /** A Sweep that finds a Dismissed one makes it Open. */
   const BUG_FIND_REOPENS_DISMISSED: bool
+  /** Models compare as plain values, so an unknown one differs from a known one. */
+  const BUG_UNKNOWN_MODEL_CONFIRMS: bool
+  /** A merge checks no status: the kept record is Open when either was. */
+  const BUG_MERGE_SKIPS_RULES: bool
+  /** A Sweep credited twice keeps its last Severity, not its highest. */
+  const BUG_LAST_CREDIT_WINS: bool
+  /** Any Sweep's find reopens a Fixed one, however early the Sweep started. */
+  const BUG_ANY_FIND_REOPENS: bool
 
-  pure val RUNNERS = Set(0, 1, 2)
-  pure val MAX_SWEEPS = 5
-  pure val MAX_FIXES = 3
+  type Runner = { harness: int, model: int }
 
-  type Sweep = { id: int, runner: int, ended: bool, found: bool }
+  pure val OPUS: Runner = { harness: 0, model: 1 }
+  pure val SONNET: Runner = { harness: 0, model: 2 }
+  /** A session on the first Harness's default: its Model is unknown. */
+  pure val DEFAULTED: Runner = { harness: 0, model: 0 }
+  /** Another Harness, on its default. */
+  pure val CODEX: Runner = { harness: 1, model: 0 }
+  pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX)
+  pure val RECORDS = Set(1, 2)
+  pure val SEVERITIES = Set(1, 2)
+  pure val MAX_SWEEPS = 6
+  pure val MAX_FIXES = 2
+
+  /** `found`: the records it found. */
+  type Sweep = { id: int, runner: Runner, ended: bool, found: Set[int] }
   /** `afterSweep` is the number of the newest Sweep when the fix was recorded. */
-  type Fix = { runner: int, afterSweep: int }
-  type Change = { was: str, now: str, by: str }
-  type Outcome = Nothing | Done | Refused
-  type View = {
+  type Fix = { runner: Runner, afterSweep: int }
+  type Record = {
     /** `none` (not recorded yet), `open`, `fixed` or `dismissed`. */
     status: str,
-    sweeps: List[Sweep],
-    /** The Sweeps that found it. */
-    credits: Set[int],
+    /** Each Sweep that found it, with the Severity it gave. */
+    credits: int -> int,
     fixes: Set[Fix],
     /** The Sweep that made it Fixed; 0 unless Fixed. */
     fixedBy: int,
+    /** The record it was merged into; 0 while it stands. */
+    mergedInto: int,
+    // Ghost: the highest Severity a Sweep ever gave it, or a record merged into it.
+    peak: int,
+  }
+  /**
+   * A status change: who made it (`user`, `agent`, or `sweep` for a find or a finish), the
+   * Sweep whose find it rests on, and the Sweep that had made the record Fixed (0: none).
+   */
+  type Change = { record: int, was: str, now: str, by: str, sweep: int, fixedBy: int }
+  type Outcome = Nothing | Done | Refused
+  type View = {
+    records: int -> Record,
+    sweeps: List[Sweep],
     last: Outcome,
-    // Ghosts: every status change with who made it (`user`, `agent` or `sweep`), and for
-    // each time it became Fixed, the Sweep and the fixes that stood then.
+    // Ghosts: every status change; for each time one became Fixed, the Sweep and the fixes
+    // that stood; why a Sweep that no longer found one left it Open; a find that reopened nothing.
     changes: Set[Change],
-    confirmed: Set[{ sweep: int, runner: int, fixes: Set[Fix] }],
+    confirmed: Set[{ sweep: int, runner: Runner, fixes: Set[Fix] }],
+    leftOpen: Set[str],
+    lateFind: bool,
   }
 
   type Event =
     /** `sweep_start` by a runner's session. */
-    | Start(int)
+    | Start(Runner)
     /** `vulnerability_record` in the runner's running Sweep: recorded, or found again. */
-    | Find(int)
+    | Find({ runner: Runner, record: int, severity: int })
     /** `vulnerability_update { fix }` by a runner's session. */
-    | RecordFix(int)
-    /** `sweep_finish`, naming it in `noLongerFinds` or not. */
-    | Finish({ runner: int, noLongerFinds: bool })
+    | RecordFix({ runner: Runner, record: int })
+    /** `sweep_finish`; `gone` is the record in `noLongerFinds`, or 0. */
+    | Finish({ runner: Runner, gone: int })
     /** `vulnerabilities.dismiss`, or an agent trying the same. */
-    | Dismiss(str)
-    | Reopen(str)
+    | Dismiss({ by: str, record: int })
+    | Reopen({ by: str, record: int })
+    /** `vulnerabilities.merge`, or `vulnerability_update { duplicateOf }`. */
+    | Merge({ by: str, dup: int, into: int })
 
+  pure val blank: Record = {
+    status: "none", credits: Map(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0,
+  }
   pure val empty: View = {
-    status: "none", sweeps: [], credits: Set(), fixes: Set(), fixedBy: 0, last: Nothing,
-    changes: Set(), confirmed: Set(),
+    records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
+    changes: Set(), confirmed: Set(), leftOpen: Set(), lateFind: false,
   }
 
-  pure def running(v: View, runner: int): List[Sweep] =
+  pure def highest(a: int, b: int): int = if (a > b) a else b
+  pure def running(v: View, runner: Runner): List[Sweep] =
     v.sweeps.select(s => s.runner == runner and not(s.ended))
-  pure def lastFound(v: View): int = v.credits.fold(0, (highest, c) => if (c > highest) c else highest)
+  /** The record an id names now: itself, or the one it was merged into. */
+  pure def named(v: View, id: int): int =
+    if (v.records.get(id).mergedInto > 0) v.records.get(id).mergedInto else id
+  pure def lastFound(r: Record): int = r.credits.keys().fold(0, (latest, s) => highest(latest, s))
+  /** `highestSeverity`: the highest any credited Sweep gave. */
+  pure def severity(r: Record): int =
+    r.credits.keys().fold(0, (most, s) => highest(most, r.credits.get(s)))
   /** `standingFixes`: the fixes recorded since a Sweep last found it. */
-  pure def standing(v: View): Set[Fix] = v.fixes.filter(f => f.afterSweep >= lastFound(v))
+  pure def standing(r: Record): Set[Fix] = r.fixes.filter(f => f.afterSweep >= lastFound(r))
+
+  /** `compareModels` is `distinct`, or the Harnesses differ. */
+  pure def independent(a: Runner, b: Runner): bool =
+    a.harness != b.harness or (a.model > 0 and b.model > 0 and a.model != b.model)
+  /** What the decider takes for independent. */
+  pure def passes(a: Runner, b: Runner): bool =
+    if (BUG_SAME_RUNNER_CONFIRMS) true
+    else if (BUG_UNKNOWN_MODEL_CONFIRMS) a != b
+    else independent(a, b)
   /** `checkFix` is `verified`. */
-  pure def verified(v: View, s: Sweep): bool = and {
-    BUG_NO_FIX_NEEDED or standing(v).size() > 0,
-    standing(v).forall(f => f.afterSweep < s.id),
-    BUG_SAME_RUNNER_CONFIRMS or standing(v).forall(f => f.runner != s.runner),
+  pure def verified(r: Record, s: Sweep): bool = and {
+    BUG_NO_FIX_NEEDED or standing(r).size() > 0,
+    standing(r).forall(f => f.afterSweep < s.id),
+    standing(r).forall(f => passes(f.runner, s.runner)),
   }
+  /** `checkFix` otherwise: why the Sweep leaves it Open. */
+  pure def unverified(r: Record, s: Sweep): str =
+    if (standing(r).size() == 0) "no-fix"
+    else if (standing(r).exists(f => f.afterSweep >= s.id)) "not-later"
+    else if (standing(r).exists(f => f.runner == s.runner and f.runner.model > 0)) "same-harness-and-model"
+    else "unknown-model"
+
+  /** `joinCredits`: a Sweep credited twice keeps the higher Severity. */
+  pure def credit(credits: int -> int, sweep: int, given: int): int -> int =
+    if (credits.keys().contains(sweep) and credits.get(sweep) > given and not(BUG_LAST_CREDIT_WINS)) credits
+    else credits.put(sweep, given)
+  pure def joined(dup: int -> int, into: int -> int): int -> int =
+    into.keys().fold(dup, (held, s) => credit(held, s, into.get(s)))
+
   pure def refused(v: View): View = { ...v, last: Refused }
-  pure def moved(v: View, now: str, by: str): View =
-    { ...v, status: now, changes: v.changes.union(Set({ was: v.status, now: now, by: by })), last: Done }
+  pure def withRecord(v: View, id: int, r: Record): View = { ...v, records: v.records.set(id, r) }
   pure def withSweep(v: View, changed: Sweep): View =
     { ...v, sweeps: v.sweeps.foldl([], (acc, s) => acc.append(if (s.id == changed.id) changed else s)) }
+  /** The status change of one record, noted with who made it and the find it rests on. */
+  pure def moved(v: View, id: int, now: str, by: str, sweep: int): View = {
+    val r = v.records.get(id)
+    {
+      ...v,
+      records: v.records.set(id, { ...r, status: now, fixedBy: if (now == "fixed") sweep else 0 }),
+      changes: v.changes.union(Set({ record: id, was: r.status, now: now, by: by, sweep: sweep, fixedBy: r.fixedBy })),
+      last: Done,
+    }
+  }
 
   /** One running Sweep per session. */
-  pure def start(v: View, runner: int): View =
+  pure def start(v: View, runner: Runner): View =
     if (running(v, runner).length() > 0 or v.sweeps.length() >= MAX_SWEEPS) refused(v)
     else {
       ...v,
-      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: false }),
+      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: Set() }),
       last: Done,
     }
 
-  /** The Sweep is credited whatever the status; only a Fixed one changes status. */
-  pure def find(v: View, runner: int): View =
+  /**
+   * The Sweep is credited whatever the status. A Fixed one reopens only when the Sweep
+   * started after the one that made it Fixed (`reopensFixed`); a Dismissed one never.
+   */
+  pure def find(v: View, runner: Runner, record: int, given: int): View =
     if (running(v, runner).length() == 0) refused(v)
     else {
       val s = running(v, runner)[0]
-      val credited = withSweep({ ...v, credits: v.credits.union(Set(s.id)), last: Done }, { ...s, found: true })
-      if (v.status == "none") moved(credited, "open", "sweep")
-      else if (v.status == "fixed") moved({ ...credited, fixedBy: 0 }, "open", "sweep")
-      else if (v.status == "dismissed" and BUG_FIND_REOPENS_DISMISSED) moved(credited, "open", "sweep")
+      val id = named(v, record)
+      val r = v.records.get(id)
+      val credited = withSweep(
+        withRecord({ ...v, last: Done }, id, { ...r, credits: credit(r.credits, s.id, given), peak: highest(r.peak, given) }),
+        { ...s, found: s.found.union(Set(id)) }
+      )
+      if (r.status == "none") moved(credited, id, "open", "sweep", s.id)
+      else if (r.status == "fixed" and (s.id > r.fixedBy or BUG_ANY_FIND_REOPENS)) moved(credited, id, "open", "sweep", s.id)
+      else if (r.status == "fixed") { ...credited, lateFind: true }
+      else if (r.status == "dismissed" and BUG_FIND_REOPENS_DISMISSED) moved(credited, id, "open", "sweep", s.id)
       else credited
     }
 
   /** A fix never changes the status. */
-  pure def recordFix(v: View, runner: int): View =
-    if (v.status != "open" or v.fixes.size() >= MAX_FIXES) refused(v)
-    else { ...v, fixes: v.fixes.union(Set({ runner: runner, afterSweep: v.sweeps.length() })), last: Done }
+  pure def recordFix(v: View, runner: Runner, record: int): View = {
+    val id = named(v, record)
+    val r = v.records.get(id)
+    if (r.status != "open" or r.fixes.size() >= MAX_FIXES) refused(v)
+    else withRecord({ ...v, last: Done }, id, { ...r, fixes: r.fixes.union(Set({ runner: runner, afterSweep: v.sweeps.length() })) })
+  }
 
   /** A Sweep can't both find it and no longer find it; one not Open is left as it is. */
-  pure def finish(v: View, runner: int, noLongerFinds: bool): View =
+  pure def finish(v: View, runner: Runner, gone: int): View =
     if (running(v, runner).length() == 0) refused(v)
     else {
       val s = running(v, runner)[0]
       val ended = withSweep({ ...v, last: Done }, { ...s, ended: true })
-      if (noLongerFinds and s.found) refused(v)
-      else if (noLongerFinds and v.status == "open" and verified(v, s))
+      val id = if (gone == 0) 0 else named(v, gone)
+      if (id == 0) ended
+      else if (s.found.contains(id)) refused(v)
+      else if (v.records.get(id).status != "open") ended
+      else if (verified(v.records.get(id), s))
         moved(
-          { ...ended, fixedBy: s.id, confirmed: v.confirmed.union(Set({ sweep: s.id, runner: s.runner, fixes: standing(v) })) },
-          "fixed", "sweep"
+          { ...ended, confirmed: v.confirmed.union(Set({ sweep: s.id, runner: s.runner, fixes: standing(v.records.get(id)) })) },
+          id, "fixed", "sweep", s.id
         )
-      else ended
+      else { ...ended, leftOpen: v.leftOpen.union(Set(unverified(v.records.get(id), s))) }
     }
 
-  pure def dismiss(v: View, by: str): View =
-    if ((by == "user" or BUG_AGENT_DISMISSES) and v.status == "open") moved(v, "dismissed", by) else refused(v)
+  pure def dismiss(v: View, by: str, record: int): View =
+    if ((by == "user" or BUG_AGENT_DISMISSES) and v.records.get(named(v, record)).status == "open")
+      moved(v, named(v, record), "dismissed", by, 0)
+    else refused(v)
 
-  /** By hand only from Dismissed: a Fixed one waits for a Sweep to find it. */
-  pure def reopen(v: View, by: str): View =
-    if (by == "user" and v.status == "dismissed") moved(v, "open", by) else refused(v)
+  /** By hand only from Dismissed: a Fixed one waits for a later Sweep to find it. */
+  pure def reopen(v: View, by: str, record: int): View =
+    if (by == "user" and v.records.get(named(v, record)).status == "dismissed")
+      moved(v, named(v, record), "open", by, 0)
+    else refused(v)
+
+  /**
+   * `mergeReopens`: records of one status merge freely. A Dismissed one merges with another
+   * status for the user alone, never with a Fixed one; an Open and a Fixed one merge only
+   * when a Sweep started after the fix was confirmed found the Open one. The result is Open.
+   */
+  pure def mergeable(by: str, f: Record, t: Record): bool = {
+    val open = if (f.status == "open") f else t
+    val fixed = if (f.status == "fixed") f else t
+    if (BUG_MERGE_SKIPS_RULES or f.status == t.status) true
+    else if (f.status == "dismissed" or t.status == "dismissed")
+      by == "user" and f.status != "fixed" and t.status != "fixed"
+    else lastFound(open) > fixed.fixedBy
+  }
+
+  /** `into` takes what `dup` holds; `dup` points at it. Both records' changes are noted. */
+  pure def merge(v: View, by: str, dup: int, into: int): View = {
+    val f = v.records.get(dup)
+    val t = v.records.get(into)
+    if (dup == into or f.mergedInto > 0 or t.mergedInto > 0 or f.status == "none" or t.status == "none") refused(v)
+    else if (not(mergeable(by, f, t))) refused(v)
+    else {
+      val now = if (f.status == "open" or t.status == "open") "open" else t.status
+      val found = lastFound(if (f.status == "open") f else t)
+      val kept = {
+        status: now, credits: joined(f.credits, t.credits), fixes: f.fixes.union(t.fixes),
+        fixedBy: if (now == "fixed") t.fixedBy else 0, mergedInto: 0, peak: highest(f.peak, t.peak),
+      }
+      val noted = Set(
+        { record: dup, was: f.status, now: now, by: by, sweep: found, fixedBy: f.fixedBy },
+        { record: into, was: t.status, now: now, by: by, sweep: found, fixedBy: t.fixedBy },
+      ).filter(c => c.was != c.now)
+      {
+        ...v,
+        records: v.records.set(into, kept).set(dup, { ...f, mergedInto: into }),
+        sweeps: v.sweeps.foldl([], (acc, s) =>
+          acc.append(if (s.found.contains(dup)) { ...s, found: s.found.exclude(Set(dup)).union(Set(into)) } else s)),
+        changes: v.changes.union(noted),
+        last: Done,
+      }
+    }
+  }
 
   pure def apply(v: View, e: Event): View = match e {
     | Start(runner) => start(v, runner)
-    | Find(runner) => find(v, runner)
-    | RecordFix(runner) => recordFix(v, runner)
-    | Finish(f) => finish(v, f.runner, f.noLongerFinds)
-    | Dismiss(by) => dismiss(v, by)
-    | Reopen(by) => reopen(v, by)
+    | Find(f) => find(v, f.runner, f.record, f.severity)
+    | RecordFix(f) => recordFix(v, f.runner, f.record)
+    | Finish(f) => finish(v, f.runner, f.gone)
+    | Dismiss(d) => dismiss(v, d.by, d.record)
+    | Reopen(r) => reopen(v, r.by, r.record)
+    | Merge(m) => merge(v, m.by, m.dup, m.into)
   }
 
   var view: View
   action init = view' = empty
   action publish(e: Event): bool = view' = apply(view, e)
+  // `kind` weights the events: starting, finding and finishing Sweeps come up most.
   action step = {
     nondet runner = RUNNERS.oneOf()
-    nondet gone = Set(true, false).oneOf()
+    nondet record = RECORDS.oneOf()
+    nondet other = RECORDS.oneOf()
+    nondet given = SEVERITIES.oneOf()
+    nondet gone = Set(0, 1, 2).oneOf()
     nondet by = Set("user", "agent").oneOf()
-    nondet e = Set(
-      Start(runner), Find(runner), RecordFix(runner),
-      Finish({ runner: runner, noLongerFinds: gone }), Dismiss(by), Reopen(by),
-    ).oneOf()
+    nondet kind = 0.to(13).oneOf()
+    val e =
+      if (kind < 3) Start(runner)
+      else if (kind < 6) Find({ runner: runner, record: record, severity: given })
+      else if (kind < 8) RecordFix({ runner: runner, record: record })
+      else if (kind < 11) Finish({ runner: runner, gone: gone })
+      else if (kind == 11) Dismiss({ by: by, record: record })
+      else if (kind == 12) Reopen({ by: by, record: record })
+      else Merge({ by: by, dup: record, into: other })
     publish(e)
   }
 
-  /** Fixed only by a Sweep later than every standing fix and on another runner than each. */
+  pure val STANDING = Set(1, 2)
+  val live = STANDING.filter(id => view.records.get(id).mergedInto == 0)
+
+  /** Fixed only by a Sweep later than every standing fix and independent of each. */
   val fixedIsConfirmed = view.confirmed.forall(c => and {
     c.fixes.size() > 0,
-    c.fixes.forall(f => f.afterSweep < c.sweep and f.runner != c.runner),
+    c.fixes.forall(f => f.afterSweep < c.sweep and independent(f.runner, c.runner)),
   })
+  /** Nothing but a Sweep's finish makes one Fixed: no merge does. */
   val fixedOnlyBySweep = view.changes.forall(c => c.now == "fixed" implies (c.by == "sweep" and c.was == "open"))
-  /** Only the user dismisses, and only an Open one. */
+  /** Only the user dismisses, and only an Open one: no merge dismisses. */
   val onlyUserDismisses = view.changes.forall(c => c.now == "dismissed" implies (c.by == "user" and c.was == "open"))
-  /** A Dismissed one stays Dismissed until the user reopens it. */
+  /** A Dismissed one stays Dismissed until the user reopens it, by hand or by merging. */
   val dismissedStays = view.changes.forall(c => c.was == "dismissed" implies (c.by == "user" and c.now == "open"))
-  /** A Fixed one is Open again only because a Sweep found it. */
-  val fixedReopensWhenFound = view.changes.forall(c => c.was == "fixed" implies (c.by == "sweep" and c.now == "open"))
-  val fixedHasItsSweep = (view.status == "fixed") iff (view.fixedBy > 0)
+  /** A Fixed one is Open again only on a find by a Sweep started after the one that fixed it. */
+  val fixedReopensOnLaterFind = view.changes.forall(c => c.was == "fixed" implies (c.now == "open" and c.sweep > c.fixedBy))
+  /** No record and no merge lowers a Severity. */
+  val severityNeverDrops = live.forall(id => severity(view.records.get(id)) == view.records.get(id).peak)
+  val fixedHasItsSweep = live.forall(id => (view.records.get(id).status == "fixed") iff (view.records.get(id).fixedBy > 0))
   val oneRunningEach = RUNNERS.forall(r => running(view, r).length() <= 1)
 
   val safety = all {
-    fixedIsConfirmed, fixedOnlyBySweep, onlyUserDismisses, dismissedStays, fixedReopensWhenFound,
-    fixedHasItsSweep, oneRunningEach,
+    fixedIsConfirmed, fixedOnlyBySweep, onlyUserDismisses, dismissedStays, fixedReopensOnLaterFind,
+    severityNeverDrops, fixedHasItsSweep, oneRunningEach,
   }
 
   // States the simulation must reach, or `safety` proves little.
-  val witnessFixed = view.status == "fixed"
-  val witnessFoundAgain = view.changes.exists(c => c.was == "fixed")
-  val witnessDismissedFound = view.status == "dismissed" and view.credits.size() >= 2
+  val witnessFixed = live.exists(id => view.records.get(id).status == "fixed")
+  val witnessFoundAgain = view.changes.exists(c => c.was == "fixed" and c.by == "sweep")
+  val witnessDismissedFound = live.exists(id =>
+    view.records.get(id).status == "dismissed" and view.records.get(id).credits.keys().size() >= 2)
   val witnessReopened = view.changes.exists(c => c.was == "dismissed")
-  val witnessUnconfirmed = view.status == "open" and view.fixes.size() > 0 and view.sweeps.length() >= 3
+  val witnessUnknownModel = view.leftOpen.contains("unknown-model")
+  val witnessSameModel = view.leftOpen.contains("same-harness-and-model")
+  val witnessLateFind = view.lateFind
+  val witnessMerged = STANDING.exists(id => view.records.get(id).mergedInto > 0)
+  val witnessMergeReopened = view.changes.exists(c => c.was != "open" and c.now == "open" and c.by != "sweep" and c.sweep > 0)
+  val witnessDisagreement = live.exists(id =>
+    view.records.get(id).credits.keys().exists(s => view.records.get(id).credits.get(s) < severity(view.records.get(id))))
 }
 
 module vulnerabilities {
-  import vulnerabilities_model(BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false).*
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
 
-  run fixedNeedsAnotherRunnerTest = init
-    .then(publish(Start(0))).then(publish(Find(0))).expect(view.status == "open")
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(RecordFix(0))).expect(view.status == "open")
-    .then(publish(Start(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: true }))).expect(view.status == "open")
-    .then(publish(Start(1)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true })))
-    .expect(view.status == "fixed" and view.fixedBy == 3 and safety)
+  pure def found(runner: Runner, record: int): Event = Find({ runner: runner, record: record, severity: 2 })
+  pure def swept(runner: Runner, gone: int): Event = Finish({ runner: runner, gone: gone })
+  pure def fixedBy(runner: Runner): Event = RecordFix({ runner: runner, record: 1 })
+  def status(id: int): str = view.records.get(id).status
 
-  run noFixStaysOpenTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(Start(1)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true })))
-    .expect(view.status == "open" and view.last == Done and safety)
+  /** Record 1, found by an Opus session's Sweep 1, which finished. */
+  run recorded = init
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 1))).expect(status(1) == "open")
+    .then(publish(swept(OPUS, 0)))
 
-  run sweepStartedBeforeTheFixCantConfirmTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(Start(1)))
-    .then(publish(RecordFix(0)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true }))).expect(view.status == "open")
-    .then(publish(Start(2)))
-    .then(publish(Finish({ runner: 2, noLongerFinds: true })))
-    .expect(view.status == "fixed" and view.fixedBy == 3 and safety)
+  /** Record 1 Fixed by Sweep 2, and record 2 Open, found only by Sweep 1. */
+  run fixedAndOpen = init
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 1))).then(publish(found(OPUS, 2)))
+    .then(publish(swept(OPUS, 0)))
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
 
-  run foundAgainTheOldFixNoLongerStandsTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(RecordFix(0)))
-    .then(publish(Start(1)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true }))).expect(view.status == "fixed")
-    .then(publish(Reopen("user"))).expect(view.last == Refused and view.status == "fixed")
-    .then(publish(Start(2))).then(publish(Find(2)))
-    .expect(view.status == "open" and view.fixedBy == 0)
-    .then(publish(Finish({ runner: 2, noLongerFinds: false })))
-    .then(publish(Start(1)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true })))
-    .expect(view.status == "open" and safety)
+  run fixedNeedsAnotherModelOrHarnessTest = recorded
+    .then(publish(fixedBy(OPUS))).expect(status(1) == "open")
+    .then(publish(Start(OPUS)))
+    .then(publish(swept(OPUS, 1)))
+    .expect(status(1) == "open" and view.leftOpen == Set("same-harness-and-model"))
+    .then(publish(Start(SONNET)))
+    .then(publish(swept(SONNET, 1)))
+    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3 and safety)
+
+  run unknownModelNeverConfirmsOnItsHarnessTest = recorded
+    .then(publish(fixedBy(DEFAULTED)))
+    .then(publish(Start(OPUS)))
+    .then(publish(swept(OPUS, 1)))
+    .expect(status(1) == "open" and view.leftOpen == Set("unknown-model"))
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(DEFAULTED)))
+    .then(publish(swept(DEFAULTED, 1))).expect(status(1) == "open")
+    .then(publish(Start(CODEX)))
+    .then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "fixed" and safety)
+
+  run noFixStaysOpenTest = recorded
+    .then(publish(Start(CODEX)))
+    .then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "open" and view.last == Done and view.leftOpen == Set("no-fix") and safety)
+
+  run sweepStartedBeforeTheFixCantConfirmTest = recorded
+    .then(publish(Start(CODEX)))
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "open" and view.leftOpen == Set("not-later"))
+    .then(publish(Start(SONNET)))
+    .then(publish(swept(SONNET, 1)))
+    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3 and safety)
+
+  run foundAgainTheOldFixNoLongerStandsTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX)))
+    .then(publish(swept(CODEX, 1))).expect(status(1) == "fixed")
+    .then(publish(Reopen({ by: "user", record: 1 }))).expect(view.last == Refused and status(1) == "fixed")
+    .then(publish(Start(SONNET))).then(publish(found(SONNET, 1)))
+    .expect(status(1) == "open" and view.records.get(1).fixedBy == 0)
+    .then(publish(swept(SONNET, 0)))
+    .then(publish(Start(CODEX)))
+    .then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "open" and safety)
+
+  run sweepStartedBeforeTheFixWasConfirmedLeavesItFixedTest = recorded
+    .then(publish(Start(SONNET)))
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX)))
+    .then(publish(swept(CODEX, 1))).expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3)
+    .then(publish(found(SONNET, 1)))
+    .expect(status(1) == "fixed" and view.lateFind and view.records.get(1).credits.keys() == Set(1, 2))
+    .then(publish(swept(SONNET, 0)))
+    .then(publish(Start(SONNET))).then(publish(found(SONNET, 1)))
+    .expect(status(1) == "open" and safety)
 
   run onlyTheUserDismissesTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Dismiss("agent"))).expect(view.last == Refused and view.status == "open")
-    .then(publish(Dismiss("user"))).expect(view.status == "dismissed")
-    .then(publish(Start(1))).then(publish(Find(1)))
-    .expect(view.status == "dismissed" and view.credits == Set(1, 2))
-    .then(publish(Reopen("agent"))).expect(view.last == Refused)
-    .then(publish(Reopen("user"))).expect(view.status == "open" and safety)
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 1)))
+    .then(publish(Dismiss({ by: "agent", record: 1 }))).expect(view.last == Refused and status(1) == "open")
+    .then(publish(Dismiss({ by: "user", record: 1 }))).expect(status(1) == "dismissed")
+    .then(publish(Start(CODEX))).then(publish(found(CODEX, 1)))
+    .expect(status(1) == "dismissed" and view.records.get(1).credits.keys() == Set(1, 2))
+    .then(publish(Reopen({ by: "agent", record: 1 }))).expect(view.last == Refused)
+    .then(publish(Reopen({ by: "user", record: 1 }))).expect(status(1) == "open" and safety)
 
   run findingItContradictsNoLongerFindingItTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: true })))
-    .expect(view.last == Refused and running(view, 0).length() == 1 and safety)
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 1)))
+    .then(publish(swept(OPUS, 1)))
+    .expect(view.last == Refused and running(view, OPUS).length() == 1 and safety)
+
+  run onlyTheUserMergesADismissedOneTest = init
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 1))).then(publish(found(OPUS, 2)))
+    .then(publish(Dismiss({ by: "user", record: 1 })))
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 }))).expect(view.last == Refused)
+    .then(publish(Merge({ by: "agent", dup: 1, into: 2 })))
+    .expect(view.last == Refused and status(1) == "dismissed" and status(2) == "open")
+    .then(publish(Merge({ by: "user", dup: 2, into: 1 })))
+    .expect(status(1) == "open" and view.records.get(2).mergedInto == 1 and safety)
+
+  run mergeReopensFixedOnlyAfterALaterFindTest = fixedAndOpen
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 }))).expect(view.last == Refused)
+    .then(publish(Merge({ by: "user", dup: 1, into: 2 })))
+    .expect(view.last == Refused and status(1) == "fixed" and status(2) == "open")
+    .then(publish(Start(SONNET))).then(publish(found(SONNET, 2)))
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .expect(status(1) == "open" and view.records.get(1).fixedBy == 0 and safety)
+
+  run fixedAndDismissedNeverMergeTest = fixedAndOpen
+    .then(publish(Dismiss({ by: "user", record: 2 })))
+    .then(publish(Merge({ by: "user", dup: 2, into: 1 }))).expect(view.last == Refused)
+    .then(publish(Merge({ by: "user", dup: 1, into: 2 })))
+    .expect(view.last == Refused and status(1) == "fixed" and status(2) == "dismissed" and safety)
+
+  run mergeKeepsTheHigherSeverityTest = init
+    .then(publish(Start(OPUS)))
+    .then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Find({ runner: OPUS, record: 2, severity: 1 })))
+    .then(publish(Merge({ by: "agent", dup: 1, into: 2 })))
+    .expect(severity(view.records.get(2)) == 2 and view.records.get(2).credits == Map(1 -> 2))
+    .then(publish(Find({ runner: OPUS, record: 2, severity: 1 })))
+    .expect(severity(view.records.get(2)) == 2 and safety)
 }
 
 /** The fixer's own Harness and Model confirms its fix. */
 module vulnerabilities_same_runner_mutant {
-  import vulnerabilities_model(BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false).*
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
 
   run confirmsItsOwnFixTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(RecordFix(0)))
-    .then(publish(Start(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: true })))
-    .expect(view.status == "fixed" and not(safety))
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(RecordFix({ runner: OPUS, record: 1 })))
+    .then(publish(Start(OPUS)))
+    .then(publish(Finish({ runner: OPUS, gone: 1 })))
+    .expect(view.records.get(1).status == "fixed" and not(safety))
 }
 
 /** No longer finding it is enough: Fixed with no fix recorded. */
 module vulnerabilities_no_fix_mutant {
-  import vulnerabilities_model(BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false).*
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
 
   run fixedWithoutAFixTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Finish({ runner: 0, noLongerFinds: false })))
-    .then(publish(Start(1)))
-    .then(publish(Finish({ runner: 1, noLongerFinds: true })))
-    .expect(view.status == "fixed" and not(safety))
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(Start(CODEX)))
+    .then(publish(Finish({ runner: CODEX, gone: 1 })))
+    .expect(view.records.get(1).status == "fixed" and not(safety))
 }
 
 /** An agent dismisses. */
 module vulnerabilities_agent_dismisses_mutant {
-  import vulnerabilities_model(BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false).*
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
 
   run agentDismissesTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Dismiss("agent")))
-    .expect(view.status == "dismissed" and not(safety))
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Dismiss({ by: "agent", record: 1 })))
+    .expect(view.records.get(1).status == "dismissed" and not(safety))
 }
 
 /** A Sweep that finds a Dismissed one overrules the user. */
 module vulnerabilities_find_reopens_mutant {
-  import vulnerabilities_model(BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true).*
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
 
   run findOverrulesTheUserTest = init
-    .then(publish(Start(0))).then(publish(Find(0)))
-    .then(publish(Dismiss("user")))
-    .then(publish(Start(1))).then(publish(Find(1)))
-    .expect(view.status == "open" and not(safety))
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Dismiss({ by: "user", record: 1 })))
+    .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 1, severity: 2 })))
+    .expect(view.records.get(1).status == "open" and not(safety))
+}
+
+/** Review finding 1: a fix on an unknown Model is confirmed by a known Model of its Harness. */
+module vulnerabilities_unknown_model_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
+
+  run unknownModelConfirmsTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(RecordFix({ runner: DEFAULTED, record: 1 })))
+    .then(publish(Start(OPUS)))
+    .then(publish(Finish({ runner: OPUS, gone: 1 })))
+    .expect(view.records.get(1).status == "fixed" and not(safety))
+}
+
+/** Review finding 2: an agent's merge reopens a Dismissed record. */
+module vulnerabilities_merge_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false
+  ).*
+
+  run mergeUndoesTheDismissalTest = init
+    .then(publish(Start(OPUS)))
+    .then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Find({ runner: OPUS, record: 2, severity: 2 })))
+    .then(publish(Dismiss({ by: "user", record: 1 })))
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .expect(view.records.get(1).status == "open" and not(safety))
+}
+
+/** Review finding 3: merging a Sweep's two records keeps the kept one's lower Severity. */
+module vulnerabilities_last_credit_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false
+  ).*
+
+  run mergeLowersTheSeverityTest = init
+    .then(publish(Start(OPUS)))
+    .then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Find({ runner: OPUS, record: 2, severity: 1 })))
+    .then(publish(Merge({ by: "agent", dup: 1, into: 2 })))
+    .expect(severity(view.records.get(2)) == 1 and not(safety))
+}
+
+/** Review finding 4: a Sweep that started before the fix was confirmed reopens it. */
+module vulnerabilities_any_find_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true
+  ).*
+
+  run earlierSweepReopensTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(Start(SONNET)))
+    .then(publish(RecordFix({ runner: OPUS, record: 1 })))
+    .then(publish(Start(CODEX)))
+    .then(publish(Finish({ runner: CODEX, gone: 1 })))
+    .then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
+    .expect(view.records.get(1).status == "open" and not(safety))
 }
