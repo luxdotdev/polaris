@@ -108,7 +108,7 @@ export const prepareVerdict = Effect.fnUntraced(function* (
   if (!inspection.accept) return nothing;
 
   // Evidence first: receipts that don't resolve leave the lead branch as it is.
-  const unproven = unevidenced(yield* checks(attempt), claim.receipts);
+  const unproven = unevidenced(graph, attempt, yield* checks(attempt));
 
   if (unproven !== null) return { ...nothing, inspectorMerge: { refusal: unproven } };
 
