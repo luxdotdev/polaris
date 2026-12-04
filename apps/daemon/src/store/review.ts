@@ -102,6 +102,7 @@ const patchFinding = (finding: RiskFinding, change: Partial<typeof RiskFinding.T
     suggestion: finding.suggestion,
     status: finding.status,
     resolution: finding.resolution,
+    vulnerabilityId: finding.vulnerabilityId,
     ...change,
   });
 

@@ -40,6 +40,11 @@ import { carriedBy, type CommentEvent, foldComment } from "./comments.ts";
 import { foldQueuedTurn, leftQueue, type QueuedTurnEvent } from "./queuedTurns.ts";
 import { foldConstellation, graphEvent, type ConstellationRecord } from "./constellation.ts";
 import { purgeWorkspace } from "./removal.ts";
+import {
+  foldVulnerabilities,
+  type VulnerabilityBooks,
+  type VulnerabilityEvent,
+} from "./vulnerabilities.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
 import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
@@ -81,7 +86,11 @@ export interface ReadModel {
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
+  /** Each Workspace's Vulnerabilities and Sweeps (`vulnerabilities.ts`); absent when none has any. */
+  readonly vulnerabilities?: VulnerabilityBooks;
 }
+
+const NO_BOOKS: VulnerabilityBooks = new Map();
 
 export const emptyModel: ReadModel = {
   sequence: 0,
@@ -370,6 +379,15 @@ const foldQueuedTurnEvent =
   ({ model, at }) =>
     foldQueuedTurn(model, event, at);
 
+const foldVulnerabilityEvent =
+  (event: VulnerabilityEvent): Reducer =>
+  ({ model, at }) => {
+    const before = model.vulnerabilities ?? NO_BOOKS;
+    const vulnerabilities = foldVulnerabilities(before, event, at);
+
+    return vulnerabilities === before ? model : { ...model, vulnerabilities };
+  };
+
 const foldCommentEvent =
   (event: CommentEvent): Reducer =>
   ({ model, at }) =>
@@ -594,16 +612,16 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   TurnQueued: foldQueuedTurnEvent,
   QueuedTurnEdited: foldQueuedTurnEvent,
   QueuedTurnCancelled: foldQueuedTurnEvent,
-  SweepStarted: () => keep,
-  SweepFinished: () => keep,
-  VulnerabilityRecorded: () => keep,
-  VulnerabilityFound: () => keep,
-  VulnerabilityUpdated: () => keep,
-  VulnerabilityDismissalProposed: () => keep,
-  VulnerabilityDismissed: () => keep,
-  VulnerabilityReopened: () => keep,
-  VulnerabilityFixed: () => keep,
-  VulnerabilitiesMerged: () => keep,
+  SweepStarted: foldVulnerabilityEvent,
+  SweepFinished: foldVulnerabilityEvent,
+  VulnerabilityRecorded: foldVulnerabilityEvent,
+  VulnerabilityFound: foldVulnerabilityEvent,
+  VulnerabilityUpdated: foldVulnerabilityEvent,
+  VulnerabilityDismissalProposed: foldVulnerabilityEvent,
+  VulnerabilityDismissed: foldVulnerabilityEvent,
+  VulnerabilityReopened: foldVulnerabilityEvent,
+  VulnerabilityFixed: foldVulnerabilityEvent,
+  VulnerabilitiesMerged: foldVulnerabilityEvent,
 });
 
 export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
