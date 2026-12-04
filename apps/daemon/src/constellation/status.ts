@@ -17,7 +17,14 @@ import { type HostSlots, phaseOf, phaseText, slotLine, workerLine } from "./slot
 import { heldWait } from "./waiting.ts";
 import { userName } from "./userName.ts";
 import { sharedFilesWarning } from "./sharedFiles.ts";
-import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
+import { agreementLines } from "./sweeps/index.ts";
+import {
+  eventTask,
+  statusScope,
+  type StatusHeld,
+  type StatusScope,
+  type StatusView,
+} from "./statusView.ts";
 
 export const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
   `  Kind: ${task.kind} · parent: ${task.parent ?? "none"} · group: ${task.group ?? "none"}`,
@@ -131,7 +138,8 @@ const taskLines = (
   record: ConstellationRecord,
   task: Task,
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
-  host?: HostSlots
+  host?: HostSlots,
+  held?: StatusHeld
 ): ReadonlyArray<string> => {
   const graph = record.graph;
   const lines: Array<string> = [];
@@ -140,6 +148,12 @@ const taskLines = (
   lines.push(
     `${task.id} · ${task.title} · ${task.kind} · ${projection.state} · task revision ${task.revision}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
   );
+
+  if (held?.tasks.has(task.id) === true)
+    return [
+      ...lines,
+      `  Another pair of ${task.parent ?? "your review Task"}: its work is held from you until ${task.parent ?? "it"} settles.`,
+    ];
 
   if (attempt !== undefined) {
     lines.push(
@@ -161,6 +175,12 @@ const taskLines = (
   }
 
   lines.push(...rejectionLines(record, task));
+
+  lines.push(
+    ...(held?.agreement(task.id) === true
+      ? [`  Agreement: held from ${task.id}'s pairs until it settles.`]
+      : agreementLines(task, host?.agreements))
+  );
 
   return lines;
 };
@@ -187,7 +207,8 @@ const treeLines = (
   record: ConstellationRecord,
   scope: StatusScope | null,
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
-  host?: HostSlots
+  host?: HostSlots,
+  held?: StatusHeld
 ): ReadonlyArray<string> => {
   const lines: Array<string> = [];
   const shown = (task: Task) => scope === null || scope.shown(task.id);
@@ -202,7 +223,7 @@ const treeLines = (
 
   const append = (task: Task, depth: number) => {
     lines.push(
-      ...taskLines(record, task, sessions, host).map((line) => `${"  ".repeat(depth)}${line}`)
+      ...taskLines(record, task, sessions, host, held).map((line) => `${"  ".repeat(depth)}${line}`)
     );
 
     for (const child of childTasks(record.graph.tasks, task.id).filter(shown))
@@ -241,7 +262,7 @@ export const statusOutline = (
     `Lead: ${graph.leadSessionId}`,
   ];
 
-  lines.push(...treeLines(record, scope, sessions, host));
+  lines.push(...treeLines(record, scope, sessions, host, view.held));
 
   if (graph.tasks.length === 0) lines.push("No tasks yet.");
 

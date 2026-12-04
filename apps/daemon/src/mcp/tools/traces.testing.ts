@@ -10,6 +10,7 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
+import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
 import { TraceStore } from "../../traces/index.ts";
 import { spanFixture, traceFixture, TEST_SESSION, TEST_WORKSPACE } from "../../traces/testing.ts";
 import type { TraceRuntime } from "../../traces/index.ts";
@@ -73,6 +74,8 @@ export const withStoredTools = async (
     setAvailable: (value: boolean) => void;
     setSources: (value: ReadonlyArray<DataSource>) => void;
     setDeveloperMode: (effective: boolean, polarisWorkspaceId?: WorkspaceId) => void;
+    /** What running paired Sweeps keep from this session: the refusal, or null. */
+    setHeld: (refusal: HeldRefusal | null) => void;
     sourceCalls: () => number;
   }) => Promise<void>
 ) => {
@@ -87,6 +90,7 @@ export const withStoredTools = async (
           let sources: ReadonlyArray<DataSource> = [];
           let sourceCalls = 0;
           let developerMode: DeveloperMode = DEFAULT_DEVELOPER_MODE;
+          let held: HeldRefusal | null = null;
 
           const setup: TraceRuntime["Service"]["setup"] = () =>
             Effect.succeed({
@@ -114,7 +118,8 @@ export const withStoredTools = async (
                 }),
             },
             Effect.sync(() => developerMode),
-            CAPTURE_TEST_GRACE_MS
+            CAPTURE_TEST_GRACE_MS,
+            () => Effect.sync(() => held)
           );
 
           const catalogs = bindings.map((binding) => {
@@ -143,6 +148,9 @@ export const withStoredTools = async (
                 sources = value;
               },
               sourceCalls: () => sourceCalls,
+              setHeld: (refusal) => {
+                held = refusal;
+              },
               setDeveloperMode: (effective, polarisWorkspaceId = TEST_WORKSPACE) => {
                 developerMode = DeveloperMode.make({
                   stored: effective,

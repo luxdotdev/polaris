@@ -18,6 +18,7 @@ import { note } from "../constellation/logbook/note.ts";
 import { answer, message } from "../constellation/messages.ts";
 import { effectiveDeps } from "../constellation/parents.ts";
 import { plan } from "../constellation/plan.ts";
+import { sameSweep } from "../constellation/sweeps/index.ts";
 import { accepted, activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import {
   foldConstellation,
@@ -219,8 +220,15 @@ const worker = (
     d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
   } else if (Predicate.isTagged(command, "WorkerMessage")) {
     const to = latestAttempt(d.record.graph, command.to);
+    const review = sameSweep(d.record.graph, attempt.taskId, command.to);
 
-    if (to === undefined || !activeAttempt(to))
+    if (review !== null)
+      d.reject(
+        "E-SWEEP-INDEPENDENT",
+        `${attempt.taskId} and ${command.to} sweep independently for ${review}`,
+        "Record what you find with the Sweep tools; ask the Lead when you need a decision."
+      );
+    else if (to === undefined || !activeAttempt(to))
       d.reject(
         "E-TARGET",
         `Task ${command.to} has no active worker`,
