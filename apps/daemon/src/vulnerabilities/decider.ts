@@ -134,6 +134,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       sessionId: agent.sessionId,
       harness: agent.harness,
       model: agent.model,
+      source: null,
       scope,
       coverage: null,
       found: [],
@@ -320,6 +321,7 @@ const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
           note: command.note,
           by: actor,
           at: d.at,
+          imported: null,
         }),
       }),
     ];

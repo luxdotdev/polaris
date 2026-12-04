@@ -116,6 +116,7 @@ const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
     sessionId: sweep.sessionId,
     harness: sweep.harness,
     model: sweep.model,
+    source: sweep.source,
     scope: sweep.scope,
     coverage: sweep.coverage,
     found: sweep.found,

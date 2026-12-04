@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Schema } from "effect";
+import { Actor } from "./extensions.ts";
 import { SessionId, SweepId, VulnerabilityId, WorkspaceId } from "./ids.ts";
 import type { Severity } from "./review.ts";
 import {
@@ -8,8 +10,10 @@ import {
   highestSeverity,
   rankVulnerabilities,
   standingFixes,
+  Dismissal,
   Sweep,
   SweepCredit,
+  SweepSource,
   Vulnerability,
   VulnerabilityEvidence,
   VulnerabilityFix,
@@ -33,13 +37,19 @@ const fix = (harness: string, model: string | null, afterSweep: number) =>
     at: AT,
   });
 
-const sweep = (number: number, harness: string, model: string | null) =>
+const sweep = (
+  number: number,
+  harness: string | null,
+  model: string | null,
+  source: SweepSource | null = null
+) =>
   new Sweep({
     id: SweepId.make(`S-${number}`),
     workspaceId,
     sessionId: SessionId.make(`sweeper-${number}`),
     harness,
     model,
+    source,
     scope: "api",
     coverage: null,
     found: [],
@@ -137,6 +147,23 @@ const FIX_CASES: ReadonlyArray<FixCase> = [
     expected: "unknown-model",
   },
   {
+    name: "an imported report, later and on another Harness, confirms nothing",
+    fixes: [fix("claude", "claude-opus-5-5", 1)],
+    by: sweep(
+      2,
+      null,
+      null,
+      new SweepSource({
+        tool: "Semgrep",
+        version: "1.90.0",
+        category: null,
+        format: "sarif",
+        digest: "d1",
+      })
+    ),
+    expected: "imported",
+  },
+  {
     name: "a fix on the Sweep's Model outranks one of an unknown Model",
     fixes: [fix("claude", null, 1), fix("claude", "claude-opus-5-5", 1)],
     by: sweep(2, "claude", "claude-opus-5-5-20261101"),
@@ -192,4 +219,22 @@ test("Vulnerabilities rank by Severity, then Proved before Reasoned, then the or
   ]);
 
   expect(ranked.map((v) => String(v.id))).toEqual(["V-4", "V-3", "V-5", "V-2", "V-1"]);
+});
+
+test("a Sweep and a Dismissal logged before imports decode with no source", () => {
+  const { source: _, ...logged } = Schema.encodeSync(Sweep)(sweep(1, "claude", "opus"));
+
+  expect(Schema.decodeUnknownSync(Sweep)(logged).source).toBeNull();
+
+  const { imported: __, ...dismissed } = Schema.encodeSync(Dismissal)(
+    new Dismissal({
+      reason: "wont-fix",
+      note: null,
+      by: Actor.cases.Client.make({}),
+      at: AT,
+      imported: null,
+    })
+  );
+
+  expect(Schema.decodeUnknownSync(Dismissal)(dismissed).imported).toBeNull();
 });
