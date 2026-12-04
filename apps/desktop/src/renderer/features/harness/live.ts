@@ -13,7 +13,7 @@ import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { type LimitData, upsertLimit } from "./model/limits.ts";
 import type { ModelData } from "./model/models.ts";
-import { type AccessData, UNKNOWN_ACCESS } from "./model/security.ts";
+import { type AccessData, type Listing, UNKNOWN_ACCESS } from "./model/security.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
@@ -302,3 +302,10 @@ export const useHarnessModels = (hostKey: string, harness: HarnessKind, enabled 
 
   return { ...value, refresh: () => setRound(round + 1) };
 };
+
+/** The listing as the access gate reads it (`model/security.ts`). */
+export const listingOf = (state: ModelsState): Listing => ({
+  models: state.models,
+  access: state.access,
+  state: state.loading ? "loading" : state.error === null ? "answered" : "failed",
+});

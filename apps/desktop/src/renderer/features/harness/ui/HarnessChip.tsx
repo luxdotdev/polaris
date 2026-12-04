@@ -14,7 +14,8 @@ import {
 } from "@polaris/ui";
 import { useRef, useState } from "react";
 import { useHost } from "../../session/hooks.ts";
-import { useAvailability, useHarnessModels } from "../live.ts";
+import { gateModel } from "../granted.ts";
+import { listingOf, useAvailability, useHarnessModels } from "../live.ts";
 import {
   choose,
   effortFor,
@@ -25,7 +26,7 @@ import {
   shortlist,
 } from "../model/models.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
-import { chipBadge, filterModels, granted, offersSecurity } from "../model/security.ts";
+import { chipBadge, filterModels, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
@@ -101,8 +102,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const shownTier = staged === null ? props.serviceTier : staged.serviceTier;
   const selected = findModel(models.models, shownModel);
   // A Model the account can't run is never sent: its row can't be picked, nor its effort or tier.
-  const usable = (m: ModelData | undefined) => m === undefined || granted(m, models.access);
-  const settable = props.modelBlocked === undefined && usable(selected);
+  const listing = listingOf(models);
+  const settable = props.modelBlocked === undefined && refusal(listing, shownModel) === null;
   const version = options.find((o) => o.kind === harness)?.version ?? null;
   const cvp = chipBadge(findModel(models.models, model), models.access);
   const fast = harness === "codex" && props.serviceTier === "priority";
@@ -113,10 +114,13 @@ export const HarnessChip = (props: HarnessChipProps) => {
 
     if (
       staged !== null &&
-      usable(findModel(models.models, staged.model)) &&
-      changed(staged, { model, effort, serviceTier: props.serviceTier })
+      changed(staged, { model, effort, serviceTier: props.serviceTier ?? null })
     )
-      props.onModel({
+      gateModel(
+        listing,
+        "Couldn't switch",
+        props.onModel
+      )({
         ...(picked === undefined
           ? { model: staged.model, effort: staged.effort }
           : choose(picked, staged.effort)),
@@ -131,10 +135,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
     setOpen(next);
   };
 
-  const stageModel = (m: ModelData) => {
-    if (usable(m))
-      setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
-  };
+  // A refused row can't be clicked, and commit() checks access again before sending.
+  const stageModel = (m: ModelData) =>
+    setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
 
   return (
     <>

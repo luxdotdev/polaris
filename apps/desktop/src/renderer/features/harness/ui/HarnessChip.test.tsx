@@ -60,10 +60,11 @@ interface Mount {
   readonly models: ReadonlyArray<ModelData>;
   readonly access: AccessData;
   readonly model: string | null;
+  readonly fastAvailable?: boolean;
 }
 
 /** The picker on a fresh Host (the Models listing is cached per Host), its card open. */
-const mount = async ({ harness, models, access, model }: Mount) => {
+const mount = async ({ harness, models, access, model, fastAvailable = false }: Mount) => {
   hosts += 1;
   const hostKey = `picker-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -103,6 +104,7 @@ const mount = async ({ harness, models, access, model }: Mount) => {
           harness={harness}
           model={model}
           effort={null}
+          fastAvailable={fastAvailable}
           onModel={(choice) => picked.push(choice)}
         />
       </TooltipProvider>
@@ -114,7 +116,7 @@ const mount = async ({ harness, models, access, model }: Mount) => {
     await Bun.sleep(5);
   });
 
-  return { screen, picked };
+  return { screen, picked, bridge };
 };
 
 const open = (screen: Awaited<ReturnType<typeof mount>>["screen"]) => {
@@ -127,6 +129,8 @@ const shownModels = (screen: Awaited<ReturnType<typeof mount>>["screen"]) =>
   screen.getAllByTestId("model-option").map((o) => o.textContent);
 
 const CVP_GRANTED: AccessData = { daybreak: "unknown", cvp: "granted" };
+
+const CVP_UNKNOWN: AccessData = { daybreak: "unknown", cvp: "unknown" };
 
 test("the Security filter is remembered after the picker closes and the app restarts", async () => {
   const first = await mount({
@@ -179,7 +183,7 @@ test("a Harness with no security Model offers no filter, and lists everything un
 
 test.each([
   ["CVP granted", CVP_GRANTED, "CVP"],
-  ["CVP unknown", { daybreak: "unknown", cvp: "unknown" }, null],
+  ["CVP unknown", CVP_UNKNOWN, null],
 ])("the chip beside a security Model with %s", async (_, access, badge) => {
   const { screen } = await mount({ harness: "claude", models: CLAUDE, access, model: "opus" });
   const chip = screen.getByTestId("model-picker");
@@ -244,6 +248,57 @@ test("a session already on Daybreak Blue without Daybreak can't send it again th
   expect(shownModels(screen)).toContain(
     "Daybreak BlueDaybreak access isn't granted for this ChatGPT account"
   );
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+const DAYBREAK_GRANTED = {
+  harness: "codex",
+  models: [...CODEX],
+  switchesModel: true,
+  backgroundsCommands: false,
+  runsShellCommands: false,
+  steersAttachments: false,
+  access: { daybreak: "granted", cvp: "unknown" },
+  fetchedAt: "2026-12-04T00:00:00.000Z",
+} as const;
+
+test("a staged change isn't sent once the account turns out not to have the Model", async () => {
+  const { screen, picked, bridge } = await mount({
+    harness: "codex",
+    models: CODEX,
+    access: DAYBREAK_GRANTED.access,
+    model: "gpt-daybreak-blue-latest",
+  });
+
+  open(screen);
+  act(() => {
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), { key: "ArrowRight" });
+  });
+  // Refreshing the Models finds Daybreak revoked while the change is staged.
+  bridge.answerOk("harness.models", {
+    ...DAYBREAK_GRANTED,
+    access: { daybreak: "notGranted", cvp: "unknown" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("refresh-models"));
+    await Bun.sleep(5);
+  });
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+test("a session on Daybreak Blue the catalog leaves out can't send it again through fast mode", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: CODEX.filter((m) => m.gate === null),
+    access: { daybreak: "notGranted", cvp: "unknown" },
+    model: "gpt-daybreak-blue-latest",
+    fastAvailable: true,
+  });
+
+  open(screen);
+  expect(screen.queryByTestId("fast-mode-toggle")).toBeNull();
   open(screen);
   expect(picked).toEqual([]);
 });
