@@ -21,9 +21,24 @@ afterEach(() => {
 
 const ORG = "org-signed-in";
 
-/** A `.claude.json` signed in to `org` (or no one), with each slot's org (or none) and Mythos flag. */
+const ACCOUNT = "acct-signed-in";
+
+interface Identity {
+  readonly oauthAccount?:
+    | { readonly accountUuid?: string; readonly organizationUuid?: string }
+    | undefined;
+  readonly knownAccounts?: ReadonlyArray<string>;
+}
+
+/** The account this file has known alone, signed in to `ORG`. */
+const SIGNED_IN: Identity = {
+  oauthAccount: { accountUuid: ACCOUNT, organizationUuid: ORG },
+  knownAccounts: [ACCOUNT],
+};
+
+/** A `.claude.json` with `identity` and each cache slot's org (or none) and Mythos flag. */
 const writeConfig = (
-  org: string | null,
+  identity: Identity,
   slots: ReadonlyArray<readonly [string | null, boolean]>
 ) => {
   const dir = newTempDir("pcm-");
@@ -36,15 +51,21 @@ const writeConfig = (
     ])
   );
 
-  const oauthAccount = org === null ? undefined : { accountUuid: "acct", organizationUuid: org };
-  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount, clientDataCacheSlots }));
+  const knownAccounts = Object.fromEntries(
+    (identity.knownAccounts ?? []).map((id) => [id, { organizations: [] }])
+  );
+
+  writeFileSync(
+    join(dir, ".claude.json"),
+    JSON.stringify({ oauthAccount: identity.oauthAccount, knownAccounts, clientDataCacheSlots })
+  );
 
   return dir;
 };
 
 /** A `CLAUDE_CONFIG_DIR` signed in to `ORG`, its slot carrying Mythos or not (null: no file). */
 const configDir = (mythos: boolean | null) => {
-  if (mythos !== null) return writeConfig(ORG, [[ORG, mythos]]);
+  if (mythos !== null) return writeConfig(SIGNED_IN, [[ORG, mythos]]);
   const dir = newTempDir("pcm-");
   dirs.push(dir);
 
@@ -148,12 +169,32 @@ describe("Claude's Mythos access", () => {
   );
 
   test.each([
-    ["another organization's flag", ORG, [["org-other", true]] as const],
-    ["no signed-in account, even a slot without an org", null, [[null, true]] as const],
-  ])("the cache never grants Mythos from %s", async (_name, org, slots) => {
+    ["another organization's flag", SIGNED_IN, [["org-other", true]]],
+    ["no signed-in account, even a slot without an org", {}, [[null, true]]],
+    [
+      "a sign-in with no account id, only the organization's",
+      { oauthAccount: { organizationUuid: ORG } },
+      [[ORG, true]],
+    ],
+    [
+      "a sign-in with an empty account id",
+      { oauthAccount: { accountUuid: "", organizationUuid: ORG }, knownAccounts: [""] },
+      [[ORG, true]],
+    ],
+    [
+      "a file another account has also used",
+      { ...SIGNED_IN, knownAccounts: [ACCOUNT, "acct-other"] },
+      [[ORG, true]],
+    ],
+    [
+      "a file that doesn't list the signed-in account",
+      { oauthAccount: SIGNED_IN.oauthAccount },
+      [[ORG, true]],
+    ],
+  ] as const)("the cache never grants Mythos from %s", async (_name, identity, slots) => {
     const fake = new FakeClaude();
     fake.refuses.add("supportedModels");
-    const { exit, close } = await open(fake, MYTHOS, writeConfig(org, slots));
+    const { exit, close } = await open(fake, MYTHOS, writeConfig(identity, slots));
 
     expect(failure(exit)).toMatchObject(deniedMythos);
     await close();

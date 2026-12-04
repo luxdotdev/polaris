@@ -24,6 +24,8 @@ const ClientData = Schema.Struct({
       organizationUuid: Schema.optional(Schema.String),
     })
   ),
+  /** Every account that signed in with this file, by account id. */
+  knownAccounts: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   clientDataCacheSlots: Schema.optional(
     Schema.Record(
       Schema.String,
@@ -39,6 +41,8 @@ const ClientData = Schema.Struct({
   ),
 });
 
+type ClientData = typeof ClientData.Type;
+
 const decodeClientData = Schema.decodeUnknownOption(Schema.fromJsonString(ClientData));
 
 const readClientData = (configFile: string) => {
@@ -49,21 +53,30 @@ const readClientData = (configFile: string) => {
   }
 };
 
+/** The signed-in account and organization; null unless both ids are present and non-empty. */
+const signedIn = (config: ClientData) => {
+  const account = config.oauthAccount?.accountUuid ?? "";
+  const org = config.oauthAccount?.organizationUuid ?? "";
+
+  return account === "" || org === "" ? null : { account, org };
+};
+
 /**
- * Claude Code cached Mythos for the signed-in account's organization (slots carry only `org`).
- * False when no account is signed in or the file can't be read: other accounts' slots never count.
+ * Claude Code cached Mythos for the signed-in account. Slots name only their `org`, so they are
+ * the account's only when it is the one account this file has known (`knownAccounts`); otherwise,
+ * or with an incomplete sign-in, the cache grants nothing.
  */
 export const mythosCached = (configFile: string): boolean =>
   Option.match(readClientData(configFile), {
     onNone: () => false,
     onSome: (config) => {
-      const org = config.oauthAccount?.organizationUuid;
+      const who = signedIn(config);
+      const known = Object.keys(config.knownAccounts ?? {});
 
-      return (
-        org !== undefined &&
-        Object.values(config.clientDataCacheSlots ?? {}).some(
-          (slot) => slot.org === org && slot.data?.cedar_lagoon?.["claude-mythos"] === true
-        )
+      if (who === null || known.length !== 1 || known[0] !== who.account) return false;
+
+      return Object.values(config.clientDataCacheSlots ?? {}).some(
+        (slot) => slot.org === who.org && slot.data?.cedar_lagoon?.["claude-mythos"] === true
       );
     },
   });
@@ -72,10 +85,11 @@ export const mythosCached = (configFile: string): boolean =>
 export const claudeAccountKey = (configFile: string): string | null =>
   Option.match(readClientData(configFile), {
     onNone: () => null,
-    onSome: ({ oauthAccount }) =>
-      oauthAccount === undefined
-        ? null
-        : `${oauthAccount.accountUuid ?? ""}:${oauthAccount.organizationUuid ?? ""}`,
+    onSome: (config) => {
+      const who = signedIn(config);
+
+      return who === null ? null : `${who.account}:${who.org}`;
+    },
   });
 
 const isMythosRow = (info: ModelInfo) => gateOf(info.resolvedModel ?? info.value) === "mythos";
