@@ -117,6 +117,10 @@ export default clerkMiddleware(async (auth, req) => {
     `${CLERK}\nexport default clerkMiddleware(async (auth) => { stub(auth); await auth.protect(); });`,
   ],
   [
+    "Object.assign over auth",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { Object.assign(auth, { protect: async () => {} }); await auth.protect(); });`,
+  ],
+  [
     "auth passed on in an object shorthand",
     `${CLERK}\nexport default clerkMiddleware(async (auth) => { stub({ auth }); await auth.protect(); });`,
   ],
@@ -193,6 +197,18 @@ const isPublic = createRouteMatcher(["/team/\\x31"]);
 export default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await auth.protect(); });`;
 
   expect(signIns(middleware, ["/team/1", "/team/x31", "/team/[id]"])).toEqual([
+    "unclear",
+    "required",
+    "unclear",
+  ]);
+});
+
+test("Clerk's lists ignore case, so a public list may let a differently cased route through", () => {
+  const middleware = `${CLERK}
+const isPublic = createRouteMatcher(["/team"]);
+export default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await auth.protect(); });`;
+
+  expect(signIns(middleware, ["/Team", "/billing", "/team"])).toEqual([
     "unclear",
     "required",
     "unclear",

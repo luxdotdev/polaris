@@ -9,14 +9,18 @@ import {
   type ExposureSnapshot,
   type RouteProbe,
 } from "@polaris/protocol";
-import { Clock, Duration, Effect, Layer, PubSub, Queue, Stream } from "effect";
+import { Clock, Duration, Effect, Layer, PubSub, Queue, Semaphore, Stream } from "effect";
 import { FileSearch } from "../files/FileSearch.ts";
 import { subscribeDirectoryChanges } from "../files/watch.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
 import { environmentLookup } from "./scan/environment.ts";
-import { affectsScan, scanCheckout, type Scanned } from "./scan/index.ts";
+import { affectsScan, SCAN_LIMITS, scanCheckout, type Scanned } from "./scan/index.ts";
+import { workerExtractor } from "./scan/extractor.ts";
 import { Exposure } from "./service.ts";
+
+/** One scan at a time across the Daemon, so at most one extraction worker runs at once. */
+const SCANS = Semaphore.makeUnsafe(1);
 
 /** Quiet time after the last relevant change before a watch rescans. */
 export const EXPOSURE_SETTLE_MS = 300;
@@ -84,10 +88,13 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
         }).pipe(
           Effect.flatMap(Effect.fromResult),
           Effect.flatMap((environmentOf) =>
-            Effect.tryPromise({
-              try: () => scanCheckout(root, environmentOf),
-              catch: unavailable,
-            })
+            SCANS.withPermits(1)(
+              Effect.tryPromise({
+                try: (signal) =>
+                  scanCheckout(root, environmentOf, SCAN_LIMITS, workerExtractor(), signal),
+                catch: unavailable,
+              })
+            )
           )
         );
 

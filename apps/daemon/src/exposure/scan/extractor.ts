@@ -23,7 +23,12 @@ export type Outcome =
 const cut = (reason: Cut): Outcome => ({ cut: reason, extracted: null });
 
 export interface Extractor {
-  readonly extract: (job: ExtractJob, deadlineMs?: number) => Promise<Outcome>;
+  /** Rejects with the signal's reason once it aborts, ending the worker that was running the job. */
+  readonly extract: (
+    job: ExtractJob,
+    deadlineMs?: number,
+    signal?: AbortSignal
+  ) => Promise<Outcome>;
   /** Ends the worker, if one is running. */
   readonly close: () => void;
 }
@@ -35,30 +40,61 @@ const workerUrl = () =>
 
 const decode = Schema.decodeUnknownOption(Extracted);
 
+const counts = { live: 0, peak: 0 };
+
+/** Workers running now, and the most at once since the last reset: for tests and diagnostics. */
+export const workerCounts = () => ({ ...counts });
+
+export const resetWorkerPeak = () => {
+  counts.peak = counts.live;
+};
+
+const spawn = () => {
+  counts.live += 1;
+  counts.peak = Math.max(counts.peak, counts.live);
+
+  return new Worker(workerUrl());
+};
+
 /** Extraction in a worker; jobs run one at a time. */
 export const workerExtractor = (): Extractor => {
   let worker: Worker | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
   const end = () => {
-    worker?.terminate();
+    if (worker === undefined) return;
+    worker.terminate();
     worker = undefined;
+    counts.live -= 1;
   };
 
-  const run = (job: ExtractJob, deadlineMs: number) =>
-    new Promise<Outcome>((resolve) => {
-      const current = (worker ??= new Worker(workerUrl()));
+  const run = (job: ExtractJob, deadlineMs: number, signal: AbortSignal | undefined) =>
+    new Promise<Outcome>((resolve, reject) => {
+      if (signal?.aborted === true) return reject(signal.reason);
+      const current = (worker ??= spawn());
 
-      const finish = (outcome: Outcome) => {
+      const settle = () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         current.onmessage = null;
         current.onerror = null;
+      };
+
+      const finish = (outcome: Outcome) => {
+        settle();
 
         if (outcome.cut !== null) end();
         resolve(outcome);
       };
 
+      const abort = () => {
+        settle();
+        end();
+        reject(signal?.reason);
+      };
+
       const timer = setTimeout(() => finish(cut("timeout")), deadlineMs);
+      signal?.addEventListener("abort", abort, { once: true });
 
       current.onmessage = (event: MessageEvent<unknown>) =>
         finish(
@@ -72,9 +108,9 @@ export const workerExtractor = (): Extractor => {
     });
 
   return {
-    extract: (job, deadlineMs = EXTRACT_DEADLINE_MS) => {
-      const next = queue.then(() => run(job, deadlineMs));
-      queue = next;
+    extract: (job, deadlineMs = EXTRACT_DEADLINE_MS, signal) => {
+      const next = queue.then(() => run(job, deadlineMs, signal));
+      queue = next.catch(() => undefined);
 
       return next;
     },
@@ -84,6 +120,10 @@ export const workerExtractor = (): Extractor => {
 
 /** Extraction on the calling thread, with no deadline: for tests of what is extracted. */
 export const inProcessExtractor = (napi: AstGrep): Extractor => ({
-  extract: async (job) => ({ cut: null, extracted: await extract(napi, job) }),
+  extract: async (job, _deadlineMs, signal) => {
+    signal?.throwIfAborted();
+
+    return { cut: null, extracted: await extract(napi, job) };
+  },
   close: () => {},
 });

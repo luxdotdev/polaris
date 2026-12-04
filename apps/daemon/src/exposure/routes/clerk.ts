@@ -56,6 +56,20 @@ const walkBody = (body: SgNode | null, read: (statement: SgNode) => Covers | und
   return found;
 };
 
+/** A letter whose case Clerk's matcher ignores, or any non-ASCII character it may fold. */
+const CASED = /[A-Z\u0080-\uffff]/;
+
+/** Clerk matches case-insensitively: a `no` that letter case may decide is only `unknown`. */
+const caseBlind = (entry: string): Covers => {
+  const covers = routeCoverage(entry);
+
+  return (route) => {
+    const coverage = covers(route);
+
+    return coverage === "no" && (CASED.test(entry) || CASED.test(route)) ? "unknown" : coverage;
+  };
+};
+
 /** What a `createRouteMatcher(...)` call's list covers: only its string literals can say `yes`. */
 const listCovers = (call: SgNode): Covers => {
   const [list, ...rest] = argumentsOf(call);
@@ -66,7 +80,7 @@ const listCovers = (call: SgNode): Covers => {
     named(list).map((entry) => {
       const value = kindOf(entry) === "string" ? stringValue(entry) : undefined;
 
-      return value === undefined ? unknown : routeCoverage(value);
+      return value === undefined ? unknown : caseBlind(value);
     })
   );
 };

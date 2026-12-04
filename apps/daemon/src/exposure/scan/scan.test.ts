@@ -6,7 +6,8 @@ import { loadAstGrep } from "../../rules/patterns/native.ts";
 import { writeFixture } from "../fixtures.testing.ts";
 import { environmentLookup } from "./environment.ts";
 import { inProcessExtractor } from "./extractor.ts";
-import { SCAN_LIMITS, scanCheckout } from "./index.ts";
+import { SCAN_LIMITS, scanCheckout, type ScanLimits } from "./index.ts";
+import { owner } from "./services.ts";
 
 const dirs = suiteTempDir("exposure-scan-");
 
@@ -124,7 +125,7 @@ describe("Services", () => {
     const scanned = await scanCheckout(
       root,
       lookup.success,
-      { files: 100, entries: 1_000, sources: 2 },
+      { ...SCAN_LIMITS, files: 100, entries: 1_000, sources: 2 },
       inProcessExtractor(await loadAstGrep())
     );
 
@@ -143,13 +144,94 @@ describe("Services", () => {
     const scanned = await scanCheckout(
       fixtureRoot,
       lookup.success,
-      { files: 12, entries: 1_000, sources: 4_000 },
+      { ...SCAN_LIMITS, files: 12, entries: 1_000 },
       inProcessExtractor(await loadAstGrep())
     );
 
     expect(scanned.listingTruncated).toBe(true);
     expect(scanned.services.length).toBeGreaterThan(0);
     expect(scanned.services.every((found) => found.incomplete.includes("listing"))).toBe(true);
+  });
+
+  /** Two Express Services whose code is 1,000 bytes per file. */
+  const kilobyteFiles = {
+    "api/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+    "api/a.ts": `${"//".padEnd(999, "x")}\n`,
+    "api/b.ts": `${"//".padEnd(999, "x")}\n`,
+    "web/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+    "web/a.ts": `${"//".padEnd(999, "x")}\n`,
+  };
+
+  const scanWith = async (files: Record<string, string>, limits: Partial<ScanLimits>) => {
+    const root = dirs();
+    writeFixture(root, files);
+    const lookup = await environmentLookup(root, undefined);
+
+    if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
+
+    return scanCheckout(
+      root,
+      lookup.success,
+      { ...SCAN_LIMITS, ...limits },
+      inProcessExtractor(await loadAstGrep())
+    );
+  };
+
+  test.each<[string, number, ReadonlyArray<ReadonlyArray<string>>]>([
+    [
+      "one budget for all Services' code: what's left after api can't hold web's",
+      1_500,
+      [["bytes"], ["bytes"]],
+    ],
+    ["a budget that holds all the code", 3_000, [[], []]],
+  ])("%s", async (_, sourceBytes, incomplete) => {
+    const scanned = await scanWith(kilobyteFiles, { sourceBytes });
+
+    expect(scanned.services.map((found): ReadonlyArray<string> => found.incomplete)).toEqual([
+      ...incomplete,
+    ]);
+    expect(scanned.listingTruncated).toBe(false);
+  });
+
+  test("manifests past their byte budget aren't kept, and the scan says Services may be missing", async () => {
+    const scanned = await scanWith(kilobyteFiles, { manifestBytes: 40, sourceBytes: 10 });
+
+    expect(scanned.listingTruncated).toBe(true);
+    expect(scanned.services.map((found) => [found.id, found.incomplete])).toEqual([
+      ["api", ["bytes"]],
+    ]);
+  });
+
+  test("Effect detection reads only Effect packages' code, within its own byte budget", async () => {
+    const files = {
+      "api/package.json": JSON.stringify({ dependencies: { effect: "4" } }),
+      "api/a.ts": `${"//".padEnd(999, "x")}\n`,
+      "api/b.ts": 'HttpApi.make("api");\n',
+      "web/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "web/a.ts": `${"//".padEnd(999, "x")}\n`,
+    };
+
+    const within = await scanWith(files, { detectionBytes: 1_100 });
+    const past = await scanWith(files, { detectionBytes: 500 });
+
+    expect(within.services.map((found) => found.id)).toEqual(["api", "web"]);
+    expect(within.listingTruncated).toBe(false);
+    expect(past.services.map((found) => found.id)).toEqual(["web"]);
+    expect(past.listingTruncated).toBe(true);
+  });
+
+  test("each file finds its Service by its parent folders, not by testing every Service", () => {
+    const ids = new Set(Array.from({ length: 15_000 }, (_, at) => `packages/p${at}`));
+    const started = performance.now();
+
+    const owners = Array.from({ length: 15_000 }, (_, at) =>
+      owner(ids, `packages/p${at}/src/deep/file.ts`)
+    );
+
+    expect(owners[14_999]).toBe("packages/p14999");
+    expect(owner(new Set(["."]), "a/b.ts")).toBe(".");
+    expect(owner(ids, "elsewhere/x.ts")).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   test("an Effect package is a Service only when it builds an HttpApi", async () => {

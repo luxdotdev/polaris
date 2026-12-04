@@ -111,14 +111,16 @@ export type OriginSource = typeof OriginSource.Type;
 /**
  * Why a Service's routes may be incomplete: more routes than reported (`routes`), the router
  * walk ran out of steps (`walk`), more source files than were read (`sources`), the checkout
- * listing stopped before all its files (`listing`), or reading its code ran past its deadline
- * (`timeout`) or failed (`failed`).
+ * listing stopped before all its files (`listing`), the scan's byte budget ran out before all
+ * its code was read (`bytes`), or reading its code ran past its deadline (`timeout`) or failed
+ * (`failed`).
  */
 export const ScanLimit = Schema.Literals([
   "routes",
   "walk",
   "sources",
   "listing",
+  "bytes",
   "timeout",
   "failed",
 ]);
@@ -149,7 +151,7 @@ export type ExposureService = typeof ExposureService.Type;
 
 export const ExposureSnapshot = Schema.Struct({
   services: Schema.Array(ExposureService),
-  /** The checkout has more files than one scan lists, so Services past them may be missing. */
+  /** The scan stopped early (files listed or bytes read), so Services may be missing. */
   listingTruncated: Schema.Boolean,
   scannedAt: Schema.Number,
 });
