@@ -46,6 +46,7 @@ import { Actor } from "./extensions.ts";
 import { WorktreeSetupRun } from "./worktreeSetup.ts";
 import { SuggestedReply } from "./suggestedReply.ts";
 import { notificationEventFields } from "./notification.ts";
+import { vulnerabilityEventFields } from "./vulnerabilities.ts";
 import {
   addedNullable,
   optionalNullable,
@@ -247,6 +248,9 @@ export const DomainEvent = Schema.TaggedUnion({
 
   /** Queued Turns (capability `session.queued-turns`), on their session's stream. */
   ...queuedTurnEventFields,
+
+  /** Vulnerabilities and Sweeps (ADR 0123): left out of the Host stream, served by `vulnerabilities.watch`. */
+  ...vulnerabilityEventFields,
 });
 
 export type DomainEvent = typeof DomainEvent.Type;

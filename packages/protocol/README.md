@@ -150,6 +150,16 @@ RPCs (`RequestsRpcs`): `requests.watch` (stream of `RequestsSnapshot`), `request
 
 An agent's Send to a Remote Origin asks with `ApprovalRequest.origin` (`OriginApproval`: `origin`, `variable`, `environment`, `method`, `path`, `write`, `tokenSource`); the user answers `Allow` with `originScope` (`reads | reads-and-writes`, absent means `reads`).
 
+### Vulnerabilities and Sweeps (`vulnerabilities.ts`)
+
+Capability `vulnerabilities` (ENG-1085, ADR 0123), announced once the Daemon serves it. A **Vulnerability** is scoped to a Workspace and numbered there (`VulnerabilityId`, `V-12`): `title`, `severity` (the highest any credited Sweep gave; `credits` keeps each Sweep's own), `locations` (`Code`: path and lines, or `Route`: a Service and route), `description`, `attackScenario`, `suggestedFix`, `evidence` (`Proved` with `Test` / `Repro` / `Transcript` attachments, or `Reasoned`), `cwe`, `status` (`open`, `fixed`, `dismissed`) with `dismissal` (`false-positive`, `wont-fix`, `used-in-tests`, `mitigated`; `DISMISSAL_REASON_LABELS`) and `proposedDismissal` (an agent's), `fingerprints`, `fixes` (`VulnerabilityFix`: the session, its Harness and Model, a commit), `fixedBy`, `links` (`Session`, `Commit`, `RiskFinding`), and `mergedInto` / `merged`. A **Sweep** (`SweepId`, `S-3`) is one session's pass: Harness and Model, `scope`, `coverage` (`clean`, `notChecked`), `found`, `noLongerFound`, `fixed`, start and end. `VulnerabilityDraft` is what a recorder hands over; `VULNERABILITY_LIMITS` caps its texts.
+
+Rules, as pure functions: `checkFix(vulnerability, sweep)` answers whether a Sweep that no longer finds one makes it Fixed (`verified`), or why not (`no-fix`, `not-later`, `same-harness-and-model`); `standingFixes` are the fixes recorded since a Sweep last found it; `highestSeverity`; `rankVulnerabilities` (Severity, Proved before Reasoned, order recorded). `RiskFinding.vulnerabilityId` links a Finding on a fixing change to its Vulnerability, whose Severity it takes.
+
+Events (`vulnerabilityEventFields`, off the Host stream): `SweepStarted`, `SweepFinished`, `VulnerabilityRecorded`, `VulnerabilityFound` (credits a Sweep that found a recorded one again; a Fixed one reopens), `VulnerabilityUpdated`, `VulnerabilityDismissalProposed`, `VulnerabilityDismissed`, `VulnerabilityReopened`, `VulnerabilityFixed`, `VulnerabilitiesMerged`.
+
+RPCs (`VulnerabilityRpcs`): `vulnerabilities.list` (`VulnerabilityList`), `vulnerabilities.read` (a merged-away id answers the record it was merged into), `vulnerabilities.watch` (`VulnerabilityFeedItem`: a `Snapshot`, then `Changed` records), `vulnerabilities.dismiss`, `vulnerabilities.reopen`, `vulnerabilities.merge`; the changes take a `commandId` and fail with `VulnerabilityRefused` (`code`, `message`, `fix`). All are Desktop-only (`client` in `RPC_GRANTS`, `local` in `DEVICE_RPCS`) and behind the user gate. Agents record through the Daemon's MCP tools, not these.
+
 `compactCommandTool` also returns `sdkInputSchema`, an object projection for SDKs that cannot
 accept a top-level union. Each tool handler still validates its verb-specific payload.
 
