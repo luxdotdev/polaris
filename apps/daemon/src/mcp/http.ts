@@ -28,6 +28,8 @@ import { sessionOriginTools } from "./sessions/origins.ts";
 import { Origins } from "../origins/service.ts";
 import { Exposure } from "../exposure/service.ts";
 import { sessionExposureTools } from "../exposure/agent.ts";
+import { sessionVulnerabilityTools } from "./sessions/vulnerabilities.ts";
+import { Vulnerabilities } from "../vulnerabilities/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
 import { type EndpointPort, McpTokens } from "./tokens.ts";
@@ -184,6 +186,16 @@ const exposureToolsFromContext = (store: EventStore["Service"]) =>
       : {};
   });
 
+/** The Vulnerability tools, when the Daemon runs `Vulnerabilities` (ADR 0123). */
+const vulnerabilityToolsFromContext = Effect.map(
+  Effect.serviceOption(Vulnerabilities),
+  (vulnerabilities) =>
+    Option.match(vulnerabilities, {
+      onNone: () => ({}),
+      onSome: (service) => ({ vulnerabilities: sessionVulnerabilityTools(service) }),
+    })
+);
+
 const attachControl = (
   sessions: SessionTools,
   store: EventStore["Service"],
@@ -300,6 +312,7 @@ export const mcpHttp = (
 
       Object.assign(sessions, yield* originToolsFromContext(store.value));
       Object.assign(sessions, yield* exposureToolsFromContext(store.value));
+      Object.assign(sessions, yield* vulnerabilityToolsFromContext);
 
       attachSessionTools(
         commands,

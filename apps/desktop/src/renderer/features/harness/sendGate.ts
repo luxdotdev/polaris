@@ -1,0 +1,105 @@
+/**
+ * The access check at the send boundary (ENG-1084): every command the Desktop App sends that
+ * carries a Model (a new session, a Model switch, a Fork) and every feed that runs one (an inline
+ * proposal, a commit message) passes here first. A Model the account can't run is never sent.
+ */
+import type { Command, HarnessKind, ModelGate } from "@polaris/protocol";
+import { Match } from "effect";
+import type { StoreApi } from "zustand/vanilla";
+import type { AppState } from "../../store/store.ts";
+import { currentListing } from "./listings.ts";
+import { gateOfId, refusal } from "./model/security.ts";
+
+let app: StoreApi<AppState> | null = null;
+
+/** Lets the check read the sessions a Model switch or a Fork names. */
+export const connectModelGate = (store: StoreApi<AppState> | null) => {
+  app = store;
+};
+
+const sessionOf = (hostKey: string, sessionId: string) =>
+  app?.getState().hostModels[hostKey]?.sessions.get(sessionId)?.session;
+
+/** The Harness that lists a gated Model, for a switch on a session this window doesn't know. */
+const HARNESS_OF_GATE: Readonly<Record<ModelGate, HarnessKind>> = {
+  daybreak: "codex",
+  mythos: "claude",
+};
+
+interface Sent {
+  readonly harness: HarnessKind | undefined;
+  readonly model: string | null;
+}
+
+/** The Model a command makes a session run, a Fork's inherited one included. */
+const sentModel = (hostKey: string, command: Command): Sent | null =>
+  Match.value(command).pipe(
+    Match.tag("StartSession", (c): Sent => ({ harness: c.harness, model: c.model })),
+    Match.tag("SetModel", (c): Sent => ({
+      harness: sessionOf(hostKey, c.sessionId)?.harness,
+      model: c.model,
+    })),
+    Match.tag("ForkSession", (c): Sent => {
+      const parent = sessionOf(hostKey, c.fromSessionId);
+      // A null Model keeps the parent's when the Harness stays the same.
+      const inherited = parent?.harness === c.harness ? parent.model : null;
+
+      return { harness: c.harness, model: c.model ?? inherited };
+    }),
+    Match.orElse(() => null)
+  );
+
+/**
+ * Why the account can't run `model` on this Host's `harness` (its gate's Harness when unknown),
+ * from the newest listing. Null, at once, for a Model no gate holds, so its send never waits.
+ */
+export const accessRefusal = (
+  hostKey: string,
+  harness: HarnessKind | undefined,
+  model: string | null
+): Promise<string | null> | null => {
+  const gate = gateOfId(model);
+
+  if (gate === null) return null;
+
+  return currentListing(hostKey, harness ?? HARNESS_OF_GATE[gate]).then((listing) =>
+    refusal(listing, model)
+  );
+};
+
+/** Why `command` can't be sent: the account can't run the Model it carries. */
+export const modelRefusal = (hostKey: string, command: Command): Promise<string | null> | null => {
+  const sent = sentModel(hostKey, command);
+
+  return sent === null ? null : accessRefusal(hostKey, sent.harness, sent.model);
+};
+
+/**
+ * Opens a feed that runs `model` (`inline.propose`, `commit.suggestMessage`) only once the
+ * account may run it; else `refused` gets the Daemon's words. The returned stop works throughout.
+ */
+export const whenGranted = (
+  hostKey: string,
+  harness: HarnessKind,
+  model: string | null,
+  open: () => () => void,
+  refused: (message: string) => void
+): (() => void) => {
+  const checking = accessRefusal(hostKey, harness, model);
+
+  if (checking === null) return open();
+  let stopped = false;
+  let close: (() => void) | null = null;
+
+  void checking.then((denied) => {
+    if (stopped) return;
+
+    if (denied === null) close = open();
+    else refused(denied);
+  });
+
+  return () => {
+    stopped = true;
+    close?.();
+  };
+};

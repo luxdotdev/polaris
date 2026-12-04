@@ -66,6 +66,10 @@ import type { RequestSessionTools } from "./requests.ts";
 import type { OriginSessionTools } from "./origins.ts";
 import type { ExposureSessionTools } from "../../exposure/agent.ts";
 
+import type { VulnerabilitySessionTools } from "./vulnerabilities.ts";
+
+export { type VulnerabilitySessionTools, sessionVulnerabilityTools } from "./vulnerabilities.ts";
+
 export {
   type OriginSessionTools,
   type OriginsQuery,
@@ -91,6 +95,8 @@ export interface SessionTools {
   readonly origins?: OriginSessionTools;
   /** The `exposure` tool, where the Daemon runs Exposure (ENG-1091). */
   readonly exposure?: ExposureSessionTools;
+  /** The Vulnerability tools, where the Daemon runs `Vulnerabilities` (ADR 0123). */
+  readonly vulnerabilities?: VulnerabilitySessionTools;
   /** The session's Turns as text; null when this Daemon doesn't hold the session. */
   readonly transcript: (
     sessionId: SessionId,

@@ -102,6 +102,7 @@ const patchFinding = (finding: RiskFinding, change: Partial<typeof RiskFinding.T
     suggestion: finding.suggestion,
     status: finding.status,
     resolution: finding.resolution,
+    vulnerabilityId: finding.vulnerabilityId,
     ...change,
   });
 
@@ -150,6 +151,9 @@ const summaryChange: (event: DomainEvent) => SummaryChange = (event) =>
             findings: [...kept, ...findings.filter((finding) => !known.has(finding.id))],
           });
         },
+      // Only these two fields: a Verdict or a resolution recorded meanwhile stays.
+      RiskFindingLinked: ({ findingId, vulnerabilityId, severity }) =>
+        mapFinding(findingId, (finding) => patchFinding(finding, { vulnerabilityId, severity })),
       RiskFindingResolved: ({ findingId, resolution }) =>
         mapFinding(findingId, (finding) =>
           patchFinding(finding, { status: "resolved", resolution })
@@ -180,6 +184,7 @@ export const summaryIdOf = (event: DomainEvent): RiskSummaryId | null =>
       RiskSummaryStarted: ({ summary }) => summary.id,
       RiskSummaryLayerChanged: ({ summaryId }) => summaryId,
       RiskFindingsRecorded: ({ summaryId }) => summaryId,
+      RiskFindingLinked: ({ summaryId }) => summaryId,
       RiskFindingResolved: ({ summaryId }) => summaryId,
       RiskSummaryEnded: ({ summaryId }) => summaryId,
       VerdictRecorded: ({ verdict }) => verdict.summaryId,
