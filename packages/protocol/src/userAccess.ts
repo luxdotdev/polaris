@@ -364,6 +364,7 @@ export const USER_RPCS = {
   "vulnerabilities.dismiss": "user",
   "vulnerabilities.reopen": "user",
   "vulnerabilities.merge": "user",
+  "vulnerabilities.import": "user",
   "requests.watch": "any",
   "requests.save": "user",
   "requests.send": "user",

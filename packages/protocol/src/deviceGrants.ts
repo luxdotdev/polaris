@@ -342,6 +342,7 @@ export const DEVICE_RPCS = {
   "vulnerabilities.dismiss": "local",
   "vulnerabilities.reopen": "local",
   "vulnerabilities.merge": "local",
+  "vulnerabilities.import": "local",
   "requests.watch": "local",
   "requests.save": "local",
   "requests.send": "local",

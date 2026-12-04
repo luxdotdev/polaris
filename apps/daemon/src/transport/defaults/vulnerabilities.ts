@@ -13,4 +13,5 @@ export const vulnerabilityDefaults = VulnerabilityRpcs.toLayer({
   "vulnerabilities.dismiss": request,
   "vulnerabilities.reopen": request,
   "vulnerabilities.merge": request,
+  "vulnerabilities.import": request,
 });

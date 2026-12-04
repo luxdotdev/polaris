@@ -1,0 +1,18 @@
+{
+  "documentType": "codex-security.coverage",
+  "schemaVersion": "1.0",
+  "scanId": "00000000-0000-4000-8000-000000000001",
+  "completeness": "complete",
+  "mode": "deep_repository",
+  "includePaths": ["."],
+  "excludePaths": [],
+  "surfaces": [
+    { "id": "s1", "label": "Session sign-in routes", "disposition": "no_issue_found" },
+    { "id": "s2", "label": "Webhook signature check", "disposition": "rejected" },
+    { "id": "s3", "label": "Invoice routes", "disposition": "reported" },
+    { "id": "s4", "label": "Admin impersonation", "disposition": "needs_follow_up" },
+    { "id": "s5", "label": "Marketing pages", "disposition": "not_applicable" }
+  ],
+  "deferred": [{ "id": "d1", "reason": "The mobile app was not built.", "paths": ["apps/mobile"] }],
+  "explicitExclusions": [{ "id": "x1", "pattern": "vendor/**", "reason": "Third-party code." }]
+}
