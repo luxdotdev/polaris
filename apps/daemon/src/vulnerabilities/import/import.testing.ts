@@ -57,6 +57,8 @@ export interface Flagged {
   readonly fingerprintKey?: string;
   readonly cwe?: string;
   readonly path?: string;
+  /** The result's line; 10 past its number by default. */
+  readonly line?: number;
   /** The rule's number; the result's own by default. */
   readonly rule?: number;
 }
@@ -88,7 +90,7 @@ const resultOf = (flagged: Flagged, n: number) => ({
     {
       physicalLocation: {
         artifactLocation: { uri: flagged.path ?? `src/file-${n}.ts` },
-        region: { startLine: 10 + n },
+        region: { startLine: flagged.line ?? 10 + n },
       },
     },
   ],

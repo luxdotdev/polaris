@@ -4,12 +4,14 @@ import {
   type DismissalReason,
   type Severity,
   SweepId,
+  VULNERABILITY_LIMITS,
   VulnerabilityLocation,
 } from "@polaris/protocol";
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../commands.ts";
 import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v } from "../decider.testing.ts";
-import { codexFingerprint } from "./report.ts";
+import { listBytes } from "./decide.ts";
+import { codexFingerprint, IMPORT_LIMITS } from "./report.ts";
 import { codexScan, type Flagged, fixtureJson, importInto, log, sarif } from "./import.testing.ts";
 
 const SEMGREP = () => sarif(fixtureJson("semgrep.sarif"));
@@ -175,7 +177,7 @@ describe("a report's fingerprints are its own", () => {
       expect(listed(s.book)).toHaveLength(count);
 
       if (count === 3) expect(s.at(1)).toEqual(before);
-      else expect(s.at(1).severity).toBe("critical");
+      else expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
     });
 
   test("one tool's fingerprint never lands on another tool's record", () => {
@@ -184,6 +186,122 @@ describe("a report's fingerprints are its own", () => {
     importInto(s, USER, sarif(log([{ fingerprint: "a" }], "semgrep/ci/", "Other"), "other"));
 
     expect(listed(s.book)).toHaveLength(2);
+  });
+});
+
+describe("a match by Codex Security's fingerprint, which any report can claim, only credits", () => {
+  /** The review's forged report: an unrelated rule at line 999, copying the scan's first finding. */
+  const forged: Flagged = {
+    fingerprintKey: "codexSecurity/v1",
+    fingerprint:
+      "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000001",
+    score: "9.5",
+    path: "src/routes/invoices.ts",
+    cwe: "CWE-862",
+    line: 999,
+    justification: "False positive",
+  };
+
+  const importForged = (s: Scenario, caller: typeof USER | typeof OPUS) =>
+    importInto(s, caller, sarif(log([forged], "forged/", "Codex Security"), "forged"));
+
+  for (const [name, caller] of [
+    ["the user's", USER],
+    ["an agent's", OPUS],
+  ] as const)
+    test(`${name} import of it credits and adds the line, and nothing else`, () => {
+      const s = new Scenario();
+      importInto(s, USER, codexScan());
+      const before = s.at(1);
+      importForged(s, caller);
+      const after = s.at(1);
+
+      expect(listed(s.book)).toHaveLength(2);
+      expect(after).toMatchObject({
+        status: "open",
+        dismissal: null,
+        proposedDismissal: null,
+        severity: before.severity,
+        evidence: before.evidence,
+        fingerprints: before.fingerprints,
+        title: before.title,
+      });
+      expect(after.credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
+      expect(after.locations).toContainEqual(
+        VulnerabilityLocation.cases.Code.make({
+          path: "src/routes/invoices.ts",
+          lines: { start: 999, end: 999 },
+        })
+      );
+    });
+
+  test("a record the user dismissed stays as they dismissed it", () => {
+    const s = new Scenario();
+    importInto(s, USER, codexScan());
+
+    const dismiss = VulnerabilityCommand.Dismiss({
+      vulnerabilityId: v(1),
+      reason: "mitigated",
+      note: "Behind the tenant proxy.",
+    });
+
+    expect(s.send(USER, dismiss)).toBeNull();
+    const dismissed = s.at(1).dismissal;
+    importForged(s, USER);
+
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(1).dismissal).toEqual(dismissed);
+  });
+
+  test("a report's own fingerprint still dismisses a record it finds again", () => {
+    const s = new Scenario();
+    importInto(s, USER, sarif(log([{ fingerprint: "a" }])));
+    importInto(s, USER, sarif(log([{ fingerprint: "a", justification: "False positive" }]), "d-2"));
+
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(1).dismissal?.imported?.sweepId).toBe(SweepId.make("S-2"));
+  });
+});
+
+describe("a Workspace's list stays within what a feed's frame carries", () => {
+  const text = "x".repeat(VULNERABILITY_LIMITS.text);
+
+  /** `n` results in files of their own, each record's texts at V1's limit. */
+  const bulky = (n: number, name: string) => {
+    const results = Array.from({ length: n }, (_, i) => ({
+      fingerprint: `${name}-${i}`,
+      path: `src/${name}-${i}.ts`,
+    }));
+
+    const report = sarif(log(results), name);
+
+    return {
+      ...report,
+      records: report.records.map((r) => ({
+        ...r,
+        draft: { ...r.draft, description: text, attackScenario: text, suggestedFix: text },
+      })),
+    };
+  };
+
+  test("an import that would pass the budget is refused whole", () => {
+    const s = new Scenario();
+
+    expect(importInto(s, USER, bulky(IMPORT_LIMITS.records, "all"))).toBe("E-IMPORT");
+    expect(s.book.sweeps.size).toBe(0);
+    expect(listed(s.book)).toHaveLength(0);
+  });
+
+  test("the Workspace's records count: a report that fits alone is refused on top of them", () => {
+    const alone = new Scenario();
+    expect(importInto(alone, USER, bulky(200, "b"))).toBeNull();
+
+    const s = new Scenario();
+    expect(importInto(s, USER, bulky(200, "a"))).toBeNull();
+    expect(listBytes(s.book)).toBeLessThanOrEqual(IMPORT_LIMITS.listBytes);
+
+    expect(importInto(s, USER, bulky(200, "b"))).toBe("E-IMPORT");
+    expect(listed(s.book)).toHaveLength(200);
   });
 });
 
