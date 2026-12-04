@@ -12,6 +12,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Result } from "effect";
+import { type ConstellationRecords, pairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   emptyBook,
   foldVulnerabilityEvent,
@@ -63,6 +64,8 @@ export const NO_COVERAGE = new SweepCoverage({ clean: [], notChecked: [] });
 export class Scenario {
   book: VulnerabilityBook = emptyBook;
   readonly log: Array<DomainEvent> = [];
+  /** The Constellations the decider reads the caller's pairing from; none by default. */
+  graphs: ConstellationRecords = new Map();
   private tick = 0;
 
   /** Decide and fold; a refusal leaves the book as it was and answers its code. */
@@ -71,7 +74,21 @@ export class Scenario {
     const at = new Date(Date.UTC(2026, 11, 4, 10, 0, this.tick)).toISOString();
 
     const decided = Effect.runSync(
-      Effect.result(decide({ book: this.book, workspaceId: WORKSPACE, caller, at }, command))
+      Effect.result(
+        decide(
+          {
+            book: this.book,
+            workspaceId: WORKSPACE,
+            caller,
+            at,
+            paired: pairedSweeps(
+              this.graphs,
+              VulnerabilityCaller.$is("Agent")(caller) ? caller.sessionId : null
+            ),
+          },
+          command
+        )
+      )
     );
 
     if (Result.isFailure(decided)) return decided.failure.code;

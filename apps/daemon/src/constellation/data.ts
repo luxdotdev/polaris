@@ -12,6 +12,7 @@ export const taskData = (task: TaskDefinition) => ({
   group: task.group,
   parent: task.parent,
   inspect: task.inspect,
+  sweep: task.sweep,
 });
 
 /** An Edit's patch over the current Task: omitted keeps, null or [] clears (ENG-412). */

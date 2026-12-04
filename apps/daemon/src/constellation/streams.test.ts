@@ -8,11 +8,13 @@ import {
   SessionId,
   type ConstellationStreamItem as StreamItem,
 } from "@polaris/protocol";
-import { Effect, Fiber, Stream } from "effect";
-import { B, C, CID, LEAD, WS, ctx, task } from "../engine/constellation.testing.ts";
+import { Effect, Fiber, Predicate, Stream } from "effect";
+import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
+import { B, C, CID, LEAD, WS, ctx, draft, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { subscribeConstellation } from "./streams.ts";
+import { ONE, SR1, SR2, sweepingEvents, TWO } from "./sweeps/testing.ts";
 
 const OTHER = ConstellationId.make("c2");
 
@@ -96,6 +98,88 @@ test("a Constellation's stream replays and follows only its own events", async (
         yield* plan(CID, LEAD);
 
         expect(eventsOf(yield* Fiber.join(live))).toEqual([CID]);
+      })
+    ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});
+
+const NOTE = "Checking the export route's tenant id";
+
+/** A pair's worker reports progress, as the real decider commits it. */
+const progress = (session: SessionId, attempt: string, note: string) =>
+  Effect.gen(function* () {
+    const store = yield* EventStore;
+    const record = (yield* store.model).constellations.get(CID);
+    const taskId = attempt === "w1" ? SR1 : SR2;
+
+    const decision = decideConstellation(
+      record,
+      C.WorkerProgress.make({
+        constellationId: CID,
+        attemptId: draft(taskId, attempt).id,
+        note,
+        completed: null,
+        total: null,
+        waiting: null,
+      }),
+      ctx({ binding: { kind: "session", sessionId: session } })
+    );
+
+    expect(decision.rejection).toBeNull();
+    yield* store.commit({ commandId: null, decide: () => Effect.succeed(decision.events) });
+  });
+
+const notesOf = (items: ReadonlyArray<StreamItem>) =>
+  items.flatMap((item) => {
+    if (ConstellationStreamItem.guards.Snapshot(item)) return item.progress.map((p) => p.note);
+
+    return ConstellationStreamItem.guards.Event(item) &&
+      Predicate.isTagged(item.envelope.event, "AttemptProgressed")
+      ? [item.envelope.event.note]
+      : [];
+  });
+
+test("a pair's worker's stream carries its own progress and none of its sibling pair's, in a snapshot, a replay or live", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+
+        yield* store.commit({
+          commandId: null,
+          decide: () => Effect.succeed([...sweepingEvents()]),
+        });
+        yield* progress(ONE, "w1", NOTE);
+        yield* progress(TWO, "w2", "Mine");
+        const cut = Sequence.make((yield* store.model).sequence);
+
+        const head = (binding: ConstellationBinding, after: Sequence | null) =>
+          subscribeConstellation(store, binding, CID, after).pipe(
+            Stream.takeUntil((item) => ConstellationStreamItem.guards.Synchronized(item)),
+            Stream.runCollect,
+            Effect.map(notesOf)
+          );
+
+        const pair: ConstellationBinding = { kind: "session", sessionId: TWO };
+
+        expect(yield* head(pair, null)).toEqual(["Mine"]);
+        expect(yield* head(pair, Sequence.make(0))).toEqual(["Mine"]);
+        // The user, and so the Desktop App, is sent both.
+        expect(yield* head({ kind: "user" }, null)).toEqual([NOTE, "Mine"]);
+        expect(yield* head({ kind: "user" }, Sequence.make(0))).toEqual([NOTE, "Mine"]);
+
+        const live = yield* subscribeConstellation(store, pair, CID, cut).pipe(
+          Stream.filter((item) => ConstellationStreamItem.guards.Event(item)),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped
+        );
+
+        yield* Effect.yieldNow;
+        yield* progress(ONE, "w1", `${NOTE}, again`);
+        yield* progress(TWO, "w2", "Mine, again");
+
+        expect(notesOf(yield* Fiber.join(live))).toEqual(["Mine, again"]);
       })
     ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );

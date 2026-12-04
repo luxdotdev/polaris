@@ -14,6 +14,16 @@ export interface StatusView {
   readonly since?: number;
   readonly task?: TaskId;
   readonly openOnly?: boolean;
+  /** Set by the service for a pair's worker of running paired Sweeps, never by the caller. */
+  readonly held?: StatusHeld;
+}
+
+/** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */
+export interface StatusHeld {
+  /** Its sibling pairs' worker Tasks: listed with their state, nothing of their work. */
+  readonly tasks: ReadonlySet<TaskId>;
+  /** A review Task it is a pair of: what the pairs agree on is not its to read. */
+  readonly agreement: (review: TaskId) => boolean;
 }
 
 export interface StatusScope {

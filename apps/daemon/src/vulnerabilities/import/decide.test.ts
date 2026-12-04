@@ -8,6 +8,7 @@ import {
   VulnerabilityLocation,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import { pairedSweeps } from "../../constellation/sweeps/index.ts";
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../commands.ts";
 import { decide } from "../decider.ts";
@@ -296,6 +297,7 @@ describe("a Workspace's list stays within what a feed's frame carries", () => {
       workspaceId: WORKSPACE,
       caller: USER,
       at: "2026-12-04T10:00:00Z",
+      paired: pairedSweeps(s.graphs, null),
     };
 
     const refusal = Effect.runSync(

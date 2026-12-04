@@ -64,6 +64,7 @@ const polarisSchemas = async () => {
     enabled: Effect.succeed(true),
     logs: () => Effect.succeed(""),
     snapshot: () => Effect.die("unused"),
+    held: () => Effect.succeed(null),
   });
 
   const catalogs = await Promise.all(

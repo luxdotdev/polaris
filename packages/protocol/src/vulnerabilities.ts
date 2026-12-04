@@ -5,6 +5,7 @@
  */
 import { Predicate, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { ConstellationId, TaskId } from "./constellation/domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
 import { Actor } from "./extensions.ts";
 import { HarnessKind } from "./harnesses.ts";
@@ -19,7 +20,7 @@ import {
   VulnerabilityId,
   WorkspaceId,
 } from "./ids.ts";
-import { addedNullable, ModelId } from "./models.ts";
+import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
 
 export const VULNERABILITIES_CAPABILITY = "vulnerabilities";
@@ -259,6 +260,25 @@ export class SweepSource extends Schema.Class<SweepSource>("SweepSource")({
 }) {}
 
 /**
+ * The paired Sweeps a Sweep belongs to (ENG-1088): its session was the worker of one pair of
+ * a Constellation review Task when it started. The Daemon stamps it; it is never agent input.
+ */
+export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
+  constellationId: ConstellationId,
+  /** The review Task that named the pairs. */
+  taskId: TaskId,
+  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
+  worker: TaskId,
+  /** The Harness and Model the review Task named for this pair. */
+  harness: HarnessKind,
+  model: ModelId,
+  /** How many pairs the review Task was running when this Sweep started. */
+  pairs: Schema.Int,
+  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
+  partitioned: Schema.Boolean,
+}) {}
+
+/**
  * One security pass over a named part of a Workspace (CONTEXT.md: Sweep): an agent's, or a
  * scanner's report imported into it (`source`).
  */
@@ -288,6 +308,8 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   startedAt: Timestamp,
   /** Null while it runs. */
   endedAt: Schema.NullOr(Timestamp),
+  /** Set when it is one side of paired Sweeps (`sweepAgreements`); null for any other Sweep. */
+  pairing: optionalNullable(SweepPairing),
 }) {}
 
 // ── Rules ───────────────────────────────────────────────────────────────────
