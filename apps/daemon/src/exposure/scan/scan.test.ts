@@ -5,7 +5,8 @@ import { suiteTempDir } from "../../platform/tempDir.testing.ts";
 import { loadAstGrep } from "../../rules/patterns/native.ts";
 import { writeFixture } from "../fixtures.testing.ts";
 import { environmentLookup } from "./environment.ts";
-import { scanCheckout } from "./index.ts";
+import { inProcessExtractor } from "./extractor.ts";
+import { SCAN_LIMITS, scanCheckout } from "./index.ts";
 
 const dirs = suiteTempDir("exposure-scan-");
 
@@ -18,7 +19,9 @@ const scanIn = async (root: string, environment?: string) => {
 
   if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
 
-  return (await scanCheckout(await loadAstGrep(), root, lookup.success)).services;
+  return (
+    await scanCheckout(root, lookup.success, SCAN_LIMITS, inProcessExtractor(await loadAstGrep()))
+  ).services;
 };
 
 const scan = (files: Record<string, string>, environment?: string) => {
@@ -118,11 +121,12 @@ describe("Services", () => {
 
     if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
 
-    const scanned = await scanCheckout(await loadAstGrep(), root, lookup.success, {
-      files: 100,
-      entries: 1_000,
-      sources: 2,
-    });
+    const scanned = await scanCheckout(
+      root,
+      lookup.success,
+      { files: 100, entries: 1_000, sources: 2 },
+      inProcessExtractor(await loadAstGrep())
+    );
 
     expect(scanned.listingTruncated).toBe(false);
     expect(scanned.services.map((found) => [found.id, found.incomplete])).toEqual([
@@ -136,11 +140,12 @@ describe("Services", () => {
 
     if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
 
-    const scanned = await scanCheckout(await loadAstGrep(), fixtureRoot, lookup.success, {
-      files: 12,
-      entries: 1_000,
-      sources: 4_000,
-    });
+    const scanned = await scanCheckout(
+      fixtureRoot,
+      lookup.success,
+      { files: 12, entries: 1_000, sources: 4_000 },
+      inProcessExtractor(await loadAstGrep())
+    );
 
     expect(scanned.listingTruncated).toBe(true);
     expect(scanned.services.length).toBeGreaterThan(0);

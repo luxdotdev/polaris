@@ -13,7 +13,6 @@ import { Clock, Duration, Effect, Layer, PubSub, Queue, Stream } from "effect";
 import { FileSearch } from "../files/FileSearch.ts";
 import { subscribeDirectoryChanges } from "../files/watch.ts";
 import { RequestSends } from "../requests/sendsService.ts";
-import { loadAstGrep } from "../rules/patterns/native.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
 import { environmentLookup } from "./scan/environment.ts";
 import { affectsScan, scanCheckout, type Scanned } from "./scan/index.ts";
@@ -86,7 +85,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
           Effect.flatMap(Effect.fromResult),
           Effect.flatMap((environmentOf) =>
             Effect.tryPromise({
-              try: async () => scanCheckout(await loadAstGrep(), root, environmentOf),
+              try: () => scanCheckout(root, environmentOf),
               catch: unavailable,
             })
           )

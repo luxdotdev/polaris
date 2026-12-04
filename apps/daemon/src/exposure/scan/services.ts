@@ -78,7 +78,7 @@ const kindOf = (
 
   if (frameworks.some((framework) => framework !== "docker")) return "api";
 
-  return dockerfile !== undefined && /^\s*EXPOSE\s+\d+/im.test(dockerfile) ? "api" : "worker";
+  return dockerfile !== undefined && /^[ \t]*EXPOSE[ \t]+\d+/im.test(dockerfile) ? "api" : "worker";
 };
 
 const dirOf = (path: string) => {

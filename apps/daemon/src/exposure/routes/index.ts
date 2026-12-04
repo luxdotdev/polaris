@@ -67,10 +67,14 @@ export const serviceRoutes = (
       ? chainRoutes(napi, sources)
       : { routes: [], truncated: false };
 
+  const effect = frameworks.includes("effect")
+    ? effectRoutes(napi, sources)
+    : { routes: [], truncated: false };
+
   const found = [
     ...(frameworks.includes("next") ? nextRoutes(napi, service, sources) : []),
     ...chained.routes,
-    ...(frameworks.includes("effect") ? effectRoutes(napi, sources) : []),
+    ...effect.routes,
   ];
 
   const unique = new Map<string, ExposureRoute>();
@@ -86,7 +90,7 @@ export const serviceRoutes = (
   return {
     routes: routes.slice(0, MAX_SERVICE_ROUTES),
     incomplete: [
-      ...(chained.truncated ? ["walk" as const] : []),
+      ...(chained.truncated || effect.truncated ? ["walk" as const] : []),
       ...(routes.length > MAX_SERVICE_ROUTES ? ["routes" as const] : []),
     ],
   };

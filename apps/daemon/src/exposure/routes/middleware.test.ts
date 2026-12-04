@@ -6,7 +6,10 @@ const napi = await loadAstGrep();
 
 /** Each route's sign-in as this middleware alone has it: `public` where it adds no guard. */
 const signIns = (middleware: string, routes: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const found = middlewareOf(napi, ".", [{ path: "middleware.ts", text: middleware }]);
+  const found = middlewareOf(napi, ".", [
+    { path: "middleware.ts", text: middleware },
+    { path: "app/page.tsx", text: "export default function Page() {}" },
+  ]);
 
   return routes.map((route) =>
     found === undefined ? "public" : (middlewareGuard(found, route)?.signIn ?? "public")
@@ -84,6 +87,66 @@ export default clerkMiddleware();`,
     "a middleware whose name suggests auth",
     `export function middleware(req) { return requireAuth(req); }`,
   ],
+  [
+    "a route list shadowed inside the callback",
+    `${CLERK}
+const isProtected = createRouteMatcher(["/team(.*)"]);
+export default clerkMiddleware(async (auth, req) => {
+  const isProtected = () => false;
+  if (isProtected(req)) await auth.protect();
+});`,
+  ],
+  [
+    "a reassigned auth parameter",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { auth = { protect: async () => {} }; await auth.protect(); });`,
+  ],
+  [
+    "auth redeclared with var",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { var auth = fake; await auth.protect(); });`,
+  ],
+  [
+    "a write to the protector",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { auth.protect = async () => {}; await auth.protect(); });`,
+  ],
+  [
+    "a type-only Clerk import beside a local clerkMiddleware",
+    `import type { clerkMiddleware } from "@clerk/nextjs/server";
+const clerkMiddleware = (f) => f;
+export default clerkMiddleware(async (auth) => { await auth.protect(); });`,
+  ],
+  [
+    "an inline type-only Clerk import",
+    `import { type clerkMiddleware } from "@clerk/nextjs/server";
+export default clerkMiddleware(async (auth) => { await auth.protect(); });`,
+  ],
+  [
+    "protect exported under a name Next doesn't run in middleware.ts",
+    `${CLERK}\nexport const proxy = clerkMiddleware(async (auth) => { await auth.protect(); });`,
+  ],
+  [
+    "both a default and a named middleware export",
+    `${CLERK}
+export const middleware = clerkMiddleware(async (auth) => { await auth.protect(); });
+export default function other() {}`,
+  ],
+  [
+    "a duplicate matcher key, whose last value wins",
+    `${CLERK}
+export default clerkMiddleware(async (auth) => { await auth.protect(); });
+export const config = { matcher: ["/team/:path*"], matcher: ["/other"] };`,
+  ],
+  [
+    "a duplicate source key in a matcher object",
+    `${CLERK}
+export default clerkMiddleware(async (auth) => { await auth.protect(); });
+export const config = { matcher: [{ source: "/team/:path*", source: "/other" }] };`,
+  ],
+  [
+    "a computed matcher key",
+    `${CLERK}
+export default clerkMiddleware(async (auth) => { await auth.protect(); });
+export const config = { ["matcher"]: ["/other"] };`,
+  ],
 ])("%s is unclear, never required", (_, middleware) => {
   expect(signIns(middleware, ["/team/[id]", "/team"])).toEqual(["unclear", "unclear"]);
 });
@@ -138,4 +201,54 @@ test("a large middleware with an unclosed redirect call is read in linear time",
 
   expect(signIns(middleware, ["/team"])).toEqual(["unclear"]);
   expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+const scanFiles = (files: Record<string, string>, route: string) => {
+  const found = middlewareOf(
+    napi,
+    ".",
+    Object.entries(files).map(([path, text]) => ({ path, text }))
+  );
+
+  return found === undefined ? "public" : (middlewareGuard(found, route)?.signIn ?? "public");
+};
+
+const PROTECT_ALL = `${CLERK}\nexport default clerkMiddleware(async (auth) => { await auth.protect(); });`;
+
+test.each([
+  [
+    "both middleware.ts and proxy.ts",
+    { "middleware.ts": PROTECT_ALL, "proxy.ts": PROTECT_ALL, "app/page.tsx": "" },
+  ],
+  [
+    "a root middleware beside src/ routers",
+    { "middleware.ts": PROTECT_ALL, "src/app/page.tsx": "" },
+  ],
+  [
+    "a src/ middleware beside root routers",
+    { "src/middleware.ts": PROTECT_ALL, "app/page.tsx": "" },
+  ],
+  [
+    "routers both at the root and under src/",
+    { "src/middleware.ts": PROTECT_ALL, "app/page.tsx": "", "src/app/page.tsx": "" },
+  ],
+])("%s: the active middleware is ambiguous, so unclear", (_, files) => {
+  expect(scanFiles(files, "/team")).toBe("unclear");
+});
+
+test.each([
+  ["proxy.ts with a default export", { "proxy.ts": PROTECT_ALL, "app/page.tsx": "" }],
+  [
+    "src/middleware.ts beside src/ routers",
+    { "src/middleware.ts": PROTECT_ALL, "src/pages/index.tsx": "" },
+  ],
+  [
+    "proxy.ts exporting proxy",
+    {
+      "proxy.ts": `${CLERK}\nexport const proxy = clerkMiddleware(async (auth) => { await auth.protect(); });`,
+      "app/page.tsx": "",
+    },
+  ],
+])("%s is the one active middleware", (_, files) => {
+  expect(scanFiles(files, "/team")).toBe("required");
 });

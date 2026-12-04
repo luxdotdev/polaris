@@ -102,3 +102,28 @@ export const routeCoverage = (matcher: string): ((route: string) => Coverage) =>
     return coverages.every((coverage) => coverage === "no") ? "no" : "unknown";
   };
 };
+
+/** What a guard covers, route pattern by route pattern. */
+export type Covers = (route: string) => Coverage;
+
+export const yes: Covers = () => "yes";
+
+export const unknown: Covers = () => "unknown";
+
+/** `yes` if one surely does, `no` if all surely don't, else `unknown` (also for none). */
+export const anyOf =
+  (covers: ReadonlyArray<Covers>): Covers =>
+  (route) => {
+    const found = covers.map((cover) => cover(route));
+
+    if (found.includes("yes")) return "yes";
+
+    return found.length > 0 && found.every((coverage) => coverage === "no") ? "no" : "unknown";
+  };
+
+const NEGATED: Readonly<Record<Coverage, Coverage>> = { yes: "no", no: "yes", unknown: "unknown" };
+
+export const not =
+  (covers: Covers): Covers =>
+  (route) =>
+    NEGATED[covers(route)];

@@ -110,10 +110,18 @@ export type OriginSource = typeof OriginSource.Type;
 
 /**
  * Why a Service's routes may be incomplete: more routes than reported (`routes`), the router
- * walk ran out of steps (`walk`), more source files than were read (`sources`), or the
- * checkout listing stopped before all its files (`listing`).
+ * walk ran out of steps (`walk`), more source files than were read (`sources`), the checkout
+ * listing stopped before all its files (`listing`), or reading its code ran past its deadline
+ * (`timeout`) or failed (`failed`).
  */
-export const ScanLimit = Schema.Literals(["routes", "walk", "sources", "listing"]);
+export const ScanLimit = Schema.Literals([
+  "routes",
+  "walk",
+  "sources",
+  "listing",
+  "timeout",
+  "failed",
+]);
 
 export type ScanLimit = typeof ScanLimit.Type;
 

@@ -84,19 +84,72 @@ const addedTo = (top: SgNode) => {
 const boundName = (top: SgNode) =>
   top.parent()?.kind() === "variable_declarator" ? top.parent()?.field("name")?.text() : undefined;
 
+/** Scope entries one Service's Effect chains may expand to; past it the Service is incomplete. */
+export const MAX_EFFECT_STEPS = 5_000;
+
+/** One file's identifiers by name, the memo of expansions, and the Service's shared budget. */
+interface Expansion {
+  readonly uses: ReadonlyMap<string, ReadonlyArray<SgNode>>;
+  readonly memo: Map<string, ReadonlyArray<Scope>>;
+  readonly budget: Budget;
+}
+
+export interface Budget {
+  left: number;
+  exhausted: boolean;
+}
+
+const identifierUses = (root: SgNode) => {
+  const uses = new Map<string, Array<SgNode>>();
+
+  for (const node of root.findAll({ rule: { kind: "identifier" } })) {
+    const list = uses.get(node.text()) ?? [];
+    list.push(node);
+    uses.set(node.text(), list);
+  }
+
+  return uses;
+};
+
+/** Takes `cost` from the budget, or marks it exhausted and refuses. */
+const spend = (budget: Budget, cost: number) => {
+  if (budget.left < cost) {
+    budget.exhausted = true;
+
+    return false;
+  }
+
+  budget.left -= cost;
+
+  return true;
+};
+
 /** Scopes from the API and group chains a named group or endpoint is added into, outermost last. */
-const outerScopes = (root: SgNode, name: string | undefined, depth = 0): ReadonlyArray<Scope> => {
+const outerScopes = (
+  expansion: Expansion,
+  name: string | undefined,
+  depth = 0
+): ReadonlyArray<Scope> => {
   if (name === undefined || depth > 3) return [];
+  const key = `${depth}:${name}`;
+  const known = expansion.memo.get(key);
 
-  return root
-    .findAll({ rule: { kind: "identifier", regex: `^${name.replace(/\$/g, "\\$")}$` } })
-    .flatMap((use) => {
-      const added = addedTo(use);
+  if (known !== undefined) return known;
+  const scopes: Array<Scope> = [];
 
-      if (added === undefined) return [];
+  for (const use of expansion.uses.get(name) ?? []) {
+    const added = addedTo(use);
 
-      return [scopeOf(added.links), ...outerScopes(root, boundName(added.top), depth + 1)];
-    });
+    if (added === undefined) continue;
+    const outer = outerScopes(expansion, boundName(added.top), depth + 1);
+
+    if (!spend(expansion.budget, 1 + outer.length)) break;
+    scopes.push(scopeOf(added.links), ...outer);
+  }
+
+  expansion.memo.set(key, scopes);
+
+  return scopes;
 };
 
 /** Middleware classes declared with a `security` scheme: they check credentials. */
@@ -153,9 +206,11 @@ const handlersOf = (napi: AstGrep, sources: ReadonlyArray<SourceFile>) => {
 const endpointsIn = (
   source: SourceFile,
   root: SgNode,
-  handlers: ReturnType<typeof handlersOf>
+  handlers: ReturnType<typeof handlersOf>,
+  budget: Budget
 ): ReadonlyArray<FoundRoute> => {
   const security = securityMiddleware(root);
+  const expansion: Expansion = { uses: identifierUses(root), memo: new Map(), budget };
 
   return root
     .findAll({ rule: { kind: "call_expression", regex: "^HttpApiEndpoint\\." } })
@@ -174,8 +229,8 @@ const endpointsIn = (
       const scopes = [
         scopeOf(own.links),
         ...(added === undefined
-          ? outerScopes(root, boundName(own.top))
-          : [scopeOf(added.links), ...outerScopes(root, boundName(added.top))]),
+          ? outerScopes(expansion, boundName(own.top))
+          : [scopeOf(added.links), ...outerScopes(expansion, boundName(added.top))]),
       ];
 
       const handler = handlers.get(id);
@@ -202,13 +257,14 @@ const endpointsIn = (
     });
 };
 
-export const effectRoutes = (
-  napi: AstGrep,
-  sources: ReadonlyArray<SourceFile>
-): ReadonlyArray<FoundRoute> => {
+/** The Service's Effect endpoints; `truncated` when chain expansion ran out of budget. */
+export const effectRoutes = (napi: AstGrep, sources: ReadonlyArray<SourceFile>) => {
   const handlers = handlersOf(napi, sources);
+  const budget: Budget = { left: MAX_EFFECT_STEPS, exhausted: false };
 
-  return sources
+  const routes: ReadonlyArray<FoundRoute> = sources
     .filter((source) => source.text.includes("HttpApiEndpoint"))
-    .flatMap((source) => endpointsIn(source, parse(napi, source), handlers));
+    .flatMap((source) => endpointsIn(source, parse(napi, source), handlers, budget));
+
+  return { routes, truncated: budget.exhausted };
 };

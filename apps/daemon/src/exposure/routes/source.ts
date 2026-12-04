@@ -140,9 +140,22 @@ export const joinPath = (prefix: string, path: string) => {
   return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
 };
 
+/** `/admin/*` as `/admin`: trailing `*`s with the `/` before them, then one trailing `/`, by walking back. */
+const scopePath = (prefix: string) => {
+  let end = prefix.length;
+
+  while (end > 0 && prefix[end - 1] === "*") end -= 1;
+
+  if (end < prefix.length && prefix[end - 1] === "/") end -= 1;
+
+  if (prefix[end - 1] === "/") end -= 1;
+
+  return prefix.slice(0, end);
+};
+
 /** Whether a scope prefix such as `/admin` or `/admin/*` covers `path`. */
 export const covers = (prefix: string, path: string) => {
-  const scope = prefix.replace(/\/?\*+$/, "").replace(/\/$/, "");
+  const scope = scopePath(prefix);
 
   return scope === "" || path === scope || path.startsWith(`${scope}/`);
 };

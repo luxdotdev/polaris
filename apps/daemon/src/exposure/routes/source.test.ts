@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeLiteral } from "./source.ts";
+import { covers, decodeLiteral } from "./source.ts";
 
 test.each([
   ["/team/\\x31", "/team/1"],
@@ -19,3 +19,24 @@ test.each(["\\1", "\\x3", "\\u12", "\\u{110000}", "\\08"])(
     expect(decodeLiteral(raw)).toBeUndefined();
   }
 );
+
+test.each([
+  ["/admin", "/admin/users", true],
+  ["/admin/*", "/admin/users", true],
+  ["/admin/**", "/admin", true],
+  ["/admin*", "/admin/users", true],
+  ["/admin/", "/admin/users", true],
+  ["*", "/anything", true],
+  ["/admin/*", "/administrator", false],
+  ["/admin/*x", "/admin/users", false],
+])("scope %s covers %s: %s", (prefix, path, expected) => {
+  expect(covers(prefix, path)).toBe(expected);
+});
+
+test("a mount prefix of many stars and no end is read in one pass", () => {
+  const prefix = `/${"*".repeat(200_000)}x`;
+  const started = performance.now();
+
+  expect(covers(prefix, "/y")).toBe(false);
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
