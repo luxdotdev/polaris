@@ -9,6 +9,8 @@ export interface SegmentedOption<Value extends string> {
   /** A count or badge after the label. */
   readonly badge?: ReactNode;
   readonly disabled?: boolean;
+  /** A dashed outline: a segment shown only for the moment (a hidden view opened from a link). */
+  readonly dashed?: boolean;
 }
 
 const SEGMENT_SIZE = {
@@ -172,6 +174,7 @@ export function SegmentedControl<Value extends string>({
             "group/segment flex cursor-default items-center justify-center gap-2 rounded-full font-medium text-text-subtle select-none",
             "hover:text-text-default data-[state=on]:text-text-strong",
             "disabled:opacity-(--opacity-dimmed)",
+            option.dashed === true && "border-text-subtle/50 border border-dashed",
             SEGMENT_SIZE[variant],
             pill && PILL_SIZE[variant]
           )}
