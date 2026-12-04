@@ -25,9 +25,11 @@ import {
   shortlist,
 } from "../model/models.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
+import { chipBadge, filterModels, offersSecurity } from "../model/security.ts";
+import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
-import { FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
+import { AccessBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
 
 export interface HarnessChipProps {
   readonly hostKey: string;
@@ -79,12 +81,17 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const { options } = useAvailability(hostKey);
   const host = useHost(hostKey);
   const name = harnessHue(harness).name;
-  const { top, more } = shortlist(harness, models.models);
+  const filterable = offersSecurity(models.models);
+  const remembered = useModelFilter();
+  const filter = filterable ? remembered : "all";
+  const { top, more } = shortlist(harness, filterModels(filter, models.models));
   const shownModel = staged?.model ?? model;
   const shownEffort = staged === null ? effort : staged.effort;
   const shownTier = staged === null ? props.serviceTier : staged.serviceTier;
   const selected = findModel(models.models, shownModel);
   const version = options.find((o) => o.kind === harness)?.version ?? null;
+  const cvp = chipBadge(findModel(models.models, model), models.access);
+  const fast = harness === "codex" && props.serviceTier === "priority";
 
   // One send per opening: what was staged, if it differs from what the session has.
   const commit = () => {
@@ -121,9 +128,14 @@ export const HarnessChip = (props: HarnessChipProps) => {
           <HarnessPicker
             harness={harness}
             model={modelLabel(models.models, model, effort)}
-            aria-label={`${name}, ${modelLabel(models.models, model, effort)}${props.serviceTier === "priority" ? ", fast mode on" : ""}`}
+            aria-label={`${name}, ${modelLabel(models.models, model, effort)}${cvp === null ? "" : ", CVP: Defense Access"}${props.serviceTier === "priority" ? ", fast mode on" : ""}`}
             suffix={
-              harness === "codex" && props.serviceTier === "priority" ? <FastIcon /> : undefined
+              cvp === null && !fast ? undefined : (
+                <>
+                  {cvp === null ? null : <AccessBadge>{cvp}</AccessBadge>}
+                  {fast ? <FastIcon /> : null}
+                </>
+              )
             }
             working={working}
             celestial={props.celestial}
@@ -141,7 +153,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             content.current
-              ?.querySelector<HTMLElement>("[data-selected], [role=radio], [data-row]")
+              ?.querySelector<HTMLElement>(
+                "[data-selected], [role=radio]:not([aria-disabled]), [data-row]"
+              )
               ?.focus();
           }}
           header={{
@@ -163,6 +177,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
               top={top}
               more={more}
               shown={selected?.id ?? shownModel}
+              access={models.access}
+              filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
               blocked={props.modelBlocked}
               loading={models.loading}
