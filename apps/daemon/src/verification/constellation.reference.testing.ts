@@ -34,6 +34,8 @@ export interface RefLoop {
   round: number;
   status: "running" | "exited" | "capped" | "unchecked" | "ended";
   verdicts: Map<number, "met" | "unmet" | "unrun">;
+  /** The command run recorded for each Round and not yet read. */
+  runs: Map<number, { id: string; attempts: ReadonlyArray<string>; head: string | null }>;
   handedUp: boolean;
 }
 
@@ -308,6 +310,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       WorkerInputDelivered: () => {},
       AttemptRecoveryContinued: (e) => patch(ref, e, {}),
       LoopChecked: (e) => foldReferenceLoop(ref, e),
+      LoopCheckStarted: (e) => foldReferenceLoop(ref, e),
       LoopRoundStarted: (e) => foldReferenceLoop(ref, e),
       LoopExited: (e) => foldReferenceLoop(ref, e),
       LoopStopped: (e) => foldReferenceLoop(ref, e),

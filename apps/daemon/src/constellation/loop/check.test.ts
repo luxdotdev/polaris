@@ -12,7 +12,14 @@ import {
 import { Effect } from "effect";
 import { planned } from "../../engine/constellation.testing.ts";
 import { TaskDefinition } from "@polaris/protocol";
-import { countOpen, LoopChecks, readLoop, type LoopCheckService } from "./check.ts";
+import {
+  checkCommand,
+  countOpen,
+  LoopChecks,
+  readLoop,
+  unhooked,
+  type LoopCheckService,
+} from "./check.ts";
 import { metBy } from "./model.ts";
 import { summarize } from "./summary.ts";
 
@@ -37,6 +44,7 @@ const graphWith = (until: ExitCondition) =>
 const host = (patch: Partial<LoopCheckService> = {}): LoopCheckService => ({
   trusted: () => Effect.succeed(true),
   checkout: () => Effect.succeed(dir),
+  head: () => Effect.succeed("head"),
   count: () => Effect.succeed(null),
   timeoutMs: 10_000,
   ...patch,
@@ -120,6 +128,110 @@ test("full-access runs it; a missing checkout or a timeout is a check that did n
   expect(slow).toMatchObject({ exitCode: null, summary: "it timed out after 0 s" });
   // A reading with no exit code never meets the condition.
   expect(metBy(ExitCondition.cases.Command.make({ command: "sleep 30" }), slow!)).toBe(false);
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("the deadline holds against a descendant that left the group and keeps the pipe open", async () => {
+  const pidFile = join(dir, "escaped.pid");
+
+  // The child takes its own session, so the group's signal misses it, and inherits stdout.
+  const escape = `perl -MPOSIX -e 'if (fork == 0) { setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 30; exit } sleep 30' ${pidFile}`;
+
+  const began = performance.now();
+  const reading = await read(escape, "auto", { timeoutMs: 300 });
+  const took = performance.now() - began;
+
+  expect(reading).toMatchObject({ exitCode: null, summary: "it timed out after 0 s" });
+  expect(took).toBeLessThan(2000);
+
+  const escaped = Number(await Bun.file(pidFile).text());
+
+  expect(escaped).toBeGreaterThan(1);
+
+  for (let i = 0; i < 100 && alive(escaped); i += 1) await Bun.sleep(10);
+  expect(alive(escaped)).toBe(false);
+});
+
+test("a command's exit is read at once though a descendant still holds its pipe", async () => {
+  const began = performance.now();
+  const reading = await read("(sleep 30 &) ; echo '3 errors'; exit 1");
+
+  expect(reading).toMatchObject({ exitCode: 1, summary: "3 errors" });
+  expect(performance.now() - began).toBeLessThan(2000);
+});
+
+test.each([
+  [
+    "the Lead left auto",
+    "supervised",
+    true,
+    "the lead's permission mode is supervised; it runs in auto or full-access",
+  ],
+  ["Trust was withdrawn", "auto", false, "the workspace is not trusted on this host"],
+] as const)(
+  "while the checkout was prepared %s: the command does not run",
+  async (_, mode, trust, summary) => {
+    const marker = join(dir, `ran-late-${mode}`);
+    const graph = graphWith(ExitCondition.cases.Command.make({ command: `touch ${marker}` }));
+    let prepared = false;
+
+    const check = await Effect.runPromise(
+      checkCommand(
+        graph,
+        `touch ${marker}`,
+        { cwd: dir, permissionMode: "auto" },
+        // What the fold says once the checkout is ready: the Lead as it is by then.
+        { ...unhooked(undefined), lead: Effect.succeed({ cwd: dir, permissionMode: mode }) }
+      ).pipe(
+        Effect.provideService(
+          LoopChecks,
+          host({
+            trusted: () => Effect.sync(() => !prepared || trust),
+            checkout: () => Effect.sync(() => ((prepared = true), dir)),
+          })
+        )
+      )
+    );
+
+    expect(check).toMatchObject({
+      kind: "read",
+      reading: { exitCode: null, summary },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+  }
+);
+
+test("a run whose checkout head moved under it reads nothing", async () => {
+  const graph = graphWith(ExitCondition.cases.Command.make({ command: "true" }));
+  let reads = 0;
+
+  const check = await Effect.runPromise(
+    checkCommand(
+      graph,
+      "true",
+      { cwd: dir, permissionMode: "auto" },
+      unhooked({
+        cwd: dir,
+        permissionMode: "auto",
+      })
+    ).pipe(
+      Effect.provideService(
+        LoopChecks,
+        host({ head: () => Effect.sync(() => `head-${(reads += 1)}`) })
+      )
+    )
+  );
+
+  expect(check).toEqual({ kind: "moved" });
 });
 
 test("a count reads open Vulnerabilities at or above the Severity", async () => {

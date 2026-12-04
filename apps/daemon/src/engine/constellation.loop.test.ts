@@ -14,10 +14,11 @@ import {
   TaskId,
   WorkerPlacement,
 } from "@polaris/protocol";
+import { Predicate } from "effect";
 import { attentionOf } from "../constellation/attention.ts";
 import { notificationLine } from "../constellation/delivery/format.ts";
 import { decideConstellationJournal } from "../constellation/journal.ts";
-import { checkDue, loopOf } from "../constellation/loop/model.ts";
+import { checkDue, currentRound, loopOf, roundBasis } from "../constellation/loop/model.ts";
 import { projectTask } from "../constellation/projections.ts";
 import { statusOutline } from "../constellation/status.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -149,19 +150,63 @@ const round = (record: ConstellationRecord) => run(run(record, C1), C2);
 const reported = (label: string, exitCode: number) =>
   CheckReceipt.cases.Reported.make({ label, text: label, exitCode });
 
-const journal = (record: ConstellationRecord, reading: typeof LoopReading.Type, n?: number) =>
-  decideConstellationJournal(
+const HEAD = "lead-head";
+
+const exitedWith = (reading: typeof LoopReading.Type) =>
+  Predicate.isTagged(reading, "Command") && reading.exitCode !== null;
+
+/** The Daemon's record of a started run on the Round as it stands, when the decider takes it. */
+const started = (record: ConstellationRecord, id = "run-1") => {
+  const loop = loopOf(record.graph, L)!;
+
+  const decision = decideConstellationJournal(
     record,
-    { type: "loopChecked", taskId: L, round: n ?? loopOf(record.graph, L)!.round, reading },
+    {
+      type: "loopCheckStarted",
+      taskId: L,
+      round: loop.round,
+      run: {
+        id,
+        pid: 4242,
+        pgid: 4242,
+        started: "t0",
+        basis: { attempts: roundBasis(record.graph, loop), head: HEAD },
+      },
+      replaces: currentRound(loop)?.run?.id ?? null,
+    },
     ctx()
   );
+
+  return decision.rejection === null ? foldDecision(record, decision.events) : record;
+};
+
+/** A reading as the runner commits it: a command that ran is read by a recorded run. */
+const journal = (record: ConstellationRecord, reading: typeof LoopReading.Type, n?: number) => {
+  const at = exitedWith(reading) ? started(record) : record;
+  const loop = loopOf(at.graph, L)!;
+
+  const decision = decideConstellationJournal(
+    at,
+    {
+      type: "loopChecked",
+      taskId: L,
+      round: n ?? loop.round,
+      reading,
+      basis: { attempts: roundBasis(at.graph, loop), head: exitedWith(reading) ? HEAD : null },
+      runId: exitedWith(reading) ? (currentRound(loop)?.run?.id ?? null) : null,
+    },
+    ctx()
+  );
+
+  return { ...decision, at };
+};
 
 const check = (record: ConstellationRecord, reading: typeof LoopReading.Type) => {
   const decision = journal(record, reading);
 
   if (decision.rejection !== null) throw new Error(JSON.stringify(decision.rejection.findings));
 
-  return foldDecision(record, decision.events);
+  return foldDecision(decision.at, decision.events);
 };
 
 const ran = (exitCode: number | null, summary: string, count: number | null = null) =>
@@ -462,6 +507,46 @@ test("the journal takes one reading per complete Round, of the Loop's own condit
     )
   ).toBe("E-LOOP-CHECK");
   expect(code(journal(check(complete, ran(1, "")), ran(0, ""), 1))).toBe("E-LOOP-CHECK");
+});
+
+test("a run's reading is refused once a fix Task was accepted in its Round, and a new run reads it", () => {
+  const before = started(round(looped(lint)));
+  const loop = loopOf(before.graph, L)!;
+  const old = { attempts: roundBasis(before.graph, loop), head: HEAD };
+
+  const mapped = foldDecision(
+    before,
+    plan(before, [PlanOperation.cases.Add.make({ task: child(F1, L) })]).events
+  );
+
+  const fixed = run(mapped, F1);
+
+  const read = (record: ConstellationRecord, basis: typeof old, runId: string) =>
+    decideConstellationJournal(
+      record,
+      { type: "loopChecked", taskId: L, round: 1, reading: ran(0, "", 0), basis, runId },
+      ctx()
+    );
+
+  // The command passed on the checkout as it was before the fix Task's merge.
+  const refused = read(fixed, old, "run-1").rejection?.findings[0];
+
+  expect(refused?.code).toBe("E-LOOP-CHECK");
+  expect(refused?.message).toContain("accepted Attempts changed");
+  expect(loopOf(fixed.graph, L)).toMatchObject({ status: "running", round: 1 });
+
+  const again = started(fixed, "run-2");
+  const now = { attempts: roundBasis(again.graph, loopOf(again.graph, L)!), head: HEAD };
+
+  expect(currentRound(loopOf(again.graph, L)!)?.run?.id).toBe("run-2");
+  // The replaced run reads nothing, on any basis; the run of the Round as it stands does.
+  expect(read(again, now, "run-1").rejection?.findings[0]?.code).toBe("E-LOOP-CHECK");
+  expect(read(again, { ...now, head: "moved" }, "run-2").rejection?.findings[0]?.code).toBe(
+    "E-LOOP-CHECK"
+  );
+  expect(foldDecision(again, read(again, now, "run-2").events).graph.loops[0]?.status).toBe(
+    "exited"
+  );
 });
 
 test("a fix Task mapped inside a started Loop belongs to that one Round", () => {

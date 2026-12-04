@@ -3,7 +3,7 @@
  * Loop and throws when the log does something a Loop may not, without the decider's helpers.
  */
 import { type ConstellationEvent, LoopReading } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import type { Reference, RefLoop } from "./constellation.reference.testing.ts";
 
 type LoopEvent = Extract<ConstellationEvent, { _tag: `Loop${string}` }>;
@@ -80,17 +80,55 @@ export const syncReferenceLoops = (ref: Reference) => {
         round: 1,
         status: "running",
         verdicts: new Map(),
+        runs: new Map(),
         handedUp: false,
       });
     else old.cap = task.cap;
   }
 };
 
-const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopChecked" }>) => {
-  if (loop.status !== "running" || e.round !== loop.round || loop.verdicts.has(e.round))
+/** The accepted Attempts of the Loop's Round as the reference sees them, sorted. */
+export const referenceRoundIds = (ref: Reference, loop: RefLoop) =>
+  roundLeaves(ref, loop)
+    .map((task) => latestOn(ref, task.id)?.id ?? "")
+    .toSorted();
+
+const sameIds = (ref: Reference, loop: RefLoop, attempts: ReadonlyArray<string>) =>
+  JSON.stringify(referenceRoundIds(ref, loop)) === JSON.stringify([...attempts].toSorted());
+
+/** The recorded, unread run of the Loop's Round, when it started on the Round as it stands. */
+export const referenceRun = (ref: Reference, loop: RefLoop) => {
+  const run = loop.runs.get(loop.round);
+
+  return run !== undefined && sameIds(ref, loop, run.attempts) ? run.id : null;
+};
+
+const waiting = (ref: Reference, loop: RefLoop, round: number) => {
+  if (loop.status !== "running" || round !== loop.round || loop.verdicts.has(round))
     fail("a Loop was checked outside its running, unchecked Round");
 
   if (!referenceRoundComplete(ref, loop)) fail("a Loop was checked before its Round completed");
+};
+
+const checkStarted = (
+  ref: Reference,
+  loop: RefLoop,
+  e: Extract<LoopEvent, { _tag: "LoopCheckStarted" }>
+) => {
+  waiting(ref, loop, e.round);
+
+  if (!sameIds(ref, loop, e.run.basis.attempts))
+    fail("a check started on Attempts that are not the Round's");
+
+  if ((loop.runs.get(e.round)?.id ?? null) !== e.replaces)
+    fail("a check started without naming the run it replaces");
+  loop.runs.set(e.round, { id: e.run.id, ...e.run.basis });
+};
+
+const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopChecked" }>) => {
+  waiting(ref, loop, e.round);
+
+  if (!sameIds(ref, loop, e.basis.attempts)) fail("a reading was of Attempts not the Round's");
 
   const ran = LoopReading.match(e.reading, {
     Checks: () => true,
@@ -98,7 +136,14 @@ const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "L
     Count: (r) => r.count !== null,
   });
 
+  if (Predicate.isTagged(e.reading, "Command") && ran && referenceRun(ref, loop) !== e.runId)
+    fail("a command reading was not of a run recorded on its Round as it stands");
+
+  if (e.runId !== null && loop.runs.get(e.round)?.head !== e.basis.head)
+    fail("a command reading was of another head than its run started on");
+
   if (e.met && !ran) fail("a check that did not run met its condition");
+  loop.runs.delete(e.round);
   loop.verdicts.set(e.round, e.met ? "met" : ran ? "unmet" : "unrun");
 };
 
@@ -175,6 +220,7 @@ export const foldReferenceLoop = (ref: Reference, e: LoopEvent) => {
   Match.value(e).pipe(
     Match.tagsExhaustive({
       LoopChecked: (event) => checked(ref, loop, event),
+      LoopCheckStarted: (event) => checkStarted(ref, loop, event),
       LoopRoundStarted: (event) => roundStarted(loop, event),
       LoopExited: (event) => exited(loop, event),
       LoopStopped: (event) => stopped(loop, event),

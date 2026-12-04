@@ -7,6 +7,7 @@ import {
   type Constellation,
   type ExitCondition,
   type Loop,
+  type LoopBasis,
   LoopReading,
   type Task,
   type TaskId,
@@ -82,6 +83,18 @@ export const roundAttempts = (
 };
 
 export const currentRound = (loop: Loop) => loop.rounds.find((r) => r.round === loop.round);
+
+/** The accepted Attempts a reading of the current Round is of, in a stable order. */
+export const roundBasis = (graph: Constellation, loop: Loop): ReadonlyArray<Attempt["id"]> =>
+  (roundAttempts(graph, loop) ?? []).map((attempt) => attempt.id).toSorted();
+
+/** Whether a reading's basis is the Round as it stands: the same accepted Attempts. */
+export const basisCurrent = (graph: Constellation, loop: Loop, basis: LoopBasis) => {
+  const now = roundBasis(graph, loop);
+  const read = basis.attempts.toSorted();
+
+  return now.length === read.length && now.every((id, index) => id === read[index]);
+};
 
 /** A running Loop whose Round is complete and not yet checked: the Daemon's check is due. */
 export const checkDue = (graph: Constellation, loop: Loop) =>

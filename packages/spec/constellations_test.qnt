@@ -486,7 +486,7 @@ module constellations_test {
     Add({ task: 1, deps: Set(), parent: 0, gate: false }),
     Add({ task: 2, deps: Set(1), parent: 0, gate: false }),
     Add({ task: 3, deps: Set(0), parent: -1, gate: true }),
-    MakeLoop({ task: 0, cap: cap, auto: auto }),
+    MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto) }),
   ])).then(setState("running")).expect(safety)
   // Round 1 with Task 2's Claim still in review: its Accept completes the Round.
   action roundOne(cap: int, auto: bool): bool = looped(cap, auto)
@@ -495,7 +495,7 @@ module constellations_test {
 
   run roundsGiveNewAttemptsAndKeepEveryEdgeTest = roundOne(3, false).then(accept(1, 2, 42))
     .expect(checkDue(view, 0) and taskState(view, 0) == "working" and safety)
-    .then(checkLoop(0, false, true))
+    .then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .expect(view.loops.get(0).round == 2 and taskState(view, 1) == "ready" and taskState(view, 2) == "waiting"
       and taskState(view, 0) == "ready" and view.tasks.get(2).deps == Set(1) and view.tasks.get(1).parent == 0
       and graphAcyclic and safety)
@@ -505,10 +505,10 @@ module constellations_test {
     .expect(taskState(view, 1) == "done" and taskState(view, 2) == "ready" and not(checkDue(view, 0)) and safety)
 
   run commandLoopExitsWhenItsCheckPassesTest = roundOne(3, false)
-    .then(checkLoop(0, true, true)).expect(not(view.loops.get(0).checked) and safety)
-    .then(accept(1, 2, 42)).then(checkLoop(0, true, true))
+    .then(startCheck(0, 7)).then(checkLoop(0, true, true)).expect(not(view.loops.get(0).checked) and safety)
+    .then(accept(1, 2, 42)).then(startCheck(0, 7)).then(checkLoop(0, true, true))
     .expect(view.loops.get(0).status == "exited" and taskState(view, 0) == "done" and has(view.promotions, 3) and safety)
-    .then(checkLoop(0, false, true)).then(raiseCap(0, 9)).then(endLoop(0))
+    .then(startCheck(0, 7)).then(checkLoop(0, false, true)).then(raiseCap(0, 9)).then(endLoop(0))
     .expect(view.loops.get(0).status == "exited" and view.loops.get(0).cap == 3 and safety)
 
   run claimsLoopIsCheckedWithTheAcceptTest = roundOne(3, true).then(acceptChecked(1, 2, 42, false))
@@ -516,13 +516,13 @@ module constellations_test {
     .then(start(1, 2, 0)).then(claim(2, 1, 43, false, true)).then(acceptChecked(2, 2, 43, true))
     .expect(view.loops.get(0).status == "running" and safety)
     // The journal never reads a Loop whose condition is on its Claims.
-    .then(start(2, 2, 1)).then(claim(3, 1, 43, false, true)).then(checkLoop(0, true, true))
+    .then(start(2, 2, 1)).then(claim(3, 1, 43, false, true)).then(startCheck(0, 7)).then(checkLoop(0, true, true))
     .expect(view.loops.get(0).status == "running" and safety)
     .then(acceptChecked(3, 2, 43, true))
     .expect(view.loops.get(0).status == "exited" and view.loops.get(0).round == 2 and has(view.promotions, 3) and safety)
 
   run capStopsTheLoopForTheLeadAndARaisedCapRunsAnotherRoundTest = roundOne(1, false).then(accept(1, 2, 42))
-    .then(checkLoop(0, false, true))
+    .then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .expect(view.loops.get(0).status == "capped" and view.loops.get(0).round == 1 and taskState(view, 0) == "blocked"
       and not(view.loops.get(0).handed) and not(has(view.promotions, 3)) and safety)
     .then(raiseCap(0, 1)).expect(view.loops.get(0).status == "capped" and safety)
@@ -534,25 +534,25 @@ module constellations_test {
       and not(view.loops.get(0).handed) and taskState(view, 1) == "ready" and safety)
 
   run endedLoopStartsNoRoundAndReadsAsAPlainParentTest = roundOne(3, false).then(accept(1, 2, 42))
-    .then(checkLoop(0, false, true)).expect(not(accepted(view, 0)) and safety)
+    .then(startCheck(0, 7)).then(checkLoop(0, false, true)).expect(not(accepted(view, 0)) and safety)
     .then(endLoop(0))
     .expect(view.loops.get(0).status == "ended" and view.loops.get(0).round == 2 and accepted(view, 0)
       and has(view.promotions, 3) and safety)
-    .then(checkLoop(0, true, true)).then(raiseCap(0, 9)).then(recheck(0)).then(endLoop(0))
+    .then(startCheck(0, 7)).then(checkLoop(0, true, true)).then(raiseCap(0, 9)).then(recheck(0)).then(endLoop(0))
     .expect(view.loops.get(0).status == "ended" and view.loops.get(0).cap == 3 and safety)
 
   run uncheckedLoopStopsUntilRecheckedTest = roundOne(3, false).then(accept(1, 2, 42))
     .then(checkLoop(0, false, false))
     .expect(view.loops.get(0).status == "unchecked" and taskState(view, 0) == "blocked" and safety)
-    .then(checkLoop(0, true, true)).expect(view.loops.get(0).status == "unchecked" and safety)
+    .then(startCheck(0, 7)).then(checkLoop(0, true, true)).expect(view.loops.get(0).status == "unchecked" and safety)
     .then(recheck(0)).expect(checkDue(view, 0) and safety)
-    .then(checkLoop(0, true, true)).expect(view.loops.get(0).status == "exited" and safety)
+    .then(startCheck(0, 7)).then(checkLoop(0, true, true)).expect(view.loops.get(0).status == "exited" and safety)
 
   run fixTaskBelongsToOneRoundTest = init.then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 3, auto: false }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
     ])).then(setState("running"))
-    .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(checkLoop(0, false, true))
+    .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .then(plan([Add({ task: 3, deps: Set(), parent: 0, gate: false })]))
     .expect(view.tasks.get(3).round == 2 and safety)
     .then(start(1, 1, 0)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43))
@@ -560,27 +560,66 @@ module constellations_test {
     .expect(not(checkDue(view, 0)) and safety)
     .then(start(3, 2, -1)).then(claim(2, 1, 43, false, true)).then(accept(2, 2, 43))
     .expect(checkDue(view, 0) and safety)
-    .then(checkLoop(0, false, true))
+    .then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .expect(view.loops.get(0).round == 3 and taskState(view, 3) == "done" and taskState(view, 1) == "ready"
       and roundTasks(view, 0) == Set(1) and safety)
 
+  // Loop 0 over Task 1 alone, its Round 1 complete: a command check is due.
+  action dueLoop: bool = init.then(plan([
+      Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
+    ])).then(setState("running"))
+    .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
+    .expect(checkDue(view, 0) and safety)
+
+  run commandReadingNeedsARecordedRunTest = dueLoop
+    .then(checkLoop(0, true, true)).expect(not(view.loops.get(0).checked) and safety)
+    .then(startCheck(0, 7))
+    .expect(view.loops.get(0).runId == 0 and view.loops.get(0).runOn == Set(0) and view.loops.get(0).runHead == 7 and safety)
+    .then(checkLoop(0, true, true))
+    .expect(view.loops.get(0).status == "exited" and view.loops.get(0).runId == -1 and safety)
+
+  run runOfARoundThatGainedAFixTaskReadsNothingTest = dueLoop.then(startCheck(0, 7))
+    // The Lead maps a fix Task into the Round the run reads, and it is accepted while the run goes on.
+    .then(plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]))
+    .expect(view.tasks.get(2).round == 1 and not(checkDue(view, 0)) and safety)
+    .then(readRun(0, 0, true)).expect(not(view.loops.get(0).checked) and safety)
+    .then(start(2, 2, -1)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43))
+    .expect(checkDue(view, 0) and roundBasis(view, 0) == Set(0, 1) and safety)
+    // The run passed on the checkout as it was before the fix Task merged: it exits nothing.
+    .then(readRun(0, 0, true)).then(checkLoop(0, true, true))
+    .expect(view.loops.get(0).status == "running" and not(view.loops.get(0).checked) and safety)
+    .then(startCheck(0, 8))
+    .expect(view.loops.get(0).runId == 1 and view.loops.get(0).runOn == Set(0, 1) and safety)
+    .then(readRun(0, 0, true)).expect(not(view.loops.get(0).checked) and safety)
+    .then(readRun(0, 1, true))
+    .expect(view.loops.get(0).status == "exited" and loopExitsOnCurrentReading and safety)
+
+  run restartReplacesTheUnreadRunTest = dueLoop.then(startCheck(0, 7))
+    // The Daemon restarted with the check unread: it settles run 0 and records the run replacing it.
+    .then(startCheck(0, 7))
+    .expect(view.loops.get(0).runId == 1 and view.loops.get(0).runs == 2 and loopRunsValid and safety)
+    .then(readRun(0, 0, true)).expect(not(view.loops.get(0).checked) and safety)
+    .then(readRun(0, 1, false))
+    .expect(view.loops.get(0).round == 2 and view.loops.get(0).runId == -1 and safety)
+
   run planRefusesEmptyNestedMovedAndClosedLoopsTest = init
-    .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false })]))
+    .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false, command: true })]))
     .expect(not(view.tasks.get(0).declared) and safety)
     .then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 2, auto: false }),
+      MakeLoop({ task: 0, cap: 2, auto: false, command: true }),
     ]))
-    .then(plan([Add({ task: 2, deps: Set(), parent: 1, gate: false }), MakeLoop({ task: 1, cap: 2, auto: false })]))
+    .then(plan([Add({ task: 2, deps: Set(), parent: 1, gate: false }), MakeLoop({ task: 1, cap: 2, auto: false, command: true })]))
     .expect(not(view.tasks.get(2).declared) and not(isLoop(view, 1)) and safety)
     .then(setState("running")).then(start(1, 1, -1))
     .then(plan([Add({ task: 2, deps: Set(), parent: -1, gate: false }),
       Edit({ task: 1, deps: Set(), parent: 2, gate: false, revision: 1 })]))
     .expect(view.tasks.get(1).parent == 0 and not(view.tasks.get(2).declared) and safety)
     // Once its Tasks started, the Task is no longer a Loop to declare.
-    .then(plan([MakeLoop({ task: 0, cap: 5, auto: true })])).expect(view.loops.get(0).cap == 2 and safety)
-    .then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(checkLoop(0, false, true))
-    .then(start(1, 1, 0)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43)).then(checkLoop(0, false, true))
+    .then(plan([MakeLoop({ task: 0, cap: 5, auto: true, command: false })])).expect(view.loops.get(0).cap == 2 and safety)
+    .then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
+    .then(start(1, 1, 0)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .expect(view.loops.get(0).status == "capped" and safety)
     .then(plan([Add({ task: 3, deps: Set(), parent: 0, gate: false })]))
     .expect(not(view.tasks.get(3).declared) and safety)
@@ -736,4 +775,31 @@ module constellations_property_test {
     .expect(not(inspectionStartsWithItsClaim))
   run detectsLostInspectionThatNeverReachesTheLeadTest = inspected
     .then(commit(OWNER, [InspectionEnded({ inspection: 0, cause: "lost" })])).expect(not(verdictRoutes))
+
+  // --- Loops (ADR 0122) ---
+  action loopDue = init.then(plan([
+      Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
+    ])).then(setState("running"))
+    .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
+    .expect(checkDue(view, 0) and safety)
+  // A run's exit read against a Round that gained an accepted fix Task while it ran.
+  run detectsExitOnAStaleReadingTest = loopDue.then(startCheck(0, 7))
+    .then(plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]))
+    .then(start(2, 2, -1)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43)).expect(safety)
+    .then(commit(OWNER, [LoopChecked({ task: 0, round: 1, met: true, ran: true, runId: 0, basis: Set(0), tip: 7 }),
+      LoopExited({ task: 0, round: 1 })]))
+    .expect(not(loopExitsOnCurrentReading) and not(safety))
+  run detectsExitOnAnotherHeadThanTheRunsTest = loopDue.then(startCheck(0, 7))
+    .then(commit(OWNER, [LoopChecked({ task: 0, round: 1, met: true, ran: true, runId: 0, basis: Set(0), tip: 8 }),
+      LoopExited({ task: 0, round: 1 })]))
+    .expect(not(loopExitsOnCurrentReading))
+  run detectsCommandExitWithNoRecordedRunTest = loopDue
+    .then(commit(OWNER, [LoopChecked({ task: 0, round: 1, met: true, ran: true, runId: -1, basis: Set(0), tip: -1 }),
+      LoopExited({ task: 0, round: 1 })]))
+    .expect(not(loopExitsOnCurrentReading))
+  // A restart that starts a second check without settling and naming the first.
+  run detectsARunThatReplacesNothingTest = loopDue.then(startCheck(0, 7))
+    .then(commit(OWNER, [LoopCheckStarted({ task: 0, round: 1, runId: 1, basis: Set(0), tip: 7, replaces: -1 })]))
+    .expect(not(loopRunsValid) and not(safety))
 }

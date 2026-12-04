@@ -840,6 +840,8 @@ simulateWitnessed(
     "witnessLoopRaised",
     "witnessLoopHandedUp",
     "witnessFixTask",
+    "witnessLoopRunReplaced",
+    "witnessLoopRunStale",
   ],
   "constellations.qnt",
   "loopStep"

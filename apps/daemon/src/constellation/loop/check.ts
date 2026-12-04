@@ -13,7 +13,7 @@ import {
   type Severity,
 } from "@polaris/protocol";
 import { Context, Effect } from "effect";
-import { runLoopCommand } from "./process.ts";
+import { type LoopProcess, startLoopCommand } from "./process.ts";
 import { summarize } from "./summary.ts";
 
 export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
@@ -55,6 +55,8 @@ export interface LoopCheckService {
   readonly trusted: (graph: Constellation) => Effect.Effect<boolean>;
   /** The Loop's checkout: where the lead branch is checked out. A string failure says why not. */
   readonly checkout: (graph: Constellation, leadPath: string) => Effect.Effect<string, string>;
+  /** The checkout's head commit, or null when it has none to read. */
+  readonly head: (path: string) => Effect.Effect<string | null>;
   /** The count, or null when this Daemon has no source for it. */
   readonly count: (graph: Constellation, of: CountSource) => Effect.Effect<CountReading | null>;
   readonly timeoutMs: number;
@@ -67,6 +69,7 @@ export class LoopChecks extends Context.Reference<LoopCheckService>(
     defaultValue: () => ({
       trusted: () => Effect.succeed(false),
       checkout: () => Effect.fail("the Loop's checkout is unavailable"),
+      head: () => Effect.succeed(null),
       count: () => Effect.succeed(null),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     }),
@@ -81,23 +84,61 @@ export interface LeadSession {
 const notRun = (command: string, summary: string) =>
   LoopReading.cases.Command.make({ command, exitCode: null, summary, count: null });
 
-const readCommand = Effect.fnUntraced(function* (
+/** Why the Lead as it stands may not have a command run for it, or null. */
+const modeRefusal = (lead: LeadSession | undefined) => {
+  if (lead === undefined) return "the lead's session is unavailable";
+
+  return UNASKED.has(lead.permissionMode)
+    ? null
+    : `the lead's permission mode is ${lead.permissionMode}; it runs in auto or full-access`;
+};
+
+const UNTRUSTED = "the workspace is not trusted on this host";
+
+/**
+ * How a command check ended. `superseded`: the Round it was for moved on, so nothing is read.
+ * `moved`: the checkout's head changed while it ran, so its exit code is of no one commit.
+ */
+export type CommandCheck =
+  | { readonly kind: "read"; readonly reading: LoopReading; readonly head: string | null }
+  | { readonly kind: "superseded" }
+  | { readonly kind: "moved" };
+
+/** What the caller supplies around the spawn: the fold as it stands, and a record of the run. */
+export interface CommandHooks<E = never, R = never> {
+  /** The Lead right now, or `superseded` when the Loop no longer waits on this check. */
+  readonly lead: Effect.Effect<LeadSession | undefined | "superseded", E, R>;
+  /** Records the started process and the head it runs at; false when it may not go on. */
+  readonly started: (run: LoopProcess, head: string | null) => Effect.Effect<boolean, E, R>;
+}
+
+/** No fold behind the check: the Lead is as given and nothing records the run. */
+export const unhooked = (lead: LeadSession | undefined): CommandHooks => ({
+  lead: Effect.succeed(lead),
+  started: () => Effect.succeed(true),
+});
+
+const read = (reading: LoopReading, head: string | null = null): CommandCheck => ({
+  kind: "read",
+  reading,
+  head,
+});
+
+/**
+ * Runs a Loop's command. Who may run it is read twice: before the checkout is prepared, which
+ * can wait, and again with nothing between that read and the spawn.
+ */
+export const checkCommand = Effect.fnUntraced(function* <E, R>(
   graph: Constellation,
   command: string,
-  lead: LeadSession | undefined
+  lead: LeadSession | undefined,
+  hooks: CommandHooks<E, R>
 ) {
   const checks = yield* LoopChecks;
+  const early = modeRefusal(lead) ?? ((yield* checks.trusted(graph)) ? null : UNTRUSTED);
 
-  if (lead === undefined) return notRun(command, "the lead's session is unavailable");
-
-  if (!UNASKED.has(lead.permissionMode))
-    return notRun(
-      command,
-      `the lead's permission mode is ${lead.permissionMode}; it runs in auto or full-access`
-    );
-
-  if (!(yield* checks.trusted(graph)))
-    return notRun(command, "the workspace is not trusted on this host");
+  if (lead === undefined || early !== null)
+    return read(notRun(command, early ?? "the lead's session is unavailable"));
 
   const cwd = yield* checks.checkout(graph, lead.cwd).pipe(
     Effect.match({
@@ -106,20 +147,43 @@ const readCommand = Effect.fnUntraced(function* (
     })
   );
 
-  if (cwd.path === null) return notRun(command, cwd.reason);
+  if (cwd.path === null) return read(notRun(command, cwd.reason));
+  const head = yield* checks.head(cwd.path);
+  const trusted = yield* checks.trusted(graph);
+  const now = yield* hooks.lead;
 
-  const ran = yield* runLoopCommand({ command, cwd: cwd.path, timeoutMs: checks.timeoutMs });
+  if (now === "superseded") return { kind: "superseded" } satisfies CommandCheck;
+  const late = modeRefusal(now) ?? (trusted ? null : UNTRUSTED);
 
-  if (ran.exitCode === null) return notRun(command, ran.reason ?? "it did not finish");
+  if (late !== null) return read(notRun(command, late));
+  const run = startLoopCommand({ command, cwd: cwd.path, timeoutMs: checks.timeoutMs });
 
-  return LoopReading.cases.Command.make({
-    command,
-    exitCode: ran.exitCode,
-    ...summarize(ran.output, ran.exitCode),
-  });
+  if ("failed" in run) return read(notRun(command, run.failed));
+  const stop = Effect.promise(() => run.stop());
+
+  if (!(yield* hooks.started(run, head))) {
+    yield* stop;
+
+    return { kind: "superseded" } satisfies CommandCheck;
+  }
+
+  const ran = yield* Effect.promise(() => run.result).pipe(Effect.onInterrupt(() => stop));
+
+  if (ran.exitCode === null) return read(notRun(command, ran.reason ?? "it did not finish"));
+
+  if ((yield* checks.head(cwd.path)) !== head) return { kind: "moved" } satisfies CommandCheck;
+
+  return read(
+    LoopReading.cases.Command.make({
+      command,
+      exitCode: ran.exitCode,
+      ...summarize(ran.output, ran.exitCode),
+    }),
+    head
+  );
 });
 
-const readCount = Effect.fnUntraced(function* (graph: Constellation, of: CountSource) {
+export const readCount = Effect.fnUntraced(function* (graph: Constellation, of: CountSource) {
   const counted = yield* (yield* LoopChecks).count(graph, of);
 
   return counted === null
@@ -135,10 +199,13 @@ const readCount = Effect.fnUntraced(function* (graph: Constellation, of: CountSo
       });
 });
 
-/** The reading for `loop`'s condition; null for `Checks`, which the decider reads from the fold. */
+/** The reading for `loop`'s condition, with no fold behind it; null for `Checks`. */
 export const readLoop = (graph: Constellation, loop: Loop, lead: LeadSession | undefined) =>
   ExitCondition.match(loop.until, {
-    Command: ({ command }): Effect.Effect<LoopReading | null> => readCommand(graph, command, lead),
+    Command: ({ command }): Effect.Effect<LoopReading | null> =>
+      checkCommand(graph, command, lead, unhooked(lead)).pipe(
+        Effect.map((check) => (check.kind === "read" ? check.reading : null))
+      ),
     Count: ({ of }): Effect.Effect<LoopReading | null> => readCount(graph, of),
     Checks: (): Effect.Effect<LoopReading | null> => Effect.succeed(null),
   });

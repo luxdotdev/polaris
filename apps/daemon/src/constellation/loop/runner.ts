@@ -2,13 +2,21 @@
  * The Daemon's side of a Loop (ADR 0122): when a Round is complete it reads the exit condition
  * and commits the reading. Derived from the folds, so a restart reads an unchecked Round again.
  */
-import { type Constellation, type ConstellationId, type Loop } from "@polaris/protocol";
+import {
+  type ConstellationId,
+  type CountSource,
+  ExitCondition,
+  type LoopBasis,
+  LoopReading,
+  type TaskId,
+} from "@polaris/protocol";
 import { Context, Effect, Layer, Predicate, Scope } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { LoopChecks, readLoop } from "./check.ts";
-import { checkDue } from "./model.ts";
+import { checkCommand, LoopChecks, readCount } from "./check.ts";
+import { basisCurrent, checkDue, currentRound, roundBasis } from "./model.ts";
+import { settleLoopRun } from "./process.ts";
 
 export interface LoopRunnerService {
   /** Check every Loop of one Constellation whose Round is complete and unread. */
@@ -21,6 +29,15 @@ export class LoopRunner extends Context.Reference<LoopRunnerService>(
   { defaultValue: () => ({ refresh: () => Effect.void }) }
 ) {}
 
+/** How often one check is taken up again when the Round it read is no longer the Round. */
+const TRIES = 5;
+
+/** How many runs may be thrown away because the checkout's head moved under them. */
+const MOVES = 2;
+
+/** `idle`: no check is due. `again`: what was read is not the Round as it stands. */
+type Step = "read" | "idle" | "again" | "moved";
+
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
   const owner = yield* ConstellationOwner;
@@ -29,39 +46,189 @@ const make = Effect.gen(function* () {
   /** Checks in flight, by Loop: a second graph event never starts the same command twice. */
   const reading = new Set<string>();
 
-  const check = Effect.fnUntraced(function* (graph: Constellation, loop: Loop) {
-    const lead = (yield* store.model).sessions.get(graph.leadSessionId)?.session;
-    const read = yield* readLoop(graph, loop, lead);
+  /** The Loop and its Lead, when its Round is complete and unread on this Host. */
+  const due = Effect.fnUntraced(function* (id: ConstellationId, taskId: TaskId) {
+    const model = yield* store.model;
+    const graph = model.constellations.get(id)?.graph;
 
-    if (read === null) return;
+    if (graph === undefined || graph.hostId !== owner || graph.state !== "running") return null;
+    const loop = graph.loops.find((l) => l.taskId === taskId);
 
-    // The decider refuses a reading the fold no longer waits for: ended, rechecked or moved on.
-    yield* commitJournal(graph.id, {
-      type: "loopChecked",
-      taskId: loop.taskId,
-      round: loop.round,
-      reading: read,
-    }).pipe(Effect.catchTag("ConstellationRejected", () => Effect.void));
+    if (loop === undefined || !checkDue(graph, loop)) return null;
+
+    return { graph, loop, lead: model.sessions.get(graph.leadSessionId)?.session };
   });
 
-  const refresh = Effect.fn("Constellation.refreshLoops")(function* (id: ConstellationId) {
+  // The decider refuses a reading the fold no longer waits for: ended, rechecked or moved on.
+  const commit = (
+    id: ConstellationId,
+    input: {
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly reading: LoopReading;
+      readonly basis: LoopBasis;
+      readonly runId: string | null;
+    }
+  ) =>
+    commitJournal(id, { type: "loopChecked", ...input }).pipe(
+      Effect.as<Step>("read"),
+      Effect.catchTag("ConstellationRejected", () => Effect.succeed<Step>("again"))
+    );
+
+  const counted = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    taskId: TaskId,
+    of: CountSource
+  ) {
+    const at = yield* due(id, taskId);
+
+    if (at === null) return "idle" satisfies Step;
+
+    return yield* commit(id, {
+      taskId,
+      round: at.loop.round,
+      reading: yield* readCount(at.graph, of),
+      basis: { attempts: roundBasis(at.graph, at.loop), head: null },
+      runId: null,
+    });
+  });
+
+  /** One run of the command: an earlier run is settled first, and this one is recorded. */
+  const commanded = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    taskId: TaskId,
+    command: string
+  ) {
+    const at = yield* due(id, taskId);
+
+    if (at === null) return "idle" satisfies Step;
+    const { graph, loop } = at;
+    const attempts = roundBasis(graph, loop);
+    const previous = currentRound(loop)?.run ?? null;
+    let runId: string | null = null;
+
+    if (previous !== null) yield* Effect.promise(() => settleLoopRun(previous));
+
+    const outcome = yield* checkCommand(graph, command, at.lead, {
+      lead: due(id, taskId).pipe(
+        Effect.map((now) =>
+          now !== null &&
+          now.loop.round === loop.round &&
+          basisCurrent(now.graph, now.loop, { attempts, head: null }) &&
+          (currentRound(now.loop)?.run?.id ?? null) === (previous?.id ?? null)
+            ? now.lead
+            : ("superseded" as const)
+        )
+      ),
+      started: (run, head) => {
+        const started = crypto.randomUUID();
+
+        return commitJournal(id, {
+          type: "loopCheckStarted",
+          taskId,
+          round: loop.round,
+          run: {
+            id: started,
+            pid: run.pid,
+            pgid: run.pgid,
+            started: run.started,
+            basis: { attempts, head },
+          },
+          replaces: previous?.id ?? null,
+        }).pipe(
+          Effect.map(() => {
+            runId = started;
+
+            return true;
+          }),
+          Effect.catchTag("ConstellationRejected", () => Effect.succeed(false))
+        );
+      },
+    });
+
+    if (outcome.kind === "superseded") return "again" satisfies Step;
+
+    if (outcome.kind === "moved") return "moved" satisfies Step;
+    const ran = Predicate.isTagged(outcome.reading, "Command") && outcome.reading.exitCode !== null;
+
+    return yield* commit(id, {
+      taskId,
+      round: loop.round,
+      reading: outcome.reading,
+      basis: { attempts, head: ran ? outcome.head : null },
+      runId: ran ? runId : null,
+    });
+  });
+
+  /** Says the check did not run, so the Loop stops unchecked instead of waiting unread. */
+  const gaveUp = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    taskId: TaskId,
+    command: string,
+    summary: string
+  ) {
+    const at = yield* due(id, taskId);
+
+    if (at === null) return;
+
+    yield* commit(id, {
+      taskId,
+      round: at.loop.round,
+      reading: LoopReading.cases.Command.make({ command, exitCode: null, summary, count: null }),
+      basis: { attempts: roundBasis(at.graph, at.loop), head: null },
+      runId: null,
+    });
+  });
+
+  /** A reading is of one Round state and one commit: a run of anything else is run again. */
+  const check = Effect.fnUntraced(function* (id: ConstellationId, taskId: TaskId, command: string) {
+    let moved = 0;
+
+    for (let attempt = 0; attempt < TRIES; attempt += 1) {
+      const step = yield* commanded(id, taskId, command);
+
+      if (step === "read" || step === "idle") return step;
+
+      if (step === "moved" && (moved += 1) > MOVES)
+        return yield* gaveUp(id, taskId, command, "the checkout kept changing while it ran").pipe(
+          Effect.as<Step>("read")
+        );
+    }
+
+    return yield* gaveUp(id, taskId, command, "the Round kept changing while it ran").pipe(
+      Effect.as<Step>("read")
+    );
+  });
+
+  const refresh: (id: ConstellationId) => Effect.Effect<void> = Effect.fn(
+    "Constellation.refreshLoops"
+  )(function* (id: ConstellationId) {
     const graph = (yield* store.model).constellations.get(id)?.graph;
 
     if (graph === undefined || graph.hostId !== owner || graph.state !== "running") return;
 
     for (const loop of graph.loops) {
       const key = `${id}:${loop.taskId}`;
+      const until = loop.until;
 
-      if (reading.has(key) || Predicate.isTagged(loop.until, "Checks") || !checkDue(graph, loop))
+      if (reading.has(key) || Predicate.isTagged(until, "Checks") || !checkDue(graph, loop))
         continue;
       reading.add(key);
 
-      yield* check(graph, loop).pipe(
+      const run = ExitCondition.match(until, {
+        Command: ({ command }) => check(id, loop.taskId, command),
+        Count: ({ of }) => counted(id, loop.taskId, of),
+        Checks: () => Effect.succeed<Step>("read"),
+      });
+
+      yield* run.pipe(
+        Effect.ensuring(Effect.sync(() => reading.delete(key))),
+        // A Round completed while this check was ending went unseen behind `reading`.
+        Effect.flatMap((step) => (step === "idle" ? refresh(id) : Effect.void)),
         Effect.provideService(EventStore, store),
         Effect.provideService(ConstellationOwner, owner),
         Effect.provideService(LoopChecks, checks),
         Effect.catchCause((cause) => Effect.logError("Loop check failed", cause)),
-        Effect.ensuring(Effect.sync(() => reading.delete(key))),
         Effect.forkIn(scope)
       );
     }

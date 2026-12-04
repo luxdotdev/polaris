@@ -9,7 +9,10 @@ module constellations {
   type Task = { declared: bool, deps: Set[int], parent: int, gate: bool, canceled: bool, revision: int, round: int }
   type Attempt = { task: int, session: int, status: str, ref: int, revision: int, claimRev: int, sha: int, rejectionReason: str, mergeBase: str, round: int }
   // `auto`: the exit condition reads the Round's Claims, so the fold checks it with the Accept.
-  type Loop = { cap: int, round: int, status: str, checked: bool, handed: bool, auto: bool }
+  // `command`: the Daemon runs a command to read it. `run`: the recorded, unread run of the Round
+  // (-1: none), started on the accepted Attempts `runOn` at the checkout head `runHead`; `runs` numbers them.
+  type Loop = { cap: int, round: int, status: str, checked: bool, handed: bool, auto: bool,
+    command: bool, runId: int, runs: int, runOn: Set[int], runHead: int }
   type Delivery = { id: int, lead: int }
   type Recovery = { attempt: int, interruption: int }
   type EventKind =
@@ -51,9 +54,11 @@ module constellations {
     | InspectionStarted({ attempt: int, sha: int, accept: bool })
     | InspectionRecorded({ inspection: int, route: str })
     | InspectionEnded({ inspection: int, cause: str })
-    | LoopDeclared({ task: int, cap: int, auto: bool })
+    | LoopDeclared({ task: int, cap: int, auto: bool, command: bool })
     | LoopDropped(int)
-    | LoopChecked({ task: int, round: int, met: bool, ran: bool })
+    // `basis`, `head`: the Round's accepted Attempts and the checkout head the reading is of (-1: none).
+    | LoopChecked({ task: int, round: int, met: bool, ran: bool, runId: int, basis: Set[int], tip: int })
+    | LoopCheckStarted({ task: int, round: int, runId: int, basis: Set[int], tip: int, replaces: int })
     | LoopRoundStarted({ task: int, round: int })
     | LoopExited({ task: int, round: int })
     | LoopStopped({ task: int, round: int, cause: str })
@@ -80,7 +85,7 @@ module constellations {
     loops: int -> Loop,
   }
   type PlanOp = Add({ task: int, deps: Set[int], parent: int, gate: bool })
-    | MakeLoop({ task: int, cap: int, auto: bool })
+    | MakeLoop({ task: int, cap: int, auto: bool, command: bool })
     | Edit({ task: int, deps: Set[int], parent: int, gate: bool, revision: int })
     | Cancel({ task: int, revision: int })
   type Remote = { attempt: int, sha: int }
@@ -188,10 +193,13 @@ module constellations {
     | InspectionEnded(p) => settleInspection(v, p.inspection, if (p.cause == "lost") "lost" else "superseded")
     // Loops (ADR 0122): no Loop event touches a Task's deps or parent, so Rounds never change an edge.
     | LoopDeclared(p) => { ...v, loops: v.loops.put(p.task,
-        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, auto: p.auto }
-        else { cap: p.cap, round: 1, status: "running", checked: false, handed: false, auto: p.auto }) }
+        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, auto: p.auto, command: p.command }
+        else { cap: p.cap, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
+          command: p.command, runId: -1, runs: 0, runOn: Set(), runHead: -1 }) }
     | LoopDropped(t) => { ...v, loops: v.loops.keys().exclude(Set(t)).mapBy(l => v.loops.get(l)) }
-    | LoopChecked(p) => setLoop(v, p.task, { ...v.loops.get(p.task), checked: true })
+    // A run is read once: the reading clears it, and a recheck starts another.
+    | LoopChecked(p) => setLoop(v, p.task, { ...v.loops.get(p.task), checked: true, runId: -1, runOn: Set(), runHead: -1 })
+    | LoopCheckStarted(p) => setLoop(v, p.task, { ...v.loops.get(p.task), runId: p.runId, runs: p.runId + 1, runOn: p.basis, runHead: p.tip })
     | LoopRoundStarted(p) => setLoop(v, p.task, { ...v.loops.get(p.task), round: p.round, status: "running", checked: false, handed: false })
     | LoopExited(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "exited" })
     | LoopStopped(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: if (p.cause == "cap") "capped" else "unchecked" })
@@ -240,6 +248,13 @@ module constellations {
     and v.attempts[latest(v, t)].round == v.loops.get(l).round)
   pure def checkDue(v: View, l: int): bool = isLoop(v, l) and not(v.tasks.get(l).canceled)
     and v.loops.get(l).status == "running" and not(v.loops.get(l).checked) and roundComplete(v, l)
+  // What a reading of the Round is of: the accepted Attempts the Round stands on.
+  pure def roundBasis(v: View, l: int): Set[int] = roundTasks(v, l).map(t => latest(v, t))
+  // Who may read the Round. A command that ran is read by the recorded run, on the Attempts and the
+  // head that run started on; a count, the Claims' checks and a check that did not run name no run.
+  pure def readBy(loop: Loop, ran: bool, runId: int, basis: Set[int], tip: int): bool =
+    if (loop.command and ran) runId >= 0 and runId == loop.runId and basis == loop.runOn and tip == loop.runHead
+    else runId == -1 and tip == -1
   pure def leafAccepted(v: View, t: int): bool = not(v.tasks.get(t).canceled)
     and latest(v, t) >= 0 and v.attempts[latest(v, t)].status == "accepted"
     and not(staleRound(v, t, latest(v, t)))
@@ -372,9 +387,11 @@ module constellations {
   pure def loopNote(v: View): EventKind = NotificationQueued({ id: 1000000 + v.notes.keys().size(), kind: "loop" })
   // The Daemon's reading after a complete Round. `ran` false: the check could not run, so the
   // Loop stops for the Lead. Else it exits when `met`, stops at its cap, or starts the next Round.
-  pure def checkEvents(v: View, l: int, met: bool, ran: bool): List[EventKind] = if (not(checkDue(v, l))) [] else {
+  // A reading of other Attempts than the Round's, of another head or of a replaced run is refused.
+  pure def checkEvents(v: View, l: int, met: bool, ran: bool, runId: int, basis: Set[int], tip: int): List[EventKind] =
+    if (not(checkDue(v, l)) or basis != roundBasis(v, l) or not(readBy(v.loops.get(l), ran, runId, basis, tip))) [] else {
     val loop = v.loops.get(l)
-    val read = LoopChecked({ task: l, round: loop.round, met: ran and met, ran: ran })
+    val read = LoopChecked({ task: l, round: loop.round, met: ran and met, ran: ran, runId: runId, basis: basis, tip: tip })
     if (not(ran)) [read, LoopStopped({ task: l, round: loop.round, cause: "check" }), loopNote(v)]
     else if (met) {
       val exited = LoopExited({ task: l, round: loop.round })
@@ -387,9 +404,15 @@ module constellations {
   pure def advance(before: View, events: List[EventKind], met: bool): List[EventKind] =
     TASKS.fold({ view: events.foldl(before, (acc, e) => apply(acc, e)), events: events }, (acc, l) =>
       if (isLoop(acc.view, l) and acc.view.loops.get(l).auto and checkDue(acc.view, l)) {
-        val more = checkEvents(acc.view, l, met, true)
+        val more = checkEvents(acc.view, l, met, true, -1, roundBasis(acc.view, l), -1)
         { view: more.foldl(acc.view, (view, e) => apply(view, e)), events: acc.events.concat(more) }
       } else acc).events
+  // The Daemon records a command run before anything reads it, naming the run it replaces: after a
+  // restart the replaced run's process is settled first, so one Round never has two live checks.
+  pure def startCheckEvents(v: View, l: int, tip: int): List[EventKind] =
+    if (not(checkDue(v, l)) or not(v.loops.get(l).command) or tip < 0) []
+    else [LoopCheckStarted({ task: l, round: v.loops.get(l).round, runId: v.loops.get(l).runs,
+      basis: roundBasis(v, l), tip: tip, replaces: v.loops.get(l).runId })]
   pure def open(v: View, l: int): bool = isLoop(v, l) and not(v.tasks.get(l).canceled)
     and Set("running", "capped", "unchecked").contains(v.loops.get(l).status)
   // A raised cap lets a Loop stopped at its cap run the next Round at once.
@@ -572,8 +595,26 @@ module constellations {
     advance(view, supersede(view, a, "review").append(AttemptAccepted({ attempt: a, sha: sha })).concat(promote(apply(view, AttemptAccepted({ attempt: a, sha: sha })))), met) else [])
   action accept(a: int, rev: int, sha: int): bool = acceptChecked(a, rev, sha, false)
   // Loops (ADR 0122): the Daemon's check after a Round, and the Lead's or the user's actions.
+  // The reading of the Round as it stands: by the recorded run when a command ran.
   action checkLoop(l: int, met: bool, ran: bool): bool = commit(OWNER,
-    if (isLoop(view, l) and not(view.loops.get(l).auto)) checkEvents(view, l, met, ran) else [])
+    if (isLoop(view, l) and not(view.loops.get(l).auto)) {
+      val loop = view.loops.get(l)
+      val byRun = loop.command and ran
+      checkEvents(view, l, met, ran, if (byRun) loop.runId else -1, roundBasis(view, l), if (byRun) loop.runHead else -1)
+    } else [])
+  action startCheck(l: int, tip: int): bool = commit(OWNER, if (isLoop(view, l)) startCheckEvents(view, l, tip) else [])
+  // A run that ends late: the reading of the Loop's run numbered `run`, whatever the Round is now.
+  action readRun(l: int, runId: int, met: bool): bool = commit(OWNER, log.foldl([], (acc, e) => match e.kind {
+    | LoopCheckStarted(p) => if (isLoop(view, l) and p.task == l and p.runId == runId)
+        checkEvents(view, l, met, true, p.runId, p.basis, p.tip) else acc
+    | _ => acc
+  }))
+  // A run recorded and read with nothing between: two commits of the Daemon's, as one step.
+  action checkedRun(l: int, tip: int, met: bool): bool = commit(OWNER,
+    if (not(isLoop(view, l))) [] else startCheckEvents(view, l, tip).foldl([], (acc, e) => match e {
+      | LoopCheckStarted(p) => [e].concat(checkEvents(apply(view, e), l, met, true, p.runId, p.basis, p.tip))
+      | _ => acc
+    }))
   action raiseCap(l: int, cap: int): bool = commit(OWNER, raiseCapEvents(view, l, cap))
   action endLoop(l: int): bool = commit(OWNER, endLoopEvents(view, l))
   action recheck(l: int): bool = commit(OWNER, recheckEvents(view, l))
@@ -757,15 +798,24 @@ module constellations {
     nondet met = Set(true, false).oneOf()
     nondet auto = Set(true, false).oneOf()
     val round = if (isLoop(view, 0)) view.loops.get(0).round else 0
+    nondet tip = Set(7, 8).oneOf()
+    nondet runId = Set(0, 1, 2).oneOf()
+    nondet cap = Set(1, 2).oneOf()
     any {
       plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-        MakeLoop({ task: 0, cap: 2, auto: auto })]),
+        MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto) })]),
       setState("running"), start(t, s, latest(view, t)), claim(a, rev, 42, false, true),
-      acceptChecked(a, rev, 42, met), checkLoop(0, met, true), checkLoop(0, false, false), recheck(0),
+      acceptChecked(a, rev, 42, met), checkedRun(0, tip, met), recheck(0),
+      // One option among the others, so a Round still reaches its cap as often: a check that did
+      // not run, a run left unread, late and replaced runs, and a fix Task mapped under a run.
+      any {
+        checkLoop(0, false, false), checkLoop(0, met, true), startCheck(0, tip), readRun(0, runId, met),
+        all { isLoop(view, 0), view.loops.get(0).runId >= 0, plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]) },
+      },
       handUpLoop(0, s), handUpLoop(0, view.lead),
       // Later Rounds only, so most traces get past the first one and some reach the cap.
       all { round > 1, plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]) },
-      all { round > 1, view.loops.get(0).status != "running", raiseCap(0, 3) },
+      all { round > 0, view.loops.get(0).status != "running", raiseCap(0, 3) },
       all { round > 1, endLoop(0) },
     }
   }
@@ -1044,6 +1094,7 @@ module constellations {
   // --- Loops (ADR 0122) ---
   pure def loopEvent(e: EventKind): bool = match e {
     | LoopChecked(_) => true
+    | LoopCheckStarted(_) => true
     | LoopRoundStarted(_) => true
     | LoopExited(_) => true
     | LoopStopped(_) => true
@@ -1056,12 +1107,15 @@ module constellations {
   // A Round gives the Loop's Tasks new Attempts and nothing else: no Loop event moves an edge.
   val roundsKeepEdges = log.indices().forall(i => not(loopEvent(log[i].kind))
     or foldEvents(log.slice(0, i)).tasks == foldEvents(log.slice(0, i + 1)).tasks)
+  pure def currentReading(before: View, p: { task: int, round: int, met: bool, ran: bool, runId: int, basis: Set[int], tip: int }): bool =
+    p.basis == roundBasis(before, p.task) and readBy(before.loops.get(p.task), p.ran, p.runId, p.basis, p.tip)
   // A check reads a complete Round, whose every Task has an accepted Attempt started in that Round,
   // and what follows it is decided by the reading alone.
   val loopChecksValid = log.indices().forall(i => {
     val before = foldEvents(log.slice(0, i))
     match log[i].kind {
       | LoopChecked(p) => checkDue(before, p.task) and before.loops.get(p.task).round == p.round and (p.ran or not(p.met))
+        and currentReading(before, p)
         and i + 1 < log.length() and (match log[i + 1].kind {
           | LoopExited(q) => q.task == p.task and q.round == p.round and p.met
           | LoopStopped(q) => q.task == p.task and q.round == p.round and (if (q.cause == "check") not(p.ran)
@@ -1079,6 +1133,29 @@ module constellations {
       | LoopStopped(p) => i > 0 and (match log[i - 1].kind { | LoopChecked(q) => q.task == p.task | _ => false })
       | _ => true
     }
+  })
+  // A Loop exits only on a reading of the current Round state: the Attempts accepted in the Round
+  // when the reading commits, and for a command the recorded run of those Attempts and that head.
+  val loopExitsOnCurrentReading = log.indices().forall(i => match log[i].kind {
+    | LoopExited(p) => i > 0 and (match log[i - 1].kind {
+        | LoopChecked(q) => q.task == p.task and q.met and currentReading(foldEvents(log.slice(0, i - 1)), q)
+        | _ => false
+      })
+    | _ => true
+  })
+  // A command run is recorded on the Round as it stands, numbered, and names the run it replaces,
+  // so a Round has at most one unread run; a recorded run belongs to a Round not yet read.
+  val loopRunsValid = log.indices().forall(i => {
+    val before = foldEvents(log.slice(0, i))
+    match log[i].kind {
+      | LoopCheckStarted(p) => checkDue(before, p.task) and before.loops.get(p.task).command
+        and p.round == before.loops.get(p.task).round and p.basis == roundBasis(before, p.task) and p.tip >= 0
+        and p.runId == before.loops.get(p.task).runs and p.replaces == before.loops.get(p.task).runId
+      | _ => true
+    }
+  }) and view.loops.keys().forall(l => {
+    val loop = view.loops.get(l)
+    loop.runId < loop.runs and (loop.runId < 0 or loop.command and not(loop.checked))
   })
   // The Lead's and the user's actions reach only a Loop that can still take them.
   val loopActionsValid = log.indices().forall(i => {
@@ -1109,6 +1186,7 @@ module constellations {
     and TASKS.forall(t => view.tasks.get(t).round == 0
       or holder(view, t) >= 0 and view.tasks.get(t).round <= view.loops.get(holder(view, t)).round)
   val loopValid = roundsKeepEdges and loopChecksValid and loopActionsValid and loopStateValid
+    and loopExitsOnCurrentReading and loopRunsValid
 
   val safety = all {
     logbookValid, inspectionValid, loopValid,
@@ -1139,8 +1217,17 @@ module constellations {
   val witnessLoopCapped = view.loops.keys().exists(l => view.loops.get(l).status == "capped")
   val witnessLoopUnchecked = view.loops.keys().exists(l => view.loops.get(l).status == "unchecked")
   val witnessLoopEnded = view.loops.keys().exists(l => view.loops.get(l).status == "ended")
-  val witnessLoopRaised = view.loops.keys().exists(l => view.loops.get(l).round == 3)
+  // A raised cap ran the Round the old cap stopped.
+  val witnessLoopRaised = log.indices().exists(i => i > 0 and (match log[i].kind {
+    | LoopRoundStarted(p) => (match log[i - 1].kind { | LoopCapRaised(q) => q.task == p.task | _ => false })
+    | _ => false
+  }))
   val witnessLoopHandedUp = view.loops.keys().exists(l => view.loops.get(l).handed)
+  // A run was replaced by another: a restart, or a Round that changed under a run.
+  val witnessLoopRunReplaced = log.indices().exists(i => match log[i].kind { | LoopCheckStarted(p) => p.replaces >= 0 | _ => false })
+  // A recorded run whose Round changed under it: what it reads is no longer the Round.
+  val witnessLoopRunStale = view.loops.keys().exists(l => view.loops.get(l).runId >= 0
+    and roundBasis(view, l) != view.loops.get(l).runOn)
   val witnessFixTask = TASKS.exists(t => view.tasks.get(t).round > 0)
   val witnessNote = log.indices().exists(i => match log[i].kind {
     | LogbookNoted(_) => true

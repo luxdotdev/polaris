@@ -44,6 +44,9 @@ export class ReplayGroup {
   readonly inspections = new Map<string, number>();
   /** Each Loop's cap and kind as last sent to the spec, by Task. */
   readonly loops = new Map<string, string>();
+  /** Each command run's number in its Loop, by run id; the spec numbers a Loop's runs from 0. */
+  readonly runs = new Map<string, number>();
+  readonly runCounts = new Map<string, number>();
   readonly workers = new Map<string, string>();
   readonly workerHosts = new Map<string, string>();
   readonly remoteTurns = new Set<string>();
@@ -68,6 +71,10 @@ export class ReplayGroup {
     return index;
   }
 
+  /** A run's number, or one no Loop ever gives a run: the spec then refuses what names it. */
+  runNumber(id: string): number {
+    return this.runs.get(id) ?? 1_000_000;
+  }
   inspectionId(id: string): number {
     const index = this.inspections.get(id);
 
@@ -138,18 +145,28 @@ interface LoopTask {
   readonly round?: number | null | undefined;
 }
 
+/** A reading's or a run's basis as the spec's fields: the Round's Attempts and the checkout head. */
+const basisOf = (
+  g: ReplayGroup,
+  basis: { readonly attempts: ReadonlyArray<string>; readonly head: string | null }
+) =>
+  `basis: Set(${basis.attempts.map((id) => g.attemptId(id)).join(", ")}), tip: ${basis.head === null ? -1 : g.heads.id(basis.head)}`;
+
 /** The spec's `LoopDeclared` or `LoopDropped` when a Task's Loop changed, else nothing. */
 const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
   const id = g.tasks.id(task.id);
 
   if (task.loop == null) return g.loops.delete(task.id) ? [`LoopDropped(${id})`] : [];
   const auto = Predicate.isTagged(task.loop.until, "Checks");
-  const declared = `${task.loop.cap}:${auto}`;
+  const command = Predicate.isTagged(task.loop.until, "Command");
+  const declared = `${task.loop.cap}:${auto}:${command}`;
 
   if (g.loops.get(task.id) === declared) return [];
   g.loops.set(task.id, declared);
 
-  return [`LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto} })`];
+  return [
+    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command} })`,
+  ];
 };
 
 /** A Task as the spec declares it: the Task, its Loop, and the Round a fix Task belongs to. */
@@ -361,7 +378,18 @@ export const mapGraphEvent = (
         );
 
         return record(
-          `LoopChecked({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, met: ${e.met}, ran: ${ran} })`
+          `LoopChecked({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, met: ${e.met}, ran: ${ran}, runId: ${e.runId === null ? -1 : g.runNumber(e.runId)}, ${basisOf(g, e.basis)} })`
+        );
+      },
+      LoopCheckStarted: (e) => {
+        const count = g.runCounts.get(e.taskId) ?? 0;
+
+        if (g.runs.has(e.run.id)) throw new Error(`LoopCheckStarted repeated ${e.run.id}`);
+        g.runs.set(e.run.id, count);
+        g.runCounts.set(e.taskId, count + 1);
+
+        return record(
+          `LoopCheckStarted({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, runId: ${count}, ${basisOf(g, e.run.basis)}, replaces: ${e.replaces === null ? -1 : g.runNumber(e.replaces)} })`
         );
       },
       LoopRoundStarted: (e) => record(`LoopRoundStarted(${loopOf(g, e)})`),
@@ -372,8 +400,8 @@ export const mapGraphEvent = (
         ),
       LoopCapRaised: ({ taskId, cap }) => {
         // The fold rewrites the Task's cap, so a later edit carries it: it is not a new declaration.
-        const [, auto] = (g.loops.get(taskId) ?? "").split(":");
-        g.loops.set(taskId, `${cap}:${auto}`);
+        const [, ...kind] = (g.loops.get(taskId) ?? "").split(":");
+        g.loops.set(taskId, [cap, ...kind].join(":"));
 
         return record(`LoopCapRaised({ task: ${g.tasks.id(taskId)}, cap: ${cap} })`);
       },
