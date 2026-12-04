@@ -2,7 +2,7 @@
 /**
  * Vulnerabilities on fixtures (`#vulnerabilities/<scene>`, DESIGN.md Vulnerabilities) in Moonlit
  * and light, each in Calm, Balanced and Compact: Paper V1–V5, with V2's dismiss menu open on
- * Mitigated. Needs a built app.
+ * Mitigated, and a link's missing record and stale Workspace. Needs a built app.
  *
  *   node scripts/vulnerabilitiesScreens.ts <out dir>
  */
@@ -40,6 +40,8 @@ const READY = {
   v3: "sweep-detail",
   v4: "vulnerability-history",
   v5: "vulnerabilities-empty",
+  missing: "vulnerability-missing",
+  stale: "vulnerabilities-link-problem",
 } as const;
 
 try {
@@ -53,7 +55,7 @@ try {
         `window.polaris.request("settings.setAppearance", { patch: { theme: "${theme}", density: "${density}" } })`
       );
 
-      for (const scene of ["v1", "v2", "v3", "v4", "v5"] as const) {
+      for (const scene of ["v1", "v2", "v3", "v4", "v5", "missing", "stale"] as const) {
         await page.evaluate(`location.hash = "#vulnerabilities/${scene}"; location.reload()`);
         await page.getByTestId(READY[scene]).waitFor({ timeout: 20_000 });
         await page.locator(`html[data-theme="${theme}"]`).waitFor();

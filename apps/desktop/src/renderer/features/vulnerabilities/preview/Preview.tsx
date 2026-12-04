@@ -13,7 +13,7 @@ import type { AppState, Connection } from "../../../store/store.ts";
 import { createRoot } from "react-dom/client";
 import { VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { DEFAULT_FACETS } from "../model/facets.ts";
-import { updateView } from "../model/store.ts";
+import { focusVulnerability, linkProblemStore, updateView } from "../model/store.ts";
 import { HOST, vulnerabilitiesAppState } from "./appState.ts";
 import { Match } from "effect";
 import { fixtureVulnerabilitiesApi } from "./fixtureApi.ts";
@@ -32,6 +32,14 @@ const SCENES = {
     }),
   v5: () => undefined,
   scale: () => undefined,
+  missing: () => focusVulnerability(at, VulnerabilityId.make("V-404")),
+  stale: () =>
+    linkProblemStore.setState({
+      problem: {
+        title: "That workspace isn’t connected",
+        fact: "Mac Studio isn’t connected. Open the link again once it is.",
+      },
+    }),
 };
 
 const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
