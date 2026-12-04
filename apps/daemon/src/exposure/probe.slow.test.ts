@@ -57,11 +57,15 @@ const app = (hits: Array<Hit>) => (request: Request) => {
   return new Response(null, { status: 404 });
 };
 
+/** The Requests environment whose `api.origin` points at the test server. */
+const ENV = "test";
+
 const checkout = (fixture: TraceFixture, origin: string) =>
   writeFixture(fixture.root, {
     "package.json": JSON.stringify({ name: "api", dependencies: { express: "5" } }),
     "src/server.ts": SERVER,
-    ".polaris/services.json": JSON.stringify({ services: { ".": { origin } } }),
+    "http-client.env.json": JSON.stringify({ [ENV]: { "api.origin": origin } }),
+    ".gitignore": "http-client.private.env.json\n",
   });
 
 const run = (
@@ -132,10 +136,12 @@ test("the view's probe of a Local Origin sends one unauthenticated GET per read 
         Effect.gen(function* () {
           const exposure = yield* Exposure;
 
-          const { service, approval } = yield* exposure.probe(fixture.root, ".", {
-            kind: "user",
-            sessionId,
-          });
+          const { service, approval } = yield* exposure.probe(
+            fixture.root,
+            ".",
+            { kind: "user", sessionId },
+            ENV
+          );
 
           expect(approval).toBeNull();
           expect(outcomes(service)).toEqual([
@@ -175,7 +181,7 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
           const exposure = yield* Exposure;
           const sends = yield* RequestSends;
 
-          const viewed = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          const viewed = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
           expect(viewed.service.routes.map((route) => route.probe?.outcome)).toEqual([
             "awaiting-approval",
             "awaiting-approval",
@@ -183,12 +189,12 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
             "skipped",
           ]);
 
-          const asked = yield* exposure.probe(fixture.root, ".", {
-            kind: "agent",
-            sessionId,
-            turn,
-            grant: null,
-          });
+          const asked = yield* exposure.probe(
+            fixture.root,
+            ".",
+            { kind: "agent", sessionId, turn, grant: null },
+            ENV
+          );
 
           expect(asked.approval?.origin).toBe(base);
           expect(
@@ -206,12 +212,12 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
 
           yield* allow(asked.approval!.approvalId);
 
-          const approved = yield* exposure.probe(fixture.root, ".", {
-            kind: "agent",
-            sessionId,
-            turn,
-            grant: asked.approval!.approvalId,
-          });
+          const approved = yield* exposure.probe(
+            fixture.root,
+            ".",
+            { kind: "agent", sessionId, turn, grant: asked.approval!.approvalId },
+            ENV
+          );
 
           expect(approved.approval).toBeNull();
           expect(outcomes(approved.service).slice(0, 3)).toEqual([
@@ -222,7 +228,13 @@ test("a Remote Origin is probed only once the user approves it: an agent's probe
           expect(hits).toHaveLength(3);
 
           // The user remembered reads at this origin, so the view's probe now sends too.
-          const remembered = yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          const remembered = yield* exposure.probe(
+            fixture.root,
+            ".",
+            { kind: "user", sessionId },
+            ENV
+          );
+
           expect(remembered.service.routes[1]?.probe?.outcome).toBe("open");
           expect(hits).toHaveLength(6);
         })
@@ -243,7 +255,7 @@ test("the exposure tool's probe waits for the user's answer, then probes in the 
         Effect.gen(function* () {
           const store = yield* EventStore;
           const tools = sessionExposureTools(store, yield* Exposure, yield* OriginApprovals);
-          const call = yield* Effect.forkScoped(tools.probe(sessionId, "."));
+          const call = yield* Effect.forkScoped(tools.probe(sessionId, ".", ENV));
 
           const card = yield* Effect.promise(() =>
             waitForValue(async () =>
@@ -269,7 +281,7 @@ test("the exposure tool's probe waits for the user's answer, then probes in the 
     });
   }));
 
-test("the feed sends the snapshot, then again after a probe and after a new route", () =>
+test("the feed sends the snapshot, then again after a probe, a new route and a new origin", () =>
   withTraceFixture((fixture) => {
     const hits: Array<Hit> = [];
 
@@ -283,30 +295,38 @@ test("the feed sends the snapshot, then again after a probe and after a new rout
           const exposure = yield* Exposure;
           const seen: Array<ReadonlyArray<string>> = [];
 
-          const feed = yield* exposure.watch(fixture.root).pipe(
-            Stream.map((snapshot) =>
-              snapshot.services[0]!.routes.map(
+          const feed = yield* exposure.watch(fixture.root, ENV).pipe(
+            Stream.map((snapshot) => [
+              `origin ${snapshot.services[0]!.origin}`,
+              ...snapshot.services[0]!.routes.map(
                 (route) => `${route.method} ${route.path} ${route.probe?.outcome ?? "-"}`
-              )
-            ),
+              ),
+            ]),
             Stream.tap((routes) => Effect.sync(() => seen.push(routes))),
-            Stream.take(3),
+            Stream.take(4),
             Stream.runDrain,
             Effect.forkScoped
           );
 
           yield* Effect.promise(() => waitFor(() => seen.length === 1));
-          yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId });
+          yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
           yield* Effect.promise(() => waitFor(() => seen.length === 2));
           writeFileSync(
             join(fixture.root, "src/server.ts"),
             `${SERVER}app.get("/status", (req, res) => res.send("up"));\n`
+          );
+          yield* Effect.promise(() => waitFor(() => seen.length === 3));
+          // The private env file is gitignored, as it usually is; its value wins over the shared one.
+          writeFileSync(
+            join(fixture.root, "http-client.private.env.json"),
+            JSON.stringify({ [ENV]: { "api.origin": "http://127.0.0.1:9" } })
           );
           yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
 
           expect(seen[0]).toContain("GET /health -");
           expect(seen[1]).toContain("GET /health open");
           expect(seen[2]).toContain("GET /status -");
+          expect(seen[3]).toContain("origin http://127.0.0.1:9");
         })
       );
     });

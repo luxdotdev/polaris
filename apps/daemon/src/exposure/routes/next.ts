@@ -6,6 +6,7 @@ import { posix } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { inlineGuard } from "./auth.ts";
+import { pathMatcher } from "./matcher.ts";
 import {
   lineOf,
   parse,
@@ -135,20 +136,6 @@ const pagesRoutes = (
   ];
 };
 
-/** A matcher in path-to-regexp form as a RegExp: `:p*` any rest, `:p` one segment. */
-const matcherRegExp = (matcher: string) => {
-  const pattern = matcher
-    .replace(/\/:[\w]+\*/g, "(?:/.*)?")
-    .replace(/\/:[\w]+\+/g, "(?:/.+)")
-    .replace(/:[\w]+/g, "[^/]+");
-
-  try {
-    return new RegExp(`^${pattern}$`);
-  } catch {
-    return new RegExp(`^${matcher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
-  }
-};
-
 /** `createRouteMatcher([...])` lists: the protected ones, or the public ones when named so. */
 const routeMatchers = (root: SgNode) =>
   root
@@ -158,7 +145,7 @@ const routeMatchers = (root: SgNode) =>
       patterns: declarator
         .findAll({ rule: { kind: "string" } })
         .flatMap((node) => stringValue(node) ?? [])
-        .map((pattern) => matcherRegExp(pattern.replace(/\(\.\*\)$/, "/:rest*"))),
+        .map(pathMatcher),
     }));
 
 interface Middleware {
@@ -185,11 +172,11 @@ const middlewareOf = (
     (node) => stringValue(node) ?? []
   );
 
-  const scoped = matchers.map(matcherRegExp);
+  const scoped = matchers.map(pathMatcher);
   const lists = routeMatchers(root);
 
   const listed = (path: string) =>
-    lists.every((list) => list.patterns.some((pattern) => pattern.test(path)) !== list.public);
+    lists.every((list) => list.patterns.some((matches) => matches(path)) !== list.public);
 
   return {
     guard: {
@@ -199,7 +186,7 @@ const middlewareOf = (
       line: config === null ? 1 : lineOf(config),
     },
     matches: (path) =>
-      (scoped.length === 0 || scoped.some((pattern) => pattern.test(path))) && listed(path),
+      (scoped.length === 0 || scoped.some((matches) => matches(path))) && listed(path),
   };
 };
 

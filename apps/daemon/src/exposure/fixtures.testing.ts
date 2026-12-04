@@ -17,8 +17,10 @@ export const FIXTURE_FILES = {
     private: true,
     workspaces: ["apps/*", "packages/*", "workers/*"],
   }),
-  ".polaris/services.json": JSON.stringify({
-    services: { "apps/api": { origin: "https://api.shop.example/v1" } },
+  // Requests' environments: staging sets the api Service's origin; local leaves it inferred.
+  "http-client.env.json": JSON.stringify({
+    local: { host: "localhost" },
+    staging: { "api.origin": "https://api.shop.example/v1/" },
   }),
 
   // Express: an app-wide guard after /health, and a router mounted from another file.

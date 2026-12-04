@@ -40,13 +40,17 @@ export const sessionExposureTools = (
     return { checkout: record.session.cwd, turn: workingTurn(record)?.id };
   });
 
-  const read = Effect.fnUntraced(function* (sessionId: SessionId) {
+  const read = Effect.fnUntraced(function* (sessionId: SessionId, environment?: string) {
     const { checkout } = yield* context(sessionId);
 
-    return yield* exposure.snapshot(checkout);
+    return yield* exposure.snapshot(checkout, environment);
   });
 
-  const probe = Effect.fnUntraced(function* (sessionId: SessionId, service: string) {
+  const probe = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    service: string,
+    environment?: string
+  ) {
     const started = yield* Clock.currentTimeMillis;
     const { checkout, turn } = yield* context(sessionId);
 
@@ -57,10 +61,10 @@ export const sessionExposureTools = (
         fix: "Probe from within a turn.",
       });
 
-    const key = `${sessionId}\u0000${service}`;
+    const key = `${sessionId}\u0000${service}\u0000${environment ?? ""}`;
 
     const attempt = (grant: RequestId | null) =>
-      exposure.probe(checkout, service, { kind: "agent", sessionId, turn, grant });
+      exposure.probe(checkout, service, { kind: "agent", sessionId, turn, grant }, environment);
 
     const first = yield* attempt(grants.get(key) ?? null);
     grants.delete(key);

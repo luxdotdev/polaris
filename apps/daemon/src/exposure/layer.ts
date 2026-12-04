@@ -9,8 +9,9 @@ import {
   type ExposureSnapshot,
   type RouteProbe,
 } from "@polaris/protocol";
-import { Clock, Duration, Effect, Layer, PubSub, Stream } from "effect";
+import { Clock, Duration, Effect, Layer, PubSub, Queue, Stream } from "effect";
 import { FileSearch } from "../files/FileSearch.ts";
+import { subscribeDirectoryChanges } from "../files/watch.ts";
 import {
   originLocality,
   parseOrigin,
@@ -21,6 +22,7 @@ import { scopeAllows } from "../requests/approvals/store.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { loadAstGrep } from "../rules/patterns/native.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
+import { environmentLookup } from "./scan/environment.ts";
 import { affectsScan, scanCheckout } from "./scan/index.ts";
 import { Exposure } from "./service.ts";
 
@@ -81,15 +83,27 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
       const rootOf = (checkout: string) =>
         Effect.tryPromise({ try: () => realpath(checkout), catch: unavailable });
 
-      const scan = (root: string) =>
+      const scan = (root: string, environment: string | undefined) =>
         Effect.tryPromise({
-          try: async () => scanCheckout(await loadAstGrep(), root),
+          try: () => environmentLookup(root, environment),
           catch: unavailable,
-        });
+        }).pipe(
+          Effect.flatMap(Effect.fromResult),
+          Effect.flatMap((environmentOf) =>
+            Effect.tryPromise({
+              try: async () => scanCheckout(await loadAstGrep(), root, environmentOf),
+              catch: unavailable,
+            })
+          )
+        );
 
-      const snapshotOf = (root: string, services: ReadonlyArray<ExposureService>) =>
+      /** Probes are kept per checkout and environment: local and staging answer differently. */
+      const probesKey = (root: string, environment: string | undefined) =>
+        `${root}\u0000${environment ?? ""}`;
+
+      const snapshotOf = (key: string, services: ReadonlyArray<ExposureService>) =>
         Effect.map(Clock.currentTimeMillis, (scannedAt) => ({
-          services: withProbes(services, probed.get(root)),
+          services: withProbes(services, probed.get(key)),
           scannedAt,
         }));
 
@@ -112,18 +126,22 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
         ...(options.budgetMs === undefined ? undefined : { budgetMs: options.budgetMs }),
       };
 
-      const snapshot = (checkout: string) =>
+      const snapshot = (checkout: string, environment?: string) =>
         Effect.flatMap(rootOf(checkout), (root) =>
-          Effect.flatMap(scan(root), (services) => snapshotOf(root, services))
+          Effect.flatMap(scan(root, environment), (services) =>
+            snapshotOf(probesKey(root, environment), services)
+          )
         );
 
       const probe = Effect.fn("Exposure.probeService")(function* (
         checkout: string,
         id: string,
-        by: Parameters<Exposure["Service"]["probe"]>[2]
+        by: Parameters<Exposure["Service"]["probe"]>[2],
+        environment?: string
       ) {
         const root = yield* rootOf(checkout);
-        const services = yield* scan(root);
+        const key = probesKey(root, environment);
+        const services = yield* scan(root, environment);
         const service = services.find((candidate) => candidate.id === id);
 
         if (service === undefined)
@@ -133,43 +151,56 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
             fix: `Use one of: ${services.map((candidate) => candidate.id).join(", ") || "(none found)"}.`,
           });
 
-        const report = yield* probeService(deps, checkout, service, by);
+        const report = yield* probeService(deps, checkout, service, by, environment);
         const at = yield* Clock.currentTimeMillis;
-        const byService = probed.get(root) ?? new Map<string, Probed>();
+        const byService = probed.get(key) ?? new Map<string, Probed>();
         byService.set(id, { at, results: report.results });
-        probed.set(root, byService);
-        yield* PubSub.publish(changes, root);
+        probed.set(key, byService);
+        yield* PubSub.publish(changes, key);
         const [merged] = withProbes([service], byService);
 
         return { service: merged ?? service, approval: report.approval };
       });
 
-      const watch = (checkout: string) =>
+      const watch = (checkout: string, environment?: string) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const root = yield* rootOf(checkout);
+            const key = probesKey(root, environment);
             const probes = yield* PubSub.subscribe(changes);
-            let services = yield* scan(root);
-            const first = yield* snapshotOf(root, services);
+            let services = yield* scan(root, environment);
+            const first = yield* snapshotOf(key, services);
+            const envFiles = yield* Queue.sliding<void>(1);
 
-            const rescans = search.watch(root).pipe(
+            // Env files are often gitignored, so the tree watch may not see them; watch the root's.
+            const close = subscribeDirectoryChanges(root, (path) => {
+              if (affectsScan(path)) Queue.offerUnsafe(envFiles, undefined);
+            });
+
+            yield* Effect.addFinalizer(() => Effect.sync(close));
+
+            const tree = search.watch(root).pipe(
               Stream.mapError(unavailable),
               Stream.filter((batch) => batch.some((change) => affectsScan(change.path))),
+              Stream.as(undefined)
+            );
+
+            const rescans = Stream.merge(tree, Stream.fromQueue(envFiles)).pipe(
               Stream.debounce(Duration.millis(options.settleMs ?? EXPOSURE_SETTLE_MS)),
               Stream.mapEffect(() =>
-                Effect.map(scan(root), (next) => {
+                Effect.map(scan(root, environment), (next) => {
                   services = next;
                 })
               )
             );
 
             const probesHere = Stream.fromSubscription(probes).pipe(
-              Stream.filter((changed) => changed === root),
+              Stream.filter((changed) => changed === key),
               Stream.as(undefined)
             );
 
             const updates = Stream.merge(rescans, probesHere).pipe(
-              Stream.mapEffect(() => Effect.suspend(() => snapshotOf(root, services)))
+              Stream.mapEffect(() => Effect.suspend(() => snapshotOf(key, services)))
             );
 
             return Stream.concat(Stream.succeed(first), updates).pipe(

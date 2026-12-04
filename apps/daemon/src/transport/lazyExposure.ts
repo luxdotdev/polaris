@@ -27,9 +27,8 @@ export const lazyExposure = Layer.fromBuild((memoMap, scope) =>
     return Context.make(
       Exposure,
       Exposure.of({
-        snapshot: (checkout) => Effect.flatMap(load, (exposure) => exposure.snapshot(checkout)),
-        watch: (checkout) =>
-          Stream.unwrap(Effect.map(load, (exposure) => exposure.watch(checkout))),
+        snapshot: (...args) => Effect.flatMap(load, (exposure) => exposure.snapshot(...args)),
+        watch: (...args) => Stream.unwrap(Effect.map(load, (exposure) => exposure.watch(...args))),
         probe: (...args) => Effect.flatMap(load, (exposure) => exposure.probe(...args)),
       })
     );

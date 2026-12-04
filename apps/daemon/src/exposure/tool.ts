@@ -10,12 +10,13 @@ const DESCRIPTION = [
   "Each route lists its method and path, whether the code requires sign-in (required, public or unclear, with the guard or check behind it) and its handler as file:line.",
   'Pass service (its id, e.g. "apps/api") to read one Service; add probe: true to send one unauthenticated GET to each of its read routes at its origin (writes are never probed) and record what came back: open, sign-in, not-found, error, unreachable.',
   "Probes go through Requests, so each is in the Send Log with its trace. Local servers are probed directly; a remote origin needs the user's approval: a pending result means call again after they answer.",
-  "Set a Service's origin in .polaris/services.json when the inferred one is wrong.",
+  "A Service's origin is its <name>.origin variable (e.g. api.origin) in the Requests environment you pass as environment (http-client.env.json); without one it's inferred as http://localhost:<port>.",
 ].join(" ");
 
 const Input = Schema.Struct({
   service: Schema.optionalKey(Schema.NonEmptyString),
   probe: Schema.optionalKey(Schema.Boolean),
+  environment: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const probeLine = (route: ExposureRoute) => {
@@ -30,8 +31,15 @@ const probeLine = (route: ExposureRoute) => {
 const routeLine = (route: ExposureRoute) =>
   `  ${route.method} ${route.path} · ${route.signIn} · ${route.handler.file}:${route.handler.line} · ${route.reason}${probeLine(route)}`;
 
+/** Where the origin came from: its environment variable, or inferred from the code. */
+const originNote = (service: ExposureService) => {
+  if (service.originSource === null) return "";
+
+  return ` (${service.originSource === "environment" ? service.originVariable : "inferred"})`;
+};
+
 const serviceLines = (service: ExposureService) => [
-  `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${service.originSource === null ? "" : ` (${service.originSource})`}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`,
+  `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${originNote(service)}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`,
   ...(service.routes.length === 0 ? ["  no routes found"] : service.routes.map(routeLine)),
   ...(service.truncated ? ["  (more routes than shown)"] : []),
 ];
@@ -67,7 +75,10 @@ export const exposureTool = (
             "probe needs a service",
             'Call exposure with { "service": "apps/api", "probe": true }.'
           );
-        const answer = yield* tools.probe(caller, input.service).pipe(Effect.mapError(failed));
+
+        const answer = yield* tools
+          .probe(caller, input.service, input.environment)
+          .pipe(Effect.mapError(failed));
 
         if (answer.kind === "pending")
           return {
@@ -84,7 +95,7 @@ export const exposureTool = (
         return text(serviceLines(answer.result.service));
       }
 
-      const snapshot = yield* tools.read(caller).pipe(Effect.mapError(failed));
+      const snapshot = yield* tools.read(caller, input.environment).pipe(Effect.mapError(failed));
 
       const services =
         input.service === undefined

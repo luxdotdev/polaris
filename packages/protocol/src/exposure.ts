@@ -100,8 +100,11 @@ export const ExposureRoute = Schema.Struct({
 
 export type ExposureRoute = typeof ExposureRoute.Type;
 
-/** Where a Service's origin came from: `.polaris/services.json`, or the code and scripts. */
-export const OriginSource = Schema.Literals(["configured", "inferred"]);
+/**
+ * Where a Service's origin came from: its `<name>.origin` variable in the Requests environment
+ * (`http-client.env.json`), or `http://localhost:<port>` from its scripts, code or Dockerfile.
+ */
+export const OriginSource = Schema.Literals(["environment", "inferred"]);
 
 export type OriginSource = typeof OriginSource.Type;
 
@@ -113,8 +116,11 @@ export const ExposureService = Schema.Struct({
   frameworks: Schema.Array(ServiceFramework),
   /** The checkout-relative Dockerfile that deploys it, if any. */
   dockerfile: Schema.NullOr(Schema.String),
+  /** Where probes go: an origin, or a base URL with a path when the environment sets one. */
   origin: Schema.NullOr(Schema.String),
   originSource: Schema.NullOr(OriginSource),
+  /** The Requests variable that sets its origin, e.g. `api.origin`. */
+  originVariable: Name,
   routes: Schema.Array(ExposureRoute).check(Schema.isMaxLength(MAX_SERVICE_ROUTES)),
   truncated: Schema.Boolean,
   /** When the last probe of this Service finished. */
@@ -145,9 +151,12 @@ export class ExposureError extends Schema.TaggedError<ExposureError>()("Exposure
 
 const Errors = Schema.Union([ExposureError, Unsupported]);
 
-/** The checkout's Services now, then again after its code, config or a probe changes them. */
+/** A Requests environment (`http-client.env.json`) whose `<name>.origin` variables set origins. */
+const InEnvironment = { environment: Schema.optionalKey(Name) };
+
+/** The checkout's Services now, then again after its code, env files or a probe changes them. */
 export const WatchExposure = Rpc.make("exposure.watch", {
-  payload: { sessionId: SessionId },
+  payload: { sessionId: SessionId, ...InEnvironment },
   success: ExposureSnapshot,
   error: Errors,
   stream: true,
@@ -159,7 +168,7 @@ export const WatchExposure = Rpc.make("exposure.watch", {
  * `awaiting-approval` and nothing is sent (an agent's `exposure` probe asks for one instead).
  */
 export const ProbeExposure = Rpc.make("exposure.probe", {
-  payload: { sessionId: SessionId, service: Name },
+  payload: { sessionId: SessionId, service: Name, ...InEnvironment },
   success: ExposureService,
   error: Errors,
 });

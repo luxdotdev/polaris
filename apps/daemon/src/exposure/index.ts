@@ -3,4 +3,4 @@ export { Exposure, type ProbeResult } from "./service.ts";
 
 export { type ProbeAuthor, PROBE_BUDGET_MS, PROBE_SEND_TIMEOUT_MS } from "./probe.ts";
 
-export { SERVICES_CONFIG } from "./scan/index.ts";
+export { originVariable } from "./scan/index.ts";
