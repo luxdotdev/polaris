@@ -53,13 +53,16 @@ export interface Flagged {
   readonly kind?: string;
   readonly baselineState?: string;
   readonly fingerprint?: string;
+  /** The fingerprint's key; `matchBasedId/v1` by default. */
+  readonly fingerprintKey?: string;
+  readonly cwe?: string;
   readonly path?: string;
   /** The rule's number; the result's own by default. */
   readonly rule?: number;
 }
 
-/** The log as a scanner writes it: fields left undefined are dropped. */
-const asJson = (value: { readonly version: string; readonly runs: ReadonlyArray<unknown> }) => {
+/** The document as a scanner writes it: fields left undefined are dropped. */
+export const asJson = <Document>(value: Document) => {
   // SAFETY: JSON.parse answers JSON values only.
   return JSON.parse(JSON.stringify(value)) as Schema.Json;
 };
@@ -68,7 +71,10 @@ const ruleOf = (flagged: Flagged, n: number) => ({
   id: `rule-${n}`,
   shortDescription: { text: `Rule ${n}` },
   defaultConfiguration: flagged.ruleLevel === undefined ? undefined : { level: flagged.ruleLevel },
-  properties: { "security-severity": flagged.ruleScore },
+  properties: {
+    "security-severity": flagged.ruleScore,
+    tags: flagged.cwe === undefined ? undefined : [flagged.cwe],
+  },
 });
 
 const resultOf = (flagged: Flagged, n: number) => ({
@@ -86,7 +92,9 @@ const resultOf = (flagged: Flagged, n: number) => ({
       },
     },
   ],
-  fingerprints: { "matchBasedId/v1": flagged.fingerprint ?? `fp-${n}` },
+  partialFingerprints: {
+    [flagged.fingerprintKey ?? "matchBasedId/v1"]: flagged.fingerprint ?? `fp-${n}`,
+  },
   properties: { "security-severity": flagged.score, severity: flagged.word },
   suppressions:
     flagged.justification === undefined && flagged.status === undefined
@@ -94,13 +102,17 @@ const resultOf = (flagged: Flagged, n: number) => ({
       : [{ kind: "external", status: flagged.status, justification: flagged.justification }],
 });
 
-/** A one-run Semgrep-like log with a rule per result. */
-export const log = (results: ReadonlyArray<Flagged>, category = "semgrep/ci/"): Schema.Json =>
+/** A one-run log, Semgrep's by default, with a rule per result. */
+export const log = (
+  results: ReadonlyArray<Flagged>,
+  category = "semgrep/ci/",
+  tool = "Semgrep OSS"
+): Schema.Json =>
   asJson({
     version: "2.1.0",
     runs: [
       {
-        tool: { driver: { name: "Semgrep OSS", rules: results.map(ruleOf) } },
+        tool: { driver: { name: tool, rules: results.map(ruleOf) } },
         automationDetails: { id: category },
         results: results.map(resultOf),
       },

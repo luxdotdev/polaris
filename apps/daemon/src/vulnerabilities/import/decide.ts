@@ -18,11 +18,11 @@ import {
   VulnerabilityId,
   VulnerabilityImport,
   VulnerabilityLink,
+  VulnerabilityLocation,
   VulnerabilityRefused,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import {
-  byFingerprint,
   foldVulnerabilityEvent,
   listed,
   resolveVulnerability,
@@ -130,8 +130,32 @@ const suppress = (
     );
 };
 
+const pathsOf = (locations: Vulnerability["locations"]) =>
+  new Set(locations.flatMap((l) => (VulnerabilityLocation.guards.Code(l) ? [l.path] : [])));
+
+const titleKey = (title: string) => title.trim().toLowerCase();
+
+/**
+ * Whether `record` may be `v` by its fingerprint: a report names its own fingerprints, so a match
+ * also needs a shared path and the same CWE, or the same title when either names no CWE.
+ */
+export const sameFlaw = (v: Vulnerability, record: ImportedRecord) => {
+  const draft = record.draft;
+  const paths = pathsOf(v.locations);
+
+  if (![...pathsOf(draft.locations)].some((path) => paths.has(path))) return false;
+
+  return v.cwe !== null && draft.cwe !== null
+    ? v.cwe === draft.cwe
+    : titleKey(v.title) === titleKey(draft.title);
+};
+
+/** Whether `record` is `v` found again: a fingerprint they share, and the same flaw. */
+const finds = (v: Vulnerability, record: ImportedRecord) =>
+  v.fingerprints.some((f) => record.fingerprints.includes(f)) && sameFlaw(v, record);
+
 const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: ImportedRecord) => {
-  const target = byFingerprint(decided.book, record.fingerprints);
+  const target = listed(decided.book).find((v) => finds(v, record));
 
   if (target === undefined) {
     const vulnerability = newRecord(d, decided.book, sweep, record);
@@ -168,14 +192,12 @@ const missing = (book: VulnerabilityBook, sweep: Sweep, report: ImportedReport) 
     )
   );
 
-  const absent = new Set(report.absent.flat());
-
   return listed(book).filter(
     (v) =>
       v.status === "open" &&
       !sweep.found.includes(v.id) &&
       ((report.complete && v.credits.some((c) => earlier.has(c.sweepId))) ||
-        v.fingerprints.some((f) => absent.has(f)))
+        report.absent.some((r) => finds(v, r)))
   );
 };
 
