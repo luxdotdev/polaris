@@ -535,7 +535,12 @@ const vulnerabilities = run("Vulnerabilities safety", [
   "witnessFoundAgain",
   "witnessDismissedFound",
   "witnessReopened",
-  "witnessUnconfirmed",
+  "witnessUnknownModel",
+  "witnessSameModel",
+  "witnessLateFind",
+  "witnessMerged",
+  "witnessMergeReopened",
+  "witnessDisagreement",
 ]);
 
 if (/was witnessed in 0 trace/.test(vulnerabilities)) {
@@ -543,7 +548,18 @@ if (/was witnessed in 0 trace/.test(vulnerabilities)) {
   console.log("✗ a Vulnerabilities witness was never reached: the simulation no longer covers it");
 }
 
-for (const mutant of ["same_runner", "no_fix", "agent_dismisses", "find_reopens"]) {
+const VULNERABILITY_MUTANTS = [
+  "same_runner",
+  "no_fix",
+  "agent_dismisses",
+  "find_reopens",
+  "unknown_model",
+  "merge",
+  "last_credit",
+  "any_find",
+];
+
+for (const mutant of VULNERABILITY_MUTANTS) {
   const main = `vulnerabilities_${mutant}_mutant`;
   run(`Vulnerabilities ${mutant} regression witness`, [
     "test",
