@@ -14,7 +14,12 @@ const baseUrl = (value: string | undefined) => {
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
 
-  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+  const base = `${parsed.origin}${parsed.pathname}`;
+  let end = base.length;
+
+  while (end > 0 && base[end - 1] === "/") end -= 1;
+
+  return base.slice(0, end);
 };
 
 const SCRIPT_PORT = /(?:\s-p|--port)[\s=]+(\d{2,5})\b|\bPORT=(\d{2,5})\b/;
@@ -22,7 +27,7 @@ const SCRIPT_PORT = /(?:\s-p|--port)[\s=]+(\d{2,5})\b|\bPORT=(\d{2,5})\b/;
 const CODE_PORT =
   /\.listen\(\s*(\d{2,5})\b|\bport\s*:\s*(\d{2,5})\b|\bPORT\s*\?\?\s*(\d{2,5})\b|\bPORT\s*\|\|\s*(\d{2,5})\b/;
 
-const EXPOSE = /^\s*EXPOSE\s+(\d{2,5})/im;
+const EXPOSE = /^[ \t]*EXPOSE[ \t]+(\d{2,5})/im;
 
 /** A framework's own development port, when nothing in the Service names one. */
 const DEFAULT_PORTS: Partial<Record<ServiceFramework, number>> = { next: 3000 };

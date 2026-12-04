@@ -1,10 +1,11 @@
 /** One scan of a checkout: its Services, each with its origin and the routes its code declares. */
 import { basename, posix } from "node:path";
 import type { ExposureService, ScanLimit } from "@polaris/protocol";
-import type { AstGrep } from "../../rules/patterns/native.ts";
-import { isSource, serviceRoutes, type SourceFile } from "../routes/index.ts";
+import { isSource } from "../routes/index.ts";
 import { ENV_FILE, PRIVATE_ENV_FILE } from "../../requests/format/index.ts";
-import { originVariable, serviceOrigin } from "./origin.ts";
+import { originWithoutCode, type ExtractJob } from "./extract.ts";
+import { workerExtractor, type Extractor } from "./extractor.ts";
+import { originVariable } from "./origin.ts";
 import {
   buildsHttpApi,
   detectServices,
@@ -51,15 +52,14 @@ export interface ScanLimits {
   readonly sources: number;
 }
 
-const LIMITS: ScanLimits = {
+export const SCAN_LIMITS: ScanLimits = {
   files: MAX_SCANNED_FILES,
   entries: MAX_SCANNED_ENTRIES,
   sources: MAX_SERVICE_SOURCES,
 };
 
-/** Source files grouped by the Service that holds them (the deepest Service folder). */
-const sourcesByService = async (
-  root: string,
+/** Source file paths grouped by the Service that holds them (the deepest Service folder). */
+const sourcesByService = (
   files: ReadonlyArray<string>,
   ids: ReadonlyArray<string>,
   limit: number,
@@ -78,17 +78,7 @@ const sourcesByService = async (
     grouped.set(id, list);
   }
 
-  const sources = new Map<string, ReadonlyArray<SourceFile>>();
-
-  for (const [id, paths] of grouped) {
-    const texts = await readAll(root, paths);
-    sources.set(
-      id,
-      [...texts].map(([path, text]) => ({ path, text }))
-    );
-  }
-
-  return sources;
+  return grouped;
 };
 
 /** Package folders: the folders of every `package.json`, for scoping Effect's HttpApi check. */
@@ -112,15 +102,19 @@ const httpApiDirs = async (root: string, files: ReadonlyArray<string>) => {
   return found;
 };
 
-const toService = (
-  napi: AstGrep,
+const toService = async (
+  extractor: Extractor,
+  job: ExtractJob,
   candidate: ServiceCandidate,
-  sources: ReadonlyArray<SourceFile>,
-  environment: Readonly<Record<string, string>>,
-  dockerfile: string | undefined,
   limited: ReadonlyArray<ScanLimit>
-): ExposureService => {
-  const { routes, incomplete } = serviceRoutes(napi, candidate.id, candidate.frameworks, sources);
+): Promise<ExposureService> => {
+  const outcome = await extractor.extract(job);
+
+  const found = outcome.extracted ?? {
+    routes: [],
+    incomplete: outcome.cut === null ? [] : [outcome.cut],
+    ...originWithoutCode(job),
+  };
 
   return {
     id: candidate.id,
@@ -129,14 +123,10 @@ const toService = (
     frameworks: candidate.frameworks,
     dockerfile: candidate.dockerfile,
     originVariable: originVariable(candidate.name),
-    ...serviceOrigin(candidate.name, environment, {
-      frameworks: candidate.frameworks,
-      scripts: candidate.scripts,
-      sources: sources.map((source) => source.text),
-      dockerfile,
-    }),
-    routes,
-    incomplete: [...incomplete, ...limited],
+    origin: found.origin,
+    originSource: found.originSource,
+    routes: found.routes,
+    incomplete: [...found.incomplete, ...limited],
     probedAt: null,
   };
 };
@@ -147,49 +137,61 @@ export interface Scanned {
   readonly listingTruncated: boolean;
 }
 
-/** Every Service in the checkout at `root`, sorted by id; no probes. */
+/**
+ * Every Service in the checkout at `root`, sorted by id; no probes. Listing and manifests are
+ * read here; each Service's code is read and extracted by `extractor`, a worker by default.
+ */
 export const scanCheckout = async (
-  napi: AstGrep,
   root: string,
   environmentOf: EnvironmentOf,
-  limits: ScanLimits = LIMITS
+  limits: ScanLimits = SCAN_LIMITS,
+  extractor: Extractor = workerExtractor()
 ): Promise<Scanned> => {
-  const { files, truncated } = await listFiles(root, limits);
-  const packages = await readAll(root, files.filter(isPackageJson));
-  const dockerfiles = await readAll(root, files.filter(isDockerfile));
-  const apis = await httpApiDirs(root, files);
+  try {
+    const { files, truncated } = await listFiles(root, limits);
+    const packages = await readAll(root, files.filter(isPackageJson));
+    const dockerfiles = await readAll(root, files.filter(isDockerfile));
+    const apis = await httpApiDirs(root, files);
 
-  const candidates = detectServices(
-    { packages, dockerfiles, buildsHttpApi: (dir) => apis.has(dir) },
-    basename(root)
-  );
-
-  const cut = new Set<string>();
-
-  const sources = await sourcesByService(
-    root,
-    files,
-    candidates.map((candidate) => candidate.id),
-    limits.sources,
-    cut
-  );
-
-  const services: Array<ExposureService> = [];
-
-  for (const candidate of candidates)
-    services.push(
-      toService(
-        napi,
-        candidate,
-        sources.get(candidate.id) ?? [],
-        await environmentOf(candidate.id),
-        candidate.dockerfile === null ? undefined : dockerfiles.get(candidate.dockerfile),
-        [
-          ...(cut.has(candidate.id) ? ["sources" as const] : []),
-          ...(truncated ? ["listing" as const] : []),
-        ]
-      )
+    const candidates = detectServices(
+      { packages, dockerfiles, buildsHttpApi: (dir) => apis.has(dir) },
+      basename(root)
     );
 
-  return { services, listingTruncated: truncated };
+    const cut = new Set<string>();
+
+    const paths = sourcesByService(
+      files,
+      candidates.map((candidate) => candidate.id),
+      limits.sources,
+      cut
+    );
+
+    const services: Array<ExposureService> = [];
+
+    for (const candidate of candidates) {
+      const job: ExtractJob = {
+        root,
+        id: candidate.id,
+        name: candidate.name,
+        frameworks: candidate.frameworks,
+        scripts: candidate.scripts,
+        dockerfile:
+          candidate.dockerfile === null ? null : (dockerfiles.get(candidate.dockerfile) ?? null),
+        environment: await environmentOf(candidate.id),
+        paths: paths.get(candidate.id) ?? [],
+      };
+
+      services.push(
+        await toService(extractor, job, candidate, [
+          ...(cut.has(candidate.id) ? ["sources" as const] : []),
+          ...(truncated ? ["listing" as const] : []),
+        ])
+      );
+    }
+
+    return { services, listingTruncated: truncated };
+  } finally {
+    extractor.close();
+  }
 };

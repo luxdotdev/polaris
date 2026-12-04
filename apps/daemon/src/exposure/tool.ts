@@ -10,6 +10,7 @@ import { Effect, Schema } from "effect";
 import { sessionTool, text } from "../mcp/tools/session.ts";
 import { rejection, type BoundTool } from "../mcp/tools/shared.ts";
 import type { ExposureSessionTools } from "./agent.ts";
+import { EXTRACT_DEADLINE_MS } from "./scan/extractor.ts";
 import { MAX_SERVICE_SOURCES } from "./scan/index.ts";
 import { MAX_SCANNED_FILES } from "./scan/walk.ts";
 
@@ -51,6 +52,8 @@ const LIMITS: Readonly<Record<ScanLimit, string>> = {
   walk: "the router walk ran out of steps",
   sources: `more than ${MAX_SERVICE_SOURCES} source files`,
   listing: "the checkout listing stopped first",
+  timeout: `reading its code took over ${EXTRACT_DEADLINE_MS / 1000} s`,
+  failed: "reading its code failed",
 };
 
 const serviceLines = (service: ExposureService) => [
