@@ -109,6 +109,18 @@ export default clerkMiddleware(async (auth, req) => {
     `${CLERK}\nexport default clerkMiddleware(async (auth) => { auth.protect = async () => {}; await auth.protect(); });`,
   ],
   [
+    "an alias of auth whose protect is replaced",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { const a = auth; a.protect = async () => {}; await auth.protect(); });`,
+  ],
+  [
+    "auth handed to a function that may change it",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { stub(auth); await auth.protect(); });`,
+  ],
+  [
+    "auth passed on in an object shorthand",
+    `${CLERK}\nexport default clerkMiddleware(async (auth) => { stub({ auth }); await auth.protect(); });`,
+  ],
+  [
     "a type-only Clerk import beside a local clerkMiddleware",
     `import type { clerkMiddleware } from "@clerk/nextjs/server";
 const clerkMiddleware = (f) => f;

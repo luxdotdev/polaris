@@ -12,6 +12,7 @@ import {
   named,
   parameters,
   rebinds,
+  same,
 } from "./ast.ts";
 import { anyOf, not, routeCoverage, unknown, yes, type Covers } from "./coverage.ts";
 import { stringValue } from "./source.ts";
@@ -104,6 +105,32 @@ const protects = (auth: string) => (statement: SgNode) => {
   return kindOf(call) === "call_expression" && isMember(call?.field("function"), auth, "protect");
 };
 
+/** `<auth>.protect(...)`: the one use of `auth` that can't alias or change it. */
+const callsProtect = (use: SgNode) => {
+  const member = use.parent();
+  const call = member?.parent();
+
+  return (
+    kindOf(member) === "member_expression" &&
+    member?.field("property")?.text() === "protect" &&
+    kindOf(call) === "call_expression" &&
+    call !== null &&
+    call !== undefined &&
+    member !== null &&
+    same(call.field("function") ?? call, member)
+  );
+};
+
+/** Whether every mention of `auth` in the body is a `protect()` call on it. */
+const onlyProtects = (body: SgNode | null, auth: string) =>
+  body === null ||
+  (body
+    .findAll({ rule: { kind: "identifier" } })
+    .every((use) => use.text() !== auth || callsProtect(use)) &&
+    body
+      .findAll({ rule: { kind: "shorthand_property_identifier" } })
+      .every((use) => use.text() !== auth));
+
 interface Callback {
   readonly node: SgNode;
   readonly auth: string;
@@ -157,7 +184,12 @@ export const clerkCovers = (root: SgNode, call: SgNode): Covers => {
     return unknown;
   const [auth, request] = parameters(node) ?? [];
 
-  if (auth === undefined || rebinds(node, auth.text(), auth)) return unknown;
+  if (
+    auth === undefined ||
+    rebinds(node, auth.text(), auth) ||
+    !onlyProtects(node.field("body"), auth.text())
+  )
+    return unknown;
 
   const callback: Callback = {
     node,
