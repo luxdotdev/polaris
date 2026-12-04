@@ -352,6 +352,8 @@ export const RPC_GRANTS = {
   "requests.send.get": "client",
   "requests.curl.parse": "client",
   "requests.curl.format": "client",
+  "exposure.watch": "client",
+  "exposure.probe": "client",
   "shares.create": "client",
   "shares.renew": "client",
   "shares.revoke": "client",

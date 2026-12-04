@@ -367,6 +367,8 @@ export const USER_RPCS = {
   "requests.send.get": "any",
   "requests.curl.parse": "any",
   "requests.curl.format": "user",
+  "exposure.watch": "any",
+  "exposure.probe": "user",
   "shares.create": "user",
   "shares.renew": "user",
   "shares.revoke": "user",

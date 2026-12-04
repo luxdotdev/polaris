@@ -26,6 +26,8 @@ import { sessionDataTools } from "./sessions/data.ts";
 import { sessionRequestTools } from "./sessions/requests.ts";
 import { sessionOriginTools } from "./sessions/origins.ts";
 import { Origins } from "../origins/service.ts";
+import { Exposure } from "../exposure/service.ts";
+import { sessionExposureTools } from "../exposure/agent.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
 import { type EndpointPort, McpTokens } from "./tokens.ts";
@@ -171,6 +173,17 @@ const originToolsFromContext = (store: EventStore["Service"]) =>
     })
   );
 
+/** `exposure`, when the Daemon runs Exposure and Origin Approvals (ENG-1091). */
+const exposureToolsFromContext = (store: EventStore["Service"]) =>
+  Effect.gen(function* () {
+    const exposure = yield* Effect.serviceOption(Exposure);
+    const approvals = yield* Effect.serviceOption(OriginApprovals);
+
+    return Option.isSome(exposure) && Option.isSome(approvals)
+      ? { exposure: sessionExposureTools(store, exposure.value, approvals.value) }
+      : {};
+  });
+
 const attachControl = (
   sessions: SessionTools,
   store: EventStore["Service"],
@@ -286,6 +299,7 @@ export const mcpHttp = (
       if (requests !== undefined) Object.assign(sessions, { requests });
 
       Object.assign(sessions, yield* originToolsFromContext(store.value));
+      Object.assign(sessions, yield* exposureToolsFromContext(store.value));
 
       attachSessionTools(
         commands,

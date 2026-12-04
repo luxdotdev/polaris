@@ -1,0 +1,105 @@
+/** The `exposure` MCP tool (ENG-1091): the Exposure view's feed as text, and its live probe. */
+import type { ExposureRoute, ExposureService, SessionId } from "@polaris/protocol";
+import { Effect, Schema } from "effect";
+import { sessionTool, text } from "../mcp/tools/session.ts";
+import { rejection, type BoundTool } from "../mcp/tools/shared.ts";
+import type { ExposureSessionTools } from "./agent.ts";
+
+const DESCRIPTION = [
+  "See what anyone can reach without signing in, per Service of your checkout (each separately deployed part: an API, a web front end, a worker).",
+  "Each route lists its method and path, whether the code requires sign-in (required, public or unclear, with the guard or check behind it) and its handler as file:line.",
+  'Pass service (its id, e.g. "apps/api") to read one Service; add probe: true to send one unauthenticated GET to each of its read routes at its origin (writes are never probed) and record what came back: open, sign-in, not-found, error, unreachable.',
+  "Probes go through Requests, so each is in the Send Log with its trace. Local servers are probed directly; a remote origin needs the user's approval: a pending result means call again after they answer.",
+  "Set a Service's origin in .polaris/services.json when the inferred one is wrong.",
+].join(" ");
+
+const Input = Schema.Struct({
+  service: Schema.optionalKey(Schema.NonEmptyString),
+  probe: Schema.optionalKey(Schema.Boolean),
+});
+
+const probeLine = (route: ExposureRoute) => {
+  const probe = route.probe;
+
+  if (probe === null) return "";
+  const status = probe.status === null ? "" : ` ${probe.status}`;
+
+  return ` · probe ${probe.outcome}${status}${probe.note === undefined || probe.note === "" ? "" : ` (${probe.note})`}`;
+};
+
+const routeLine = (route: ExposureRoute) =>
+  `  ${route.method} ${route.path} · ${route.signIn} · ${route.handler.file}:${route.handler.line} · ${route.reason}${probeLine(route)}`;
+
+const serviceLines = (service: ExposureService) => [
+  `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${service.originSource === null ? "" : ` (${service.originSource})`}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`,
+  ...(service.routes.length === 0 ? ["  no routes found"] : service.routes.map(routeLine)),
+  ...(service.truncated ? ["  (more routes than shown)"] : []),
+];
+
+export const exposureText = (services: ReadonlyArray<ExposureService>) =>
+  services.length === 0
+    ? ["No Services found: no package with a server framework and no Dockerfile."]
+    : services.flatMap(serviceLines);
+
+const failed = (error: { readonly code: string; readonly message: string; readonly fix: string }) =>
+  rejection(error.code, error.message, error.fix);
+
+/** Reads `sessions.exposure` per call: the Daemon attaches it after the catalog is built. */
+export const exposureTool = (
+  caller: SessionId,
+  sessions: { readonly exposure?: ExposureSessionTools }
+): BoundTool => ({
+  ...sessionTool("exposure", DESCRIPTION, Input, (input) =>
+    Effect.gen(function* () {
+      const tools = sessions.exposure;
+
+      if (tools === undefined)
+        return yield* rejection(
+          "E-NOT-READY",
+          "Exposure isn't running on this Host",
+          "Read the routes from the code for now, or ask the user to update Polaris."
+        );
+
+      if (input.probe === true) {
+        if (input.service === undefined)
+          return yield* rejection(
+            "E-INPUT",
+            "probe needs a service",
+            'Call exposure with { "service": "apps/api", "probe": true }.'
+          );
+        const answer = yield* tools.probe(caller, input.service).pipe(Effect.mapError(failed));
+
+        if (answer.kind === "pending")
+          return {
+            ...text([
+              `Waiting for the user to approve sending to ${answer.origin} in this conversation; call exposure again with the same input after they answer.`,
+            ]),
+            structuredContent: {
+              pending: true,
+              approvalId: answer.approvalId,
+              origin: answer.origin,
+            },
+          };
+
+        return text(serviceLines(answer.result.service));
+      }
+
+      const snapshot = yield* tools.read(caller).pipe(Effect.mapError(failed));
+
+      const services =
+        input.service === undefined
+          ? snapshot.services
+          : snapshot.services.filter((service) => service.id === input.service);
+
+      if (input.service !== undefined && services.length === 0)
+        return yield* rejection(
+          "E-NOT-FOUND",
+          `No Service "${input.service}"`,
+          `Use one of: ${snapshot.services.map((service) => service.id).join(", ") || "(none found)"}.`
+        );
+
+      return text(exposureText(services));
+    })
+  ),
+  annotations: { readOnlyHint: false, openWorldHint: true },
+});
