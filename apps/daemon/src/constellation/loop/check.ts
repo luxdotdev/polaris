@@ -18,7 +18,10 @@ import { summarize } from "./summary.ts";
 
 export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
 
-/** Permission modes under which the Lead already runs commands without asking. */
+/**
+ * The Lead's permission modes a Loop's command runs under: the user's rule (README, Loops).
+ * It runs outside the Harness's sandbox and its command review, `auto` included.
+ */
 const UNASKED: ReadonlySet<PermissionMode> = new Set(["auto", "full-access"]);
 
 export interface CountReading {
