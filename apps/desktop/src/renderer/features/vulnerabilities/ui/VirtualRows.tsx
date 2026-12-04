@@ -3,8 +3,8 @@
  * are mounted, so thousands of imported records cost what a screenful does. Up and Down move the
  * selection through the selectable rows, mounted or not, and keep the selected one in view.
  */
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, useEffect, useRef } from "react";
+import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 /** The first paint, before the list is measured (and in tests, where nothing is). */
 const INITIAL_RECT = { width: 480, height: 800 };
@@ -50,6 +50,18 @@ export const VirtualRows = <R, Id extends string>({
 }: VirtualRowsProps<R, Id>) => {
   const scroller = useRef<HTMLDivElement>(null);
   const selected = rows.findIndex((row) => openId !== null && idOf(row) === openId);
+  const [focused, setFocused] = useState<number | null>(null);
+
+  // The selected and focused rows stay mounted when scrolled out, so the focus (and Up and Down
+  // with it) never falls out of the list.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const pinned = [selected, focused ?? -1].filter((i) => i >= 0 && i < range.count);
+
+      return [...new Set([...defaultRangeExtractor(range), ...pinned])].toSorted((a, b) => a - b);
+    },
+    [selected, focused]
+  );
 
   // oxlint-disable-next-line react/incompatible-library -- the Desktop's one list virtualizer, as every long list uses
   const virtualizer = useVirtualizer({
@@ -67,6 +79,7 @@ export const VirtualRows = <R, Id extends string>({
     },
     initialRect: INITIAL_RECT,
     overscan: 8,
+    rangeExtractor,
   });
 
   const moved = useRef(false);
@@ -112,14 +125,33 @@ export const VirtualRows = <R, Id extends string>({
     };
   });
 
-  // Up and Down reach the list from any row in it (the rows are its buttons).
+  // Up and Down reach the list from any row in it (the rows are its buttons); the row holding
+  // the focus is pinned while it does.
   useEffect(() => {
     const list = scroller.current;
     const handle = (event: KeyboardEvent) => onKey.current(event);
 
-    list?.addEventListener("keydown", handle);
+    const focus = (event: FocusEvent) => {
+      const item = event.target instanceof Element ? event.target.closest("[data-index]") : null;
+      const at = item instanceof HTMLElement ? Number(item.dataset["index"]) : Number.NaN;
 
-    return () => list?.removeEventListener("keydown", handle);
+      setFocused(Number.isInteger(at) ? at : null);
+    };
+
+    const blur = (event: FocusEvent) => {
+      if (!(event.relatedTarget instanceof Node && list?.contains(event.relatedTarget)))
+        setFocused(null);
+    };
+
+    list?.addEventListener("keydown", handle);
+    list?.addEventListener("focusin", focus);
+    list?.addEventListener("focusout", blur);
+
+    return () => {
+      list?.removeEventListener("keydown", handle);
+      list?.removeEventListener("focusin", focus);
+      list?.removeEventListener("focusout", blur);
+    };
   }, []);
 
   return (
