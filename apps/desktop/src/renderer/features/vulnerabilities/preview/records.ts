@@ -465,3 +465,50 @@ export const patchVulnerability = (
     updatedAt: v.updatedAt,
     ...patch,
   });
+
+/** A copy of `s` with `patch` applied. */
+export const patchSweep = (s: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
+  new Sweep({
+    id: s.id,
+    workspaceId: s.workspaceId,
+    sessionId: s.sessionId,
+    harness: s.harness,
+    model: s.model,
+    scope: s.scope,
+    coverage: s.coverage,
+    found: s.found,
+    noLongerFound: s.noLongerFound,
+    fixed: s.fixed,
+    startedAt: s.startedAt,
+    endedAt: s.endedAt,
+    ...patch,
+  });
+
+/** `n` Open Medium records, as an imported report brings them: for scale tests and previews. */
+export const importedVulnerabilities = (now: number, n: number): ReadonlyArray<Vulnerability> => {
+  const template = fixtureVulnerabilities(now).find((v) => v.id === "V-4");
+
+  if (template === undefined) return [];
+
+  return Array.from({ length: n }, (_, i) =>
+    patchVulnerability(template, {
+      id: VulnerabilityId.make(`V-${1000 + i}`),
+      title: `Imported finding ${i}`,
+      severity: "medium",
+      status: "open",
+      fixes: [],
+      proposedDismissal: null,
+    })
+  );
+};
+
+/** `n` finished Sweeps, newest last. */
+export const importedSweeps = (now: number, n: number): ReadonlyArray<Sweep> => {
+  const template = fixtureSweeps(now)[0];
+
+  if (template === undefined) return [];
+
+  return Array.from({ length: n }, (_, i) =>
+    patchSweep(template, { id: SweepId.make(`S-${i + 1}`), scope: `Imported run ${i + 1}` })
+  );
+};

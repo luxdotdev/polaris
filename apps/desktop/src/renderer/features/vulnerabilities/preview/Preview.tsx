@@ -15,8 +15,9 @@ import { VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { DEFAULT_FACETS } from "../model/facets.ts";
 import { updateView } from "../model/store.ts";
 import { HOST, vulnerabilitiesAppState } from "./appState.ts";
+import { Match } from "effect";
 import { fixtureVulnerabilitiesApi } from "./fixtureApi.ts";
-import { PARCELBOX } from "./records.ts";
+import { importedSweeps, importedVulnerabilities, PARCELBOX } from "./records.ts";
 
 const at = { hostKey: HOST, workspaceId: PARCELBOX };
 
@@ -30,6 +31,7 @@ const SCENES = {
       open: VulnerabilityId.make("V-2"),
     }),
   v5: () => undefined,
+  scale: () => undefined,
 };
 
 const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
@@ -42,10 +44,16 @@ export const mountVulnerabilitiesPreview = (
   const scene = hash.replace(/^#vulnerabilities\//, "");
   const store = createStore<AppState>(() => ({ ...vulnerabilitiesAppState(), ...shown }));
 
-  const api =
-    scene === "v5"
-      ? fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] })
-      : fixtureVulnerabilitiesApi();
+  const api = Match.value(scene).pipe(
+    Match.when("v5", () => fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] })),
+    Match.when("scale", () =>
+      fixtureVulnerabilitiesApi({
+        vulnerabilities: importedVulnerabilities(Date.now(), 5000),
+        sweeps: importedSweeps(Date.now(), 2000),
+      })
+    ),
+    Match.orElse(() => fixtureVulnerabilitiesApi())
+  );
 
   const connection: Connection = {
     store,

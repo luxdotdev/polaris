@@ -102,3 +102,7 @@ export const hiddenByStatus = (
 
   return `${parts.join(" and ")} ${total === 1 ? "is" : "are"} hidden by the status filter.`;
 };
+
+/** Facets that show `v`: these when they already do, else the defaults on its status. */
+export const revealFacets = (v: Vulnerability, facets: Facets): Facets =>
+  matches(v, facets) ? facets : { ...DEFAULT_FACETS, status: v.status };

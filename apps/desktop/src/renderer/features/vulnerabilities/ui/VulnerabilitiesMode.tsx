@@ -3,18 +3,30 @@
  * V1–V5): Requests' shell for the selected Workspace. The sidebar on the ground over the horizon,
  * then one panel: its header, the list beside the open record or Sweep, and the status bar.
  */
-import type { Sweep, SweepId, Vulnerability, VulnerabilityId } from "@polaris/protocol";
+import type {
+  Sweep,
+  SweepId,
+  Vulnerability,
+  VulnerabilityId,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
+import { useVulnerabilitiesIntent, vulnerabilitiesRoute } from "../../../routes/vulnerabilities.ts";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
 import { useVulnerabilityBook } from "../data/hooks.tsx";
 import { listHeading, sweepLabel } from "../model/copy.ts";
-import { shown } from "../model/facets.ts";
+import { DEFAULT_FACETS, revealFacets, shown } from "../model/facets.ts";
 import type { VulnerabilitiesAt, VulnerabilityBook } from "../model/feed.ts";
-import { readView, updateView, useVulnerabilitiesView } from "../model/store.ts";
+import {
+  focusVulnerability,
+  readView,
+  updateView,
+  useVulnerabilitiesView,
+} from "../model/store.ts";
 import { Age } from "./bits.tsx";
 import { Detail } from "./detail/Detail.tsx";
 import { useChanges } from "./detail/useChanges.ts";
@@ -81,6 +93,12 @@ const useHandlers = (at: VulnerabilitiesAt) => {
         line,
       }),
     onOpenSweep: (sweep: Sweep) => updateView(at, { tab: "sweeps", openSweep: sweep.id }),
+    onShowFound: (sweep: Sweep) =>
+      updateView(at, {
+        tab: "vulnerabilities",
+        open: null,
+        facets: { ...DEFAULT_FACETS, status: null, sweep: sweep.id },
+      }),
     onOpenVulnerability: (v: Vulnerability) =>
       updateView(at, {
         tab: "vulnerabilities",
@@ -90,9 +108,24 @@ const useHandlers = (at: VulnerabilitiesAt) => {
   };
 };
 
+/** A record a link asked for: once the feed has it, select it and clear facets that hide it. */
+const useReveal = (at: VulnerabilitiesAt, book: VulnerabilityBook) => {
+  const focus = useVulnerabilitiesView(at).focus;
+
+  useEffect(() => {
+    if (focus === null) return;
+    const v = book.vulnerabilities.find((r) => r.id === focus);
+
+    if (v === undefined) updateView(at, { focus: null });
+    else updateView(at, { focus: null, open: v.id, facets: revealFacets(v, readView(at).facets) });
+  }, [at, book, focus]);
+};
+
 const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
   const view = useVulnerabilitiesView(at);
-  const list = shown(book.vulnerabilities, view.facets);
+  const list = useMemo(() => shown(book.vulnerabilities, view.facets), [book, view.facets]);
+
+  useReveal(at, book);
 
   const open: Vulnerability | undefined =
     book.vulnerabilities.find((v) => v.id === view.open) ?? list[0];
@@ -155,6 +188,7 @@ const SweepsPanel = ({ at, book }: PanelProps) => {
           sessionTitle={title}
           onOpenSession={handlers.onOpenSession}
           onOpenVulnerability={handlers.onOpenVulnerability}
+          onShowFound={handlers.onShowFound}
         />
       )}
     </div>
@@ -255,8 +289,31 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
   );
 };
 
+/**
+ * A link's intent (`openVulnerabilities`): its Workspace, then the record it names, once. A link
+ * to another Workspace selects that one first.
+ */
+const useIntent = (selected: { hostKey: string | null; workspaceId: WorkspaceId | null }) => {
+  const intent = useVulnerabilitiesIntent();
+  const { selectWorkspace } = useShellActions();
+
+  useEffect(() => {
+    if (intent === null) return;
+    vulnerabilitiesRoute.setState({ intent: null });
+    const at = { hostKey: intent.hostKey, workspaceId: intent.workspaceId };
+
+    if (at.hostKey !== selected.hostKey || at.workspaceId !== selected.workspaceId)
+      selectWorkspace(at);
+
+    if (intent.vulnerabilityId === null) updateView(at, { tab: "vulnerabilities" });
+    else focusVulnerability(at, intent.vulnerabilityId);
+  }, [intent, selectWorkspace, selected.hostKey, selected.workspaceId]);
+};
+
 export const VulnerabilitiesMode = () => {
   const { hostKey, workspaceId } = useSelection();
+
+  useIntent({ hostKey, workspaceId });
 
   return (
     <>
