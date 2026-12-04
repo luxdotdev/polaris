@@ -29,6 +29,8 @@ export interface ExposureOptions {
 
 interface Probed {
   readonly at: number;
+  /** Where these results came from: a result is only ever shown for the origin it probed. */
+  readonly origin: string | null;
   readonly results: ReadonlyMap<string, RouteProbe>;
 }
 
@@ -41,12 +43,15 @@ const unavailable = (cause: unknown) =>
 
 const withProbes = (
   services: ReadonlyArray<ExposureService>,
-  probed: ReadonlyMap<string, Probed> | undefined
+  probed: Map<string, Probed> | undefined
 ) =>
   services.map((service): ExposureService => {
     const last = probed?.get(service.id);
 
-    if (last === undefined) return service;
+    // Results for another origin (the environment's variable changed) are dropped, not shown.
+    if (last !== undefined && last.origin !== service.origin) probed?.delete(service.id);
+
+    if (last === undefined || last.origin !== service.origin) return service;
 
     return {
       ...service,
@@ -131,7 +136,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
         const report = yield* probeService(deps, checkout, service, by, environment);
         const at = yield* Clock.currentTimeMillis;
         const byService = probed.get(key) ?? new Map<string, Probed>();
-        byService.set(id, { at, results: report.results });
+        byService.set(id, { at, origin: service.origin, results: report.results });
         probed.set(key, byService);
         yield* PubSub.publish(changes, key);
         const [merged] = withProbes([service], byService);

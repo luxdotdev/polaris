@@ -60,11 +60,14 @@ export const serviceRoutes = (
   frameworks: ReadonlyArray<ServiceFramework>,
   sources: ReadonlyArray<SourceFile>
 ): ServiceRoutes => {
+  const chained =
+    frameworks.includes("express") || frameworks.includes("hono")
+      ? chainRoutes(napi, sources)
+      : { routes: [], truncated: false };
+
   const found = [
     ...(frameworks.includes("next") ? nextRoutes(napi, service, sources) : []),
-    ...(frameworks.includes("express") || frameworks.includes("hono")
-      ? chainRoutes(napi, sources)
-      : []),
+    ...chained.routes,
     ...(frameworks.includes("effect") ? effectRoutes(napi, sources) : []),
   ];
 
@@ -80,6 +83,6 @@ export const serviceRoutes = (
 
   return {
     routes: routes.slice(0, MAX_SERVICE_ROUTES),
-    truncated: routes.length > MAX_SERVICE_ROUTES,
+    truncated: chained.truncated || routes.length > MAX_SERVICE_ROUTES,
   };
 };

@@ -292,6 +292,38 @@ const analyse = (napi: AstGrep, file: SourceFile, files: ReadonlySet<string>): R
 
 const key = (file: string, name: string) => `${file}#${name}`;
 
+/**
+ * Entries a walk may visit for one Service. A router mounted twice per level doubles each level,
+ * so the walk stops when this runs out rather than after it has built every route.
+ */
+export const MAX_CHAIN_STEPS = 5_000;
+
+/** The walk's shared allowance; `truncated` once it ran out. */
+export interface ChainBudget {
+  steps: number;
+  truncated: boolean;
+}
+
+const spend = (budget: ChainBudget) => {
+  if (budget.steps <= 0) {
+    budget.truncated = true;
+
+    return false;
+  }
+
+  budget.steps -= 1;
+
+  return true;
+};
+
+interface Walk {
+  readonly routers: ReadonlyMap<string, Router>;
+  readonly analysed: ReadonlyMap<string, RouterFile>;
+  readonly budget: ChainBudget;
+  readonly seen: Set<string>;
+  readonly found: Array<FoundRoute>;
+}
+
 /** The router a mount reaches: a local name, or an export of another analysed file. */
 const resolveTarget = (analysed: ReadonlyMap<string, RouterFile>, target: Target) => {
   const name = target.local ? target.name : analysed.get(target.file)?.exports.get(target.name);
@@ -300,56 +332,55 @@ const resolveTarget = (analysed: ReadonlyMap<string, RouterFile>, target: Target
 };
 
 /** Every route reachable from `router`, with the guards in force where it was registered. */
-const walk = (
-  routers: ReadonlyMap<string, Router>,
-  analysed: ReadonlyMap<string, RouterFile>,
-  at: string,
-  prefix: string,
-  inherited: ReadonlyArray<Guard>,
-  seen: Set<string>
-): ReadonlyArray<FoundRoute> => {
-  const router = routers.get(at);
+const walk = (state: Walk, at: string, prefix: string, inherited: ReadonlyArray<Guard>) => {
+  const router = state.routers.get(at);
 
-  if (router === undefined || seen.has(at)) return [];
-  seen.add(at);
+  if (router === undefined || state.seen.has(at)) return;
+  state.seen.add(at);
   const base = joinPath(prefix, router.base);
   const active: Array<{ prefix: string; guard: Guard }> = [];
-  const found: Array<FoundRoute> = [];
 
   const scoped = (path: string) =>
     active.flatMap((use) => (covers(use.prefix, path) ? [use.guard] : []));
 
   for (const entry of router.entries) {
+    if (!spend(state.budget)) break;
+
     if (entry.kind === "use") active.push({ prefix: entry.prefix, guard: entry.guard });
 
     if (entry.kind === "route")
-      found.push({
+      state.found.push({
         ...entry.route,
         path: joinPath(base, entry.route.path),
         guards: [...inherited, ...scoped(entry.route.path), ...entry.route.guards],
       });
 
     if (entry.kind === "mount") {
-      const target = resolveTarget(analysed, entry.target);
+      const target = resolveTarget(state.analysed, entry.target);
       const guards = [...inherited, ...scoped(entry.prefix || "/"), ...entry.guards];
 
-      if (target !== undefined && routers.has(target))
-        found.push(...walk(routers, analysed, target, joinPath(base, entry.prefix), guards, seen));
+      if (target !== undefined && state.routers.has(target))
+        walk(state, target, joinPath(base, entry.prefix), guards);
       else if (entry.fallback !== undefined)
         active.push({ prefix: entry.prefix, guard: entry.fallback });
     }
   }
 
-  seen.delete(at);
-
-  return found;
+  state.seen.delete(at);
 };
+
+export interface ChainRoutes {
+  readonly routes: ReadonlyArray<FoundRoute>;
+  /** The walk ran out of steps, so some routes weren't reached. */
+  readonly truncated: boolean;
+}
 
 /** Express and Hono routes in a Service's files, from each app no other router mounts. */
 export const chainRoutes = (
   napi: AstGrep,
-  sources: ReadonlyArray<SourceFile>
-): ReadonlyArray<FoundRoute> => {
+  sources: ReadonlyArray<SourceFile>,
+  steps = MAX_CHAIN_STEPS
+): ChainRoutes => {
   const files = new Set(sources.map((source) => source.path));
   const analysed = new Map<string, RouterFile>();
 
@@ -373,7 +404,15 @@ export const chainRoutes = (
   const unmounted = [...routers].filter(([at]) => !mounted.has(at));
   const apps = unmounted.filter(([, router]) => router.app);
 
-  return (apps.length > 0 ? apps : unmounted).flatMap(([at]) =>
-    walk(routers, analysed, at, "", [], new Set())
-  );
+  const state: Walk = {
+    routers,
+    analysed,
+    budget: { steps, truncated: false },
+    seen: new Set(),
+    found: [],
+  };
+
+  for (const [at] of apps.length > 0 ? apps : unmounted) walk(state, at, "", []);
+
+  return { routes: state.found, truncated: state.budget.truncated };
 };

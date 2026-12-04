@@ -2,11 +2,18 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApprovalDecision, type RequestId } from "@polaris/protocol";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { ApprovalDecision, ConstellationId, WorkspaceId, type RequestId } from "@polaris/protocol";
 import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
 import { started } from "../data/approvals.testing.ts";
 import { decideSession } from "../engine/session.ts";
 import { FileSearchLive } from "../files/FileSearch.ts";
+import { McpBinding } from "../mcp/binding.ts";
+import { mcpHttp } from "../mcp/http.ts";
+import { fakeCommands } from "../mcp/testing.ts";
+import { McpTokens } from "../mcp/tokens.ts";
 import { nodeOwner, runWithSends, sessionId, tunnelOwner } from "../mcp/tools/requests.testing.ts";
 import {
   OriginApprovals,
@@ -23,6 +30,12 @@ import { exposureLayer } from "./layer.ts";
 import { Exposure } from "./service.ts";
 
 const turn = started.turns[0]!.id;
+
+const binding = McpBinding.cases.Plain.make({
+  sessionId,
+  constellationId: ConstellationId.make("c-exposure"),
+  workspaceId: WorkspaceId.make("workspace"),
+});
 
 const SERVER = `import express from "express";
 const app = express();
@@ -75,13 +88,14 @@ const run = (
     void,
     unknown,
     Exposure | EventStore | RequestSends | OriginApprovals | Scope.Scope
-  >
+  >,
+  { gate = true }: { readonly gate?: boolean } = {}
 ) =>
   runWithSends(
     fixture,
     owners,
     Effect.gen(function* () {
-      yield* registerOriginGate;
+      if (gate) yield* registerOriginGate;
       yield* program;
     }).pipe(Effect.provide(exposureLayer({ settleMs: 50 }).pipe(Layer.provide(FileSearchLive()))))
   );
@@ -340,7 +354,71 @@ test("the feed sends the snapshot, then again after a probe, a new route and a n
           expect(seen[1]).toContain("GET /health open");
           expect(seen[2]).toContain("GET /status -");
           expect(seen[3]).toContain("origin http://127.0.0.1:9");
+          // The probe was of the old origin, so the new one reads as never probed.
+          expect(seen[3]).toContain("GET /health -");
         })
+      );
+    });
+  }));
+
+test("the Daemon's MCP server gates the exposure tool: a Remote Origin waits on the user before any probe", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, base);
+
+      return run(
+        fixture,
+        tunnelOwner,
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          const { origin } = yield* mcpHttp(fakeCommands().commands);
+          const token = yield* (yield* McpTokens).issue(binding);
+          const client = new Client({ name: "exposure-test", version: "1" });
+          yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
+
+          yield* Effect.promise(() =>
+            // SAFETY: the SDK's optional sessionId differs only under exactOptionalPropertyTypes.
+            client.connect(
+              new StreamableHTTPClientTransport(new URL(`${origin}/mcp/${token}`)) as Transport
+            )
+          );
+
+          const call = yield* Effect.forkScoped(
+            Effect.promise(() =>
+              client.callTool({
+                name: "exposure",
+                arguments: { service: ".", probe: true, environment: ENV },
+              })
+            )
+          );
+
+          const card = yield* Effect.promise(() =>
+            waitForValue(async () =>
+              Effect.runPromise(
+                Effect.map(
+                  store.model,
+                  (model) => [...model.sessions.get(sessionId)!.pending.keys()][0]
+                )
+              )
+            )
+          );
+
+          expect(hits).toEqual([]);
+          yield* allow(card);
+          const answer = JSON.stringify(yield* Fiber.join(call));
+
+          expect(answer).toContain("GET /health · public");
+          expect(answer).toContain("probe open 200");
+          // A probe Send still at the gate when the user answered may go out too, so paths, not count.
+          expect([...new Set(hits.map((hit) => hit.path))].sort()).toEqual([
+            "/account",
+            "/health",
+            "/me",
+          ]);
+        }).pipe(Effect.provide(McpTokens.layer(join(fixture.root, "tokens.sqlite")))),
+        { gate: false }
       );
     });
   }));
