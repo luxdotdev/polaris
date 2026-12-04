@@ -64,22 +64,25 @@ const Code = ({ runs }: { readonly runs: Runs }) =>
     )
   );
 
+const Sign = ({ row }: { readonly row: PatchRow }) =>
+  isLine(row) ? (
+    <span className={cn("h-5 pr-2.5 text-right", FILL[row.kind], SIGN_COLOUR[row.kind])}>
+      {SIGN[row.kind]}
+    </span>
+  ) : (
+    <span className="h-5" />
+  );
+
 const Line = ({ row, runs }: { readonly row: PatchRow; readonly runs: Runs }) => {
-  if (row.kind === "gap")
-    return <div className="text-text-faint h-5 pl-[38px] leading-5 select-none">⋯</div>;
+  if (row.kind === "gap") return <div className="text-text-faint h-5 leading-5 select-none">⋯</div>;
 
   if (row.kind === "no-newline")
     return (
-      <div className="text-caption text-text-subtle h-5 pl-[38px] leading-5">
-        No newline at end of file
-      </div>
+      <div className="text-caption text-text-subtle h-5 leading-5">No newline at end of file</div>
     );
 
   return (
-    <div className={cn("flex h-5 min-w-max pr-3 leading-5", FILL[row.kind])} data-line={row.kind}>
-      <span className={cn("w-[38px] shrink-0 pr-2.5 text-right", SIGN_COLOUR[row.kind])}>
-        {SIGN[row.kind]}
-      </span>
+    <div className={cn("h-5 pr-3 leading-5", FILL[row.kind])} data-line={row.kind}>
       <code className="text-text-default whitespace-pre">
         <Code runs={runs} />
       </code>
@@ -118,14 +121,25 @@ const Preview = ({
 
   return (
     <div className="flex flex-col pb-1" data-testid="file-patch">
-      <div className="text-code-inline overflow-x-auto font-mono">
-        {view.rows.map((row, at) => (
-          <Line
-            key={`${row.kind}:${at}`}
-            row={row}
-            runs={isLine(row) ? (runs[next++] ?? []) : []}
-          />
-        ))}
+      <div className="text-code-inline flex font-mono leading-5">
+        {/* The sign gutter stays put while the code scrolls sideways. */}
+        <div className="flex w-[38px] shrink-0 flex-col select-none" aria-hidden>
+          {view.rows.map((row, at) => (
+            <Sign key={`${row.kind}:${at}`} row={row} />
+          ))}
+        </div>
+        <div className="min-w-0 flex-1 overflow-x-auto">
+          {/* Every row takes the widest line's width, so fills reach across the whole scroll. */}
+          <div className="flex w-max min-w-full flex-col">
+            {view.rows.map((row, at) => (
+              <Line
+                key={`${row.kind}:${at}`}
+                row={row}
+                runs={isLine(row) ? (runs[next++] ?? []) : []}
+              />
+            ))}
+          </div>
+        </div>
       </div>
       {view.more ? (
         <button
