@@ -44,7 +44,6 @@ import {
 } from "./planLimits.ts";
 import {
   policyFor,
-  readableError,
   sandboxPolicyFor,
   toPlanItem,
   toTurnItem,
@@ -61,6 +60,7 @@ import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat } from "./compat.ts";
+import { daybreakSession, type DaybreakTurnStart, turnError } from "./daybreak.ts";
 import { collaborationFor, setCollaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
@@ -166,13 +166,16 @@ export const openSession = (
 
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
     const conn: RpcConnection = yield* config.appServer.connect;
+    const daybreak = daybreakSession(options.model);
 
     const initialized = yield* conn.request("initialize", {
       clientInfo: { name: "polaris", title: "Polaris", version: config.clientVersion },
-      capabilities: { experimentalApi: false, requestAttestation: false },
+      capabilities: { experimentalApi: daybreak.optedIn, requestAttestation: false },
     } satisfies P.ClientParams["initialize"]);
 
     yield* conn.notify("initialized");
+
+    yield* daybreak.check(conn);
 
     if (config.planLimits) yield* Effect.forkScoped(readRateLimits(conn, config.planLimits));
 
@@ -275,6 +278,7 @@ export const openSession = (
     if (writable !== null) return yield* codexError(writable);
     const threadId = thread.thread.id;
     const threadModel = thread.model ?? null;
+    let modelNow = threadModel ?? options.model; // What a Turn naming no Model runs on.
     /** The collaboration mode the thread was last left in. */
     let collaboration = thread.collaborationMode?.mode ?? "default";
     yield* logStart(
@@ -547,7 +551,7 @@ export const openSession = (
         HarnessEvent.TurnEnded({
           turnId,
           status: p.turn.status === "inProgress" ? "completed" : p.turn.status,
-          error: p.turn.error ? readableError(p.turn.error.message) : null,
+          error: p.turn.error ? turnError(p.turn.error, modelNow) : null,
           // The reset comes from Codex's Plan Limits, read by the engine.
           limit:
             p.turn.error?.codexErrorInfo === "usageLimitExceeded" ? { resetsAt: null } : undefined,
@@ -629,7 +633,7 @@ export const openSession = (
               turnId: turnFor(p.turnId),
               item: TurnItem.cases.Error.make({
                 id: `${p.turnId}:error:${++errorCount}`,
-                message: readableError(p.error.message),
+                message: turnError(p.error, modelNow),
               }),
             })
           );
@@ -781,6 +785,8 @@ export const openSession = (
       Effect.gen(function* () {
         if (activeCodexTurn !== null || pendingLocalTurn !== null)
           return yield* codexError("A Turn is already in progress; steer or interrupt it");
+        const model = chosen.model ?? modelNow;
+        const cyberAccessProgram = yield* daybreak.programFor(model);
         const policy = policyFor(permissionMode, options.readOnly);
         pendingLocalTurn = { turnId, prompt };
         yield* applyCollaboration;
@@ -790,12 +796,15 @@ export const openSession = (
 
         const input = turnInput(prompt, files, yield* readInlineTexts(files));
 
-        const params: P.ClientParams["turn/start"] = {
+        const params: DaybreakTurnStart = {
           threadId,
           input,
           approvalPolicy: policy.approvalPolicy,
           approvalsReviewer: policy.approvalsReviewer,
         };
+
+        // Kept in `older` too: a Daybreak Turn is refused rather than run without it.
+        if (cyberAccessProgram !== null) params.cyberAccessProgram = cyberAccessProgram;
 
         // A legacy policy here would replace a read-only thread's profile for good.
         if (options.readOnly !== true) params.sandboxPolicy = sandboxPolicyFor(policy.sandbox);
@@ -816,6 +825,7 @@ export const openSession = (
         const started = decodeTurnStart(result);
 
         if (started === null) return yield* codexError("Unexpected turn/start response from Codex");
+        modelNow = model;
         bindStarted(started.turn.id, turnId, prompt);
       });
 

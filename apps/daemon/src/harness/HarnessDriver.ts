@@ -19,6 +19,7 @@ import type {
   MessageUsage,
   MemoryFile,
   Model,
+  ModelAccess,
   ModelId,
   PermissionMode,
   ReasoningEffort,
@@ -31,8 +32,15 @@ import type {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
+import { ModelAccessDenied } from "@polaris/protocol";
 import type { ConstellationAttachment } from "./constellation/attachment.ts";
 import { Data, type Effect, Schema, type Scope, type Stream } from "effect";
+
+/** A Harness's Models with its account's gated access, from one listing. */
+export interface ModelListing {
+  readonly models: ReadonlyArray<Model>;
+  readonly access: ModelAccess;
+}
 
 export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessError", {
   harness: Schema.String,
@@ -40,6 +48,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   cause: Schema.optional(Schema.Defect()),
   /** The driver already recorded the refused input and why in its Turn, so the Engine doesn't. */
   recorded: Schema.optional(Schema.Boolean),
+  /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
+  denied: Schema.optional(ModelAccessDenied),
 }) {}
 
 /** `error`, marked as already recorded in its Turn by the driver. */
@@ -308,6 +318,8 @@ export interface HarnessDriver {
   readonly probe: Effect.Effect<HarnessProbe>;
   /** The Models the Harness offers on this Host, as it reports them; absent until the driver asks. */
   readonly listModels?: Effect.Effect<ReadonlyArray<Model>, HarnessError>;
+  /** `listModels` with the account's gated access (ENG-1084); without it, access is unknown. */
+  readonly listModelAccess?: Effect.Effect<ModelListing, HarnessError>;
   /** Validate the requested permission mode without sending a Turn or persisting a Harness session. */
   readonly validatePermissionMode?: (
     options: Pick<OpenOptions, "cwd" | "model" | "permissionMode">

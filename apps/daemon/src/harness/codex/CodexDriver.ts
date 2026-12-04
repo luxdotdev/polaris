@@ -15,7 +15,7 @@ import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import { acquireAppServer } from "./AppServer.ts";
 import { openSession } from "./CodexSession.ts";
 import { listCodexCommands } from "./commands.ts";
-import { listCodexModels } from "./models.ts";
+import { listCodexModelAccess, listCodexModels } from "./models.ts";
 import { codexNotInstalled } from "./RpcConnection.ts";
 import { which } from "../../service/userPath.ts";
 
@@ -114,6 +114,9 @@ export const makeCodexDriver = (
       probe: Effect.suspend(() => probeCodex(codexPath())),
       listModels: Effect.suspend(() =>
         listCodexModels({ codexPath: codexPath(), socketPath, clientVersion })
+      ),
+      listModelAccess: Effect.suspend(() =>
+        listCodexModelAccess({ codexPath: codexPath(), socketPath, clientVersion })
       ),
       listCommands: (cwd) =>
         Effect.suspend(() =>

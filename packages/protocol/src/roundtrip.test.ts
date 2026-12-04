@@ -49,7 +49,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import { Model } from "./models.ts";
+import { Model, ModelAccess } from "./models.ts";
 import {
   LayerRun,
   ResolvedReviewer,
@@ -352,9 +352,20 @@ const cases: ReadonlyArray<Case> = [
           defaultEffort: "medium",
           isDefault: true,
         }),
+        new Model({
+          id: "gpt-daybreak-blue-latest",
+          name: "Daybreak Blue",
+          description: null,
+          efforts: [],
+          defaultEffort: null,
+          isDefault: false,
+          security: true,
+          gate: "daybreak",
+        }),
       ],
       switchesModel: true,
       backgroundsCommands: false,
+      access: new ModelAccess({ daybreak: "granted", cvp: "unknown" }),
       fetchedAt: at,
     })
   ),
