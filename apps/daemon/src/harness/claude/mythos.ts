@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { ModelInfo, Query } from "@anthropic-ai/claude-agent-sdk";
 import type { CvpAccess } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import type { OpenOptions } from "../HarnessDriver.ts";
+import { HarnessError, type OpenOptions } from "../HarnessDriver.ts";
 import { accessDenied, baseId, gateOf } from "../modelAccess.ts";
 import { validateRequestedAuto } from "./autoMode.ts";
 
@@ -18,10 +18,17 @@ export const claudeConfigFile = (env: NodeJS.ProcessEnv = process.env): string =
   join(env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
 
 const ClientData = Schema.Struct({
+  oauthAccount: Schema.optional(
+    Schema.Struct({
+      accountUuid: Schema.optional(Schema.String),
+      organizationUuid: Schema.optional(Schema.String),
+    })
+  ),
   clientDataCacheSlots: Schema.optional(
     Schema.Record(
       Schema.String,
       Schema.Struct({
+        org: Schema.optional(Schema.String),
         data: Schema.optional(
           Schema.Struct({
             cedar_lagoon: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -34,24 +41,42 @@ const ClientData = Schema.Struct({
 
 const decodeClientData = Schema.decodeUnknownOption(Schema.fromJsonString(ClientData));
 
-/** Claude Code cached Mythos access for some account on this Host; false when unreadable. */
-export const mythosCached = (configFile: string): boolean => {
-  let text: string;
-
+const readClientData = (configFile: string) => {
   try {
-    text = readFileSync(configFile, "utf8");
+    return decodeClientData(readFileSync(configFile, "utf8"));
   } catch {
-    return false;
+    return Option.none();
   }
-
-  return Option.match(decodeClientData(text), {
-    onNone: () => false,
-    onSome: (config) =>
-      Object.values(config.clientDataCacheSlots ?? {}).some(
-        (slot) => slot.data?.cedar_lagoon?.["claude-mythos"] === true
-      ),
-  });
 };
+
+/**
+ * Claude Code cached Mythos for the signed-in account's organization (slots carry only `org`).
+ * False when no account is signed in or the file can't be read: other accounts' slots never count.
+ */
+export const mythosCached = (configFile: string): boolean =>
+  Option.match(readClientData(configFile), {
+    onNone: () => false,
+    onSome: (config) => {
+      const org = config.oauthAccount?.organizationUuid;
+
+      return (
+        org !== undefined &&
+        Object.values(config.clientDataCacheSlots ?? {}).some(
+          (slot) => slot.org === org && slot.data?.cedar_lagoon?.["claude-mythos"] === true
+        )
+      );
+    },
+  });
+
+/** The signed-in account and organization, so a cached listing is dropped when they change. */
+export const claudeAccountKey = (configFile: string): string | null =>
+  Option.match(readClientData(configFile), {
+    onNone: () => null,
+    onSome: ({ oauthAccount }) =>
+      oauthAccount === undefined
+        ? null
+        : `${oauthAccount.accountUuid ?? ""}:${oauthAccount.organizationUuid ?? ""}`,
+  });
 
 const isMythosRow = (info: ModelInfo) => gateOf(info.resolvedModel ?? info.value) === "mythos";
 
@@ -107,3 +132,15 @@ export const validateModel = (
       requireMythos(q, model, claudeConfigFile({ ...process.env, ...options.environment }))
     )
   );
+
+/** Switches the live query's Model; a refusal fails the Turn rather than run it on the old one. */
+export const switchModel = (q: Pick<Query, "setModel">, model: string | null) =>
+  Effect.tryPromise({
+    try: () => q.setModel(model ?? undefined),
+    catch: (cause) =>
+      new HarnessError({
+        harness: "claude",
+        message: `Claude Code couldn't switch to ${model ?? "the default Model"}, so the Turn wasn't sent.`,
+        cause,
+      }),
+  });

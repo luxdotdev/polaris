@@ -60,8 +60,8 @@ import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat } from "./compat.ts";
-import { daybreakSession, type DaybreakTurnStart, turnError } from "./daybreak.ts";
-import { collaborationFor, setCollaboration } from "./collaboration.ts";
+import { daybreakSession, type DaybreakTurnStart, turnFailure } from "./daybreak.ts";
+import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import {
@@ -279,8 +279,6 @@ export const openSession = (
     const threadId = thread.thread.id;
     const threadModel = thread.model ?? null;
     let modelNow = threadModel ?? options.model; // What a Turn naming no Model runs on.
-    /** The collaboration mode the thread was last left in. */
-    let collaboration = thread.collaborationMode?.mode ?? "default";
     yield* logStart(
       options.sessionId,
       `Codex thread ${threadId} ${options.resumeCursor === null ? "started" : "resumed"}; ready`
@@ -547,11 +545,13 @@ export const openSession = (
       if (activeCodexTurn === p.turn.id) activeCodexTurn = null;
 
       if (reviewTurn === p.turn.id) reviewTurn = null;
+      const failure = p.turn.error ? turnFailure(p.turn.error, modelNow) : null;
       emit(
         HarnessEvent.TurnEnded({
           turnId,
           status: p.turn.status === "inProgress" ? "completed" : p.turn.status,
-          error: p.turn.error ? turnError(p.turn.error, modelNow) : null,
+          error: failure?.message ?? null,
+          denied: failure?.denied,
           // The reset comes from Codex's Plan Limits, read by the engine.
           limit:
             p.turn.error?.codexErrorInfo === "usageLimitExceeded" ? { resetsAt: null } : undefined,
@@ -633,7 +633,7 @@ export const openSession = (
               turnId: turnFor(p.turnId),
               item: TurnItem.cases.Error.make({
                 id: `${p.turnId}:error:${++errorCount}`,
-                message: turnError(p.error, modelNow),
+                message: turnFailure(p.error, modelNow).message,
               }),
             })
           );
@@ -723,25 +723,9 @@ export const openSession = (
       serviceTier: options.serviceTier ?? null,
     };
 
-    /** Plan mode (or leaving it) before a Turn; failing leaves the Turn supervised, which still asks. */
-    const applyCollaboration = Effect.suspend(() => {
-      const mode = collaborationFor(permissionMode, options.readOnly);
-      const model = chosen.model ?? threadModel;
-
-      if ((mode === "default" && collaboration === "default") || model === null) return Effect.void;
-
-      return setCollaboration(config.appServer, config.clientVersion, {
-        threadId,
-        collaborationMode: {
-          mode,
-          settings: { model, reasoning_effort: chosen.effort, developer_instructions: null },
-        },
-      }).pipe(
-        Effect.andThen(Effect.sync(() => (collaboration = mode))),
-        Effect.catch((error) =>
-          Effect.logWarning(`codex: couldn't set the ${mode} collaboration mode`, error.message)
-        )
-      );
+    const collaboration = new Collaboration(config, threadId, thread.collaborationMode?.mode, {
+      readOnly: options.readOnly,
+      strict: daybreak.optedIn,
     });
 
     /** Binds the Codex turn a request started to the Polaris Turn, and announces it. */
@@ -789,7 +773,9 @@ export const openSession = (
         const cyberAccessProgram = yield* daybreak.programFor(model);
         const policy = policyFor(permissionMode, options.readOnly);
         pendingLocalTurn = { turnId, prompt };
-        yield* applyCollaboration;
+        yield* collaboration
+          .apply(permissionMode, model, chosen.effort)
+          .pipe(Effect.onError(() => Effect.sync(() => (pendingLocalTurn = null))));
         const call = harnessCallOf(prompt, threadId);
 
         if (call !== null) return yield* startHarnessCall(turnId, prompt, call);

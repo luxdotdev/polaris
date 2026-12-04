@@ -19,18 +19,34 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) removeTempDir(dir);
 });
 
-/** A `CLAUDE_CONFIG_DIR` whose `.claude.json` cached client data does, or doesn't, carry Mythos. */
-const configDir = (mythos: boolean | null) => {
+const ORG = "org-signed-in";
+
+/** A `.claude.json` signed in to `org` (or no one), with each slot's org (or none) and Mythos flag. */
+const writeConfig = (
+  org: string | null,
+  slots: ReadonlyArray<readonly [string | null, boolean]>
+) => {
   const dir = newTempDir("pcm-");
   dirs.push(dir);
 
-  if (mythos !== null)
-    writeFileSync(
-      join(dir, ".claude.json"),
-      JSON.stringify({
-        clientDataCacheSlots: { "bi1-x": { data: { cedar_lagoon: { "claude-mythos": mythos } } } },
-      })
-    );
+  const clientDataCacheSlots = Object.fromEntries(
+    slots.map(([slotOrg, mythos], i) => [
+      `bi1-${i}`,
+      { org: slotOrg ?? undefined, data: { cedar_lagoon: { "claude-mythos": mythos } } },
+    ])
+  );
+
+  const oauthAccount = org === null ? undefined : { accountUuid: "acct", organizationUuid: org };
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount, clientDataCacheSlots }));
+
+  return dir;
+};
+
+/** A `CLAUDE_CONFIG_DIR` signed in to `ORG`, its slot carrying Mythos or not (null: no file). */
+const configDir = (mythos: boolean | null) => {
+  if (mythos !== null) return writeConfig(ORG, [[ORG, mythos]]);
+  const dir = newTempDir("pcm-");
+  dirs.push(dir);
 
   return dir;
 };
@@ -130,6 +146,18 @@ describe("Claude's Mythos access", () => {
       await close();
     }
   );
+
+  test.each([
+    ["another organization's flag", ORG, [["org-other", true]] as const],
+    ["no signed-in account, even a slot without an org", null, [[null, true]] as const],
+  ])("the cache never grants Mythos from %s", async (_name, org, slots) => {
+    const fake = new FakeClaude();
+    fake.refuses.add("supportedModels");
+    const { exit, close } = await open(fake, MYTHOS, writeConfig(org, slots));
+
+    expect(failure(exit)).toMatchObject(deniedMythos);
+    await close();
+  });
 
   test("a Turn switching to Mythos without access is refused; the Model isn't swapped", async () => {
     const fake = new FakeClaude();

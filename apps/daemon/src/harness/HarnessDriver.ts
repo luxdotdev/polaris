@@ -158,6 +158,8 @@ export type HarnessEvent = Data.TaggedEnum<{
     readonly error: string | null;
     /** A failed Turn the Harness itself reported as stopped at a usage limit. */
     readonly limit?: { readonly resetsAt: string | null } | undefined;
+    /** A failed Turn the account's gated access refused; `error` is its copy. */
+    readonly denied?: ModelAccessDenied | undefined;
   };
   TitleSuggested: { readonly title: string };
   /** The Harness's own Suggested Reply for a Turn that just ended. */
@@ -320,6 +322,11 @@ export interface HarnessDriver {
   readonly listModels?: Effect.Effect<ReadonlyArray<Model>, HarnessError>;
   /** `listModels` with the account's gated access (ENG-1084); without it, access is unknown. */
   readonly listModelAccess?: Effect.Effect<ModelListing, HarnessError>;
+  /**
+   * Who the Harness is signed in as, read cheaply (no process); a cached model list is dropped
+   * when it changes. Null when unknown; absent when the driver can't tell.
+   */
+  readonly accountKey?: Effect.Effect<string | null>;
   /** Validate the requested permission mode without sending a Turn or persisting a Harness session. */
   readonly validatePermissionMode?: (
     options: Pick<OpenOptions, "cwd" | "model" | "permissionMode">

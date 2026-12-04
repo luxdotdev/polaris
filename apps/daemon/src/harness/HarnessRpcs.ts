@@ -58,9 +58,20 @@ const fetchModels = (harness: HarnessKind) =>
 /** `harness.models` with the per-Host cache; concurrent askers share one listing. */
 export const makeModelLists = Effect.gen(function* () {
   const registry = yield* HarnessRegistry;
-  const cache = new Map<HarnessKind, Listing>();
 
-  const fresh = (harness: HarnessKind) =>
+  /** Each listing with the account it was made for (ENG-1084: access is per account). */
+  const cache = new Map<
+    HarnessKind,
+    { readonly listing: Listing; readonly account: string | null }
+  >();
+
+  const accountOf = (harness: HarnessKind) =>
+    registry.get(harness).pipe(
+      Effect.flatMap((driver) => driver.accountKey ?? Effect.succeed(null)),
+      Effect.orElseSucceed(() => null)
+    );
+
+  const fresh = (harness: HarnessKind, account: string | null) =>
     Effect.gen(function* () {
       const once = yield* Effect.cached(
         fetchModels(harness).pipe(
@@ -69,7 +80,7 @@ export const makeModelLists = Effect.gen(function* () {
         )
       );
 
-      cache.set(harness, once);
+      cache.set(harness, { listing: once, account });
 
       return once;
     });
@@ -80,11 +91,14 @@ export const makeModelLists = Effect.gen(function* () {
     cacheOnly = false
   ) {
     if (!isKnownHarness(harness)) return yield* new NotFound({ what: "harness", id: harness });
-    const cached = refresh && !cacheOnly ? undefined : cache.get(harness);
+    const account = yield* accountOf(harness);
+    const entry = refresh && !cacheOnly ? undefined : cache.get(harness);
+    // A listing made for another account would report that account's access.
+    const cached = entry?.account === account ? entry.listing : undefined;
 
     if (cached === undefined && cacheOnly) return yield* notListed(harness);
 
-    return yield* cached ?? (yield* fresh(harness));
+    return yield* cached ?? (yield* fresh(harness, account));
   });
 });
 

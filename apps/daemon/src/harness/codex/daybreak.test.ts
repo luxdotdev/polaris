@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { MODEL_ACCESS_DENIED, modelAccessDenied, SessionId, TurnId } from "@polaris/protocol";
+import {
+  MODEL_ACCESS_DENIED,
+  ModelAccessDenied,
+  modelAccessDenied,
+  SessionId,
+  TurnId,
+} from "@polaris/protocol";
 import { Effect, Exit, Option, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
@@ -16,6 +22,12 @@ const decodeStart = Schema.decodeUnknownSync(
   Schema.Struct({
     model: Schema.optional(Schema.String),
     cyberAccessProgram: Schema.optional(Schema.String),
+  })
+);
+
+const decodeSettings = Schema.decodeUnknownSync(
+  Schema.Struct({
+    collaborationMode: Schema.Struct({ settings: Schema.Struct({ model: Schema.String }) }),
   })
 );
 
@@ -218,9 +230,89 @@ describe("Daybreak Blue sessions", () => {
       { model: DAYBREAK_BLUE }
     );
 
-    expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({
+    const ended = events.find(HarnessEvent.$is("TurnEnded"));
+    expect(ended).toMatchObject({
       status: "failed",
       error: "Daybreak access isn't granted for this ChatGPT account",
     });
+    expect(ended?.denied).toBeInstanceOf(ModelAccessDenied);
+    expect(ended?.denied).toEqual(modelAccessDenied("codex", DAYBREAK_BLUE, "daybreak"));
+  });
+
+  test("cyberPolicy on another Model is no access refusal", async () => {
+    const error = {
+      message: "cyber policy",
+      codexErrorInfo: "cyberPolicy",
+      additionalDetails: null,
+    };
+
+    const { events } = await sessionWith(makeCodexDriver)(
+      completeTurns(GRANTED, error),
+      ({ session, waitFor }) =>
+        Effect.gen(function* () {
+          yield* session.sendTurn(send(1, "gpt-6-sol"));
+          yield* waitFor("TurnEnded");
+        }),
+      { model: "gpt-6-sol" }
+    );
+
+    const ended = events.find(HarnessEvent.$is("TurnEnded"));
+    expect(ended?.error).toStartWith("OpenAI's cybersecurity policy stopped this Turn.");
+    expect(ended?.denied).toBeUndefined();
+  });
+
+  test("in plan mode the collaboration settings carry the Model the program was chosen for", async () => {
+    const base = completeTurns(GRANTED);
+
+    // The thread starts on Daybreak Blue, as Codex reports it.
+    const handler: Handler = (request, conn) =>
+      request.method === "thread/start"
+        ? conn.reply({ thread: { id: THREAD }, model: DAYBREAK_BLUE })
+        : base(request, conn);
+
+    const { server } = await sessionWith(makeCodexDriver)(
+      handler,
+      ({ session, waitFor }) =>
+        Effect.gen(function* () {
+          for (const [n, model] of [
+            [1, "gpt-6-sol"],
+            [2, null],
+            [3, DAYBREAK_BLUE],
+          ] as const) {
+            yield* session.sendTurn(send(n, model));
+            yield* waitFor("TurnEnded", (e) => e.turnId === `t${n}`);
+          }
+        }),
+      { model: DAYBREAK_BLUE, permissionMode: "plan" }
+    );
+
+    const settings = server
+      .requests("thread/settings/update")
+      .map((r) => decodeSettings(r.params).collaborationMode.settings.model);
+
+    const programs = server
+      .requests("turn/start")
+      .map((r) => decodeStart(r.params).cyberAccessProgram);
+
+    expect(settings).toEqual(["gpt-6-sol", "gpt-6-sol", DAYBREAK_BLUE]);
+    expect(programs).toEqual([undefined, undefined, "daybreakBlue"]);
+  });
+
+  test("a Daybreak session whose plan settings can't be set refuses the Turn", async () => {
+    const base = completeTurns(GRANTED);
+
+    const handler: Handler = (request, conn) =>
+      request.method === "thread/settings/update"
+        ? conn.replyError(-32600, "settings refused")
+        : base(request, conn);
+
+    const { server, result } = await sessionWith(makeCodexDriver)(
+      handler,
+      ({ session }) => Effect.exit(session.sendTurn(send(1, DAYBREAK_BLUE))),
+      { model: DAYBREAK_BLUE, permissionMode: "plan" }
+    );
+
+    expect(Exit.isFailure(result)).toBe(true);
+    expect(server.requests("turn/start")).toEqual([]);
   });
 });

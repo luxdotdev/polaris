@@ -6,9 +6,12 @@
  * leaves the detached shared server behind. That costs one short process
  * (~0.5 s) plus whatever Codex fetches to answer; no thread is started.
  */
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import { type DaybreakAccess, Model, ModelAccess } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import type { HarnessError, ModelListing } from "../HarnessDriver.ts";
+import { codexHome } from "../limits/rollout.ts";
 import { accessDenied, DAYBREAK_BLUE, gateOf, isSecurityModel } from "../modelAccess.ts";
 import * as P from "./protocol.ts";
 import { connectAppServer } from "./AppServer.ts";
@@ -136,3 +139,15 @@ export const listCodexModels = (
   config: ListingConfig
 ): Effect.Effect<ReadonlyArray<Model>, HarnessError> =>
   Effect.map(listCodexModelAccess(config), (listing) => listing.models);
+
+/**
+ * When Codex last wrote its sign-in (`$CODEX_HOME/auth.json`'s mtime; never its contents):
+ * a new login changes it, so a cached listing is dropped. A token refresh re-lists too.
+ */
+export const codexAccountKey = (env: NodeJS.ProcessEnv = process.env): string | null => {
+  try {
+    return String(statSync(join(codexHome(env), "auth.json")).mtimeMs);
+  } catch {
+    return null;
+  }
+};
