@@ -55,6 +55,8 @@ import { FilesRpcsLive } from "../files/FilesRpcs.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { GitRpcsLive } from "../git/GitRpcs.ts";
 import { OriginRpcsLive, Origins } from "../origins/service.ts";
+import { VulnerabilityRpcsLive } from "../vulnerabilities/rpc.ts";
+import { Vulnerabilities } from "../vulnerabilities/service.ts";
 import { ReviewCheckoutGitLive } from "../git/ReviewCheckoutGit.ts";
 import { ReviewReadRpcsLive } from "../review/ReviewRpcs.ts";
 import { ReviewerPolicyLive } from "../reviewer/policy.ts";
@@ -234,11 +236,12 @@ const fileSearch = FileSearchLive();
 
 /**
  * Origins follows checkpoints and loads on first use; its RPCs and the MCP `origins` tool share it.
- * Exposure does the same for its RPCs and the MCP `exposure` tool.
+ * Exposure and Vulnerabilities each serve their RPCs and their MCP tools from one service.
  */
 const daemonServices = Layer.mergeAll(
   lazyReviewer,
   Origins.layer,
+  Vulnerabilities.layer,
   lazyExposure.pipe(Layer.provide(fileSearch))
 ).pipe(Layer.provideMerge(engineServices));
 
@@ -283,6 +286,7 @@ export const daemonHandlers = Layer.mergeAll(
   FilesRpcsLive.pipe(Layer.provide(fileSearch)),
   GitRpcsLive,
   OriginRpcsLive,
+  VulnerabilityRpcsLive,
   AttachmentRpcsLive,
   HarnessRpcsLive,
   AvailabilityRpcsLive,
@@ -408,6 +412,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "git.sync",
   "git.log",
   "origins",
+  "vulnerabilities",
   "session.feedback",
   "session.accept",
   "review.checkouts",

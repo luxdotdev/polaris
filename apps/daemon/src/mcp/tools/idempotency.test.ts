@@ -61,6 +61,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "profile",
           // A retried probe only probes again: every Send it makes is a GET.
           "exposure",
+          "vulnerabilities",
           // Its input is exactly VisualizeInput; a retry only shows the page again.
           "visualize",
         ].includes(tool.name),

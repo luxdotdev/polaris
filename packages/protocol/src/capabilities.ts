@@ -41,6 +41,8 @@ export const Capability = Schema.Literals([
   "requests",
   /** `exposure.*`: Services, their routes and live probes (ENG-1091); advertised only when implemented. */
   "exposure",
+  /** `vulnerabilities.*`: a Workspace's Vulnerabilities and Sweeps (ADR 0123); when implemented. */
+  "vulnerabilities",
   /** `developerMode.*`: the Developer Mode setting, leases and watch (ADR 0095); when implemented. */
   "developer-mode",
   "developer-mode.inspection",

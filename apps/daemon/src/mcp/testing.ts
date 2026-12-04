@@ -55,6 +55,11 @@ export const WORKER_TOOL_NAMES = [
   "send_request",
   "exposure",
   "profile",
+  "sweep_start",
+  "vulnerability_record",
+  "vulnerability_update",
+  "sweep_finish",
+  "vulnerabilities",
   "visualize",
 ];
 
@@ -92,6 +97,11 @@ export const LEAD_TOOL_NAMES = [
   "send_request",
   "exposure",
   "profile",
+  "sweep_start",
+  "vulnerability_record",
+  "vulnerability_update",
+  "sweep_finish",
+  "vulnerabilities",
   "visualize",
 ];
 

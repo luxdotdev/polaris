@@ -13,9 +13,10 @@ import {
   Timestamp,
   TurnId,
   VerdictId,
+  VulnerabilityId,
   WorkspaceId,
 } from "./ids.ts";
-import { ModelId, ReasoningEffort } from "./models.ts";
+import { ModelId, optionalNullable, ReasoningEffort } from "./models.ts";
 
 // ── Subjects ────────────────────────────────────────────────────────────────
 
@@ -202,6 +203,11 @@ export class RiskFinding extends Schema.Class<RiskFinding>("RiskFinding")({
   suggestion: Schema.NullOr(Schema.String),
   status: FindingStatus,
   resolution: Schema.NullOr(FindingResolution),
+  /**
+   * The Vulnerability this change fixes (ADR 0123): a Finding linked to one takes its
+   * Severity (`vulnerabilities.ts`). Null for every other Finding.
+   */
+  vulnerabilityId: optionalNullable(VulnerabilityId),
 }) {}
 
 // ── Risk Summaries ──────────────────────────────────────────────────────────
