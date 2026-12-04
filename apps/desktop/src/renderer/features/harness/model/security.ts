@@ -5,7 +5,7 @@
  */
 import { MODEL_ACCESS_DENIED, type ModelAccess } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
-import type { ModelData } from "./models.ts";
+import { defaultChoice, findModel, type ModelChoice, type ModelData } from "./models.ts";
 
 export type AccessData = Plain<ModelAccess>;
 
@@ -43,3 +43,41 @@ export const unavailableReason = (model: ModelData, access: AccessData): string 
   model.gate === "daybreak" && access.daybreak === "notGranted"
     ? MODEL_ACCESS_DENIED.daybreak
     : null;
+
+/** Whether the account may run this Model; see `unavailableReason`. */
+export const granted = (model: ModelData, access: AccessData) =>
+  unavailableReason(model, access) === null;
+
+export interface GrantedChoice {
+  readonly choice: ModelChoice | null;
+  /** Why a saved or remembered Model was set aside, and what starts instead; null when kept. */
+  readonly note: string | null;
+}
+
+/**
+ * A saved or remembered Model the account can't run gives way to the Harness's default among
+ * the Models it can, so a new session never starts on a refused one.
+ */
+export const grantedChoice = (
+  harness: string,
+  choice: ModelChoice | null,
+  models: ReadonlyArray<ModelData>,
+  access: AccessData
+): GrantedChoice => {
+  const row = choice === null ? undefined : findModel(models, choice.model);
+  const reason = row === undefined ? null : unavailableReason(row, access);
+
+  if (reason === null) return { choice, note: null };
+
+  const fallback = defaultChoice(
+    harness,
+    models.filter((m) => granted(m, access))
+  );
+
+  const name =
+    fallback?.model == null
+      ? "the default model"
+      : (findModel(models, fallback.model)?.name ?? fallback.model);
+
+  return { choice: fallback, note: `${reason}, so this session starts on ${name}.` };
+};

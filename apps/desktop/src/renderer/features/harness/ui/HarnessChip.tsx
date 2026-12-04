@@ -25,7 +25,7 @@ import {
   shortlist,
 } from "../model/models.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
-import { chipBadge, filterModels, offersSecurity } from "../model/security.ts";
+import { chipBadge, filterModels, granted, offersSecurity } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
@@ -65,6 +65,17 @@ interface Staged {
   readonly serviceTier?: "default" | "priority" | null;
 }
 
+/** Whether the open card staged anything the session doesn't already have. */
+const changed = (staged: Staged, current: Staged) =>
+  staged.model !== current.model ||
+  staged.effort !== current.effort ||
+  (staged.serviceTier ?? null) !== (current.serviceTier ?? null);
+
+const chipLabel = (name: string, label: string, cvp: boolean, fast: boolean) =>
+  [name, label, cvp ? "CVP: Defense Access" : null, fast ? "fast mode on" : null]
+    .filter((p) => p !== null)
+    .join(", ");
+
 const footerStatus = (name: string, version: string | null, host: string | undefined) =>
   [version === null ? name : `${name} ${version}`, host].filter((p) => p !== undefined).join(" · ");
 
@@ -89,6 +100,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const shownEffort = staged === null ? effort : staged.effort;
   const shownTier = staged === null ? props.serviceTier : staged.serviceTier;
   const selected = findModel(models.models, shownModel);
+  // A Model the account can't run is never sent: its row can't be picked, nor its effort or tier.
+  const usable = (m: ModelData | undefined) => m === undefined || granted(m, models.access);
+  const settable = props.modelBlocked === undefined && usable(selected);
   const version = options.find((o) => o.kind === harness)?.version ?? null;
   const cvp = chipBadge(findModel(models.models, model), models.access);
   const fast = harness === "codex" && props.serviceTier === "priority";
@@ -99,9 +113,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
 
     if (
       staged !== null &&
-      (staged.model !== model ||
-        staged.effort !== effort ||
-        (staged.serviceTier ?? null) !== (props.serviceTier ?? null))
+      usable(findModel(models.models, staged.model)) &&
+      changed(staged, { model, effort, serviceTier: props.serviceTier })
     )
       props.onModel({
         ...(picked === undefined
@@ -118,8 +131,10 @@ export const HarnessChip = (props: HarnessChipProps) => {
     setOpen(next);
   };
 
-  const stageModel = (m: ModelData) =>
-    setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
+  const stageModel = (m: ModelData) => {
+    if (usable(m))
+      setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
+  };
 
   return (
     <>
@@ -128,7 +143,12 @@ export const HarnessChip = (props: HarnessChipProps) => {
           <HarnessPicker
             harness={harness}
             model={modelLabel(models.models, model, effort)}
-            aria-label={`${name}, ${modelLabel(models.models, model, effort)}${cvp === null ? "" : ", CVP: Defense Access"}${props.serviceTier === "priority" ? ", fast mode on" : ""}`}
+            aria-label={chipLabel(
+              name,
+              modelLabel(models.models, model, effort),
+              cvp !== null,
+              fast
+            )}
             suffix={
               cvp === null && !fast ? undefined : (
                 <>
@@ -194,9 +214,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
               key="settings"
               hostKey={hostKey}
               harness={harness}
-              model={props.modelBlocked === undefined ? selected : undefined}
+              model={settable ? selected : undefined}
               effort={shownEffort}
-              fastAvailable={props.fastAvailable === true && props.modelBlocked === undefined}
+              fastAvailable={props.fastAvailable === true && settable}
               fast={shownTier === "priority"}
               onEffort={(next) =>
                 setStaged({ model: shownModel, effort: next, serviceTier: shownTier ?? null })
