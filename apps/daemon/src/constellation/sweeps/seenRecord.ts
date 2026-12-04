@@ -3,7 +3,8 @@ import {
   Attempt,
   Constellation,
   ConstellationGraphSlice,
-  type ConstellationEvent,
+  ConstellationEvent,
+  type MessageTarget,
   ConstellationRejected,
   type TaskId,
   TaskProjection,
@@ -27,6 +28,20 @@ const withheldAttempt = (attempt: Attempt): Attempt =>
     settleReason: null,
     blockedReason: attempt.blockedReason == null ? attempt.blockedReason : "held",
   });
+
+/** What the Lead is told and hands over: it quotes every worker's Claims and questions. */
+const forTheLead = ConstellationEvent.isAnyOf([
+  "NotificationQueued",
+  "LeadNotified",
+  "LeadHandoverRequested",
+  "LeadHandoverCancelled",
+  "LeadChanged",
+]);
+
+/** A message to the Lead, or to a sibling pair's worker: not one to every worker, or to another Task's. */
+const heldMessage = (target: MessageTarget, attempts: ReadonlySet<Attempt["id"]>) =>
+  Predicate.isTagged(target, "Lead") ||
+  (Predicate.isTagged(target, "Worker") && attempts.has(target.attemptId));
 
 /** The sibling pairs' worker Tasks in this graph; empty when the caller sees it all. */
 export const withheldTasks = (
@@ -73,15 +88,14 @@ export const seenRecord = (
     handovers: [],
     progress: new Map([...record.progress].filter(([attemptId]) => !attempts.has(attemptId))),
     proposals: new Map([...record.proposals].filter(([, p]) => !attempts.has(p.by))),
-    messages: new Map(
-      [...record.messages].filter(
-        ([, m]) => !Predicate.isTagged(m.target, "Worker") || !attempts.has(m.target.attemptId)
-      )
-    ),
+    messages: new Map([...record.messages].filter(([, m]) => !heldMessage(m.target, attempts))),
   };
 };
 
-/** Whether a graph event is about a sibling pair, so a `since` read leaves its line out. */
+/**
+ * Whether a graph event is kept from a pair's worker: one about a sibling pair's Task, one of
+ * the Lead's queue or handover, or a message to the Lead or to a sibling.
+ */
 export const withheldAttempts = attemptsOf;
 
 export const withheldEvent = (
@@ -93,12 +107,11 @@ export const withheldEvent = (
 
   const task = eventTask(record, event);
 
-  if (task !== null && withheld.has(task)) return true;
+  if ((task !== null && withheld.has(task)) || forTheLead(event)) return true;
 
   return (
     Predicate.isTagged(event, "OperatorMessageSent") &&
-    Predicate.isTagged(event.target, "Worker") &&
-    attemptsOf(record, withheld).has(event.target.attemptId)
+    heldMessage(event.target, attemptsOf(record, withheld))
   );
 };
 
