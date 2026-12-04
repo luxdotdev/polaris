@@ -8,6 +8,10 @@ import type { DesktopSnapshot } from "@polaris/protocol";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { availableConstellationTools } from "../tools/index.ts";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
+import { sweepingEvents } from "../../constellation/sweeps/testing.ts";
+import { LEAD } from "../../engine/constellation.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { heldFromPairs } from "../sessions/pairs.ts";
 import { attachInspectionTools } from "./catalog.ts";
 import { recentDaemonLogs } from "./logs.ts";
 
@@ -25,6 +29,7 @@ test("Developer Mode adds inspection for every role; switching off removes it an
     enabled: Effect.sync(() => enabled),
     logs: () => Effect.die("off must not read logs"),
     snapshot: () => Effect.succeed({ capturedAt: 1, windows: [] }),
+    held: () => Effect.succeed(null),
   });
 
   for (const binding of [plainBinding, leadBinding, workerBinding]) {
@@ -58,6 +63,7 @@ test("daemon_logs reads only recent stdout or stderr lines and scrubs credential
       enabled: Effect.succeed(true),
       logs: (lines, stream) => recentDaemonLogs(root, lines, stream),
       snapshot: () => Effect.succeed({ capturedAt: 1, windows: [] }),
+      held: () => Effect.succeed(null),
     });
 
     const log = (await availableConstellationTools(workerBinding, commands)).find(
@@ -99,6 +105,70 @@ test("log reads cap their suffix and handle missing or empty service logs", asyn
   }
 });
 
+test("a pair's worker of running paired Sweeps reads neither the Desktop App's view nor the Daemon's logs, even from a cached catalog", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const commands = fakeCommands().commands;
+
+      attachInspectionTools(commands, {
+        enabled: Effect.succeed(true),
+        logs: () => Effect.succeed("ready"),
+        snapshot: () => Effect.succeed({ capturedAt: 1, windows: [] }),
+        held: heldFromPairs(store),
+      });
+
+      const cached = yield* Effect.promise(() =>
+        availableConstellationTools(workerBinding, commands)
+      );
+
+      const answers = (name: string) =>
+        Effect.promise(() => cached.find((tool) => tool.name === name)!.call({}));
+
+      expect((yield* answers("desktop_view")).isError).not.toBe(true);
+      expect((yield* answers("daemon_logs")).content[0]?.text).toContain("ready");
+
+      // The session becomes the worker of SR-1 while SR's pairs sweep.
+      yield* store.commit({
+        commandId: null,
+        decide: () => Effect.succeed([...sweepingEvents(workerBinding.sessionId)]),
+      });
+
+      for (const [name, what] of [
+        ["desktop_view", "the Desktop App's view"],
+        ["daemon_logs", "the Daemon's logs"],
+      ] as const) {
+        const refused = yield* answers(name);
+
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0]?.text).toContain("E-SWEEP-INDEPENDENT");
+        expect(refused.content[0]?.text).toContain(
+          `works alone until SR settles: it can't read ${what}.`
+        );
+        expect(refused.content[0]?.text).not.toContain("windows");
+      }
+
+      // The Lead of that Constellation is no pair.
+      const lead = yield* Effect.promise(() =>
+        availableConstellationTools(
+          McpBinding.cases.Plain.make({
+            sessionId: LEAD,
+            constellationId: workerBinding.constellationId,
+            workspaceId: WorkspaceId.make("workspace"),
+          }),
+          commands
+        )
+      );
+
+      const view = yield* Effect.promise(() =>
+        lead.find((tool) => tool.name === "desktop_view")!.call({})
+      );
+
+      expect(view.content[0]?.text).toContain('"windows": []');
+    }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});
+
 test("turning Developer Mode off during a snapshot drops the pending result", async () => {
   const commands = fakeCommands().commands;
   let enabled = true;
@@ -108,6 +178,7 @@ test("turning Developer Mode off during a snapshot drops the pending result", as
     enabled: Effect.sync(() => enabled),
     logs: () => Effect.succeed(""),
     snapshot: () => Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(result)),
+    held: () => Effect.succeed(null),
   });
 
   const tool = (await availableConstellationTools(workerBinding, commands)).find(

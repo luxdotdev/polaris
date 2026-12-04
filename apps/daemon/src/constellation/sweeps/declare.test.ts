@@ -111,6 +111,11 @@ describe("a paired Sweeps review Task at Plan", () => {
     expect(brief).toContain("sweep_finish");
     expect(brief).toContain("Don't message SR's other workers");
     expect(brief).toContain("write no report file");
+    expect(brief).toContain(
+      "Don't open another pair's worktree, and don't read its branch or refs"
+    );
+    expect(brief).toContain("no git log --all");
+    expect(brief).toContain("Publish nothing until SR settles");
     expect(brief).toContain("Look hardest at tenant isolation.");
   });
 
