@@ -86,6 +86,18 @@ test("a preset fills in the views once and saves them as a Client Setting", () =
   ]);
 });
 
+test("All-in shows every view, with Exposure last at ⌘8", () => {
+  const { view, preset, checked } = page();
+
+  expect(preset("All-in").textContent).toContain("Every view");
+
+  act(() => void fireEvent.click(preset("All-in")));
+
+  expect(checked()).toEqual(["All-in"]);
+  expect(view.getByText("8 of 8 in the title bar")).toBeTruthy();
+  expect(view.getByText("⌘8").closest("div")?.textContent).toContain("Exposure");
+});
+
 test("changing a view selects Custom, names its origin and offers a reset", () => {
   const { view, preset, checked, toggle } = page();
 

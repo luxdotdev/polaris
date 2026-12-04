@@ -22,6 +22,19 @@ describe("View Presets", () => {
     ["minimal", ["orchestrate", "edit"]],
     ["full-stack", ["orchestrate", "review", "edit", "data", "traces", "requests"]],
     ["security", ["orchestrate", "review", "edit", "vulnerabilities", "exposure"]],
+    [
+      "all-in",
+      [
+        "orchestrate",
+        "review",
+        "edit",
+        "data",
+        "traces",
+        "requests",
+        "vulnerabilities",
+        "exposure",
+      ],
+    ],
   ] as const)("%s fills in its views, and is not Custom", (preset, views) => {
     const setting = applyPreset(preset);
 
