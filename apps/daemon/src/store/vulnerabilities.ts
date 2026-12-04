@@ -219,6 +219,13 @@ const joinCredits = (a: ReadonlyArray<SweepCredit>, b: ReadonlyArray<SweepCredit
 const severityOf = (credits: ReadonlyArray<SweepCredit>, fallback: Vulnerability["severity"]) =>
   highestSeverity(credits) ?? fallback;
 
+/** The Sweep numbered later; null when neither is set. */
+const laterSweep = (a: SweepId | null, b: SweepId | null): SweepId | null => {
+  if (a === null || b === null) return a ?? b;
+
+  return recordNumber(b) > recordNumber(a) ? b : a;
+};
+
 /** A Vulnerability that is Open again: nothing of a dismissal or a verified fix stays. */
 const reopened = { status: "open", dismissal: null, fixedBy: null } as const;
 
@@ -286,6 +293,7 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
 
   if (from === undefined || into === undefined) return book;
   const credits = joinCredits(from.credits, into.credits);
+  const standing = standingOf(into, e.reopens);
 
   const joined = patchVulnerability(into, {
     credits,
@@ -300,7 +308,9 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
     merged: unique([...into.merged, ...from.merged, from.id], String),
     // The decider said whether the merge reopens `into`; else it keeps its status.
-    ...standingOf(into, e.reopens),
+    ...standing,
+    // Two Fixed records: the later confirming Sweep stands, so no Sweep before it reopens one.
+    fixedBy: standing.status === "fixed" ? laterSweep(into.fixedBy, from.fixedBy) : null,
     updatedAt: at,
   });
 
