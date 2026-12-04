@@ -8,7 +8,6 @@ import {
   Dismissal,
   DismissalProposal,
   DomainEvent,
-  RiskFinding,
   Sweep,
   SweepCredit,
   SweepId,
@@ -385,47 +384,48 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
 
 // ── Risk Findings ───────────────────────────────────────────────────────────
 
-/** `finding` as linked to `vulnerability`: it points at it and takes its Severity. */
-export const linkedFinding = (finding: RiskFinding, vulnerability: Vulnerability): RiskFinding =>
-  new RiskFinding({
-    id: finding.id,
-    identity: finding.identity,
-    source: finding.source,
-    ruleId: finding.ruleId,
-    path: finding.path,
-    lines: finding.lines,
-    confidence: finding.confidence,
-    title: finding.title,
-    reason: finding.reason,
-    suggestion: finding.suggestion,
-    status: finding.status,
-    resolution: finding.resolution,
-    severity: vulnerability.severity,
-    vulnerabilityId: vulnerability.id,
-  });
-
+/**
+ * Never an agent: a linked Finding takes the Vulnerability's Severity, and an agent could
+ * lower a Finding on its own change by recording a Low one and linking it.
+ */
 const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
   Effect.gen(function* () {
+    if (VulnerabilityCaller.$is("Agent")(d.caller))
+      return yield* refuse(
+        "E-REVIEWER-ONLY",
+        "Only the Reviewer or the user links a Risk Finding to a Vulnerability",
+        "Name the Vulnerability in your reply; the review of the fixing change links it."
+      );
+
     const target = yield* existing(d.book, command.vulnerabilityId);
+
+    if (target.status === "dismissed")
+      return yield* refuse(
+        "E-NOT-OPEN",
+        `${target.id} is Dismissed; a Risk Finding links to an Open or Fixed Vulnerability`,
+        "Reopen it first, if the flaw is real."
+      );
 
     return [
       events.VulnerabilityUpdated.make({
         workspaceId: d.workspaceId,
         vulnerabilityId: target.id,
-        sessionId: VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null,
+        sessionId: null,
         evidence: null,
         suggestedFix: null,
         fix: null,
         links: [
           VulnerabilityLink.cases.RiskFinding.make({
             summaryId: command.summaryId,
-            findingId: command.finding.id,
+            findingId: command.findingId,
           }),
         ],
       }),
-      events.RiskFindingsRecorded.make({
+      events.RiskFindingLinked.make({
         summaryId: command.summaryId,
-        findings: [linkedFinding(command.finding, target)],
+        findingId: command.findingId,
+        vulnerabilityId: target.id,
+        severity: target.severity,
       }),
     ];
   });

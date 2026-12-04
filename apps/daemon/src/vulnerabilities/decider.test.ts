@@ -3,8 +3,6 @@ import {
   Actor,
   DomainEvent,
   EvidenceAttachment,
-  LineRange,
-  RiskFinding,
   RiskFindingId,
   RiskSummaryId,
   VulnerabilityEvidence,
@@ -12,7 +10,17 @@ import {
 } from "@polaris/protocol";
 import { listed } from "../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "./commands.ts";
-import { CODEX, draft, OPUS, OPUS_AGAIN, Scenario, SONNET, USER, v } from "./decider.testing.ts";
+import {
+  CODEX,
+  DAEMON,
+  draft,
+  OPUS,
+  OPUS_AGAIN,
+  Scenario,
+  SONNET,
+  USER,
+  v,
+} from "./decider.testing.ts";
 
 const INJECTION = draft("SQL injection in the search route");
 
@@ -419,38 +427,39 @@ describe("duplicates merge", () => {
   });
 });
 
-test("a Risk Finding linked to a Vulnerability points at it and takes its Severity", () => {
-  const s = recorded();
+describe("a Risk Finding on a fixing change links to its Vulnerability", () => {
   const summaryId = RiskSummaryId.make("summary-1");
+  const findingId = RiskFindingId.make("finding-1");
+  const linking = VulnerabilityCommand.LinkFinding({ vulnerabilityId: v(1), summaryId, findingId });
 
-  const finding = new RiskFinding({
-    id: RiskFindingId.make("finding-1"),
-    identity: "agent:src/api/search.ts:abc",
-    source: "agent",
-    ruleId: null,
-    path: "src/api/search.ts",
-    lines: new LineRange({ start: 10, end: 14, side: "new" }),
-    severity: "low",
-    confidence: 0.8,
-    title: "The search term is now bound",
-    reason: "This change parameterises the query.",
-    suggestion: null,
-    status: "open",
-    resolution: null,
+  test("the Finding points at it and takes its Severity, and the Vulnerability links back", () => {
+    const s = recorded();
+
+    expect(s.send(DAEMON, linking)).toBeNull();
+    expect(s.at(1).links).toContainEqual(
+      VulnerabilityLink.cases.RiskFinding.make({ summaryId, findingId })
+    );
+    expect(s.log.findLast(DomainEvent.guards.RiskFindingLinked)).toMatchObject({
+      summaryId,
+      findingId,
+      vulnerabilityId: v(1),
+      severity: "high",
+    });
   });
 
-  expect(
-    s.send(CODEX, VulnerabilityCommand.LinkFinding({ vulnerabilityId: v(1), summaryId, finding }))
-  ).toBeNull();
+  test("an agent can't link: it could lower a Finding on its own change", () => {
+    const s = recorded();
 
-  expect(s.at(1).links).toContainEqual(
-    VulnerabilityLink.cases.RiskFinding.make({ summaryId, findingId: finding.id })
-  );
+    expect(s.send(CODEX, linking)).toBe("E-REVIEWER-ONLY");
+    expect(s.at(1).links.some(VulnerabilityLink.guards.RiskFinding)).toBe(false);
+    expect(s.log.some(DomainEvent.guards.RiskFindingLinked)).toBe(false);
+  });
 
-  const revised = s.log.findLast(DomainEvent.guards.RiskFindingsRecorded);
+  test("a Dismissed Vulnerability hands its Severity to no Finding", () => {
+    const s = recorded();
+    s.send(USER, dismissing(1));
 
-  expect(revised?.summaryId).toBe(summaryId);
-  expect(revised?.findings.map((f) => [f.id, f.severity, f.vulnerabilityId, f.title])).toEqual([
-    [finding.id, "high", v(1), "The search term is now bound"],
-  ]);
+    expect(s.send(DAEMON, linking)).toBe("E-NOT-OPEN");
+    expect(s.log.some(DomainEvent.guards.RiskFindingLinked)).toBe(false);
+  });
 });

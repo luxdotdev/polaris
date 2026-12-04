@@ -27,6 +27,8 @@ export const WORKSPACE = WorkspaceId.make("workspace-1");
 
 export const USER = VulnerabilityCaller.User({ actor: Actor.cases.Client.make({}) });
 
+export const DAEMON = VulnerabilityCaller.Daemon();
+
 export const agent = (name: string, harness: string, model: string | null) =>
   VulnerabilityCaller.Agent({ sessionId: SessionId.make(name), harness, model });
 

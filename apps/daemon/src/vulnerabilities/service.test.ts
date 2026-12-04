@@ -12,6 +12,7 @@ import {
   DomainEvent,
   LayerRun,
   LineRange,
+  NotFound,
   RiskFinding,
   RiskFindingId,
   RiskSummary,
@@ -29,6 +30,7 @@ import {
 import { Effect, Fiber, Layer, Result, Schema, type Scope, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { EventStore } from "../store/EventStore.ts";
+import { VulnerabilityCaller } from "./commands.ts";
 import { v } from "./decider.testing.ts";
 import { VulnerabilityRpcsLive } from "./rpc.ts";
 import { listOf, Vulnerabilities } from "./service.ts";
@@ -214,66 +216,87 @@ const reviewed = Effect.flatMap(EventStore, (store) =>
   })
 );
 
-const linkAs = (sessionId: typeof FIXER) =>
-  Effect.gen(function* () {
-    const vulnerabilities = yield* Vulnerabilities;
-    const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
-
-    return yield* vulnerabilities.linkFinding({
+/** The Reviewer's link, as the Daemon makes it for a Workspace. */
+const link = (
+  workspaceId: WorkspaceId,
+  caller: VulnerabilityCaller = VulnerabilityCaller.Daemon()
+) =>
+  Effect.flatMap(Vulnerabilities, (vulnerabilities) =>
+    vulnerabilities.linkFinding({
       workspaceId,
       caller,
       commandId: null,
       vulnerabilityId: v(1),
       summaryId: SUMMARY,
       findingId: FINDING,
-    });
-  });
+    })
+  );
 
-test("a Risk Finding linked to a Vulnerability takes its Severity and points at it", async () => {
+const findingNow = Effect.flatMap(EventStore, (store) =>
+  Effect.map(
+    store.review.riskSummary(RiskSummaryRef.cases.ById.make({ summaryId: SUMMARY })),
+    (summary) => summary?.findings[0]
+  )
+);
+
+test("a Risk Finding linked to a Vulnerability takes its Severity and keeps its resolution", async () => {
   const [finding, links] = await run(
     storeFile(),
     Effect.gen(function* () {
       yield* history;
       yield* reviewed;
-      const book = yield* linkAs(FIXER);
       const store = yield* EventStore;
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.RiskFindingResolved.make({
+              summaryId: SUMMARY,
+              findingId: FINDING,
+              resolution: "fixed",
+              note: null,
+            }),
+          ]),
+      });
+      const book = yield* link(HOME);
 
-      const summary = yield* store.review.riskSummary(
-        RiskSummaryRef.cases.ById.make({ summaryId: SUMMARY })
-      );
-
-      return [summary?.findings[0], book.vulnerabilities.get(v(1))?.links] as const;
+      return [yield* findingNow, book.vulnerabilities.get(v(1))?.links] as const;
     })
   );
 
-  expect(finding).toMatchObject({ id: FINDING, severity: "high", vulnerabilityId: "V-1" });
+  expect(finding).toMatchObject({
+    id: FINDING,
+    severity: "high",
+    vulnerabilityId: "V-1",
+    status: "resolved",
+    resolution: "fixed",
+  });
   expect(links).toContainEqual(
     VulnerabilityLink.cases.RiskFinding.make({ summaryId: SUMMARY, findingId: FINDING })
   );
 });
 
-test("a session in another Workspace can't link that Workspace's Risk Finding", async () => {
-  const [refused, severity] = await run(
+test("an agent can't link a Risk Finding, and another Workspace's is not found", async () => {
+  const [byAgent, elsewhere, finding] = await run(
     storeFile(),
     Effect.gen(function* () {
       yield* history;
       yield* reviewed;
-      const outcome = yield* Effect.result(linkAs(OUTSIDER));
-      const store = yield* EventStore;
+      const { caller } = yield* Effect.flatMap(Vulnerabilities, (one) => one.agent(FIXER));
+      const refused = yield* Effect.result(link(HOME, caller));
+      // AWAY has a V-1 of its own; the summary is HOME's.
+      const missing = yield* Effect.result(link(AWAY));
 
-      const summary = yield* store.review.riskSummary(
-        RiskSummaryRef.cases.ById.make({ summaryId: SUMMARY })
-      );
-
-      return [
-        Result.isFailure(outcome) ? outcome.failure._tag : "linked",
-        summary?.findings[0]?.severity,
-      ] as const;
+      return [refused, missing, yield* findingNow] as const;
     })
   );
 
-  expect(refused).toBe("NotFound");
-  expect(severity).toBe("low");
+  expect(Result.isFailure(byAgent) ? byAgent.failure : null).toMatchObject({
+    code: "E-REVIEWER-ONLY",
+  });
+  expect(Result.isFailure(elsewhere) ? elsewhere.failure : null).toBeInstanceOf(NotFound);
+  expect(finding).toMatchObject({ severity: "low" });
+  expect(finding?.vulnerabilityId ?? null).toBeNull();
 });
 
 const served = () => Layer.provideMerge(VulnerabilityRpcsLive, layerAt(":memory:"));

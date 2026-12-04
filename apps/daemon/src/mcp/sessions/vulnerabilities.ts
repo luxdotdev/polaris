@@ -1,11 +1,5 @@
 /** An agent's Vulnerability tools: Workspace, Harness and Model come from the session, never from arguments. */
-import type {
-  CommandId,
-  RiskFindingId,
-  RiskSummaryId,
-  SessionId,
-  VulnerabilityId,
-} from "@polaris/protocol";
+import type { CommandId, SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import type { Vulnerabilities } from "../../vulnerabilities/service.ts";
@@ -28,21 +22,5 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
     return yield* vulnerabilities.command({ workspaceId, caller, commandId, command });
-  }),
-  linkFinding: Effect.fnUntraced(function* (
-    sessionId: SessionId,
-    commandId: CommandId,
-    vulnerabilityId: VulnerabilityId,
-    finding: { readonly summaryId: RiskSummaryId; readonly findingId: RiskFindingId }
-  ) {
-    const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
-
-    return yield* vulnerabilities.linkFinding({
-      workspaceId,
-      caller,
-      commandId,
-      vulnerabilityId,
-      ...finding,
-    });
   }),
 });

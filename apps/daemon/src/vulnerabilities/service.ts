@@ -80,7 +80,8 @@ export class Vulnerabilities extends Context.Service<
     readonly watch: (workspaceId: WorkspaceId) => Stream.Stream<VulnerabilityFeedItem, NotFound>;
     /**
      * Link a Risk Finding on a fixing change to its Vulnerability: the Finding takes its
-     * Severity in the same commit. NotFound unless the Workspace's summary holds the Finding.
+     * Severity in the same commit. For the Daemon and the user, never an agent. NotFound
+     * unless the Workspace's summary holds the Finding.
      */
     readonly linkFinding: (link: {
       readonly workspaceId: WorkspaceId;
@@ -190,14 +191,13 @@ export class Vulnerabilities extends Context.Service<
             RiskSummaryRef.cases.ById.make({ summaryId: link.summaryId })
           );
 
-          // Another Workspace's summary is not this caller's to change.
-          const finding =
-            summary?.workspaceId === link.workspaceId
-              ? summary.findings.find((f) => f.id === link.findingId)
-              : undefined;
+          // Another Workspace's summary is not this caller's to change. A summary keeps its
+          // Workspace and its Findings' ids, so this holds when the commit decides.
+          const held =
+            summary?.workspaceId === link.workspaceId &&
+            summary.findings.some((f) => f.id === link.findingId);
 
-          if (finding === undefined)
-            return yield* new NotFound({ what: "Risk Finding", id: link.findingId });
+          if (!held) return yield* new NotFound({ what: "Risk Finding", id: link.findingId });
 
           return yield* command({
             workspaceId: link.workspaceId,
@@ -206,7 +206,7 @@ export class Vulnerabilities extends Context.Service<
             command: VulnerabilityCommand.LinkFinding({
               vulnerabilityId: link.vulnerabilityId,
               summaryId: link.summaryId,
-              finding,
+              findingId: link.findingId,
             }),
           });
         });
