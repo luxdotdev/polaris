@@ -5,6 +5,7 @@
 import {
   type DomainEvent,
   type EvidenceAttachment,
+  higherSeverity,
   highestSeverity,
   recordNumber,
   Sweep,
@@ -198,11 +199,22 @@ export const joinEvidence = (
     : VulnerabilityEvidence.cases.Proved.make({ attachments: [first, ...rest] });
 };
 
-/** One credit per Sweep, oldest Sweep first; a Sweep credited twice keeps its later Severity. */
-const joinCredits = (a: ReadonlyArray<SweepCredit>, b: ReadonlyArray<SweepCredit>) =>
-  unique([...a, ...b], (credit) => credit.sweepId).toSorted(
-    (x, y) => recordNumber(x.sweepId) - recordNumber(y.sweepId)
-  );
+/** One credit per Sweep, oldest Sweep first; a Sweep credited twice keeps the higher Severity. */
+const joinCredits = (a: ReadonlyArray<SweepCredit>, b: ReadonlyArray<SweepCredit>) => {
+  const held = new Map<SweepId, SweepCredit>();
+
+  for (const credit of [...a, ...b]) {
+    const before = held.get(credit.sweepId);
+
+    if (
+      before === undefined ||
+      higherSeverity(before.severity, credit.severity) !== before.severity
+    )
+      held.set(credit.sweepId, credit);
+  }
+
+  return [...held.values()].toSorted((x, y) => recordNumber(x.sweepId) - recordNumber(y.sweepId));
+};
 
 const severityOf = (credits: ReadonlyArray<SweepCredit>, fallback: Vulnerability["severity"]) =>
   highestSeverity(credits) ?? fallback;
@@ -231,7 +243,8 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
         locations: joinLocations(v.locations, e.locations),
         evidence: joinEvidence(v.evidence, e.evidence),
         fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
-        ...standingOf(v, v.status === "fixed"),
+        // The decider said whether this find reopens a Fixed one (`reopensFixed`).
+        ...standingOf(v, e.reopens),
       };
     }),
     e.sweepId,
@@ -273,7 +286,6 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
 
   if (from === undefined || into === undefined) return book;
   const credits = joinCredits(from.credits, into.credits);
-  const open = from.status === "open" || into.status === "open";
 
   const joined = patchVulnerability(into, {
     credits,
@@ -287,7 +299,8 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
     merged: unique([...into.merged, ...from.merged, from.id], String),
-    ...standingOf(into, open),
+    // The decider said whether the merge reopens `into`; else it keeps its status.
+    ...standingOf(into, e.reopens),
     updatedAt: at,
   });
 

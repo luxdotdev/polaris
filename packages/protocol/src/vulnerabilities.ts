@@ -261,13 +261,15 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
 /** `12` of `V-12` or `S-12`. */
 export const recordNumber = (id: VulnerabilityId | SweepId): number => Number(id.slice(2));
 
+/** The higher of two Severities (Critical first). */
+export const higherSeverity = (a: Severity, b: Severity): Severity =>
+  SEVERITY_RANK[b] < SEVERITY_RANK[a] ? b : a;
+
 /** The highest Severity among `credits` (Critical first); null when there are none. */
 export const highestSeverity = (credits: ReadonlyArray<SweepCredit>): Severity | null =>
   credits.reduce<Severity | null>(
     (highest, credit) =>
-      highest === null || SEVERITY_RANK[credit.severity] < SEVERITY_RANK[highest]
-        ? credit.severity
-        : highest,
+      highest === null ? credit.severity : higherSeverity(highest, credit.severity),
     null
   );
 
@@ -278,18 +280,74 @@ export const standingFixes = (vulnerability: Vulnerability): ReadonlyArray<Vulne
   return vulnerability.fixes.filter((fix) => fix.afterSweep >= lastFound);
 };
 
+/** A Harness and the Model a session ran on there; `model` is null when the Daemon can't tell. */
+export interface Runner {
+  readonly harness: HarnessKind;
+  readonly model: ModelId | null;
+}
+
+/** Names that pick no Model: the Harness resolves them itself. */
+const UNNAMED_MODELS: ReadonlySet<string> = new Set(["", "default", "auto"]);
+
+/**
+ * A Model id as the rules compare it: trimmed, lower case, without a variant suffix such as
+ * `[1m]`. Null when the Model is unknown: none was given, or the name leaves it to the Harness.
+ */
+export const canonicalModel = (model: ModelId | null): string | null => {
+  const name = (model ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\[[^\]]*\]$/, "");
+
+  return UNNAMED_MODELS.has(name) ? null : name;
+};
+
+const words = (name: string) => name.split(/[^a-z0-9]+/).filter((word) => word !== "");
+
+/** One name says the other when all its words are in it: `opus` says `claude-opus-5-5`. */
+const says = (a: string, b: string) => {
+  const held = new Set(words(b));
+
+  return words(a).every((word) => held.has(word));
+};
+
+/** A name without a version is an alias: the Harness decides which Model it means. */
+const isAlias = (name: string) => !/\d/.test(name);
+
+/**
+ * How two sessions' Models compare on one Harness, failing closed:
+ * - `unknown`: one Model is unknown, or an alias (`opus`, `sonnet`) that may mean the other;
+ * - `same`: one name says the other (the same id, a dated build of it, an alias of its family);
+ * - `distinct`: two versioned ids, neither saying the other.
+ */
+export const compareModels = (
+  a: ModelId | null,
+  b: ModelId | null
+): "distinct" | "same" | "unknown" => {
+  const [one, other] = [canonicalModel(a), canonicalModel(b)];
+
+  if (one === null || other === null) return "unknown";
+
+  if (says(one, other) || says(other, one)) return "same";
+
+  return isAlias(one) || isAlias(other) ? "unknown" : "distinct";
+};
+
 /**
  * Whether `sweep`, which no longer finds `vulnerability`, makes it Fixed:
  * - `no-fix`: no fix is recorded since it was last found;
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
- * - `verified`: it is later than every standing fix and independent of each.
+ * - `unknown-model`: it ran on the Harness of a fix, and their Models can't be told apart;
+ * - `verified`: it is later than every standing fix and independent of each: another
+ *   Harness, or on the same one a Model known to be distinct (`compareModels`).
  */
 export const FixCheck = Schema.Literals([
   "verified",
   "no-fix",
   "not-later",
   "same-harness-and-model",
+  "unknown-model",
 ]);
 
 export type FixCheck = typeof FixCheck.Type;
@@ -301,10 +359,23 @@ export const checkFix = (vulnerability: Vulnerability, sweep: Sweep): FixCheck =
 
   if (fixes.some((fix) => fix.afterSweep >= recordNumber(sweep.id))) return "not-later";
 
-  return fixes.some((fix) => fix.harness === sweep.harness && fix.model === sweep.model)
-    ? "same-harness-and-model"
-    : "verified";
+  const models = fixes
+    .filter((fix) => fix.harness === sweep.harness)
+    .map((fix) => compareModels(fix.model, sweep.model));
+
+  if (models.includes("same")) return "same-harness-and-model";
+
+  return models.includes("unknown") ? "unknown-model" : "verified";
 };
+
+/**
+ * Whether a find by `sweepId` reopens `vulnerability`: only a Fixed one, and only a Sweep
+ * started after the Sweep that made it Fixed. An earlier Sweep looked before the fix was confirmed.
+ */
+export const reopensFixed = (vulnerability: Vulnerability, sweepId: SweepId): boolean =>
+  vulnerability.status === "fixed" &&
+  recordNumber(sweepId) >
+    (vulnerability.fixedBy === null ? 0 : recordNumber(vulnerability.fixedBy));
 
 const proved = (vulnerability: Vulnerability) =>
   Predicate.isTagged(vulnerability.evidence, "Proved") ? 0 : 1;
@@ -340,12 +411,14 @@ export const vulnerabilityEventFields = {
   /** A new record, credited to the Sweep that found it. */
   VulnerabilityRecorded: { vulnerability: Vulnerability },
   /**
-   * A Sweep found a recorded one again: it is credited with its own Severity, and what it
-   * adds is merged in. A Fixed one reopens; a Dismissed one stays Dismissed.
+   * A Sweep found a recorded one again: it is credited with its own Severity (the highest it
+   * gave), and what it adds is merged in. A Dismissed one stays Dismissed.
    */
   VulnerabilityFound: {
     ...onVulnerability,
     sweepId: SweepId,
+    /** It was Fixed and is Open again: the Sweep started after the one that made it Fixed. */
+    reopens: Schema.Boolean,
     severity: Severity,
     locations: Schema.Array(VulnerabilityLocation),
     /** Null keeps the evidence; Proved replaces Reasoned and adds its attachments to Proved. */
@@ -371,12 +444,14 @@ export const vulnerabilityEventFields = {
   VulnerabilityFixed: { ...onVulnerability, sweepId: SweepId },
   /**
    * `from` is the same flaw as `into`: `into` takes its credits, fingerprints, evidence,
-   * locations, fixes and links, and stays or becomes Open when either was.
+   * locations, fixes and links, and keeps its status unless `reopens`.
    */
   VulnerabilitiesMerged: {
     workspaceId: WorkspaceId,
     from: VulnerabilityId,
     into: VulnerabilityId,
+    /** `into` is Open again: `from` is Open, and the status rules let it reopen `into`. */
+    reopens: Schema.Boolean,
     /** The session that merged them, or null when the user did. */
     sessionId: Schema.NullOr(SessionId),
   },

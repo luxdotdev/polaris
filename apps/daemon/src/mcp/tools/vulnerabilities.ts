@@ -213,6 +213,11 @@ const standing = (v: Vulnerability): ReadonlyArray<string> => {
       `${dismissalLine(v) ?? "Dismissed by the user"}. It stays Dismissed; your Sweep is credited.`,
     ];
 
+  if (v.status === "fixed")
+    return [
+      `It stays Fixed: Sweep ${v.fixedBy ?? "?"} confirmed its fix after your Sweep started. Your Sweep is credited. If it is still there, finish this Sweep, start a new one and record it again: that reopens it.`,
+    ];
+
   return v.fixes.length > 0 && standingFixes(v).length === 0
     ? [
         "A fix was recorded for it before; finding it again means that fix did not hold. It is Open.",

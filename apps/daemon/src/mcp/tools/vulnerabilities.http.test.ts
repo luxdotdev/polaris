@@ -21,6 +21,7 @@ import { RpcTest } from "effect/rpc";
 import { VulnerabilityRpcsLive } from "../../vulnerabilities/rpc.ts";
 import {
   AWAY,
+  DEFAULTED,
   FINDER,
   FIXER,
   HOME,
@@ -360,5 +361,87 @@ test("a retried record acts once, and the tools refuse what the rules forbid", (
 
       expect(detail.text).toContain("Attack scenario: Anyone signed in reads other tenants' rows");
       expect(detail.text).toContain("Found by: S-1 (High)");
+    })
+  ));
+
+test("the tools leave a status alone when the rules give the agent no say over it", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const defaulted = yield* Effect.promise(() => as(DEFAULTED));
+      const verifier = yield* Effect.promise(() => as(VERIFIER));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      const traversal = {
+        ...SQLI,
+        title: "Path traversal in downloads",
+        cwe: "CWE-22",
+        locations: [{ path: "src/files.ts" }],
+      };
+
+      const nothing = { clean: [], notChecked: [] };
+
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      yield* say(finder, "vulnerability_record", SQLI);
+      yield* say(finder, "vulnerability_record", traversal);
+      yield* say(finder, "sweep_finish", nothing);
+
+      // A fix from a session on its Harness's default: the Daemon can't name its Model.
+      yield* say(defaulted, "vulnerability_update", {
+        id: "V-2",
+        fix: { note: "Paths are joined." },
+      });
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      const same = yield* say(finder, "sweep_finish", { ...nothing, noLongerFinds: ["V-2"] });
+
+      expect(same.text).toContain(
+        "V-2: stays Open; this Sweep ran on the harness that made the fix"
+      );
+      expect(same.text).toContain("their models can't be told apart");
+      expect(yield* read(VulnerabilityId.make("V-2"))).toMatchObject({
+        status: "open",
+        fixes: [{ harness: "claude", model: null }],
+      });
+
+      const client = yield* rpc;
+      yield* client["vulnerabilities.dismiss"]({
+        commandId: CommandId.make("dismiss-1"),
+        workspaceId: HOME,
+        vulnerabilityId: V1,
+        reason: "wont-fix",
+        note: null,
+      });
+
+      // Merging the Open record with the Dismissed one would undo the user's decision.
+      const merged = yield* say(finder, "vulnerability_update", { id: "V-2", duplicateOf: "V-1" });
+
+      expect(merged.error).toBe(true);
+      expect(merged.text).toContain("E-USER-ONLY");
+      expect(yield* read()).toMatchObject({ status: "dismissed", merged: [] });
+
+      // S-3 starts, then another Harness confirms the fix; S-3's late find doesn't reopen it.
+      yield* say(finder, "sweep_start", { scope: "the files" });
+      yield* say(verifier, "sweep_start", { scope: "the files" });
+
+      const confirmed = yield* say(verifier, "sweep_finish", {
+        ...nothing,
+        noLongerFinds: ["V-2"],
+      });
+
+      expect(confirmed.text).toContain("V-2: Fixed, confirmed by this Sweep");
+
+      const late = yield* say(finder, "vulnerability_record", { ...traversal, known: "V-2" });
+
+      expect(late.error).toBe(false);
+      expect(late.text).toContain(
+        "It stays Fixed: Sweep S-4 confirmed its fix after your Sweep started"
+      );
+      expect(yield* read(VulnerabilityId.make("V-2"))).toMatchObject({
+        status: "fixed",
+        fixedBy: "S-4",
+        credits: [{ sweepId: "S-1" }, { sweepId: "S-3" }],
+      });
     })
   ));

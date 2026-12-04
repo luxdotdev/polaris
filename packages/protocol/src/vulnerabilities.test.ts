@@ -108,14 +108,38 @@ const FIX_CASES: ReadonlyArray<FixCase> = [
   },
   {
     name: "another Model swept later",
-    fixes: [fix("claude", "opus", 1)],
-    by: sweep(2, "claude", "sonnet"),
+    fixes: [fix("claude", "claude-opus-5-5", 1)],
+    by: sweep(2, "claude", "claude-sonnet-5-5"),
     expected: "verified",
   },
   {
     name: "one of two fixes was made on the Sweep's Harness and Model",
     fixes: [fix("claude", "opus", 1), fix("codex", "sol", 1)],
     by: sweep(2, "codex", "sol"),
+    expected: "same-harness-and-model",
+  },
+  {
+    name: "the fix's Model is unknown on the Sweep's Harness",
+    fixes: [fix("claude", null, 1)],
+    by: sweep(2, "claude", "claude-opus-5-5"),
+    expected: "unknown-model",
+  },
+  {
+    name: "two aliases on one Harness can't be told apart",
+    fixes: [fix("claude", "opus", 1)],
+    by: sweep(2, "claude", "sonnet"),
+    expected: "unknown-model",
+  },
+  {
+    name: "one fix is independent and another's Model is unknown",
+    fixes: [fix("codex", "gpt-6.1-sol", 1), fix("claude", "default", 1)],
+    by: sweep(2, "claude", "claude-opus-5-5"),
+    expected: "unknown-model",
+  },
+  {
+    name: "a fix on the Sweep's Model outranks one of an unknown Model",
+    fixes: [fix("claude", null, 1), fix("claude", "claude-opus-5-5", 1)],
+    by: sweep(2, "claude", "claude-opus-5-5-20261101"),
     expected: "same-harness-and-model",
   },
 ];
