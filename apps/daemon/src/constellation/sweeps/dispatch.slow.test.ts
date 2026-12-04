@@ -1,6 +1,7 @@
 /**
- * Paired Sweeps end to end (ENG-1088): one review Task through the production composition, its
- * workers recording with their own Sweep tools into the real store, and what they agree on.
+ * Paired Sweeps end to end (ENG-1088, ENG-1102): one review Task through the production
+ * composition, its workers recording with their own Sweep tools into the real store, what the
+ * second worker is and isn't shown of the first, and what they agree on.
  */
 import { expect } from "bun:test";
 import { join } from "node:path";
@@ -14,9 +15,13 @@ import {
   PlanOperation,
   type SessionId,
   sweepAgreements,
+  SweepCoverage,
   TaskDefinition,
   TaskId,
   TaskSweep,
+  type VulnerabilityDraft,
+  VulnerabilityEvidence,
+  VulnerabilityLocation,
   Workspace,
   WorkerPlacement,
 } from "@polaris/protocol";
@@ -39,6 +44,8 @@ import { posixTest } from "../../platform/testing.ts";
 import { HostResources } from "../../resources/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { patchSession } from "../../store/model.ts";
+import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
+import { fingerprintsOf } from "../../vulnerabilities/fingerprint.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { ConstellationHarness } from "../composition/attachments.ts";
 import { constellationServices } from "../composition/index.ts";
@@ -73,6 +80,25 @@ const IDOR = {
   cwe: "CWE-639",
 };
 
+/** Recorded by an earlier Sweep, before the review: both pairs re-check it. */
+const REDIRECT: VulnerabilityDraft = {
+  title: "Open redirect on sign-in",
+  severity: "medium",
+  locations: [
+    VulnerabilityLocation.cases.Code.make({
+      path: "apps/api/login.ts",
+      lines: { start: 3, end: 9 },
+    }),
+  ],
+  description: "The return address is not checked against the site's own.",
+  attackScenario: "A link sends a signed-in user on to an attacker's page.",
+  suggestedFix: null,
+  evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
+  cwe: "CWE-601",
+};
+
+const QUESTION = "Is the tenant id in the query string a known risk?";
+
 const empty = Effect.succeed(
   HostResourcesSnapshot.make({
     resources: [],
@@ -104,6 +130,7 @@ const call = (driver: FakeDriver, name: string, input: typeof Schema.Json.Type) 
     driver.sessions[0]!.options.constellations![0]!.tools.find((t) => t.name === name)!.call(input)
   );
 
+/** What the tool answered the agent, as text; a refusal is thrown. */
 const tool = Effect.fnUntraced(function* (
   driver: FakeDriver,
   name: string,
@@ -112,6 +139,21 @@ const tool = Effect.fnUntraced(function* (
   const result = yield* call(driver, name, input);
 
   expect(result.isError).not.toBe(true);
+
+  return result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+});
+
+/** The refusal the tool answered, as text. */
+const refused = Effect.fnUntraced(function* (
+  driver: FakeDriver,
+  name: string,
+  input: typeof Schema.Json.Type
+) {
+  const result = yield* call(driver, name, input);
+
+  expect(result.isError).toBe(true);
+
+  return result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
 });
 
 const layerAt = (root: string, drivers: ReadonlyArray<FakeDriver>) => {
@@ -183,7 +225,7 @@ const layerAt = (root: string, drivers: ReadonlyArray<FakeDriver>) => {
   );
 };
 
-test("one review Task dispatches a worker per pair, each sweeps on its own, and status and the feed say what they agree on", async () => {
+test("one review Task dispatches a worker per pair, each sweeps without seeing the other's work, and status and the feed say what they agree on", async () => {
   const root = await makeRepo({ "README.md": "hello\n", ".gitignore": "*.sqlite*\n" });
   const codex = startsTurns("codex");
   const claude = startsTurns("claude");
@@ -195,6 +237,34 @@ test("one review Task dispatches a worker per pair, each sweeps on its own, and 
           const graphs = yield* Constellations;
           const store = yield* EventStore;
           const vulnerabilities = yield* Vulnerabilities;
+
+          // An earlier Sweep, before the review: its record is both pairs' to re-check.
+          const lead = yield* vulnerabilities.agent(LEAD);
+
+          const before = (id: string, command: VulnerabilityCommand) =>
+            vulnerabilities.command({
+              workspaceId: WS,
+              caller: lead.caller,
+              commandId: CommandId.make(id),
+              command,
+            });
+
+          yield* before("before-start", VulnerabilityCommand.StartSweep({ scope: "apps/api" }));
+          yield* before(
+            "before-record",
+            VulnerabilityCommand.Record({
+              draft: REDIRECT,
+              fingerprints: fingerprintsOf(REDIRECT, null),
+              known: null,
+            })
+          );
+          yield* before(
+            "before-finish",
+            VulnerabilityCommand.FinishSweep({
+              coverage: new SweepCoverage({ clean: [], notChecked: [] }),
+              noLongerFinds: [],
+            })
+          );
 
           yield* graphs.command(
             { kind: "user" },
@@ -295,28 +365,120 @@ test("one review Task dispatches a worker per pair, each sweeps on its own, and 
           });
 
           expect(forged.isError).toBe(true);
-          expect((yield* vulnerabilities.book(WS)).sweeps.size).toBe(0);
+          expect((yield* vulnerabilities.book(WS)).sweeps.size).toBe(1);
 
-          // Each worker sweeps with its own tools.
+          // The first pair sweeps, records, re-finds the earlier record and asks the Lead.
           yield* tool(codex, "sweep_start", { scope: "apps/api" });
           yield* tool(codex, "vulnerability_record", { ...SQLI, severity: "high" });
-          yield* tool(claude, "sweep_start", { scope: "apps/api" });
-          yield* tool(claude, "vulnerability_record", { ...SQLI, severity: "critical" });
+          yield* tool(codex, "vulnerability_record", {
+            title: REDIRECT.title,
+            locations: [{ path: "apps/api/login.ts" }],
+            description: REDIRECT.description,
+            attackScenario: REDIRECT.attackScenario,
+            severity: "critical",
+            known: "V-1",
+          });
+          yield* tool(codex, "ask", {
+            question: { id: "tenants", to: "lead", text: QUESTION, blocking: false },
+          });
+
+          // The second pair starts after: it is shown the earlier record, and nothing of the first's.
+          const started = yield* tool(claude, "sweep_start", { scope: "apps/api" });
+
+          expect(started).toContain("Sweep S-3 started on apps/api");
+          expect(started).toContain("Open Vulnerabilities in this workspace (1)");
+          expect(started).toContain("V-1 · Medium · Reasoned · Open");
+          expect(started).not.toContain("SQL injection");
+          expect(started).not.toContain("Critical");
+
+          const listed = yield* tool(claude, "vulnerabilities", { status: "all" });
+
+          expect(listed).toContain("1 Vulnerabilities");
+          expect(listed).not.toContain("SQL injection");
+          expect(listed).toContain("Sweeps, newest first (2):");
+          expect(listed).not.toContain("S-2");
+          expect(listed).not.toContain("daybreak-blue");
+
+          const earlier = yield* tool(claude, "vulnerabilities", { id: "V-1" });
+
+          expect(earlier).toContain("Found by: S-1 (Medium)");
+          expect(earlier).not.toContain("S-2");
+
+          for (const hidden of [{ id: "V-2" }, { sweep: "S-2" }])
+            expect(yield* refused(claude, "vulnerabilities", hidden)).toContain("E-UNKNOWN");
+
+          expect(
+            yield* refused(claude, "vulnerability_record", {
+              ...IDOR,
+              severity: "medium",
+              known: "V-2",
+            })
+          ).toContain("E-UNKNOWN");
+          expect(
+            yield* refused(claude, "vulnerability_update", { id: "V-2", suggestedFix: "Bind it." })
+          ).toContain("E-UNKNOWN");
+
+          // The same flaw, found on its own: one record in the store, shown as its own find.
+          const same = yield* tool(claude, "vulnerability_record", {
+            ...SQLI,
+            severity: "critical",
+          });
+
+          expect(same).toContain("Recorded V-2.");
+          expect(same).toContain("V-2 · Critical · Reasoned · Open");
+          expect(same).toContain(SQLI.title);
+          expect(same).not.toContain("Already recorded");
+          expect(same).not.toContain("S-2");
+          expect((yield* vulnerabilities.book(WS)).vulnerabilities.size).toBe(2);
+
+          const shared = yield* tool(claude, "vulnerabilities", { id: "V-2" });
+
+          expect(shared).toContain("Found by: S-3 (Critical)");
+          expect(shared).toContain("Text held until SR settles");
+          expect(shared).not.toContain("High");
+          expect(shared).not.toContain("concatenating");
+
           yield* tool(claude, "vulnerability_record", { ...IDOR, severity: "medium" });
 
+          // Its status, as text and as JSON, leaves out its sibling's question and the agreement.
+          for (const json of [false, true]) {
+            const status = yield* tool(claude, "status", { json });
+
+            expect(status).toContain(
+              "SR-1 · Security review · codex daybreak-blue · task · working"
+            );
+            expect(status).toContain("its work is held from you until SR settles");
+            expect(status).toContain("Agreement: held from SR's pairs until it settles.");
+            expect(status).not.toContain(QUESTION);
+            expect(status).not.toContain("Found by");
+          }
+
+          // Nor can it read its sibling's session, or find it in a search.
+          const sibling = attempts[0]!.sessionId;
+
+          expect(yield* refused(claude, "read_history", { session: sibling })).toContain(
+            "E-SWEEP-INDEPENDENT"
+          );
+          expect(
+            yield* tool(claude, "search_history", { query: "daybreak-blue", scope: "host" })
+          ).toContain("No matches");
+          expect(
+            yield* tool(claude, "search_history", { query: "claude-mythos-5-2", scope: "host" })
+          ).toContain("1 matches");
+          expect(yield* tool(claude, "sessions", { scope: "host" })).not.toContain(sibling);
+
+          // The Lead sees all of it.
           const midway = yield* graphs.status({ kind: "user" }, CID, false);
 
+          expect(midway.summary).toContain(QUESTION);
           expect(midway.summary).toContain("Agreement · 0 of 2 pairs finished · not final");
-          expect(midway.summary).toContain("Found by both (1): V-1");
-          expect(midway.summary).toContain("Found by fewer so far, a pair still sweeping (1): V-2");
+          expect(midway.summary).toContain("Found by both (1): V-2");
+          expect(midway.summary).toContain(
+            "Found by fewer so far, a pair still sweeping (2): V-1, V-3"
+          );
 
           for (const driver of [codex, claude])
             yield* tool(driver, "sweep_finish", { clean: ["apps/api/health.ts"], notChecked: [] });
-
-          // The Lead's own Sweep is no side of the comparison.
-          const lead = yield* vulnerabilities.agent(LEAD);
-
-          expect(lead.caller.pairing).toBeNull();
 
           const [first] = Array.from(
             yield* vulnerabilities.watch(WS).pipe(Stream.take(1), Stream.runCollect)
@@ -327,6 +489,8 @@ test("one review Task dispatches a worker per pair, each sweeps on its own, and 
           const sides = (sessionId: SessionId) =>
             first.list.sweeps.find((sweep) => sweep.sessionId === sessionId)?.pairing;
 
+          // The Lead's own Sweep is no side of the comparison.
+          expect(sides(LEAD)).toBeNull();
           expect(sides(attempts[0]!.sessionId)).toMatchObject({
             constellationId: CID,
             taskId: "SR",
@@ -347,7 +511,7 @@ test("one review Task dispatches a worker per pair, each sweeps on its own, and 
             taskId: "SR",
             settled: true,
             foundByAll: 1,
-            foundBySome: 1,
+            foundBySome: 2,
             foundPending: 0,
             severityDisagreements: 1,
           });
@@ -355,10 +519,10 @@ test("one review Task dispatches a worker per pair, each sweeps on its own, and 
           const settled = yield* graphs.status({ kind: "user" }, CID, false);
 
           expect(settled.summary).toContain("Agreement · 2 of 2 pairs finished\n");
-          expect(settled.summary).toContain("Found by both (1): V-1");
-          expect(settled.summary).toContain("Found by one (1): V-2");
+          expect(settled.summary).toContain("Found by both (1): V-2");
+          expect(settled.summary).toContain("Found by one (2): V-1, V-3");
           expect(settled.summary).toContain(
-            "Severity disagreements (1): V-1 (codex daybreak-blue: high, claude claude-mythos-5-2: critical)"
+            "Severity disagreements (1): V-2 (codex daybreak-blue: high, claude claude-mythos-5-2: critical)"
           );
         })
       ).pipe(Effect.provide(layerAt(root, [codex, claude])))

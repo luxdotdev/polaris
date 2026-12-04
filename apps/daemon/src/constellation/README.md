@@ -43,7 +43,7 @@ normalized Harness drain and durable delivery queue.
 
 ## Paired Sweeps
 
-A review Task declared with `sweep: Paired` runs one worker per Harness and Model pair, each sweeping independently into the Workspace's Vulnerabilities, and `status` shows what they agree on. `sweeps/README.md` has the flow and the rules (ENG-1088).
+A review Task declared with `sweep: Paired` runs one worker per Harness and Model pair, each sweeping independently into the Workspace's Vulnerabilities, and `status` shows what they agree on. Until every pair is accepted, a pair's worker is served nothing its sibling pairs produced: `pairingVisibility` is the one rule, asked by the Vulnerability tools, `status`, the history and session tools and the Logbook. `sweeps/README.md` has the flow, the surfaces and the rules (ENG-1088, ENG-1102).
 
 ## Inspection
 

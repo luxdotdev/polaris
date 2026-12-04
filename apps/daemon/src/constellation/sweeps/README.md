@@ -1,14 +1,29 @@
 # Paired Sweeps
 
-One Constellation review Task, several workers sweeping independently, each on its own Harness and Model, so what they found can be compared (ENG-1088, ADR 0123; CONTEXT.md: Sweep, paired Sweeps). `index.ts` is the interface.
+One Constellation review Task, several workers sweeping independently, each on its own Harness and Model, none seeing another's work until all are accepted, so what they found can be compared (ENG-1088, ENG-1102, ADR 0123; CONTEXT.md: Sweep, paired Sweeps). `index.ts` is the interface.
 
 ## What happens
 
 - **Plan** (`declare.ts`). A Task declared with `sweep: Paired { scope, pairs }` is the review Task. In the same commit the decider declares one worker Task per pair under it, `<id>-1`, `<id>-2`, …: `sweep: Pair { of, scope, harness, model, effort }`, the pair as `suggested`, the review Task's area, criteria and group, and a brief that names the scope, the Sweep tools, working alone, claiming with no commits, and then the review Task's own brief. A pair may name its own `scope` to partition the work. Only the Daemon declares a `Pair` Task.
 - **Dispatch** (`dispatch.ts`). Naming the review Task dispatches its workers that can start (ready, or lost or failed with their dependencies accepted), each under the review Task's placement; `prepareWorkerAttempts` and the decider expand it the same way. Dispatching all ready Tasks reaches them as any other child. One Attempt per Task stands, so the Dispatch the spec models is unchanged.
 - **Placement** (`pairing.ts`, `composition/prepare.ts`). A pair's Harness, Model and effort outrank the Dispatch's selection. A reused Agent Session must already run on them (`E-SWEEP-PAIR`). A worker on another Host is refused (`E-SWEEP-HOST`): a Sweep is recorded in the store of the Host that holds its session (ENG-1098).
-- **Stamp** (`sweepPairingOf`). When a session starts a Sweep, `Vulnerabilities.agent` asks which pair's worker Task it holds an active Attempt on and puts the answer in the caller; the Vulnerabilities decider writes it to `Sweep.pairing`. It comes from the graph alone: the Sweep tools take no pairing, and refuse one.
+- **Stamp** (`sweepPairingOf`, `pairedSweeps`). When a session starts a Sweep, the Vulnerabilities service asks, inside the store's commit lock, which pair's worker Task the session holds an active Attempt on, and the decider writes the answer to `Sweep.pairing`. It comes from the graph alone, as it is when the command is decided: the Sweep tools take no pairing, and refuse one.
 - **Agreement** (`status.ts`). `sweepAgreements` in `@polaris/protocol` computes it from Vulnerabilities and Sweeps, for Clients from `vulnerabilities.watch` and here for the Lead's `status`, which lists under the review Task how many pairs finished, what both (or every pair) found, what one found, what is still open while a pair sweeps, and each Severity disagreement.
+
+## What a pair sees
+
+`pairingVisibility(records, caller)` in `visibility.ts` is the one rule, a pure function of the folded graphs and a session (null is the user). A review Task is **running** while it and its Constellation have not ended and one of its pairs' worker Tasks is not accepted (`reviewRunning`). While it runs, a session that has an Attempt on one of its pairs sees nothing produced only by the other pairs. The user and the Lead see everything, and so does the worker once the last pair is accepted or the review Task is canceled.
+
+Every surface asks the rule, and none filters on its own:
+
+| Surface | What the worker gets | Where |
+|---|---|---|
+| `sweep_start`, `vulnerabilities`, the answer to `vulnerability_record` and `vulnerability_update` | `seenBook`: no sibling pair's Sweep, and no record only sibling pairs found. On a record it may see (one from before the review, or one it found too): no sibling's credit, Severity, fix, session link or dismissal proposal; a sibling's "no longer finds" reads Open; and when a sibling recorded it first, its text is held and the answer is "Recorded V-n." with the worker's own draft. | `seenBook.ts`, `Vulnerabilities.seenBy`, `mcp/sessions/vulnerabilities.ts` |
+| `known`, `noLongerFinds`, an update or a merge naming a record only sibling pairs found | `E-UNKNOWN`, as for an id the Workspace never had. A record of the same flaw still joins it by fingerprint in the store, credited to both pairs, and is answered as the worker's own find. | `vulnerabilities/decider.ts` `existing` |
+| `status`, as text, as JSON, with `since`, and the graph slice of a refusal | `seenRecord`: a sibling's worker Task keeps its row and state and loses its Claim, receipts, reasons, Inspection, questions, proposals, messages and liveness; the review Task's agreement is replaced by one line saying it is held. | `seenRecord.ts`, `service.ts` `status`, `status.ts` |
+| `read_history`, `search_history`, `sessions`, `origins` | Its own session and those that worked its own worker Task, and no other: a sibling's, the Lead's (it holds status reads and Claims) and any unrelated one are refused (`E-SWEEP-INDEPENDENT`), left out of a search, or counted without their Turns by `origins`. | `mcp/sessions/history.ts`, `mcp/sessions/origins.ts` |
+| `sessions` start, send and stop | Refused: it could start a session that reads for it, or message a sibling. | `mcp/sessions/control.ts` |
+| `logbook_read` of a sibling's Task | Refused, whatever the Task waits on. | `logbook/access.ts` |
 
 ## Rules
 
@@ -21,9 +36,18 @@ One Constellation review Task, several workers sweeping independently, each on i
 | A proposal can't declare paired Sweeps. | `E-SWEEP-PROPOSAL` | `messages.ts` |
 | A review Task with no worker able to start is not dispatched. | `E-NOT-READY` | `attempts.ts` `dispatch` |
 | The workers of one review Task can't message each other. | `E-SWEEP-INDEPENDENT` | `sameSweep`, `engine/constellation.ts` |
+| A pair's worker Task never waits on a sibling pair, directly or through another Task. | `E-SWEEP-INDEPENDENT` | `validateIndependent` |
+| A Dispatch naming the review Task takes a new session for each pair: no existing session, worktree or branch, which every pair would share. Pairs dispatched one by one get distinct worktrees and branches, checked on the request and on the prepared Attempt. | `E-SWEEP-WORKTREE` | `sharedPlacements`, `sharedWorktree`; `attempts.ts`, `transfers/prepareWorkers.ts` |
+| While a review Task runs, only the user merges a record one of its paired Sweeps found; the Daemon's fingerprint match still joins a repeat. | `E-SWEEP-INDEPENDENT` | `vulnerabilities/decider.ts` `merge` |
+| While it runs, only the pair that found a record adds to one no other Sweep found. | `E-SWEEP-INDEPENDENT` | `vulnerabilities/decider.ts` `update`, `anotherPairsAlone` |
+| A Sweep belongs to the pair its session works now. One started for a worker Task the session no longer works, or before the session became a pair, takes no record and no finish; `sweep_start` closes it, and any other session's running Sweep for the worker Task the caller took over, with everything not checked. | `E-SWEEP-ABANDONED` | `vulnerabilities/decider.ts` `sweepOf`, `abandoned` |
 
 ## Limits
 
-- A worker that starts its Sweep after another has recorded still sees the Workspace's Open Vulnerabilities in `sweep_start`'s answer and in `vulnerabilities`. Its brief tells it to sweep from the code, but a find it re-checked from that list counts as found by both (ENG-1102).
+- The rule covers what the Daemon serves an agent, not the disk. Pairs' worktrees and branches are separate, but a worker with a shell can read a sibling's worktree or `git log` its branch. A pair records with the Sweep tools and commits nothing, so nothing of a Sweep is there unless a worker writes it against its brief (ENG-1107).
+- On a record a worker may see (one from before the review, or one it found first), locations, proof, a suggested fix or a CWE a sibling added later are shown: an update is folded into the record without its author (ENG-1105). The text a sibling wrote first is held.
+- Record ids are per Workspace, so a worker can tell from the id it is given that others were recorded meanwhile, though not what or by whom.
+- The data, trace and Desktop tools (`query`, `traces`, `desktop_view`) are not filtered: they don't serve Vulnerabilities, Claims or sessions' Turns today (ENG-1107).
+- A worker that claims without `sweep_finish` leaves its Sweep running: the agreement stays "not final" until a Sweep of that pair finishes (ENG-1104).
 - Editing the review Task's brief does not rewrite its workers' briefs; edit theirs, or message them.
 - A worker's Claim has no commits; the Lead accepts each as any Claim.

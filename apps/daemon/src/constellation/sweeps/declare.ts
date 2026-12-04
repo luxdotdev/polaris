@@ -133,6 +133,37 @@ const validatePair = (
 };
 
 /** The graph's paired Sweeps hold together: a review Task's children are its pairs, unchanged. */
+/** Every Task `task` waits on, through its dependencies' own. */
+const waitsOn = (byId: ReadonlyMap<TaskId, Task>, task: Task): ReadonlySet<TaskId> => {
+  const seen = new Set<TaskId>();
+  const queue = [...task.deps];
+
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    queue.push(...(byId.get(id)?.deps ?? []));
+  }
+
+  return seen;
+};
+
+/** A pair that waited on another would start from its Claim and read its Logbook. */
+const validateIndependent = (
+  d: GraphDecision,
+  byId: ReadonlyMap<TaskId, Task>,
+  task: Task,
+  pair: Pair
+) => {
+  const sibling = [...waitsOn(byId, task)].find((id) => pairOf(byId.get(id))?.of === pair.of);
+
+  if (sibling !== undefined)
+    d.reject(
+      "E-SWEEP-INDEPENDENT",
+      `${task.id} would wait on ${sibling}, another pair of ${pair.of}: each pair sweeps without the others' work`,
+      `Take ${sibling} out of what ${task.id} depends on.`
+    );
+};
+
 export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
@@ -143,6 +174,8 @@ export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => 
     const pair = pairOf(task);
 
     if (paired !== null) validatePaired(d, task, paired);
+
+    if (pair !== null) validateIndependent(d, byId, task, pair);
 
     if (pair !== null) validatePair(d, byId, task, pair);
     else if (task.parent !== null && pairedOf(byId.get(task.parent)) !== null)

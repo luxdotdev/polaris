@@ -16,7 +16,13 @@ import { finding, GraphDecision } from "./decision.ts";
 import { isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
-import { dispatchable, expandPaired, pairedOf } from "./sweeps/index.ts";
+import {
+  dispatchable,
+  expandPaired,
+  pairedOf,
+  sharedPlacements,
+  sharedWorktree,
+} from "./sweeps/index.ts";
 
 /** What the Attempt checks need: the folded record and somewhere to put findings. */
 type Checks = Pick<GraphDecision, "record" | "reject">;
@@ -151,6 +157,10 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
     );
   validateDraft(d, draft);
 
+  const shared = sharedWorktree(d.record, draft, d.ctx.attempts);
+
+  if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
+
   if (d.findings.length === 0)
     d.emit(
       ConstellationEvent.cases.AttemptStarted.make({
@@ -174,6 +184,9 @@ export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) =>
         .map((t) => t.id);
 
   const seen = new Set<TaskId>();
+
+  for (const shared of sharedPlacements(d.record, command.tasks))
+    d.reject(shared.code, shared.message, shared.fix);
 
   for (const id of ids) {
     const task = d.record.graph.tasks.find((t) => t.id === id);
