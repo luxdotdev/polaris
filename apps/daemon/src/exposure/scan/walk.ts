@@ -83,7 +83,8 @@ const listDirectory = async (walk: Walk, dir: string, dirs: Array<string>) => {
 /** Breadth-first, so a cut-off scan keeps the shallow files where Services are declared. */
 export const listFiles = async (
   root: string,
-  limits: ListLimits = { files: MAX_SCANNED_FILES, entries: MAX_SCANNED_ENTRIES }
+  limits: ListLimits = { files: MAX_SCANNED_FILES, entries: MAX_SCANNED_ENTRIES },
+  signal?: AbortSignal
 ): Promise<Listing> => {
   const walk: Walk = { root, files: [], limits, entries: 0 };
   let queue = [""];
@@ -92,6 +93,8 @@ export const listFiles = async (
     const next: Array<string> = [];
 
     for (const dir of queue) {
+      signal?.throwIfAborted();
+
       if (!(await listDirectory(walk, dir, next)) || walk.files.length >= limits.files)
         return { files: walk.files.slice(0, limits.files), truncated: true };
     }

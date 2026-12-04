@@ -11,7 +11,11 @@ import {
   declarationLine,
   exportsOf,
   importsOf,
+  fitsPath,
+  fitsPrefix,
   joinPath,
+  pathBudget,
+  type PathBudget,
   lineOf,
   methodCall,
   parse,
@@ -320,6 +324,7 @@ interface Walk {
   readonly routers: ReadonlyMap<string, Router>;
   readonly analysed: ReadonlyMap<string, RouterFile>;
   readonly budget: ChainBudget;
+  readonly paths: PathBudget;
   readonly seen: Set<string>;
   readonly found: Array<FoundRoute>;
 }
@@ -331,39 +336,61 @@ const resolveTarget = (analysed: ReadonlyMap<string, RouterFile>, target: Target
   return name === undefined ? undefined : key(target.file, name);
 };
 
+/** One router being walked: where it's mounted, what it inherits, and the scopes seen so far. */
+interface Visit {
+  readonly state: Walk;
+  readonly base: string;
+  readonly inherited: ReadonlyArray<Guard>;
+  readonly active: Array<{ prefix: string; guard: Guard }>;
+}
+
+const scoped = (visit: Visit, path: string) =>
+  visit.active.flatMap((use) => (covers(use.prefix, path) ? [use.guard] : []));
+
+const addRoute = (visit: Visit, entry: Extract<Entry, { kind: "route" }>) => {
+  if (!fitsPath(visit.state.paths, visit.base.length + entry.route.path.length + 2)) return;
+
+  visit.state.found.push({
+    ...entry.route,
+    path: joinPath(visit.base, entry.route.path),
+    guards: [...visit.inherited, ...scoped(visit, entry.route.path), ...entry.route.guards],
+  });
+};
+
+const mount = (visit: Visit, entry: Extract<Entry, { kind: "mount" }>) => {
+  const { state, base } = visit;
+  const target = resolveTarget(state.analysed, entry.target);
+  const guards = [...visit.inherited, ...scoped(visit, entry.prefix || "/"), ...entry.guards];
+
+  if (target === undefined || !state.routers.has(target)) {
+    if (entry.fallback !== undefined)
+      visit.active.push({ prefix: entry.prefix, guard: entry.fallback });
+
+    return;
+  }
+
+  if (fitsPrefix(state.paths, base.length + entry.prefix.length + 2))
+    walk(state, target, joinPath(base, entry.prefix), guards);
+};
+
 /** Every route reachable from `router`, with the guards in force where it was registered. */
 const walk = (state: Walk, at: string, prefix: string, inherited: ReadonlyArray<Guard>) => {
   const router = state.routers.get(at);
 
   if (router === undefined || state.seen.has(at)) return;
-  state.seen.add(at);
-  const base = joinPath(prefix, router.base);
-  const active: Array<{ prefix: string; guard: Guard }> = [];
 
-  const scoped = (path: string) =>
-    active.flatMap((use) => (covers(use.prefix, path) ? [use.guard] : []));
+  if (!fitsPrefix(state.paths, prefix.length + router.base.length + 2)) return;
+  state.seen.add(at);
+  const visit: Visit = { state, base: joinPath(prefix, router.base), inherited, active: [] };
 
   for (const entry of router.entries) {
     if (!spend(state.budget)) break;
 
-    if (entry.kind === "use") active.push({ prefix: entry.prefix, guard: entry.guard });
+    if (entry.kind === "use") visit.active.push({ prefix: entry.prefix, guard: entry.guard });
 
-    if (entry.kind === "route")
-      state.found.push({
-        ...entry.route,
-        path: joinPath(base, entry.route.path),
-        guards: [...inherited, ...scoped(entry.route.path), ...entry.route.guards],
-      });
+    if (entry.kind === "route") addRoute(visit, entry);
 
-    if (entry.kind === "mount") {
-      const target = resolveTarget(state.analysed, entry.target);
-      const guards = [...inherited, ...scoped(entry.prefix || "/"), ...entry.guards];
-
-      if (target !== undefined && state.routers.has(target))
-        walk(state, target, joinPath(base, entry.prefix), guards);
-      else if (entry.fallback !== undefined)
-        active.push({ prefix: entry.prefix, guard: entry.fallback });
-    }
+    if (entry.kind === "mount") mount(visit, entry);
   }
 
   state.seen.delete(at);
@@ -379,6 +406,7 @@ export interface ChainRoutes {
 export const chainRoutes = (
   napi: AstGrep,
   sources: ReadonlyArray<SourceFile>,
+  paths: PathBudget = pathBudget(),
   steps = MAX_CHAIN_STEPS
 ): ChainRoutes => {
   const files = new Set(sources.map((source) => source.path));
@@ -408,6 +436,7 @@ export const chainRoutes = (
     routers,
     analysed,
     budget: { steps, truncated: false },
+    paths,
     seen: new Set(),
     found: [],
   };

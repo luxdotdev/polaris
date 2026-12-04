@@ -220,6 +220,39 @@ describe("Services", () => {
     expect(past.listingTruncated).toBe(true);
   });
 
+  test("an origin past its length cap isn't kept, and the Service says so", async () => {
+    const [found] = await scan(
+      {
+        "api/package.json": JSON.stringify({ name: "api", dependencies: { express: "5" } }),
+        "http-client.env.json": JSON.stringify({
+          dev: { "api.origin": `http://api.test/${"a".repeat(3_000)}` },
+        }),
+      },
+      "dev"
+    );
+
+    expect(found?.origin).toBeNull();
+    expect(found?.incomplete).toContain("bytes");
+  });
+
+  test("Services past the snapshot's size keep no routes, and say so", async () => {
+    const files = {
+      "api/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "api/server.ts": `import express from "express";\nconst app = express();\napp.get("/a", (req, res) => res.send("a"));\n`,
+      "web/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "web/server.ts": `import express from "express";\nconst app = express();\napp.get("/b", (req, res) => res.send("b"));\n`,
+    };
+
+    const scanned = await scanWith(files, { snapshotChars: 700 });
+
+    expect(
+      scanned.services.map((found) => [found.id, found.routes.length, found.incomplete])
+    ).toEqual([
+      ["api", 1, []],
+      ["web", 0, ["bytes"]],
+    ]);
+  });
+
   test("each file finds its Service by its parent folders, not by testing every Service", () => {
     const ids = new Set(Array.from({ length: 15_000 }, (_, at) => `packages/p${at}`));
     const started = performance.now();

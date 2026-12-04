@@ -27,7 +27,8 @@ import { withTraceFixture, type TraceFixture } from "../traces/testing.ts";
 import { writeFixture } from "./fixtures.testing.ts";
 import { sessionExposureTools } from "./agent.ts";
 import { exposureLayer } from "./layer.ts";
-import { resetWorkerPeak, workerCounts } from "./scan/extractor.ts";
+import { childCounts, resetChildPeak } from "./scan/extractor.ts";
+import { runningScans } from "./scan/index.ts";
 import { Exposure } from "./service.ts";
 
 const turn = started.turns[0]!.id;
@@ -493,10 +494,10 @@ const waitForValue = async <A>(
   }
 };
 
-test("concurrent snapshots scan one at a time, so the Daemon runs at most one extraction worker", () =>
+test("concurrent snapshots scan one at a time, so the Daemon runs at most one extraction child", () =>
   withTraceFixture((fixture) => {
     checkout(fixture, "http://localhost:4000");
-    resetWorkerPeak();
+    resetChildPeak();
 
     return run(
       fixture,
@@ -510,12 +511,12 @@ test("concurrent snapshots scan one at a time, so the Daemon runs at most one ex
         );
 
         expect(snapshots.map((snapshot) => snapshot.services.length)).toEqual([1, 1, 1]);
-        expect(workerCounts()).toEqual({ live: 0, peak: 1 });
+        expect(childCounts()).toEqual({ live: 0, peak: 1 });
       })
     );
   }));
 
-test("an abandoned snapshot ends its extraction worker", () =>
+test("an abandoned snapshot kills its extraction child before releasing the scan", () =>
   withTraceFixture((fixture) => {
     checkout(fixture, "http://localhost:4000");
 
@@ -526,12 +527,37 @@ test("an abandoned snapshot ends its extraction worker", () =>
         const exposure = yield* Exposure;
         const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
 
-        for (let waited = 0; waited < 400 && workerCounts().live === 0; waited++)
+        for (let waited = 0; waited < 400 && childCounts().live === 0; waited++)
           yield* Effect.sleep("5 millis");
 
-        expect(workerCounts().live).toBe(1);
+        expect(childCounts().live).toBe(1);
         yield* Fiber.interrupt(scanning);
-        expect(workerCounts().live).toBe(0);
+        expect(childCounts().live).toBe(0);
+      })
+    );
+  }));
+
+test("an interrupted scan holds its permit until it has stopped, even mid-listing", () =>
+  withTraceFixture((fixture) => {
+    checkout(fixture, "http://localhost:4000");
+    writeFixture(
+      fixture.root,
+      Object.fromEntries(Array.from({ length: 3_000 }, (_, at) => [`deep/d${at}/x.txt`, "x"]))
+    );
+
+    return run(
+      fixture,
+      nodeOwner,
+      Effect.gen(function* () {
+        const exposure = yield* Exposure;
+        const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
+
+        for (let waited = 0; waited < 400 && runningScans() === 0; waited++)
+          yield* Effect.sleep("1 millis");
+
+        expect(runningScans()).toBe(1);
+        yield* Fiber.interrupt(scanning);
+        expect(runningScans()).toBe(0);
       })
     );
   }));

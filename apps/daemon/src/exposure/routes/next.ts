@@ -7,7 +7,14 @@ import type { SgNode } from "@ast-grep/napi";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { inlineGuard } from "./auth.ts";
 import { middlewareGuard, middlewareOf } from "./middleware.ts";
-import { lineOf, parse, type FoundRoute, type SourceFile } from "./source.ts";
+import {
+  fitsPath,
+  lineOf,
+  parse,
+  type FoundRoute,
+  type PathBudget,
+  type SourceFile,
+} from "./source.ts";
 
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 
@@ -128,18 +135,21 @@ const pagesRoutes = (
 export const nextRoutes = (
   napi: AstGrep,
   service: string,
-  sources: ReadonlyArray<SourceFile>
+  sources: ReadonlyArray<SourceFile>,
+  paths: PathBudget
 ): ReadonlyArray<FoundRoute> => {
   const middleware = middlewareOf(napi, service, sources);
 
-  const found = sources.flatMap((source) => {
-    const app = under(service, source.path, "app");
+  const found = sources
+    .flatMap((source) => {
+      const app = under(service, source.path, "app");
 
-    if (app !== undefined) return appRoutes(napi, source, app);
-    const pages = under(service, source.path, "pages");
+      if (app !== undefined) return appRoutes(napi, source, app);
+      const pages = under(service, source.path, "pages");
 
-    return pages === undefined ? [] : pagesRoutes(napi, source, pages);
-  });
+      return pages === undefined ? [] : pagesRoutes(napi, source, pages);
+    })
+    .filter((route) => fitsPath(paths, route.path.length));
 
   if (middleware === undefined) return found;
 

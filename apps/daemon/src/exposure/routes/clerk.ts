@@ -59,8 +59,12 @@ const walkBody = (body: SgNode | null, read: (statement: SgNode) => Covers | und
 /** A letter whose case Clerk's matcher ignores, or any non-ASCII character it may fold. */
 const CASED = /[A-Z\u0080-\uffff]/;
 
-/** Clerk matches case-insensitively: a `no` that letter case may decide is only `unknown`. */
+/**
+ * Clerk matches case-insensitively: a `no` that letter case may decide is only `unknown`, and an
+ * exclusion or lookahead, whose letters case-folding also widens, is `unknown` throughout.
+ */
 const caseBlind = (entry: string): Covers => {
+  if (entry.includes("(?")) return unknown;
   const covers = routeCoverage(entry);
 
   return (route) => {
