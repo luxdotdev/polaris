@@ -47,7 +47,8 @@ const sweepEntries = (v: Vulnerability, sweeps: ReadonlyArray<Sweep>): HistoryEn
     if (!sweep.noLongerFound.includes(v.id) || sweep.endedAt === null) return [];
     const label = sweepLabel(sweep.id);
 
-    if (v.fixedBy === sweep.id)
+    // What the Daemon decided then: an earlier confirmation still counted, even if it later reopened.
+    if (sweep.fixed.includes(v.id))
       return [
         {
           key: `fixed-${sweep.id}`,

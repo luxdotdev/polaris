@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { fixtureSweeps, fixtureVulnerabilities } from "../preview/records.ts";
+import { SweepCredit, SweepId } from "@polaris/protocol";
+import {
+  fixtureSweeps,
+  fixtureVulnerabilities,
+  patchSweep,
+  patchVulnerability,
+} from "../preview/records.ts";
 import { fixedCallout, history } from "./history.ts";
 
 const NOW = Date.parse("2026-12-04T12:00:00.000Z");
@@ -26,4 +32,51 @@ test("Fixed's callout says the confirming sweep ran on another harness than the 
     title: "Fixed: S6 no longer finds it",
     why: "S6 ran on claude · opus-5.5, a different harness from the fix's codex · gpt-6.1, so its re-check counts.",
   });
+});
+
+test("a fix confirmed, found again, fixed and confirmed again keeps both confirmations as counted", () => {
+  if (reset === undefined) throw new Error("fixture V-2 is missing");
+
+  const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  const [s1] = sweeps;
+
+  if (s1 === undefined) throw new Error("fixture S1 is missing");
+
+  const confirm = (n: number, h: number, harness: "claude" | "codex") =>
+    patchSweep(s1, {
+      id: SweepId.make(`S-${n}`),
+      harness,
+      scope: `Re-check ${n}`,
+      found: [],
+      noLongerFound: [reset.id],
+      fixed: [reset.id],
+      startedAt: at(h + 0.5),
+      endedAt: at(h),
+    });
+
+  const refind = patchSweep(s1, {
+    id: SweepId.make("S-3"),
+    scope: "Found again",
+    found: [reset.id],
+    noLongerFound: [],
+    fixed: [],
+    startedAt: at(30.5),
+    endedAt: at(30),
+  });
+
+  const cycles = [confirm(2, 40, "claude"), refind, confirm(4, 10, "claude")];
+
+  const v = patchVulnerability(reset, {
+    credits: [
+      ...reset.credits,
+      new SweepCredit({ sweepId: refind.id, severity: "high", at: at(30) }),
+    ],
+    fixedBy: SweepId.make("S-4"),
+  });
+
+  const confirmations = history(v, cycles)
+    .filter((e) => e.title.includes("no longer finds it"))
+    .map((e) => e.title);
+
+  expect(confirmations).toEqual(["S2 no longer finds it · Fixed", "S4 no longer finds it · Fixed"]);
 });
