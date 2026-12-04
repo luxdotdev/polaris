@@ -46,6 +46,7 @@ const setup = () => {
         update((current) => ({ ...current, sessions: { ...current.sessions, ...patch } })),
       appearance: () => {},
       keybindings: () => {},
+      views: () => {},
       updates: updates.updates,
       prediction: () => ({
         settings: preferences,
