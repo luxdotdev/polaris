@@ -9,7 +9,9 @@ import {
   inProcessExtractor,
   childCounts,
   childExtractor,
+  lineReader,
   resetChildPeak,
+  type ChildHandle,
   type Extractor,
 } from "./extractor.ts";
 import { SCAN_LIMITS, scanCheckout } from "./index.ts";
@@ -18,8 +20,8 @@ const dirs = suiteTempDir("exposure-extract-");
 
 const opened: Array<Extractor> = [];
 
-afterEach(() => {
-  for (const extractor of opened.splice(0)) extractor.close();
+afterEach(async () => {
+  for (const extractor of opened.splice(0)) await extractor.close();
 });
 
 const open = () => {
@@ -156,7 +158,7 @@ const recording = (onExtract: (job: ExtractJob) => void = () => {}) => {
         extracted: { routes: [], incomplete: [], origin: null, originSource: null, sourceBytes: 0 },
       };
     },
-    close: () => {},
+    close: async () => {},
   };
 
   return { asked, extractor };
@@ -193,4 +195,133 @@ test("a scan cancelled between Services asks for no more", async () => {
 
   await Promise.resolve(expect(scanning).rejects.toThrow("abandoned"));
   expect(asked.length).toBe(1);
+});
+
+/** A child that never answers unless given a reply, and exits only when `exit` is called. */
+const fakeChild = (overrides: Partial<ChildHandle> = {}) => {
+  let exit = () => {};
+
+  const exited = new Promise<void>((resolve) => {
+    exit = resolve;
+  });
+
+  const sent: Array<string> = [];
+
+  const handle: ChildHandle = {
+    pid: 1,
+    send: async (line) => {
+      sent.push(line);
+    },
+    next: () => new Promise(() => {}),
+    kill: () => {},
+    exited,
+    ...overrides,
+  };
+
+  return { handle, exit: () => exit(), sent };
+};
+
+const settledFlag = (promise: Promise<unknown>) => {
+  const state = { settled: false };
+  void promise.then(
+    () => (state.settled = true),
+    () => (state.settled = true)
+  );
+
+  return state;
+};
+
+test("a cancelled scan settles only once its killed child has exited", async () => {
+  const root = dirs();
+  writeFixture(root);
+  const controller = new AbortController();
+  let killed = false;
+
+  const child = fakeChild({
+    kill: () => {
+      killed = true;
+    },
+  });
+
+  const extractor = childExtractor({
+    spawn: () => {
+      setTimeout(() => controller.abort(new Error("abandoned")), 5);
+
+      return child.handle;
+    },
+    weigh: () => 0,
+  });
+
+  const scanning = scanCheckout(root, async () => ({}), SCAN_LIMITS, extractor, controller.signal);
+  const state = settledFlag(scanning);
+
+  await until(() => killed);
+  await Promise.resolve();
+  expect(state.settled).toBe(false);
+  child.exit();
+  await Promise.resolve(expect(scanning).rejects.toThrow("abandoned"));
+});
+
+test("a child whose stdin fails is failed and killed, without an unhandled rejection", async () => {
+  const job = await apiJob();
+  let killed = 0;
+
+  const child = fakeChild({
+    send: () => Promise.reject(new Error("EPIPE")),
+    kill: () => {
+      killed += 1;
+      child.exit();
+    },
+  });
+
+  const outcome = await childExtractor({ spawn: () => child.handle, weigh: () => 0 }).extract(job);
+
+  expect(outcome.cut).toBe("failed");
+  expect(killed).toBe(1);
+});
+
+test("a child already over its memory cap is killed before any job is written to it", async () => {
+  const job = await apiJob();
+  const child = fakeChild({ kill: () => child.exit() });
+  const extractor = childExtractor({ spawn: () => child.handle, weigh: () => 1e12 });
+
+  expect((await extractor.extract(job)).cut).toBe("memory");
+  expect(child.sent).toEqual([]);
+});
+
+test("a child that crosses its memory cap on a later check is killed then", async () => {
+  const job = await apiJob();
+  const child = fakeChild({ kill: () => child.exit() });
+  let reads = 0;
+
+  const extractor = childExtractor({
+    spawn: () => child.handle,
+    weigh: () => {
+      reads += 1;
+
+      return reads >= 2 ? 1e12 : 1;
+    },
+  });
+
+  const started = performance.now();
+
+  expect((await extractor.extract(job)).cut).toBe("memory");
+  expect(reads).toBe(2);
+  expect(child.sent.length).toBe(1);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(200);
+});
+
+test("a reply line is cut off at its cap rather than read without end", async () => {
+  const chunk = new Uint8Array(64 * 1024).fill(120);
+  let pulled = 0;
+
+  const endless = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      pulled += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+  });
+
+  expect(await lineReader(endless)()).toBeUndefined();
+  expect(pulled).toBeLessThanOrEqual(4 * 1024 * 1024 + 4 * chunk.byteLength);
 });
