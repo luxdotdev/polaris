@@ -33,6 +33,15 @@ it starts, so the comparison survives later edits to the graph and no agent can 
 the pairs agree on is derived by a pure function over records the feed already carries, like
 `checkFix`, and is never stored or sent.
 
+The pairs share the Workspace's one book of Vulnerabilities, so that a flaw both find is one
+record with two credits. Independence is therefore a rule about reading (ENG-1102): while a review
+Task runs, the Daemon serves a pair's worker the book, the graph and the Host's sessions without
+what only its sibling pairs produced, from one function every agent surface asks
+(`pairingVisibility`). A store per pair would have kept them apart by construction, but then a
+repeat is two records someone must merge, and the merge is where agreement could be forged. The
+history rule is strict on purpose: a pair's worker reads its own sessions and no other, the Lead's
+included, since a Lead's Turns quote the other pair's Claims and status.
+
 ## Considered Options
 
 - Widening Risk Finding to cover code outside a change: one record type, but the Risk Summary would

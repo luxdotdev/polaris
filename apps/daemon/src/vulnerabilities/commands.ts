@@ -11,7 +11,6 @@ import type {
   RiskSummaryId,
   SessionId,
   SweepCoverage,
-  SweepPairing,
   VulnerabilityDraft,
   VulnerabilityEvidence,
   VulnerabilityId,
@@ -27,8 +26,6 @@ export type VulnerabilityCaller = Data.TaggedEnum<{
     readonly sessionId: SessionId;
     readonly harness: HarnessKind;
     readonly model: ModelId | null;
-    /** The paired Sweeps its Constellation Task makes it a side of now; null for any other session. */
-    readonly pairing: SweepPairing | null;
   };
   /** The Daemon's own modules (the Reviewer linking a Risk Finding). */
   Daemon: Record<never, never>;

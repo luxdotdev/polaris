@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { AgentSession, DomainEvent, SessionId, TurnItem, WorkspaceId } from "@polaris/protocol";
 import { Effect } from "effect";
 import { finish, send } from "../../constellation/delivery/testing.ts";
-import { AT } from "../../engine/constellation.testing.ts";
+import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
+import { AT, LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HistoryOutcome, sessionTools } from "./index.ts";
 
@@ -128,6 +129,7 @@ const textOf = (outcome: HistoryOutcome) =>
     NoCaller: () => "NoCaller",
     NotFound: ({ reference }) => `NotFound ${reference}`,
     Ambiguous: ({ reference }) => `Ambiguous ${reference}`,
+    Withheld: ({ reference, review }) => `Withheld ${reference} (${review})`,
   });
 
 test("search_history finds every word in an older Turn's command output and names that Turn", async () => {
@@ -300,4 +302,103 @@ test("read_history opens a Turn by id in whichever session holds it, and pages o
   expect(onward).toContain("Prompt: Pick a drink");
   expect(onward).not.toContain("Prompt: Where were we?");
   expect(missing).toBe("NotFound no-such-turn");
+});
+
+/** SR's two pairs sweeping: ONE and TWO each found something, and the Lead read its status. */
+const pairedWorld = Effect.gen(function* () {
+  yield* create(ONE, "Security review · codex", HOME);
+  yield* create(TWO, "Security review · claude", HOME);
+  yield* create(LEAD, "Lead", HOME);
+  yield* create(NEIGHBOUR, "Groceries", HOME);
+
+  yield* (yield* EventStore).commit({
+    commandId: null,
+    decide: () => Effect.succeed([...sweepingEvents()]),
+  });
+
+  yield* turn(ONE, "Sweep apps/api", reply("r1", "The tenant id comes from the query string."));
+  yield* turn(TWO, "Sweep apps/api", reply("r2", "The tenant id check is missing on export."));
+  yield* turn(LEAD, "Status", reply("r3", "SR-1 claims the tenant id comes from the query."));
+  yield* turn(NEIGHBOUR, "Groceries", reply("r4", "No tenant id here."));
+
+  return sessionTools(yield* EventStore);
+});
+
+test("a pair's worker can't read or search its sibling's session, the Lead's or any other", async () => {
+  const [sibling, lead, byTitle, searched, own] = await run(
+    Effect.gen(function* () {
+      const tools = yield* pairedWorld;
+
+      const read = (session: string | null) =>
+        tools.readHistory(TWO, { session, turns: 2, since: null }).pipe(Effect.map(textOf));
+
+      return [
+        yield* read(ONE),
+        yield* read(LEAD),
+        yield* read("security review · codex"),
+        textOf(
+          yield* tools.searchHistory(TWO, {
+            query: "tenant",
+            scope: "session",
+            session: ONE,
+            limit: 20,
+          })
+        ),
+        yield* read(null),
+      ];
+    })
+  );
+
+  expect(sibling).toBe(`Withheld ${ONE} (SR)`);
+  expect(lead).toBe(`Withheld ${LEAD} (SR)`);
+  expect(byTitle).toBe("Withheld security review · codex (SR)");
+  expect(searched).toBe(`Withheld ${ONE} (SR)`);
+  expect(own).toContain("The tenant id check is missing on export.");
+});
+
+test("its Workspace and Host searches, its list and a Turn id reach its own session only", async () => {
+  const [workspace, host, listed, turnOfSibling] = await run(
+    Effect.gen(function* () {
+      const tools = yield* pairedWorld;
+      const [theirs] = (yield* (yield* EventStore).model).sessions.get(ONE)!.turns;
+
+      const search = (scope: "workspace" | "host") =>
+        tools
+          .searchHistory(TWO, { query: "tenant id", scope, session: null, limit: 20 })
+          .pipe(Effect.map(textOf));
+
+      return [
+        yield* search("workspace"),
+        yield* search("host"),
+        textOf(yield* tools.listSessions(TWO, { scope: "host", query: null, limit: 20 })),
+        textOf(
+          yield* tools.readHistory(TWO, { session: null, turns: 1, since: null, turn: theirs!.id })
+        ),
+      ];
+    })
+  );
+
+  for (const text of [workspace, host]) {
+    expect(text).toContain("1 matches");
+    expect(text).toContain("missing on export");
+    expect(text).not.toContain("query string");
+    expect(text).not.toContain("SR-1 claims");
+  }
+
+  expect(listed).toStartWith("1 sessions");
+  expect(listed).toContain(TWO);
+  expect(listed).not.toContain(ONE);
+  expect(turnOfSibling).toStartWith("NotFound");
+});
+
+test("the Lead reads every pair's session while they sweep", async () => {
+  const text = await run(
+    Effect.gen(function* () {
+      const tools = yield* pairedWorld;
+
+      return textOf(yield* tools.readHistory(LEAD, { session: ONE, turns: 2, since: null }));
+    })
+  );
+
+  expect(text).toContain("The tenant id comes from the query string.");
 });

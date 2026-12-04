@@ -19,7 +19,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Result, Stream } from "effect";
-import { sweepPairingOf } from "../constellation/sweeps/index.ts";
+import { pairedSweeps, pairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
 import type { ServiceError } from "../services.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
@@ -78,6 +78,14 @@ export class Vulnerabilities extends Context.Service<
     /** `sessionId` as the caller of an agent tool; NotFound when this Host doesn't hold it. */
     readonly agent: (sessionId: SessionId) => Effect.Effect<AgentCaller, NotFound>;
     readonly book: (workspaceId: WorkspaceId) => Effect.Effect<VulnerabilityBook, NotFound>;
+    /**
+     * `book` as `sessionId` may see it: a pair's worker of a running paired Sweeps review Task
+     * gets nothing only its sibling pairs produced (`pairingVisibility`).
+     */
+    readonly seenBy: (
+      sessionId: SessionId,
+      book: VulnerabilityBook
+    ) => Effect.Effect<VulnerabilityBook>;
     /** The list, then the records each later change touched. */
     readonly watch: (workspaceId: WorkspaceId) => Stream.Stream<VulnerabilityFeedItem, NotFound>;
     /**
@@ -122,6 +130,13 @@ export class Vulnerabilities extends Context.Service<
                     workspaceId: request.workspaceId,
                     caller: request.caller,
                     at,
+                    // The caller's pairing and what it may see, from the graphs this lock holds.
+                    paired: pairedSweeps(
+                      model.constellations,
+                      VulnerabilityCaller.$is("Agent")(request.caller)
+                        ? request.caller.sessionId
+                        : null
+                    ),
                   },
                   request.command
                 )
@@ -150,10 +165,14 @@ export class Vulnerabilities extends Context.Service<
             // What the session is set to run on: no driver reports the Model it ran on
             // (ENG-1099), so the rules count a default or an alias as unknown (`compareModels`).
             model: canonicalModel(session.model) === null ? null : session.model,
-            pairing: sweepPairingOf(model.constellations, sessionId),
           }),
         };
       });
+
+      const seenBy = (sessionId: SessionId, shown: VulnerabilityBook) =>
+        Effect.map(store.model, (model) =>
+          seenBook(pairingVisibility(model.constellations, sessionId), shown)
+        );
 
       const watch = (workspaceId: WorkspaceId) =>
         Stream.unwrap(
@@ -217,7 +236,7 @@ export class Vulnerabilities extends Context.Service<
           });
         });
 
-      return Vulnerabilities.of({ command, agent, book, watch, linkFinding });
+      return Vulnerabilities.of({ command, agent, book, seenBy, watch, linkFinding });
     })
   );
 }

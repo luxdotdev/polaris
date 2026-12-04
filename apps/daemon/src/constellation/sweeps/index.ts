@@ -8,8 +8,36 @@ export {
   validateSweeps,
 } from "./declare.ts";
 
-export { dispatchable, expandPaired, pairWorkers } from "./dispatch.ts";
+export {
+  dispatchable,
+  expandPaired,
+  pairWorkers,
+  sharedPlacements,
+  sharedWorktree,
+} from "./dispatch.ts";
 
 export { pairSelection, sameSweep, sweepPairingOf } from "./pairing.ts";
 
 export { agreementLines, constellationAgreements } from "./status.ts";
+
+export { hiddenSweeps, hidesVulnerability, seenBook, textHeld } from "./seenBook.ts";
+
+export {
+  seenProjections,
+  seenRecord,
+  seenRejection,
+  withheldEvent,
+  withheldTasks,
+} from "./seenRecord.ts";
+
+export {
+  type ConstellationRecords,
+  NO_PAIRED_SWEEPS,
+  type PairedSide,
+  type PairedSweeps,
+  pairedSweeps,
+  type PairingVisibility,
+  pairingVisibility,
+  reviewRunning,
+  SEES_EVERYTHING,
+} from "./visibility.ts";

@@ -11,11 +11,13 @@ import {
   SweepCoverage,
   SweepId,
   type Vulnerability,
+  type VulnerabilityDraft,
   VulnerabilityId,
   type VulnerabilityRefused,
   VulnerabilityStatus,
 } from "@polaris/protocol";
 import { Effect, Match, Schema } from "effect";
+import { textHeld } from "../../constellation/sweeps/index.ts";
 import type { ServiceError } from "../../services.ts";
 import {
   listed,
@@ -225,15 +227,31 @@ const standing = (v: Vulnerability): ReadonlyArray<string> => {
     : [];
 };
 
-const recorded = (book: VulnerabilityBook, v: Vulnerability, caller: ToolCaller) => {
+const recorded = (
+  book: VulnerabilityBook,
+  v: Vulnerability,
+  caller: ToolCaller,
+  draft: VulnerabilityDraft
+) => {
   const sweep = runningSweep(book, caller.sessionId);
   const first = v.credits[0]?.sweepId;
+  const own = first !== undefined && first === sweep?.id;
 
   return text([
-    first !== undefined && first === sweep?.id
+    own
       ? `Recorded ${v.id}.`
       : `Already recorded as ${v.id}, first found by Sweep ${first ?? "?"}; your Sweep is credited too.`,
-    oneLine(v),
+    // Its own words when the stored text is another pair's, held from it (ENG-1102).
+    own && textHeld(v)
+      ? oneLine({
+          id: v.id,
+          severity: v.severity,
+          status: v.status,
+          evidence: draft.evidence,
+          locations: draft.locations,
+          title: draft.title,
+        })
+      : oneLine(v),
     ...standing(v),
     `Next: Add proof with vulnerability_update { id: "${v.id}", proof } when you have it, and keep sweeping.`,
   ]);
@@ -263,7 +281,7 @@ const record = (caller: ToolCaller, sessions: SessionTools) =>
 
         return v === undefined
           ? yield* rejection("E-STORE", "The record couldn't be read back", "Call vulnerabilities.")
-          : recorded(book, v, caller);
+          : recorded(book, v, caller, draft);
       })
   );
 

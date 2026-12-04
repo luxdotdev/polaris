@@ -19,7 +19,7 @@ import { isParent } from "../parents.ts";
 import { workerMode } from "../permissionCeiling.ts";
 import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
-import { expandPaired, pairOf } from "../sweeps/index.ts";
+import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { leadRef } from "../leadCheckout.ts";
@@ -246,6 +246,13 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
       finding("E-LEAD", "The Lead checkout is unavailable", "Restore the Lead Session."),
     ]);
   const attempts: Array<Attempt> = [];
+
+  // Refused before any worktree is prepared: a shared one would be checked out under a pair.
+  const shared = Predicate.isTagged(command, "Dispatch")
+    ? sharedPlacements(record, command.tasks)
+    : [];
+
+  if (shared.length > 0) return yield* refusal(record, shared);
 
   for (const request of requests(command, record)) {
     const task = graph.tasks.find((t) => t.id === request.taskId);
