@@ -1,0 +1,72 @@
+/**
+ * Vulnerabilities on fixtures, for screenshots: `#vulnerabilities/<scene>` renders the whole app
+ * on the view with parcelbox selected and the fixture api, no Daemon involved. `v1` opens the
+ * disputed Critical, `v2` the proposed dismissal, `v3` the Sweeps tab on S2, `v4` the Fixed
+ * list on V-2, `v5` a Workspace with no sweeps yet (Paper V1–V5).
+ */
+import { SweepId, VulnerabilityId } from "@polaris/protocol";
+import { createStore } from "zustand/vanilla";
+import { App } from "../../../app/App.tsx";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import type { AppState, Connection } from "../../../store/store.ts";
+import { createRoot } from "react-dom/client";
+import { VulnerabilitiesLayer } from "../data/hooks.tsx";
+import { DEFAULT_FACETS } from "../model/facets.ts";
+import { updateView } from "../model/store.ts";
+import { HOST, vulnerabilitiesAppState } from "./appState.ts";
+import { fixtureVulnerabilitiesApi } from "./fixtureApi.ts";
+import { PARCELBOX } from "./records.ts";
+
+const at = { hostKey: HOST, workspaceId: PARCELBOX };
+
+const SCENES = {
+  v1: () => updateView(at, { open: VulnerabilityId.make("V-7") }),
+  v2: () => updateView(at, { open: VulnerabilityId.make("V-9") }),
+  v3: () => updateView(at, { tab: "sweeps", openSweep: SweepId.make("S-2") }),
+  v4: () =>
+    updateView(at, {
+      facets: { ...DEFAULT_FACETS, status: "fixed" },
+      open: VulnerabilityId.make("V-2"),
+    }),
+  v5: () => undefined,
+};
+
+const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
+
+export const mountVulnerabilitiesPreview = (
+  root: HTMLElement,
+  hash: string,
+  shown: Pick<AppState, "density" | "theme">
+) => {
+  const scene = hash.replace(/^#vulnerabilities\//, "");
+  const store = createStore<AppState>(() => ({ ...vulnerabilitiesAppState(), ...shown }));
+
+  const api =
+    scene === "v5"
+      ? fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] })
+      : fixtureVulnerabilitiesApi();
+
+  const connection: Connection = {
+    store,
+    openSession: () => () => undefined,
+    setDensity: (density) => store.setState({ density }),
+    setAppearance: ({ density, theme }) => store.setState({ density, theme }),
+  };
+
+  const navigation = createNavigation({ app: store, storage: null });
+
+  navigation.actions.selectWorkspace(at);
+  navigation.actions.setMode("vulnerabilities");
+  (isScene(scene) ? SCENES[scene] : SCENES.v1)();
+
+  const commands = createCommandRegistry({ platform: "mac" });
+
+  createRoot(root).render(
+    <VulnerabilitiesLayer api={api}>
+      <App value={{ connection, navigation, commands }} />
+    </VulnerabilitiesLayer>
+  );
+
+  return connection.setDensity;
+};
