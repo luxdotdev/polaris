@@ -12,6 +12,7 @@ import { outputText, parseResult, type ToolResult } from "./result.ts";
 import { notify, requestSecret, waitForCommand } from "./session.ts";
 import type { Built, PolarisToolView, Refusal, ToolCallItem } from "./types.ts";
 import * as visualization from "./visualization.ts";
+import * as vulnerabilities from "./vulnerabilities.ts";
 import * as worker from "./worker.ts";
 import { lowerFirst } from "./words.ts";
 
@@ -61,6 +62,11 @@ const BUILDERS = new Map<string, Builder>([
   ["notify", tool(inputs.NotifyInput, notify)],
   ["visualize", tool(visualization.VisualizeInput, visualization.visualize)],
   ["request_secret", tool(inputs.RequestSecretInput, requestSecret)],
+  ["sweep_start", tool(vulnerabilities.StartInput, vulnerabilities.sweepStart)],
+  ["vulnerability_record", tool(vulnerabilities.RecordInput, vulnerabilities.record)],
+  ["vulnerability_update", tool(vulnerabilities.UpdateInput, vulnerabilities.update)],
+  ["sweep_finish", tool(vulnerabilities.FinishInput, vulnerabilities.sweepFinish)],
+  ["vulnerabilities", tool(vulnerabilities.QueryInput, vulnerabilities.query)],
 ]);
 
 const unknownTool = (name: string): Built => {
@@ -130,6 +136,7 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     subject,
     links: built.links,
     sessions: built.sessions ?? [],
+    vulnerabilities: built.vulnerabilities ?? null,
     notice: noticeOf(name, item),
     raw: { name: item.name, input: JSON.stringify(item.input, null, 2) ?? "", output: text },
   };
@@ -168,6 +175,11 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     caption,
     well: built.well,
     refusal: null,
-    reply: summary === "" ? null : `${summary}${revisionText(result)}`,
+    reply:
+      built.reply !== undefined
+        ? built.reply
+        : summary === ""
+          ? null
+          : `${summary}${revisionText(result)}`,
   };
 };

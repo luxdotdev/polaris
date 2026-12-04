@@ -21,3 +21,19 @@ export const useOpenSession = (): ((id: string) => void) | null => {
 
   return (id) => selectSession({ hostKey: target.hostKey, sessionId: SessionId.make(id) });
 };
+
+/**
+ * Opens the Vulnerabilities view on the row's own session, so it shows that Workspace's records;
+ * null outside a session. The view doesn't select a record yet (it isn't built).
+ */
+export const useOpenVulnerabilities = (): (() => void) | null => {
+  const target = useSessionTarget();
+  const { selectSession, setMode } = useShellActions();
+
+  if (target === null) return null;
+
+  return () => {
+    selectSession(target);
+    setMode("vulnerabilities");
+  };
+};
