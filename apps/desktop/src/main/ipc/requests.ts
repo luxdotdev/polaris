@@ -65,6 +65,7 @@ import { publishDirty, savedAll } from "../editorDirty.ts";
 import type { AppUpdates } from "../updates/index.ts";
 import type { DesktopRelayDevice } from "../relayDevice.ts";
 import type { PredictionBridge } from "../prediction/bridge.ts";
+import { DEFAULT_VIEWS } from "../../shared/views.ts";
 
 /** What the handlers need from the app outside the Client runtime. */
 export interface RequestContext {
@@ -338,6 +339,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
       return {
         ...appearanceOf(settings),
         keybindings: settings.keybindings ?? {},
+        views: settings.views ?? DEFAULT_VIEWS,
         sessionDefaults: {},
         sessions: sessionPrefsOf(settings),
         version: ctx.appVersion,
