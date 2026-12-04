@@ -32,6 +32,9 @@ export const VERIFIER = SessionId.make("s-verifier");
 
 export const OUTSIDER = SessionId.make("s-outsider");
 
+/** A HOME session left on its Harness's default: the Daemon doesn't know its Model. */
+export const DEFAULTED = SessionId.make("s-defaulted");
+
 const workspace = (id: WorkspaceId) =>
   new Workspace({
     id,
@@ -89,6 +92,9 @@ export const seed = Effect.flatMap(EventStore, (store) =>
         }),
         DomainEvent.cases.SessionCreated.make({
           session: session(OUTSIDER, AWAY, "claude", "claude-opus-5-5"),
+        }),
+        DomainEvent.cases.SessionCreated.make({
+          session: session(DEFAULTED, HOME, "claude", "default"),
         }),
       ]),
   })

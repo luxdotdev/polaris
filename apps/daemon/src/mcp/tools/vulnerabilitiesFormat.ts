@@ -16,7 +16,7 @@ import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
 const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
 
 export const runner = (on: { readonly harness: string; readonly model: string | null }) =>
-  `${on.harness} · ${on.model ?? "default model"}`;
+  `${on.harness} · ${on.model ?? "model not known"}`;
 
 const where = (location: VulnerabilityLocation) =>
   VulnerabilityLocation.match(location, {
@@ -68,6 +68,11 @@ export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
       "same-harness-and-model",
       () =>
         "this Sweep ran on the harness and model that made the fix; a Sweep on a different harness or model must confirm"
+    ),
+    Match.when(
+      "unknown-model",
+      () =>
+        "this Sweep ran on the harness that made the fix, and their models can't be told apart (a default or an alias such as opus names no exact model); a Sweep on a different harness must confirm"
     ),
     Match.exhaustive
   );

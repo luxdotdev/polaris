@@ -5,6 +5,7 @@ import {
   EvidenceAttachment,
   RiskFindingId,
   RiskSummaryId,
+  SweepId,
   VulnerabilityEvidence,
   VulnerabilityLink,
 } from "@polaris/protocol";
@@ -178,6 +179,30 @@ describe("a Fixed Vulnerability reopens only when a later Sweep finds it again",
 
     expect(s.at(1).status).toBe("fixed");
   });
+
+  test("a Sweep that started before the fix was confirmed is credited and leaves it Fixed", () => {
+    const s = recorded();
+
+    // S-2 starts, then the fix lands and S-3 confirms it; S-2 records what it saw before.
+    s.start(SONNET);
+    s.fix(OPUS, 1);
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).fixedBy).toBe(SweepId.make("S-3"));
+    expect(s.record(SONNET, INJECTION, 1)).toBeNull();
+    expect(s.at(1).status).toBe("fixed");
+    expect(s.at(1).fixedBy).toBe(SweepId.make("S-3"));
+    expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
+    expect(s.log.findLast(DomainEvent.guards.VulnerabilityFound)?.reopens).toBe(false);
+
+    // The same session's next Sweep starts after S-3, so its find reopens it.
+    s.finish(SONNET);
+    s.start(SONNET);
+    s.record(SONNET, INJECTION);
+
+    expect(s.at(1).status).toBe("open");
+    expect(s.log.findLast(DomainEvent.guards.VulnerabilityFound)?.reopens).toBe(true);
+  });
 });
 
 describe("only the user dismisses", () => {
@@ -266,6 +291,17 @@ describe("recording", () => {
     // Disagreements are kept; the highest ranks.
     expect(s.at(1).severity).toBe("critical");
     expect(s.book.sweeps.get(s.at(1).credits[1]!.sweepId)?.found).toEqual([v(1)]);
+  });
+
+  test("a Sweep recording it again with a lower Severity keeps the higher one", () => {
+    const s = new Scenario();
+
+    s.start(OPUS);
+    s.record(OPUS, draft("SQL injection in the search route", "critical"));
+    s.record(OPUS, draft("SQL injection in the search route", "low"));
+
+    expect(s.at(1).severity).toBe("critical");
+    expect(s.at(1).credits.map((c) => c.severity)).toEqual(["critical"]);
   });
 
   test("a different flaw gets the next id", () => {
@@ -389,7 +425,7 @@ describe("duplicates merge", () => {
     expect(s.at(1).severity).toBe("critical");
   });
 
-  test("merging an Open record into a Dismissed one leaves it Open", () => {
+  test("the user merging an Open record into a Dismissed one reopens it", () => {
     const s = twice();
 
     s.send(USER, dismissing(1));
@@ -399,13 +435,108 @@ describe("duplicates merge", () => {
     expect(s.at(1).dismissal).toBeNull();
   });
 
-  test("merging a Dismissed record into an Open one keeps it Open", () => {
+  test("the user merging a Dismissed record into an Open one keeps it Open", () => {
     const s = twice();
 
     s.send(USER, dismissing(2));
     s.send(USER, merging(2, 1));
 
     expect(s.at(1).status).toBe("open");
+  });
+
+  test.each([
+    ["the Open record into the Dismissed one", 2, 1],
+    ["the Dismissed record into the Open one", 1, 2],
+  ])("an agent can't undo a dismissal by merging %s", (_name, from, into) => {
+    const s = twice();
+
+    s.send(USER, dismissing(1));
+
+    expect(s.send(SONNET, merging(from, into))).toBe("E-USER-ONLY");
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(2).status).toBe("open");
+    expect(listed(s.book)).toHaveLength(2);
+  });
+
+  /** V-1 Fixed (confirmed by S-3), and V-2 Open, last found by S-2 before that. */
+  const fixedAndOpen = () => {
+    const s = twice();
+
+    s.fix(OPUS, 1);
+    s.sweep(CODEX, [1]);
+
+    return s;
+  };
+
+  test.each([
+    ["an agent", SONNET, 2, 1],
+    ["an agent, the other way", SONNET, 1, 2],
+    ["the user", USER, 2, 1],
+  ])("%s can't reopen a Fixed record by merging an earlier Open one", (_name, by, from, into) => {
+    const s = fixedAndOpen();
+
+    expect(s.send(by, merging(from, into))).toBe("E-FIXED");
+    expect(s.at(1).status).toBe("fixed");
+    expect(s.at(2).status).toBe("open");
+  });
+
+  test.each([
+    ["into the Fixed record", 2, 1],
+    ["into itself, taking the Fixed record", 1, 2],
+  ])(
+    "an Open record a later Sweep found merges %s, and the result is Open",
+    (_name, from, into) => {
+      const s = fixedAndOpen();
+
+      // S-4 starts after S-3 confirmed the fix, and finds the flaw under its other title.
+      s.start(SONNET);
+      s.record(SONNET, draft("Search term is concatenated into SQL", "medium"));
+      s.finish(SONNET);
+
+      expect(s.send(SONNET, merging(from, into))).toBeNull();
+      expect(s.at(into).status).toBe("open");
+      expect(s.at(into).fixedBy).toBeNull();
+      expect(listed(s.book)).toHaveLength(1);
+    }
+  );
+
+  test("a Dismissed record and a Fixed one don't merge, even for the user", () => {
+    const s = fixedAndOpen();
+
+    s.send(USER, dismissing(2));
+
+    expect(s.send(USER, merging(2, 1))).toBe("E-NOT-OPEN");
+    expect(s.send(USER, merging(1, 2))).toBe("E-NOT-OPEN");
+    expect(s.at(1).status).toBe("fixed");
+    expect(s.at(2).status).toBe("dismissed");
+  });
+
+  test("two Dismissed records merge and stay Dismissed", () => {
+    const s = twice();
+
+    s.send(USER, dismissing(1));
+    s.send(USER, dismissing(2));
+
+    expect(s.send(SONNET, merging(2, 1))).toBeNull();
+    expect(s.at(1).status).toBe("dismissed");
+    expect(s.at(1).dismissal?.reason).toBe("false-positive");
+  });
+
+  test.each([
+    ["the Low record into the Critical one", 2, 1],
+    ["the Critical record into the Low one", 1, 2],
+  ])("one Sweep's two records keep the higher Severity when %s merges", (_name, from, into) => {
+    const s = new Scenario();
+
+    s.start(OPUS);
+    s.record(OPUS, draft("SQL injection in the search route", "critical"));
+    s.record(OPUS, draft("Search term is concatenated into SQL", "low"));
+
+    expect(s.send(OPUS, merging(from, into))).toBeNull();
+    expect(s.at(into).severity).toBe("critical");
+    expect(s.at(into).credits.map((c) => [String(c.sweepId), c.severity])).toEqual([
+      ["S-1", "critical"],
+    ]);
   });
 
   test("an agent may merge, and a dismissal still reaches the kept record by either id", () => {

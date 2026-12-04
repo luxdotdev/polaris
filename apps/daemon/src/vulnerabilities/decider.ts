@@ -8,6 +8,7 @@ import {
   Dismissal,
   DismissalProposal,
   DomainEvent,
+  reopensFixed,
   Sweep,
   SweepCredit,
   SweepId,
@@ -202,6 +203,8 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
           workspaceId: d.workspaceId,
           vulnerabilityId: target.id,
           sweepId: sweep.id,
+          // Fixed reopens only here, and only for a Sweep started after the one that fixed it.
+          reopens: reopensFixed(target, sweep.id),
           severity: draft.severity,
           locations: draft.locations,
           evidence: draft.evidence,
@@ -350,6 +353,47 @@ const reopen = (d: Deciding, command: Of<"Reopen">): Decision =>
       : refuse("E-ALREADY-OPEN", `${target.id} is already Open`, "Nothing to do.");
   });
 
+/**
+ * Whether the merge reopens `into`, or its refusal. A merge changes a status only as a
+ * reopening would: the user's for a Dismissed one, a later Sweep's find for a Fixed one.
+ */
+const mergeReopens = (d: Deciding, from: Vulnerability, into: Vulnerability) => {
+  const pair = [from, into];
+  const dismissed = pair.find((v) => v.status === "dismissed");
+  const fixed = pair.find((v) => v.status === "fixed");
+  const open = pair.find((v) => v.status === "open");
+
+  if (from.status === into.status) return Effect.succeed(false);
+
+  if (dismissed !== undefined && !VulnerabilityCaller.$is("User")(d.caller))
+    return refuse(
+      "E-USER-ONLY",
+      `${dismissed.id} is Dismissed; only the user can merge it with a Vulnerability that isn't`,
+      `Leave them apart and say they are one flaw; the user reopens ${dismissed.id} or merges them.`
+    );
+
+  if (dismissed !== undefined && fixed !== undefined)
+    return refuse(
+      "E-NOT-OPEN",
+      `${dismissed.id} is Dismissed and ${fixed.id} is Fixed; merged, one of them would change status`,
+      `Reopen ${dismissed.id} first.`
+    );
+
+  // Open with Fixed: only when a Sweep started after the fix was confirmed found the Open one.
+  if (
+    fixed !== undefined &&
+    open !== undefined &&
+    !open.credits.some((credit) => reopensFixed(fixed, credit.sweepId))
+  )
+    return refuse(
+      "E-FIXED",
+      `${fixed.id} is Fixed, and no Sweep started after ${fixed.fixedBy ?? "its fix"} found ${open.id}; merging would reopen it`,
+      `If the flaw is still there, record it in a new Sweep with known: "${fixed.id}"; then merge.`
+    );
+
+  return Effect.succeed(into.status !== "open");
+};
+
 const merge = (d: Deciding, command: Of<"Merge">): Decision =>
   Effect.gen(function* () {
     const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
@@ -377,6 +421,7 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
         workspaceId: d.workspaceId,
         from: from.id,
         into: into.id,
+        reopens: yield* mergeReopens(d, from, into),
         sessionId,
       }),
     ];

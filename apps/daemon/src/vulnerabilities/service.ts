@@ -3,6 +3,7 @@
  * against the Workspace's book, and the reads and feed Clients and agent tools use.
  */
 import {
+  canonicalModel,
   type CommandId,
   NotFound,
   RiskSummaryRef,
@@ -144,7 +145,9 @@ export class Vulnerabilities extends Context.Service<
           caller: VulnerabilityCaller.Agent({
             sessionId,
             harness: session.harness,
-            model: session.model,
+            // What the session is set to run on: no driver reports the Model it ran on
+            // (ENG-1099), so the rules count a default or an alias as unknown (`compareModels`).
+            model: canonicalModel(session.model) === null ? null : session.model,
           }),
         };
       });
