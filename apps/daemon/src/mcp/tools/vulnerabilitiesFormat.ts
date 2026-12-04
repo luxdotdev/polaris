@@ -26,7 +26,7 @@ export const runner = (on: {
   return `${on.harness ?? "no harness"} · ${on.model ?? "model not known"}`;
 };
 
-const where = (location: VulnerabilityLocation) =>
+export const where = (location: VulnerabilityLocation) =>
   VulnerabilityLocation.match(location, {
     Code: ({ path, lines }) => {
       if (lines === null) return path;
@@ -107,14 +107,14 @@ export const outcomes = (book: VulnerabilityBook, sweep: Sweep) =>
     return [`${id}: stays Open; ${check === "verified" ? "it was found again" : stillOpen(check)}`];
   });
 
-const attachment = (item: EvidenceAttachment) =>
+export const attachment = (item: EvidenceAttachment) =>
   EvidenceAttachment.match(item, {
     Test: ({ path, name }) => `  test ${path}${name === null ? "" : ` (${name})`}`,
     Repro: ({ command, output }) => `  $ ${command}\n${output}`,
     Transcript: ({ excerpt }) => `  transcript: ${excerpt}`,
   });
 
-const link = (item: VulnerabilityLink) =>
+export const link = (item: VulnerabilityLink) =>
   VulnerabilityLink.match(item, {
     Session: ({ sessionId }) => `session ${sessionId}`,
     Commit: ({ sha }) => `commit ${sha}`,
