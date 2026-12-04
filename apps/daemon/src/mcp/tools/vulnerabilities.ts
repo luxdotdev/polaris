@@ -90,6 +90,9 @@ const FINISH =
 const QUERY =
   "Read this workspace's Vulnerabilities, ranked by severity, then Proved before Reasoned. status is open (default), fixed, dismissed or all; path keeps those with a location containing it; id opens one in full (description, attack scenario, evidence, fixes, who found it); sweep opens one Sweep's coverage. Read it before fixing a flaw, and before a Sweep to see what is known.";
 
+const IMPORT =
+  "Import a scanner's report as a finished Sweep: a SARIF 2.1.0 file (Semgrep, CodeQL, any emitter), a Codex Security findings.json, or a Codex Security scan directory (~/.codex/state/plugins/codex-security/scans/<repo>/<scan>). path is in this workspace, your working directory or the Codex Security scans; relative to your working directory. Results already recorded are credited, not duplicated; importing the same report again changes nothing. Suppressions become dismissal proposals for the user. An imported Sweep never makes a Vulnerability Fixed.";
+
 const DEFAULT_LIMIT = 30;
 
 type Failure = VulnerabilityRefused | NotFound | ServiceError;
@@ -468,6 +471,54 @@ const finish = (caller: ToolCaller, sessions: SessionTools) =>
       })
   );
 
+const ImportInput = Schema.Struct({
+  path: Line.annotate({
+    description: "A .sarif or findings.json file, or a Codex Security scan directory.",
+  }),
+});
+
+const importTool = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "vulnerabilities_import", description: IMPORT, schema: ImportInput, epoch: "none" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+
+        const done = yield* tools
+          .importReport(caller.sessionId, id, input.path)
+          .pipe(Effect.mapError(failed));
+
+        const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
+        const sweep = done.sweep;
+
+        if (done.alreadyImported)
+          return text([
+            `This report was imported before as Sweep ${sweep.id}; nothing changed.`,
+            `Next: Read it with vulnerabilities { sweep: "${sweep.id}" }.`,
+          ]);
+
+        const proposed = listed(book).filter(
+          (v) => sweep.found.includes(v.id) && v.proposedDismissal?.sessionId === caller.sessionId
+        );
+
+        return text([
+          `Imported as Sweep ${sweep.id} (${runner(sweep)}): ${done.recorded.length} new, ${done.foundAgain.length} found again, ${done.skipped} results skipped (not a failure, or no location), ${sweep.noLongerFound.length} no longer found.`,
+          ...listing(
+            sweep.found.flatMap((vid) => resolveVulnerability(book, vid) ?? []),
+            DEFAULT_LIMIT
+          ),
+          ...(proposed.length === 0
+            ? []
+            : [
+                `Suppressed in the report, proposed for dismissal: ${proposed.map((v) => v.id).join(", ")}.`,
+              ]),
+          "Next: Check the new ones in the code; prove or fix them with vulnerability_update.",
+        ]);
+      })
+  );
+
 const QueryInput = Schema.Struct({
   status: Schema.optionalKey(Schema.Union([VulnerabilityStatus, Schema.Literal("all")])),
   path: Schema.optionalKey(Line),
@@ -565,4 +616,5 @@ export const vulnerabilityTools = (
   update(caller, sessions),
   finish(caller, sessions),
   query(caller, sessions),
+  importTool(caller, sessions),
 ];

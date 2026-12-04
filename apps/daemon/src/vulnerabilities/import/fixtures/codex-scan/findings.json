@@ -1,0 +1,62 @@
+{
+  "documentType": "codex-security.findings",
+  "schemaVersion": "1.0",
+  "scanId": "00000000-0000-4000-8000-000000000001",
+  "findings": [
+    {
+      "findingId": "finding-0001",
+      "occurrenceId": "occurrence-0001",
+      "ruleId": "codex-security/missing-authorization",
+      "title": "Invoice export skips the tenant check",
+      "summary": "GET /invoices/:id/export loads the invoice by id alone, so any signed-in user exports another tenant's invoice.",
+      "severity": { "level": "high", "rationale": "Cross-tenant read of billing data." },
+      "confidence": { "level": "high" },
+      "taxonomy": { "category": "authorization", "cwe": ["CWE-862"] },
+      "locations": [
+        { "path": "src/routes/invoices.ts", "startLine": 31, "endLine": 38, "role": "sink" },
+        { "path": "src/auth/tenant.ts", "startLine": 5, "endLine": 9, "role": "expected_control" }
+      ],
+      "codeEvidence": [
+        {
+          "id": "ev-1",
+          "path": "src/routes/invoices.ts",
+          "startLine": 31,
+          "endLine": 33,
+          "code": "const invoice = await db.invoices.find(req.params.id);"
+        }
+      ],
+      "attackPath": {
+        "summary": "A signed-in user of tenant A requests /invoices/<id of tenant B>/export and receives the PDF."
+      },
+      "remediation": "Load the invoice by id and the caller's tenant id together.",
+      "fingerprints": {
+        "algorithm": "codex-security/v1",
+        "primary": "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "validation": {
+        "status": "validated",
+        "method": "Ran the route against a two-tenant fixture.",
+        "summary": "Tenant A received tenant B's invoice."
+      }
+    },
+    {
+      "findingId": "finding-0002",
+      "occurrenceId": "occurrence-0002",
+      "ruleId": "codex-security/unbounded-upload",
+      "title": "Avatar upload has no size limit",
+      "summary": "The avatar route buffers the whole request body before checking it.",
+      "severity": { "level": "low" },
+      "taxonomy": { "category": "resource exhaustion", "cwe": ["CWE-770"] },
+      "locations": [{ "path": "src/routes/avatar.ts", "startLine": 12, "endLine": 14 }],
+      "attackPath": {
+        "summary": "A signed-in user uploads a very large body and exhausts memory."
+      },
+      "remediation": "Stream the body with a byte limit.",
+      "fingerprints": {
+        "algorithm": "codex-security/v1",
+        "primary": "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000002"
+      },
+      "validation": {}
+    }
+  ]
+}

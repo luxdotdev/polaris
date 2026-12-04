@@ -15,8 +15,16 @@ import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
 
 const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
 
-export const runner = (on: { readonly harness: string; readonly model: string | null }) =>
-  `${on.harness} · ${on.model ?? "model not known"}`;
+export const runner = (on: {
+  readonly harness: string | null;
+  readonly model: string | null;
+  readonly source?: Sweep["source"];
+}) => {
+  if (on.source !== undefined && on.source !== null)
+    return `imported from ${on.source.tool}${on.source.version === null ? "" : ` ${on.source.version}`}`;
+
+  return `${on.harness ?? "no harness"} · ${on.model ?? "model not known"}`;
+};
 
 export const where = (location: VulnerabilityLocation) =>
   VulnerabilityLocation.match(location, {
@@ -51,12 +59,21 @@ export const dismissalLine = (v: Vulnerability) => {
   if (v.dismissal === null) return null;
   const note = v.dismissal.note === null ? "" : `: ${v.dismissal.note}`;
 
-  return `Dismissed by the user as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
+  const by =
+    v.dismissal.imported === null
+      ? "the user"
+      : `the user's import of a ${v.dismissal.imported.tool} suppression`;
+
+  return `Dismissed by ${by} as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
 };
 
 /** Why a Sweep that no longer finds an Open Vulnerability left it Open. */
 export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
   Match.value(check).pipe(
+    Match.when(
+      "imported",
+      () => "this Sweep is an imported report, which never confirms a fix; an agent's Sweep must"
+    ),
     Match.when(
       "no-fix",
       () =>
