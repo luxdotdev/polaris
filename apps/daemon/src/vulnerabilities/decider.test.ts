@@ -511,6 +511,25 @@ describe("duplicates merge", () => {
     expect(s.at(2).status).toBe("dismissed");
   });
 
+  test.each([
+    ["the later-confirmed record into the earlier one", 2, 1],
+    ["the earlier-confirmed record into the later one", 1, 2],
+  ])("two Fixed records merged keep the later confirming Sweep: %s", (_name, from, into) => {
+    const s = fixedAndOpen();
+
+    // S-4 starts; then V-2 is fixed and S-5 confirms it. S-4 looked before that.
+    s.start(SONNET);
+    s.fix(OPUS, 2);
+    s.sweep(CODEX, [2]);
+
+    expect(s.at(2).fixedBy).toBe(SweepId.make("S-5"));
+    expect(s.send(OPUS, merging(from, into))).toBeNull();
+    expect(s.at(into).status).toBe("fixed");
+    expect(s.at(into).fixedBy).toBe(SweepId.make("S-5"));
+    expect(s.record(SONNET, INJECTION, into)).toBeNull();
+    expect(s.at(into).status).toBe("fixed");
+  });
+
   test("two Dismissed records merge and stay Dismissed", () => {
     const s = twice();
 
