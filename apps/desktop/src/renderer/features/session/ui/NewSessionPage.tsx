@@ -280,7 +280,11 @@ export const NewSessionPage = ({
   const harness = chosen;
   // No Harness chosen (none ready, or still checking): a neutral composer, never @claude.
   const hue: Harness | null = harness ?? option?.kind ?? null;
-  const canSubmit = !busy && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+
+  // A gated saved Model waits for the listing that says whether the account can run it.
+  const canSubmit =
+    !busy && !gated.waiting && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+
   const shown = resolvePlacement(where, ui.draft, sessionId, prefs.branchPrefix);
 
   const whereMenu = { host, hostKey, workspaceId, draft: ui.draft };
@@ -288,7 +292,7 @@ export const NewSessionPage = ({
   const submit = () => {
     const commands = commandsFor(sessionId, workspaceId, choices, sent);
 
-    if (busy || commands === null) return;
+    if (!canSubmit || commands === null) return;
     setBusy(true);
     void sendAll(hostKey, commands).then((started) => {
       setBusy(false);

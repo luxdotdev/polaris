@@ -16,7 +16,7 @@ export {
 
 export { limitAge } from "./model/limits.ts";
 
-export { useGrantedChoice } from "./granted.ts";
+export { gateModel, useGrantedChoice, useModelGate } from "./granted.ts";
 
 export {
   choose,

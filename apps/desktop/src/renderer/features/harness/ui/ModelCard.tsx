@@ -127,7 +127,9 @@ export interface ModelsWellProps {
   readonly shown: string | null;
   readonly access: AccessData;
   /** The remembered filter; left out when the Harness lists no security Model. */
-  readonly filter?: { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void };
+  readonly filter?:
+    | { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void }
+    | undefined;
   readonly note?: string | undefined;
   readonly blocked?: string | undefined;
   readonly loading: boolean;

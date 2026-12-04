@@ -4,8 +4,12 @@ import {
   type AccessData,
   accessBadge,
   chipBadge,
+  awaitingAccess,
   filterModels,
   grantedChoice,
+  type Listing,
+  refusal,
+  UNKNOWN_ACCESS,
   unavailableReason,
 } from "./security.ts";
 
@@ -84,29 +88,95 @@ test("the Security filter keeps only security-focused Models, in the Harness's o
   expect(filterModels("all", listed)).toEqual(listed);
 });
 
+const listing = (
+  models: ReadonlyArray<ModelData>,
+  a: AccessData,
+  state: Listing["state"] = "answered"
+): Listing => ({ models, access: a, state });
+
+describe("the access check every Model send goes through", () => {
+  test.each([
+    [
+      "Daybreak Blue, not granted",
+      [sol, daybreak],
+      daybreak.id,
+      access("notGranted", "unknown"),
+      "Daybreak",
+    ],
+    // codex/models.ts reports notGranted exactly when the catalog leaves the row out.
+    [
+      "Daybreak Blue missing from the catalog, not granted",
+      [sol],
+      daybreak.id,
+      access("notGranted", "unknown"),
+      "Daybreak",
+    ],
+    [
+      "Mythos the listing didn't grant",
+      [opus, haiku],
+      mythos.id,
+      access("unknown", "unknown"),
+      "Mythos",
+    ],
+    [
+      "Claude Code's mythos alias, not granted",
+      [opus],
+      "mythos",
+      access("unknown", "unknown"),
+      "Mythos",
+    ],
+    ["Daybreak Blue, granted", [sol], daybreak.id, access("granted", "unknown"), null],
+    ["Daybreak Blue, unknown", [sol], daybreak.id, access("unknown", "unknown"), null],
+    ["Mythos with CVP", [mythos], mythos.id, access("unknown", "granted"), null],
+    ["a Model with no gate", [sol, daybreak], sol.id, access("notGranted", "unknown"), null],
+    ["the Harness default", [sol], null, access("notGranted", "unknown"), null],
+  ])("%s", (_, models, id, a, refused) => {
+    const reason = refusal(listing(models, a), id);
+
+    expect(reason === null ? null : reason.split(" ")[0]).toBe(refused);
+  });
+
+  test.each(["loading", "failed"] as const)(
+    "a %s listing leaves Mythos to the Daemon, and only loading holds a send",
+    (state) => {
+      expect(refusal(listing([], access("unknown", "unknown"), state), mythos.id)).toBeNull();
+      expect(awaitingAccess(listing([], UNKNOWN_ACCESS, state), daybreak.id)).toBe(
+        state === "loading"
+      );
+      expect(awaitingAccess(listing([], UNKNOWN_ACCESS, state), sol.id)).toBe(false);
+    }
+  );
+});
+
 describe("a saved Model the account can't run", () => {
   const codex = [{ ...sol, isDefault: true }, daybreak];
   const saved = { model: daybreak.id, effort: "high" };
 
-  test("gives way to the Harness default, saying why", () => {
-    expect(grantedChoice("codex", saved, codex, access("notGranted", "unknown"))).toEqual({
-      choice: { model: sol.id, effort: null },
-      note: "Daybreak access isn't granted for this ChatGPT account, so this session starts on gpt-6.1-sol.",
-    });
+  test.each([
+    ["listed", codex],
+    ["missing from the catalog", [{ ...sol, isDefault: true }]],
+  ])("gives way to the Harness default, saying why, when %s", (_, models) => {
+    expect(grantedChoice("codex", saved, listing(models, access("notGranted", "unknown")))).toEqual(
+      {
+        choice: { model: sol.id, effort: null },
+        note: "Daybreak access isn't granted for this ChatGPT account, so this session starts on gpt-6.1-sol.",
+      }
+    );
   });
 
   test.each([
     ["Daybreak granted", access("granted", "unknown")],
     ["Daybreak unknown: the Harness decides", access("unknown", "unknown")],
   ])("is kept with %s", (_, a) => {
-    expect(grantedChoice("codex", saved, codex, a)).toEqual({ choice: saved, note: null });
+    expect(grantedChoice("codex", saved, listing(codex, a))).toEqual({ choice: saved, note: null });
   });
 
   test("never falls back to a refused default", () => {
     const daybreakFirst = [{ ...daybreak, isDefault: true }, sol];
 
     expect(
-      grantedChoice("codex", saved, daybreakFirst, access("notGranted", "unknown")).choice?.model
+      grantedChoice("codex", saved, listing(daybreakFirst, access("notGranted", "unknown"))).choice
+        ?.model
     ).toBe(sol.id);
   });
 });
