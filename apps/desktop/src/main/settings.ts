@@ -99,7 +99,24 @@ export const Settings = Schema.Struct({
 
 export type Settings = typeof Settings.Type;
 
-const decodeSettings = Schema.decodeUnknownOption(Schema.fromJsonString(Settings));
+/** The file as stored: `views` is checked on its own, so a bad one can't cost the rest. */
+const SettingsFile = Schema.fromJsonString(
+  Settings.mapFields((fields) => ({ ...fields, views: Schema.optionalKey(Schema.Unknown) }))
+);
+
+const decodeFile = Schema.decodeUnknownOption(SettingsFile);
+
+const validViews = Schema.is(ClientSettingFields.views);
+
+/** A bad stored `views` falls back to its default alone; the rest of the file still loads. */
+const keepValidViews = ({ views, ...rest }: typeof SettingsFile.Type, path: string): Settings => {
+  if (views === undefined) return rest;
+
+  if (validViews(views)) return { ...rest, views };
+  console.warn(`polaris: ignoring invalid views in ${path}`);
+
+  return rest;
+};
 
 export const settingsPath = (userData: string) => join(userData, "settings.json");
 
@@ -107,7 +124,11 @@ export const settingsPath = (userData: string) => join(userData, "settings.json"
 export const readSettings = (path: string): Settings => {
   if (!existsSync(path)) return {};
 
-  return Option.getOrElse(decodeSettings(readFileSync(path, "utf8")), () => {
+  const settings = Option.map(decodeFile(readFileSync(path, "utf8")), (file) =>
+    keepValidViews(file, path)
+  );
+
+  return Option.getOrElse(settings, () => {
     console.warn(`polaris: ignoring invalid settings at ${path}`);
 
     return {};
