@@ -49,7 +49,22 @@ test("Full-stack is chosen by default, with six of eight views in the title bar"
   expect(checked()).toEqual(["Full-stack"]);
   expect(view.getByText("6 of 8 in the title bar")).toBeTruthy();
   expect(toggle("Vulnerabilities").getAttribute("aria-checked")).toBe("false");
-  expect(view.getByText("Hiding a view never takes its tools from agents")).toBeTruthy();
+  // The tools line is the Views card's footer only, not the page's subtitle.
+  expect(view.getAllByText(/never takes its tools from agents/i)).toHaveLength(1);
+});
+
+test("Custom is a dashed tile with no radio until a view is edited", () => {
+  const { preset, toggle } = page();
+  const custom = () => preset("Custom");
+  const mark = () => custom().querySelectorAll(".rounded-full.border, .bg-text-strong");
+
+  expect(custom().className).toContain("border-dashed");
+  expect(mark()).toHaveLength(0);
+
+  act(() => void fireEvent.click(toggle("Traces")));
+
+  expect(custom().className).not.toContain("border-dashed");
+  expect(mark()).toHaveLength(1);
 });
 
 test("a preset fills in the views once and saves them as a Client Setting", () => {

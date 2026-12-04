@@ -53,7 +53,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "views",
         title: "Views",
-        blurb: `Which views sit in the title bar on ${clientCopy().machine}. Hiding one never takes its tools from agents.`,
+        blurb: `Which views sit in the title bar on ${clientCopy().machine}.`,
         keywords: [
           "view preset",
           "preset",

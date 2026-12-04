@@ -99,9 +99,11 @@ interface TileProps {
   readonly count: number;
   readonly selected: boolean;
   readonly kicker?: string;
+  /** False for Custom until a view is edited: a dashed tile with no radio. */
+  readonly radio?: boolean;
 }
 
-const TileBody = ({ name, caption, count, selected, kicker }: TileProps) => (
+const TileBody = ({ name, caption, count, selected, kicker, radio = true }: TileProps) => (
   <>
     <span className="border-hairline grid h-16 place-items-center border-b">
       <MiniSwitch count={count} />
@@ -114,7 +116,7 @@ const TileBody = ({ name, caption, count, selected, kicker }: TileProps) => (
         </span>
         <span className="text-caption text-text-subtle">{caption}</span>
       </span>
-      <RadioMark selected={selected} />
+      {radio ? <RadioMark selected={selected} /> : null}
     </span>
   </>
 );
@@ -165,6 +167,7 @@ const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
           caption={customCaption(views)}
           count={visibleViews(views).length}
           selected={custom}
+          radio={custom}
         />
       </div>
     </div>
