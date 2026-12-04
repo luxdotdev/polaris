@@ -23,6 +23,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { finding, refusal } from "../decision.ts";
 import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
+import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService, type WorktreeSetupUntrusted } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
 import type { WorkerPreparation } from "../transfers/prepareWorkers.ts";
@@ -85,8 +86,10 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
 
   const existing = model.sessions.get(sessionId)?.session;
 
+  const pair = pairSelection(input.task);
+
   const selection = selectWorker(
-    Predicate.isTagged(input.placement, "New") ? input.placement.selection : null,
+    pair ?? (Predicate.isTagged(input.placement, "New") ? input.placement.selection : null),
     input.task.suggested,
     taskDefaults(input.graph, input.task),
     existing ?? lead ?? BUILT_IN
@@ -95,6 +98,20 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
   if (existing?.state === "archived")
     return yield* refusal(model.constellations.get(input.graph.id), [
       finding("E-SESSION", "The selected Session is archived", "Choose an active Session."),
+    ]);
+
+  // A pair is compared as its Harness and Model: a reused Session must be running on them.
+  if (
+    pair !== null &&
+    existing !== undefined &&
+    (existing.harness !== pair.harness || existing.model !== pair.model)
+  )
+    return yield* refusal(model.constellations.get(input.graph.id), [
+      finding(
+        "E-SWEEP-PAIR",
+        `${input.task.id} sweeps on ${pair.harness} ${pair.model}, but Session ${existing.id} runs ${existing.harness} ${existing.model ?? "on its default Model"}`,
+        `Dispatch ${input.task.id} to a new Session, or to one already on ${pair.harness} ${pair.model}.`
+      ),
     ]);
 
   const ceiling = lead?.permissionMode ?? input.leadPermissionMode ?? null;

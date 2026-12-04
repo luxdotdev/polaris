@@ -1,6 +1,7 @@
 import {
   type AttemptId,
   AttemptProgress,
+  type TaskId,
   ConstellationProposal,
   type WorkerLiveness,
   type ConstellationEvent,
@@ -18,12 +19,20 @@ import {
   stampKey,
 } from "../store/constellation.ts";
 import type { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
 import { finding, refusal } from "./decision.ts";
 import type { BranchStatusService } from "./transfers/branches.ts";
 import type { ConstellationLivenessService } from "./liveness.ts";
 import { canReadLogbook } from "./logbook/access.ts";
 import { enrichProjections } from "./projections.ts";
-import { canRead } from "./service.ts";
+import { canRead, visibilityOf } from "./service.ts";
+import {
+  seenProjections,
+  seenRecord,
+  withheldAttempts,
+  withheldEvent,
+  withheldTasks,
+} from "./sweeps/index.ts";
 
 /** The owner's journal a fresh subscriber needs besides the graph. */
 const journalOf = (record: ConstellationRecord) => ({
@@ -59,6 +68,61 @@ const mayReceive = (
 ) =>
   !Predicate.isTagged(event, "LogbookNoted") ||
   (record !== undefined && canReadLogbook(binding, record, event.taskId));
+
+/**
+ * What `binding` is not sent of the graph as `model` has it: a pair's worker of running paired
+ * Sweeps gets nothing of its sibling pairs (ENG-1102). Nothing is held from the user or the Lead.
+ */
+const heldFrom = (model: ReadModel, binding: ConstellationBinding, id: ConstellationId) => {
+  const record = model.constellations.get(id);
+  const visibility = visibilityOf(model, binding);
+
+  const tasks = record === undefined ? new Set<TaskId>() : withheldTasks(visibility, record);
+
+  return {
+    visibility,
+    tasks,
+    attempts: record === undefined ? new Set<AttemptId>() : withheldAttempts(record, tasks),
+    event: (event: ConstellationEvent) =>
+      record !== undefined && withheldEvent(record, tasks, event),
+  };
+};
+
+/** Liveness and branch updates, without a sibling pair's for a session's binding. */
+const unheld = <A extends { readonly attemptId: AttemptId }>(
+  store: EventStore["Service"],
+  binding: ConstellationBinding,
+  id: ConstellationId,
+  updates: Stream.Stream<A>
+): Stream.Stream<A> =>
+  binding.kind === "session"
+    ? updates.pipe(
+        Stream.mapEffect((update) =>
+          Effect.map(store.model, (model) =>
+            heldFrom(model, binding, id).attempts.has(update.attemptId) ? [] : [update]
+          )
+        ),
+        Stream.flatMap((items) => Stream.fromIterable(items))
+      )
+    : updates;
+
+/** Each Attempt's liveness and fetched branch as a subscriber starts, without the held ones. */
+const current = (
+  facts: ReadonlyMap<AttemptId, WorkerLiveness>,
+  fetched: ReadonlySet<AttemptId>,
+  held: ReadonlySet<AttemptId>
+): ReadonlyArray<ConstellationStreamItem> => [
+  ...[...facts].flatMap(([attemptId, value]) =>
+    held.has(attemptId)
+      ? []
+      : [ConstellationStreamItem.cases.LivenessChanged.make({ attemptId, liveness: value })]
+  ),
+  ...[...fetched].flatMap((attemptId) =>
+    held.has(attemptId)
+      ? []
+      : [ConstellationStreamItem.cases.BranchFetched.make({ attemptId, branchFetched: true })]
+  ),
+];
 
 /** Subscribe before the cut, replay at the cut, then send only committed events beyond it. */
 export const subscribeConstellation = (
@@ -100,6 +164,7 @@ export const subscribeConstellation = (
           ),
         ]);
       const cut = Seq.make(model.sequence);
+      const held = heldFrom(model, binding, id);
 
       const facts =
         liveness === undefined
@@ -115,9 +180,12 @@ export const subscribeConstellation = (
         head.push(
           ConstellationStreamItem.cases.Snapshot.make({
             sequence: cut,
-            constellation: record.graph,
-            projections: enrichProjections(record, facts, { fetchedAttempts: fetched }),
-            ...journalOf(record),
+            constellation: seenRecord(held.visibility, record).graph,
+            projections: seenProjections(
+              held.tasks,
+              enrichProjections(record, facts, { fetchedAttempts: fetched })
+            ),
+            ...journalOf(seenRecord(held.visibility, record)),
           })
         );
       else {
@@ -136,7 +204,12 @@ export const subscribeConstellation = (
         for (const envelope of replay) {
           const event = graphEvent(envelope.event);
 
-          if (event !== null && decodes(event) && mayReceive(binding, record, event))
+          if (
+            event !== null &&
+            decodes(event) &&
+            mayReceive(binding, record, event) &&
+            !held.event(event)
+          )
             head.push(
               ConstellationStreamItem.cases.Event.make({
                 envelope: {
@@ -152,16 +225,7 @@ export const subscribeConstellation = (
 
       head.push(ConstellationStreamItem.cases.Synchronized.make({ sequence: cut }));
 
-      head.push(
-        ...[...facts].map(([attemptId, value]) =>
-          ConstellationStreamItem.cases.LivenessChanged.make({ attemptId, liveness: value })
-        )
-      );
-
-      for (const attemptId of fetched)
-        head.push(
-          ConstellationStreamItem.cases.BranchFetched.make({ attemptId, branchFetched: true })
-        );
+      head.push(...current(facts, fetched, held.attempts));
 
       const live = subscription.pipe(
         Stream.mapEffect(
@@ -172,11 +236,13 @@ export const subscribeConstellation = (
 
             if (event === null || !decodes(event)) return [];
 
-            // Only a note needs the graph as it stands now: who works which Task changes.
-            if (Predicate.isTagged(event, "LogbookNoted")) {
-              const current = (yield* store.model).constellations.get(id);
+            // A session's binding needs the graph as it stands now: who works which Task changes.
+            if (binding.kind === "session") {
+              const current = yield* store.model;
 
-              if (!mayReceive(binding, current, event)) return [];
+              if (!mayReceive(binding, current.constellations.get(id), event)) return [];
+
+              if (heldFrom(current, binding, id).event(event)) return [];
             }
 
             return [
@@ -196,7 +262,10 @@ export const subscribeConstellation = (
 
       return Stream.concat(
         Stream.fromIterable(head),
-        Stream.merge(Stream.merge(live, liveLiveness), liveBranches)
+        Stream.merge(
+          Stream.merge(live, unheld(store, binding, id, liveLiveness)),
+          unheld(store, binding, id, liveBranches)
+        )
       );
     })
   );

@@ -30,6 +30,23 @@ credits and reopens as any Sweep, but confirms no fix: a pattern matcher stops f
 agent reshaped to evade it, and Codex Security runs on a Harness its report doesn't name, so neither
 is the independent check Fixed needs. GitHub's "absent means fixed" is therefore not mirrored.
 
+Paired Sweeps (ENG-1088) compare several agents' Sweeps of one scope. Each pair is its own
+Constellation Task under the review Task, so a Constellation still runs one Attempt per Task and
+every pair has its own Claim, worktree and worker slot; N Attempts on one Task would have changed
+what a Task's state, Claim and review mean. The pairing is stamped on the Sweep from the graph when
+it starts, so the comparison survives later edits to the graph and no agent can claim a side. What
+the pairs agree on is derived by a pure function over records the feed already carries, like
+`checkFix`, and is never stored or sent.
+
+The pairs share the Workspace's one book of Vulnerabilities, so that a flaw both find is one
+record with two credits. Independence is therefore a rule about reading (ENG-1102): while a review
+Task runs, the Daemon serves a pair's worker the book, the graph and the Host's sessions without
+what only its sibling pairs produced, from one function every agent surface asks
+(`pairingVisibility`). A store per pair would have kept them apart by construction, but then a
+repeat is two records someone must merge, and the merge is where agreement could be forged. The
+history rule is strict on purpose: a pair's worker reads its own sessions and no other, the Lead's
+included, since a Lead's Turns quote the other pair's Claims and status.
+
 Each Vulnerability tool answers the agent in text and, beside it, Clients in a typed view
 (`VulnerabilityToolView`) in the MCP result's `_meta` under `polaris/vulnerabilities`. A conversation
 row reads only that view and the call's input, never the text: an agent writes titles, and a title
