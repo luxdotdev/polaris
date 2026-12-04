@@ -7,7 +7,6 @@ import { closeSync, constants, fstatSync, openSync, read } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect, Schema } from "effect";
-import { openPinned } from "../../languages/media/native.ts";
 import { IMPORT_LIMITS, importRefused } from "./report.ts";
 
 const FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -89,8 +88,11 @@ const openAnywhere: Opener = (path) => {
 
 const OUTSIDE = "is outside this session's workspace and the Codex Security scans";
 
+/** `openat` beneath a held directory; loaded on an agent's first import, not at startup. */
+type OpenPinned = typeof import("../../languages/media/native.ts").openPinned;
+
 const openBeneath =
-  (anchors: ReadonlyArray<Anchor>): Opener =>
+  (anchors: ReadonlyArray<Anchor>, openPinned: OpenPinned): Opener =>
   (path) => {
     const place = placeOf(anchors, path);
 
@@ -270,7 +272,9 @@ const openerFor = async (roots: ReadonlyArray<string> | null, absolute: string) 
 
   if (placeOf(anchors, absolute) === null) throw new Unreadable(`it ${OUTSIDE}`);
 
-  return openBeneath(anchors);
+  const { openPinned } = await import("../../languages/media/native.ts");
+
+  return openBeneath(anchors, openPinned);
 };
 
 /** The import's files and the sha256 of all they hold, or why nothing is imported. */
