@@ -6,9 +6,10 @@
  * leaves the detached shared server behind. That costs one short process
  * (~0.5 s) plus whatever Codex fetches to answer; no thread is started.
  */
-import { Model } from "@polaris/protocol";
+import { type DaybreakAccess, Model, ModelAccess } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import type { HarnessError } from "../HarnessDriver.ts";
+import type { HarnessError, ModelListing } from "../HarnessDriver.ts";
+import { accessDenied, DAYBREAK_BLUE, gateOf, isSecurityModel } from "../modelAccess.ts";
 import * as P from "./protocol.ts";
 import { connectAppServer } from "./AppServer.ts";
 import {
@@ -30,12 +31,14 @@ export const toModel = (model: CodexModel): Model =>
     efforts: model.supportedReasoningEfforts.map((option) => option.reasoningEffort),
     defaultEffort: model.defaultReasoningEffort,
     isDefault: model.isDefault,
+    security: isSecurityModel(model.model),
+    gate: gateOf(model.model),
   });
 
 /** Every page of `model/list`, without the Models Codex hides from its own picker. */
-const listPages = (conn: RpcConnection) =>
+export const listRows = (conn: RpcConnection) =>
   Effect.gen(function* () {
-    const models: Array<Model> = [];
+    const rows: Array<CodexModel> = [];
     let cursor: string | null = null;
 
     do {
@@ -44,12 +47,43 @@ const listPages = (conn: RpcConnection) =>
 
       if (Option.isNone(page))
         return yield* codexError("Unexpected model/list response from Codex");
-      models.push(...page.value.data.filter((m) => !m.hidden).map(toModel));
+      rows.push(...page.value.data.filter((m) => !m.hidden));
       cursor = page.value.nextCursor;
     } while (cursor !== null);
 
-    return models;
+    return rows;
   });
+
+/** codex 0.172's `DaybreakAvailability` values that mean the caller can't use it. */
+const UNAVAILABLE: ReadonlySet<string> = new Set(["enrollmentRequired", "unavailableForModel"]);
+
+/** Daybreak Blue's row decides; without it, a catalog that reports programs hasn't granted it. */
+export const daybreakAccess = (rows: ReadonlyArray<CodexModel>): DaybreakAccess => {
+  const row = rows.find((model) => model.model === DAYBREAK_BLUE);
+
+  if (row === undefined)
+    return rows.some((model) => model.availableAccessPrograms != null) ? "notGranted" : "unknown";
+  const programs = row.availableAccessPrograms;
+
+  if (programs == null) return "unknown";
+  const blocked = UNAVAILABLE.has(programs.daybreakAvailability ?? "");
+
+  return programs.cyber.includes("daybreakBlue") && !blocked ? "granted" : "notGranted";
+};
+
+/** Refuses Daybreak Blue when the account's catalog says Daybreak isn't granted; unknown passes. */
+export const requireDaybreak = (conn: RpcConnection, model: string) =>
+  Effect.flatMap(listRows(conn), (rows) =>
+    daybreakAccess(rows) === "notGranted"
+      ? Effect.fail(accessDenied("codex", model, "daybreak"))
+      : Effect.void
+  );
+
+const listPages = (conn: RpcConnection): Effect.Effect<ModelListing, HarnessError> =>
+  Effect.map(listRows(conn), (rows) => ({
+    models: rows.map(toModel),
+    access: new ModelAccess({ daybreak: daybreakAccess(rows), cvp: "unknown" }),
+  }));
 
 export interface ListingConfig {
   readonly codexPath: string | null;
@@ -94,6 +128,11 @@ export const askAppServer = <A>(
   );
 };
 
+export const listCodexModelAccess = (
+  config: ListingConfig
+): Effect.Effect<ModelListing, HarnessError> => askAppServer(config, "Models", listPages);
+
 export const listCodexModels = (
   config: ListingConfig
-): Effect.Effect<ReadonlyArray<Model>, HarnessError> => askAppServer(config, "Models", listPages);
+): Effect.Effect<ReadonlyArray<Model>, HarnessError> =>
+  Effect.map(listCodexModelAccess(config), (listing) => listing.models);

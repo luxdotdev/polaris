@@ -73,7 +73,8 @@ import { buildUserMessage, landedSteer, type SteerInput, type SteerSent } from "
 import { shellCommandMessage } from "./shellInput.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
 import { listClaudeCommands } from "./commands.ts";
-import { isEffortLevel, listClaudeModels } from "./models.ts";
+import { isEffortLevel, listClaudeModelAccess, listClaudeModels } from "./models.ts";
+import { validateModel } from "./mythos.ts";
 import {
   approvalKind,
   describeToolCall,
@@ -100,11 +101,7 @@ import { logStart } from "../startLog.ts";
 import { type ClaudeSandbox, describeSandboxFailure, probeClaudeSandbox } from "./sandbox.ts";
 import { shortHostName } from "../../service/hostName.ts";
 import { which } from "../../service/userPath.ts";
-import {
-  messageAutoFallback,
-  validateRequestedAuto,
-  validateClaudePermissionMode,
-} from "./autoMode.ts";
+import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
 import { claudeExecutable } from "./executable.ts";
 import { trackClaudeProcess } from "./processIdentity.ts";
 import { claudeNotFound, claudeNotInstalled } from "./notInstalled.ts";
@@ -582,7 +579,7 @@ const openSession = Effect.fnUntraced(function* (
     })
   );
 
-  yield* validateRequestedAuto(q, permissionMode, options.model, options.readOnly);
+  yield* validateModel(q, permissionMode, options.model, options);
 
   const send = Effect.fnUntraced(function* (
     prompt: string,
@@ -630,7 +627,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const switchTo = Effect.fnUntraced(function* (model: string | null, effort: string | null) {
     if (model !== running.model) {
-      yield* validateRequestedAuto(q, permissionMode, model, options.readOnly);
+      yield* validateModel(q, permissionMode, model, options);
 
       const switched = yield* tryControl(`switching to ${model ?? "the default Model"}`, () =>
         q.setModel(model ?? undefined)
@@ -768,7 +765,7 @@ const openSession = Effect.fnUntraced(function* (
   const setPermissionMode = Effect.fn("ClaudeSession.setPermissionMode")(function* (
     mode: PermissionMode
   ) {
-    yield* validateRequestedAuto(q, mode, running.model, options.readOnly);
+    yield* validateModel(q, mode, running.model, options);
     const previous = permissionMode;
     // Status frames can precede the control reply; compare them to the requested mode.
     permissionMode = mode;
@@ -867,6 +864,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HarnessDriv
     capabilities: CLAUDE_CAPABILITIES,
     probe,
     listModels: listClaudeModels(driver),
+    listModelAccess: listClaudeModelAccess(driver),
     listCommands: listClaudeCommands(driver),
     validatePermissionMode: (requested) => validateClaudePermissionMode(driver, requested),
     open: (open) => openSession(driver, open),

@@ -20,6 +20,7 @@ import { lacksUserAccess } from "../userAccess/index.ts";
 import { HarnessRegistry } from "../services.ts";
 import { commandLists, notListed } from "./CommandLists.ts";
 import { spinnerVerbsHandler } from "./claude/spinnerVerbs.ts";
+import { modelListing } from "./modelListing.ts";
 
 export class HarnessRpcs extends RpcGroup.make(
   ListModels,
@@ -38,13 +39,14 @@ const fetchModels = (harness: HarnessKind) =>
       .get(harness)
       .pipe(Effect.mapError(() => new NotFound({ what: "harness", id: harness })));
 
-    const models = yield* (driver.listModels ?? Effect.succeed([])).pipe(
+    const { models, access } = yield* modelListing(driver).pipe(
       Effect.mapError((error) => new HarnessUnavailable({ harness, message: error.message }))
     );
 
     return new HarnessModels({
       harness,
       models: [...models],
+      access,
       switchesModel: driver.capabilities.switchModel,
       backgroundsCommands: driver.capabilities.backgroundCommand === true,
       runsShellCommands: driver.capabilities.shellCommand === true,
