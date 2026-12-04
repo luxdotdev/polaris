@@ -337,6 +337,7 @@ export const sweepFinish = (item: ToolCallItem): Built => {
   const clean = input.clean?.length ?? 0;
   const notChecked = input.notChecked?.length ?? 0;
   const sweep = view?.sweep;
+  const outcomes = capped(view?.outcomes ?? [], view?.outcomesTotal);
 
   return {
     head: head(
@@ -359,8 +360,9 @@ export const sweepFinish = (item: ToolCallItem): Built => {
         ...prose("Checked", listed(input.clean)),
         ...prose("Not checked", listed(input.notChecked)),
       ],
-      heading: view === null || view.outcomes.length === 0 ? null : "No longer found",
-      lines: (view?.outcomes ?? []).map((outcome) => ({
+      heading: outcomes.shown.length === 0 ? null : "No longer found",
+      more: outcomes.more,
+      lines: outcomes.shown.map((outcome) => ({
         id: outcome.id,
         severity: null,
         title: OUTCOME[outcome.outcome],
@@ -473,3 +475,57 @@ export const query = (item: ToolCallItem): Built => {
     vulnerabilities: { id: null },
   };
 };
+
+type ViewTag = VulnerabilityToolView["_tag"];
+
+const ANSWER = new Map<string, ViewTag>([
+  ["sweep_start", "SweepStarted"],
+  ["vulnerability_record", "Recorded"],
+  ["sweep_finish", "SweepFinished"],
+]);
+
+/** The view each tool answers with, for this call's input. */
+const answers = (name: string, item: ToolCallItem): ReadonlyArray<ViewTag> => {
+  if (name === "vulnerability_update")
+    return decodeInput(UpdateInput, item).duplicateOf === undefined ? ["Updated"] : ["Merged"];
+
+  if (name !== "vulnerabilities") return [ANSWER.get(name) ?? "Refused"];
+  const input = decodeInput(QueryInput, item);
+
+  if (input.id !== undefined) return ["Detail"];
+
+  return input.sweep === undefined ? ["Listed"] : ["SweepDetail"];
+};
+
+/** A finished call without the view it answers with: its name and state, the rest in Show raw. */
+const plain = (name: string): Built => {
+  const words = name.replaceAll("_", " ");
+
+  return {
+    head: head([`Running ${words}`, `Ran ${words}`, `run ${words}`], null, []),
+    well: null,
+    links: [],
+    reply: null,
+  };
+};
+
+/**
+ * A row from the input while the call runs or when it was refused, from Polaris's view once it
+ * answered; never from the reply's text.
+ */
+export const viewed =
+  (name: string, build: (item: ToolCallItem) => Built) =>
+  (item: ToolCallItem): Built => {
+    const view = viewOf(item);
+
+    const refused =
+      item.status === "failed" ||
+      item.status === "declined" ||
+      (view !== null && VulnerabilityToolView.guards.Refused(view));
+
+    if (item.status === "running" || refused) return build(item);
+
+    return view !== null && VulnerabilityToolView.isAnyOf(answers(name, item))(view)
+      ? build(item)
+      : plain(name);
+  };

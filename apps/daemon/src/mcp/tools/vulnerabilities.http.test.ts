@@ -598,5 +598,11 @@ test("each tool's result carries its view in _meta for Clients, whatever the age
           { label: "Not checked", text: "src/jobs" },
         ],
       });
+
+      // A refusal carries its findings for Clients too, so a row never reads them from the text.
+      const refused = yield* say(finder, "vulnerabilities", { sweep: "S-9" });
+
+      expect(refused.error).toBe(true);
+      expect(viewAs(refused.view, "Refused").findings.map((f) => f.code)).toEqual(["E-UNKNOWN"]);
     })
   ));
