@@ -6,6 +6,7 @@ import { commitMessageText, type CommitMessageStreamItem } from "@polaris/protoc
 import { Match } from "effect";
 import type { RoleDefault } from "../../../../../shared/contract.ts";
 import { polaris } from "../../../bridge.ts";
+import { whenGranted } from "../../../harness/sendGate.ts";
 import { IDLE, partialMessage } from "../model/suggest.ts";
 import type { Place } from "./actions.ts";
 import { draftOf, patch } from "./draft.ts";
@@ -42,6 +43,18 @@ const onItem = (key: string, raw: { text: string }, item: CommitMessageStreamIte
     })
   );
 
+/** The stream ended without a message: put back what was there and say why. */
+const fail = (key: string, error: { readonly code: string; readonly message: string }) => {
+  open.delete(key);
+  const current = draftOf(key).suggestion;
+
+  if (current.kind !== "writing") return;
+  patch(key, () => ({
+    message: current.before,
+    suggestion: { kind: "failed", reason: error.code, message: error.message },
+  }));
+};
+
 /** Starts writing for `place`'s staged changes with the Settings → Editor choice. */
 export const suggest = (place: Place, cwd: string, choice: RoleDefault) => {
   const key = place.key;
@@ -59,33 +72,29 @@ export const suggest = (place: Place, cwd: string, choice: RoleDefault) => {
     },
   }));
 
-  const stop = polaris().subscribe(
-    "commit.suggestMessage",
-    {
-      hostKey: place.hostKey,
-      cwd,
-      harness: choice.harness === "codex" ? "codex" : "claude",
-      model: choice.model,
-      effort: choice.effort,
-    },
-    {
-      items: (items) => {
-        for (const item of items) if (writing(key)) onItem(key, raw, item);
-      },
-      end: (error) => {
-        open.delete(key);
-        const current = draftOf(key).suggestion;
+  const harness = choice.harness === "codex" ? "codex" : "claude";
 
-        if (current.kind !== "writing") return;
-        patch(key, () => ({
-          message: current.before,
-          suggestion:
-            error === null
-              ? { kind: "failed", reason: "harness-failed", message: "" }
-              : { kind: "failed", reason: error.code, message: error.message },
-        }));
+  const ask = () =>
+    polaris().subscribe(
+      "commit.suggestMessage",
+      {
+        hostKey: place.hostKey,
+        cwd,
+        harness,
+        model: choice.model,
+        effort: choice.effort,
       },
-    }
+      {
+        items: (items) => {
+          for (const item of items) if (writing(key)) onItem(key, raw, item);
+        },
+        end: (error) => fail(key, error ?? { code: "harness-failed", message: "" }),
+      }
+    );
+
+  // A Model the account can't run is never asked for (`harness/sendGate.ts`).
+  const stop = whenGranted(place.hostKey, harness, choice.model, ask, (message) =>
+    fail(key, { code: "ModelAccessDenied", message })
   );
 
   open.set(key, stop);

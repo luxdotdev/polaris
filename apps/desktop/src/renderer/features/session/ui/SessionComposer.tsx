@@ -3,26 +3,17 @@
  * it (esc), attaches files, and switches Model between Turns (or forks when
  * the Harness can't switch).
  */
-import { fastToggle } from "../../harness/model/fast.ts";
 import type { Command, RequestId, SessionId } from "@polaris/protocol";
 import { useState } from "react";
 import { turnNumber } from "../model/turnGroups.ts";
 import { type Harness, harnessHue, sessionCelestial } from "@polaris/ui";
-import { Commands, newSessionId } from "../../../commands.ts";
+import { Commands } from "../../../commands.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useLeadConstellation } from "../../constellation/hooks.ts";
 import { send } from "../dispatch.ts";
-import {
-  HarnessChip,
-  type HarnessOption,
-  type ModelChange,
-  modelChange,
-  type ModelChoice,
-  useHarnessModels,
-  useSignIn,
-} from "../../harness/index.ts";
+import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
 import { formatElapsed, tildePath } from "../model/format.ts";
 import { runningCommands, runningPhrase } from "../model/running.ts";
@@ -32,7 +23,6 @@ import {
   canQueue,
   type ComposerMode,
   composerMode,
-  forkCommand,
   interruptCommand,
   openQuestion,
   placeholderFor,
@@ -51,6 +41,7 @@ import {
 import { RotatingVerb, useWorkingVerbs } from "../verbs/index.ts";
 import { type ComposerCommands, DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
+import { useModelChange } from "./useModelChange.ts";
 import { ComposerStatus, draftCaption } from "./ComposerStatus.tsx";
 import { useSharedQueue } from "./useSharedQueue.tsx";
 import { useCompact } from "./ContextCard.tsx";
@@ -71,77 +62,6 @@ export interface SessionComposerProps {
   /** Steers and follow-ups go through the session's outbox, which shows them until they land. */
   readonly outbox: OutboxActions;
 }
-
-const CHANGE_NOTES: Readonly<Record<ModelChange["kind"], string | undefined>> = {
-  fork: "This harness can't switch model in a session; picking one forks a new session",
-  set: "Applies from the next turn",
-  blocked: undefined,
-};
-
-/** Picking a Model: `SetModel` between Turns, else a Fork on it; another Harness forks too. */
-const useModelChange = ({ hostKey, session, model, onOpenSession }: SessionComposerProps) => {
-  const host = useHost(hostKey);
-  const { switchesModel } = useHarnessModels(hostKey, session.harness);
-  const lastDone = model.turns.findLast((t) => t.turn.status !== "working")?.turn;
-  const signIn = useSignIn(hostKey);
-
-  const change = modelChange({
-    switchesModel,
-    canSetModel: hasCapability(host, "session.set-model"),
-    canFork: hasCapability(host, "session.fork"),
-    turnInFlight: model.turns.at(-1)?.turn.status === "working",
-    hasFinishedTurn: lastDone !== undefined,
-  });
-
-  const fork = (harness: string, choice: ModelChoice | null) => {
-    if (lastDone === undefined) return;
-    const sessionId = newSessionId();
-
-    const command = forkCommand({
-      sessionId,
-      fromSessionId: session.id,
-      fromTurnId: lastDone.id,
-      harness,
-      model: choice?.model ?? null,
-      effort: choice?.effort ?? null,
-      serviceTier: choice?.serviceTier ?? null,
-    });
-
-    void send(hostKey, command, "Couldn't fork").then((ok) => {
-      if (ok) onOpenSession?.(sessionId);
-    });
-  };
-
-  const onModel = (choice: ModelChoice) => {
-    if (change.kind === "set")
-      void send(
-        hostKey,
-        Commands.SetModel({ sessionId: session.id, ...choice }),
-        "Couldn't switch"
-      );
-    else if (change.kind === "fork") fork(session.harness, choice);
-  };
-
-  const onPick = (option: HarnessOption) =>
-    option.status === "needs-sign-in" ? signIn.begin(option) : fork(option.kind, null);
-
-  const note = CHANGE_NOTES[change.kind];
-
-  return {
-    onModel,
-    note,
-    blocked: change.kind === "blocked" ? change.reason : undefined,
-    harnesses:
-      lastDone !== undefined && hasCapability(host, "session.fork")
-        ? {
-            onPick,
-            verb: (o: HarnessOption) =>
-              o.status === "needs-sign-in" ? `Sign in to ${o.name}` : `Fork on ${o.name}`,
-          }
-        : undefined,
-    dialog: signIn.dialog,
-  };
-};
 
 /** ↑/↓'s messages: Turns and steers with a Polaris card (a digest, a brief) weren't typed here. */
 const sentHistory = (turns: SessionModel["turns"], chrome: SessionChrome) =>
@@ -237,7 +157,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     harness: session.harness,
     cwd: session.cwd,
     openModels: () => setPickerOpen(true),
-    toggleFast: fastToggle(fastAvailable, change.blocked, session, change.onModel),
+    toggleFast: change.fast(fastAvailable),
   });
 
   const shownCwd = tildePath(session.cwd, host?.status.host?.homeDir ?? null);
