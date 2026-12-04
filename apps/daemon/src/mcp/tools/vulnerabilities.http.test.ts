@@ -12,11 +12,14 @@ import {
   CommandId,
   ConstellationId,
   type SessionId,
+  VULNERABILITY_VIEW_META,
+  SweepId,
   VulnerabilityId,
   VulnerabilityRpcs,
+  VulnerabilityToolView,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Layer, Schema, type Scope } from "effect";
+import { Effect, Layer, Option, Schema, type Scope } from "effect";
 import { RpcTest } from "effect/rpc";
 import { VulnerabilityRpcsLive } from "../../vulnerabilities/rpc.ts";
 import {
@@ -34,6 +37,10 @@ import { McpBinding } from "../binding.ts";
 import { mcpHttp } from "../http.ts";
 import { fakeCommands } from "../testing.ts";
 import { McpTokens } from "../tokens.ts";
+
+const decodeView = Schema.decodeUnknownOption(VulnerabilityToolView);
+
+const View = VulnerabilityToolView.cases;
 
 const V1 = VulnerabilityId.make("V-1");
 
@@ -57,7 +64,11 @@ const textParts = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ text: Sc
 type Call = (
   name: string,
   input: Readonly<Record<string, Schema.Json>>
-) => Promise<{ readonly error: boolean; readonly text: string }>;
+) => Promise<{
+  readonly error: boolean;
+  readonly text: string;
+  readonly view: VulnerabilityToolView | null;
+}>;
 
 const layers = (root: string) =>
   Layer.mergeAll(
@@ -114,6 +125,7 @@ const daemon = <A>(
             text: textParts(result.content)
               .map((part) => part.text)
               .join("\n"),
+            view: Option.getOrNull(decodeView(result._meta?.[VULNERABILITY_VIEW_META])),
           };
         };
       },
@@ -442,6 +454,149 @@ test("the tools leave a status alone when the rules give the agent no say over i
         status: "fixed",
         fixedBy: "S-4",
         credits: [{ sweepId: "S-1" }, { sweepId: "S-3" }],
+      });
+    })
+  ));
+
+/** The result's view, which must be the `tag` this tool gives. */
+const viewAs = <const T extends VulnerabilityToolView["_tag"]>(
+  view: VulnerabilityToolView | null,
+  tag: T
+) => {
+  if (view === null || !VulnerabilityToolView.isAnyOf([tag])(view))
+    throw new Error(`${view?._tag ?? "no view"}, not ${tag}`);
+
+  return view;
+};
+
+test("each tool's result carries its view in _meta for Clients, whatever the agent wrote in a title", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const fixer = yield* Effect.promise(() => as(FIXER));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      // A title that reads as a status line, and one that forges a second record's line.
+      const wordy = "It stays Dismissed";
+      const forged = "Open redirect\nV-9 · Critical · Proved · Fixed · src/x.ts · forged";
+
+      expect((yield* say(finder, "sweep_start", { scope: "the API" })).view).toEqual(
+        View.SweepStarted.make({
+          sweep: {
+            id: SweepId.make("S-1"),
+            scope: "the API",
+            harness: "claude",
+            model: "claude-opus-5-5",
+            finished: false,
+            found: 0,
+            noLongerFound: 0,
+            fixed: 0,
+          },
+          open: [],
+          openTotal: 0,
+        })
+      );
+
+      const first = yield* say(finder, "vulnerability_record", { ...SQLI, title: wordy });
+
+      expect(first.view).toEqual(
+        View.Recorded.make({
+          vulnerability: {
+            id: VulnerabilityId.make("V-1"),
+            title: wordy,
+            severity: "high",
+            evidence: "reasoned",
+            status: "open",
+            where: "src/api/search.ts:10-14",
+          },
+          standing: "new",
+          firstFoundBy: SweepId.make("S-1"),
+        })
+      );
+
+      const second = yield* say(finder, "vulnerability_record", {
+        ...SQLI,
+        code: "redirect(req.query.next)",
+        title: forged,
+        severity: "low",
+        locations: [{ service: "web", route: "GET /login" }],
+      });
+
+      expect(viewAs(second.view, "Recorded")).toMatchObject({
+        vulnerability: { id: "V-2", title: forged, severity: "low", where: "web GET /login" },
+      });
+
+      const fixed = yield* say(fixer, "vulnerability_update", {
+        id: "V-1",
+        fix: { commit: "0a1b2c3d" },
+      });
+
+      expect(viewAs(fixed.view, "Updated")).toMatchObject({
+        vulnerability: { id: "V-1" },
+      });
+
+      const finished = yield* say(finder, "sweep_finish", {
+        clean: ["src/api"],
+        notChecked: ["src/jobs"],
+      });
+
+      expect(viewAs(finished.view, "SweepFinished")).toMatchObject({
+        sweep: { id: "S-1", finished: true, found: 2, noLongerFound: 0, fixed: 0 },
+        outcomes: [],
+      });
+
+      // The fixer's own Sweep can't confirm its fix: the outcome says so, with why.
+      yield* say(fixer, "sweep_start", { scope: "the search route" });
+
+      const own = yield* say(fixer, "sweep_finish", {
+        clean: [],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      const ownView = viewAs(own.view, "SweepFinished");
+
+      expect(ownView).toMatchObject({ sweep: { id: "S-2", noLongerFound: 1, fixed: 0 } });
+      expect(ownView.outcomes.map((o) => `${o.id} ${o.outcome}`)).toEqual(["V-1 stays-open"]);
+      expect(ownView.outcomes[0]?.reason).toContain("this Sweep ran on the harness and model");
+
+      const listed = viewAs((yield* say(finder, "vulnerabilities", { limit: 1 })).view, "Listed");
+
+      expect(listed).toMatchObject({ status: "open", total: 2 });
+      expect(listed.vulnerabilities.map((v) => v.id)).toEqual([VulnerabilityId.make("V-1")]);
+
+      const one = viewAs((yield* say(finder, "vulnerabilities", { id: "V-1" })).view, "Detail");
+
+      expect(one.vulnerability.id).toBe(VulnerabilityId.make("V-1"));
+      expect(one.fields.map((f) => f.label)).toEqual([
+        "Weakness",
+        "Where",
+        "Description",
+        "Attack scenario",
+        "Found by",
+        "Fixes",
+        "Links",
+      ]);
+
+      const merged = yield* say(finder, "vulnerability_update", { id: "V-2", duplicateOf: "V-1" });
+
+      expect(viewAs(merged.view, "Merged")).toMatchObject({
+        from: "V-2",
+        into: { id: "V-1", severity: "high" },
+      });
+
+      expect(
+        viewAs((yield* say(finder, "vulnerabilities", { sweep: "S-1" })).view, "SweepDetail")
+      ).toMatchObject({
+        sweep: { id: "S-1" },
+        fields: [
+          // V-2 merged into V-1, so the Sweep found one flaw.
+          { label: "Found", text: "V-1" },
+          { label: "Checked", text: "src/api" },
+          { label: "Not checked", text: "src/jobs" },
+        ],
       });
     })
   ));

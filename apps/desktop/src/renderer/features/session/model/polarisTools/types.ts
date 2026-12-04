@@ -1,5 +1,5 @@
 /** What a Polaris tool row shows (DESIGN.md, Polaris tools in the conversation). */
-import type { Severity, TurnItem } from "@polaris/protocol";
+import type { Severity, TurnItem, VulnerabilityId } from "@polaris/protocol";
 
 export type ToolCallItem = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
@@ -128,7 +128,7 @@ export interface Built {
 }
 
 export interface VulnerabilitiesLink {
-  readonly id: string | null;
+  readonly id: VulnerabilityId | null;
 }
 
 /** Polaris refused the call: its finding, which the agent reads and acts on. */

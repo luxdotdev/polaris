@@ -1,6 +1,7 @@
-import { SessionId } from "@polaris/protocol";
+import { SessionId, type VulnerabilityId } from "@polaris/protocol";
 import { createContext, useContext } from "react";
-import { useShellActions } from "../../../../shell/hooks.ts";
+import { openVulnerabilities } from "../../../../routes/vulnerabilities.ts";
+import { useApp, useShellActions } from "../../../../shell/hooks.ts";
 
 /** The session a row belongs to, for what an item alone can't say (a `notify` banner's record). */
 export interface SessionTarget {
@@ -23,17 +24,28 @@ export const useOpenSession = (): ((id: string) => void) | null => {
 };
 
 /**
- * Opens the Vulnerabilities view on the row's own session, so it shows that Workspace's records;
- * null outside a session. The view doesn't select a record yet (it isn't built).
+ * Opens the Vulnerabilities view on the row's own session's Workspace, at `id` when the row
+ * names a record; null outside a session or before the session's Workspace is known.
  */
-export const useOpenVulnerabilities = (): (() => void) | null => {
+export const useOpenVulnerabilities = (): ((id: VulnerabilityId | null) => void) | null => {
   const target = useSessionTarget();
-  const { selectSession, setMode } = useShellActions();
+  const actions = useShellActions();
 
-  if (target === null) return null;
+  const workspaceId = useApp((s) =>
+    target === null
+      ? null
+      : (s.hostModels[target.hostKey]?.sessions.get(target.sessionId)?.session.workspaceId ?? null)
+  );
 
-  return () => {
-    selectSession(target);
-    setMode("vulnerabilities");
+  if (target === null || workspaceId === null) return null;
+
+  return (vulnerabilityId) => {
+    actions.selectSession(target);
+    openVulnerabilities(actions, {
+      view: "vulnerabilities",
+      hostKey: target.hostKey,
+      workspaceId,
+      vulnerabilityId,
+    });
   };
 };

@@ -70,6 +70,8 @@ export interface McpToolResult {
       | ConstellationRejected["graph"]
       | undefined;
   };
+  /** For Clients, not the model: Harnesses record it with the result (ADR 0123). */
+  readonly _meta?: { readonly [key: string]: typeof Schema.Json.Type };
 }
 
 export interface BoundTool {
