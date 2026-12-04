@@ -25,6 +25,11 @@ export const IMPORT_LIMITS = {
   fingerprint: 256,
   /** The source's tool, version and category. */
   source: 128,
+  /**
+   * The Workspace's list after the import, as JSON: a feed's snapshot carries it whole in one
+   * frame (16 MiB at most), so an import that would pass this is refused.
+   */
+  listBytes: 8 * 1024 * 1024,
 } as const;
 
 /** The tool name Codex Security's reports carry, in its SARIF driver and as an import's source. */

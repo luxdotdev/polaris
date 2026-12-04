@@ -18,10 +18,11 @@ import {
   VulnerabilityId,
   VulnerabilityImport,
   VulnerabilityLink,
+  VulnerabilityList,
   VulnerabilityLocation,
   VulnerabilityRefused,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   foldVulnerabilityEvent,
   listed,
@@ -31,7 +32,12 @@ import {
 } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
-import type { ImportedRecord, ImportedReport } from "./report.ts";
+import {
+  IMPORT_LIMITS,
+  type ImportedRecord,
+  type ImportedReport,
+  importRefused,
+} from "./report.ts";
 
 const events = DomainEvent.cases;
 
@@ -154,6 +160,13 @@ export const sameFlaw = (v: Vulnerability, record: ImportedRecord) => {
 const finds = (v: Vulnerability, record: ImportedRecord) =>
   v.fingerprints.some((f) => record.fingerprints.includes(f)) && sameFlaw(v, record);
 
+/**
+ * Whether `record` is `v` by the report's own SARIF fingerprints, which name its tool. A match by
+ * another (Codex Security's, which any report can claim, or V1's) only credits it and adds where.
+ */
+const byOwn = (v: Vulnerability, record: ImportedRecord) =>
+  record.fingerprints.some((f) => f.startsWith("sarif:") && v.fingerprints.includes(f));
+
 const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: ImportedRecord) => {
   const target = listed(decided.book).find((v) => finds(v, record));
 
@@ -165,6 +178,8 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
     return;
   }
 
+  const own = byOwn(target, record);
+
   decided.add(
     events.VulnerabilityFound.make({
       workspaceId: d.workspaceId,
@@ -172,13 +187,40 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
       sweepId: sweep.id,
       // A Fixed one found by this later Sweep is Open again, as for any Sweep.
       reopens: reopensFixed(target, sweep.id),
-      severity: record.draft.severity,
+      severity: own ? record.draft.severity : target.severity,
       locations: record.draft.locations,
-      evidence: record.draft.evidence,
-      fingerprints: record.fingerprints,
+      evidence: own ? record.draft.evidence : null,
+      fingerprints: own ? record.fingerprints : [],
     })
   );
-  suppress(d, decided, sweep, target.id, record);
+
+  if (own) suppress(d, decided, sweep, target.id, record);
+};
+
+const encodeList = Schema.encodeSync(VulnerabilityList);
+
+/** The Workspace's list as a feed's snapshot sends it, in bytes of JSON. */
+export const listBytes = (book: VulnerabilityBook) =>
+  Buffer.byteLength(
+    JSON.stringify(
+      encodeList(
+        new VulnerabilityList({ vulnerabilities: listed(book), sweeps: [...book.sweeps.values()] })
+      )
+    )
+  );
+
+const MiB = 1024 * 1024;
+
+/** The import refused when the Workspace's list after it would pass `IMPORT_LIMITS.listBytes`. */
+const oversized = (book: VulnerabilityBook) => {
+  const bytes = listBytes(book);
+
+  if (bytes <= IMPORT_LIMITS.listBytes) return null;
+
+  return importRefused(
+    `With this report, the Workspace's Vulnerabilities would be ${(bytes / MiB).toFixed(1)} MiB as Clients receive them; an import keeps them under ${IMPORT_LIMITS.listBytes / MiB} MiB`,
+    "Nothing of it was imported. Filter the report to fewer results, then import it again."
+  );
 };
 
 /**
@@ -265,7 +307,9 @@ export const decideImport = (
     if (sweep !== undefined && checkFix(v, sweep) === "verified")
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
-  return Effect.succeed(decided.events);
+  const refused = oversized(decided.book);
+
+  return refused === null ? Effect.succeed(decided.events) : Effect.fail(refused);
 };
 
 /** What an import did, read from the book after it: new, found again, dismissed. */
