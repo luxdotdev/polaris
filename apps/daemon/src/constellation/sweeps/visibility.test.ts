@@ -4,6 +4,8 @@ import {
   Claim,
   Constellation,
   type ConstellationCommand,
+  ConstellationEvent,
+  MessageTarget,
   ConstellationQuestion,
   PlanOperation,
   SessionId,
@@ -18,19 +20,20 @@ import {
   CID,
   ctx,
   draft,
+  foldDecision,
   HOST,
   LEAD,
   planned,
   task,
 } from "../../engine/constellation.testing.ts";
-import type { ConstellationRecord } from "../../store/constellation.ts";
+import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { agent, draft as flaw, OPUS, Scenario, v } from "../../vulnerabilities/decider.testing.ts";
 import { attemptData, graphData, taskData } from "../data.ts";
 import { canReadLogbook } from "../logbook/access.ts";
 import { statusOutline } from "../status.ts";
 import { seenBook } from "./seenBook.ts";
-import { seenRecord, withheldTasks } from "./seenRecord.ts";
+import { seenRecord, withheldEvent, withheldTasks } from "./seenRecord.ts";
 import {
   graphsOf,
   NEW,
@@ -323,6 +326,60 @@ describe("the graph a pair's worker reads", () => {
     expect(JSON.stringify(graph)).not.toContain("tenant id");
     // The Lead's record is the one the store holds.
     expect(seenRecord(seenBy(record, LEAD), record)).toBe(record);
+  });
+});
+
+describe("the events a pair's worker is sent", () => {
+  const message = (target: typeof MessageTarget.Type) =>
+    ConstellationEvent.cases.OperatorMessageSent.make({
+      constellationId: CID,
+      revision: 1,
+      id: "m1",
+      authority: "conversation",
+      target,
+      text: "SR-1 says the tenant id comes from the query string.",
+    });
+
+  test("its sibling's Claim and what the Lead is told of it are both held; its own are not", () => {
+    const record = sweeping();
+
+    const { events } = decideConstellation(
+      record,
+      C.WorkerClaim.make({ constellationId: CID, attemptId: draft(SR1, "w1").id, claim: CLAIM }),
+      ctx({
+        binding: { kind: "session", sessionId: ONE },
+        claimProbe: { dirtyPaths: [], branch: CLAIM.branch, head: CLAIM.head },
+      })
+    );
+
+    const sent = (session: SessionId) => {
+      const after = foldDecision(record, events);
+      const withheld = withheldTasks(seenBy(after, session), after);
+
+      return events.flatMap((committed) => {
+        const event = graphEvent(committed);
+
+        return event !== null && !withheldEvent(after, withheld, event) ? [event._tag] : [];
+      });
+    };
+
+    expect(sent(LEAD)).toEqual(["AttemptClaimed", "NotificationQueued"]);
+    expect(sent(TWO)).toEqual([]);
+    // A worker never reads the Lead's queue, its own Claim's notification included.
+    expect(sent(ONE)).toEqual(["AttemptClaimed"]);
+  });
+
+  test("a message to the Lead or to its sibling is held; one to every worker or to itself is not", () => {
+    const record = sweeping();
+    const withheld = withheldTasks(seenBy(record, TWO), record);
+
+    const held = (target: typeof MessageTarget.Type) =>
+      withheldEvent(record, withheld, message(target));
+
+    expect(held(MessageTarget.cases.Lead.make({}))).toBe(true);
+    expect(held(MessageTarget.cases.Worker.make({ attemptId: draft(SR1, "w1").id }))).toBe(true);
+    expect(held(MessageTarget.cases.Worker.make({ attemptId: draft(SR2, "w2").id }))).toBe(false);
+    expect(held(MessageTarget.cases.All.make({}))).toBe(false);
   });
 });
 
