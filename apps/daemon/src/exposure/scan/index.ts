@@ -1,9 +1,10 @@
 /** One scan of a checkout: its Services, each with its origin and the routes its code declares. */
-import { basename } from "node:path";
+import { basename, posix } from "node:path";
 import type { ExposureService } from "@polaris/protocol";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { isSource, serviceRoutes, type SourceFile } from "../routes/index.ts";
-import { configuredOrigins, serviceOrigin, SERVICES_CONFIG } from "./origin.ts";
+import { ENV_FILE, PRIVATE_ENV_FILE } from "../../requests/format/index.ts";
+import { originVariable, serviceOrigin } from "./origin.ts";
 import {
   buildsHttpApi,
   detectServices,
@@ -14,14 +15,22 @@ import {
 } from "./services.ts";
 import { listFiles, readText } from "./walk.ts";
 
-export { SERVICES_CONFIG } from "./origin.ts";
+export { originVariable } from "./origin.ts";
 
 /** The most source files read for one Service. */
 export const MAX_SERVICE_SOURCES = 4_000;
 
-/** Whether a change to `path` can change a scan: code, manifests, Dockerfiles and the config. */
+const ENV_FILES = new Set([ENV_FILE, PRIVATE_ENV_FILE]);
+
+/** Whether a change to `path` can change a scan: code, manifests, Dockerfiles and env files. */
 export const affectsScan = (path: string) =>
-  isSource(path) || isPackageJson(path) || isDockerfile(path) || path.endsWith(SERVICES_CONFIG);
+  isSource(path) ||
+  isPackageJson(path) ||
+  isDockerfile(path) ||
+  ENV_FILES.has(posix.basename(path));
+
+/** A Service's Requests variables in the chosen environment, by Service id. */
+export type EnvironmentOf = (id: string) => Promise<Readonly<Record<string, string>>>;
 
 const readAll = async (root: string, paths: ReadonlyArray<string>) => {
   const texts = new Map<string, string>();
@@ -91,7 +100,7 @@ const toService = (
   napi: AstGrep,
   candidate: ServiceCandidate,
   sources: ReadonlyArray<SourceFile>,
-  configured: ReadonlyMap<string, string>,
+  environment: Readonly<Record<string, string>>,
   dockerfile: string | undefined
 ): ExposureService => {
   const { routes, truncated } = serviceRoutes(napi, candidate.id, candidate.frameworks, sources);
@@ -102,7 +111,8 @@ const toService = (
     kind: candidate.kind,
     frameworks: candidate.frameworks,
     dockerfile: candidate.dockerfile,
-    ...serviceOrigin(candidate.id, configured, {
+    originVariable: originVariable(candidate.name),
+    ...serviceOrigin(candidate.name, environment, {
       frameworks: candidate.frameworks,
       scripts: candidate.scripts,
       sources: sources.map((source) => source.text),
@@ -117,7 +127,8 @@ const toService = (
 /** Every Service in the checkout at `root`, sorted by id; no probes. */
 export const scanCheckout = async (
   napi: AstGrep,
-  root: string
+  root: string,
+  environmentOf: EnvironmentOf
 ): Promise<ReadonlyArray<ExposureService>> => {
   const { files } = await listFiles(root);
   const packages = await readAll(root, files.filter(isPackageJson));
@@ -135,15 +146,18 @@ export const scanCheckout = async (
     candidates.map((candidate) => candidate.id)
   );
 
-  const configured = configuredOrigins(await readText(root, SERVICES_CONFIG));
+  const services: Array<ExposureService> = [];
 
-  return candidates.map((candidate) =>
-    toService(
-      napi,
-      candidate,
-      sources.get(candidate.id) ?? [],
-      configured,
-      candidate.dockerfile === null ? undefined : dockerfiles.get(candidate.dockerfile)
-    )
-  );
+  for (const candidate of candidates)
+    services.push(
+      toService(
+        napi,
+        candidate,
+        sources.get(candidate.id) ?? [],
+        await environmentOf(candidate.id),
+        candidate.dockerfile === null ? undefined : dockerfiles.get(candidate.dockerfile)
+      )
+    );
+
+  return services;
 };

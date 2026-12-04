@@ -1,25 +1,37 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { ExposureService } from "@polaris/protocol";
+import { Result } from "effect";
 import { suiteTempDir } from "../../platform/tempDir.testing.ts";
 import { loadAstGrep } from "../../rules/patterns/native.ts";
 import { writeFixture } from "../fixtures.testing.ts";
+import { environmentLookup } from "./environment.ts";
 import { scanCheckout } from "./index.ts";
 
 const dirs = suiteTempDir("exposure-scan-");
 
 let services: ReadonlyArray<ExposureService> = [];
 
-const scan = async (files: Record<string, string>) => {
+let fixtureRoot = "";
+
+const scanIn = async (root: string, environment?: string) => {
+  const lookup = await environmentLookup(root, environment);
+
+  if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
+
+  return scanCheckout(await loadAstGrep(), root, lookup.success);
+};
+
+const scan = (files: Record<string, string>, environment?: string) => {
   const root = dirs();
   writeFixture(root, files);
 
-  return scanCheckout(await loadAstGrep(), root);
+  return scanIn(root, environment);
 };
 
 beforeAll(async () => {
-  const root = dirs();
-  writeFixture(root);
-  services = await scanCheckout(await loadAstGrep(), root);
+  fixtureRoot = dirs();
+  writeFixture(fixtureRoot);
+  services = await scanIn(fixtureRoot);
 });
 
 const service = (id: string) => services.find((candidate) => candidate.id === id);
@@ -39,14 +51,44 @@ describe("Services", () => {
   });
 
   test.each([
-    ["apps/api", "https://api.shop.example", "configured"],
+    ["apps/api", "http://localhost:4000", "inferred"],
     ["apps/web", "http://localhost:3001", "inferred"],
     ["apps/edge", "http://localhost:8787", "inferred"],
     ["apps/billing", "http://localhost:5050", "inferred"],
     ["workers/mailer", null, null],
-  ])("%s answers at %s", (id, origin, source) => {
+  ])("with no environment, %s answers at %s", (id, origin, source) => {
     expect(service(id)?.origin ?? null).toBe(origin);
     expect<string | null>(service(id)?.originSource ?? null).toBe(source);
+  });
+
+  test.each([
+    ["staging", "apps/api", "https://api.shop.example/v1", "environment"],
+    ["staging", "apps/web", "http://localhost:3001", "inferred"],
+    ["local", "apps/api", "http://localhost:4000", "inferred"],
+  ])("in %s, %s answers at %s", async (environment, id, origin, source) => {
+    const found = (await scanIn(fixtureRoot, environment)).find((candidate) => candidate.id === id);
+
+    expect(found?.origin ?? null).toBe(origin);
+    expect<string | null>(found?.originSource ?? null).toBe(source);
+  });
+
+  test("a Service's own env file sets its origin over the checkout's", async () => {
+    const [found] = await scan(
+      {
+        "http-client.env.json": JSON.stringify({ dev: { "api.origin": "http://root.test" } }),
+        "api/package.json": JSON.stringify({ name: "api", dependencies: { express: "5" } }),
+        "api/http-client.env.json": JSON.stringify({ dev: { "api.origin": "http://near.test:9" } }),
+      },
+      "dev"
+    );
+
+    expect(found?.origin).toBe("http://near.test:9");
+  });
+
+  test("an environment the checkout doesn't define is refused with the env file's error", async () => {
+    const lookup = await environmentLookup(fixtureRoot, "production");
+
+    expect(Result.isFailure(lookup) && lookup.failure.code).toBe("E-INPUT");
   });
 
   test("a Dockerfile's EXPOSE gives the origin when nothing else does", async () => {

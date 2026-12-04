@@ -153,7 +153,8 @@ export const probeService = Effect.fn("Exposure.probe")(function* (
   deps: ProbeDeps,
   checkout: string,
   service: ExposureService,
-  by: ProbeAuthor
+  by: ProbeAuthor,
+  environment?: string
 ) {
   const origin = service.origin;
 
@@ -161,11 +162,12 @@ export const probeService = Effect.fn("Exposure.probe")(function* (
     return yield* new ExposureError({
       code: "E-NO-ORIGIN",
       message: `Polaris doesn't know where ${service.name} answers.`,
-      fix: `Set its origin in .polaris/services.json, e.g. { "services": { "${service.id}": { "origin": "http://localhost:3000" } } }.`,
+      fix: `Set ${service.originVariable} in an environment of http-client.env.json, e.g. { "local": { "${service.originVariable}": "http://localhost:3000" } }.`,
     });
 
   const started = yield* Clock.currentTimeMillis;
   const results = new Map<string, RouteProbe>();
+  const inEnvironment = environment === undefined ? {} : { environment };
   const urlOf = (route: ExposureRoute) => `${origin}${samplePath(route.path)}`;
   const reads = service.routes.filter((route) => READS.has(route.method));
 
@@ -208,21 +210,23 @@ export const probeService = Effect.fn("Exposure.probe")(function* (
         skipped(url, now, "The probe ran out of time; probe again.")
       );
 
-    const sent = yield* deps.sends.send({ checkout, target: target(url), by: asSend(by) }).pipe(
-      Effect.provideService(OriginGrant, grant),
-      Effect.timeoutOption(Duration.millis(PROBE_SEND_TIMEOUT_MS)),
-      Effect.map(Option.getOrUndefined),
-      Effect.catchTag("OriginApprovalRequired", (required) =>
-        Effect.sync(() => {
-          approval ??= required;
+    const sent = yield* deps.sends
+      .send({ checkout, target: target(url), by: asSend(by), ...inEnvironment })
+      .pipe(
+        Effect.provideService(OriginGrant, grant),
+        Effect.timeoutOption(Duration.millis(PROBE_SEND_TIMEOUT_MS)),
+        Effect.map(Option.getOrUndefined),
+        Effect.catchTag("OriginApprovalRequired", (required) =>
+          Effect.sync(() => {
+            approval ??= required;
 
-          return undefined;
-        })
-      ),
-      Effect.catchTag("RequestsError", (error) =>
-        Effect.succeed({ failed: error.message } as const)
-      )
-    );
+            return undefined;
+          })
+        ),
+        Effect.catchTag("RequestsError", (error) =>
+          Effect.succeed({ failed: error.message } as const)
+        )
+      );
 
     const at = yield* Clock.currentTimeMillis;
 

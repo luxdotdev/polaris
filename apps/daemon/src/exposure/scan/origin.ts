@@ -1,48 +1,20 @@
 /**
- * Where a Service answers: the origin `.polaris/services.json` configures for it, else the local
- * one its scripts, code or Dockerfile imply (`http://localhost:<port>`).
+ * Where a Service answers: its `<name>.origin` variable in the Requests environment
+ * (`http-client.env.json`, ADR 0098), else the local origin its scripts, code or Dockerfile imply.
  */
-import { Option, Schema } from "effect";
 import type { OriginSource, ServiceFramework } from "@polaris/protocol";
 
-/** The checkout file that configures Services' origins, keyed by Service id. */
-export const SERVICES_CONFIG = ".polaris/services.json";
+/** The Requests variable that sets a Service's origin: `api.origin` for the Service `api`. */
+export const originVariable = (name: string) => `${name}.origin`;
 
-const ServicesConfig = Schema.Struct({
-  services: Schema.Record(
-    Schema.String,
-    Schema.Struct({ origin: Schema.optionalKey(Schema.String) })
-  ),
-});
+/** An absolute http(s) URL without a trailing slash, or undefined for anything else. */
+const baseUrl = (value: string | undefined) => {
+  if (value === undefined || !URL.canParse(value)) return undefined;
+  const parsed = new URL(value);
 
-const decodeConfig = Schema.decodeUnknownOption(Schema.fromJsonString(ServicesConfig));
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
 
-/** An absolute http(s) URL's origin, or undefined for anything else. */
-const originOf = (url: string) => {
-  try {
-    const parsed = new URL(url);
-
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Each configured Service's origin; an unreadable or malformed file configures none. */
-export const configuredOrigins = (text: string | undefined): ReadonlyMap<string, string> => {
-  const config = text === undefined ? Option.none() : decodeConfig(text);
-  const origins = new Map<string, string>();
-
-  if (Option.isNone(config)) return origins;
-
-  for (const [id, entry] of Object.entries(config.value.services)) {
-    const origin = entry.origin === undefined ? undefined : originOf(entry.origin);
-
-    if (origin !== undefined)
-      origins.set(id.replace(/^\.\//, "").replace(/\/$/, "") || ".", origin);
-  }
-
-  return origins;
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
 };
 
 const SCRIPT_PORT = /(?:\s-p|--port)[\s=]+(\d{2,5})\b|\bPORT=(\d{2,5})\b/;
@@ -93,13 +65,13 @@ export interface ServiceOrigin {
 }
 
 export const serviceOrigin = (
-  id: string,
-  configured: ReadonlyMap<string, string>,
+  name: string,
+  environment: Readonly<Record<string, string>>,
   evidence: OriginEvidence
 ): ServiceOrigin => {
-  const set = configured.get(id);
+  const set = baseUrl(environment[originVariable(name)]);
 
-  if (set !== undefined) return { origin: set, originSource: "configured" };
+  if (set !== undefined) return { origin: set, originSource: "environment" };
   const inferred = inferredOrigin(evidence);
 
   return inferred === undefined

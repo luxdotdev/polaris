@@ -30,12 +30,14 @@ export const exposureHandlers = (checkoutOf: CheckoutOf) =>
       const exposure = yield* Exposure;
 
       return {
-        "exposure.watch": ({ sessionId }) =>
-          Stream.unwrap(Effect.map(checkoutOf(sessionId), exposure.watch)),
+        "exposure.watch": ({ sessionId, environment }) =>
+          Stream.unwrap(
+            Effect.map(checkoutOf(sessionId), (checkout) => exposure.watch(checkout, environment))
+          ),
         // The view's probe is the user's: Remote Origins only under a remembered Origin Approval.
-        "exposure.probe": ({ sessionId, service }) =>
+        "exposure.probe": ({ sessionId, service, environment }) =>
           Effect.flatMap(checkoutOf(sessionId), (checkout) =>
-            exposure.probe(checkout, service, { kind: "user", sessionId })
+            exposure.probe(checkout, service, { kind: "user", sessionId }, environment)
           ).pipe(Effect.map((result) => result.service)),
       };
     })

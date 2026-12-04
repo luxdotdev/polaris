@@ -15,13 +15,21 @@ export class Exposure extends Context.Service<
   Exposure,
   {
     /** The checkout's Services now, with the latest probe of each. */
-    readonly snapshot: (checkout: string) => Effect.Effect<ExposureSnapshot, ExposureError>;
+    readonly snapshot: (
+      checkout: string,
+      environment?: string
+    ) => Effect.Effect<ExposureSnapshot, ExposureError>;
     /** The snapshot now, then again after a scanned file or a probe changes it. */
-    readonly watch: (checkout: string) => Stream.Stream<ExposureSnapshot, ExposureError>;
+    readonly watch: (
+      checkout: string,
+      environment?: string
+    ) => Stream.Stream<ExposureSnapshot, ExposureError>;
+    /** `environment` is the Requests environment whose `<name>.origin` the probe sends to. */
     readonly probe: (
       checkout: string,
       service: string,
-      by: ProbeAuthor
+      by: ProbeAuthor,
+      environment?: string
     ) => Effect.Effect<ProbeResult, ExposureError>;
   }
 >()("polaris/exposure/Exposure") {
