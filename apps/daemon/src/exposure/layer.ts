@@ -9,18 +9,55 @@ import {
   type ExposureSnapshot,
   type RouteProbe,
 } from "@polaris/protocol";
-import { Clock, Duration, Effect, Layer, PubSub, Queue, Semaphore, Stream } from "effect";
+import { Clock, Duration, Effect, Layer, PubSub, Queue, Result, Semaphore, Stream } from "effect";
 import { FileSearch } from "../files/FileSearch.ts";
 import { subscribeDirectoryChanges } from "../files/watch.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
 import { environmentLookup } from "./scan/environment.ts";
-import { affectsScan, SCAN_LIMITS, scanCheckout, type Scanned } from "./scan/index.ts";
-import { workerExtractor } from "./scan/extractor.ts";
+import {
+  affectsScan,
+  SCAN_LIMITS,
+  scanCheckout,
+  type EnvironmentOf,
+  type Scanned,
+} from "./scan/index.ts";
+import { childExtractor } from "./scan/extractor.ts";
 import { Exposure } from "./service.ts";
 
 /** One scan at a time across the Daemon, so at most one extraction worker runs at once. */
 const SCANS = Semaphore.makeUnsafe(1);
+
+/**
+ * One scan, interruptible: an interruption aborts it and waits until it has settled, so the
+ * permit around it is held for as long as any of its work runs.
+ */
+const settledScan = (root: string, environmentOf: EnvironmentOf) =>
+  Effect.uninterruptibleMask((restore) => {
+    const controller = new AbortController();
+
+    const settled = scanCheckout(
+      root,
+      environmentOf,
+      SCAN_LIMITS,
+      childExtractor(),
+      controller.signal
+    ).then(
+      (scanned) => Result.succeed(scanned),
+      (cause: unknown) => Result.fail(unavailable(cause))
+    );
+
+    return restore(Effect.promise(() => settled)).pipe(
+      Effect.onInterrupt(() =>
+        Effect.promise(() => {
+          controller.abort(new Error("the scan was abandoned"));
+
+          return settled;
+        })
+      ),
+      Effect.flatMap(Effect.fromResult)
+    );
+  });
 
 /** Quiet time after the last relevant change before a watch rescans. */
 export const EXPOSURE_SETTLE_MS = 300;
@@ -87,15 +124,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
           catch: unavailable,
         }).pipe(
           Effect.flatMap(Effect.fromResult),
-          Effect.flatMap((environmentOf) =>
-            SCANS.withPermits(1)(
-              Effect.tryPromise({
-                try: (signal) =>
-                  scanCheckout(root, environmentOf, SCAN_LIMITS, workerExtractor(), signal),
-                catch: unavailable,
-              })
-            )
-          )
+          Effect.flatMap((environmentOf) => SCANS.withPermits(1)(settledScan(root, environmentOf)))
         );
 
       /** Probes are kept per checkout and environment: local and staging answer differently. */

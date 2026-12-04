@@ -215,6 +215,18 @@ export default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await 
   ]);
 });
 
+test("a Clerk list with an exclusion is unclear, as case-folding widens what it excludes", () => {
+  const middleware = `${CLERK}
+const isProtected = createRouteMatcher(["/((?!team).*)"]);
+export default clerkMiddleware(async (auth, req) => { if (isProtected(req)) await auth.protect(); });`;
+
+  expect(signIns(middleware, ["/Team", "/billing", "/team"])).toEqual([
+    "unclear",
+    "unclear",
+    "unclear",
+  ]);
+});
+
 test("the public list is the one negated, whatever it's called", () => {
   const middleware = `${CLERK}
 const isPublicRoute = createRouteMatcher(["/account(.*)"]);

@@ -480,7 +480,6 @@ const build = async (
       join(daemonDir, "src", "files", "search", "fffWorker.ts"),
       join(daemonDir, "src", "traces", "worker.ts"),
       join(daemonDir, "src", "traces", "profiles", "worker.ts"),
-      join(daemonDir, "src", "exposure", "scan", "worker.ts"),
     ],
     compile: { target, outfile: binary, autoloadDotenv: false, autoloadBunfig: false },
     define: {

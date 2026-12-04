@@ -10,7 +10,7 @@ import { Effect, Schema } from "effect";
 import { sessionTool, text } from "../mcp/tools/session.ts";
 import { rejection, type BoundTool } from "../mcp/tools/shared.ts";
 import type { ExposureSessionTools } from "./agent.ts";
-import { EXTRACT_DEADLINE_MS } from "./scan/extractor.ts";
+import { EXTRACT_DEADLINE_MS, MAX_CHILD_BYTES } from "./scan/extractor.ts";
 import { MAX_SERVICE_SOURCES } from "./scan/index.ts";
 import { MAX_SCANNED_FILES } from "./scan/walk.ts";
 
@@ -54,6 +54,7 @@ const LIMITS: Readonly<Record<ScanLimit, string>> = {
   listing: "the checkout listing stopped first",
   bytes: "the scan's read budget ran out first",
   timeout: `reading its code ran out of time (${EXTRACT_DEADLINE_MS / 1000} s per service)`,
+  memory: `reading its code needed over ${MAX_CHILD_BYTES / 1024 / 1024} MiB`,
   failed: "reading its code failed",
 };
 

@@ -9,11 +9,21 @@ import type { AstGrep } from "../../rules/patterns/native.ts";
 import { chainRoutes } from "./chain.ts";
 import { effectRoutes } from "./effect.ts";
 import { nextRoutes } from "./next.ts";
-import type { FoundRoute, Guard, SourceFile } from "./source.ts";
+import { pathBudget, type FoundRoute, type Guard, type SourceFile } from "./source.ts";
 
 export { isSource, type SourceFile } from "./source.ts";
 
-const at = (guard: Guard) => `${guard.label} (${guard.file}:${guard.line})`;
+/** The longest guard label a reason quotes: a label is code, and may be any size. */
+const MAX_LABEL_CHARS = 120;
+
+const at = (guard: Guard) => {
+  const label =
+    guard.label.length > MAX_LABEL_CHARS
+      ? `${guard.label.slice(0, MAX_LABEL_CHARS)}…`
+      : guard.label;
+
+  return `${label} (${guard.file}:${guard.line})`;
+};
 
 /** The strongest claim the guards support: a `required` guard (only Next.js middleware gives one) wins, then any unclear one. */
 const settle = (route: FoundRoute): ExposureRoute => {
@@ -60,19 +70,20 @@ export const serviceRoutes = (
   napi: AstGrep,
   service: string,
   frameworks: ReadonlyArray<ServiceFramework>,
-  sources: ReadonlyArray<SourceFile>
+  sources: ReadonlyArray<SourceFile>,
+  paths = pathBudget()
 ): ServiceRoutes => {
   const chained =
     frameworks.includes("express") || frameworks.includes("hono")
-      ? chainRoutes(napi, sources)
+      ? chainRoutes(napi, sources, paths)
       : { routes: [], truncated: false };
 
   const effect = frameworks.includes("effect")
-    ? effectRoutes(napi, sources)
+    ? effectRoutes(napi, sources, paths)
     : { routes: [], truncated: false };
 
   const found = [
-    ...(frameworks.includes("next") ? nextRoutes(napi, service, sources) : []),
+    ...(frameworks.includes("next") ? nextRoutes(napi, service, sources, paths) : []),
     ...chained.routes,
     ...effect.routes,
   ];
@@ -91,7 +102,7 @@ export const serviceRoutes = (
     routes: routes.slice(0, MAX_SERVICE_ROUTES),
     incomplete: [
       ...(chained.truncated || effect.truncated ? ["walk" as const] : []),
-      ...(routes.length > MAX_SERVICE_ROUTES ? ["routes" as const] : []),
+      ...(routes.length > MAX_SERVICE_ROUTES || paths.dropped ? ["routes" as const] : []),
     ],
   };
 };

@@ -8,6 +8,7 @@ import type { AstGrep } from "../../rules/patterns/native.ts";
 import { guardOf, inlineGuard } from "./auth.ts";
 import {
   argsOf,
+  fitsPath,
   joinPath,
   lineOf,
   methodCall,
@@ -15,6 +16,7 @@ import {
   stringValue,
   type FoundRoute,
   type Guard,
+  type PathBudget,
   type SourceFile,
 } from "./source.ts";
 
@@ -207,7 +209,8 @@ const endpointsIn = (
   source: SourceFile,
   root: SgNode,
   handlers: ReturnType<typeof handlersOf>,
-  budget: Budget
+  budget: Budget,
+  paths: PathBudget
 ): ReadonlyArray<FoundRoute> => {
   const security = securityMiddleware(root);
   const expansion: Expansion = { uses: identifierUses(root), memo: new Map(), budget };
@@ -233,6 +236,12 @@ const endpointsIn = (
           : [scopeOf(added.links), ...outerScopes(expansion, boundName(added.top))]),
       ];
 
+      const length = scopes.reduce(
+        (total, scope) => total + scope.prefix.length + 1,
+        path.length + 1
+      );
+
+      if (!fitsPath(paths, length)) return [];
       const handler = handlers.get(id);
 
       const inline =
@@ -258,13 +267,17 @@ const endpointsIn = (
 };
 
 /** The Service's Effect endpoints; `truncated` when chain expansion ran out of budget. */
-export const effectRoutes = (napi: AstGrep, sources: ReadonlyArray<SourceFile>) => {
+export const effectRoutes = (
+  napi: AstGrep,
+  sources: ReadonlyArray<SourceFile>,
+  paths: PathBudget
+) => {
   const handlers = handlersOf(napi, sources);
   const budget: Budget = { left: MAX_EFFECT_STEPS, exhausted: false };
 
   const routes: ReadonlyArray<FoundRoute> = sources
     .filter((source) => source.text.includes("HttpApiEndpoint"))
-    .flatMap((source) => endpointsIn(source, parse(napi, source), handlers, budget));
+    .flatMap((source) => endpointsIn(source, parse(napi, source), handlers, budget, paths));
 
   return { routes, truncated: budget.exhausted };
 };

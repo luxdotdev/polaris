@@ -1,19 +1,36 @@
 /**
- * Runs each Service's extraction in a Bun Worker with a deadline, so no pattern or expansion in a
- * checkout can block the Daemon. One worker per scan, ended with it; one that runs past its
- * deadline or fails is terminated, and the next Service gets a fresh one.
+ * Runs each Service's extraction in a child process (`polaris exposure-extract`, `child.ts`) with
+ * a deadline and a memory cap, so nothing in a checkout can block the Daemon or exhaust its heap.
+ * One child per scan, ended with it; one past its deadline or cap, or that fails, is killed, and
+ * the next Service gets a fresh one. Its memory is checked only while a job runs.
  */
+import { fileURLToPath } from "node:url";
+import type { Subprocess } from "bun";
 import { Option, Schema } from "effect";
 import type { ScanLimit } from "@polaris/protocol";
 import type { AstGrep } from "../../rules/patterns/native.ts";
-import { isEmbeddedPath } from "../../platform/detect.ts";
+import { isEmbeddedPath } from "../../platform/index.ts";
+import { childEnv } from "../../service/childEnv.ts";
 import { extract, Extracted, type ExtractJob } from "./extract.ts";
+import { residentBytes } from "./memory.ts";
 
 /** How long one Service's code may take to read and extract. */
 export const EXTRACT_DEADLINE_MS = 10_000;
 
+/**
+ * The most a child may hold resident: a Bun process and ast-grep (about 60 MiB), 32 MiB of
+ * source and its parse trees, well inside a 1 GiB Raspberry Pi 4.
+ */
+export const MAX_CHILD_BYTES = 256 * 1024 * 1024;
+
+/** How often a running job's child is weighed; never while idle. */
+export const MEMORY_CHECK_MS = 250;
+
+/** The longest reply line read from a child; a longer one is a failure. */
+const MAX_REPLY_CHARS = 4 * 1024 * 1024;
+
 /** Why a Service's extraction was cut off. */
-export type Cut = Extract<ScanLimit, "timeout" | "failed">;
+export type Cut = Extract<ScanLimit, "timeout" | "memory" | "failed">;
 
 /** A Service's extraction, or why there isn't one. */
 export type Outcome =
@@ -22,94 +39,160 @@ export type Outcome =
 
 const cut = (reason: Cut): Outcome => ({ cut: reason, extracted: null });
 
+export interface Limits {
+  readonly deadlineMs: number;
+  readonly memoryBytes: number;
+}
+
 export interface Extractor {
-  /** Rejects with the signal's reason once it aborts, ending the worker that was running the job. */
+  /** Rejects with the signal's reason once it aborts, killing the child that ran the job. */
   readonly extract: (
     job: ExtractJob,
-    deadlineMs?: number,
+    limits?: Partial<Limits>,
     signal?: AbortSignal
   ) => Promise<Outcome>;
-  /** Ends the worker, if one is running. */
+  /** Ends the child, if one is running. */
   readonly close: () => void;
 }
 
-const workerUrl = () =>
-  isEmbeddedPath(new URL("./worker.ts", import.meta.url).pathname)
-    ? new URL("./exposure/scan/worker.js", import.meta.url).href
-    : new URL("./worker.ts", import.meta.url).href;
+const childCommand = (): ReadonlyArray<string> =>
+  isEmbeddedPath(import.meta.path)
+    ? [process.execPath, "exposure-extract"]
+    : [
+        process.execPath,
+        fileURLToPath(new URL("../../main.ts", import.meta.url)),
+        "exposure-extract",
+      ];
 
-const decode = Schema.decodeUnknownOption(Extracted);
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Extracted));
 
 const counts = { live: 0, peak: 0 };
 
-/** Workers running now, and the most at once since the last reset: for tests and diagnostics. */
-export const workerCounts = () => ({ ...counts });
+/** Children running now, and the most at once since the last reset: for tests and diagnostics. */
+export const childCounts = () => ({ ...counts });
 
-export const resetWorkerPeak = () => {
+export const resetChildPeak = () => {
   counts.peak = counts.live;
 };
 
-const spawn = () => {
+/** Reads a stream line by line, giving up on a line longer than `MAX_REPLY_CHARS`. */
+const lineReader = (stream: ReadableStream<Uint8Array>) => {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let searched = 0;
+
+  return async (): Promise<string | undefined> => {
+    for (;;) {
+      const newline = buffer.indexOf("\n", searched);
+
+      if (newline !== -1) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        searched = 0;
+
+        return line;
+      }
+
+      searched = buffer.length;
+
+      if (buffer.length > MAX_REPLY_CHARS) return undefined;
+      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+
+      if (done || value === undefined) return undefined;
+      buffer += decoder.decode(value, { stream: true });
+    }
+  };
+};
+
+interface Child {
+  readonly proc: Subprocess<"pipe", "pipe", "ignore">;
+  readonly next: () => Promise<string | undefined>;
+}
+
+const spawnChild = (): Child => {
+  const proc = Bun.spawn([...childCommand()], {
+    env: childEnv(),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+
   counts.live += 1;
   counts.peak = Math.max(counts.peak, counts.live);
 
-  return new Worker(workerUrl());
+  return { proc, next: lineReader(proc.stdout) };
 };
 
-/** Extraction in a worker; jobs run one at a time. */
-export const workerExtractor = (): Extractor => {
-  let worker: Worker | undefined;
+const DEFAULT_LIMITS: Limits = { deadlineMs: EXTRACT_DEADLINE_MS, memoryBytes: MAX_CHILD_BYTES };
+
+/** Extraction in a child process; jobs run one at a time. */
+export const childExtractor = (): Extractor => {
+  let child: Child | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
   const end = () => {
-    if (worker === undefined) return;
-    worker.terminate();
-    worker = undefined;
+    if (child === undefined) return;
+    child.proc.kill("SIGKILL");
+    child = undefined;
     counts.live -= 1;
   };
 
-  const run = (job: ExtractJob, deadlineMs: number, signal: AbortSignal | undefined) =>
+  const run = (job: ExtractJob, limits: Limits, signal: AbortSignal | undefined) =>
     new Promise<Outcome>((resolve, reject) => {
       if (signal?.aborted === true) return reject(signal.reason);
-      const current = (worker ??= spawn());
+      const current = (child ??= spawnChild());
+      let done = false;
 
       const settle = () => {
+        done = true;
         clearTimeout(timer);
+        clearInterval(weigh);
         signal?.removeEventListener("abort", abort);
-        current.onmessage = null;
-        current.onerror = null;
       };
 
-      const finish = (outcome: Outcome) => {
+      const cutOff = (reason: Cut) => {
+        if (done) return;
         settle();
-
-        if (outcome.cut !== null) end();
-        resolve(outcome);
+        end();
+        resolve(cut(reason));
       };
 
       const abort = () => {
+        if (done) return;
         settle();
         end();
         reject(signal?.reason);
       };
 
-      const timer = setTimeout(() => finish(cut("timeout")), deadlineMs);
-      signal?.addEventListener("abort", abort, { once: true });
+      const timer = setTimeout(() => cutOff("timeout"), limits.deadlineMs);
 
-      current.onmessage = (event: MessageEvent<unknown>) =>
-        finish(
-          Option.match(decode(event.data), {
-            onNone: () => cut("failed"),
-            onSome: (extracted) => ({ cut: null, extracted }),
-          })
-        );
-      current.onerror = () => finish(cut("failed"));
-      current.postMessage(job);
+      const weighNow = () => {
+        if ((residentBytes(current.proc.pid) ?? 0) > limits.memoryBytes) cutOff("memory");
+      };
+
+      const weigh = setInterval(weighNow, MEMORY_CHECK_MS);
+
+      signal?.addEventListener("abort", abort, { once: true });
+      weighNow();
+      void current.proc.stdin.write(`${JSON.stringify(job)}\n`);
+      void current.proc.stdin.flush();
+
+      void current.next().then((line) =>
+        Option.match(line === undefined ? Option.none() : decode(line), {
+          onNone: () => cutOff("failed"),
+          onSome: (extracted) => {
+            if (done) return;
+            settle();
+            resolve({ cut: null, extracted });
+          },
+        })
+      );
     });
 
   return {
-    extract: (job, deadlineMs = EXTRACT_DEADLINE_MS, signal) => {
-      const next = queue.then(() => run(job, deadlineMs, signal));
+    extract: (job, limits = {}, signal) => {
+      const next = queue.then(() => run(job, { ...DEFAULT_LIMITS, ...limits }, signal));
       queue = next.catch(() => undefined);
 
       return next;
@@ -120,7 +203,7 @@ export const workerExtractor = (): Extractor => {
 
 /** Extraction on the calling thread, with no deadline: for tests of what is extracted. */
 export const inProcessExtractor = (napi: AstGrep): Extractor => ({
-  extract: async (job, _deadlineMs, signal) => {
+  extract: async (job, _limits, signal) => {
     signal?.throwIfAborted();
 
     return { cut: null, extracted: await extract(napi, job) };

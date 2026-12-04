@@ -133,6 +133,44 @@ export const methodCall = (call: SgNode) => {
   return object === null || property === undefined ? undefined : { object, property };
 };
 
+/** The longest route path kept; longer ones are never built, and the Service says routes are missing. */
+export const MAX_PATH_CHARS = 1_024;
+
+/** Characters of route paths one Service may keep across all its routes. */
+export const MAX_PATHS_CHARS = 512 * 1024;
+
+/** What's left of a Service's path allowance; `dropped` once a path didn't fit. */
+export interface PathBudget {
+  left: number;
+  dropped: boolean;
+}
+
+export const pathBudget = (chars = MAX_PATHS_CHARS): PathBudget => ({
+  left: chars,
+  dropped: false,
+});
+
+/** Whether a path of at most `length` chars may be built: under the cap, and spent from the budget. */
+export const fitsPath = (budget: PathBudget, length: number) => {
+  if (length > MAX_PATH_CHARS || length > budget.left) {
+    budget.dropped = true;
+
+    return false;
+  }
+
+  budget.left -= length;
+
+  return true;
+};
+
+/** Whether a prefix of `length` chars may be built at all, spending nothing: kept routes pay. */
+export const fitsPrefix = (budget: PathBudget, length: number) => {
+  if (length <= MAX_PATH_CHARS) return true;
+  budget.dropped = true;
+
+  return false;
+};
+
 /** Joins a mount prefix and a path into one path with single slashes and no trailing one. */
 export const joinPath = (prefix: string, path: string) => {
   const joined = `/${[prefix, path].join("/")}`.replace(/\/+/g, "/");
