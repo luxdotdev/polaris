@@ -67,6 +67,7 @@ export const PRESET_NAMES: Readonly<Record<ViewPresetId, string>> = {
   minimal: "Minimal",
   "full-stack": "Full-stack",
   security: "Security",
+  "all-in": "All-in",
 };
 
 const names = (views: ReadonlyArray<ViewId>) => views.map((id) => VIEW_COPY[id].name);
@@ -76,7 +77,8 @@ const spoken = (items: ReadonlyArray<string>) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 /** A preset tile's list of its views. */
-export const presetCaption = (preset: ViewPresetId) => names(VIEW_PRESETS[preset]).join(", ");
+export const presetCaption = (preset: ViewPresetId) =>
+  preset === "all-in" ? "Every view" : names(VIEW_PRESETS[preset]).join(", ");
 
 /** The Custom tile's caption: how to get there, or what changed from its origin. */
 export const customCaption = (setting: ViewsSetting): string => {

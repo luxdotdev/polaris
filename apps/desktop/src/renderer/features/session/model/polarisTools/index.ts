@@ -12,6 +12,8 @@ import { outputText, parseResult, type ToolResult } from "./result.ts";
 import { notify, requestSecret, waitForCommand } from "./session.ts";
 import type { Built, PolarisToolView, Refusal, ToolCallItem } from "./types.ts";
 import * as visualization from "./visualization.ts";
+import * as vulnerabilities from "./vulnerabilities.ts";
+import { viewResult } from "./vulnerabilityView.ts";
 import * as worker from "./worker.ts";
 import { lowerFirst } from "./words.ts";
 
@@ -61,6 +63,11 @@ const BUILDERS = new Map<string, Builder>([
   ["notify", tool(inputs.NotifyInput, notify)],
   ["visualize", tool(visualization.VisualizeInput, visualization.visualize)],
   ["request_secret", tool(inputs.RequestSecretInput, requestSecret)],
+  ["sweep_start", vulnerabilities.viewed("sweep_start", vulnerabilities.sweepStart)],
+  ["vulnerability_record", vulnerabilities.viewed("vulnerability_record", vulnerabilities.record)],
+  ["vulnerability_update", vulnerabilities.viewed("vulnerability_update", vulnerabilities.update)],
+  ["sweep_finish", vulnerabilities.viewed("sweep_finish", vulnerabilities.sweepFinish)],
+  ["vulnerabilities", vulnerabilities.viewed("vulnerabilities", vulnerabilities.query)],
 ]);
 
 const unknownTool = (name: string): Built => {
@@ -86,8 +93,20 @@ const REFUSAL_CAPTION = new Map([
   ["declined", "declined"],
 ]);
 
+const VULNERABILITY_TOOLS = new Set([
+  "sweep_start",
+  "vulnerability_record",
+  "vulnerability_update",
+  "sweep_finish",
+  "vulnerabilities",
+]);
+
+/** Polaris's reply as the row reads it; the Vulnerability tools' rows read only their view. */
+const resultOf = (name: string, item: ToolCallItem, text: string) =>
+  VULNERABILITY_TOOLS.has(name) ? viewResult(item) : parseResult(text);
+
 /** A finding Polaris returned, or the Harness's own failure when it never reached Polaris. */
-const refusalOf = (item: ToolCallItem, result: ToolResult | null): Refusal | null => {
+const refusalOf = (item: ToolCallItem, result: ToolResult | null, text: string): Refusal | null => {
   if (result?.refusal != null) return result.refusal;
 
   if (item.status === "declined")
@@ -95,8 +114,10 @@ const refusalOf = (item: ToolCallItem, result: ToolResult | null): Refusal | nul
 
   if (item.status !== "failed") return null;
 
-  const message =
-    result === null || result.summary === "" ? "The call didn't reach Polaris" : result.summary;
+  if (result !== null && result.summary !== "")
+    return { code: "failed", message: result.summary, fix: null };
+
+  const message = text === "" ? "The call didn't reach Polaris" : "The call failed";
 
   return { code: "failed", message, fix: null };
 };
@@ -120,8 +141,8 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
 
   const running = item.status === "running";
   const text = running ? "" : outputText(item);
-  const result = running ? null : parseResult(text);
-  const refusal = refusalOf(item, result);
+  const result = running ? null : resultOf(name, item, text);
+  const refusal = refusalOf(item, result, text);
   const built = BUILDERS.get(name)?.(item, result) ?? unknownTool(name);
   const { verbs, subject, detail, caption } = built.head;
 
@@ -130,6 +151,7 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     subject,
     links: built.links,
     sessions: built.sessions ?? [],
+    vulnerabilities: built.vulnerabilities ?? null,
     notice: noticeOf(name, item),
     raw: { name: item.name, input: JSON.stringify(item.input, null, 2) ?? "", output: text },
   };
@@ -168,6 +190,11 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     caption,
     well: built.well,
     refusal: null,
-    reply: summary === "" ? null : `${summary}${revisionText(result)}`,
+    reply:
+      built.reply !== undefined
+        ? built.reply
+        : summary === ""
+          ? null
+          : `${summary}${revisionText(result)}`,
   };
 };

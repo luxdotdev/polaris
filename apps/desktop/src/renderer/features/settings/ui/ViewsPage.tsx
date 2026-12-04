@@ -110,8 +110,8 @@ const TileBody = ({ name, caption, count, selected, kicker, radio = true }: Tile
     </span>
     <span className="flex items-start gap-2 px-3 py-2.5">
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex items-baseline gap-2">
-          <span className="text-label text-text-strong">{name}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-label text-text-strong whitespace-nowrap">{name}</span>
           {kicker === undefined ? null : <Kicker>{kicker}</Kicker>}
         </span>
         <span className="text-caption text-text-subtle">{caption}</span>
@@ -121,7 +121,7 @@ const TileBody = ({ name, caption, count, selected, kicker, radio = true }: Tile
   </>
 );
 
-/** Minimal, Full-stack and Security, then Custom once a view has been changed. */
+/** Minimal, Full-stack, Security and All-in, then Custom once a view has been changed. */
 const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
   const custom = isCustom(views);
 
