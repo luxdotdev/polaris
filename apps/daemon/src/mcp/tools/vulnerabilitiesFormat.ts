@@ -1,0 +1,171 @@
+/** How the Vulnerability tools show a Workspace's records to an agent. */
+import {
+  checkFix,
+  DISMISSAL_REASON_LABELS,
+  EvidenceAttachment,
+  type FixCheck,
+  rankVulnerabilities,
+  type Sweep,
+  type Vulnerability,
+  VulnerabilityLink,
+  VulnerabilityLocation,
+} from "@polaris/protocol";
+import { Match, Predicate } from "effect";
+import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
+
+const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
+
+export const runner = (on: { readonly harness: string; readonly model: string | null }) =>
+  `${on.harness} · ${on.model ?? "model not known"}`;
+
+const where = (location: VulnerabilityLocation) =>
+  VulnerabilityLocation.match(location, {
+    Code: ({ path, lines }) => {
+      if (lines === null) return path;
+
+      return lines.start === lines.end
+        ? `${path}:${lines.start}`
+        : `${path}:${lines.start}-${lines.end}`;
+    },
+    Route: ({ service, route }) => (route === null ? service : `${service} ${route}`),
+  });
+
+const evidenceName = (v: Vulnerability) =>
+  Predicate.isTagged(v.evidence, "Proved") ? "Proved" : "Reasoned";
+
+/** `V-3 · High · Proved · Open · src/api/search.ts:10-14 · SQL injection in the search route`. */
+export const oneLine = (v: Vulnerability) =>
+  [
+    v.id,
+    capital(v.severity),
+    evidenceName(v),
+    capital(v.status),
+    v.locations[0] === undefined ? "no location" : where(v.locations[0]),
+    v.title,
+  ].join(" · ");
+
+/** The dismissal as the agent should read it: who decided, and that it stays. */
+export const dismissalLine = (v: Vulnerability) => {
+  if (v.dismissal === null) return null;
+  const note = v.dismissal.note === null ? "" : `: ${v.dismissal.note}`;
+
+  return `Dismissed by the user as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
+};
+
+/** Why a Sweep that no longer finds an Open Vulnerability left it Open. */
+export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
+  Match.value(check).pipe(
+    Match.when(
+      "no-fix",
+      () =>
+        "no fix is recorded since it was last found; whoever fixes it records it with vulnerability_update { fix }"
+    ),
+    Match.when(
+      "not-later",
+      () => "this Sweep started before its fix was recorded; a Sweep started after it can confirm"
+    ),
+    Match.when(
+      "same-harness-and-model",
+      () =>
+        "this Sweep ran on the harness and model that made the fix; a Sweep on a different harness or model must confirm"
+    ),
+    Match.when(
+      "unknown-model",
+      () =>
+        "this Sweep ran on the harness that made the fix, and their models can't be told apart (a default or an alias such as opus names no exact model); a Sweep on a different harness must confirm"
+    ),
+    Match.exhaustive
+  );
+
+/** What happened to each Vulnerability a finished Sweep no longer finds. */
+export const outcomes = (book: VulnerabilityBook, sweep: Sweep) =>
+  sweep.noLongerFound.flatMap((id) => {
+    const v = book.vulnerabilities.get(id);
+
+    if (v === undefined) return [];
+
+    if (sweep.fixed.includes(id)) return [`${id}: Fixed, confirmed by this Sweep`];
+    const check = checkFix(v, sweep);
+
+    return [`${id}: stays Open; ${check === "verified" ? "it was found again" : stillOpen(check)}`];
+  });
+
+const attachment = (item: EvidenceAttachment) =>
+  EvidenceAttachment.match(item, {
+    Test: ({ path, name }) => `  test ${path}${name === null ? "" : ` (${name})`}`,
+    Repro: ({ command, output }) => `  $ ${command}\n${output}`,
+    Transcript: ({ excerpt }) => `  transcript: ${excerpt}`,
+  });
+
+const link = (item: VulnerabilityLink) =>
+  VulnerabilityLink.match(item, {
+    Session: ({ sessionId }) => `session ${sessionId}`,
+    Commit: ({ sha }) => `commit ${sha}`,
+    RiskFinding: ({ summaryId, findingId }) => `risk finding ${findingId} of ${summaryId}`,
+  });
+
+const optional = (label: string, value: string | null) =>
+  value === null ? [] : [`${label}: ${value}`];
+
+/** One Vulnerability in full. */
+export const detail = (v: Vulnerability): ReadonlyArray<string> => [
+  oneLine(v),
+  ...optional("Weakness", v.cwe),
+  `Where: ${v.locations.map(where).join("; ")}`,
+  `Description: ${v.description}`,
+  `Attack scenario: ${v.attackScenario}`,
+  ...optional("Suggested fix", v.suggestedFix),
+  ...(Predicate.isTagged(v.evidence, "Proved")
+    ? ["Evidence (Proved):", ...v.evidence.attachments.map(attachment)]
+    : ["Evidence: Reasoned from the code; nothing shows it happening yet."]),
+  `Found by: ${v.credits.map((c) => `${c.sweepId} (${capital(c.severity)})`).join(", ")}`,
+  ...v.fixes.map(
+    (fix) =>
+      `Fix recorded by ${runner(fix)}${fix.commit === null ? "" : `, commit ${fix.commit}`}${fix.note === null ? "" : `: ${fix.note}`}`
+  ),
+  ...optional("Fixed", v.fixedBy === null ? null : `confirmed by ${v.fixedBy}`),
+  ...optional("Status", dismissalLine(v)),
+  ...optional(
+    "Dismissal proposed",
+    v.proposedDismissal === null
+      ? null
+      : `${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]}: ${v.proposedDismissal.note} (the user decides)`
+  ),
+  ...optional("Merged here", v.merged.length === 0 ? null : v.merged.join(", ")),
+  ...optional("Links", v.links.length === 0 ? null : v.links.map(link).join("; ")),
+];
+
+/** Ranked one-liners, at most `limit`, saying how many were left out. */
+export const listing = (vulnerabilities: ReadonlyArray<Vulnerability>, limit: number) => {
+  const ranked = rankVulnerabilities(vulnerabilities);
+  const left = ranked.length - limit;
+
+  return [
+    ...ranked.slice(0, limit).map(oneLine),
+    ...(left > 0 ? [`… and ${left} more; narrow with status or path, or raise limit.`] : []),
+  ];
+};
+
+/** `S-2 · claude · claude-opus-5-5 · the API · finished, found 3, fixed 1`. */
+export const sweepLine = (sweep: Sweep) =>
+  [
+    sweep.id,
+    runner(sweep),
+    sweep.scope,
+    sweep.endedAt === null
+      ? `running, found ${sweep.found.length}`
+      : `finished, found ${sweep.found.length}, fixed ${sweep.fixed.length}`,
+  ].join(" · ");
+
+const named = (label: string, items: ReadonlyArray<string>) =>
+  items.length === 0 ? [] : [`${label}: ${items.join(", ")}`];
+
+/** One Sweep in full: what it covered, found and no longer found. */
+export const sweepDetail = (sweep: Sweep): ReadonlyArray<string> => [
+  sweepLine(sweep),
+  ...named("Found", sweep.found),
+  ...named("No longer found", sweep.noLongerFound),
+  ...named("Made Fixed", sweep.fixed),
+  ...named("Checked clean", sweep.coverage?.clean ?? []),
+  ...named("Not checked", sweep.coverage?.notChecked ?? []),
+];

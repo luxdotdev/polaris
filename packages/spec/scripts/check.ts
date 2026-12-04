@@ -517,6 +517,77 @@ for (const mutant of ["lifo", "cancel", "keeps", "barred", "interrupt"]) {
   );
 }
 
+run("typecheck vulnerabilities.qnt", ["typecheck", "vulnerabilities.qnt"]);
+
+run("Vulnerabilities scenarios", ["test", "vulnerabilities.qnt", "--main=vulnerabilities"]);
+
+const vulnerabilities = run("Vulnerabilities safety", [
+  "run",
+  "vulnerabilities.qnt",
+  "--main=vulnerabilities",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+  "--verbosity=1",
+  "--witnesses",
+  "witnessFixed",
+  "witnessFoundAgain",
+  "witnessDismissedFound",
+  "witnessReopened",
+  "witnessUnknownModel",
+  "witnessSameModel",
+  "witnessLateFind",
+  "witnessMerged",
+  "witnessMergeReopened",
+  "witnessDisagreement",
+]);
+
+if (/was witnessed in 0 trace/.test(vulnerabilities)) {
+  failed = true;
+  console.log("✗ a Vulnerabilities witness was never reached: the simulation no longer covers it");
+}
+
+const VULNERABILITY_MUTANTS = [
+  "same_runner",
+  "no_fix",
+  "agent_dismisses",
+  "find_reopens",
+  "unknown_model",
+  "merge",
+  "last_credit",
+  "any_find",
+];
+
+for (const mutant of VULNERABILITY_MUTANTS) {
+  const main = `vulnerabilities_${mutant}_mutant`;
+  run(`Vulnerabilities ${mutant} regression witness`, [
+    "test",
+    "vulnerabilities.qnt",
+    `--main=${main}`,
+  ]);
+  run(
+    `Vulnerabilities ${mutant} mutant violates safety`,
+    [
+      "run",
+      "vulnerabilities.qnt",
+      `--main=${main}`,
+      "--invariant=safety",
+      `--max-samples=${samples}`,
+      "--max-steps=30",
+      `--seed=${seed}`,
+    ],
+    true
+  );
+}
+
+// Too deep for the random simulation (unfound in 200000 traces): its scenario alone shows it.
+run("Vulnerabilities merge_sweep regression witness", [
+  "test",
+  "vulnerabilities.qnt",
+  "--main=vulnerabilities_merge_sweep_mutant",
+]);
+
 run("typecheck languages.qnt", ["typecheck", "languages.qnt"]);
 
 run("language contract scenarios", ["test", "languages.qnt", "--main=languages_test"]);

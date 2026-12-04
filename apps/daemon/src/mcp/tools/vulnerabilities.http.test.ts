@@ -1,0 +1,447 @@
+/**
+ * The Vulnerability tools end to end (ADR 0123): agent sessions on different Harnesses and
+ * Models call them over real MCP HTTP against a real store, and the user answers over the RPCs.
+ */
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import {
+  CommandId,
+  ConstellationId,
+  type SessionId,
+  VulnerabilityId,
+  VulnerabilityRpcs,
+  type WorkspaceId,
+} from "@polaris/protocol";
+import { Effect, Layer, Schema, type Scope } from "effect";
+import { RpcTest } from "effect/rpc";
+import { VulnerabilityRpcsLive } from "../../vulnerabilities/rpc.ts";
+import {
+  AWAY,
+  DEFAULTED,
+  FINDER,
+  FIXER,
+  HOME,
+  layerAt,
+  OUTSIDER,
+  seed,
+  VERIFIER,
+} from "../../vulnerabilities/service.testing.ts";
+import { McpBinding } from "../binding.ts";
+import { mcpHttp } from "../http.ts";
+import { fakeCommands } from "../testing.ts";
+import { McpTokens } from "../tokens.ts";
+
+const V1 = VulnerabilityId.make("V-1");
+
+const SQLI = {
+  title: "SQL injection in the search route",
+  severity: "high",
+  locations: [{ path: "src/api/search.ts", startLine: 10, endLine: 14 }],
+  description: "The query is built by concatenating the search term.",
+  attackScenario: "Anyone signed in reads other tenants' rows with a crafted term.",
+  cwe: "CWE-89",
+  code: 'db.query("SELECT * FROM rows WHERE name = \'" + term + "\'")',
+};
+
+const REPRO = {
+  command: "curl 'localhost:3000/search?q=%27%20OR%201=1--'",
+  output: "200 OK, 4012 rows",
+};
+
+const textParts = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ text: Schema.String })));
+
+type Call = (
+  name: string,
+  input: Readonly<Record<string, Schema.Json>>
+) => Promise<{ readonly error: boolean; readonly text: string }>;
+
+const layers = (root: string) =>
+  Layer.mergeAll(
+    Layer.provideMerge(VulnerabilityRpcsLive, layerAt(":memory:")),
+    McpTokens.layer(join(root, "tokens.sqlite"))
+  );
+
+/** A Daemon's MCP endpoint over a seeded store: `as` is a session's own connection to it. */
+const daemon = <A>(
+  use: (world: {
+    readonly as: (sessionId: SessionId, workspaceId?: WorkspaceId) => Promise<Call>;
+    readonly tools: (sessionId: SessionId) => Promise<Awaited<ReturnType<Client["listTools"]>>>;
+  }) => Effect.Effect<A, unknown, Layer.Success<ReturnType<typeof layers>> | Scope.Scope>
+) => {
+  const root = newTempDir("pl-m-vuln-", { short: true });
+  const clients: Array<Client> = [];
+
+  const program = Effect.gen(function* () {
+    yield* seed;
+    const { origin } = yield* mcpHttp(fakeCommands().commands);
+    const tokens = yield* McpTokens;
+    const issue = (binding: McpBinding) => Effect.runPromise(tokens.issue(binding));
+
+    const connect = async (sessionId: SessionId, workspaceId: WorkspaceId) => {
+      const token = await issue(
+        McpBinding.cases.Plain.make({
+          sessionId,
+          constellationId: ConstellationId.make(`c-${sessionId}`),
+          workspaceId,
+        })
+      );
+
+      const client = new Client({ name: `vulnerabilities-${sessionId}`, version: "1" });
+      clients.push(client);
+
+      // SAFETY: the SDK's optional sessionId differs only under exactOptionalPropertyTypes.
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${origin}/mcp/${token}`)) as Transport
+      );
+
+      return client;
+    };
+
+    return yield* use({
+      tools: async (sessionId) => (await connect(sessionId, HOME)).listTools(),
+      as: async (sessionId, workspaceId = HOME) => {
+        const client = await connect(sessionId, workspaceId);
+
+        return async (name, input) => {
+          const result = await client.callTool({ name, arguments: input });
+
+          return {
+            error: result.isError === true,
+            text: textParts(result.content)
+              .map((part) => part.text)
+              .join("\n"),
+          };
+        };
+      },
+    });
+  });
+
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layers(root)))).finally(
+    async () => {
+      await Promise.all(clients.map((client) => client.close()));
+      removeTempDir(root);
+    }
+  );
+};
+
+const rpc = RpcTest.makeClient(VulnerabilityRpcs);
+
+const read = (vulnerabilityId = V1) =>
+  Effect.flatMap(rpc, (client) =>
+    client["vulnerabilities.read"]({ workspaceId: HOME, vulnerabilityId })
+  );
+
+test("a recorded flaw becomes Fixed only once a Sweep on another harness or model confirms its fix", () =>
+  daemon(({ as, tools }) =>
+    Effect.gen(function* () {
+      const listed = yield* Effect.promise(() => tools(FINDER));
+      const names = listed.tools.map((tool) => tool.name);
+
+      for (const name of [
+        "sweep_start",
+        "vulnerability_record",
+        "vulnerability_update",
+        "sweep_finish",
+        "vulnerabilities",
+      ])
+        expect(names).toContain(name);
+      expect(
+        listed.tools.find((tool) => tool.name === "vulnerabilities")?.annotations?.readOnlyHint
+      ).toBe(true);
+
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const fixer = yield* Effect.promise(() => as(FIXER));
+      const verifier = yield* Effect.promise(() => as(VERIFIER));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      const started = yield* say(finder, "sweep_start", { scope: "the API" });
+
+      expect(started.text).toContain("Sweep S-1 started on the API (claude · claude-opus-5-5).");
+      expect(started.text).toContain("No Open Vulnerabilities are recorded in this workspace.");
+
+      const recorded = yield* say(finder, "vulnerability_record", { ...SQLI, proof: [REPRO] });
+
+      expect(recorded.text).toContain("Recorded V-1.");
+      expect(recorded.text).toContain(
+        "V-1 · High · Proved · Open · src/api/search.ts:10-14 · SQL injection in the search route"
+      );
+
+      // The same flagged code under another title is the same flaw: no second record.
+      const again = yield* say(finder, "vulnerability_record", {
+        ...SQLI,
+        title: "Unsanitised term reaches the database",
+        severity: "critical",
+      });
+
+      expect(again.text).toContain("V-1 · Critical · Proved · Open");
+      expect(again.text).not.toContain("V-2");
+
+      const finished = yield* say(finder, "sweep_finish", {
+        clean: ["src/api/session.ts"],
+        notChecked: ["src/jobs"],
+      });
+
+      expect(finished.text).toContain(
+        "Sweep S-1 finished: found 1, no longer finds 0, made 0 Fixed."
+      );
+
+      const fixed = yield* say(fixer, "vulnerability_update", {
+        id: "V-1",
+        fix: { commit: "0a1b2c3d", note: "Bound the term as a parameter." },
+      });
+
+      expect(fixed.text).toContain(
+        "V-1 stays Open until a later Sweep on a different harness or model"
+      );
+      expect((yield* read()).status).toBe("open");
+
+      // The fixer's own harness and model can't confirm its fix.
+      yield* say(fixer, "sweep_start", { scope: "the search route" });
+
+      const own = yield* say(fixer, "sweep_finish", {
+        clean: ["src/api/search.ts"],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      expect(own.text).toContain(
+        "V-1: stays Open; this Sweep ran on the harness and model that made the fix"
+      );
+      expect((yield* read()).status).toBe("open");
+
+      const second = yield* say(verifier, "sweep_start", { scope: "the API" });
+
+      expect(second.text).toContain("Sweep S-3 started on the API (codex · gpt-6.1-sol).");
+      expect(second.text).toContain("V-1 · Critical · Proved · Open");
+
+      const confirmed = yield* say(verifier, "sweep_finish", {
+        clean: ["src/api"],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      expect(confirmed.text).toContain("V-1: Fixed, confirmed by this Sweep");
+      expect(yield* read()).toMatchObject({ status: "fixed", fixedBy: "S-3" });
+
+      const open = yield* say(verifier, "vulnerabilities", {});
+      const closed = yield* say(verifier, "vulnerabilities", { status: "fixed" });
+
+      expect(open.text).toContain("No open Vulnerabilities match in this workspace.");
+      expect(closed.text).toContain("V-1 · Critical · Proved · Fixed");
+
+      // Found again by a later Sweep, it is Open again: the fix did not hold.
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      const back = yield* say(finder, "vulnerability_record", { ...SQLI, known: "V-1" });
+
+      expect(back.text).toContain("that fix did not hold. It is Open.");
+      expect(yield* read()).toMatchObject({ status: "open", fixedBy: null });
+    })
+  ));
+
+test("an agent proposes a dismissal, only the user dismisses, and a later Sweep leaves it Dismissed", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const verifier = yield* Effect.promise(() => as(VERIFIER));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      yield* say(finder, "vulnerability_record", SQLI);
+
+      const proposed = yield* say(finder, "vulnerability_update", {
+        id: "V-1",
+        proposeDismissal: { reason: "false-positive", note: "The term is validated upstream." },
+      });
+
+      expect(proposed.error).toBe(false);
+      expect(proposed.text).toContain("the user decides. It stays Open until then.");
+      expect(yield* read()).toMatchObject({
+        status: "open",
+        proposedDismissal: { reason: "false-positive", sessionId: FINDER },
+      });
+
+      const client = yield* rpc;
+      yield* client["vulnerabilities.dismiss"]({
+        commandId: CommandId.make("dismiss-1"),
+        workspaceId: HOME,
+        vulnerabilityId: V1,
+        reason: "false-positive",
+        note: null,
+      });
+
+      const started = yield* say(verifier, "sweep_start", { scope: "the API" });
+
+      expect(started.text).toContain("No Open Vulnerabilities are recorded in this workspace.");
+
+      const found = yield* say(verifier, "vulnerability_record", SQLI);
+
+      expect(found.text).toContain("Already recorded as V-1, first found by Sweep S-1");
+      expect(found.text).toContain("Dismissed by the user as False positive. It stays Dismissed");
+      expect(yield* read()).toMatchObject({
+        status: "dismissed",
+        credits: [{ sweepId: "S-1" }, { sweepId: "S-2" }],
+      });
+    })
+  ));
+
+test("a retried record acts once, and the tools refuse what the rules forbid", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const outsider = yield* Effect.promise(() => as(OUTSIDER, AWAY));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      const early = yield* say(finder, "vulnerability_record", SQLI);
+
+      expect(early.error).toBe(true);
+      expect(early.text).toContain("E-NO-SWEEP");
+
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      const twice = yield* say(finder, "sweep_start", { scope: "the jobs" });
+
+      expect(twice.text).toContain("E-SWEEP-RUNNING");
+
+      const other = {
+        ...SQLI,
+        title: "Path traversal in downloads",
+        cwe: "CWE-22",
+        code: "open(name)",
+      };
+
+      yield* say(finder, "vulnerability_record", { ...SQLI, requestId: "r-1" });
+      const retried = yield* say(finder, "vulnerability_record", { ...SQLI, requestId: "r-1" });
+      yield* say(finder, "vulnerability_record", {
+        ...other,
+        locations: [{ path: "src/files.ts" }],
+      });
+
+      expect(retried.text).toContain("Recorded V-1.");
+
+      const both = yield* say(finder, "vulnerability_record", {
+        ...SQLI,
+        locations: [{ path: "src/api/search.ts", service: "api" }],
+      });
+
+      expect(both.text).toContain("E-INPUT: Each location is code or a Service");
+
+      // Finding it and no longer finding it in one Sweep contradicts itself.
+      const contradiction = yield* say(finder, "sweep_finish", {
+        clean: [],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      expect(contradiction.text).toContain("E-CONTRADICTION");
+
+      const all = yield* say(finder, "vulnerabilities", { status: "all" });
+
+      expect(all.text).toContain("2 Vulnerabilities, highest severity first:");
+      expect(all.text).toContain(
+        "V-2 · High · Reasoned · Open · src/files.ts · Path traversal in downloads"
+      );
+
+      // Another Workspace's session sees and changes none of it.
+      const elsewhere = yield* say(outsider, "vulnerabilities", { status: "all" });
+      const reach = yield* say(outsider, "vulnerability_update", { id: "V-1", suggestedFix: "x" });
+
+      expect(elsewhere.text).toContain("No Vulnerabilities match in this workspace.");
+      expect(reach.text).toContain("E-UNKNOWN");
+
+      const detail = yield* say(finder, "vulnerabilities", { id: "V-1" });
+
+      expect(detail.text).toContain("Attack scenario: Anyone signed in reads other tenants' rows");
+      expect(detail.text).toContain("Found by: S-1 (High)");
+    })
+  ));
+
+test("the tools leave a status alone when the rules give the agent no say over it", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const finder = yield* Effect.promise(() => as(FINDER));
+      const defaulted = yield* Effect.promise(() => as(DEFAULTED));
+      const verifier = yield* Effect.promise(() => as(VERIFIER));
+
+      const say = (call: Call, name: string, input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.promise(() => call(name, input));
+
+      const traversal = {
+        ...SQLI,
+        title: "Path traversal in downloads",
+        cwe: "CWE-22",
+        locations: [{ path: "src/files.ts" }],
+      };
+
+      const nothing = { clean: [], notChecked: [] };
+
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      yield* say(finder, "vulnerability_record", SQLI);
+      yield* say(finder, "vulnerability_record", traversal);
+      yield* say(finder, "sweep_finish", nothing);
+
+      // A fix from a session on its Harness's default: the Daemon can't name its Model.
+      yield* say(defaulted, "vulnerability_update", {
+        id: "V-2",
+        fix: { note: "Paths are joined." },
+      });
+      yield* say(finder, "sweep_start", { scope: "the API" });
+      const same = yield* say(finder, "sweep_finish", { ...nothing, noLongerFinds: ["V-2"] });
+
+      expect(same.text).toContain(
+        "V-2: stays Open; this Sweep ran on the harness that made the fix"
+      );
+      expect(same.text).toContain("their models can't be told apart");
+      expect(yield* read(VulnerabilityId.make("V-2"))).toMatchObject({
+        status: "open",
+        fixes: [{ harness: "claude", model: null }],
+      });
+
+      const client = yield* rpc;
+      yield* client["vulnerabilities.dismiss"]({
+        commandId: CommandId.make("dismiss-1"),
+        workspaceId: HOME,
+        vulnerabilityId: V1,
+        reason: "wont-fix",
+        note: null,
+      });
+
+      // Merging the Open record with the Dismissed one would undo the user's decision.
+      const merged = yield* say(finder, "vulnerability_update", { id: "V-2", duplicateOf: "V-1" });
+
+      expect(merged.error).toBe(true);
+      expect(merged.text).toContain("E-USER-ONLY");
+      expect(yield* read()).toMatchObject({ status: "dismissed", merged: [] });
+
+      // S-3 starts, then another Harness confirms the fix; S-3's late find doesn't reopen it.
+      yield* say(finder, "sweep_start", { scope: "the files" });
+      yield* say(verifier, "sweep_start", { scope: "the files" });
+
+      const confirmed = yield* say(verifier, "sweep_finish", {
+        ...nothing,
+        noLongerFinds: ["V-2"],
+      });
+
+      expect(confirmed.text).toContain("V-2: Fixed, confirmed by this Sweep");
+
+      const late = yield* say(finder, "vulnerability_record", { ...traversal, known: "V-2" });
+
+      expect(late.error).toBe(false);
+      expect(late.text).toContain(
+        "It stays Fixed: Sweep S-4 confirmed its fix after your Sweep started"
+      );
+      expect(yield* read(VulnerabilityId.make("V-2"))).toMatchObject({
+        status: "fixed",
+        fixedBy: "S-4",
+        credits: [{ sweepId: "S-1" }, { sweepId: "S-3" }],
+      });
+    })
+  ));
