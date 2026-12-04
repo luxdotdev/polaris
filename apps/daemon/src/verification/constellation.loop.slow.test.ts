@@ -32,7 +32,12 @@ import {
   foldDecision,
 } from "../engine/constellation.testing.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
-import { referenceLoop, referenceRoundComplete } from "./constellation.loopReference.testing.ts";
+import {
+  referenceLoop,
+  referenceRoundComplete,
+  referenceRoundIds,
+  referenceRun,
+} from "./constellation.loopReference.testing.ts";
 import {
   emptyReference,
   foldReference,
@@ -203,8 +208,27 @@ const after = (loop: RefLoop, reading: "met" | "unmet" | "unrun"): Expected => {
 
 const EXIT: Record<"met" | "unmet" | "unrun", number | null> = { met: 0, unmet: 1, unrun: null };
 
-const check = (ref: Reference, kind: Kind, reading: "met" | "unmet" | "unrun"): Step => {
+/** How a reading or a started run is off: its Attempts, its run or its head are not the Round's. */
+type Skew = "attempts" | "run" | "head";
+
+const HEAD = "lead-head";
+
+const basis = (ref: Reference, loop: RefLoop, head: string | null, skew?: Skew) => ({
+  attempts: [...referenceRoundIds(ref, loop), ...(skew === "attempts" ? ["stale"] : [])].map((id) =>
+    AttemptId.make(id)
+  ),
+  head: skew === "head" ? "moved" : head,
+});
+
+const check = (
+  ref: Reference,
+  kind: Kind,
+  reading: "met" | "unmet" | "unrun",
+  skew?: Skew
+): Step => {
   const loop = ref.loops.get(L)!;
+  const ran = reading !== "unrun";
+  const recorded = loop.runs.get(loop.round)?.id ?? null;
 
   const read = LoopReading.cases.Command.make({
     command: COMMAND,
@@ -212,16 +236,58 @@ const check = (ref: Reference, kind: Kind, reading: "met" | "unmet" | "unrun"): 
     summary: reading,
   });
 
+  // A command that ran is read by the run recorded for the Round, of the Round as it stands.
+  const fenced = skew === undefined && (!ran || referenceRun(ref, loop) !== null);
+
   return {
     decide: (record) =>
       decideConstellationJournal(
         record,
-        { type: "loopChecked", taskId: L, round: loop.round, reading: read },
+        {
+          type: "loopChecked",
+          taskId: L,
+          round: loop.round,
+          reading: read,
+          basis: basis(ref, loop, ran ? HEAD : null, skew),
+          runId: skew === "run" ? "another-run" : ran ? recorded : null,
+        },
         ctx()
       ),
     // The journal never reads a checks Loop: the fold does, with the Accept.
     expected:
-      kind === "command" && due(ref, loop) ? after(loop, reading) : { code: "E-LOOP-CHECK" },
+      kind === "command" && due(ref, loop) && fenced
+        ? after(loop, reading)
+        : { code: "E-LOOP-CHECK" },
+  };
+};
+
+/** The Daemon records a command run before anything reads it; the next one names it. */
+const start = (ref: Reference, kind: Kind, index: number, skew?: Skew): Step => {
+  const loop = ref.loops.get(L)!;
+
+  return {
+    decide: (record) =>
+      decideConstellationJournal(
+        record,
+        {
+          type: "loopCheckStarted",
+          taskId: L,
+          round: loop.round,
+          run: {
+            id: `run-${index}`,
+            pid: 4000 + index,
+            pgid: 4000 + index,
+            started: `t${index}`,
+            basis: basis(ref, loop, HEAD, skew),
+          },
+          replaces: skew === "run" ? "another-run" : (loop.runs.get(loop.round)?.id ?? null),
+        },
+        ctx()
+      ),
+    expected:
+      kind === "command" && due(ref, loop) && skew === undefined
+        ? { code: null, status: "running", round: loop.round, heard: null }
+        : { code: "E-LOOP-CHECK" },
   };
 };
 
@@ -314,6 +380,18 @@ const mapFix = (ref: Reference): Step => ({
     ref.tasks.has(F) || ref.loops.get(L)!.status !== "running" ? { code: "any" } : { code: null },
 });
 
+/** Starts a command run on the Round as it stands. */
+const START = 19;
+
+/** A start or a met reading that is not of the Round as it stands: always refused. */
+const skewed = (ref: Reference, kind: Kind, index: number, op: number): Step => {
+  const skew = (["attempts", "run", "head"] as const)[(op - START - 1) % 3]!;
+
+  return op - START > 3 || skew === "head"
+    ? check(ref, kind, "met", skew)
+    : start(ref, kind, index, skew);
+};
+
 const step = (ref: Reference, op: number, index: number, kind: Kind): Step => {
   if (op < 3) return dispatch(ref, TASKS[op]!, index);
 
@@ -322,6 +400,10 @@ const step = (ref: Reference, op: number, index: number, kind: Kind): Step => {
   if (op < 9) return accept(ref, TASKS[op - 6]!);
 
   if (op < 12) return check(ref, kind, (["met", "unmet", "unrun"] as const)[op - 9]!);
+
+  if (op === START) return start(ref, kind, index);
+
+  if (op > START) return skewed(ref, kind, index, op);
 
   return op === 17 ? mapFix(ref) : loopAction(ref, op);
 };
@@ -483,7 +565,7 @@ test.each(["command", "checks"] as const)(
   (kind) => {
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 0, max: 18 }), { minLength: 30, maxLength: 120 }),
+        fc.array(fc.integer({ min: 0, max: 25 }), { minLength: 30, maxLength: 120 }),
         (operations) => {
           run(operations, kind);
         }
@@ -496,10 +578,13 @@ test.each(["command", "checks"] as const)(
 
 const ROUND = [0, 3, 6, 1, 4, 7];
 
+/** The Daemon's record of a started command run: a reading with an exit code names it. */
+const RUN = 19;
+
 test("the model reaches every way a Loop stops, a later Round and a fix Task", () => {
   // Not run, handed up, rechecked unmet; Round 2 with a fix Task hits the cap; raised; exits.
   const exited = run(
-    [...ROUND, 11, 15, 14, 10, 17, ...ROUND, 2, 5, 8, 10, 15, 12, ...ROUND, 9],
+    [...ROUND, 11, 15, 14, RUN, 10, 17, ...ROUND, 2, 5, 8, RUN, 10, 15, 12, ...ROUND, RUN, 9],
     "command"
   );
 
@@ -514,7 +599,7 @@ test("the model reaches every way a Loop stops, a later Round and a fix Task", (
     "unchecked",
   ]);
   // An ended Loop is a plain Parent: its Tasks' last acceptances open the Gate.
-  expect([...run([...ROUND, 10, 13, 9, 12], "command")].sort()).toEqual([
+  expect([...run([...ROUND, RUN, 10, 13, 9, 12], "command")].sort()).toEqual([
     "ended",
     "gate",
     "round",
@@ -523,4 +608,15 @@ test("the model reaches every way a Loop stops, a later Round and a fix Task", (
   // Claims 3 and 4 pass their checks, so the first Round exits a checks Loop with its Accept.
   expect([...run([0, 3, 6, 1, 4, 7], "checks")].sort()).toEqual(["exited", "gate", "running"]);
   expect([...run([0, 0, 0, 3, 6, 1, 4, 7, 0, 3, 6, 1, 4, 7], "checks", 1)]).toContain("capped");
+});
+
+test("a reading with no recorded run, or of a Round that gained an accepted fix Task, is refused", () => {
+  // No run recorded: an exit code alone reads nothing, and the Loop keeps waiting.
+  expect([...run([...ROUND, 9], "command")].sort()).toEqual(["running"]);
+  // A run starts; a fix Task is mapped and accepted in the Round; the old run's reading is stale.
+  const stale = [...ROUND, RUN, 17, 2, 5, 8];
+
+  expect([...run([...stale, 9], "command")].sort()).toEqual(["fix", "running"]);
+  // The run started after the fix was accepted reads the Round as it stands.
+  expect([...run([...stale, RUN, 9], "command")]).toContain("exited");
 });

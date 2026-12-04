@@ -3,6 +3,8 @@ import {
   type DomainEvent,
   type AttemptId,
   type FailureKind,
+  type LoopBasis,
+  type LoopCheckRun,
   type LoopReading,
   type SessionId,
   type StallAudit,
@@ -19,7 +21,7 @@ import { connectionObserved, inputDelivered, handoverCompleted } from "./journal
 import { currentAttempt } from "./attempts.ts";
 import { endInspection } from "./inspection/decide.ts";
 import { GraphDecision, refusal } from "./decision.ts";
-import { advanceLoops, loopChecked } from "./loop/decide.ts";
+import { advanceLoops, loopChecked, loopCheckStarted } from "./loop/decide.ts";
 import { promote } from "./promote.ts";
 import { auditIsNew } from "./stall.ts";
 
@@ -76,6 +78,17 @@ export type ConstellationJournalInput =
       readonly taskId: TaskId;
       readonly round: number;
       readonly reading: LoopReading;
+      /** The accepted Attempts and checkout head the reading is of. */
+      readonly basis: LoopBasis;
+      readonly runId: string | null;
+    }
+  /** The Daemon started a Loop's command: its process, and the earlier run it settled first. */
+  | {
+      readonly type: "loopCheckStarted";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly run: LoopCheckRun;
+      readonly replaces: string | null;
     }
   | {
       readonly type: "recoveryContinued";
@@ -368,6 +381,9 @@ export const decideConstellationJournal = (
       break;
     case "loopChecked":
       loopChecked(d, input);
+      break;
+    case "loopCheckStarted":
+      loopCheckStarted(d, input);
       break;
   }
 

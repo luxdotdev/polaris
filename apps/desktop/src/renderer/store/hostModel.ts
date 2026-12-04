@@ -282,6 +282,7 @@ const fold = (event: DomainEvent): Fold =>
       InspectionEnded: () => unchanged,
       AttemptRecoveryContinued: () => unchanged,
       LoopChecked: () => unchanged,
+      LoopCheckStarted: () => unchanged,
       LoopRoundStarted: () => unchanged,
       LoopExited: () => unchanged,
       LoopStopped: () => unchanged,

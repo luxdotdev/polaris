@@ -12,6 +12,7 @@ export type LoopEvent = Extract<
   {
     _tag:
       | "LoopChecked"
+      | "LoopCheckStarted"
       | "LoopRoundStarted"
       | "LoopExited"
       | "LoopStopped"
@@ -73,6 +74,7 @@ const input = (event: LoopEvent): LoopInput | null =>
   Match.value(event).pipe(
     Match.tagsExhaustive({
       LoopChecked: () => null,
+      LoopCheckStarted: () => null,
       LoopRoundStarted: (): LoopInput => ({ type: "NextRound" }),
       LoopExited: (): LoopInput => ({ type: "Exit" }),
       LoopStopped: (e): LoopInput => ({ type: e.cause === "cap" ? "Cap" : "Uncheck" }),
@@ -93,6 +95,7 @@ const patchRound = (loop: Loop, round: number, patch: Partial<typeof LoopRound.T
           met: r.met,
           checkedAt: r.checkedAt,
           after: r.after,
+          run: r.run,
           ...patch,
         })
       : r
@@ -107,8 +110,11 @@ const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
           met: e.met,
           checkedAt: e.at,
           after: e.after,
+          // A run is read once: what read it is over, and a recheck starts another.
+          run: null,
         }),
       }),
+      LoopCheckStarted: (e) => ({ rounds: patchRound(loop, e.round, { run: e.run }) }),
       LoopRoundStarted: (e) => ({
         round: e.round,
         rounds: [...loop.rounds.filter((r) => r.round !== e.round), openRound(e.round, e.at)],

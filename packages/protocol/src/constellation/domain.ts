@@ -181,6 +181,33 @@ export const LoopReading = Schema.TaggedUnion({
 
 export type LoopReading = typeof LoopReading.Type;
 
+/**
+ * What a reading is of: the Round's accepted Attempts and the checkout head when it was taken.
+ * A reading of anything else is stale and never decides the Loop.
+ */
+export const LoopBasis = Schema.Struct({
+  attempts: Schema.Array(AttemptId),
+  /** The Loop's checkout head a command ran at; null where no checkout is read. */
+  head: Schema.NullOr(Schema.String),
+});
+
+export type LoopBasis = typeof LoopBasis.Type;
+
+/**
+ * A command check the Daemon started (ADR 0122): its process, so a restarted Daemon can settle
+ * it before checking again. `started` is the process's start time, which tells a reused pid apart.
+ */
+export const LoopCheckRun = Schema.Struct({
+  id: Schema.NonEmptyString,
+  pid: Schema.Int,
+  /** The process group the command leads; its pid on POSIX. */
+  pgid: Schema.Int,
+  started: Schema.String,
+  basis: LoopBasis,
+});
+
+export type LoopCheckRun = typeof LoopCheckRun.Type;
+
 /** One Round of a Loop: when it ran and what the exit condition read after it. */
 export class LoopRound extends Schema.Class<LoopRound>("ConstellationLoopRound")({
   round: RoundNumber,
@@ -189,6 +216,8 @@ export class LoopRound extends Schema.Class<LoopRound>("ConstellationLoopRound")
   reading: Schema.NullOr(LoopReading),
   met: Schema.NullOr(Schema.Boolean),
   checkedAt: Schema.NullOr(Timestamp),
+  /** The command check last started for this Round, read or not (LoopCheckStarted). */
+  run: optionalNullable(LoopCheckRun),
   /** The Task whose acceptance completed the Round, so the check ran after it. */
   after: Schema.NullOr(TaskId),
 }) {}

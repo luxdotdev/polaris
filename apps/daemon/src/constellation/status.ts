@@ -372,6 +372,7 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     LogbookNoted: (x) => `${x.taskId}: note by ${x.author} · ${first(x.text)}.`,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
     LoopChecked: loopEventLine,
+    LoopCheckStarted: () => null,
     LoopRoundStarted: loopEventLine,
     LoopExited: loopEventLine,
     LoopStopped: loopEventLine,

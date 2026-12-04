@@ -319,6 +319,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     AttemptRecoveryContinued: () => none,
     // A Loop's Rounds are the Loop's own record, not an entry on any one Task's Logbook.
     LoopChecked: () => none,
+    LoopCheckStarted: () => none,
     LoopRoundStarted: () => none,
     LoopExited: () => none,
     LoopStopped: () => none,

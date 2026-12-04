@@ -22,6 +22,8 @@ import {
   EvidenceTier,
   FailureKind,
   HostResource,
+  LoopBasis,
+  LoopCheckRun,
   LoopReading,
   LoopStop,
   ResourceLease,
@@ -233,7 +235,16 @@ export const constellationEventFields = {
     reading: LoopReading,
     met: Schema.Boolean,
     after: Schema.NullOr(TaskId),
+    /** What the reading is of; it is the Round's state when this was committed. */
+    basis: LoopBasis,
+    /** The command run that read it (LoopCheckStarted); null for a count, the checks, or no run. */
+    runId: Schema.NullOr(Schema.String),
   },
+  /**
+   * The Daemon started a command check for `round`. `replaces` names the Round's earlier run it
+   * settled first, so one Round never has two live runs.
+   */
+  LoopCheckStarted: { ...loop, run: LoopCheckRun, replaces: Schema.NullOr(Schema.String) },
   /** Round `round` began: the Loop's children are ready for new Attempts. Round 1 is implicit. */
   LoopRoundStarted: loop,
   /** The exit condition held after `round`: the Loop is done. */

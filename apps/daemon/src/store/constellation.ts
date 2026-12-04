@@ -620,6 +620,9 @@ export const foldConstellation = (
     LoopChecked: (e) => {
       graph = foldLoop(graph, e);
     },
+    LoopCheckStarted: (e) => {
+      graph = foldLoop(graph, e);
+    },
     LoopRoundStarted: (e) => {
       graph = foldLoop(graph, e);
     },

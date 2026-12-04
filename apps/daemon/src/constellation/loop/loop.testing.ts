@@ -22,6 +22,69 @@ export const C1 = TaskId.make("C1");
 
 const WORKER = SessionId.make("loop-worker");
 
+/** The Lead maps a fix Task under the Loop, into its current Round. */
+export const F = TaskId.make("F1");
+
+export const mapFix = C.Plan.make({
+  constellationId: CID,
+  operations: [
+    PlanOperation.cases.Add.make({
+      task: new TaskDefinition({ id: F, title: "F1", brief: "Fix", kind: "task", parent: L }),
+    }),
+  ],
+});
+
+type Drafted = ReturnType<typeof draft>;
+
+export const dispatchOf = (attempt: Drafted) =>
+  [
+    C.Dispatch.make({
+      constellationId: CID,
+      tasks: [
+        {
+          taskId: attempt.taskId,
+          worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
+        },
+      ],
+    }),
+    ctx({ attempts: [attempt] }),
+  ] as const;
+
+export const claimOf = (attempt: Drafted, receipts: ReadonlyArray<typeof CheckReceipt.Type> = []) =>
+  [
+    C.WorkerClaim.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      claim: new Claim({
+        branch: attempt.branch,
+        head: "head",
+        commits: ["head"],
+        receipts: [...receipts],
+        notDone: [],
+        followups: [],
+        questions: [],
+        outsideArea: [],
+        decisions: [],
+        summary: "Done.",
+      }),
+    }),
+    ctx({
+      binding: { kind: "session", sessionId: attempt.sessionId },
+      claimProbe: { dirtyPaths: [], branch: attempt.branch, head: "head" },
+    }),
+  ] as const;
+
+export const acceptOf = (attempt: Drafted, revision: number) =>
+  [
+    C.Review.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      revision,
+      action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+    }),
+    ctx(),
+  ] as const;
+
 /** Loop L over C1, planned, with C1's Round 1 Attempt accepted on a Claim carrying `receipts`. */
 export const firstRound = (
   until: ExitCondition,
@@ -58,48 +121,13 @@ export const firstRound = (
       ].map((task) => PlanOperation.cases.Add.make({ task })),
     })
   );
-  step(
-    C.Dispatch.make({
-      constellationId: CID,
-      tasks: [{ taskId: C1, worker: WorkerPlacement.cases.Existing.make({ sessionId: WORKER }) }],
-    }),
-    ctx({ attempts: [attempt] })
-  );
+  step(...dispatchOf(attempt));
 
-  const claimed = step(
-    C.WorkerClaim.make({
-      constellationId: CID,
-      attemptId: attempt.id,
-      claim: new Claim({
-        branch: attempt.branch,
-        head: "head",
-        commits: ["head"],
-        receipts: [...receipts],
-        notDone: [],
-        followups: [],
-        questions: [],
-        outsideArea: [],
-        decisions: [],
-        summary: "Done.",
-      }),
-    }),
-    ctx({
-      binding: { kind: "session", sessionId: WORKER },
-      claimProbe: { dirtyPaths: [], branch: attempt.branch, head: "head" },
-    })
-  );
-
+  const claimed = step(...claimOf(attempt, receipts));
   const planned = events.length;
 
   return {
-    record: step(
-      C.Review.make({
-        constellationId: CID,
-        attemptId: attempt.id,
-        revision: claimed.graph.attempts[0]!.revision,
-        action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
-      })
-    ),
+    record: step(...acceptOf(attempt, claimed.graph.attempts[0]!.revision)),
     events,
     /** How many of `events` precede the Accept that completes the Round. */
     planned,

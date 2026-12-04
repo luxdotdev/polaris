@@ -7,6 +7,8 @@ import {
   ExitCondition,
   type Loop,
   LoopAction,
+  type LoopBasis,
+  type LoopCheckRun,
   type LoopReading,
   NotificationItem,
   type TaskId,
@@ -15,7 +17,17 @@ import { Predicate } from "effect";
 import type { GraphCommand } from "../../engine/constellation.inputs.ts";
 import { type LoopInput, loopTransition } from "../../engine/loop.ts";
 import type { GraphDecision } from "../decision.ts";
-import { checkDue, checksReading, loopOf, metBy, notRun, roundAttempts } from "./model.ts";
+import {
+  basisCurrent,
+  checkDue,
+  checksReading,
+  currentRound,
+  loopOf,
+  metBy,
+  notRun,
+  roundAttempts,
+  roundBasis,
+} from "./model.ts";
 
 const fields = (d: GraphDecision, loop: Loop) => ({
   ...d.fields(),
@@ -39,7 +51,13 @@ const nextRound = (d: GraphDecision, loop: Loop) => {
 };
 
 /** Record a reading and what it leads to: exit, the next Round, or a stop for the Lead. */
-const checked = (d: GraphDecision, loop: Loop, reading: LoopReading) => {
+const checked = (
+  d: GraphDecision,
+  loop: Loop,
+  reading: LoopReading,
+  basis: LoopBasis,
+  runId: string | null
+) => {
   const attempts = roundAttempts(d.record.graph, loop) ?? [];
   const met = metBy(loop.until, reading);
 
@@ -48,6 +66,8 @@ const checked = (d: GraphDecision, loop: Loop, reading: LoopReading) => {
       ...fields(d, loop),
       reading,
       met,
+      basis,
+      runId,
       // The Task accepted last completed the Round.
       after:
         attempts.toSorted((a, b) => (a.endedAt ?? "").localeCompare(b.endedAt ?? "")).at(-1)
@@ -81,7 +101,13 @@ export const advanceLoops = (d: GraphDecision) => {
       !checkDue(d.record.graph, loop)
     )
       continue;
-    checked(d, loop, checksReading(roundAttempts(d.record.graph, loop) ?? []));
+    checked(
+      d,
+      loop,
+      checksReading(roundAttempts(d.record.graph, loop) ?? []),
+      { attempts: roundBasis(d.record.graph, loop), head: null },
+      null
+    );
   }
 };
 
@@ -93,25 +119,97 @@ const answers = (until: ExitCondition, reading: LoopReading) =>
     Checks: () => false,
   });
 
-/** The Daemon's reading of a command or a count, for the Round it ran after. */
-export const loopChecked = (
+const stale = (d: GraphDecision, taskId: TaskId, round: number, why: string) =>
+  d.reject(
+    "E-LOOP-CHECK",
+    `Loop ${taskId} is not waiting on this check of round ${round}: ${why}`,
+    "Check a running Loop's complete Round once, with its own exit condition, as the Round stands."
+  );
+
+/** The Loop when `round` is its complete, unread Round and `basis` is that Round as it stands. */
+const awaited = (
   d: GraphDecision,
-  input: { readonly taskId: TaskId; readonly round: number; readonly reading: LoopReading }
+  input: { readonly taskId: TaskId; readonly round: number },
+  basis: LoopBasis
 ) => {
   const loop = loopOf(d.record.graph, input.taskId);
 
-  if (
-    loop === undefined ||
-    loop.round !== input.round ||
-    !checkDue(d.record.graph, loop) ||
-    !answers(loop.until, input.reading)
-  )
-    d.reject(
-      "E-LOOP-CHECK",
-      `Loop ${input.taskId} is not waiting on this check of round ${input.round}`,
-      "Check a running Loop's complete Round once, with its own exit condition."
+  if (loop === undefined || loop.round !== input.round || !checkDue(d.record.graph, loop)) {
+    stale(d, input.taskId, input.round, "its Round is not complete and unread");
+
+    return undefined;
+  }
+
+  if (!basisCurrent(d.record.graph, loop, basis)) {
+    stale(d, input.taskId, input.round, "the Round's accepted Attempts changed since it was read");
+
+    return undefined;
+  }
+
+  return loop;
+};
+
+/** A command that ran is read by the run the fold recorded, on the very basis it started on. */
+const ranBy = (loop: Loop, reading: LoopReading, basis: LoopBasis, runId: string | null) => {
+  if (!Predicate.isTagged(reading, "Command") || reading.exitCode === null) return runId === null;
+  const run = currentRound(loop)?.run;
+
+  return (
+    run != null &&
+    run.id === runId &&
+    run.basis.head === basis.head &&
+    run.basis.attempts.toSorted().join("\n") === basis.attempts.toSorted().join("\n")
+  );
+};
+
+/** The Daemon's reading of a command or a count, for the Round it ran after. */
+export const loopChecked = (
+  d: GraphDecision,
+  input: {
+    readonly taskId: TaskId;
+    readonly round: number;
+    readonly reading: LoopReading;
+    readonly basis: LoopBasis;
+    readonly runId: string | null;
+  }
+) => {
+  const loop = awaited(d, input, input.basis);
+
+  if (loop === undefined) return;
+
+  if (!answers(loop.until, input.reading))
+    stale(d, input.taskId, input.round, "the reading is not of its exit condition");
+  else if (!ranBy(loop, input.reading, input.basis, input.runId))
+    stale(d, input.taskId, input.round, "the reading is not of the run recorded for it");
+  else checked(d, loop, input.reading, input.basis, input.runId);
+};
+
+/** The Daemon started a command check: its process is recorded before anything reads it. */
+export const loopCheckStarted = (
+  d: GraphDecision,
+  input: {
+    readonly taskId: TaskId;
+    readonly round: number;
+    readonly run: LoopCheckRun;
+    readonly replaces: string | null;
+  }
+) => {
+  const loop = awaited(d, input, input.run.basis);
+
+  if (loop === undefined) return;
+
+  if (!Predicate.isTagged(loop.until, "Command"))
+    stale(d, input.taskId, input.round, "its exit condition is not a command");
+  else if ((currentRound(loop)?.run?.id ?? null) !== input.replaces)
+    stale(d, input.taskId, input.round, "another run of this check is recorded and not settled");
+  else
+    d.emit(
+      ConstellationEvent.cases.LoopCheckStarted.make({
+        ...fields(d, loop),
+        run: input.run,
+        replaces: input.replaces,
+      })
     );
-  else checked(d, loop, input.reading);
 };
 
 const refuse = (d: GraphDecision, loop: Loop, input: LoopInput) =>

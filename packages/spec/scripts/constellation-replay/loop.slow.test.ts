@@ -148,12 +148,26 @@ const attempt = (id: string, stamp: number, previous: string | null) => {
   ];
 };
 
-const checked = (n: number, exitCode: number | null) =>
+/** What a check of the Round reads: the Round's accepted Attempt and the head it merged. */
+const basis = (id: string) => ({ attempts: [AttemptId.make(id)], head: `head-${id}` });
+
+/** The Daemon's record of a command run on Attempt `id`'s Round, replacing run `replaces`. */
+const ran = (n: number, id: string, run = `run-${id}-r${n}`, replaces: string | null = null) =>
+  E.LoopCheckStarted.make({
+    ...round(n),
+    run: { id: run, pid: 4242, pgid: 4242, started: time, basis: basis(id) },
+    replaces,
+  });
+
+/** The reading of Attempt `id`'s Round by `run`; a check that did not run names no run. */
+const checked = (n: number, exitCode: number | null, id: string, run = `run-${id}-r${n}`) =>
   E.LoopChecked.make({
     ...round(n),
     reading: LoopReading.cases.Command.make({ command, exitCode, summary: "", count: null }),
     met: exitCode === 0,
     after: A,
+    basis: exitCode === null ? { ...basis(id), head: null } : basis(id),
+    runId: exitCode === null ? null : run,
   });
 
 const told = (id: string, n: number, outcome: "round" | "exited" | "capped" | "unchecked") =>
@@ -166,19 +180,25 @@ const told = (id: string, n: number, outcome: "round" | "exited" | "capped" | "u
     }),
   });
 
-const next = (n: number) => [
-  checked(n, 1),
-  E.LoopRoundStarted.make(round(n + 1)),
-  told(`r${n}`, n + 1, "round"),
-];
-
-const capped = (n: number) => [
-  checked(n, 1),
-  E.LoopStopped.make({ ...round(n), cause: "cap" }),
-  told(`c${n}`, n, "capped"),
-];
-
 const batch = (events: ReadonlyArray<DomainEvent>) => ({ hostId: host, events });
+
+/** A run of Attempt `id`'s Round whose check fails: the next Round starts. */
+const next = (n: number, id: string) => [
+  batch([ran(n, id)]),
+  batch([checked(n, 1, id), E.LoopRoundStarted.make(round(n + 1)), told(`r${n}`, n + 1, "round")]),
+];
+
+const capped = (n: number, id: string) => [
+  batch([ran(n, id)]),
+  batch([
+    checked(n, 1, id),
+    E.LoopStopped.make({ ...round(n), cause: "cap" }),
+    told(`c${n}`, n, "capped"),
+  ]),
+];
+
+const exited = (id: string, run = `run-${id}-r1`) =>
+  batch([checked(1, 0, id, run), E.LoopExited.make(round(1)), told("x", 1, "exited")]);
 
 const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
   version: 1,
@@ -190,45 +210,45 @@ setDefaultTimeout(600_000);
 
 test("Loops replay against complete Rounds, the cap and each Attempt's Round", async () => {
   const one = [batch(started(2)), batch(attempt("a1", 1, null))];
-  const two = [...one, batch(next(1)), batch(attempt("a2", 2, "a1"))];
+  const two = [...one, ...next(1, "a1"), batch(attempt("a2", 2, "a1"))];
 
   await expectVerdicts([
     ["an unmet check starts Round 2 with a new Attempt", trace(two), true],
-    [
-      "a met check exits the Loop",
-      trace([...one, batch([checked(1, 0), E.LoopExited.make(round(1)), told("x", 1, "exited")])]),
-      true,
-    ],
+    ["a met check exits the Loop", trace([...one, batch([ran(1, "a1")]), exited("a1")]), true],
     [
       "a check before the Round's Task is accepted",
-      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), batch(next(1))]),
+      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), ...next(1, "a1")]),
       false,
     ],
     [
       "a second check of a Round with no new Attempt",
-      trace([...one, batch(next(1)), batch(capped(2))]),
+      trace([...one, ...next(1, "a1"), ...capped(2, "a1")]),
       false,
     ],
     [
       "an exit on a check that did not pass",
-      trace([...one, batch([checked(1, 1), E.LoopExited.make(round(1)), told("x", 1, "exited")])]),
+      trace([
+        ...one,
+        batch([ran(1, "a1")]),
+        batch([checked(1, 1, "a1"), E.LoopExited.make(round(1)), told("x", 1, "exited")]),
+      ]),
       false,
     ],
     [
       "a Round past the cap",
-      trace([batch(started(1)), batch(attempt("a1", 1, null)), batch(next(1))]),
+      trace([batch(started(1)), batch(attempt("a1", 1, null)), ...next(1, "a1")]),
       false,
     ],
     [
       "an Attempt stamped with the Round before",
-      trace([...one, batch(next(1)), batch(attempt("a2", 1, "a1"))]),
+      trace([...one, ...next(1, "a1"), batch(attempt("a2", 1, "a1"))]),
       false,
     ],
     [
       "a raised cap runs the Round the old cap stopped",
       trace([
         ...two,
-        batch(capped(2)),
+        ...capped(2, "a2"),
         batch([
           E.LoopCapRaised.make({ ...graph, taskId: L, cap: 3, at: time, by: "user" }),
           E.LoopRoundStarted.make(round(3)),
@@ -245,6 +265,60 @@ test("Loops replay against complete Rounds, the cap and each Attempt's Round", a
         batch([E.LoopEnded.make({ ...round(1), by: "lead" })]),
         batch([E.LoopCapRaised.make({ ...graph, taskId: L, cap: 5, at: time, by: "user" })]),
       ]),
+      false,
+    ],
+  ]);
+});
+
+test("a command reading replays only as the recorded run of the Round as it stands", async () => {
+  const one = [batch(started(2)), batch(attempt("a1", 1, null))];
+  const restarted = [...one, batch([ran(1, "a1")]), batch([ran(1, "a1", "run-2", "run-a1-r1")])];
+
+  await expectVerdicts([
+    ["an exit read by no recorded run", trace([...one, exited("a1")]), false],
+    [
+      "a restart's run replaces the unread one and reads the Round",
+      trace([...restarted, exited("a1", "run-2")]),
+      true,
+    ],
+    [
+      "an exit read by the run a restart replaced",
+      trace([...restarted, exited("a1", "run-a1-r1")]),
+      false,
+    ],
+    [
+      "a second run that does not name the unread one",
+      trace([...one, batch([ran(1, "a1")]), batch([ran(1, "a1", "run-2", null)])]),
+      false,
+    ],
+    [
+      "an exit read on another head than the run started on",
+      trace([
+        ...one,
+        batch([ran(1, "a1")]),
+        batch([
+          E.LoopChecked.make({
+            ...round(1),
+            reading: LoopReading.cases.Command.make({
+              command,
+              exitCode: 0,
+              summary: "",
+              count: null,
+            }),
+            met: true,
+            after: A,
+            basis: { ...basis("a1"), head: "moved" },
+            runId: "run-a1-r1",
+          }),
+          E.LoopExited.make(round(1)),
+          told("x", 1, "exited"),
+        ]),
+      ]),
+      false,
+    ],
+    [
+      "a run recorded before the Round's Task is accepted",
+      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), batch([ran(1, "a1")])]),
       false,
     ],
   ]);
