@@ -234,6 +234,14 @@ _Avoid_: Job, step, ticket
 **Parent**:
 A Task that contains Tasks, nested to any depth. A Parent is a container with at least one non-canceled child; its state rolls up from its children, and it never carries an Attempt or acts as a Gate.
 
+**Loop**:
+A Parent whose children run again, Round after Round, until its exit condition holds or its Round cap is reached. An exit condition is any deterministic check the Daemon runs itself after each Round, never a judgement: a command that exits 0 (lint passes), a count reaching a bound (no open Vulnerability at High or above), or the checks on the Round's Claims. The Daemon checks it, the Lead may end the Loop early, and the Lead or the user may raise the cap. Each Round gives its children new Attempts, so the Constellation stays acyclic.
+_Avoid_: Cycle, iteration, retry
+
+**Round**:
+One pass through a Loop's children; the Loop keeps every Round's Attempts.
+_Avoid_: Iteration, pass
+
 **Attempt**:
 One try at a Task, carried out by one Agent Session and linked to the earlier Attempt it follows (for example, sent back after review); a retry is a new Attempt, never a rewrite of an old one. An Agent Session carries at most one active Attempt at a time, but may carry Attempts on several Tasks over its life.
 _Avoid_: Retry, run
@@ -334,6 +342,37 @@ A ranked set of Risk Findings for the change under Review, combining rules, clas
 One flagged location in a change, with its source (Rule, Classifier, or Agent), Severity, confidence, reason, and status (Open, Dismissed, Resolved).
 _Avoid_: Issue, warning, comment
 
+**Vulnerability**:
+A suspected or confirmed security flaw in a Workspace's code, recorded by an agent or the user, with its evidence; unlike a Risk Finding it needs no change and outlives any one change, and a Risk Finding on the change that fixes it links back to it.
+_Avoid_: Finding (that is a Risk Finding), issue, bug, vuln (in anything a user reads)
+
+**Open**, **Fixed**, **Dismissed**:
+A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user, with one of False positive, Won't fix, Used in tests or Mitigated, and reopenable. Two records of one flaw merge into one Vulnerability rather than taking a status.
+_Avoid_: Accepted (it reads as confirmed), resolved, closed, verified
+
+**Proved**:
+A Vulnerability whose evidence shows it happening (a reproduction, a failing test, a transcript).
+
+**Reasoned**:
+A Vulnerability argued from reading the code alone, with no evidence that it happens.
+_Avoid_: Theoretical, unconfirmed
+
+**Sweep**:
+One agent's security pass over a named part of a Workspace, recording the Vulnerabilities it found and its coverage: what it checked and found nothing in, and what it did not check.
+_Avoid_: Audit, scan (that is a scanner's own run), security review
+
+**Vulnerabilities**:
+The view for the selected Workspace's Vulnerabilities and Sweeps, across all of its Agent Sessions and branches; hidden unless the user turns it on.
+_Avoid_: Security tab, findings view
+
+**Exposure**:
+The view showing, for each Service of the selected Workspace, what anyone can reach without signing in: worked out from its routes and confirmed by a live probe, which sends only with an Origin Approval.
+_Avoid_: Surface (that is a design token), attack surface map
+
+**Service**:
+One separately deployed part of a Workspace, such as an API, a web front end or a background worker; a Workspace may hold several.
+_Avoid_: App (that is the Desktop or Mobile App), project, deployment
+
 **Reviewer**:
 The Harness and Model the user chooses to write the Agent part of every Risk Summary, set once in Settings and independent of the Harness that made the change.
 _Avoid_: Review agent, review bot
@@ -355,11 +394,11 @@ The tab a Review opens on: a pull request's description, a review bot's pinned s
 _Avoid_: Summary tab, details
 
 **Severity**:
-How bad a Risk Finding would be if real: exactly one of Critical, High, Medium, or Low; a Risk Summary ranks by Severity, then confidence.
+How bad a Risk Finding or a Vulnerability would be if real: exactly one of Critical, High, Medium, or Low; a Risk Summary ranks by Severity, then confidence. A Vulnerability's Severity weighs impact by who can reach it, from Critical (anyone, without signing in, takes control) to Low (a hardening gap), and a Risk Finding linked to a Vulnerability takes its Severity.
 _Avoid_: Priority, P0–P3 (in anything a user reads), level
 
 **Critical**:
-The Severity for secrets, security holes, and data loss; no Risk Memory may ever hide a Critical Finding. A secret is Critical when the scanner is confident it is a credential; its low-confidence generic matches (a word like "password" in a label) are Medium, so they can be dismissed.
+For a Risk Finding, the Severity for secrets, security holes, and data loss; no Risk Memory may ever hide a Critical Finding. A secret is Critical when the scanner is confident it is a credential; its low-confidence generic matches (a word like "password" in a label) are Medium, so they can be dismissed.
 _Avoid_: Blocker, P0
 
 **High**:
@@ -426,6 +465,10 @@ _Avoid_: Forwarded port, tunnel, local URL
 **Simulator**:
 An iOS Simulator or Android Emulator on the Agent Session's Host, shown live in its Output, which the user and the session's agents (Subagents included) both see and drive; Simulators belong to the Host and are shared, each Agent Session remembering the one it shows. Only a Host that can run one (a Mac with Xcode, or a Host with the Android emulator) has them.
 _Avoid_: Emulator, device (that is a Linked Device), Preview (that is the Markdown or diff preview), device panel, mirror
+
+**View Preset**:
+A named set of top-level views (Minimal, Full-stack, Security) that fills in the user's visible views once; changing any view afterwards makes them Custom. Hiding a view never takes its tools from agents.
+_Avoid_: Mode, profile, layout
 
 **Developer Mode**:
 The setting that shows Polaris's own internals (its Self-Traces and its Daemon Sources) for the work of building Polaris itself; it is on or off for all of the user's Hosts at once. Off by default, but always on while a development build of Polaris is connected.
