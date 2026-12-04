@@ -1,6 +1,7 @@
 /** The checkout's files, relative and POSIX, without dependencies, build output or VCS data. */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { read } from "../../data/read.ts";
 
 /** Folders never scanned: installed packages, build output, caches and VCS data. */
 const SKIPPED = new Set([
@@ -74,16 +75,12 @@ const listDirectory = async (root: string, dir: string) => {
   return { dirs, files };
 };
 
-/** A file's text, or undefined when it's missing or too large to be hand-written code. */
+/**
+ * A file's text, or undefined when it's missing, empty, too large to be hand-written code, or
+ * not a regular file inside the checkout (a symlink swapped in after listing is never followed).
+ */
 export const readText = async (root: string, path: string) => {
-  const full = join(root, path);
+  const text = await read(root, path, MAX_SOURCE_BYTES);
 
-  const size = await stat(full).then(
-    (info) => info.size,
-    () => undefined
-  );
-
-  if (size === undefined || size > MAX_SOURCE_BYTES) return undefined;
-
-  return readFile(full, "utf8").catch(() => undefined);
+  return text === "" ? undefined : text;
 };
