@@ -456,6 +456,16 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   TurnQueued: ({ turn }) => queueRow(turn.sessionId),
   QueuedTurnEdited: (event) => queueRow(event.sessionId),
   QueuedTurnCancelled: (event) => queueRow(event.sessionId),
+  SweepStarted: () => () => Effect.void,
+  SweepFinished: () => () => Effect.void,
+  VulnerabilityRecorded: () => () => Effect.void,
+  VulnerabilityFound: () => () => Effect.void,
+  VulnerabilityUpdated: () => () => Effect.void,
+  VulnerabilityDismissalProposed: () => () => Effect.void,
+  VulnerabilityDismissed: () => () => Effect.void,
+  VulnerabilityReopened: () => () => Effect.void,
+  VulnerabilityFixed: () => () => Effect.void,
+  VulnerabilitiesMerged: () => () => Effect.void,
 });
 
 /** Persist what `envelope` changed between the read model `before` it and `after` it. */
