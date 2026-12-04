@@ -63,6 +63,10 @@ import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
+import {
+  VulnerabilitiesRequestInputs,
+  VulnerabilitiesSubscriptionInputs,
+} from "./vulnerabilitiesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
 import { SecretRequestInputs } from "./secretContract.ts";
@@ -666,6 +670,7 @@ export const RequestInputs = {
   ...SimulatorRequestInputs,
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
+  ...VulnerabilitiesRequestInputs,
 } as const;
 
 export type RequestMethod = keyof typeof RequestInputs;
@@ -737,6 +742,7 @@ export const SubscriptionInputs = {
   ...SimulatorSubscriptionInputs,
   ...RequestsSubscriptionInputs,
   ...ComputerUseSubscriptionInputs,
+  ...VulnerabilitiesSubscriptionInputs,
   /** One Constellation's stream (`constellation.subscribe`): Snapshot, Synchronized, then events. */
   constellation: Schema.Struct({
     hostKey: HostKey,

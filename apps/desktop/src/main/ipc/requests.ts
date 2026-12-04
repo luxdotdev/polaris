@@ -49,6 +49,7 @@ import type { PickedApp } from "../../shared/computerUseContract.ts";
 import { computerUseHandlers } from "./computerUse.ts";
 import { linkedDevicesHandlers } from "./linkedDevices.ts";
 import { userAccessHandlers } from "./userAccess.ts";
+import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { voiceHandlers } from "./voice.ts";
 import { browserHandlers } from "../browser/ipc.ts";
 import { simulatorHandlers } from "../simulator/ipc.ts";
@@ -313,6 +314,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
   ...userAccessHandlers,
+  ...vulnerabilitiesHandlers,
   ...voiceHandlers,
   ...browserHandlers(ctx.browser),
   ...secretHandlers,

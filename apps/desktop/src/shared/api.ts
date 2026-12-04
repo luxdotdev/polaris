@@ -58,8 +58,6 @@ import type {
   ConstellationSettings,
   ConstellationStats,
   StatsUsage,
-  HostResourcesSnapshot,
-  RemoteAccessStatus,
   ConstellationStreamItem,
   LogbookPage,
   PlanLimit,
@@ -90,13 +88,17 @@ import type {
 import type { AppUpdateView } from "./appUpdates.ts";
 import type { PullRef } from "./github.ts";
 import type { ConstellationDefaultsMethod, ConstellationMethod } from "./constellationContract.ts";
-import type { ResourceMethod } from "./resourcesContract.ts";
-import type { RemoteAccessMethod } from "./remoteAccessContract.ts";
+import type { ResourceRequestOutputs } from "./resourcesContract.ts";
+import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "./restart.ts";
 import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
+import type {
+  VulnerabilitiesRequestOutputs,
+  VulnerabilitiesSubscriptionItems,
+} from "./vulnerabilitiesContract.ts";
 import type { GitHubRequestOutputs, GitHubSubscriptionItems } from "./githubContract.ts";
 import type { AccountsRequestOutputs, AccountsSubscriptionItems } from "./accountsContract.ts";
 import type { SharingRequestOutputs, SharingSubscriptionItems } from "./sharingContract.ts";
@@ -428,16 +430,6 @@ export interface ConstellationStatsView {
   readonly pricesFetchedAt: string | null;
 }
 
-/** Every Host resource request answers with the Host's whole resources snapshot. */
-export type ResourceRequestOutputs = {
-  readonly [M in ResourceMethod]: Plain<HostResourcesSnapshot>;
-};
-
-/** Every Remote Access request answers with the Host's Remote Access as Tailscale reports it. */
-export type RemoteAccessRequestOutputs = {
-  readonly [M in RemoteAccessMethod]: Plain<RemoteAccessStatus>;
-};
-
 export interface RequestOutputs
   extends
     PredictionUiOutputs,
@@ -451,6 +443,7 @@ export interface RequestOutputs
     RemoteAccessRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
+    VulnerabilitiesRequestOutputs,
     VoiceRequestOutputs,
     SecretRequestOutputs,
     DataRequestOutputs,
@@ -624,7 +617,8 @@ export interface SubscriptionItems
     TracesSubscriptionItems,
     SimulatorSubscriptionItems,
     RequestsSubscriptionItems,
-    ComputerUseSubscriptionItems {
+    ComputerUseSubscriptionItems,
+    VulnerabilitiesSubscriptionItems {
   "prediction.complete": PredictionFeedItem;
   "prediction.edit": EditPredictionFeedItem;
   "prediction.managed.watch": import("@polaris/protocol").ManagedServerStatus;
