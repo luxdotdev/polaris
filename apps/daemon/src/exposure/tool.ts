@@ -1,9 +1,17 @@
 /** The `exposure` MCP tool (ENG-1091): the Exposure view's feed as text, and its live probe. */
-import type { ExposureRoute, ExposureService, SessionId } from "@polaris/protocol";
+import {
+  MAX_SERVICE_ROUTES,
+  type ExposureRoute,
+  type ExposureService,
+  type ScanLimit,
+  type SessionId,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { sessionTool, text } from "../mcp/tools/session.ts";
 import { rejection, type BoundTool } from "../mcp/tools/shared.ts";
 import type { ExposureSessionTools } from "./agent.ts";
+import { MAX_SERVICE_SOURCES } from "./scan/index.ts";
+import { MAX_SCANNED_FILES } from "./scan/walk.ts";
 
 const DESCRIPTION = [
   "See what anyone can reach without signing in, per Service of your checkout (each separately deployed part: an API, a web front end, a worker).",
@@ -38,16 +46,37 @@ const originNote = (service: ExposureService) => {
   return ` (${service.originSource === "environment" ? service.originVariable : "inferred"})`;
 };
 
+const LIMITS: Readonly<Record<ScanLimit, string>> = {
+  routes: `more than ${MAX_SERVICE_ROUTES} routes`,
+  walk: "the router walk ran out of steps",
+  sources: `more than ${MAX_SERVICE_SOURCES} source files`,
+  listing: "the checkout listing stopped first",
+};
+
 const serviceLines = (service: ExposureService) => [
   `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${originNote(service)}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`,
   ...(service.routes.length === 0 ? ["  no routes found"] : service.routes.map(routeLine)),
-  ...(service.truncated ? ["  (more routes than shown)"] : []),
+  ...(service.incomplete.length === 0
+    ? []
+    : [
+        `  (routes may be missing: ${service.incomplete.map((limit) => LIMITS[limit]).join("; ")})`,
+      ]),
 ];
 
-export const exposureText = (services: ReadonlyArray<ExposureService>) =>
-  services.length === 0
+/** The snapshot as text: a warning when the listing stopped, then each Service. */
+export const exposureText = (
+  services: ReadonlyArray<ExposureService>,
+  listingTruncated: boolean
+) => [
+  ...(listingTruncated
+    ? [
+        `Warning: the checkout has more than ${MAX_SCANNED_FILES} files; the scan stopped there, so Services and routes past them may be missing.`,
+      ]
+    : []),
+  ...(services.length === 0
     ? ["No Services found: no package with a server framework and no Dockerfile."]
-    : services.flatMap(serviceLines);
+    : services.flatMap(serviceLines)),
+];
 
 const failed = (error: { readonly code: string; readonly message: string; readonly fix: string }) =>
   rejection(error.code, error.message, error.fix);
@@ -109,7 +138,7 @@ export const exposureTool = (
           `Use one of: ${snapshot.services.map((service) => service.id).join(", ") || "(none found)"}.`
         );
 
-      return text(exposureText(services));
+      return text(exposureText(services, snapshot.listingTruncated));
     })
   ),
   annotations: { readOnlyHint: false, openWorldHint: true },

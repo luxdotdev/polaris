@@ -18,7 +18,7 @@ const scanIn = async (root: string, environment?: string) => {
 
   if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
 
-  return scanCheckout(await loadAstGrep(), root, lookup.success);
+  return (await scanCheckout(await loadAstGrep(), root, lookup.success)).services;
 };
 
 const scan = (files: Record<string, string>, environment?: string) => {
@@ -98,6 +98,51 @@ describe("Services", () => {
     });
 
     expect(found?.origin).toBe("http://localhost:8080");
+  });
+
+  test("a scan within its limits reports every Service complete", () => {
+    expect(services.flatMap((found) => found.incomplete)).toEqual([]);
+  });
+
+  test("a Service with more source files than the limit says its routes may be missing", async () => {
+    const root = dirs();
+    writeFixture(root, {
+      "api/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "api/a.ts": "export {};\n",
+      "api/b.ts": "export {};\n",
+      "api/c.ts": "export {};\n",
+      "web/package.json": JSON.stringify({ dependencies: { express: "5" } }),
+      "web/a.ts": "export {};\n",
+    });
+    const lookup = await environmentLookup(root, undefined);
+
+    if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
+
+    const scanned = await scanCheckout(await loadAstGrep(), root, lookup.success, {
+      files: 100,
+      sources: 2,
+    });
+
+    expect(scanned.listingTruncated).toBe(false);
+    expect(scanned.services.map((found) => [found.id, found.incomplete])).toEqual([
+      ["api", ["sources"]],
+      ["web", []],
+    ]);
+  });
+
+  test("a listing that stops early marks the snapshot and every Service", async () => {
+    const lookup = await environmentLookup(fixtureRoot, undefined);
+
+    if (Result.isFailure(lookup)) throw new Error(lookup.failure.message);
+
+    const scanned = await scanCheckout(await loadAstGrep(), fixtureRoot, lookup.success, {
+      files: 12,
+      sources: 4_000,
+    });
+
+    expect(scanned.listingTruncated).toBe(true);
+    expect(scanned.services.length).toBeGreaterThan(0);
+    expect(scanned.services.every((found) => found.incomplete.includes("listing"))).toBe(true);
   });
 
   test("an Effect package is a Service only when it builds an HttpApi", async () => {
@@ -189,4 +234,78 @@ export default clerkMiddleware(async (auth, req) => {
       ["/pricing", "public"],
     ]);
   });
+
+  /** A Next.js app whose middleware calls auth, with `matcher` and pages under `app/`. */
+  const nextApp = (middleware: string, pages: ReadonlyArray<string>) =>
+    scan({
+      "package.json": JSON.stringify({ dependencies: { next: "16" } }),
+      "middleware.ts": middleware,
+      ...Object.fromEntries(
+        pages.map((page) => [`app${page}/page.tsx`, "export default function Page() {}\n"])
+      ),
+    });
+
+  const signIns = (services: ReadonlyArray<ExposureService>) =>
+    services[0]?.routes.map((found) => [found.path, found.signIn]);
+
+  test("a conditional matcher never makes a route required, and a condition's value isn't a path", async () => {
+    const services = await nextApp(
+      `export function middleware(request) { return Response.redirect("/login"); }
+export const config = {
+  matcher: [
+    { source: "/admin/:path*", has: [{ type: "header", key: "x-protected" }] },
+    { source: "/billing/:path*", missing: [{ type: "header", key: "x-skip", value: "/public" }] },
+  ],
+};
+`,
+      ["/admin", "/billing", "/public"]
+    );
+
+    expect(signIns(services)).toEqual([
+      ["/admin", "unclear"],
+      ["/billing", "unclear"],
+      ["/public", "public"],
+    ]);
+    expect(services[0]?.routes[0]?.reason).toContain("conditional");
+  });
+
+  test("optional, typed and grouped parameters cover the paths path-to-regexp gives them", async () => {
+    const services = await nextApp(
+      `export function middleware(request) { return Response.redirect("/login"); }
+export const config = { matcher: ["/team/:id?", "/report/:id(\\\\d+)", "/(admin|staff)/:path*"] };
+`,
+      ["/team", "/report/1", "/admin", "/staff/users", "/guest"]
+    );
+
+    expect(signIns(services)).toEqual([
+      ["/admin", "required"],
+      ["/guest", "public"],
+      ["/report/1", "required"],
+      ["/staff/users", "required"],
+      ["/team", "required"],
+    ]);
+  });
+
+  test.each([
+    [["/blog/:slug?"], "required"],
+    [["/blog/:slug?", "/docs/:page{-:part}?"], "unclear"],
+  ])(
+    "Clerk's public list %j: a page it lists is public, the rest %s",
+    async (publicPaths, rest) => {
+      const services = await nextApp(
+        `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+const isPublicRoute = createRouteMatcher(${JSON.stringify(publicPaths)});
+export default clerkMiddleware(async (auth, req) => {
+  if (!isPublicRoute(req)) await auth.protect();
+});
+`,
+        ["/blog", "/settings"]
+      );
+
+      expect(signIns(services)).toEqual([
+        ["/blog", "public"],
+        ["/settings", rest],
+      ]);
+    }
+  );
 });

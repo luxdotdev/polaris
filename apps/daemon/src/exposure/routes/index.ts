@@ -1,5 +1,10 @@
 /** A Service's routes from its code, each with what the code implies about sign-in. */
-import { MAX_SERVICE_ROUTES, type ExposureRoute, type ServiceFramework } from "@polaris/protocol";
+import {
+  MAX_SERVICE_ROUTES,
+  type ExposureRoute,
+  type ScanLimit,
+  type ServiceFramework,
+} from "@polaris/protocol";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { chainRoutes } from "./chain.ts";
 import { effectRoutes } from "./effect.ts";
@@ -33,7 +38,11 @@ const settle = (route: FoundRoute): ExposureRoute => {
     };
 
   if (unclear !== undefined)
-    return { ...base, signIn: "unclear", reason: `${at(unclear)} lets anonymous requests through` };
+    return {
+      ...base,
+      signIn: "unclear",
+      reason: `${at(unclear)} ${unclear.note ?? "lets anonymous requests through"}`,
+    };
 
   if (route.inline !== undefined)
     return {
@@ -50,7 +59,7 @@ const order = (a: ExposureRoute, b: ExposureRoute) =>
 
 export interface ServiceRoutes {
   readonly routes: ReadonlyArray<ExposureRoute>;
-  readonly truncated: boolean;
+  readonly incomplete: ReadonlyArray<ScanLimit>;
 }
 
 /** Every route the Service's frameworks declare, one per method and path, sorted by path. */
@@ -83,6 +92,9 @@ export const serviceRoutes = (
 
   return {
     routes: routes.slice(0, MAX_SERVICE_ROUTES),
-    truncated: chained.truncated || routes.length > MAX_SERVICE_ROUTES,
+    incomplete: [
+      ...(chained.truncated ? ["walk" as const] : []),
+      ...(routes.length > MAX_SERVICE_ROUTES ? ["routes" as const] : []),
+    ],
   };
 };

@@ -6,8 +6,9 @@ import { posix } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { inlineGuard } from "./auth.ts";
-import { pathMatcher } from "./matcher.ts";
+import { pathMatcher, type Coverage } from "./matcher.ts";
 import {
+  argsOf,
   lineOf,
   parse,
   stringValue,
@@ -136,21 +137,104 @@ const pagesRoutes = (
   ];
 };
 
-/** `createRouteMatcher([...])` lists: the protected ones, or the public ones when named so. */
-const routeMatchers = (root: SgNode) =>
+type Covers = (path: string) => Coverage;
+
+const unknown: Covers = () => "unknown";
+
+/** Some cover it: `yes` if one surely does, `no` if none can, else `unknown`. */
+const anyOf = (covers: ReadonlyArray<Covers>) => (path: string) => {
+  const found = covers.map((cover) => cover(path));
+
+  if (found.includes("yes")) return "yes";
+
+  return found.every((coverage) => coverage === "no") ? "no" : "unknown";
+};
+
+/** All cover it: `no` if one surely doesn't, `yes` if all surely do, else `unknown`. */
+const allOf = (covers: ReadonlyArray<Covers>) => (path: string) => {
+  const found = covers.map((cover) => cover(path));
+
+  if (found.includes("no")) return "no";
+
+  return found.every((coverage) => coverage === "yes") ? "yes" : "unknown";
+};
+
+const NEGATED: Readonly<Record<Coverage, Coverage>> = { yes: "no", no: "yes", unknown: "unknown" };
+
+/** A string literal's value with its escapes read, as the runtime sees it. */
+const literal = (node: SgNode | null | undefined) => stringValue(node)?.replace(/\\(.)/g, "$1");
+
+const literalCovers = (node: SgNode | null | undefined): Covers => {
+  const value = literal(node);
+
+  return value === undefined ? unknown : pathMatcher(value);
+};
+
+const pairValue = (object: SgNode, key: string) =>
+  object
+    .children()
+    .find(
+      (child) => child.kind() === "pair" && child.field("key")?.text().replace(/["']/g, "") === key
+    )
+    ?.field("value") ?? undefined;
+
+/** `{ source, has, missing }`: only `source` is a path; a condition can only make it unclear. */
+const objectCovers = (object: SgNode): Covers => {
+  const source = literalCovers(pairValue(object, "source"));
+
+  const conditional =
+    pairValue(object, "has") !== undefined || pairValue(object, "missing") !== undefined;
+
+  return conditional ? (path) => (source(path) === "no" ? "no" : "unknown") : source;
+};
+
+const entryCovers = (node: SgNode): Covers =>
+  node.kind() === "object" ? objectCovers(node) : literalCovers(node);
+
+/** `config.matcher`: a path, a list of paths and `{ source }` objects, or anything else unknown. */
+const configCovers = (value: SgNode | null | undefined): Covers => {
+  if (value === null || value === undefined) return () => "yes";
+
+  if (value.kind() !== "array") return entryCovers(value);
+
+  return anyOf(
+    value
+      .children()
+      .filter((child) => child.isNamed())
+      .map(entryCovers)
+  );
+};
+
+/** `createRouteMatcher([...])`: covers the listed paths, or the rest when it's the public list. */
+const routeMatchers = (root: SgNode): ReadonlyArray<Covers> =>
   root
     .findAll({ rule: { kind: "variable_declarator", regex: "createRouteMatcher" } })
-    .map((declarator) => ({
-      public: /public/i.test(declarator.field("name")?.text() ?? ""),
-      patterns: declarator
-        .findAll({ rule: { kind: "string" } })
-        .flatMap((node) => stringValue(node) ?? [])
-        .map(pathMatcher),
-    }));
+    .map((declarator) => {
+      const call = declarator.find({
+        rule: { kind: "call_expression", regex: "^createRouteMatcher" },
+      });
+
+      const [list] = call === null ? [] : argsOf(call);
+
+      const listed =
+        list?.kind() === "array"
+          ? anyOf(
+              list
+                .children()
+                .filter((child) => child.isNamed())
+                .map(literalCovers)
+            )
+          : unknown;
+
+      return /public/i.test(declarator.field("name")?.text() ?? "")
+        ? (path: string) => NEGATED[listed(path)]
+        : listed;
+    });
 
 interface Middleware {
-  readonly guard: Guard;
-  readonly matches: (path: string) => boolean;
+  readonly file: string;
+  readonly line: number;
+  readonly covers: Covers;
 }
 
 const MIDDLEWARE = /^(src\/)?(middleware|proxy)\.(ts|js|mjs|tsx)$/;
@@ -168,26 +252,32 @@ const middlewareOf = (
   const root = parse(napi, source);
   const config = root.find({ rule: { kind: "pair", has: { field: "key", regex: "^matcher$" } } });
 
-  const matchers = (config?.findAll({ rule: { kind: "string" } }) ?? []).flatMap(
-    (node) => stringValue(node) ?? []
-  );
-
-  const scoped = matchers.map(pathMatcher);
-  const lists = routeMatchers(root);
-
-  const listed = (path: string) =>
-    lists.every((list) => list.patterns.some((matches) => matches(path)) !== list.public);
-
   return {
-    guard: {
-      signIn: "required",
-      label: posix.basename(source.path),
-      file: source.path,
-      line: config === null ? 1 : lineOf(config),
-    },
-    matches: (path) =>
-      (scoped.length === 0 || scoped.some((matches) => matches(path))) && listed(path),
+    file: source.path,
+    line: config === null ? 1 : lineOf(config),
+    covers: allOf([configCovers(config?.field("value")), ...routeMatchers(root)]),
   };
+};
+
+/** The guard middleware is for a path: `required` only where it surely covers it. */
+const middlewareGuard = (middleware: Middleware, path: string): Guard | undefined => {
+  const coverage = middleware.covers(path);
+
+  if (coverage === "no") return undefined;
+
+  const guard = {
+    label: posix.basename(middleware.file),
+    file: middleware.file,
+    line: middleware.line,
+  };
+
+  return coverage === "yes"
+    ? { ...guard, signIn: "required" }
+    : {
+        ...guard,
+        signIn: "unclear",
+        note: "may run here: its matcher is conditional or uses syntax Polaris can't read exactly",
+      };
 };
 
 /** The path a probe or matcher sees: `[id]` and `[...slug]` filled with a sample segment. */
@@ -211,9 +301,9 @@ export const nextRoutes = (
 
   if (middleware === undefined) return found;
 
-  return found.map((route) =>
-    middleware.matches(concrete(route.path))
-      ? { ...route, guards: [...route.guards, middleware.guard] }
-      : route
-  );
+  return found.map((route) => {
+    const guard = middlewareGuard(middleware, concrete(route.path));
+
+    return guard === undefined ? route : { ...route, guards: [...route.guards, guard] };
+  });
 };
