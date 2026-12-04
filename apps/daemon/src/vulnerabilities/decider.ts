@@ -141,6 +141,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       fixed: [],
       startedAt: d.at,
       endedAt: null,
+      pairing: agent.pairing,
     });
 
     return [events.SweepStarted.make({ sweep })];

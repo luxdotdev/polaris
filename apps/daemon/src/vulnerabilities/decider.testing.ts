@@ -30,7 +30,7 @@ export const USER = VulnerabilityCaller.User({ actor: Actor.cases.Client.make({}
 export const DAEMON = VulnerabilityCaller.Daemon();
 
 export const agent = (name: string, harness: string, model: string | null) =>
-  VulnerabilityCaller.Agent({ sessionId: SessionId.make(name), harness, model });
+  VulnerabilityCaller.Agent({ sessionId: SessionId.make(name), harness, model, pairing: null });
 
 export const OPUS = agent("opus-session", "claude", "claude-opus-5-5");
 

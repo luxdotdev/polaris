@@ -17,6 +17,7 @@ import { type HostSlots, phaseOf, phaseText, slotLine, workerLine } from "./slot
 import { heldWait } from "./waiting.ts";
 import { userName } from "./userName.ts";
 import { sharedFilesWarning } from "./sharedFiles.ts";
+import { agreementLines } from "./sweeps/index.ts";
 import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
 
 export const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
@@ -161,6 +162,7 @@ const taskLines = (
   }
 
   lines.push(...rejectionLines(record, task));
+  lines.push(...agreementLines(task, host?.agreements));
 
   return lines;
 };

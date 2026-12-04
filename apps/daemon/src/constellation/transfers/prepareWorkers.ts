@@ -19,6 +19,7 @@ import { isParent } from "../parents.ts";
 import { workerMode } from "../permissionCeiling.ts";
 import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
+import { expandPaired, pairOf } from "../sweeps/index.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { leadRef } from "../leadCheckout.ts";
@@ -48,7 +49,7 @@ export interface WorkerPreparationHooks<R> {
 const requests = (command: ConstellationCommand, record: ConstellationRecord) => {
   if (Predicate.isTagged(command, "Dispatch"))
     return command.tasks.length > 0
-      ? command.tasks
+      ? expandPaired(record, command.tasks)
       : record.graph.tasks
           .filter(
             (task) =>
@@ -196,6 +197,18 @@ const prepareOne = Effect.fnUntraced(function* <R>(
     return yield* hooks.prepareSession({ ...input, worktree });
   }
 
+  const worker = remotePlacement(input);
+
+  // A Sweep is recorded in the store of the Host that holds its session (ENG-1098).
+  if (worker !== null && pairOf(input.task) !== null)
+    return yield* refusal(input.model.constellations.get(input.graph.id), [
+      finding(
+        "E-SWEEP-HOST",
+        `${input.task.id} sweeps into this Host's Vulnerabilities, which a worker on another Host can't record into yet`,
+        `Dispatch ${input.task.id} to this Host.`
+      ),
+    ]);
+
   const base = Predicate.isTagged(input.placement, "New") ? input.placement.base : null;
 
   const baseHead = yield* gitOperation(() =>
@@ -203,7 +216,6 @@ const prepareOne = Effect.fnUntraced(function* <R>(
   ).pipe(Effect.mapError(transferFailure(input)));
 
   if (baseHead === null) return yield* fail(input, "E-BASE", "The requested base is unavailable");
-  const worker = remotePlacement(input);
 
   return yield* worker === null
     ? prepareLocal(input, baseHead, hooks)

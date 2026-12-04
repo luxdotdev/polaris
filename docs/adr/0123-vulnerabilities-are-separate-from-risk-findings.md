@@ -25,6 +25,14 @@ unknown, or named only by an alias the Harness resolves, never counts as differe
 merge changes a status only as a reopening would, and neither a merge nor a record lowers a Severity.
 A find reopens a Fixed Vulnerability only from a Sweep started after the one that confirmed its fix.
 
+Paired Sweeps (ENG-1088) compare several agents' Sweeps of one scope. Each pair is its own
+Constellation Task under the review Task, so a Constellation still runs one Attempt per Task and
+every pair has its own Claim, worktree and worker slot; N Attempts on one Task would have changed
+what a Task's state, Claim and review mean. The pairing is stamped on the Sweep from the graph when
+it starts, so the comparison survives later edits to the graph and no agent can claim a side. What
+the pairs agree on is derived by a pure function over records the feed already carries, like
+`checkFix`, and is never stored or sent.
+
 ## Considered Options
 
 - Widening Risk Finding to cover code outside a change: one record type, but the Risk Summary would

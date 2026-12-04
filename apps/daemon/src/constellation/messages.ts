@@ -96,6 +96,13 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
       "Decline the proposal and propose a Task id of letters, digits, - and _."
     );
 
+    if (task.sweep !== null)
+      d.reject(
+        "E-SWEEP-PROPOSAL",
+        `Proposed Task ${task.id} declares paired Sweeps`,
+        "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
+      );
+
     if (d.record.graph.tasks.some((t) => t.id === task.id))
       d.reject(
         "E-TASK-EXISTS",

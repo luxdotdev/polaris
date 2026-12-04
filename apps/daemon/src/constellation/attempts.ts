@@ -13,9 +13,10 @@ import type { GraphCommand } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
-import { effectiveDeps, isParent } from "./parents.ts";
-import { accepted, activeAttempt, latestAttempt, projectTask } from "./projections.ts";
+import { isParent } from "./parents.ts";
+import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
+import { dispatchable, expandPaired, pairedOf } from "./sweeps/index.ts";
 
 /** What the Attempt checks need: the folded record and somewhere to put findings. */
 type Checks = Pick<GraphDecision, "record" | "reject">;
@@ -161,15 +162,16 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
 };
 
 export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) => {
-  const ids =
-    command.tasks.length > 0
-      ? command.tasks.map((t) => t.taskId)
-      : d.record.graph.tasks
-          .filter(
-            (task) =>
-              !isParent(d.record.graph, task.id) && projectTask(d.record, task).state === "ready"
-          )
-          .map((t) => t.id);
+  const named = command.tasks.length > 0;
+
+  const ids = named
+    ? expandPaired(d.record, command.tasks).map((t) => t.taskId)
+    : d.record.graph.tasks
+        .filter(
+          (task) =>
+            !isParent(d.record.graph, task.id) && projectTask(d.record, task).state === "ready"
+        )
+        .map((t) => t.id);
 
   const seen = new Set<TaskId>();
 
@@ -186,23 +188,19 @@ export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) =>
         `Task ${id} does not exist`,
         "Read status for the current Task ids."
       );
+    else if (pairedOf(task) !== null)
+      d.reject(
+        "E-NOT-READY",
+        `None of ${id}'s paired Sweeps workers is ready`,
+        "Accept its dependencies and settle its workers' active Attempts first."
+      );
     else if (isParent(d.record.graph, id))
       d.reject(
         "E-PARENT-DISPATCH",
         `Task ${id} is a parent container`,
         "Dispatch its ready children instead."
       );
-    else if (
-      projectTask(d.record, task).state !== "ready" &&
-      !(
-        command.tasks.length > 0 &&
-        !task.canceled &&
-        effectiveDeps(d.record.graph.tasks, task.id).every((dep) =>
-          accepted(d.record.graph, dep)
-        ) &&
-        ["lost", "failed"].includes(latestAttempt(d.record.graph, id)?.state ?? "")
-      )
-    )
+    else if (!dispatchable(d.record, task, named))
       d.reject(
         "E-NOT-READY",
         `Task ${id} is not ready`,
