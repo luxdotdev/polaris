@@ -25,6 +25,11 @@ unknown, or named only by an alias the Harness resolves, never counts as differe
 merge changes a status only as a reopening would, and neither a merge nor a record lowers a Severity.
 A find reopens a Fixed Vulnerability only from a Sweep started after the one that confirmed its fix.
 
+A scanner's report (SARIF, Codex Security) imports as a Sweep with no Harness (ENG-1087). It finds,
+credits and reopens as any Sweep, but confirms no fix: a pattern matcher stops flagging code an
+agent reshaped to evade it, and Codex Security runs on a Harness its report doesn't name, so neither
+is the independent check Fixed needs. GitHub's "absent means fixed" is therefore not mirrored.
+
 ## Considered Options
 
 - Widening Risk Finding to cover code outside a change: one record type, but the Risk Summary would
