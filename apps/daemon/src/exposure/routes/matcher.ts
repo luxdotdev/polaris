@@ -1,117 +1,257 @@
 /**
- * Next.js matchers (`config.matcher`, Clerk's `createRouteMatcher`) as predicates. A checkout's
- * strings are never compiled as regex: path-to-regexp tokens become pieces of a linear matcher.
+ * Next.js matchers (`config.matcher`, Clerk's `createRouteMatcher`) as three-valued predicates. A
+ * checkout's strings are never compiled as regex: a bounded path-to-regexp grammar is matched in
+ * one pass per piece, and anything outside it answers `unknown`, never a guess.
  */
+
+/** `unknown`: the matcher uses syntax outside the grammar, or the path is over the cap. */
+export type Coverage = "yes" | "no" | "unknown";
+
+const MAX_MATCHER = 256;
+
+/** At most this many pieces, so one match is at most pieces × path length steps. */
+const MAX_PIECES = 16;
+
+/** Longer paths are `unknown`. */
+export const MAX_MATCHED_PATH = 2_048;
+
+/** `segment`: `[^/]+`; `digits`: `\d+`; `any`: `.*`; `some`: `.+`. */
+type Pattern = "segment" | "digits" | "any" | "some";
+
+type Modifier = "" | "?" | "*" | "+";
+
+interface Param {
+  readonly kind: "param";
+  /** The `/` or `.` before it, which path-to-regexp makes part of the parameter. */
+  readonly prefix: string;
+  readonly pattern: Pattern;
+  readonly modifier: Modifier;
+}
+
+type Piece =
+  | { readonly kind: "literal"; readonly text: string }
+  | { readonly kind: "choice"; readonly options: ReadonlyArray<string> }
+  | Param;
+
+/** The custom parameter patterns understood; any other is `unknown`. */
+const PATTERNS = new Map<string, Pattern>([
+  ["\\d+", "digits"],
+  ["\\d{1,}", "digits"],
+  ["[^/]+", "segment"],
+  ["[^\\/]+", "segment"],
+  [".*", "any"],
+  [".+", "some"],
+]);
+
+const MODIFIERS = new Set(["?", "*", "+"]);
+
+/** Characters with a meaning this grammar doesn't model. */
+const UNSUPPORTED = new Set(["*", "+", "?", "{", "}", "\\", "[", "]", "|", "^", "$"]);
+
+/** `(admin|staff)`: plain alternatives. */
+const CHOICE = /^[\w~-]+(?:\|[\w~-]+)*$/;
+
+const NAME = /^\w+/;
 
 /** `/((?!api|_next/static|favicon.ico).*)`: every path but those prefixes. */
 const EXCLUDING = /^\/\(\(\?!([^()]*)\)\.\*\)$/;
 
-const TOKEN = /\/:\w+\*|\/:\w+\+|:\w+|\(\.\*\)|\.\*/g;
+/** An exclusion alternative: word characters, `/`, `-`, `~`, `\.` (a dot) and `.` (any one). */
+const EXCLUSION = /^(?:[\w/~-]|\\\.|\.)+$/;
 
-/** A matcher with more wildcards than this matches nothing. */
-const MAX_WILDCARDS = 8;
+class Unsupported extends Error {}
 
-const MAX_MATCHER = 256;
+interface Cursor {
+  readonly matcher: string;
+  at: number;
+  literal: string;
+  readonly pieces: Array<Piece>;
+}
 
-/** Longer paths match nothing, so one match is at most pieces × this many steps. */
-export const MAX_MATCHED_PATH = 2_048;
-
-/**
- * `any`: anything; `segment`: one or more non-slash characters (`:id`); `rest`: `/` and one or
- * more characters (`/:path+`); `optional`: nothing, or `/` and anything (`/:path*`).
- */
-type Piece =
-  | { readonly kind: "literal"; readonly text: string }
-  | { readonly kind: "any" | "segment" | "rest" | "optional" };
-
-const pieceOf = (token: string): Piece => {
-  if (token.startsWith("/:") && token.endsWith("*")) return { kind: "optional" };
-
-  if (token.startsWith("/:") && token.endsWith("+")) return { kind: "rest" };
-
-  return token.startsWith(":") ? { kind: "segment" } : { kind: "any" };
+const flush = (cursor: Cursor) => {
+  if (cursor.literal !== "") cursor.pieces.push({ kind: "literal", text: cursor.literal });
+  cursor.literal = "";
 };
 
-const piecesOf = (matcher: string): ReadonlyArray<Piece> => {
-  const tokens = matcher.match(TOKEN) ?? [];
+const modifierAt = (cursor: Cursor): Modifier => {
+  const char = cursor.matcher[cursor.at] ?? "";
 
-  return matcher
-    .split(TOKEN)
-    .flatMap((text, index) => [
-      ...(text === "" ? [] : [{ kind: "literal" as const, text }]),
-      ...(index < tokens.length ? [pieceOf(tokens[index]!)] : []),
-    ]);
+  if (!MODIFIERS.has(char)) return "";
+  cursor.at += 1;
+
+  // SAFETY: MODIFIERS holds exactly the non-empty Modifier values.
+  return char as Modifier;
 };
 
-/** Every position from `from` on is reachable. */
-const fillFrom = (next: Array<boolean>, from: number) => {
-  for (let index = from; index < next.length; index++) next[index] = true;
+/** `(...)` from `cursor.at`, returning its body. */
+const groupAt = (cursor: Cursor) => {
+  const close = cursor.matcher.indexOf(")", cursor.at);
+
+  if (close === -1) throw new Unsupported();
+  const body = cursor.matcher.slice(cursor.at + 1, close);
+  cursor.at = close + 1;
+
+  return body;
+};
+
+const param = (cursor: Cursor) => {
+  const name = NAME.exec(cursor.matcher.slice(cursor.at + 1))?.[0];
+
+  if (name === undefined) throw new Unsupported();
+  cursor.at += 1 + name.length;
+  const custom = cursor.matcher[cursor.at] === "(" ? PATTERNS.get(groupAt(cursor)) : "segment";
+
+  if (custom === undefined) throw new Unsupported();
+  const modifier = modifierAt(cursor);
+  const prefix = /[/.]$/.test(cursor.literal) ? cursor.literal.slice(-1) : "";
+  cursor.literal = cursor.literal.slice(0, cursor.literal.length - prefix.length);
+
+  if (prefix === "" && (modifier === "*" || modifier === "+")) throw new Unsupported();
+  flush(cursor);
+  cursor.pieces.push({ kind: "param", prefix, pattern: custom, modifier });
+};
+
+const group = (cursor: Cursor) => {
+  const body = groupAt(cursor);
+
+  if (modifierAt(cursor) !== "") throw new Unsupported();
+  flush(cursor);
+  const pattern = PATTERNS.get(body);
+
+  if (pattern === "any" || pattern === "some")
+    cursor.pieces.push({ kind: "param", prefix: "", pattern, modifier: "" });
+  else if (CHOICE.test(body)) cursor.pieces.push({ kind: "choice", options: body.split("|") });
+  else throw new Unsupported();
+};
+
+/** The matcher's pieces, or undefined when it uses anything outside the grammar. */
+const piecesOf = (matcher: string): ReadonlyArray<Piece> | undefined => {
+  const cursor: Cursor = { matcher, at: 0, literal: "", pieces: [] };
+
+  try {
+    while (cursor.at < matcher.length) {
+      const char = matcher[cursor.at] ?? "";
+
+      if (char === ":") param(cursor);
+      else if (char === "(") group(cursor);
+      else if (UNSUPPORTED.has(char)) throw new Unsupported();
+      else {
+        cursor.literal += char;
+        cursor.at += 1;
+      }
+    }
+  } catch (error) {
+    if (error instanceof Unsupported) return undefined;
+    throw error;
+  }
+
+  flush(cursor);
+
+  return cursor.pieces.length > MAX_PIECES ? undefined : cursor.pieces;
 };
 
 type Reached = ReadonlyArray<boolean>;
+
+const fillFrom = (next: Array<boolean>, from: number) => {
+  for (let index = from; index < next.length; index++) next[index] = true;
+};
 
 const literalStep = (text: string, path: string, reached: Reached, next: Array<boolean>) =>
   reached.forEach((on, at) => {
     if (on && path.startsWith(text, at)) next[at + text.length] = true;
   });
 
-const segmentStep = (path: string, reached: Reached, next: Array<boolean>) => {
-  let open = false;
+const isDigit = (char: string) => char >= "0" && char <= "9";
+
+const notSlash = (char: string) => char !== "/";
+
+/** `.*` or `.+` after its prefix: repeating it reaches nothing more. */
+const wideStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
+  const start = reached.findIndex((on, at) => on && path.startsWith(piece.prefix, at));
+
+  if (start !== -1)
+    fillFrom(next, start + piece.prefix.length + (piece.pattern === "some" ? 1 : 0));
+};
+
+/**
+ * Segments or digits, repeated for `*` and `+`: left to right, a unit starts where an earlier
+ * one (or the previous piece) ended, so each position is visited once.
+ */
+const runStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
+  const ok = piece.pattern === "digits" ? isDigit : notSlash;
+  const repeat = piece.modifier === "*" || piece.modifier === "+";
+  const starts = Array.from({ length: path.length + 2 }, () => false);
+  let body = Number.POSITIVE_INFINITY;
 
   for (let at = 0; at < path.length; at++) {
-    open = (open || reached[at] === true) && path[at] !== "/";
+    if (
+      (reached[at] === true || (repeat && next[at] === true)) &&
+      path.startsWith(piece.prefix, at)
+    )
+      starts[at + piece.prefix.length] = true;
 
-    if (open) next[at + 1] = true;
+    if (starts[at] === true) body = Math.min(body, at);
+
+    if (!ok(path[at] ?? "")) body = Number.POSITIVE_INFINITY;
+    else if (body <= at) next[at + 1] = true;
   }
 };
 
-/** `/:p*` (optional) or `/:p+` (rest): from the first reached slash on. */
-const tailStep = (optional: boolean, path: string, reached: Reached, next: Array<boolean>) => {
-  const slash = reached.findIndex((on, at) => on && path[at] === "/");
-
-  if (optional) reached.forEach((on, at) => (next[at] ||= on));
-
-  if (slash !== -1) fillFrom(next, slash + (optional ? 1 : 2));
-};
-
-/** Positions reachable after `piece`, from the reachable ones: one pass over the path. */
+/** Positions reachable after `piece`, from the reachable ones. */
 const step = (piece: Piece, path: string, reached: Reached) => {
   const next = Array.from({ length: reached.length }, () => false);
-  const first = reached.indexOf(true);
-
-  if (first === -1) return next;
 
   if (piece.kind === "literal") literalStep(piece.text, path, reached, next);
-  else if (piece.kind === "segment") segmentStep(path, reached, next);
-  else if (piece.kind === "any") fillFrom(next, first);
-  else tailStep(piece.kind === "optional", path, reached, next);
+  else if (piece.kind === "choice")
+    for (const option of piece.options) literalStep(option, path, reached, next);
+  else {
+    if (piece.modifier === "?" || piece.modifier === "*")
+      reached.forEach((on, at) => (next[at] ||= on));
+
+    if (piece.pattern === "any" || piece.pattern === "some") wideStep(piece, path, reached, next);
+    else runStep(piece, path, reached, next);
+  }
 
   return next;
 };
 
-const never = () => false;
+/** Whether an exclusion alternative is a prefix of `rest`; `.` is any one character. */
+const excludes = (alternative: string, rest: string) => {
+  const tokens = alternative.match(/\\\.|./g) ?? [];
 
-/** Whether `matcher` covers a path; an unsupported or oversized matcher covers none. */
-export const pathMatcher = (matcher: string): ((path: string) => boolean) => {
-  if (matcher.length > MAX_MATCHER) return never;
+  return (
+    rest.length >= tokens.length &&
+    tokens.every((token, index) => token === "." || token.at(-1) === rest[index])
+  );
+};
+
+const unknown = (): Coverage => "unknown";
+
+const exclusionMatcher = (alternatives: ReadonlyArray<string>) => {
+  if (!alternatives.every((alternative) => EXCLUSION.test(alternative))) return unknown;
+
+  return (path: string): Coverage =>
+    alternatives.some((alternative) => excludes(alternative, path.slice(1))) ? "no" : "yes";
+};
+
+/** Whether `matcher` covers a path; syntax outside the grammar covers `unknown`. */
+export const pathMatcher = (matcher: string): ((path: string) => Coverage) => {
+  if (matcher.length > MAX_MATCHER) return unknown;
   const excluding = EXCLUDING.exec(matcher);
+  const pieces = excluding === null ? piecesOf(matcher) : undefined;
 
-  if (excluding !== null) {
-    const prefixes = (excluding[1] ?? "").split("|").filter((prefix) => prefix !== "");
+  const match = excluding === null ? undefined : exclusionMatcher((excluding[1] ?? "").split("|"));
 
-    return (path) => !prefixes.some((prefix) => path.slice(1).startsWith(prefix));
-  }
-
-  const pieces = piecesOf(matcher);
-
-  if (pieces.filter((piece) => piece.kind !== "literal").length > MAX_WILDCARDS) return never;
+  if (match === undefined && pieces === undefined) return unknown;
 
   return (path) => {
-    if (path.length > MAX_MATCHED_PATH) return false;
+    if (path.length > MAX_MATCHED_PATH) return "unknown";
+
+    if (match !== undefined) return match(path);
     let reached = Array.from({ length: path.length + 1 }, (_, at) => at === 0);
 
-    for (const piece of pieces) reached = step(piece, path, reached);
+    for (const piece of pieces ?? []) reached = step(piece, path, reached);
 
-    return reached[path.length] === true;
+    return reached[path.length] === true ? "yes" : "no";
   };
 };

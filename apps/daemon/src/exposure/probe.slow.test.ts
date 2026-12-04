@@ -89,7 +89,7 @@ const run = (
     unknown,
     Exposure | EventStore | RequestSends | OriginApprovals | Scope.Scope
   >,
-  { gate = true }: { readonly gate?: boolean } = {}
+  { gate = true, settleMs = 50 }: { readonly gate?: boolean; readonly settleMs?: number } = {}
 ) =>
   runWithSends(
     fixture,
@@ -97,7 +97,7 @@ const run = (
     Effect.gen(function* () {
       if (gate) yield* registerOriginGate;
       yield* program;
-    }).pipe(Effect.provide(exposureLayer({ settleMs: 50 }).pipe(Layer.provide(FileSearchLive()))))
+    }).pipe(Effect.provide(exposureLayer({ settleMs }).pipe(Layer.provide(FileSearchLive()))))
   );
 
 const outcomes = (service: {
@@ -419,6 +419,50 @@ test("the Daemon's MCP server gates the exposure tool: a Remote Origin waits on 
           ]);
         }).pipe(Effect.provide(McpTokens.layer(join(fixture.root, "tokens.sqlite")))),
         { gate: false }
+      );
+    });
+  }));
+
+test("a watch still holding the old origin doesn't erase the new origin's probe", () =>
+  withTraceFixture((fixture) => {
+    const hits: Array<Hit> = [];
+
+    return withServer(app(hits), (base) => {
+      checkout(fixture, "http://127.0.0.1:9");
+
+      return run(
+        fixture,
+        nodeOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+          const seen: Array<string> = [];
+
+          const feed = yield* exposure.watch(fixture.root, ENV).pipe(
+            Stream.map((snapshot) => {
+              const [service] = snapshot.services;
+              const health = service?.routes.find((route) => route.path === "/health");
+
+              return `${service?.origin} ${health?.probe?.outcome ?? "-"}`;
+            }),
+            Stream.tap((line) => Effect.sync(() => seen.push(line))),
+            Stream.takeUntil((line) => line === `${base} open`),
+            Stream.runDrain,
+            Effect.forkScoped
+          );
+
+          yield* Effect.promise(() => waitFor(() => seen.length === 1));
+          writeFileSync(
+            join(fixture.root, "http-client.env.json"),
+            JSON.stringify({ [ENV]: { "api.origin": base } })
+          );
+          // The watch rescans only after its 1 s settle, so it renders this probe with the old scan.
+          yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
+          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+
+          expect(seen[0]).toBe("http://127.0.0.1:9 -");
+          expect(seen.at(-1)).toBe(`${base} open`);
+        }),
+        { settleMs: 1_000 }
       );
     });
   }));

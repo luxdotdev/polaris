@@ -16,6 +16,8 @@ export interface Guard {
   readonly label: string;
   readonly file: string;
   readonly line: number;
+  /** Why an `unclear` guard is unclear, when it isn't a lenient guard letting anonymous through. */
+  readonly note?: string;
 }
 
 /** A route as an extractor finds it, before probes. */

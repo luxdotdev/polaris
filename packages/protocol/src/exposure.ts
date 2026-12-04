@@ -11,7 +11,7 @@ import { SessionId } from "./ids.ts";
 
 export const EXPOSURE_CAPABILITY = "exposure";
 
-/** The most routes one Service reports; `truncated` says when there were more. */
+/** The most routes one Service reports; `incomplete` says when there were more. */
 export const MAX_SERVICE_ROUTES = 500;
 
 /** The most routes one probe sends to, so a probe never floods a Service. */
@@ -108,6 +108,15 @@ export const OriginSource = Schema.Literals(["environment", "inferred"]);
 
 export type OriginSource = typeof OriginSource.Type;
 
+/**
+ * Why a Service's routes may be incomplete: more routes than reported (`routes`), the router
+ * walk ran out of steps (`walk`), more source files than were read (`sources`), or the
+ * checkout listing stopped before all its files (`listing`).
+ */
+export const ScanLimit = Schema.Literals(["routes", "walk", "sources", "listing"]);
+
+export type ScanLimit = typeof ScanLimit.Type;
+
 export const ExposureService = Schema.Struct({
   /** Its folder relative to the checkout (`.` for the root); unique in a snapshot. */
   id: Name,
@@ -122,7 +131,8 @@ export const ExposureService = Schema.Struct({
   /** The Requests variable that sets its origin, e.g. `api.origin`. */
   originVariable: Name,
   routes: Schema.Array(ExposureRoute).check(Schema.isMaxLength(MAX_SERVICE_ROUTES)),
-  truncated: Schema.Boolean,
+  /** Empty when every route the scan understands is here. */
+  incomplete: Schema.Array(ScanLimit),
   /** When the last probe of this Service finished. */
   probedAt: Schema.NullOr(Schema.Number),
 });
@@ -131,6 +141,8 @@ export type ExposureService = typeof ExposureService.Type;
 
 export const ExposureSnapshot = Schema.Struct({
   services: Schema.Array(ExposureService),
+  /** The checkout has more files than one scan lists, so Services past them may be missing. */
+  listingTruncated: Schema.Boolean,
   scannedAt: Schema.Number,
 });
 

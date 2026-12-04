@@ -1,6 +1,6 @@
 /** One scan of a checkout: its Services, each with its origin and the routes its code declares. */
 import { basename, posix } from "node:path";
-import type { ExposureService } from "@polaris/protocol";
+import type { ExposureService, ScanLimit } from "@polaris/protocol";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { isSource, serviceRoutes, type SourceFile } from "../routes/index.ts";
 import { ENV_FILE, PRIVATE_ENV_FILE } from "../../requests/format/index.ts";
@@ -13,7 +13,7 @@ import {
   owner,
   type ServiceCandidate,
 } from "./services.ts";
-import { listFiles, readText } from "./walk.ts";
+import { listFiles, MAX_SCANNED_FILES, readText } from "./walk.ts";
 
 export { originVariable } from "./origin.ts";
 
@@ -44,11 +44,21 @@ const readAll = async (root: string, paths: ReadonlyArray<string>) => {
   return texts;
 };
 
+/** How far one scan reads: files listed in the checkout, and source files per Service. */
+export interface ScanLimits {
+  readonly files: number;
+  readonly sources: number;
+}
+
+const LIMITS: ScanLimits = { files: MAX_SCANNED_FILES, sources: MAX_SERVICE_SOURCES };
+
 /** Source files grouped by the Service that holds them (the deepest Service folder). */
 const sourcesByService = async (
   root: string,
   files: ReadonlyArray<string>,
-  ids: ReadonlyArray<string>
+  ids: ReadonlyArray<string>,
+  limit: number,
+  cut: Set<string>
 ) => {
   const grouped = new Map<string, Array<string>>();
 
@@ -58,7 +68,8 @@ const sourcesByService = async (
     if (id === undefined) continue;
     const list = grouped.get(id) ?? [];
 
-    if (list.length < MAX_SERVICE_SOURCES) list.push(file);
+    if (list.length < limit) list.push(file);
+    else cut.add(id);
     grouped.set(id, list);
   }
 
@@ -101,9 +112,10 @@ const toService = (
   candidate: ServiceCandidate,
   sources: ReadonlyArray<SourceFile>,
   environment: Readonly<Record<string, string>>,
-  dockerfile: string | undefined
+  dockerfile: string | undefined,
+  limited: ReadonlyArray<ScanLimit>
 ): ExposureService => {
-  const { routes, truncated } = serviceRoutes(napi, candidate.id, candidate.frameworks, sources);
+  const { routes, incomplete } = serviceRoutes(napi, candidate.id, candidate.frameworks, sources);
 
   return {
     id: candidate.id,
@@ -119,18 +131,25 @@ const toService = (
       dockerfile,
     }),
     routes,
-    truncated,
+    incomplete: [...incomplete, ...limited],
     probedAt: null,
   };
 };
+
+export interface Scanned {
+  readonly services: ReadonlyArray<ExposureService>;
+  /** The listing stopped at `limits.files`, so Services past it may be missing. */
+  readonly listingTruncated: boolean;
+}
 
 /** Every Service in the checkout at `root`, sorted by id; no probes. */
 export const scanCheckout = async (
   napi: AstGrep,
   root: string,
-  environmentOf: EnvironmentOf
-): Promise<ReadonlyArray<ExposureService>> => {
-  const { files } = await listFiles(root);
+  environmentOf: EnvironmentOf,
+  limits: ScanLimits = LIMITS
+): Promise<Scanned> => {
+  const { files, truncated } = await listFiles(root, limits.files);
   const packages = await readAll(root, files.filter(isPackageJson));
   const dockerfiles = await readAll(root, files.filter(isDockerfile));
   const apis = await httpApiDirs(root, files);
@@ -140,10 +159,14 @@ export const scanCheckout = async (
     basename(root)
   );
 
+  const cut = new Set<string>();
+
   const sources = await sourcesByService(
     root,
     files,
-    candidates.map((candidate) => candidate.id)
+    candidates.map((candidate) => candidate.id),
+    limits.sources,
+    cut
   );
 
   const services: Array<ExposureService> = [];
@@ -155,9 +178,13 @@ export const scanCheckout = async (
         candidate,
         sources.get(candidate.id) ?? [],
         await environmentOf(candidate.id),
-        candidate.dockerfile === null ? undefined : dockerfiles.get(candidate.dockerfile)
+        candidate.dockerfile === null ? undefined : dockerfiles.get(candidate.dockerfile),
+        [
+          ...(cut.has(candidate.id) ? ["sources" as const] : []),
+          ...(truncated ? ["listing" as const] : []),
+        ]
       )
     );
 
-  return services;
+  return { services, listingTruncated: truncated };
 };

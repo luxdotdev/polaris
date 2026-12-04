@@ -35,9 +35,9 @@ test("a router mounted twice per level stops at the step budget instead of expan
 });
 
 test("the feed says a Service's routes were cut short when the walk ran out", async () => {
-  const { routes, truncated } = serviceRoutes(await loadAstGrep(), ".", ["express"], doubling(19));
+  const { routes, incomplete } = serviceRoutes(await loadAstGrep(), ".", ["express"], doubling(19));
 
-  expect(truncated).toBe(true);
+  expect(incomplete).toEqual(["walk", "routes"]);
   expect(routes.length).toBeLessThanOrEqual(MAX_SERVICE_ROUTES);
 });
 

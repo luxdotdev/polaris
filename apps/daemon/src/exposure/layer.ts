@@ -16,7 +16,7 @@ import { RequestSends } from "../requests/sendsService.ts";
 import { loadAstGrep } from "../rules/patterns/native.ts";
 import { probeService, routeKey, type ProbeDeps } from "./probe.ts";
 import { environmentLookup } from "./scan/environment.ts";
-import { affectsScan, scanCheckout } from "./scan/index.ts";
+import { affectsScan, scanCheckout, type Scanned } from "./scan/index.ts";
 import { Exposure } from "./service.ts";
 
 /** Quiet time after the last relevant change before a watch rescans. */
@@ -43,14 +43,12 @@ const unavailable = (cause: unknown) =>
 
 const withProbes = (
   services: ReadonlyArray<ExposureService>,
-  probed: Map<string, Probed> | undefined
+  probed: ReadonlyMap<string, Probed> | undefined
 ) =>
   services.map((service): ExposureService => {
     const last = probed?.get(service.id);
 
-    // Results for another origin (the environment's variable changed) are dropped, not shown.
-    if (last !== undefined && last.origin !== service.origin) probed?.delete(service.id);
-
+    // Results for another origin aren't shown; they stay, since a watch may hold an older scan.
     if (last === undefined || last.origin !== service.origin) return service;
 
     return {
@@ -64,6 +62,7 @@ const withProbes = (
   });
 
 const sameSnapshot = (a: ExposureSnapshot, b: ExposureSnapshot) =>
+  a.listingTruncated === b.listingTruncated &&
   JSON.stringify(a.services) === JSON.stringify(b.services);
 
 export const exposureLayer = (options: ExposureOptions = {}) =>
@@ -97,9 +96,10 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
       const probesKey = (root: string, environment: string | undefined) =>
         `${root}\u0000${environment ?? ""}`;
 
-      const snapshotOf = (key: string, services: ReadonlyArray<ExposureService>) =>
+      const snapshotOf = (key: string, scanned: Scanned) =>
         Effect.map(Clock.currentTimeMillis, (scannedAt) => ({
-          services: withProbes(services, probed.get(key)),
+          services: withProbes(scanned.services, probed.get(key)),
+          listingTruncated: scanned.listingTruncated,
           scannedAt,
         }));
 
@@ -110,8 +110,8 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
 
       const snapshot = (checkout: string, environment?: string) =>
         Effect.flatMap(rootOf(checkout), (root) =>
-          Effect.flatMap(scan(root, environment), (services) =>
-            snapshotOf(probesKey(root, environment), services)
+          Effect.flatMap(scan(root, environment), (scanned) =>
+            snapshotOf(probesKey(root, environment), scanned)
           )
         );
 
@@ -123,7 +123,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
       ) {
         const root = yield* rootOf(checkout);
         const key = probesKey(root, environment);
-        const services = yield* scan(root, environment);
+        const { services } = yield* scan(root, environment);
         const service = services.find((candidate) => candidate.id === id);
 
         if (service === undefined)
@@ -150,8 +150,8 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
             const root = yield* rootOf(checkout);
             const key = probesKey(root, environment);
             const probes = yield* PubSub.subscribe(changes);
-            let services = yield* scan(root, environment);
-            const first = yield* snapshotOf(key, services);
+            let scanned = yield* scan(root, environment);
+            const first = yield* snapshotOf(key, scanned);
             const envFiles = yield* Queue.sliding<void>(1);
 
             // Env files are often gitignored, so the tree watch may not see them; watch the root's.
@@ -171,7 +171,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
               Stream.debounce(Duration.millis(options.settleMs ?? EXPOSURE_SETTLE_MS)),
               Stream.mapEffect(() =>
                 Effect.map(scan(root, environment), (next) => {
-                  services = next;
+                  scanned = next;
                 })
               )
             );
@@ -182,7 +182,7 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
             );
 
             const updates = Stream.merge(rescans, probesHere).pipe(
-              Stream.mapEffect(() => Effect.suspend(() => snapshotOf(key, services)))
+              Stream.mapEffect(() => Effect.suspend(() => snapshotOf(key, scanned)))
             );
 
             return Stream.concat(Stream.succeed(first), updates).pipe(
