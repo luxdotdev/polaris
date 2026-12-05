@@ -841,6 +841,8 @@ module constellations {
       any {
         checkLoop(0, false, false), checkLoop(0, met, true), startCheck(0, tip), readRun(0, runId, met),
         recordRun(0, tip), spawnRun(0), settleRun(0, met),
+        // The Lead ends the Loop under a recorded run.
+        all { isLoop(view, 0), view.loops.get(0).runId >= 0, endLoop(0) },
         all { isLoop(view, 0), view.loops.get(0).runId >= 0, plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]) },
       },
       handUpLoop(0, s), handUpLoop(0, view.lead),
@@ -848,6 +850,10 @@ module constellations {
       all { round > 1, plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]) },
       all { round > 0, view.loops.get(0).status != "running", raiseCap(0, 3) },
       all { round > 1, endLoop(0) },
+      // A crash between a run's record and its spawn, and what the Lead or a restart does next.
+      all { isLoop(view, 0), view.loops.get(0).runId >= 0, not(view.loops.get(0).spawned), any { settleRun(0, met), endLoop(0) } },
+      // A restart's sweep: the run of a Loop no check will read again.
+      all { isLoop(view, 0), view.loops.get(0).runId >= 0, view.loops.get(0).status == "ended", settleRun(0, met) },
     }
   }
 
