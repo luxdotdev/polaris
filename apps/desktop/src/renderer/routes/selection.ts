@@ -30,6 +30,7 @@ export type SettingsSection =
   | "appearance"
   | "views"
   | "sessions"
+  | "workspaces"
   | "editor"
   | "traces"
   | "harnesses"
@@ -50,6 +51,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
   "views",
   "keyboard",
   "sessions",
+  "workspaces",
   "editor",
   "traces",
   "harnesses",
