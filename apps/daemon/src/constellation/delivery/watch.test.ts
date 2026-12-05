@@ -417,7 +417,8 @@ test.each([
           ]);
         }
 
-        yield* exchange(w, "Status 4?", "Still going 4.");
+        // The capped reply opens no window; the next Watch Turn, whatever opens it, covers it.
+        const capped = yield* exchange(w, "Status 4?", "Still going 4.");
         expect(yield* settle(w)).toHaveLength(0);
         expect(yield* delivery.pendingTimers).toBe(0);
 
@@ -431,12 +432,16 @@ test.each([
             })
           );
         else {
-          yield* leadTurn("Noted.");
-          expect(yield* settle(w)).toHaveLength(1);
+          const noted = yield* leadTurn("Noted.");
+          expect((yield* settle(w)).map((t) => t.trigger)).toMatchObject([
+            { leadTurnIds: [capped, noted] },
+          ]);
         }
 
         const reply = yield* exchange(w, "Status 5?", "Still going 5.");
-        expect((yield* settle(w)).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [reply] }]);
+        expect((yield* settle(w)).map((t) => t.trigger)).toMatchObject([
+          { leadTurnIds: reset === "plan" ? [capped, reply] : [reply] },
+        ]);
       })
     );
   }

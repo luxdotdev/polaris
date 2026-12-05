@@ -50,11 +50,19 @@ export const unwatchedLeadTurns = (
   if (watch === null || record.graph.navigatorSessionId == null) return [];
 
   const turns = sessions.get(record.graph.leadSessionId)?.turns ?? [];
-  const capped = pastPingPongCap(record, turns);
 
-  return turns.filter(
-    (turn) => turn.endedAt !== null && !watch.watched.has(turn.id) && !capped.has(turn.id)
-  );
+  return turns.filter((turn) => turn.endedAt !== null && !watch.watched.has(turn.id));
+};
+
+/** Whether an unwatched Lead Turn opens the window: one past the ping-pong cap only joins it. */
+const opensWindow = (
+  record: ConstellationRecord,
+  sessions: Sessions,
+  turns: ReadonlyArray<Turn>
+) => {
+  const capped = pastPingPongCap(record, sessions.get(record.graph.leadSessionId)?.turns ?? []);
+
+  return turns.some((turn) => !capped.has(turn.id));
 };
 
 /**
@@ -71,7 +79,10 @@ export const pendingUserQuestions = (record: ConstellationRecord) => {
   );
 };
 
-/** What a Watch Turn would cover now; `key` changes whenever either list does. */
+/**
+ * What a Watch Turn would cover now; `key` changes whenever either list does. `empty` while
+ * nothing opens the window: capped Lead Turns wait for the next Turn or question to carry them.
+ */
 export const watchPending = (record: ConstellationRecord, sessions: Sessions) => {
   const turns = unwatchedLeadTurns(record, sessions);
   const questions = pendingUserQuestions(record);
@@ -79,7 +90,7 @@ export const watchPending = (record: ConstellationRecord, sessions: Sessions) =>
   return {
     turns,
     questions,
-    empty: turns.length === 0 && questions.length === 0,
+    empty: questions.length === 0 && !opensWindow(record, sessions, turns),
     key: JSON.stringify([
       turns.map((t) => t.id),
       questions.map((q) => userQuestionKey(q.attemptId, q.question.id)),
