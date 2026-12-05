@@ -115,6 +115,7 @@ export const makeOpenCodeDriver = (
       capabilities: {
         steer: true,
         steerAttachments: true,
+        recallSteer: true,
         liveCoAttach: true,
         switchModel: true,
         compact: true,

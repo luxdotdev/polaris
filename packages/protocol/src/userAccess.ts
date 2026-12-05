@@ -54,6 +54,7 @@ export const USER_COMMANDS = {
   RunShellCommand: "user",
   CompactSession: "user",
   Steer: "user",
+  RecallSteer: "user",
   CancelQueuedTurn: "user",
   ResumeQueue: "user",
   EditQueuedTurn: "user",

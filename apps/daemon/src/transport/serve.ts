@@ -164,7 +164,9 @@ const harnesses = HarnessRegistryLive.pipe(
       browserMcp,
       lazySimulator,
       lazyComputerUse,
-      suggestedReplyPreference
+      suggestedReplyPreference,
+      // A Turn refused for its sign-in re-probes it (ENG-1153).
+      availability
     )
   )
 );
@@ -361,6 +363,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.service-tier",
   "session.steer",
   "session.steer-attachments",
+  "session.recall-steer",
   "session.fork",
   "session.terminal-handoff",
   "session.terminal-command",
