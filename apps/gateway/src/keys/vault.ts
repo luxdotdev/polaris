@@ -5,14 +5,14 @@
 import { Redacted } from "effect";
 import { awsKmsVault } from "./awsKms.ts";
 import { type KeyVault, KeyVaultError } from "./keyVault.ts";
-import { type AwsEnv, parseKmsKeyArn } from "./kmsClient.ts";
+import { type AwsEnv, type KmsOptions, parseKmsKeyArn } from "./kmsClient.ts";
 import { localVault } from "./local.ts";
 
 export { awsKmsVault } from "./awsKms.ts";
 
 export { type KeyVault, KeyVaultError } from "./keyVault.ts";
 
-export type { AwsEnv } from "./kmsClient.ts";
+export type { AwsEnv, KmsOptions } from "./kmsClient.ts";
 
 export { localVault } from "./local.ts";
 
@@ -20,11 +20,15 @@ export { localVault } from "./local.ts";
  * The vault `POLARIS_GATEWAY_KMS_KEY` names: an AWS KMS key or alias ARN, with credentials from
  * `env`, or 32 bytes of base64 for a local key. Rejects when the key can't be used.
  */
-export const vaultFor = async (setting: Redacted.Redacted, env: AwsEnv): Promise<KeyVault> => {
+export const vaultFor = async (
+  setting: Redacted.Redacted,
+  env: AwsEnv,
+  options: KmsOptions = {}
+): Promise<KeyVault> => {
   const value = Redacted.value(setting).trim();
   const arn = parseKmsKeyArn(value);
 
-  if (arn !== null) return awsKmsVault(arn, env);
+  if (arn !== null) return awsKmsVault(arn, env, options);
 
   if (value.startsWith("arn:"))
     throw new KeyVaultError({

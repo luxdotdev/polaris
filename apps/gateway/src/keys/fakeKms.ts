@@ -1,6 +1,6 @@
 /**
  * A fake AWS KMS at the HTTP boundary, for tests: it checks SigV4 signatures, binds ciphertexts to
- * their key and EncryptionContext as KMS does, and can deny actions or disable its key.
+ * their key and EncryptionContext as KMS does, and can deny actions, disable its key or hang.
  */
 import { AwsV4Signer } from "aws4fetch";
 import { Option, Schema } from "effect";
@@ -29,6 +29,8 @@ export interface FakeKms {
   readonly calls: Array<KmsAction>;
   readonly deny: Set<KmsAction>;
   keyState: string;
+  /** Hold every request open until its client gives up. */
+  hang: boolean;
   readonly close: () => void;
 }
 
@@ -124,6 +126,7 @@ export const fakeKms = async (): Promise<FakeKms> => {
     calls: [],
     deny: new Set(),
     keyState: "Enabled",
+    hang: false,
     close: () => void server.stop(true),
   };
 
@@ -176,6 +179,9 @@ export const fakeKms = async (): Promise<FakeKms> => {
     hostname: "127.0.0.1",
     fetch: async (request) => {
       const body = await request.text();
+
+      if (kms.hang)
+        await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
 
       const action = Option.getOrNull(
         decodeAction((request.headers.get("x-amz-target") ?? "").replace("TrentService.", ""))

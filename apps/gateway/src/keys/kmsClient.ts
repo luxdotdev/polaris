@@ -118,8 +118,7 @@ const awsClient = (key: KmsKeyArn, env: AwsEnv) => {
     secretAccessKey: required(env, "AWS_SECRET_ACCESS_KEY"),
     service: "kms",
     region: key.region,
-    retries: 2,
-    initRetryMs: 100,
+    retries: 0,
   });
 
   const sessionToken = env.AWS_SESSION_TOKEN?.trim() ?? "";
@@ -129,24 +128,63 @@ const awsClient = (key: KmsKeyArn, env: AwsEnv) => {
   return client;
 };
 
-export const kmsClient = (key: KmsKeyArn, env: AwsEnv): KmsClient => {
+/** How long one KMS request may take; startup and link opens fail past it. */
+export const KMS_TIMEOUT_MS = 5_000;
+
+/** Retries after a 5xx or 429, as aws4fetch's own loop would (its loop has no per-attempt timeout). */
+const RETRIES = 2;
+
+const RETRY_MS = 100;
+
+export interface KmsOptions {
+  /** Per attempt; tests shorten it. */
+  readonly timeoutMs?: number;
+}
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+interface KmsResponse {
+  readonly status: number;
+  readonly json: unknown;
+}
+
+export const kmsClient = (key: KmsKeyArn, env: AwsEnv, options: KmsOptions = {}): KmsClient => {
   const aws = awsClient(key, env);
   const endpoint = endpointOf(key, env);
+  const timeoutMs = options.timeoutMs ?? KMS_TIMEOUT_MS;
 
-  const send = async (action: KmsAction, request: KmsRequest) => {
+  const attempt = async (action: KmsAction, request: KmsRequest): Promise<KmsResponse> => {
     try {
-      return await aws.fetch(endpoint, {
+      const response = await aws.fetch(endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/x-amz-json-1.1",
           "x-amz-target": `TrentService.${action}`,
         },
         body: JSON.stringify(request),
+        signal: AbortSignal.timeout(timeoutMs),
       });
+
+      return { status: response.status, json: Option.getOrNull(decodeJson(await response.text())) };
     } catch (error) {
+      const timedOut = error instanceof Error && error.name === "TimeoutError";
+
       throw new KeyVaultError({
-        message: `AWS KMS at ${endpoint} could not be reached for kms:${action}: ${error instanceof Error ? error.message : String(error)}`,
+        message: timedOut
+          ? `AWS KMS at ${endpoint} did not answer kms:${action} within ${timeoutMs / 1000} s`
+          : `AWS KMS at ${endpoint} could not be reached for kms:${action}: ${error instanceof Error ? error.message : String(error)}`,
       });
+    }
+  };
+
+  const send = async (action: KmsAction, request: KmsRequest): Promise<KmsResponse> => {
+    for (let retry = 0; ; retry++) {
+      const response = await attempt(action, request);
+      const transient = response.status >= 500 || response.status === 429;
+
+      if (!transient || retry === RETRIES) return response;
+
+      await Bun.sleep(Math.random() * RETRY_MS * 2 ** retry);
     }
   };
 
@@ -155,10 +193,9 @@ export const kmsClient = (key: KmsKeyArn, env: AwsEnv): KmsClient => {
     request: KmsRequest,
     reply: Schema.Decoder<A>
   ): Promise<A> => {
-    const response = await send(action, request);
-    const json: unknown = await response.json().catch(() => null);
+    const { status, json } = await send(action, request);
 
-    if (response.ok)
+    if (status >= 200 && status < 300)
       return Option.getOrThrowWith(
         Schema.decodeUnknownOption(reply)(json),
         () => new KeyVaultError({ message: `AWS KMS sent an unexpected kms:${action} reply` })
@@ -166,10 +203,10 @@ export const kmsClient = (key: KmsKeyArn, env: AwsEnv): KmsClient => {
 
     const failure = Option.getOrElse(decodeFailure(json), (): KmsFailure => ({}));
 
-    if (action === "Decrypt" && UNOPENED.has(describeFailure(response.status, failure).name))
+    if (action === "Decrypt" && UNOPENED.has(describeFailure(status, failure).name))
       throw didNotOpen();
 
-    throw new KeyVaultError({ message: kmsError(action, key, response.status, failure) });
+    throw new KeyVaultError({ message: kmsError(action, key, status, failure) });
   };
 
   return { key, call };

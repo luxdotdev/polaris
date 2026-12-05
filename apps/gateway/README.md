@@ -567,7 +567,9 @@ network addresses.
 
 With a KMS ARN the gateway checks the key before it serves: `DescribeKey` (enabled, symmetric,
 `ENCRYPT_DECRYPT`), then one `GenerateDataKey` and `Decrypt`. If any fails it stops with a
-`KeyVaultError` naming the key and the action AWS refused. The principal needs this policy on
+`KeyVaultError` naming the key and the action AWS refused. Each KMS request gives up after 5 s
+(retried twice on a 5xx or 429), so a KMS that hangs fails startup, or a call that opens a
+link's keys, with a `KeyVaultError` naming the endpoint and the action. The principal needs this policy on
 that key and nothing else. This build calls three of the four; `kms:Encrypt` is unused today
 but stays in the policy Polaris Cloud's key was set up with:
 

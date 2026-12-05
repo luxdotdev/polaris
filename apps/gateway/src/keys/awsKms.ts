@@ -13,7 +13,13 @@ import {
   SealedVersion,
   wrongVault,
 } from "./keyVault.ts";
-import { type AwsEnv, kmsClient, type KmsClient, type KmsKeyArn } from "./kmsClient.ts";
+import {
+  type AwsEnv,
+  kmsClient,
+  type KmsClient,
+  type KmsKeyArn,
+  type KmsOptions,
+} from "./kmsClient.ts";
 
 const IV_BYTES = 12;
 
@@ -207,8 +213,12 @@ const describe = async (kms: KmsClient) => {
  * The vault for an AWS KMS key or alias ARN. It fails fast: a DescribeKey and one seal and open
  * prove the key and the permissions before the gateway serves.
  */
-export const awsKmsVault = async (key: KmsKeyArn, env: AwsEnv): Promise<KeyVault> => {
-  const kms = kmsClient(key, env);
+export const awsKmsVault = async (
+  key: KmsKeyArn,
+  env: AwsEnv,
+  options: KmsOptions = {}
+): Promise<KeyVault> => {
+  const kms = kmsClient(key, env, options);
   await describe(kms);
 
   const vault = envelopeVault(kms);

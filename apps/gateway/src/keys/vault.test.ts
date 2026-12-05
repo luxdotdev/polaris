@@ -77,6 +77,18 @@ describe("AWS KMS key vault", () => {
     expect(kms.calls.length).toBe(calls);
   });
 
+  test("a KMS that does not answer fails an open within the timeout", async () => {
+    const vault = await vaultFor(Redacted.make(kms.aliasArn), kms.env, { timeoutMs: 200 });
+    const sealed = await vault.seal(new Uint8Array(64), "link");
+    kms.hang = true;
+    const started = performance.now();
+
+    expect(await failure(vault.open(sealed, "link"))).toContain(
+      "did not answer kms:Decrypt within 0.2 s"
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   test("each vault says which vault sealed a blob it cannot open", async () => {
     const local = await vaultFor(Redacted.make(Buffer.from(randomKey()).toString("base64")), {});
     const aws: KeyVault = await kmsVault();
