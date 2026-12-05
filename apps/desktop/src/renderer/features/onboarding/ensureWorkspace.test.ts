@@ -87,7 +87,14 @@ const setup = (
     },
   };
 
-  return { store, sent, ensure: createEnsureWorkspace({ api, store, timeoutMs: 200, homeOnly }) };
+  const ensure = createEnsureWorkspace({ api, store, timeoutMs: 200 });
+
+  return {
+    store,
+    sent,
+    ensure: (hostKey: string) => ensure(hostKey, { homeOnly }),
+    ensureAny: ensure,
+  };
 };
 
 describe("ensureWorkspace", () => {
@@ -144,6 +151,19 @@ describe("ensureWorkspace", () => {
     const { ensure } = setup(hostModel([]), connected(), true);
 
     expect(await ensure("local")).toEqual({ ok: false, reason: `${HOME} is not a directory` });
+  });
+
+  test("ordinary new-session and docs requests share a pending home registration", async () => {
+    const { ensureAny, sent } = setup(hostModel([]));
+
+    const [ordinary, docs] = await Promise.all([
+      ensureAny("local"),
+      ensureAny("local", { homeOnly: true }),
+    ]);
+
+    expect(ordinary).toEqual({ ok: true, workspaceId: WorkspaceId.make("ws_home") });
+    expect(docs).toEqual(ordinary);
+    expect(sent).toEqual([Commands.RegisterWorkspace({ path: HOME, name: "home" })]);
   });
 
   test("two presses at once register once", async () => {

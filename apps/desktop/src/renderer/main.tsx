@@ -1,6 +1,5 @@
 import { createElement } from "react";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
-import { createEnsureWorkspace } from "./features/onboarding/ensureWorkspace.ts";
 import { createDocsLinkOpener } from "./routes/docsLink.ts";
 import {
   connectClientSettingNotices,
@@ -71,11 +70,7 @@ const linkMessage = (message: string) =>
 const deepLinkActions = {
   ...navigation.actions,
   docsHost: () => navigation.store.getState().hostKey ?? navigation.current().hostKey,
-  openDocs: createDocsLinkOpener(
-    navigation,
-    createEnsureWorkspace({ api, store: connection.store, homeOnly: true }),
-    linkMessage
-  ),
+  openDocs: createDocsLinkOpener(navigation, onboarding.ensureHomeWorkspace, linkMessage),
   message: linkMessage,
 };
 

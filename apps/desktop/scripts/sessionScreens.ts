@@ -317,7 +317,7 @@ try {
 
     await page.evaluate(`location.hash = "#preview/${base}"; location.reload()`);
     await page.waitForLoadState("domcontentloaded");
-    const isNew = ["new", "new-docs", "setup", "none-ready"].includes(base);
+    const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
     const ready = base.startsWith("usage-")
       ? "plan-meter"
@@ -349,6 +349,17 @@ try {
 
       if (!atEnd) throw new Error("docs prefill cursor is not at the end");
       console.log("screens: docs prefill source visible, cursor at end");
+    }
+
+    if (scene === "new-docs-kept") {
+      await page
+        .getByText("Kept your draft. Clear it to ask about Install Polaris.", { exact: true })
+        .waitFor();
+      const text = await page.getByTestId("composer-input").textContent();
+
+      if (text !== "Review my changes before committing.")
+        throw new Error("docs link changed the existing draft");
+      console.log("screens: existing docs draft retained, conflict message visible");
     }
 
     // The setup scene's Codex needs sign-in: choose it to show its setup line.
