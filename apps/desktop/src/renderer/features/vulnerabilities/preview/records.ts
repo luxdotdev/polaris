@@ -302,6 +302,7 @@ const closedRecords = (now: number) => [
         note: "Production renders the generic error page; stacks only print in development.",
         by: Actor.cases.Client.make({}),
         at: before(now, 20),
+        imported: null,
       }),
     },
   }),
@@ -332,6 +333,7 @@ const sweep = (now: number, s: SweepSpec) =>
     workspaceId: PARCELBOX,
     sessionId: sweepSession(s.n),
     ...SWEEP_RUNNERS[s.n],
+    source: null,
     scope: s.scope,
     coverage:
       s.running === true ? null : new SweepCoverage({ clean: s.clean, notChecked: s.notChecked }),
@@ -474,6 +476,7 @@ export const patchSweep = (s: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =
     sessionId: s.sessionId,
     harness: s.harness,
     model: s.model,
+    source: s.source,
     scope: s.scope,
     coverage: s.coverage,
     found: s.found,
