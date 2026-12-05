@@ -1,12 +1,11 @@
 {
   "": {
-    "hash": "001e39d1d9828d85",
+    "hash": "014404f13f6cd454",
     "questions": [
-      "list of polaris tools my agent can call",
-      "mcp tools reference",
-      "what tools does the agent get from polaris",
-      "tool inputs and error codes for agents",
-      "polaris mcp server documentation"
+      "where do I find the parameters for Polaris agent tools?",
+      "what tools does Polaris give a coding agent?",
+      "where are the MCP error codes documented?",
+      "is the docs server the same as the tools on my machine?"
     ]
   },
   "how-an-agent-gets-the-server": {
@@ -21,35 +20,34 @@
     ]
   },
   "catalogs": {
-    "hash": "8aa429fd21051d74",
+    "hash": "ec67c0c55713a563",
     "questions": [
-      "which tools does a worker get vs the lead",
-      "error E-START-FIRST",
-      "why is visualize missing from my agent's tools",
-      "tools available to a normal session",
-      "what can an inspector call",
-      "when do developer tools show up"
+      "why does this agent have fewer tools than another one?",
+      "which tools can a worker use?",
+      "why does a lead tool say E-START-FIRST?",
+      "can an inspector search my session history?",
+      "why are the internal debugging tools missing?",
+      "why is visualize unavailable in this session?"
     ]
   },
   "all-tools": {
-    "hash": "8e7773e5a2da805b",
+    "hash": "dc8a95a0d4e157c3",
     "questions": [
-      "table of every tool and who has it",
-      "which tools run without asking in plan mode",
-      "which tools are read only",
-      "which tools accept an idempotency key",
-      "is execute destructive"
+      "which Polaris tools run without asking in plan mode?",
+      "which agent tools accept requestId?",
+      "is executing SQL marked destructive?",
+      "can I see all available tools grouped by purpose?",
+      "are HTTP requests considered read only?"
     ]
   },
   "results-and-errors": {
-    "hash": "c000f9c13c275557",
+    "hash": "af4d1e65969bd5ca",
     "questions": [
-      "what does a tool error look like",
-      "E-INPUT unknown field refused",
-      "E-UNAVAILABLE or E-NOT-READY meaning",
-      "structuredContent shape on failure",
-      "what is the Next: line in tool results",
-      "E-SESSION session not on this host"
+      "how do I parse a failed Polaris MCP response?",
+      "why did a call return several findings?",
+      "what do Revision and Next mean in tool output?",
+      "why is an unknown input field rejected?",
+      "what is the difference between E-SESSION and E-NOT-READY?"
     ]
   },
   "retries-and-requestid": {
@@ -60,6 +58,64 @@
       "duplicate call within five minutes",
       "retry after daemon restart",
       "when should an agent reuse requestId"
+    ]
+  },
+  "docs": {
+    "hash": "3ce4091cf1b46413",
+    "questions": [
+      "how do I search the bundled Polaris documentation?",
+      "can I give docs both a page and a question?",
+      "why does docs return E-DOCS-PAGE?",
+      "how much text can the docs tool return?",
+      "can the local docs tool fetch another release?",
+      "why did my documentation search find nothing?"
+    ]
+  },
+  "docs-mcp-server": {
+    "hash": "c8f2e1e18812ed98",
+    "questions": [
+      "how can an external coding agent read Polaris docs?",
+      "what is the public Polaris documentation MCP URL?",
+      "does the docs MCP need an account or pairing?",
+      "can the public docs server access my machine?",
+      "does Polaris docs MCP support SSE?"
+    ]
+  },
+  "choose-a-docs-version": {
+    "hash": "2f9fd29225894507",
+    "questions": [
+      "how do I ask for documentation for an older Polaris release?",
+      "why is my full patch version rejected by docs?",
+      "what does latest mean on the docs server?",
+      "why are docs for my older version unavailable?",
+      "how can I see which minor versions have docs?"
+    ]
+  },
+  "add-to-claude-code": {
+    "hash": "aee404045c01ee33",
+    "questions": [
+      "how do I connect Claude Code to Polaris documentation?",
+      "what terminal command adds polaris-docs to Claude?",
+      "where do I check whether Claude connected to the docs server?",
+      "what should I ask Claude to verify the docs tool works?"
+    ]
+  },
+  "add-to-cursor": {
+    "hash": "444884f52c06b172",
+    "questions": [
+      "how can Cursor look up Polaris instructions?",
+      "what do I put in .cursor/mcp.json for Polaris docs?",
+      "can I add Polaris docs alongside my existing Cursor MCP servers?",
+      "how do I tell Cursor to use the Polaris documentation server?"
+    ]
+  },
+  "add-to-vs-code": {
+    "hash": "a2c0739b42c4e67d",
+    "questions": [
+      "how do I let the VS Code agent search Polaris docs?",
+      "which connection type should I choose for Polaris docs in VS Code?",
+      "what server ID do I enter when adding Polaris docs?",
+      "how do I check that VS Code used the right documentation tool?"
     ]
   },
   "history": {
@@ -358,6 +414,101 @@
       "get the trace id of the request i sent"
     ]
   },
+  "inspect-service-exposure": {
+    "hash": "b88875e10be93316",
+    "questions": [
+      "which Polaris tools help inspect unauthenticated service access?",
+      "where is the MCP reference for checking public routes?",
+      "can agents inspect the access controls on a service?",
+      "what tool reports which services are reachable by anyone?"
+    ]
+  },
+  "exposure": {
+    "hash": "fdcfc5ca08b3dae8",
+    "questions": [
+      "how do I list routes that do not require login?",
+      "which exposure inputs let me test a single service live?",
+      "why does probe without a service fail?",
+      "how do I choose the origin used to check API routes?",
+      "what does a pending approval response from exposure mean?",
+      "does checking route access send any write requests?",
+      "can I find the handler file for a public endpoint?",
+      "why does the route list say it may be incomplete?"
+    ]
+  },
+  "track-vulnerabilities": {
+    "hash": "64454c3e148c442c",
+    "questions": [
+      "are security flaws shared across branches and agent sessions?",
+      "what do V- and S- IDs identify?",
+      "why does a security tool return E-NO-SWEEP?",
+      "what does critical mean for a recorded security flaw?",
+      "why does a security tool say E-SWEEP-RUNNING?",
+      "can I choose the model recorded on a security check?"
+    ]
+  },
+  "sweep_start": {
+    "hash": "0474e40edcb35b1e",
+    "questions": [
+      "how do I begin a security check of one folder?",
+      "can a single agent run two security checks at once?",
+      "what does the scope field accept for a new sweep?",
+      "does starting a sweep show previously reported flaws?"
+    ]
+  },
+  "vulnerability_record": {
+    "hash": "d30d7f187e8f5aad",
+    "questions": [
+      "what fields are required to save a security flaw?",
+      "how do I attach a reproduction or failing test to a report?",
+      "can I report a vulnerable service route instead of a code line?",
+      "why did my new report return an existing vulnerability ID?",
+      "what makes a vulnerability Proved instead of Reasoned?",
+      "when does finding a fixed flaw reopen it?"
+    ]
+  },
+  "vulnerability_update": {
+    "hash": "c4e6312c28f80e68",
+    "questions": [
+      "how do I link a fix commit to a security flaw?",
+      "can I add evidence to an existing security report?",
+      "how do I merge duplicate security reports?",
+      "why does duplicateOf with proof fail?",
+      "how does an agent propose that a report is a false positive?",
+      "why did recording a fix leave the vulnerability open?"
+    ]
+  },
+  "sweep_finish": {
+    "hash": "24c29f007e381adb",
+    "questions": [
+      "how do I report what a security check skipped?",
+      "what goes in clean and notChecked when finishing a sweep?",
+      "how do I confirm an earlier security fix is no longer present?",
+      "why did noLongerFinds leave a flaw open?",
+      "must the fix be recorded before a verification sweep starts?"
+    ]
+  },
+  "vulnerabilities": {
+    "hash": "3a61d8c0031c87e8",
+    "questions": [
+      "how do I list only fixed security flaws?",
+      "can I filter security reports to one folder?",
+      "how do I open the full evidence for a recorded flaw?",
+      "how are recorded security problems sorted?",
+      "can I inspect which areas a previous security check covered?"
+    ]
+  },
+  "vulnerabilities_import": {
+    "hash": "0f5fa6892154d48b",
+    "questions": [
+      "how do I import a SARIF security report?",
+      "can Polaris import a Codex Security scan directory?",
+      "why did importing the same report not add new entries?",
+      "where is an imported report path allowed to be?",
+      "do scanner suppressions automatically dismiss flaws?",
+      "can an imported scan confirm that a vulnerability is fixed?"
+    ]
+  },
   "constellation-lead-tools": {
     "hash": "2feafea432a9b287",
     "questions": [
@@ -369,14 +520,14 @@
     ]
   },
   "plan": {
-    "hash": "4affd6935f7e01c9",
+    "hash": "a145f5cfff3b03c6",
     "questions": [
-      "create tasks for a constellation from the agent",
-      "edit or cancel a task in the plan",
-      "E-TASK-ID invalid id",
-      "add a gate task",
-      "shared resource leases with capacity",
-      "clear a field when editing a task"
+      "how do I create a constellation with the MCP?",
+      "can I add and cancel several tasks in one call?",
+      "which fields define a task and its dependencies?",
+      "how do I clear a field when editing a task?",
+      "why does my task ID fail validation?",
+      "how do I declare shared resource capacity for workers?"
     ]
   },
   "dispatch": {
@@ -426,6 +577,27 @@
       "archive or resume the plan from a tool"
     ]
   },
+  "loop": {
+    "hash": "47eca76fa2853920",
+    "questions": [
+      "how do I stop further automated repair rounds?",
+      "can I increase a loop cap after it stops?",
+      "how do I retry an exit check that never ran?",
+      "what does E-LOOP-RUN mean?",
+      "how do I hand a stopped loop to the user?"
+    ]
+  },
+  "loops-in-a-plan": {
+    "hash": "278213b0b7cd4b3d",
+    "questions": [
+      "how do I repeat a set of tasks until a command succeeds?",
+      "can I stop fix rounds based on the number of open security flaws?",
+      "why can I not nest one loop inside another?",
+      "why does adding tasks to a capped loop fail?",
+      "when must I declare a task group as a loop?",
+      "what conditions can automatically finish a loop?"
+    ]
+  },
   "read_worker": {
     "hash": "2e66166878d4cc20",
     "questions": [
@@ -436,13 +608,13 @@
     ]
   },
   "status": {
-    "hash": "0e6ba152e47403f7",
+    "hash": "dc9e2450c057fbbe",
     "questions": [
-      "see the task graph and ready tasks",
-      "show only open tasks",
-      "should the agent poll status",
-      "what changed since revision",
-      "E-TASK-UNKNOWN"
+      "how can a worker see which tasks are ready?",
+      "how do I show only unfinished constellation tasks?",
+      "can I read graph changes since a specific revision?",
+      "how do I get task claims and inspection results as JSON?",
+      "should an agent poll for constellation updates?"
     ]
   },
   "logbook_read": {
@@ -527,6 +699,18 @@
       "worker can't create tasks directly"
     ]
   },
+  "paired-sweeps": {
+    "hash": "487288e3b0e1ea55",
+    "questions": [
+      "how do I have two models independently look for security holes?",
+      "why can this security worker not read another session?",
+      "can independent reviewers share a branch or worktree?",
+      "why does E-SWEEP-INDEPENDENT block merging reports?",
+      "how many model pairs can a review task run?",
+      "why can I not manually add children to a paired security task?",
+      "when do independent security workers regain access to other results?"
+    ]
+  },
   "inspector": {
     "hash": "e070ca9e2f06f48a",
     "questions": [
@@ -583,12 +767,12 @@
     ]
   },
   "related-pages": {
-    "hash": "b04c9eceb8d550b9",
+    "hash": "abe4b57bdc3789f7",
     "questions": [
-      "more docs on agent tools",
-      "polaris cli reference",
-      "where are constellations explained",
-      "docs on approvals and visualizations"
+      "where do I learn what to ask an agent in everyday language?",
+      "where can I read about SQL tools and request tracing?",
+      "is there a separate reference for the Polaris command line?",
+      "what guides explain loops and security checks in more detail?"
     ]
   }
 }

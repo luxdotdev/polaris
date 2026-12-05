@@ -91,6 +91,71 @@
       "what approvals does polaris remember per host"
     ]
   },
+  "vulnerability-vs-risk-finding": {
+    "hash": "8aaede037fb03744",
+    "questions": [
+      "why is a security flaw separate from a review warning?",
+      "can I record a bug without making a change?",
+      "do security issues survive after a review ends?",
+      "why does a warning link to an existing vulnerability?"
+    ]
+  },
+  "sweep-vs-paired-sweeps-vs-scan": {
+    "hash": "84f011bf7192148f",
+    "questions": [
+      "what is the difference between an agent audit and a scanner run?",
+      "how do independent security reviews compare their results?",
+      "what does an imported CodeQL report become?",
+      "when does a fixed security bug stop counting as open?",
+      "does a security pass record what it did not inspect?"
+    ]
+  },
+  "severity": {
+    "hash": "1563093f9cc45b08",
+    "questions": [
+      "what does critical mean for a security bug?",
+      "does Polaris use P0 and P1 priorities?",
+      "how is the seriousness of a vulnerability judged?",
+      "what severity is a hardening gap?"
+    ]
+  },
+  "exposure-service-probe-and-origin": {
+    "hash": "6b4b025eaa9d9650",
+    "questions": [
+      "what can unauthenticated visitors reach in my app?",
+      "does checking public endpoints send any writes?",
+      "why does origin sometimes mean a chat and sometimes a URL?",
+      "what counts as a service in a project?",
+      "why does testing a remote endpoint need approval?"
+    ]
+  },
+  "loop-vs-round-vs-attempt": {
+    "hash": "1669ce1a68ac0e8a",
+    "questions": [
+      "how is one retry different from a whole repeated pass?",
+      "does each round create new attempts?",
+      "can the lead stop repeated work before its limit?",
+      "what checks can end a repeating group of tasks?"
+    ]
+  },
+  "view-preset-vs-custom-views": {
+    "hash": "0dd16eedbb2a33f3",
+    "questions": [
+      "why is my chosen layout now custom?",
+      "does hiding tabs restrict agents?",
+      "what happens when I choose a different set of views?",
+      "which named layouts can I choose?"
+    ]
+  },
+  "gated-model": {
+    "hash": "5f2585306874f8dd",
+    "questions": [
+      "why can I not start a session with Daybreak Blue?",
+      "does Mythos need special account access?",
+      "will Polaris silently use a different model if access is missing?",
+      "why was switching to a security model refused?"
+    ]
+  },
   "command-palette-vs-jump-menu": {
     "hash": "8791b80622cfdc25",
     "questions": [

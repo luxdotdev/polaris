@@ -102,6 +102,33 @@
       "why were claims sent back stats"
     ]
   },
+  "repeat-work-until-a-check-passes-loops": {
+    "hash": "01aeee00ab778d0a",
+    "questions": [
+      "can the team repeat fixes until lint is clean?",
+      "how do I stop repeated work after a few passes?",
+      "who checks whether repeated tasks can finish?",
+      "where can I see the latest result of a repeating task?"
+    ]
+  },
+  "compare-two-reviews-paired-sweeps": {
+    "hash": "0f114b691672fd9c",
+    "questions": [
+      "can two models independently review the same code?",
+      "how do I compare security bugs found by different agents?",
+      "can reviewers see each others results before they finish?",
+      "where do I see disagreements about bug severity?"
+    ]
+  },
+  "read-status-as-json": {
+    "hash": "0707a26799421319",
+    "questions": [
+      "can I get the task graph in a machine readable format?",
+      "how does an agent read task blockers without parsing text?",
+      "does JSON status include the latest report?",
+      "which status option returns task IDs and states as JSON?"
+    ]
+  },
   "limits": {
     "hash": "b93f44488c28e56d",
     "questions": [
@@ -113,12 +140,12 @@
     ]
   },
   "related-pages": {
-    "hash": "5d2f5600c88d322d",
+    "hash": "530c878ce20dbe06",
     "questions": [
-      "orchestrate many agents docs",
-      "session states docs",
-      "more on reviewing changes",
-      "mcp reference for constellations"
+      "where can I learn about repeating tasks?",
+      "how do I supervise multiple agents?",
+      "where are agent state meanings explained?",
+      "where is the tool reference for managing a constellation?"
     ]
   }
 }

@@ -611,7 +611,7 @@ Sends one HTTP request and returns the status, headers, body and the `traceId` o
 - The send times out after 30 seconds.
 - Errors: `E-INPUT`, `E-ORIGIN-DENIED`, `E-SEND-REFUSED` (nothing listening), `E-SEND-TIMEOUT`, `E-SEND-FAILED`.
 
-## Exposure
+## Inspect service exposure
 
 ### `exposure`
 
@@ -630,7 +630,7 @@ Lists what anyone can reach without signing in, for each service of the caller's
 - A service whose scan stopped early says why its routes may be incomplete.
 - Errors: `E-INPUT` (`probe` without `service`), `E-NOT-FOUND` (no service by that id; the fix lists the ids), `E-NOT-READY`.
 
-## Vulnerabilities
+## Track vulnerabilities
 
 The vulnerability tools act on the caller's workspace, across all of its agent sessions and branches. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
 

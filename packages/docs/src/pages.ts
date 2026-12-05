@@ -168,7 +168,7 @@ export const docGroups: readonly DocGroup[] = [
         slug: "agent-tools",
         title: "What your agent can do in Polaris",
         description:
-          "Features with no button that you reach by asking: search earlier agent sessions, find who wrote a line, start agent sessions, notifications, secrets and settings.",
+          "Ask your agent for Polaris docs, earlier sessions, code origins, new sessions, notifications, secrets and settings.",
         keywords: [
           "history",
           "search history",
@@ -344,7 +344,7 @@ export const docGroups: readonly DocGroup[] = [
         slug: "sdk",
         title: "Build an extension",
         description:
-          "Write your own extension with the Polaris SDK: pair it, follow agent sessions, send turns and answer approvals.",
+          "Build an extension with the Polaris SDK, or use links to open sessions, workspaces and prefilled docs questions.",
         keywords: ["sdk", "@doellsoftware/polaris-sdk", "npm", "build", "typescript", "quickstart"],
       },
       {
@@ -385,7 +385,7 @@ export const docGroups: readonly DocGroup[] = [
         slug: "mcp-reference",
         title: "Polaris MCP tool reference",
         description:
-          "Every tool on the Polaris MCP server that agent sessions get: who has it, its inputs, its result, its limits and its errors.",
+          "Inputs, results, limits and errors for the Polaris MCP, plus the public Docs MCP Server and its versioned documentation.",
         keywords: ["mcp", "tools", "model context protocol", "requestId", "isError", "findings"],
       },
     ],

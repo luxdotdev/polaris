@@ -1,13 +1,12 @@
 {
   "": {
-    "hash": "d2f99f1d1f28661e",
+    "hash": "96cf591419b4fac4",
     "questions": [
-      "write my own script that talks to polaris",
-      "is there an api for polaris",
-      "build a stream deck button that lights up when an agent waits",
-      "typescript library to control agents programmatically",
-      "can I automate polaris from code",
-      "make a plugin for polaris"
+      "how do I write my own Polaris integration?",
+      "can I build a script that watches agents overnight?",
+      "can a Stream Deck button show when an agent needs me?",
+      "what does a simple TypeScript extension for Polaris do?",
+      "can an extension send messages and answer approvals?"
     ]
   },
   "words-this-guide-uses": {
@@ -137,12 +136,27 @@
     ]
   },
   "open-an-agent-session-in-the-desktop-app": {
-    "hash": "2f5fc929802ce3f0",
+    "hash": "4c9c37733ff7712b",
     "questions": [
-      "deep link to open a session in the app",
-      "polaris:// url scheme",
-      "open in polaris button from my tool",
-      "link to a specific conversation in the mac app"
+      "how can my app open a specific Polaris chat?",
+      "is there a URL scheme for opening a project in Polaris?",
+      "how do I encode IDs in polaris links?",
+      "can a Polaris deep link automatically send a message?",
+      "what link opens a question about a docs page?",
+      "can a link approve a request or change agent permissions?"
+    ]
+  },
+  "ask-polaris-about-a-docs-page": {
+    "hash": "0484e2a8aa0acb56",
+    "questions": [
+      "how do I send a question about a website docs page to Polaris?",
+      "why did Ask Polaris open my home folder instead of my project?",
+      "will a docs link overwrite the draft I was typing?",
+      "why does a docs link with a fragment do nothing?",
+      "why am I told to connect a host when asking about docs?",
+      "does opening Ask Polaris send the question automatically?",
+      "which model and permissions does a docs question use?",
+      "where can I copy the docs MCP server address?"
     ]
   },
   "pairing-strings-in-your-extension": {

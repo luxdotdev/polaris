@@ -194,12 +194,12 @@
     ]
   },
   "related-pages": {
-    "hash": "9a685a00fbae3c33",
+    "hash": "2eda774f42fe70ce",
     "questions": [
-      "tutorial for building an extension",
-      "mcp tools list",
-      "where to start writing an extension",
-      "more docs about the sdk"
+      "how do I build an extension for Polaris?",
+      "where is the extension development guide?",
+      "where can I look up tools available inside agent sessions?",
+      "docs for building an external integration"
     ]
   }
 }

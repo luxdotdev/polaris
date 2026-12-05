@@ -1,22 +1,30 @@
 {
   "": {
-    "hash": "cdbe120cc335aa0c",
+    "hash": "e3d2e1402d602490",
     "questions": [
-      "things i can ask the agent to do that have no button",
-      "hidden agent features",
-      "what tools does the agent have built in",
-      "can the agent do stuff without me clicking anything",
-      "do i need to know tool names to use them"
+      "what extra things can my agent do in Polaris?",
+      "can I use Polaris features by chatting?",
+      "where are the features that have no button?",
+      "do I need to know tool names to ask an agent for help?"
     ]
   },
   "what-you-can-ask-for": {
-    "hash": "d351df81637276d1",
+    "hash": "dde520ed90af50c2",
     "questions": [
-      "list of things to ask the agent",
-      "example requests for the agent",
-      "which agent abilities need permission first",
-      "what can my coding agent do in polaris",
-      "can every chat do the same things"
+      "examples of useful prompts for Polaris agents",
+      "can my coding assistant help me manage other agents?",
+      "which agents can inspect my data and send notifications?",
+      "what can I ask an agent besides writing code?"
+    ]
+  },
+  "ask-how-polaris-works": {
+    "hash": "b612dd57a807cab1",
+    "questions": [
+      "can my agent explain how to use Polaris offline?",
+      "which version of the docs is my agent reading?",
+      "why did the answer from the docs get cut off?",
+      "can an agent outside Polaris search its documentation?",
+      "how do I ask about a specific Polaris docs page?"
     ]
   },
   "search-earlier-agent-sessions": {
@@ -73,15 +81,16 @@
     ]
   },
   "ask-an-agent-to-start-another-agent-session": {
-    "hash": "469c26bd75773c66",
+    "hash": "09471edba31ebfac",
     "questions": [
-      "can an agent spawn another agent",
-      "start a codex session from claude",
-      "polaris session start command",
-      "agent start new chat with a prompt",
-      "why does polaris session start fail in my terminal",
-      "limit on how many sessions an agent can launch",
-      "child session uses which model and permission"
+      "can an agent launch Codex in a different project?",
+      "why was starting a session from my terminal refused?",
+      "does a new agent get its own git worktree?",
+      "why can my agent only start five other agents?",
+      "can my assistant message or stop an agent it launched?",
+      "which model and permissions does an agent it starts use?",
+      "why does starting another session need my approval?",
+      "should I use separate agents or a constellation for a large change?"
     ]
   },
   "get-a-notification": {
@@ -134,6 +143,34 @@
       "can the agent write to the database"
     ]
   },
+  "sweep-for-vulnerabilities": {
+    "hash": "60598f6936397b3e",
+    "questions": [
+      "can my agent check the API for security holes?",
+      "how do I import Semgrep results into Polaris?",
+      "why is a security flaw still open after the agent fixed it?",
+      "can an agent dismiss a false positive?",
+      "will repeated security checks create duplicate reports?"
+    ]
+  },
+  "check-what-anyone-can-reach": {
+    "hash": "e9515d2ed15c3f21",
+    "questions": [
+      "which API routes are accessible without logging in?",
+      "can my agent test public endpoints without changing data?",
+      "why does checking a remote service need approval?",
+      "can Polaris show the code behind an unprotected route?"
+    ]
+  },
+  "fix-until-a-check-passes": {
+    "hash": "21d59f50727c4d7a",
+    "questions": [
+      "can agents keep fixing code until lint is clean?",
+      "how do I limit automated fixes to five tries?",
+      "can I stop repeated repair rounds early?",
+      "can a lead keep working until all high security flaws are gone?"
+    ]
+  },
   "run-a-constellation": {
     "hash": "31976030ae44725e",
     "questions": [
@@ -145,12 +182,12 @@
     ]
   },
   "related-pages": {
-    "hash": "3b3df23e8e8d8522",
+    "hash": "312a5ff9475889de",
     "questions": [
-      "mcp tool reference",
-      "cli reference for polaris",
-      "more about agent features",
-      "docs on approvals and visualizations"
+      "where can I learn more about managing several agents?",
+      "where are the exact inputs for Polaris tools documented?",
+      "where can I read about approvals and interactive charts?",
+      "what should I read after learning what agents can do?"
     ]
   }
 }
