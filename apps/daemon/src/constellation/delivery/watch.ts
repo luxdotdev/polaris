@@ -1,20 +1,43 @@
 /** The Navigator's window (ADR 0122): which ended Lead Turns it has yet to be shown, and when. */
-import type { SessionId, Turn } from "@polaris/protocol";
+import type { SessionId, Turn, TurnId } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
-import { userQuestionKey } from "../../store/navigatorWatch.ts";
+import { type NavigatorExchange, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS, type DigestWindow } from "./format.ts";
 
 type Sessions = ReadonlyMap<SessionId, SessionRecord>;
 
-/**
- * The loop guard: a Lead Turn a Navigator message started, with no graph change before it
- * ended, is the Lead's reply to the Navigator and wakes no one.
- */
-const answersNavigator = (record: ConstellationRecord, turn: Turn) => {
-  const changedAt = record.watch?.messaged.get(turn.startedAt);
+/** Navigator-message exchanges in a row, with nothing changed between them, that still wake it. */
+const PING_PONG_LIMIT = 3;
 
-  return changedAt !== undefined && (changedAt === null || changedAt > (turn.endedAt ?? ""));
+/**
+ * The loop guard: Lead replies to Navigator messages past the cap that changed nothing
+ * themselves. A graph change (a new epoch) or a user Turn on the Lead restarts the count.
+ */
+const pastPingPongCap = (record: ConstellationRecord, turns: ReadonlyArray<Turn>) => {
+  const messaged = record.watch?.messaged ?? new Map<string, NavigatorExchange>();
+  const capped = new Set<TurnId>();
+  let streak = 0;
+  let epoch = -1;
+
+  for (const turn of turns) {
+    // A delivered message's TurnStarted commits at its WorkerInputDelivered's `at`.
+    const exchange = messaged.get(turn.startedAt);
+
+    if (exchange === undefined) {
+      if (turn.trigger == null) streak = 0;
+      continue;
+    }
+
+    if (exchange.epoch !== epoch) [streak, epoch] = [0, exchange.epoch];
+    streak += 1;
+    const { changedAt } = exchange;
+
+    if (streak > PING_PONG_LIMIT && (changedAt === null || changedAt > (turn.endedAt ?? "")))
+      capped.add(turn.id);
+  }
+
+  return capped;
 };
 
 /** The Lead's ended Turns no Watch Turn has covered, oldest first; none without a Navigator. */
@@ -26,9 +49,11 @@ export const unwatchedLeadTurns = (
 
   if (watch === null || record.graph.navigatorSessionId == null) return [];
 
-  return (sessions.get(record.graph.leadSessionId)?.turns ?? []).filter(
-    (turn) =>
-      turn.endedAt !== null && !watch.watched.has(turn.id) && !answersNavigator(record, turn)
+  const turns = sessions.get(record.graph.leadSessionId)?.turns ?? [];
+  const capped = pastPingPongCap(record, turns);
+
+  return turns.filter(
+    (turn) => turn.endedAt !== null && !watch.watched.has(turn.id) && !capped.has(turn.id)
   );
 };
 
@@ -145,6 +170,6 @@ export const watchPrompt = (
           ),
         ]),
     "",
-    "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them.",
+    "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user.",
   ].join("\n");
 };
