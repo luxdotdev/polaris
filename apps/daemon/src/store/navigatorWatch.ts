@@ -38,6 +38,7 @@ const MARKERS: ReadonlySet<ConstellationEvent["_tag"]> = new Set([
   "NavigatorAttached",
   "NavigatorReleased",
   "NavigatorWatched",
+  "QuestionEscalated",
   "AttemptStale",
   "AttemptFresh",
 ]);

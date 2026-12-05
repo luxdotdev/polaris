@@ -4,6 +4,7 @@ import {
   type ConstellationCommand,
   ConstellationEvent,
   ConstellationQuestion,
+  MessageTarget,
   SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -20,6 +21,7 @@ import {
   foldDecision,
 } from "../../engine/constellation.testing.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { watchPrompt } from "../delivery/watch.ts";
 
 const NAV = SessionId.make("navigator");
 
@@ -172,5 +174,47 @@ describe("escalation", () => {
     const two = ask(escalated, "user", "second");
 
     expect(outcome(two, as(NAV), answer("second"))).toEqual(["answered by navigator"]);
+  });
+});
+
+describe("what the Navigator's own acts leave for its Watch Turns", () => {
+  const prompt = (record: ConstellationRecord) =>
+    watchPrompt(record, { leadTurns: 0, lastMessage: "", status: "", steered: false });
+
+  test("a Watch Turn names an escalated question as the user's alone", () => {
+    const two = ask(escalated, "user", "second");
+
+    expect(prompt(two)).toContain(
+      "A asks (questionId base, blocking, escalated: only the user answers): Which base?"
+    );
+    expect(prompt(two)).toContain("A asks (questionId second, blocking): Which base?");
+  });
+
+  test("an escalation is not the graph change that lifts the Navigator's exchange cap", () => {
+    const steered = apply(
+      toUser,
+      C.Message.make({
+        constellationId: CID,
+        target: MessageTarget.cases.Lead.make({}),
+        text: "Keep the old import path",
+      }),
+      ctx({ binding: as(NAV) })
+    );
+
+    const delivered = foldDecision(steered, [
+      ConstellationEvent.cases.WorkerInputDelivered.make({
+        constellationId: CID,
+        revision: steered.graph.revision + 1,
+        id: [...steered.sentMessages.keys()].at(-1)!,
+        sessionId: LEAD,
+        at: "2026-10-01T00:01:00.000Z",
+      }),
+    ]);
+
+    const changedAt = (record: ConstellationRecord) =>
+      [...(record.watch?.messaged.values() ?? [])].map((exchange) => exchange.changedAt);
+
+    expect(changedAt(delivered)).toEqual([null]);
+    expect(changedAt(apply(delivered, escalate(), ctx({ binding: as(NAV) })))).toEqual([null]);
   });
 });
