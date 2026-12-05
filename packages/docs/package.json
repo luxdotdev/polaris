@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./tool": "./src/tool.ts",
     "./pages": "./src/pages.ts",
     "./markdown": "./src/markdown/index.ts",
     "./build": "./src/build.ts"
