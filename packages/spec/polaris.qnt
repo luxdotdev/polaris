@@ -1638,7 +1638,8 @@ module session_grants {
     ancestors: int -> Set[int], present: Set[int], running: Set[int], workers: Set[int],
     grants: int -> Set[str], workspace: Set[str], limits: int -> int, hostLimit: int,
     pending: bool, caller: int, target: int, kind: str, rememberable: bool,
-    credit: bool, refused: bool, approvals: int, uses: int
+    credit: bool, refused: bool, approvals: int, uses: int,
+    remoteStarted: Set[int], remoteTurns: Set[int]
   }
   var s: State
   def chain(a: int, b: int): bool = a == b or s.ancestors.get(a).contains(b) or s.ancestors.get(b).contains(a)
@@ -1651,7 +1652,8 @@ module session_grants {
     ancestors: IDS.mapBy(_ => Set()), present: Set(0), running: Set(0), workers: Set(),
     grants: IDS.mapBy(_ => Set("read", "comment")), workspace: Set("read", "comment"), limits: IDS.mapBy(_ => -1), hostLimit: 5,
     pending: false, caller: 0, target: 0, kind: "start", rememberable: true,
-    credit: false, refused: false, approvals: 0, uses: 0
+    credit: false, refused: false, approvals: 0, uses: 0,
+    remoteStarted: Set(), remoteTurns: Set()
   }
   action request(a: int, kind: str, target: int): bool = all {
     s.present.contains(a), not(s.pending),
@@ -1686,6 +1688,19 @@ module session_grants {
   }
   action raiseLimit(a: int): bool = s' = { ...s, limits: s.limits.set(a, limitOf(a) + 1) }
   action raiseHostLimit = s' = { ...s, hostLimit: s.hostLimit + 1 }
+  /** A Remote Agent (ADR 0124) starts a root session: no Starter chain, so no budget. */
+  action remoteStart(child: int): bool = all {
+    not(s.present.contains(child)),
+    s' = { ...s, present: s.present.union(Set(child)), running: s.running.union(Set(child)),
+      remoteStarted: s.remoteStarted.union(Set(child)), refused: false }
+  }
+  /** Only a Turn to a session it started; anything else is refused, never held for an Approval (ENG-1192). */
+  action remoteAct(kind: str, target: int): bool = all {
+    s.present.contains(target),
+    val ok = kind == "turn" and s.remoteStarted.contains(target)
+    s' = { ...s, refused: not(ok), uses: if (ok) s.uses + 1 else s.uses,
+      remoteTurns: if (ok) s.remoteTurns.union(Set(target)) else s.remoteTurns }
+  }
   action endTurn = s' = { ...s, pending: false, credit: false, running: s.running.exclude(Set(s.caller)) }
   action restart = s' = { ...s, pending: false, credit: false, running: Set() }
   action step = {
@@ -1693,11 +1708,13 @@ module session_grants {
     nondet b = IDS.oneOf()
     nondet kind = Set("start", "turn", "settings", "approve", "secret").oneOf()
     any { request(a,kind,b), allow(true,"once"), allow(true,"session"), allow(true,"workspace"), allow(false,"session"),
-      deny, start(b), act, stop(a), worker(b), raiseLimit(a), raiseHostLimit, endTurn, restart }
+      deny, start(b), act, stop(a), worker(b), raiseLimit(a), raiseHostLimit, endTurn, restart,
+      remoteStart(b), remoteAct(kind,a) }
   }
   val budget = s.present.forall(a => used(a) <= limitOf(a))
   val authority = not(s.credit) or KINDS.contains(s.kind)
-  val safety = budget and authority
+  val remoteOwnOnly = s.remoteTurns.subseteq(s.remoteStarted)
+  val safety = budget and authority and remoteOwnOnly
   run rememberedSessionTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(start(1))
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
   run rememberedWorkspaceTest = init.then(request(0,"start",0)).then(allow(true,"workspace")).then(start(1))
@@ -1718,6 +1735,13 @@ module session_grants {
   run workersDoNotCountTest = init.then(worker(1)).then(worker(2)).expect(used(0) == 0 and safety)
   run onlyUserGrantsTest = init.then(request(0,"start",0)).then(allow(false,"workspace")).expect(s.pending and not(s.credit) and safety)
   run userOnlyRefusedTest = init.then(request(0,"approve",0)).expect(s.refused and not(s.credit) and not(s.pending) and safety)
+  run remoteUncappedTest = init.then(remoteStart(1)).then(remoteStart(2)).then(remoteStart(3))
+    .then(remoteStart(4)).then(remoteStart(5)).then(remoteStart(6))
+    .expect(s.present.contains(6) and used(0) == 0 and safety)
+  run remoteTurnsOwnOnlyTest = init.then(remoteStart(1)).then(remoteAct("turn",1)).then(remoteAct("turn",0))
+    .expect(s.refused and not(s.pending) and s.remoteTurns == Set(1) and safety)
+  run remoteUserOnlyRefusedTest = init.then(remoteStart(1)).then(remoteAct("settings",1))
+    .expect(s.refused and s.uses == 0 and safety)
   run restartKeepsGrantTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(restart)
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
 }
