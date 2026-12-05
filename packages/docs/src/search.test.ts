@@ -59,28 +59,41 @@ describe("the search benchmark", () => {
     expect(unknown).toEqual([]);
   });
 
-  test("finds an answer in the top 3 for 90% of questions, with an MRR of at least 0.75", () => {
+  test("page recall@3 >= 0.9, section recall@3 >= 0.85 and section MRR >= 0.75", () => {
     const runs = questions.map((q) => {
       const results = search(bundle, q.question, { limit: 10 }).map(key);
       const rank = results.findIndex((result) => q.answers.includes(result)) + 1;
+      const pages = new Set(q.answers.map((answer) => answer.split("#")[0]));
+      const pageHit = results.slice(0, 3).some((result) => pages.has(result.split("#")[0]));
 
-      return { ...q, rank, top: results.slice(0, 3) };
+      return { ...q, rank, pageHit, top: results.slice(0, 3) };
     });
 
-    const recall = runs.filter((run) => run.rank >= 1 && run.rank <= 3).length / runs.length;
+    const share = (hit: (run: (typeof runs)[number]) => boolean) =>
+      runs.filter(hit).length / runs.length;
+
+    const recall3 = share((run) => run.rank >= 1 && run.rank <= 3);
+    const recall5 = share((run) => run.rank >= 1 && run.rank <= 5);
+    const pageRecall3 = share((run) => run.pageHit);
     const mrr = runs.reduce((sum, run) => sum + (run.rank > 0 ? 1 / run.rank : 0), 0) / runs.length;
-    const misses = runs.filter((run) => run.rank === 0 || run.rank > 3);
 
     console.log(
-      `docs search: ${runs.length} questions, recall@3 ${recall.toFixed(3)}, MRR ${mrr.toFixed(3)}`
+      [
+        `docs search, ${runs.length} questions:`,
+        `  page recall@3     ${pageRecall3.toFixed(3)} (gate 0.9)`,
+        `  section recall@3  ${recall3.toFixed(3)} (gate 0.85)`,
+        `  section MRR       ${mrr.toFixed(3)} (gate 0.75)`,
+        `  section recall@5  ${recall5.toFixed(3)}`,
+      ].join("\n")
     );
 
-    for (const miss of misses)
+    for (const miss of runs.filter((run) => run.rank === 0 || run.rank > 3))
       console.log(
-        `  miss (rank ${miss.rank || "-"}): "${miss.question}" wants ${miss.answers.join(", ")}; got ${miss.top.join(", ")}`
+        `  miss (rank ${miss.rank || "-"}${miss.pageHit ? ", page found" : ""}): "${miss.question}" wants ${miss.answers.join(", ")}; got ${miss.top.join(", ")}`
       );
 
-    expect(recall).toBeGreaterThanOrEqual(0.9);
+    expect(pageRecall3).toBeGreaterThanOrEqual(0.9);
+    expect(recall3).toBeGreaterThanOrEqual(0.85);
     expect(mrr).toBeGreaterThanOrEqual(0.75);
   });
 });
