@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   ApprovalDecision,
   Command,
@@ -10,6 +10,7 @@ import {
   NotGranted,
   SessionId,
   SessionPlacement,
+  type Workspace,
 } from "@polaris/protocol";
 import { Effect, Fiber, Schema } from "effect";
 import { Engine } from "../../engine/Engine.ts";
@@ -25,6 +26,7 @@ import {
 } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { sessionsTool } from "../tools/history.ts";
+import type { CheckoutProbe } from "./checkout.ts";
 import { sessionControl } from "./control.ts";
 import { unavailableSessions } from "./index.ts";
 
@@ -47,7 +49,10 @@ const dir = (path: string) => {
  * A Workspace with one Worktree known at registration (`known`) and one made by hand after it
  * (`late`), and the caller's session in the Workspace root; then each input through `sessions`.
  */
-const calls = (inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>) => {
+const calls = (
+  inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>,
+  options: { readonly concurrent?: boolean; readonly twin?: boolean } = {}
+) => {
   const root = tempDir();
   const repo = dir(fakeRepo(root));
 
@@ -55,8 +60,23 @@ const calls = (inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>)
     repo,
     known: dir(join(`${repo}.worktrees`, "known")),
     late: dir(join(root, "by-hand")),
+    nested: dir(join(repo, "nested", "feature")),
     outside: dir(join(root, "elsewhere")),
   };
+
+  // git's answer for a directory: the deepest checkout holding it, all of this one repository.
+  const checkouts = [paths.repo, paths.known, paths.late, paths.nested];
+
+  const probe: CheckoutProbe = (path) =>
+    Effect.sync(() => {
+      const top = checkouts
+        .filter((checkout) => path === checkout || path.startsWith(`${checkout}${sep}`))
+        .sort((a, b) => b.length - a.length)[0];
+
+      return top === undefined ? null : { toplevel: top, repo };
+    });
+
+  let detections = 0;
 
   const fakes: Fakes = makeFakes();
 
@@ -82,7 +102,20 @@ const calls = (inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>)
           deviceLabel: "test",
           command: Command.cases.RegisterWorkspace.make({ path: repo, name: "polaris" }),
         });
-        const workspace = [...(yield* store.model).workspaces.values()][0]!;
+
+        if (options.twin === true)
+          yield* engine.dispatch({
+            commandId: cid(),
+            deviceLabel: "test",
+            command: Command.cases.RegisterWorkspace.make({
+              path: dir(fakeRepo(join(root, "twin"))),
+              name: "polaris",
+            }),
+          });
+
+        const workspace = [...(yield* store.model).workspaces.values()].find(
+          (w) => w.path === repo
+        )!;
 
         const start = (sessionId: SessionId, agentSessionId?: SessionId) =>
           engine.dispatch({
@@ -128,36 +161,54 @@ const calls = (inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>)
         fakes.worktrees.set(repo, [
           ...(fakes.worktrees.get(repo) ?? []),
           { path: paths.late, branch: "late-branch", head: "h2", isMain: false },
+          { path: paths.nested, branch: "nested-branch", head: "h3", isMain: false },
         ]);
+
+        const counted = {
+          ...engine,
+          detectWorktrees: (workspace: Workspace) =>
+            Effect.sync(() => detections++).pipe(
+              Effect.andThen(Effect.sleep("30 millis")),
+              Effect.andThen(engine.detectWorktrees(workspace))
+            ),
+        };
 
         const tool = sessionsTool(CALLER, {
           ...unavailableSessions,
-          control: sessionControl(store, engine),
+          control: sessionControl(store, counted, undefined, probe),
         });
 
-        return yield* Effect.forEach(inputs(paths), (input) =>
-          Effect.gen(function* () {
-            const result = yield* Effect.promise(() => tool.call(input));
-            const text = result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
-            const id = /Session (\S+) is starting/.exec(text)?.[1];
-            const model = yield* store.model;
+        return yield* Effect.forEach(
+          inputs(paths),
+          (input) =>
+            Effect.gen(function* () {
+              const result = yield* Effect.promise(() => tool.call(input));
 
-            return {
-              text,
-              isError: result.isError === true,
-              cwd:
-                id === undefined
-                  ? null
-                  : (model.sessions.get(SessionId.make(id))?.session.cwd ?? null),
-            } satisfies Call;
-          })
+              const text = result.content
+                .map((part) => ("text" in part ? part.text : ""))
+                .join("\n");
+
+              const id = /Session (\S+) is starting/.exec(text)?.[1];
+
+              const model = yield* store.model;
+
+              return {
+                text,
+                isError: result.isError === true,
+                cwd:
+                  id === undefined
+                    ? null
+                    : (model.sessions.get(SessionId.make(id))?.session.cwd ?? null),
+              } satisfies Call;
+            }),
+          { concurrency: options.concurrent === true ? "unbounded" : 1 }
         );
       }).pipe(Effect.provide(layer))
     )
-  ).then((results) => ({ paths, results }));
+  ).then((results) => ({ paths, results, detections }));
 };
 
-type Paths = { repo: string; known: string; late: string; outside: string };
+type Paths = { repo: string; known: string; late: string; nested: string; outside: string };
 
 const existing = (path: string) => SessionPlacement.cases.ExistingWorktree.make({ path });
 
@@ -186,6 +237,31 @@ describe("sessions start runs where it's told", () => {
 
     expect(results.map((r) => r.cwd)).toEqual([paths.late, paths.known, paths.repo]);
   });
+
+  test("a Worktree made later inside the Workspace runs there, not in the main checkout around it", async () => {
+    const { paths, results } = await calls((p) => [
+      { verb: "start", prompt: "Work", cwd: p.nested },
+      { verb: "start", prompt: "Work", cwd: dir(join(p.nested, "src")) },
+      { verb: "start", prompt: "Work", placement: existing(p.nested) },
+    ]);
+
+    expect(results.map((r) => r.cwd)).toEqual([paths.nested, paths.nested, paths.nested]);
+    expect(results[0]!.text).toContain("on branch nested-branch");
+  });
+
+  test("concurrent misses record the Workspace's worktrees once", async () => {
+    const { paths, results, detections } = await calls(
+      (p) => [
+        { verb: "start", prompt: "Work", cwd: p.late },
+        { verb: "start", prompt: "Work", cwd: p.nested },
+        { verb: "start", prompt: "Work", placement: existing(p.late) },
+      ],
+      { concurrent: true }
+    );
+
+    expect(results.map((r) => r.cwd)).toEqual([paths.late, paths.nested, paths.late]);
+    expect(detections).toBe(1);
+  });
 });
 
 describe("a refused start names the field and the shape it takes", () => {
@@ -198,11 +274,36 @@ describe("a refused start names the field and the shape it takes", () => {
 
     expect(results.every((r) => r.isError && r.cwd === null)).toBe(true);
     expect(results[0]!.text).toContain(`placement.path: ${paths.outside} isn't a Worktree`);
-    expect(results[0]!.text).toContain(paths.late);
+    expect(results[0]!.text).toContain(paths.known);
     expect(results[1]!.text).toContain(`cwd: ${paths.outside} is in no Workspace or Worktree`);
     expect(results[1]!.text).toContain(paths.repo);
     expect(results[2]!.text).toContain('workspaceId: no Workspace "dcai"');
     expect(results[2]!.text).toContain("polaris (");
+  });
+
+  test("an ExistingWorktree path inside a Worktree isn't that Worktree", async () => {
+    const { paths, results } = await calls((p) => [
+      { verb: "start", prompt: "Work", placement: existing(dir(join(p.known, "src"))) },
+    ]);
+
+    expect(results[0]!.isError).toBe(true);
+    expect(results[0]!.text).toContain(`placement.path: ${paths.known}${sep}src isn't a Worktree`);
+  });
+
+  test("a name two Workspaces share is refused with both ids", async () => {
+    const { results } = await calls(
+      () => [
+        { verb: "start", prompt: "Work", workspaceId: "polaris" },
+        { verb: "start", prompt: "Work", workspaceId: "POLARIS" },
+      ],
+      { twin: true }
+    );
+
+    expect(results.every((r) => r.isError && r.cwd === null)).toBe(true);
+    expect(results[0]!.text).toMatch(
+      /^E-INPUT: sessions start: workspaceId: 2 Workspaces are named "polaris"\nFix: Give workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
+    );
+    expect(results[1]!.text).toContain('2 Workspaces are named "POLARIS"');
   });
 
   test("input the schema refuses", async () => {

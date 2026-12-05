@@ -13,10 +13,10 @@ import {
   SessionId,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Effect, Result, Schema, Struct } from "effect";
-import type { Engine } from "../../engine/Engine.ts";
+import { Effect, Schema, Struct } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
-import { placeStart, type PlacedStart } from "./placement.ts";
+import { type CheckoutProbe, gitCheckout } from "./checkout.ts";
+import { type PreparedStart, prepareStart, type StartEngine } from "./start.ts";
 
 export const StartInput = Schema.Struct({
   ...SessionStartInput.fields,
@@ -86,40 +86,12 @@ export const sessionStartCommand = (
   });
 };
 
-type ControlEngine = Pick<Engine["Service"], "dispatch"> &
-  Partial<Pick<Engine["Service"], "detectWorktrees">>;
-
-/** Places a start; on a Worktree it doesn't know, records the Host's git worktrees and tries again. */
-const placed = (
-  store: EventStore["Service"],
-  engine: ControlEngine,
-  own: AgentSession,
-  input: typeof StartInput.Type
-) =>
-  Effect.gen(function* () {
-    const first = placeStart(yield* store.model, own, input);
-
-    if (
-      Result.isSuccess(first) ||
-      !first.failure.undetected ||
-      engine.detectWorktrees === undefined
-    )
-      return first;
-    const detect = engine.detectWorktrees;
-    const repos = [...(yield* store.model).workspaces.values()].filter((w) => w.isGitRepo);
-
-    yield* Effect.forEach(repos, (workspace) => detect(workspace).pipe(Effect.ignore), {
-      discard: true,
-    });
-
-    return placeStart(yield* store.model, own, input);
-  });
-
 export const sessionControl =
   (
     store: EventStore["Service"],
-    engine: ControlEngine,
-    defaults: SessionDefaultsFor = safeSessionDefaults
+    engine: StartEngine,
+    defaults: SessionDefaultsFor = safeSessionDefaults,
+    probe: CheckoutProbe = gitCheckout
   ) =>
   (caller: SessionId, input: SessionControlInput) =>
     Effect.gen(function* () {
@@ -148,18 +120,11 @@ export const sessionControl =
           reason: `This session is a pair of ${reviews}'s paired Sweeps and works alone until ${reviews} settles: it can't start, message or stop another session.`,
         });
       let command: Command;
-      let start: PlacedStart | undefined;
+      let start: PreparedStart | undefined;
 
       if (input.verb === "start") {
-        const where = yield* placed(store, engine, record.session, input);
-
-        if (Result.isFailure(where)) return yield* where.failure;
-        start = where.success;
-        command = sessionStartCommand(
-          record.session,
-          { ...input, workspaceId: start.workspaceId, placement: start.placement },
-          defaults
-        );
+        start = yield* prepareStart(store, engine, probe, defaults, caller, record.session, input);
+        command = start.command;
       } else if (input.verb === "send")
         command = Command.cases.SendTurn.make({
           sessionId: input.sessionId,
@@ -172,6 +137,7 @@ export const sessionControl =
         command,
         deviceLabel: "Session tools",
         agentSessionId: caller,
+        agentAuthorized: start?.authorized === true,
       });
 
       const id = "sessionId" in command ? command.sessionId : "";
