@@ -84,7 +84,7 @@ A daemon upgrade needs no new approval. When the Desktop App carries a newer dae
 
 ## Trust is per host
 
-Trust lets Polaris run a workspace's own language tooling, such as its plugins and formatters. Nothing else needs it: constellations, worktree setup, review fetches and traces run without it. You give trust per host. If you trust a workspace on your Mac, Polaris does not trust the same folder on a remote host.
+Trust lets Polaris run a workspace's own language tooling, such as its plugins and formatters. Nothing else needs it: constellations, worktree setup, review fetches and traces run without it. You give trust per host. If you trust a workspace on your Mac, Polaris does not trust the same folder on a remote host. A workspace Polaris creates or clones for you starts trusted on its host. A folder you open as it is does not.
 
 A worktree inherits the trust of its workspace. A review checkout never does.
 

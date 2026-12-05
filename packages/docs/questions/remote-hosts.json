@@ -74,16 +74,16 @@
     ]
   },
   "trust-is-per-host": {
-    "hash": "87bc28e82e09f136",
+    "hash": "900a45b9c6905117",
     "questions": [
-      "do i have to trust a folder again on another machine",
-      "why are plugins not working on my remote host",
-      "formatter not running on remote server",
-      "what does trusting a folder do",
-      "do constellations need trust",
-      "does a worktree need trust separately",
-      "i trusted it on my mac but not on the remote",
-      "is trust needed for worktree setup or reviews"
+      "why is my plugin not running on the remote machine",
+      "do i have to trust a folder again on my other computer",
+      "formatter doesn't work on ssh server but works on my mac",
+      "what does trusting a folder actually let it do",
+      "does trust affect worktrees or constellations",
+      "why is a cloned repo already trusted",
+      "opened an existing folder and language tools are disabled",
+      "is a pr review checkout trusted automatically"
     ]
   },
   "limit-how-much-work-a-host-takes": {
