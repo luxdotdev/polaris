@@ -464,6 +464,11 @@ export class Turn extends Schema.Class<Turn>("Turn")({
    * Risk Summary of the Turns through this one is kept under; null without a checkpoint.
    */
   checkpointAfterCommit: optionalNullable(Schema.String),
+  /**
+   * When `Interrupt` asked it to stop (`InterruptRequested`); null when never asked. On a
+   * working Turn, Stop is pending; it stays once the Turn ends, and a Continue clears it.
+   */
+  interruptRequestedAt: optionalNullable(Timestamp),
   startedAt: Timestamp,
   endedAt: Schema.NullOr(Timestamp),
 }) {}

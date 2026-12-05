@@ -107,6 +107,10 @@ export const Command = Schema.TaggedUnion({
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(AttachmentId)),
   },
+  /**
+   * Stop the Turn in flight. Recorded at once as `InterruptRequested` (`Turn.interruptRequestedAt`);
+   * a Harness that doesn't end the Turn within a short grace is closed and the Turn ends Interrupted.
+   */
   Interrupt: { sessionId: SessionId },
   /**
    * Stop background work that outlived its Turn (`AgentSession.backgroundTasks`): the

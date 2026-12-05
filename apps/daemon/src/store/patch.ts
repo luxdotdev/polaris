@@ -74,6 +74,7 @@ export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
     checkpointBefore: turn.checkpointBefore,
     checkpointAfter: turn.checkpointAfter,
     checkpointAfterCommit: turn.checkpointAfterCommit,
+    interruptRequestedAt: turn.interruptRequestedAt,
     startedAt: turn.startedAt,
     endedAt: turn.endedAt,
   };

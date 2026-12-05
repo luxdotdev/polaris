@@ -149,6 +149,8 @@ export const Capability = Schema.Literals([
   "session.background-command",
   /** `SessionBackgroundCommandFailed`: a `BackgroundCommand` the Harness couldn't carry out. */
   "session.background-command-failed",
+  /** `InterruptRequested`: Stop is recorded when asked, on `Turn.interruptRequestedAt` (ENG-1131). */
+  "session.interrupt-requested",
   /** `SessionCompacted` and `AgentSession.lastCompaction`; `ContextUsage`'s breakdown fields need nothing. */
   "session.compaction",
   /** `SessionNotified`: an agent's notification for the user (MCP `notify`). */

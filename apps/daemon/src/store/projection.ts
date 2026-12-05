@@ -429,6 +429,10 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
         leftQueueRow(turn)(target),
       ]),
   TurnEnded: ({ turn }) => turnRow(turn),
+  InterruptRequested: (event) =>
+    sessionRow(event.sessionId, ({ sql, after }) =>
+      upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))
+    ),
   CheckpointRecorded: (event) =>
     sessionRow(event.sessionId, ({ sql, after }) =>
       upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))

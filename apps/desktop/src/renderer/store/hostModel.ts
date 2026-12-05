@@ -391,6 +391,7 @@ const fold = (event: DomainEvent): Fold =>
         })),
       TurnStarted: ({ turn }) => onTurn(turn, false),
       TurnEnded: ({ turn }) => onTurn(turn, true),
+      InterruptRequested: () => unchanged,
       TurnItemCompleted: () => unchanged,
       SubagentStarted: () => unchanged,
       SubagentEnded: () => unchanged,
