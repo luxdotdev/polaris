@@ -1,27 +1,12 @@
-/* Windows: thin rounded scrollbars in the theme's ink, where Chromium would draw classic ones. */
+/* Every scroller's bar, as the docs site's: thin, no track, a faint thumb while the pointer is over it. */
 @layer base {
-  :root[data-platform="win32"] {
-    & ::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
-      background: transparent;
-    }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
 
-    & ::-webkit-scrollbar-thumb {
-      border: 2px solid transparent;
-      border-radius: 9999px;
-      background-clip: content-box;
-      background-color: color-mix(in srgb, var(--color-text-faint) 55%, transparent);
-    }
-
-    & ::-webkit-scrollbar-thumb:hover {
-      background-color: color-mix(in srgb, var(--color-text-faint) 85%, transparent);
-    }
-
-    & ::-webkit-scrollbar-button,
-    & ::-webkit-scrollbar-corner {
-      display: none;
-      background: transparent;
-    }
+  *:hover,
+  *:focus-within {
+    scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
   }
 }
