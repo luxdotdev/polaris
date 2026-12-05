@@ -1,9 +1,14 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  AnswerAction,
   AttemptId,
   ConstellationCommand,
+  ConstellationEvent,
+  ConstellationNotification,
+  ConstellationQuestion,
+  NotificationItem,
   PlanOperation,
   ReviewAction,
   SessionId,
@@ -11,6 +16,7 @@ import {
   WorkerPlacement,
   TaskDefinition,
   TaskId,
+  TurnId,
   type DomainEvent,
 } from "@polaris/protocol";
 import fc from "fast-check";
@@ -39,7 +45,12 @@ import {
   observeReference,
   referenceDone,
   referenceDeps,
+  referenceMayAnswer,
+  referenceMayApprove,
+  referenceOpen,
+  referenceRoutedTo,
   referenceState,
+  type RefCaller,
   type Reference,
 } from "./constellation.reference.testing.ts";
 import { taskData } from "../constellation/data.ts";
@@ -228,6 +239,68 @@ const acceptStep = (
   };
 };
 
+/** A worker asks the user (even steps) or the Lead; the id is fresh each time. */
+const askStep = (ref: Reference, taskId: TaskId, index: number): Step => {
+  const attempt = latest(ref, taskId);
+
+  return {
+    command: C.WorkerAsk.make({
+      constellationId: CID,
+      attemptId: AttemptId.make(attempt?.id ?? "missing"),
+      question: new ConstellationQuestion({
+        id: `q-${index}`,
+        to: index % 2 === 0 ? "user" : "lead",
+        text: "Which base?",
+        blocking: false,
+      }),
+    }),
+    context: ctx({ binding: { kind: "session", sessionId: SessionId.make(`worker-${taskId}`) } }),
+    allowed:
+      (ref.state === "planning" || ref.state === "running" || ref.state === "paused") &&
+      active(attempt?.state),
+  };
+};
+
+/** The session a Navigator would be. D1 attaches it; until then it is any other session. */
+const NAVIGATOR = SessionId.make("navigator");
+
+const callers: ReadonlyArray<RefCaller> = [
+  { kind: "user" },
+  { kind: "session", sessionId: LEAD },
+  { kind: "session", sessionId: NAVIGATOR },
+];
+
+/** The user, the Lead or the Navigator's session answers the Task's last question. */
+const answerStep = (ref: Reference, taskId: TaskId, index: number): Step => {
+  const caller = callers[index % 3]!;
+
+  const question = [...ref.questions.values()].findLast(
+    (q) => ref.attempts.get(q.attemptId)?.taskId === taskId
+  );
+
+  return {
+    command: C.Answer.make({
+      constellationId: CID,
+      action: AnswerAction.cases.Question.make({
+        attemptId: AttemptId.make(question?.attemptId ?? "missing"),
+        questionId: question?.id ?? "missing",
+        text: "main",
+      }),
+    }),
+    context: ctx({
+      binding:
+        caller.kind === "user"
+          ? caller
+          : { kind: "session", sessionId: SessionId.make(caller.sessionId) },
+    }),
+    allowed:
+      (ref.state === "planning" || ref.state === "running" || ref.state === "paused") &&
+      question !== undefined &&
+      referenceOpen(ref, question) &&
+      referenceMayAnswer(ref, question, caller),
+  };
+};
+
 const step = (ref: Reference, op: number, index: number): Step => {
   const taskId = choices[op % 3]!;
   const attempt = latest(ref, taskId);
@@ -287,6 +360,10 @@ const step = (ref: Reference, op: number, index: number): Step => {
     };
 
   if (action === 10) return parentEditStep(ref, index, mutable);
+
+  if (action === 12) return askStep(ref, taskId, index);
+
+  if (action === 13) return answerStep(ref, taskId, index);
 
   if (action >= 8) return action === 11 ? blockStep(ref, op) : metadataStep(ref, op);
 
@@ -385,7 +462,7 @@ test(
   () => {
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 0, max: 35 }), { minLength: 20, maxLength: 100 }),
+        fc.array(fc.integer({ min: 0, max: 41 }), { minLength: 20, maxLength: 100 }),
         (operations) => {
           run(operations);
         }
@@ -438,4 +515,120 @@ test("model ignores a blocked target's accepted wait edges during a parent edit"
   expect(tags(outcomes[21])).toContain("AttemptAccepted");
   expect(outcomes[24]?.codes).toEqual([]);
   expect(tags(outcomes[24])).toContain("TaskEdited");
+});
+
+test("a question to the user is answered by the user alone while no Navigator is attached", () => {
+  // Dispatch X, ask the user (i2), then the Navigator's session (i5), the Lead (i4) and the user (i6) answer.
+  const outcomes = run([2, 2, 38, 2, 41, 41, 41, 41]);
+
+  expect(tags(outcomes[2])).toContain("NotificationQueued");
+  expect(outcomes[4]?.codes).toEqual(["E-AUTHORITY"]);
+  expect(outcomes[5]?.codes).toEqual(["E-AUTHORITY"]);
+  expect(tags(outcomes[6])).toContain("OperatorMessageSent");
+  expect(outcomes[7]?.codes).toEqual(["E-QUESTION"]);
+});
+
+describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their events into", () => {
+  const graph = { constellationId: CID, revision: 1 };
+  const E = ConstellationEvent.cases;
+  const attached = E.NavigatorAttached.make({ ...graph, sessionId: NAVIGATOR });
+  const closed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
+
+  const navigated = () => {
+    const ref = emptyReference();
+    foldReference(ref, [attached]);
+
+    return ref;
+  };
+
+  const question = (to: "user" | "lead", escalated: boolean) => ({
+    attemptId: "a",
+    id: "q",
+    to,
+    answeredBy: null,
+    escalated,
+  });
+
+  test("a question to the user is the user's or the attached Navigator's, and the user's alone once escalated", () => {
+    const [user, lead, navigator] = callers;
+    const ref = navigated();
+
+    const may = (to: "user" | "lead", escalated: boolean, caller: RefCaller, on = ref) =>
+      referenceMayAnswer(on, question(to, escalated), caller);
+
+    expect([user, lead, navigator].map((c) => may("user", false, c!))).toEqual([true, false, true]);
+    expect([user, lead, navigator].map((c) => may("user", true, c!))).toEqual([true, false, false]);
+    expect([user, lead, navigator].map((c) => may("lead", false, c!))).toEqual([true, true, false]);
+    expect(may("user", false, navigator!, emptyReference())).toBe(false);
+    expect([user, lead, navigator].map((c) => referenceMayApprove(c!))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test("a question to the user goes to a live Navigator, and to the user when it is away or has escalated", () => {
+    const ref = navigated();
+
+    expect(referenceRoutedTo(ref, question("user", false), true)).toBe("navigator");
+    expect(referenceRoutedTo(ref, question("user", false), false)).toBe("user");
+    expect(referenceRoutedTo(ref, question("user", true), true)).toBe("user");
+    expect(referenceRoutedTo(emptyReference(), question("user", false), true)).toBe("user");
+    expect(referenceRoutedTo(ref, question("lead", false), true)).toBe("lead");
+  });
+
+  test("the fold refuses a second Navigator, one that leads, a closed graph that keeps one and the reserved reason", () => {
+    expect(() => foldReference(navigated(), [attached])).toThrow("a second Navigator");
+    expect(() =>
+      foldReference(emptyReference(), [E.NavigatorAttached.make({ ...graph, sessionId: LEAD })])
+    ).toThrow("the Navigator is the Lead");
+    expect(() => foldReference(navigated(), [closed])).toThrow("kept its Navigator");
+
+    const released = navigated();
+
+    foldReference(released, [
+      closed,
+      E.NavigatorReleased.make({ ...graph, sessionId: NAVIGATOR, reason: "completed" }),
+    ]);
+    expect(released.navigator).toBeNull();
+  });
+
+  test("a Watch Turn with no ended Lead Turn needs a question asked under the Navigator", () => {
+    const watched = E.NavigatorWatched.make({
+      ...graph,
+      navigatorSessionId: NAVIGATOR,
+      turnId: TurnId.make("watch"),
+      leadTurnIds: [],
+      steered: false,
+    });
+
+    const asked = E.NotificationQueued.make({
+      ...graph,
+      notification: new ConstellationNotification({
+        id: "n",
+        queuedAt: "2026-10-01T00:00:00.000Z",
+        item: NotificationItem.cases.Question.make({
+          attemptId: AttemptId.make("a"),
+          question: new ConstellationQuestion({ id: "q", to: "user", text: "?", blocking: false }),
+        }),
+      }),
+    });
+
+    expect(() => foldReference(navigated(), [watched])).toThrow("nothing pending");
+
+    const ref = navigated();
+
+    foldReference(ref, [asked, watched]);
+    expect(ref.routed.size).toBe(0);
+    expect(() => foldReference(ref, [watched])).toThrow("nothing pending");
+    expect(() =>
+      foldReference(navigated(), [
+        closed,
+        E.NavigatorReleased.make({ ...graph, sessionId: NAVIGATOR, reason: "canceled" }),
+      ])
+    ).toThrow("release reason is not the closing state");
+  });
+
+  // Stubs for dependents: D1 (attach, release), D3 (Watch Turns) and D4 (Navigator answers,
+  // escalation) add real-code steps to `step`; the reference above already folds their events.
 });
