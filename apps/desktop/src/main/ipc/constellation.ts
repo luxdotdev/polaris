@@ -55,6 +55,8 @@ export const constellationHandlers = {
     ...payload
   }: RequestInput<"constellation.logbook.note">) =>
     live(hostKey, (s) => s.client["constellation.logbook.note"](payload)),
+  "constellation.loop": ({ hostKey, ...payload }: RequestInput<"constellation.loop">) =>
+    live(hostKey, (s) => s.client["constellation.loop"](payload)),
   "constellation.defaults.get": ({ hostKey }: RequestInput<"constellation.defaults.get">) =>
     live(hostKey, (s) => s.client["constellation.defaults.get"]({})),
   "constellation.defaults.set": ({

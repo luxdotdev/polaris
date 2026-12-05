@@ -8,6 +8,7 @@ import * as inputs from "./inputs.ts";
 import * as history from "./history.ts";
 import { decodeInput } from "./inputs.ts";
 import * as lead from "./lead.ts";
+import { loop } from "./loop.ts";
 import { outputText, parseResult, type ToolResult } from "./result.ts";
 import { notify, requestSecret, waitForCommand } from "./session.ts";
 import type { Built, PolarisToolView, Refusal, ToolCallItem } from "./types.ts";
@@ -48,6 +49,7 @@ const BUILDERS = new Map<string, Builder>([
   ["answer", tool(inputs.AnswerInput, lead.answer)],
   ["status", () => lead.status()],
   ["set_state", tool(inputs.SetStateInput, lead.setState)],
+  ["loop", tool(inputs.LoopInput, loop)],
   ["read_worker", tool(inputs.ReadWorkerInput, lead.readWorker)],
   ["sessions", tool(inputs.SessionsInput, history.sessions)],
   ["search_history", tool(inputs.SearchHistoryInput, history.searchHistory)],

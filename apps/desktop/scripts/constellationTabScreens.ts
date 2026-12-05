@@ -49,6 +49,11 @@ const ALL = [
   "several",
   "several-completed",
   "several-menu",
+  "loop-running",
+  "loop-exited",
+  "loop-capped",
+  "loop-earlier",
+  "loop-lint",
 ];
 
 const scenes = flag("--scenes")?.split(",") ?? ALL;

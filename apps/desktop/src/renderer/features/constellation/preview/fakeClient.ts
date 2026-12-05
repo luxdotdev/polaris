@@ -9,6 +9,7 @@ import {
   type CheckReceipt,
   DomainEvent,
   type EvidenceTier,
+  type LoopAction,
   Task,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
@@ -97,6 +98,25 @@ const NOT_MERGED: Outcome = {
     },
   ],
 };
+
+type LoopBase = Pick<
+  Extract<Event, { _tag: "LoopEnded" }>,
+  "constellationId" | "revision" | "taskId" | "at"
+>;
+
+/** A Loop command as the decider commits it: raising the cap starts the next Round. */
+const loopEvents = (action: LoopAction, base: LoopBase, round: number): ReadonlyArray<Event> =>
+  Match.value(action).pipe(
+    Match.tagsExhaustive({
+      End: ({ reason }) => [E.LoopEnded.make({ ...base, round, by: "user", reason })],
+      RaiseCap: ({ cap }) => [
+        E.LoopCapRaised.make({ ...base, cap, by: "user" }),
+        E.LoopRoundStarted.make({ ...base, revision: base.revision + 1, round: round + 1 }),
+      ],
+      Recheck: () => [E.LoopRecheckRequested.make({ ...base, round, by: "user" })],
+      HandUp: ({ reason }) => [E.LoopHandedUp.make({ ...base, round, reason })],
+    })
+  );
 
 /** `unmerged`: Accept is refused as if the Lead's branch lacked the claimed head. */
 export const fakeClient = (
@@ -227,6 +247,25 @@ export const fakeClient = (
     },
     message: async () => ok("Sent; the lead sees it in its next digest"),
     setState: async () => ok("State changed"),
+    loop: async (hostKey, input) => {
+      const r = record(hostKey, input.constellationId);
+      const loop = r?.constellation.loops?.find((l) => l.taskId === input.taskId);
+
+      if (r === undefined || loop === undefined)
+        return { ok: false, message: "No such loop", fix: null };
+      const at = new Date().toISOString();
+
+      const base = {
+        constellationId: input.constellationId,
+        revision: r.constellation.revision + 1,
+        taskId: input.taskId,
+        at,
+      };
+
+      commit(hostKey, loopEvents(input.action, base, loop.round));
+
+      return ok("Loop updated");
+    },
     note: async (_hostKey, input) => fakeNote(input),
     startWorker: async () => ok("Starting"),
   };
