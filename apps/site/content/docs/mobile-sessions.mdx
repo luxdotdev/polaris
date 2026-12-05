@@ -1,0 +1,137 @@
+import { PhoneVoiceSteer } from "../../components/docs/diagrams/phone-voice";
+
+You are on the train when you remember the invoice export. You tap <Ui>New</Ui>, pick the `billing` workspace on devbox, and tap the mic. You say: "Export last month's invoices as CSV, and add a test." You read what the host heard and tap Send. The agent starts work before the next stop.
+
+From the Mobile App you can start an agent session on any linked host, and you can message any agent that already works. You type, dictate, or attach a photo or a file.
+
+Some terms used on this page:
+
+- A **host** is a computer that runs agents, such as your Mac or a Linux server.
+- A **workspace** is a project folder on a host.
+- An **agent session** is one conversation with one agent in one workspace.
+- A **harness** is the agent program that does the work, such as Claude Code, Codex or OpenCode.
+- A **turn** is one message from you plus everything the agent does in response.
+
+## Start an agent session
+
+To start an agent session:
+
+1. Tap <Ui>New</Ui>, the bright button beside the tab bar. A blank thread opens, headed "New session" and "Starts when you send".
+2. Check the workspace, the harness and the model. The sections below say how to change them.
+3. Type or dictate the first message.
+4. Tap Send.
+
+Nothing runs on the host until you send the first message. After you send it, the agent session's celestial (the planet that identifies it) rises into the header. The header reads "Starting" and "turn 1", and the first tool run streams in.
+
+### What the new agent session uses by default
+
+The new agent session starts where you last worked:
+
+- **Workspace and host:** the workspace of your newest agent session.
+- **Harness:** the harness you used last on that host, if it is ready.
+- **Model:** the model you used last with that harness.
+- **Permission mode:** the mode you used last on that host. With no earlier mode, the default is Plan. A host that cannot plan starts on Supervised.
+
+The phone remembers the last permission mode for each host. If the harness does not offer that mode, the agent session starts on Auto edits or another mode the harness offers. A note under the composer says which mode it uses and why.
+
+### Change the workspace, the harness or the model
+
+You can change each choice before you send:
+
+- **Workspace.** Tap a chip under <Ui>Recent</Ui>, or tap the place line above the composer, such as "devbox / billing". The workspace sheet lists the workspaces by host, with each host's [connection state](/docs/connection-states) and round-trip time. You can pick a workspace only on a connected host.
+- **New worktree.** In the workspace sheet, turn on <Ui>New worktree</Ui> to give the agent its own branch in a separate folder. The caption says where the agent works. On, it reads "On: works on" and the new branch name. Off, it reads "Off: runs in" and the workspace folder, "in place".
+- **Harness, model and permission mode.** Tap the model chip in the composer. The sheet lists the harnesses, their models and the permission modes. It also lists effort levels for the models that have them.
+
+### If no harness is ready
+
+If no harness on the host is ready, the composer lists each harness with the reason and the fix. You do the fix on the host, not on the phone:
+
+| The composer says | Fix on the host |
+| --- | --- |
+| "Claude Code 2.1.283 · needs sign-in" | Sign in to Claude Code in a terminal on that host. |
+| "Codex 0.100.0 · needs 0.150.0 or newer" | Update Codex on that host. |
+| "OpenCode · not installed" | Install OpenCode on that host. |
+
+Tap <Ui>Open setup guide</Ui> to read the steps. When you have done the fix, tap <Ui>Check again</Ui>.
+
+### Drafts
+
+The phone keeps a draft for a new agent session until you send it. It keeps one draft for each host and workspace.
+
+In an existing agent session, the host keeps the draft text. You can start a message on the phone and finish it in the Desktop App.
+
+## What Send does in the composer
+
+The composer at the foot of an agent session shows a placeholder. The placeholder tells you what Send will do:
+
+| Placeholder | When | What Send does |
+| --- | --- | --- |
+| Ask for a change | The agent is idle | Starts a new turn. |
+| Steer this turn | A turn is running | Gives the agent your message inside the running turn. |
+| Queue a follow-up for after this turn | A turn is running, and the host cannot steer a running turn | Holds the message until the turn ends, then starts a new turn with it. |
+| Or answer in your own words | The agent asked a question | Answers the question with your text. |
+| Answer the request above to go on | An approval waits | Nothing. Answer the approval first. |
+
+The row under the text field holds these controls, in order:
+
+- The model chip
+- A context ring, which shows how full the agent's context is
+- The paperclip, for attachments
+- The mic, for dictation
+- Send
+
+While a turn runs and the text field is empty, Send changes to <Ui>Stop</Ui>. Tap <Ui>Stop</Ui> to end the turn.
+
+## Steer a running turn or queue a follow-up
+
+While a turn runs, Send steers the turn. The agent reads your message at its next step and changes course in the same turn. Your message shows "Steered this turn" under it.
+
+To send the message after the turn ends instead, tap <Ui>Queue</Ui>. <Ui>Queue</Ui> is at the end of the "Claude Code is working" strip above the composer. The message starts the next turn.
+
+If an approval or a question is open, the strip shows the request instead. <Ui>Queue</Ui> comes back after you answer the request.
+
+The Desktop App makes the same choice with <Kbd>↵</Kbd> to steer and <Kbd>⌘↵</Kbd> to queue. See [the composer](/docs/composer).
+
+## Dictate a message
+
+The host turns your voice into text with Deepgram. Before you dictate, add a Deepgram key to the host in one of these ways:
+
+- In the Desktop App, open **Settings → Voice** and add the key.
+- On the host, run `polaris voice key set`.
+
+If the host has no key, the composer says "No Deepgram key on this Host".
+
+To dictate a message:
+
+1. Tap the mic and speak. The words appear in the text field as you talk.
+2. Tap the mic again to stop.
+3. Read what the host heard. If a word is wrong, fix it.
+4. Tap Send.
+
+A dictation can last up to five minutes. Each host transcribes up to four dictations at the same time.
+
+The figure below shows a dictation that steers a running turn.
+
+<PhoneVoiceSteer />
+
+## Attach photos and files
+
+To attach a photo or a file, do one of these:
+
+- Tap the paperclip, then pick a photo or a file.
+- Paste an image into the text field.
+
+The phone sends each attachment to the host at once and shows it as a chip. When you tap Send, the message carries the chips.
+
+<Callout kind="note" title="Attachments while a turn runs">
+  Some harnesses cannot take files in the middle of a turn. With those harnesses, a message with attachments waits as a follow-up until the turn ends.
+</Callout>
+
+Attachments stay on the phone that added them. Only the draft text follows the agent session to your other devices.
+
+## Related pages
+
+- [Home and your agent sessions](/docs/mobile-home)
+- [The composer](/docs/composer)
+- [Your first agent session](/docs/first-session)
+- [Settings](/docs/settings)
