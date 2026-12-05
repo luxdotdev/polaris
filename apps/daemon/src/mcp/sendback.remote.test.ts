@@ -1,4 +1,5 @@
 import { newTempDir } from "../platform/tempDir.testing.ts";
+import { claimInputOf } from "./tools/claimInput.testing.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -228,12 +229,14 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
               }),
               commands,
               "claim",
-              { claim: report(branch, head) }
+              // The worker's Host expands the short head before it queues the Claim.
+              { ...claimInputOf(report(branch, head)), head: head.slice(0, 7) }
             )
           );
           const packet = (yield* worker.storage.packets)[0]!;
           yield* relayOutboxPacket(workerRpc, ownerRpc, packet);
           expect(yield* worker.storage.packets).toEqual([]);
+          expect((yield* graphOf(owner)).attempts[0]?.claim?.head).toBe(head);
 
           // The worker's Host can't read or write the owner's Logbook yet (ENG-1029): it says so.
           for (const [name, input] of [

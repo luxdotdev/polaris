@@ -26,6 +26,7 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import { ConstellationRuntime, ConstellationOwner } from "../runtime.ts";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { ConstellationWorktrees, transferError } from "../worktrees.ts";
+import { resolveClaimHead } from "../heads.ts";
 import { collectClaimFacts } from "./claimFacts.ts";
 import { RemoteWorkers } from "./assignments.ts";
 import { TransferStorage, decodeReceipt, encodeReceipt } from "./storage.ts";
@@ -135,17 +136,22 @@ export class ConstellationOutbox extends Context.Service<
         watch: SubscriptionRef.changes(storage.changes).pipe(
           Stream.mapEffect(() => storage.packets)
         ),
-        enqueue: (binding, id, command) =>
+        enqueue: (binding, id, given) =>
           serial.withPermits(1)(
             Effect.gen(function* () {
-              const assignment = findAssignment(yield* storage.assignments, binding, command);
+              const assignment = findAssignment(yield* storage.assignments, binding, given);
 
-              if (assignment === null || !workerCommand(command))
+              if (assignment === null || !workerCommand(given))
                 return yield* transferError(
                   "E-AUTHORITY",
                   "This binding does not own a remote worker assignment"
                 );
               const attempt = assignmentAttempt(assignment);
+
+              const command = Predicate.isTagged(given, "WorkerClaim")
+                ? yield* resolveClaimHead(attempt.worktree, given)
+                : given;
+
               const entryId = `${hostId}:${id}`;
               const previous = yield* storage.existing(entryId);
 

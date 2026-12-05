@@ -128,7 +128,7 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
             await client.connect(clientTransport);
             const list = await client.listTools();
             expect(list.tools.find((tool) => tool.name === "claim")?.inputSchema).toHaveProperty(
-              "properties.claim"
+              "properties.receipts"
             );
             expect(
               (await client.callTool({ name: "progress", arguments: { note: "Ready" } })).isError
