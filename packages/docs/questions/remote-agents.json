@@ -50,14 +50,16 @@
     ]
   },
   "connect-executor": {
-    "hash": "fb880521bbe4ae70",
+    "hash": "f2b5639fc91a43dd",
     "questions": [
-      "set up polaris in executor",
-      "executor asks for approval every time it delegates, why",
-      "add polaris to executor by url",
-      "self-hosted executor can't sign in",
-      "what is a client id metadata document",
-      "polaris app missing from executor catalog"
+      "how do i hook up executor to my polaris machines",
+      "add polaris to executor app catalog",
+      "executor sign in with github not working",
+      "can my cloud agent in executor see my hosts",
+      "polaris not in executor catalog, what url do i use",
+      "does executor ask me for approval before running things on my machine",
+      "self-hosted executor can't log in to polaris",
+      "what is the mcp url for polaris"
     ]
   },
   "signing-in-and-tokens": {

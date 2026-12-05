@@ -12,7 +12,7 @@ This folder is not a workspace: it is Executor app source, built by Executor aga
 |---|---|
 | `package.json` | Pins `apps@0.0.1-beta.148` (Executor's `framework.release` on 2026-12-05) and `@modelcontextprotocol/sdk@1.32.1`. |
 | `provider.ts` | The `Polaris` provider: OAuth discovered from `https://mcp.polaris.lux.dev/mcp`, scopes `agent offline_access`, credentials only to `mcp.polaris.lux.dev`, `mcpHealth` as its check. |
-| `index.ts` | One router per linked account (`provider.many()`, each member signs in as themselves) over the gateway's `hosts`, `delegate` and `session`, with an approval before every `delegate`. |
+| `index.ts` | One router per linked account (`provider.many()`, each member signs in as themselves) over the gateway's `hosts`, `delegate` and `session`. `kinds` marks `hosts` a query and `delegate` and `session` mutations; the app adds no approvals of its own, since the Host's Grant and Permission Mode decide. |
 | `icons.ts` | The Polaris mark (`design/assets/brand/polaris-logo-{ink,white}.svg`) for light and dark, as data URIs. |
 
 ## How sign-in works

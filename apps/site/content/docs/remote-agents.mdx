@@ -60,7 +60,7 @@ Executor runs the sign-in for you, and its agents then reach your hosts through 
   <Step>Ask an agent in Executor to list your Polaris hosts.</Step>
 </Steps>
 
-Executor asks you before every `delegate` call, because it starts work on your machine. Reading hosts and sessions needs no extra approval.
+Executor adds no approvals of its own. What an agent may do on a host is what you chose when you turned remote agents on there, and its sessions ask you for approval in Polaris as any other session does.
 
 Executor Cloud signs in without more setup. A local or self-hosted Executor can sign in only if it publishes a client ID metadata document: the Polaris account server accepts no other kind of client.
 
