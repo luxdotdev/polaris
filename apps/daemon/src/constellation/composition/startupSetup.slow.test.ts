@@ -19,7 +19,6 @@ import {
   C,
   CID,
   HOST,
-  WS,
   draft,
   planned,
   task,
@@ -30,7 +29,6 @@ import { HarnessRegistry } from "../../services.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { setupFingerprint } from "../setup/inputs.ts";
-import { changeTrust } from "../setup/trust.testing.ts";
 import { finish, send, setup, signal, world, wait } from "../delivery/testing.ts";
 import { restartForRetry } from "../../mcp/sendback.restart.testing.ts";
 import { Constellations } from "../service.ts";
@@ -148,8 +146,7 @@ for (const interrupted of [false, true])
               root,
               setting,
               CID,
-              draft().taskId,
-              WS
+              draft().taskId
             );
             yield* send(old.id, "Earlier work");
             attempt = yield* prepareSession(input, HOST).pipe(
@@ -186,7 +183,6 @@ for (const interrupted of [false, true])
             );
             attempt = (yield* store.model).constellations.get(CID)!.graph.attempts.at(-1)!;
             expect(attempt.startupSetup).toEqual({ command, force: false });
-            yield* changeTrust(root, HOST, WS, "trust");
 
             // The Daemon stops while this Attempt's deferred setup is running.
             if (interrupted) {
@@ -317,7 +313,7 @@ shellSetupTest(
           const service = yield* WorktreeSetupService;
           const setting = WorktreeSetup.cases.Command.make({ command: changedCommand });
           const sid = draft().sessionId;
-          const first = yield* service.run(sid, "first", root, setting, CID, draft().taskId, WS);
+          const first = yield* service.run(sid, "first", root, setting, CID, draft().taskId);
           expect(first?.fingerprint).toBe(yield* setupFingerprint(root, changedCommand));
 
           const second = yield* service.run(
@@ -326,8 +322,7 @@ shellSetupTest(
             root,
             setting,
             CID,
-            draft().taskId,
-            WS
+            draft().taskId
           );
 
           expect(second?.id).toBe(first?.id);
@@ -342,7 +337,6 @@ shellSetupTest(
             setting,
             CID,
             draft().taskId,
-            WS,
             true
           );
 

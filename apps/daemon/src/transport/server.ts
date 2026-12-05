@@ -22,6 +22,7 @@ import {
   type HostInfo,
   type LinkedDevice,
   makeWire,
+  PROCESS_LEASE_RPCS,
   type Wire,
   type WireOptions,
 } from "@polaris/protocol";
@@ -450,8 +451,10 @@ export const startServer = <ROut = never, E = never, RIn = never>(
           ? null
           : Option.getOrNull(Option.map(actorCommand(payload), (value) => value.command));
 
-      const authorization =
-        actor.kind === "agentSession" && options.authorizeActor !== undefined
+      // `polaris lease` inside an Agent Session leases as any local process (ADR 0119).
+      const authorization = PROCESS_LEASE_RPCS.has(rpc._tag)
+        ? Effect.void
+        : actor.kind === "agentSession" && options.authorizeActor !== undefined
           ? options.authorizeActor(actor, {
               rpc: rpc._tag,
               command,

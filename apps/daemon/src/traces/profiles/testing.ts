@@ -11,7 +11,7 @@ import {
   type PermissionMode,
   type SessionOrigin,
 } from "@polaris/protocol";
-import { WorkspaceTrust, ApprovalPolicy } from "../../services.ts";
+import { ApprovalPolicy } from "../../services.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { TraceSessions } from "../sessions.ts";
 import { TraceRuntime } from "../runtime.ts";
@@ -36,7 +36,6 @@ export const withProfiles = async (
       Profiles | EventStore | TraceStore | TraceSessions | TraceRuntime,
       never
     >;
-    trust: (value: boolean) => void;
     readonly: (value: boolean) => void;
     addSession: (id: string, options?: ProfileTestSession) => Promise<SessionId>;
   }) => Promise<void>,
@@ -44,7 +43,6 @@ export const withProfiles = async (
 ) => {
   const root = newTempDir("p4-", { short: true });
   const targets = new TargetRegistry(join(root, "bootstrap"));
-  let trusted = true;
   let readOnly = false;
 
   await mkdir(join(root, "package"));
@@ -68,7 +66,6 @@ export const withProfiles = async (
     Layer.provideMerge(traces),
     Layer.provide(Layer.succeed(InspectorTargets, targets)),
     Layer.provide(policyLayer),
-    Layer.provide(Layer.succeed(WorkspaceTrust)({ trusted: () => Effect.sync(() => trusted) })),
     Layer.provide(policyLayer)
   );
 
@@ -80,9 +77,6 @@ export const withProfiles = async (
       root,
       targets,
       runtime,
-      trust: (value) => {
-        trusted = value;
-      },
       readonly: (value) => {
         readOnly = value;
       },

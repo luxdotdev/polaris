@@ -51,7 +51,6 @@ const pr = (repoPath: string, overrides: Partial<PullRequestFetch> = {}): PullRe
   baseRef: "main",
   baseCommit: "",
   unshallow: false,
-  trusted: false,
   ...overrides,
 });
 
@@ -238,27 +237,52 @@ describe("fetchPullRequest", () => {
     }
   };
 
-  test("in a trusted Workspace, ssh runs the repository's own ssh command with BatchMode, and fails without prompting", async () => {
+  test("ssh runs the Host's ssh command with BatchMode, never the repository's, and fails without prompting", async () => {
     const s = await sshSetup();
 
     const blocker = await withHostConfig(s.hostConfig, () =>
-      blockerOf(fetchPullRequest(pr(s.user, { trusted: true })))
+      blockerOf(fetchPullRequest(pr(s.user)))
     );
 
-    expect(readFileSync(s.own.log, "utf8")).toContain("-o UserOwnOption=yes -o BatchMode=yes");
-    expect(existsSync(s.host.log)).toBe(false);
+    expect(readFileSync(s.host.log, "utf8")).toContain("-o HostOption=yes -o BatchMode=yes");
+    expect(existsSync(s.own.log)).toBe(false);
     expect(Predicate.isTagged(blocker, "FetchFailed") ? blocker.message : "").toStartWith(
       "ssh could not authenticate on this Host"
     );
   });
 
-  test("in an untrusted Workspace, ssh runs the Host's ssh command, never the repository's", async () => {
-    const s = await sshSetup();
+  // No Workspace is trusted here (ADR 0124): the fetch needs no Trust and runs none of these.
+  test("a Workspace's own command-running config never runs, and the fetch still succeeds", async () => {
+    const { forge, head } = await setup();
+    const user = await userClone(forge);
+    const bin = tempDir("polaris-markers-");
+    cleanup.push(user, bin);
 
-    await withHostConfig(s.hostConfig, () => blockerOf(fetchPullRequest(pr(s.user))));
+    const marker = (name: string) => {
+      const log = join(bin, "ran").replaceAll("\\", "/");
+      write(bin, name, `#!/bin/sh\necho ${name} >> ${log}\ncat >/dev/null\nexit 0\n`);
+      chmodSync(join(bin, name), 0o755);
 
-    expect(readFileSync(s.host.log, "utf8")).toContain("-o HostOption=yes -o BatchMode=yes");
-    expect(existsSync(s.own.log)).toBe(false);
+      return join(bin, name).replaceAll("\\", "/");
+    };
+
+    const hooks = join(bin, "hooks");
+    const log = join(bin, "ran").replaceAll("\\", "/");
+    write(hooks, "reference-transaction", `#!/bin/sh\necho hook >> ${log}\n`);
+    chmodSync(join(hooks, "reference-transaction"), 0o755);
+
+    for (const [key, value] of [
+      ["credential.helper", `!${marker("helper")}`],
+      ["core.sshCommand", marker("ssh")],
+      ["core.gitProxy", marker("proxy")],
+      ["core.fsmonitor", marker("fsmonitor")],
+      ["core.hooksPath", hooks],
+      ["remote.origin.uploadpack", `${marker("upload")}; git-upload-pack`],
+    ] as const)
+      await gitText(user, ["config", key, value]);
+
+    expect((await fetchPullRequest(pr(user))).head).toBe(head);
+    expect(existsSync(join(bin, "ran"))).toBe(false);
   });
 
   test("a shallow clone fetches the code host's base commit when it is the merge base", async () => {

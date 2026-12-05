@@ -313,5 +313,5 @@ const make = Effect.gen(function* () {
   } satisfies LoopRunnerService;
 });
 
-/** The runner over the store; `LoopChecks` supplies Trust, the checkout and the counts. */
+/** The runner over the store; `LoopChecks` supplies the checkout and the counts. */
 export const loopRunnerLayer = Layer.effect(LoopRunner, make);
