@@ -1,60 +1,78 @@
-Settings (<Kbd>⌘,</Kbd>) has five groups: General, Agents, Machines, Review and About. To find a setting quickly, press <Kbd>⌘K</Kbd> and type its name.
+You can use Polaris for days without opening Settings. Open Settings (<Kbd>⌘,</Kbd>) when a default stops fitting the way you work.
 
-Some settings stay on this Mac, such as Appearance and Editor. Others are saved on a host, such as worktree setup and harness sign-ins. Each page says where its settings live.
+## Defaults that people change most
 
-## General
-
-| Page | What it holds |
+| If you want this | Change this |
 | --- | --- |
-| Polaris accounts | The accounts that you share agent sessions through. Each account signs in with GitHub. |
-| Appearance | Theme, text size, density, code font, colourblind-safe diffs and reduced motion. These stay on this Mac. |
-| Keyboard | Your shortcuts. Changes apply at once. See [Keyboard shortcuts](/docs/keyboard). |
-| Sessions | How new agent sessions start, such as on a new worktree and with which branch prefix. Also the output pane's behaviour and your notifications. |
-| Editor | Saving, formatting, Vim mode, inline diagnostics and blame, language servers, tab completion and commit messages. See [Edit](/docs/edit). |
-| Traces | Where each workspace's traces go, and how commands run there are instrumented. |
+| Each agent session on its own branch, so that agents never share a working tree | Settings → Sessions: <Ui>Start on a new worktree</Ui> |
+| No notifications on your phone while you use your Mac | Settings → Sessions: <Ui>Quiet my phone while I'm at this computer</Ui> |
+| A notification when a long turn finishes | Settings → Sessions: <Ui>When a turn finishes</Ui>, limited to turns longer than a number of minutes |
+| The output pane stays closed when the agent edits a file | Settings → Sessions: <Ui>Open output on a turn's first edit</Ui> off |
+| A different harness or model for risk findings | Settings → Reviewer |
+| Fewer constellation workers at the same time on a small machine | Settings → Hosts → the page of the host → <Ui>Workers at once</Ui> |
+| Fewer drawings in the agents' replies | Settings → Sessions → Visuals: Simple or Off |
+| Tab completion in the editor | Settings → Editor → Tab completion |
 
-### Notifications
+## Where settings are stored
 
-Settings → Sessions controls when Polaris notifies you:
+Settings has five groups: General, Agents, Machines, Review and About. To find a setting, press <Kbd>⌘K</Kbd> and type its name.
 
-- When an agent session needs you.
-- When a constellation needs you: a question to you, or a claim that the lead hands up.
-- When someone requests your review on GitHub.
+Some settings stay on this Mac, such as Appearance and Editor. Polaris saves other settings on a host, such as worktree setup and harness sign-ins. Each settings page says where its settings are stored.
 
-If <Ui>Quiet my phone while I'm at this computer</Ui> is on, your hosts hold your phone's notifications. The phone gets them when you step away or lock the screen.
+## General settings
 
-## Agents
-
-| Page | What it holds |
+| Page | What it controls |
 | --- | --- |
-| Harnesses | The harnesses on each host, their readiness, and their default model, effort and permissions. Each harness keeps its own sign-in. Polaris never reads your keys or tokens. |
-| Constellations | What a lead's workers start on when the lead does not say: the harness, the model, how many workers run at once, and their permissions. |
-| Usage | Tokens from every harness on every host, read from each harness's own logs. The cost is an estimate unless the harness reports it. |
+| Polaris accounts | The accounts that you share agent sessions through. Each account signs in with GitHub. See [Shared sessions](/docs/shared-sessions). |
+| Appearance | Theme, text size, density, code font, colourblind-safe diffs and reduced motion. These settings stay on this Mac. |
+| Keyboard | Your shortcuts. Changes apply immediately. See [Keyboard shortcuts](/docs/keyboard). |
+| Sessions | How new agent sessions start, for example on a new worktree, and with which branch prefix. Also the behaviour of the output pane, and your notifications. |
+| Editor | Saving, formatting, Vim mode, inline diagnostics, inline blame, language servers and tab completion. See [Edit](/docs/edit). |
+| Traces | Where the traces of each workspace go, and how Polaris instruments the commands that run there. |
 
-## Machines
+### When Polaris sends notifications
 
-| Page | What it holds |
+You choose these notifications in Settings → Sessions:
+
+- **When a session needs you:** an agent session waits for your answer.
+- **When a constellation needs you:** the lead of a constellation asks you a question or hands up a claim.
+- **When your review is requested:** someone on GitHub asks for your review.
+- **When a turn finishes:** a turn ends, optionally only turns longer than a number of minutes.
+
+If <Ui>Quiet my phone while I'm at this computer</Ui> is on, your hosts hold the notifications for your phone. Your phone gets them when you step away from your Mac or lock its screen.
+
+## Agents settings
+
+| Page | What it controls |
+| --- | --- |
+| Harnesses | The harnesses on each host, whether each one is ready, and its default model, effort and permissions. Each harness keeps its own sign-in. Polaris never reads your keys or tokens. |
+| Constellations | What the workers of a lead start with when the lead does not say: the harness, the model, how many workers run at the same time, and their permissions. See [Constellations](/docs/constellations). |
+| Usage | The tokens that every harness used on every host, read from the harness's own logs. The cost is an estimate, unless the harness reports the cost itself. |
+
+## Machines settings
+
+| Page | What it controls |
 | --- | --- |
 | Hosts | The machines that Polaris connects to over SSH. Each host has its own page, with its connection, its resources and computer use. See [Remote hosts](/docs/remote-hosts). |
-| Attachments | Files that you paste or drop are staged on the host that runs the agent session. Choose when each host deletes them. |
-| Extensions | Apps and devices that act on a host for you, such as Raycast or smart glasses. Each pairing allows only what you grant. You can revoke it at any time. |
-| Devices | Your phone. Link it once, and it reaches every host through the Polaris Relay. The relay carries only encrypted traffic. |
-| Voice | Extensions that listen send audio to a host. The host transcribes it with Deepgram, with the host's own key. |
+| Attachments | When each host deletes the files that you paste or drop into a message. Polaris stores these files on the host that runs the agent session. |
+| Extensions | The apps and devices that act on a host for you, such as Raycast or smart glasses. Each pairing can do only what you grant. You can revoke a pairing at any time. See [Extensions](/docs/extensions). |
+| Devices | Your phone. You link it once, and then it reaches every host through the Polaris Relay. The relay carries only encrypted traffic. See [Link your phone](/docs/mobile-link). |
+| Voice | Transcription for extensions that listen, such as smart glasses. They send audio to a host, and the host transcribes it with Deepgram, with the host's own Deepgram key. |
 
-<Callout kind="note" title="Unlinking a device takes effect at once">
-  If you lose your phone, unlink it in Settings → Devices. It loses access to every host at once.
+<Callout kind="note" title="Unlinking a device takes effect immediately">
+  If you lose your phone, unlink it in Settings → Devices. The phone loses access to every host immediately.
 </Callout>
 
-## Review
+## Review settings
 
-| Page | What it holds |
+| Page | What it controls |
 | --- | --- |
-| Reviewer | The harness and model that write the agent's part of every Risk Summary, and the Walkthrough. The Reviewer reads the review checkout and never edits anything. A workspace can use its own reviewer. |
+| Reviewer | The harness and the model of the Reviewer, the agent that writes its part of every Risk Summary and the Walkthrough. The Reviewer reads the review checkout and never edits anything. A workspace can use its own Reviewer. See [Review](/docs/review). |
 | GitHub accounts | The accounts that list pull requests and send your reviews. The tokens stay on this Mac. Hosts fetch code with their own git credentials. |
 
 ## About
 
-About shows the version of Polaris on this Mac, and its updates.
+About shows the version of Polaris on this Mac, and its updates. See [Updates](/docs/updates).
 
 ## Next steps
 

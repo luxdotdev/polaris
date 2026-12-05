@@ -1,77 +1,95 @@
-An agent session is one conversation with one harness, in one workspace. You send a prompt, the agent works through a turn, and you review what it changed.
+Pick a small, real task for your first agent session: a failing test, a rename, or a TODO that you put off. In about ten minutes you see the whole loop:
+
+1. You write a prompt.
+2. The agent works.
+3. The agent asks you once before a risky action.
+4. You read its diff before anything is committed.
+
+An agent session is one conversation with one harness, in one workspace. A harness is the coding agent that does the work, such as Claude Code or Codex. A workspace is a project folder that you registered with Polaris. If you have not installed Polaris yet, start with [Install Polaris](/docs/install).
 
 ## Start an agent session
 
 <Steps>
-  <Step>Press <Kbd>⌘N</Kbd>, or click the new session button in the sidebar.</Step>
-  <Step>Choose the workspace. If you have no workspace yet, press <Kbd>⌘O</Kbd> to add a folder first.</Step>
+  <Step>Press <Kbd>⌘N</Kbd>, or click <Ui>New session</Ui> in the title bar.</Step>
+  <Step>Choose the workspace. If you have no workspace yet, press <Kbd>⌘O</Kbd> to add a folder.</Step>
   <Step>Choose the harness, for example Claude Code or Codex.</Step>
-  <Step>Choose the model and the effort in the model picker. The picker shows the four newest models. The others are under <Ui>More models</Ui>.</Step>
+  <Step>Choose the model and the effort in the model picker. The picker shows the four newest models, and the others are under <Ui>More models</Ui>.</Step>
   <Step>Type your prompt and press <Kbd>↵</Kbd>.</Step>
 </Steps>
 
-The agent session appears in the sidebar. It goes from Starting to Working, and its dither moves in the harness colour while it works.
+The agent session appears in the sidebar. Its state goes from Starting to Working. While the agent works, the session's glyph shows a moving dither in the harness's colour.
 
 <Callout kind="note">
-  An agent session keeps its harness for its whole life. To try the same work with another harness, fork the agent session from its menu.
+  An agent session keeps its harness for its whole life. To try the same work with another harness, fork the agent session: choose <Ui>Fork…</Ui> from the session's menu. The fork is a new agent session that starts from a checkpoint of the first one.
 </Callout>
 
-## Watch the turn
+## Watch the turn and steer it
 
-A turn is your message and everything the agent does in response. While the turn runs, you can:
+A turn is your message and everything the agent does in response. While the turn runs, you can do these things:
 
 - Read the tool runs and the agent's messages as they arrive.
-- Send another message. Press <Kbd>↵</Kbd> to steer the running turn, or <Kbd>⌘↵</Kbd> to queue the message as a follow-up.
+- Press <Kbd>↵</Kbd> to send a message that steers the running turn. The agent reads it during the turn.
+- Press <Kbd>⌘↵</Kbd> to queue a message. The message starts the next turn when this turn ends.
 - Press <Kbd>⌘.</Kbd> to stop the turn.
 
-When the agent edits a file for the first time, the output pane opens on the right. Its <Ui>Changes</Ui> tab lists every file the agent changed.
+When the agent edits a file for the first time, the output pane opens to the right of the conversation. Its <Ui>Changes</Ui> section lists every file that the agent changed.
 
 ## Answer the first approval
 
-New agent sessions start in the **Auto** permission mode. In Auto mode the agent runs freely, but it asks before risky actions.
+A new agent session starts in the **Auto** permission mode. In Auto mode, the agent runs without asking, except before risky actions.
 
-When the agent asks, the agent session goes to Needs You. It moves to the top of the sidebar, and macOS shows a notification.
+When the agent asks, the agent session goes to Needs You. The session moves to the top of its workspace group in the sidebar, and macOS shows a notification.
 
 <Steps>
   <Step>Open the agent session.</Step>
-  <Step>Read the request in the conversation. It shows the exact command or file change.</Step>
-  <Step>Click <Ui>Approve</Ui>, <Ui>Always here</Ui> or <Ui>Deny</Ui>.</Step>
+  <Step>Read the request in the conversation. The request shows the exact command or file change.</Step>
+  <Step>Click <Ui>Approve</Ui>, <Ui>Always here</Ui>, or <Ui>Deny</Ui>.</Step>
 </Steps>
 
-<Ui>Always here</Ui> approves the request and allows the same kind of action without asking again. You can also press <Kbd>⇧⌘A</Kbd> to approve or <Kbd>⇧⌘D</Kbd> to deny the oldest request of the selected agent session. See [Approvals and Needs You](/docs/approvals) for the other kinds of request.
+The three answers do the following:
 
-## Choose how much the agent may do
+- <Ui>Approve</Ui> runs this one action. The next action like it asks again.
+- <Ui>Always here</Ui> runs this action, and the harness stops asking for actions like it.
+- <Ui>Deny</Ui> refuses the action. The agent continues the turn another way.
 
-The permission mode chip in the composer's footer sets how often the agent asks. Click it to change the mode for this agent session.
+You can also answer from the keyboard. <Kbd>⇧⌘A</Kbd> approves and <Kbd>⇧⌘D</Kbd> denies the oldest request of the selected agent session. See [Approvals and Needs You](/docs/approvals) for the other kinds of request.
+
+## Choose how often the agent asks
+
+The permission mode chip in the composer's footer sets how often the agent asks. To change the mode for this agent session, click the chip and pick a mode.
 
 | Mode | What the agent does |
 | --- | --- |
 | Plan | Reads and plans, and asks before it edits. |
 | Supervised | Asks before edits and before commands. |
-| Auto-edits | Edits freely, and asks before commands. |
-| Auto | Runs freely, and asks before risky actions. |
+| Auto-edits | Edits without asking, and asks before commands. |
+| Auto | Runs without asking, and asks before risky actions. |
 | Full access | Never asks. |
 
-Some harnesses do not offer every mode. The chip lists only the modes that the harness supports.
+Some harnesses do not support every mode. The chip lists only the modes that the harness supports.
 
-## Review the changes
+## Review the changes and accept them
 
 When the turn ends, the agent session goes to Idle.
 
 <Steps>
-  <Step>Open the <Ui>Changes</Ui> tab in the output pane to read the diff.</Step>
-  <Step>Press <Kbd>⌘2</Kbd> to open the agent session in Review. Review puts the riskiest changes first.</Step>
-  <Step>If the work is good, click <Ui>Accept and open PR</Ui>, or send a follow-up prompt to change it.</Step>
+  <Step>Read the diff in the <Ui>Changes</Ui> section of the output pane.</Step>
+  <Step>Press <Kbd>⌘2</Kbd> to open the agent session in Review. Review shows the riskiest changes first.</Step>
+  <Step>If the work needs changes, send a follow-up prompt.</Step>
+  <Step>If the work is good, click the accept button in the Review header, for example <Ui>Accept turn 1</Ui>.</Step>
+  <Step>Read the commit message that Polaris drafted, and press <Kbd>⌘↵</Kbd>. Polaris commits the change. If the workspace has a GitHub remote, Polaris can also push the branch and open a pull request.</Step>
 </Steps>
 
-See [Review](/docs/review) for risk findings and comments.
+See [Review](/docs/review) for risk findings, comments, and the accept options.
 
-## Where the agent works
+## Choose where the agent works
 
-By default an agent session works in place, in the workspace folder itself. Several agent sessions can share one folder. If you want each agent session on its own branch, choose <Ui>On a new worktree</Ui> when you start it, or make that the default in Settings → Sessions.
+By default, an agent session works in place, in the workspace folder itself. Several agent sessions can share one folder.
+
+To give an agent session its own branch, choose <Ui>On a new worktree</Ui> when you start the session. To make worktrees the default, turn on <Ui>Start on a new worktree</Ui> in Settings → Sessions.
 
 ## Next steps
 
 - [Agent session states](/docs/session-states): what each state in the sidebar means.
-- [The composer](/docs/composer): slash commands, shell commands and attachments.
-- [Orchestrate](/docs/orchestrate): the sidebar, the conversation and the output pane.
+- [The composer](/docs/composer): slash commands, shell commands, and attachments.
+- [Orchestrate](/docs/orchestrate): the sidebar, the conversation, and the output pane.

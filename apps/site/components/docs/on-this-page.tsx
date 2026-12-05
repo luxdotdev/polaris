@@ -6,7 +6,14 @@ import { GitHubIcon } from "../icons";
 type Heading = { readonly id: string; readonly text: string };
 
 /** The page's h2s, read from the rendered article; the one nearest the top of the window is marked. */
-export function OnThisPage({ editHref }: { readonly editHref: string }) {
+export function OnThisPage({
+  editHref,
+  markdownHref,
+}: {
+  readonly editHref: string;
+  /** The page as Markdown, for pasting into an agent. */
+  readonly markdownHref: string;
+}) {
   const [headings, setHeadings] = useState<readonly Heading[]>([]);
   const [active, setActive] = useState("");
 
@@ -61,6 +68,16 @@ export function OnThisPage({ editHref }: { readonly editHref: string }) {
       >
         <GitHubIcon size={14} />
         Edit this page
+      </a>
+      <a
+        href={markdownHref}
+        type="text/markdown"
+        className="text-site-kicker hover:text-text-strong flex items-center gap-1.5 text-[13px] leading-[18px] transition-colors"
+      >
+        <span aria-hidden="true" className="w-3.5 text-center font-mono text-[11px] leading-none">
+          md
+        </span>
+        View as Markdown
       </a>
     </div>
   );

@@ -1,51 +1,53 @@
-An agent can draw an interactive page inside its reply: a chart, a diagram, or a calculator with sliders. Polaris calls this a visualization. It shows in the conversation, next to the text that explains it.
+Some answers are hard to read as text: twelve benchmark numbers, a plan with steps that depend on each other, or a trade-off between three options. For these answers, the agent draws a visualization. You move a slider to see how a cost changes, or switch a tab to compare two designs, without asking another question.
 
-## When an agent draws one
+A visualization is an interactive page that the agent writes inside its reply, such as a chart, a diagram, or a calculator with sliders. It shows in the conversation, next to the text that explains it.
 
-The agent decides when a picture explains better than text. Common cases:
+## When an agent draws a visualization
+
+The agent draws a visualization when a picture explains better than text. Common cases are:
 
 - A comparison of options, or a trade-off.
-- A process, a plan or a timeline.
-- A chart of numbers the agent computed.
-- A model with a value you might want to change, shown as a slider.
+- A process, a plan, or a timeline.
+- A chart of numbers that the agent calculated.
+- A model with a value that you might want to change, shown as a slider.
 
-You can also ask for one. Write, for example, "Show the test times as a chart."
+You can also ask for one. For example, write "Show the test times as a chart."
 
-While the agent writes it, the conversation shows "Drawing ‹title›…". When it is ready, it shows as a card with its title.
+While the agent writes a visualization, the conversation shows "Drawing ‹title›…". When the visualization is ready, it shows as a card with its title.
 
-## Read a visualization
+## Use a visualization in the conversation
 
 - Use its controls in place. Sliders, tabs and buttons work in the conversation.
-- Press <Ui>Expand</Ui> to open it at full size. Press <Kbd>esc</Kbd> or <Ui>Close</Ui> to return.
-- When the agent revises it, the old card reads "Revised below", and the new one follows.
+- To open the visualization at full size, press <Ui>Expand</Ui>. To return, press <Kbd>esc</Kbd> or <Ui>Close</Ui>.
+- When the agent revises a visualization, the old card reads "Revised below", and the new card follows.
 
 A visualization follows your light or dark theme.
 
-## What a visualization can reach
+## What a visualization can and cannot reach
 
-A visualization cannot use the network. It runs in a closed frame, with no access to other sites, to your files, or to the rest of the app.
+A visualization runs in a closed frame. It cannot use the network, and it has no access to other sites, to your files, or to the rest of the app. It also cannot send messages to the agent.
 
-- A link in a visualization asks "Open this link?" first. Press <Ui>Open in browser</Ui> to open it, or <Ui>Cancel</Ui>. Only `https` links can open.
+- A link in a visualization asks "Open this link?" first. Press <Ui>Open in browser</Ui> to open the link, or <Ui>Cancel</Ui>. Only `https` links can open.
 - If a visualization tries to load another page, Polaris stops it and shows "Stopped: it tried to open another page".
 
-## Choose how much the agent draws
+## Choose how often the agent draws
 
-Settings → Sessions → Visuals has three choices:
+**Settings → Sessions → Visuals** has three choices:
 
 | Choice | What happens |
 | --- | --- |
-| Rich | The agent draws one whenever a picture explains better than text. This is the default. |
-| Simple | The agent draws one only when you ask, or when the answer is a chart or a table. |
+| Rich | The agent draws a visualization whenever a picture explains better than text. This is the default. |
+| Simple | The agent draws a visualization only when you ask, or when the answer is a chart or a table. |
 | Off | The agent answers in text. It cannot draw visualizations. |
 
 A change applies to new turns. Visualizations in earlier turns stay as they are.
 
-## On the Mobile App
+## Visualizations on the Mobile App
 
-A visualization shows as a card in the conversation. Tap it to expand it to full screen.
+On the Mobile App, a visualization shows as a card in the conversation. Tap the card to expand it to full screen. See [Start and steer agent sessions](/docs/mobile-sessions).
 
 ## Related pages
 
 - [The composer](/docs/composer)
-- [The Mobile App](/docs/mobile)
+- [Polaris on your phone](/docs/mobile)
 - [Settings](/docs/settings)

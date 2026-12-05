@@ -1,70 +1,106 @@
-Every agent session is in exactly one state. The sidebar shows it next to the session's title, so you can see at a glance which agents work, which wait for you, and which are done for now.
+With six agents running, you cannot read six conversations to learn which one needs you. You read their states instead. An agent session (one conversation with one harness, such as Claude Code or Codex, in one workspace) is always in exactly one of nine states. The sidebar shows the state next to the session's title.
 
-Two rules make the sidebar easy to scan:
+Two rules make the sidebar quick to scan:
 
 - Only **Working** moves. Its dither animates in the harness colour.
-- Only **Needs You** has a colour. It also sorts to the top of the sidebar.
+- Only **Needs You** has a colour. A Needs You session also sorts to the top of the sidebar.
 
 <SessionStates />
 
-## Running states
+The nine states fall into three groups:
+
+| Group | States |
+| --- | --- |
+| Running | Starting, Working, Needs You |
+| Resting | Idle, Dormant, In Terminal, Archived |
+| Stopped turn | Failed, Limited |
+
+## Running states: the harness is busy
 
 <Terms>
   <Term name="Starting">Polaris starts the harness or resumes it. You cannot send a turn yet. If the harness does not start in 90 seconds, the agent session goes to Failed.</Term>
-  <Term name="Working">The agent runs a turn. You can steer it with a new message, queue a follow-up, or stop it with <Kbd>⌘.</Kbd>.</Term>
-  <Term name="Needs You">The agent waits for you: an approval, an answer to a question, or a secret. See [Approvals and Needs You](/docs/approvals).</Term>
+  <Term name="Working">The agent runs a turn. You can steer it with a new message, queue a follow-up, or stop it with <Kbd>⌘.</Kbd>. See [The composer](/docs/composer).</Term>
+  <Term name="Needs You">The agent waits for you to answer an approval, a question, or a secret request. See [Approvals and Needs You](/docs/approvals).</Term>
 </Terms>
 
-## Resting states
+## Resting states: no turn runs
 
 <Terms>
-  <Term name="Idle">The last turn ended and the harness still runs. Send a prompt to start the next turn.</Term>
-  <Term name="Dormant">The harness does not run, but the agent session is saved. Send a prompt, and Polaris resumes it. Nothing is lost.</Term>
-  <Term name="In Terminal">You took the agent session over in the harness's own terminal. Polaris follows the conversation but does not send turns. Press <Ui>Take back</Ui> to return it to Polaris.</Term>
-  <Term name="Archived">You put the agent session away, or Polaris archived it after a long time in Dormant. It leaves the active lists. Unarchive it to bring it back as Dormant.</Term>
+  <Term name="Idle">The last turn ended, and the harness still runs. Send a prompt to start the next turn.</Term>
+  <Term name="Dormant">The harness does not run, but Polaris keeps the agent session. Send a prompt, and Polaris resumes it. Nothing is lost.</Term>
+  <Term name="In Terminal">You took the agent session over in the harness's own terminal. Polaris follows the conversation but does not send turns. Press <Ui>Take back</Ui> to return the session to Polaris.</Term>
+  <Term name="Archived">You put the agent session away, or Polaris archived it after a long time in Dormant. An archived session leaves the active lists. Unarchive it to bring it back as Dormant.</Term>
 </Terms>
 
-### Idle, but still waiting
+### Idle with background work: "Waiting on 2 subagents"
 
-An agent can start subagents or other background tasks that continue after its turn ends. While they run, the row reads "Waiting on 2 subagents" instead of "Idle". This is not a separate state. The agent session is Idle, but its work is not finished. Polaris holds the "turn finished" notification until the background tasks end.
+An agent can start subagents or other background tasks that continue after its turn ends. While they run, the sidebar row reads "Waiting on 2 subagents" instead of "Idle". This is not a separate state: the agent session is Idle. Polaris holds the "turn finished" notification until the background tasks end.
 
-### There is no Done state
+### Archive a session when you finish: there is no Done state
 
 An agent session does not finish by itself. When you no longer need it, archive it. Archive shows a toast with <Ui>Undo</Ui>, and you can unarchive the session later.
 
-## States that stop a turn
+## States that stop a turn: Failed and Limited
 
 <Terms>
   <Term name="Failed">The harness crashed, or a turn ended in an error. Read the error in the conversation, then press <Ui>Retry</Ui> or send a new prompt.</Term>
   <Term name="Limited">The harness stopped at a usage limit of your plan. The row reads "Usage limit · resets 14:00", or "reset time unknown".</Term>
 </Terms>
 
-### Limited is not Failed
+### Limited is a wait, not an error
 
-A usage limit is a wait, not an error. For that reason, Limited never shows in red. The last turn ends with a card that offers two choices:
+A usage limit is a wait, so Limited never shows in red. The last turn ends with a card that offers two choices:
 
-- Press <Ui>Continue</Ui> to continue the turn now, if your plan allows it.
-- Turn on <Ui>Resume at reset</Ui>. Polaris continues the turn when the limit resets.
+- Press <Ui>Continue</Ui> to continue the turn now. This works only if your plan allows it.
+- Turn on <Ui>Resume at reset</Ui>. Polaris then continues the turn when the limit resets.
 
-You can still start a new turn from the composer. If the harness reports an overload instead of a limit, the agent session goes to Failed, and <Ui>Retry</Ui> is the right choice.
+You can still start a new turn from the composer. If the harness reports an overload instead of a limit, the agent session goes to Failed. In that case, press <Ui>Retry</Ui>.
 
-## When the daemon restarts
+## How a session moves between states
 
-The daemon on each host owns its agent sessions, so a restart of the daemon does not lose them.
+The following table lists every change of state:
 
-- If a turn was running, the turn becomes Interrupted and the agent session goes to Needs You. Decide whether to continue the turn.
+| From | To | When |
+| --- | --- | --- |
+| Starting | Working | The harness opens with a turn. |
+| Starting | Idle | The harness resumes with no turn. |
+| Starting | Failed | The harness does not start. |
+| Working | Needs You | The agent asks for an approval or an answer. |
+| Working | Idle | The turn ends. |
+| Working | Failed | The turn ends in an error. |
+| Working | Limited | The harness reaches a usage limit. |
+| Working | Dormant | The harness exits. |
+| Needs You | Working | You answer. |
+| Needs You | Idle | You stop the turn. |
+| Idle | Working | You send a prompt. |
+| Idle | Dormant | A time passes with no turns. |
+| Idle or Dormant | In Terminal | You choose <Ui>Open in terminal</Ui>. |
+| Idle, Dormant or Failed | Archived | You archive the session. |
+| Dormant | Starting | You send a prompt. |
+| Failed | Starting | You press <Ui>Retry</Ui> or send a prompt. |
+| Limited | Starting | You press <Ui>Continue</Ui>, or the limit resets with <Ui>Resume at reset</Ui> on. |
+| Limited | Working | The harness runs again by itself. |
+| In Terminal | Starting | You press <Ui>Take back</Ui>. |
+| Archived | Dormant | You unarchive the session. |
+
+## What happens to sessions when the daemon restarts
+
+The daemon (the Polaris process on each host) owns that host's agent sessions. A restart of the daemon does not lose them:
+
+- If a turn was running, the turn ends as Interrupted, and the agent session goes to Needs You. Decide whether to continue the turn.
 - If no turn was running, the agent session goes to Dormant. Send a prompt, and Polaris resumes it.
 
-A daemon restart happens when Polaris upgrades the daemon, or when you choose <Ui>Restart daemon…</Ui> for a host. See [Updates and daemon upgrades](/docs/updates).
+The daemon restarts when Polaris upgrades it, or when you choose <Ui>Restart daemon…</Ui> for a host. See [Updates and daemon upgrades](/docs/updates).
 
-## Run in a terminal
+## Continue a session in the harness's own terminal
 
-You can move any resting agent session into the harness's own terminal. This is useful when you need a feature that only the harness's terminal UI has.
+You can move a resting agent session into the harness's own terminal. Use this when you need a feature that only the harness's terminal UI has.
 
 <Steps>
   <Step>Right-click the agent session in the sidebar.</Step>
   <Step>Choose <Ui>Open in terminal</Ui>. The agent session goes to In Terminal.</Step>
-  <Step>When you finish in the terminal, press <Ui>Take back</Ui> in Polaris.</Step>
+  <Step>Work in the terminal.</Step>
+  <Step>When you finish, press <Ui>Take back</Ui> in Polaris. The agent session returns to Polaris.</Step>
 </Steps>
 
 ## Related pages

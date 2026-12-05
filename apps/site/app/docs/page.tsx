@@ -6,12 +6,16 @@ import { DocsSearch } from "../../components/docs/search";
 import { Pixel } from "../../components/pixel";
 import { SectionHeader, container } from "../../components/section-header";
 import { site } from "../../components/links";
+import { pageMetadata } from "../../lib/agents/metadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: `Docs · ${site.name}`,
+  socialTitle: `${site.name} docs`,
   description:
     "How to run agents on your machines with Polaris, see what each one is doing, and review their work before it lands.",
-};
+  path: "/docs",
+  markdownPath: "/docs.md",
+});
 
 const start = [
   { slug: "tour", time: "6 min read" },
@@ -89,7 +93,7 @@ export default function DocsHome() {
 
         <section className={`${container} flex flex-col gap-8 pb-24`}>
           <SectionHeader label="03 — Everything else" />
-          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
             {docGroups.map((group) => (
               <div key={group.title} className="flex flex-col gap-3">
                 <h2 className="text-text-strong text-[16px] leading-6 font-medium">

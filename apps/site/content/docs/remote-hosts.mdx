@@ -1,110 +1,140 @@
 import { AddHostFlow } from "../../components/docs/diagrams/add-host-flow";
 
-A host is any machine that runs a Polaris daemon. Your Mac is the first host. Add a Linux server, a dev box or another Mac over SSH, and its agent sessions appear next to your local ones.
+You close your laptop at 6 pm. An agent on your Linux server keeps working on the migration, and in the morning its work waits for you in the sidebar. That server is a remote host.
 
-<HostMap />
+A host is any machine that runs a Polaris daemon. The daemon is the background program that runs your agent sessions. Your Mac is the first host. You can add other machines over SSH: a Linux server, a cloud VM, a dev box or another Mac. Their agent sessions appear in the same sidebar as your local ones.
 
-Agents run on the host, not in the app. Close your laptop and the agents on a remote host keep working.
+## When to add a remote host
 
-## Before you start
+Add a remote host in these cases:
 
-Polaris connects with your own SSH setup. It reads `~/.ssh/config` and uses the keys you already have.
+- An agent must work overnight, or while you travel.
+- Your Mac slows down when several agents run builds at the same time.
+- The code, the database or the GPU is already on another machine.
+- You want agents to run on Linux, the platform that you ship to.
 
-- The host must have a literal `Host` alias in `~/.ssh/config`. Polaris follows `Include` lines.
-- Polaris skips wildcard patterns, negations and `Match` blocks. Give each host its own alias.
-- `ssh <alias>` must already work from a terminal on your Mac, without a password prompt.
+<Figure caption="Each host runs its own daemon, and the Desktop App and the Mobile App are clients of it. When your laptop sleeps, the agent sessions on the laptop pause, and the agent sessions on a remote host keep working.">
+  <HostMap />
+</Figure>
 
-Polaris never writes your SSH keys or your `known_hosts` file.
+Agents run on the host, not in the Desktop App. When you close your laptop, the agents on a remote host keep working.
 
-## Add a host
+## What you need before you add a host
 
-Step through adding a Linux server below. The picture is the Hosts card in the machine bar.
+Polaris uses your own SSH setup. It reads `~/.ssh/config` and uses the keys that you already have. Make sure that these three things are true:
 
-<AddHostFlow />
+- The host has a literal `Host` alias in `~/.ssh/config`. Polaris follows `Include` lines.
+- The alias is its own entry. Polaris skips wildcard patterns, negations and `Match` blocks.
+- `ssh <alias>` works from a terminal on your Mac, with no password prompt.
+
+Polaris never answers password or 2FA prompts. Polaris never writes your SSH keys or your `known_hosts` file.
+
+## Add a remote host
+
+<Figure caption="Adding a Linux server called devbox: pick its SSH alias, Polaris checks the machine, you approve the install, the daemon installs as a user service, and devbox shows as connected.">
+  <AddHostFlow />
+</Figure>
+
+To add a host:
 
 <Steps>
-  <Step>Open Settings → Hosts.</Step>
+  <Step>Open **Settings → Hosts**.</Step>
+  <Step>Choose <Ui>Add a host</Ui>.</Step>
   <Step>Choose the host's alias from the list of SSH aliases.</Step>
-  <Step>Wait while Polaris checks the host. It connects, finds the platform, and looks for a daemon.</Step>
-  <Step>Read the approval card. It shows the platform, the version, the build's SHA-256 and the install path.</Step>
-  <Step>Choose <Ui>Approve and install</Ui>. Choose <Ui>Not now</Ui> to leave the host without a daemon.</Step>
+  <Step>Wait while Polaris checks the host. Polaris connects once, finds the platform and looks for a daemon.</Step>
+  <Step>Read the approval card. The card shows the platform, the daemon version, the SHA-256 of the build and the install path.</Step>
+  <Step>Choose <Ui>Approve and install</Ui>.</Step>
 </Steps>
+
+If you do not want to install now, choose <Ui>Not now</Ui>. The host then stays without a daemon.
 
 Only you can approve a first install. An agent cannot install a daemon on a new host.
 
-## What the install does
+## What the install does on the host
 
-The Desktop App knows the SHA-256 of every daemon build it shipped with. When you approve, it:
+The Desktop App knows the SHA-256 of every daemon build that it shipped with. When you approve the install, the Desktop App does these steps:
 
-1. Gets the build onto the host. A Mac host gets the copy inside the Desktop App, sent over SSH. Another host downloads its build from the release itself; if it cannot, the Desktop App downloads it and sends it over SSH.
-2. Checks the build's SHA-256 on the host.
-3. Runs `polaris install` on the host.
+1. It gets the build onto the host. A Mac host gets the copy inside the Desktop App, over SSH. Another host downloads its build from the release. If that download fails, the Desktop App downloads the build and sends it over SSH.
+2. It checks the SHA-256 of the build on the host.
+3. It runs `polaris install` on the host.
 
-The daemon then runs as a user service, so it starts again after a reboot. It does not need root.
+The daemon then runs as a user service, so it starts again after a reboot. The daemon does not need root.
 
-| Host | User service |
+| Host platform | User service |
 | --- | --- |
 | macOS | A launchd agent |
 | Linux | A `systemd --user` unit |
 
-On Linux, a user service stops when you log out unless linger is on. Turning linger on can need an admin. If it does, the host shows a card with the command, for example `sudo loginctl enable-linger <user>`. Run it on the host, or ask the host's admin to run it.
+On Linux, a user service stops when you log out, unless linger is on. Turning linger on can need an admin. In that case, the host shows a card with the command, for example `sudo loginctl enable-linger <user>`. Run the command on the host, or ask the host's admin to run it.
 
-## Windows and WSL
+## Windows, WSL and Windows hosts
 
-On Windows, Polaris uses WSL 2 distributions as hosts. This support is experimental.
+Windows support is experimental:
 
-- WSL 1 is not supported.
+- On a Windows x64 PC, the Desktop App runs a local daemon for that PC.
 - Windows on Arm has no daemon build yet.
+- On Windows, you can add WSL 2 distributions as hosts. WSL 1 is not supported.
+- A Windows machine can be a remote host over SSH.
 
-If Windows Firewall refuses the connection, the host counts as unreachable and Polaris keeps retrying. See [connection states](/docs/connection-states).
+If Windows Firewall refuses the SSH connection, Polaris counts the host as unreachable and keeps retrying. See [connection states](/docs/connection-states).
 
 ## Upgrades after the first install
 
-Later upgrades need no new approval. When the app has a newer daemon build, it upgrades the host quietly. Agent sessions keep working. See [updates and upgrades](/docs/updates).
+A daemon upgrade needs no new approval. When the Desktop App carries a newer daemon build, it upgrades the host without a prompt. On macOS and Linux, agent sessions keep working during the upgrade. See [updates and upgrades](/docs/updates).
 
-## Trust on a remote host
+## Trust is per host
 
-Trust is per host. Trusting a workspace on your Mac does not trust the same folder on a remote host.
+Trust lets Polaris run a workspace's own code: its language tooling, its formatters and the setup command that a worker's worktree runs. You give trust per host. If you trust a workspace on your Mac, Polaris does not trust the same folder on a remote host.
 
-Trust lets Polaris run the workspace's own code: its language tooling, formatters, and the setup command a worker's worktree runs. A worktree inherits its workspace's trust. A review checkout never does.
+A worktree inherits the trust of its workspace. A review checkout never does.
 
-## Share a host's capacity
+## Limit how much work a host takes
 
-Each host decides how much work it takes at once. Open Settings → Hosts and select the host.
+Each host has its own limits. To change them, open **Settings → Hosts** and select the host.
 
 <Terms>
-  <Term name="Workers at once">The most worker agent sessions this host runs at the same time. Extra tasks wait for a free slot.</Term>
-  <Term name="Resources">Named things on the host that only one job may use at a time, such as a simulator or a benchmark machine. Each has a queue.</Term>
+  <Term name="Workers at once">The maximum number of worker agent sessions that this host runs at the same time. Extra tasks wait for a free slot. The default is one third of the host's CPU cores, and at least one.</Term>
+  <Term name="Resources">Named things on the host that only one job can use at a time, such as a simulator or a benchmark machine. Each resource has a queue.</Term>
 </Terms>
 
-A script can hold a resource while it runs:
+A script can hold a resource while a command runs. The `polaris` command takes a lease on the resource:
 
 ```sh
 polaris lease <name> -- <command>
 ```
 
-The lease ends when the command exits. A lease ends after 30 minutes by default. Settings → Hosts shows who holds each resource, with a <Ui>Release</Ui> button.
+The lease ends when the command exits. A lease that runs past its hold limit (30 minutes by default) shows as overdue. Polaris does not stop the command. **Settings → Hosts** shows who holds each resource, with a <Ui>Release</Ui> button.
 
-Install the `polaris` command from Settings → About.
+To install the `polaris` command, open **Settings → About**.
 
-## Manage a host
+## Host actions in Settings → Hosts
 
-Open the host's <Ui>⋯</Ui> menu in Settings → Hosts.
+Each host has a <Ui>⋯</Ui> menu in **Settings → Hosts** with these actions:
 
 | Action | What it does |
 | --- | --- |
-| <Ui>Retry now</Ui> | Tries to connect again at once. |
-| <Ui>Restart daemon…</Ui> | Restarts the daemon. It asks first only if something would be interrupted. |
-| <Ui>Upgrade daemon</Ui> | Installs the daemon build this app carries. |
-| <Ui>Rename…</Ui> | Changes the name Polaris shows. Your SSH alias stays the same. |
-| <Ui>Remove host…</Ui> | Removes the host from this app. |
+| <Ui>Retry now</Ui> | Tries to connect again immediately. Shown only when the host is not connected. |
+| <Ui>Restart daemon…</Ui> | Restarts the daemon. It asks first only if the restart would interrupt something. |
+| <Ui>Upgrade daemon</Ui> | Installs the daemon build that this Desktop App carries. |
+| <Ui>Rename…</Ui> | Changes the name that Polaris shows. Your SSH alias does not change. |
+| <Ui>Remove host…</Ui> | Removes the host from this Desktop App. |
 
 ## When the host key changes
 
+SSH remembers the key of each host. If the key changes, SSH refuses to connect, and the host shows Needs Attention.
+
 <Callout kind="warning" title="Do not delete the old host key to make the error go away">
-  Check with the host's owner that the key really changed before you edit `known_hosts`. If you remove the old key without checking, you may connect to a machine that is pretending to be your host.
+  Before you edit `known_hosts`, ask the host's owner whether the key really changed. If you remove the old key without asking, you can connect to a machine that pretends to be your host.
 </Callout>
 
-SSH remembers each host's key. If the key changes, SSH refuses to connect, and the host shows Needs Attention.
+A changed key has two possible causes:
 
-A changed key has an innocent cause when the machine was rebuilt or its address moved to a new machine. It can also mean someone is between you and the host. Polaris cannot tell these apart, so it offers no one-click fix. Confirm the new key with the person who runs the host, then update `known_hosts` yourself.
+- The machine was rebuilt, or its address now points to a new machine. This cause is harmless.
+- Someone is between you and the host. This cause is an attack.
+
+Polaris cannot tell these causes apart, so it does not fix the key for you. The card only offers to copy the `ssh-keygen -R <alias>` command. To fix the key:
+
+1. Ask the person who runs the host whether the key changed.
+2. If the owner confirms the change, remove the old key from `known_hosts`.
+3. Connect once with `ssh <alias>` in a terminal, and accept the new key.
+4. Choose <Ui>Retry now</Ui>.
