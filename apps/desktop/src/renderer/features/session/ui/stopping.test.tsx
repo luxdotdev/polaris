@@ -81,6 +81,7 @@ const mount = (model: SessionModel) => {
     backgroundsCommands: false,
     runsShellCommands: false,
     steersAttachments: false,
+    stopsSubagents: true,
     access: { daybreak: "unknown", cvp: "unknown" },
     fetchedAt: at,
   });
