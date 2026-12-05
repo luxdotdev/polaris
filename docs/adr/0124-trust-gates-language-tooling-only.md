@@ -57,7 +57,8 @@ protects nothing.
   repository (one serialized writer), so an automatic grant never overwrites a concurrent decline.
 - Automatic Trust never overrides a decision: when any record already names the directory (by
   its real path, under any Workspace id, as with an alias path or a removed and re-registered
-  Workspace), it stands and nothing is granted.
+  Workspace), it stands and nothing is granted. A record that can't be read or decoded may hold
+  a decision, so it blocks the grant too; the Workspace stays undecided and the Daemon logs it.
 - A retried registration (the same command id) runs the grant again, so a failed write is repaired;
   until then the Workspace is undecided and the Editor asks.
 - Older Daemons drop the unknown key and register the directory untrusted, so no capability gates it.

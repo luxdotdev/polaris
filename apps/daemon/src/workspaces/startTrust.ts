@@ -5,6 +5,7 @@
 import type { Actor, Workspace, WorkspaceOrigin } from "@polaris/protocol";
 import { Context, Effect, Layer, Option, Predicate } from "effect";
 import { HostLanguageEnvironment } from "../languages/composition/environment.ts";
+import type { ClaimOutcome } from "../languages/trust/index.ts";
 
 /** Who registered it, as the Engine saw the command. */
 export interface Registrant {
@@ -25,7 +26,7 @@ export const startsTrusted = ({ origin, actor, agentSessionId }: Registrant): bo
 
 const writer = (environment: HostLanguageEnvironment["Service"]) => {
   // Loaded on the first trusted registration: Daemon startup keeps the language modules out.
-  let recorder: Promise<(workspace: Workspace) => Promise<void>> | null = null;
+  let recorder: Promise<(workspace: Workspace) => Promise<ClaimOutcome>> | null = null;
 
   const write = async (workspace: Workspace) => {
     recorder ??= import("./record.ts").then(({ startTrustRecorder }) =>
@@ -33,7 +34,7 @@ const writer = (environment: HostLanguageEnvironment["Service"]) => {
     );
 
     try {
-      await (
+      return await (
         await recorder
       )(workspace);
     } catch (error) {
@@ -46,6 +47,14 @@ const writer = (environment: HostLanguageEnvironment["Service"]) => {
   return {
     record: (workspace: Workspace) =>
       Effect.tryPromise(() => write(workspace)).pipe(
+        Effect.flatMap((outcome) =>
+          outcome === "unreadable"
+            ? Effect.logWarning(
+                "a Trust record can't be read; the new Workspace stays undecided",
+                workspace.path
+              )
+            : Effect.void
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("couldn't record Trust for a new Workspace", cause)
         )

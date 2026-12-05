@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Actor,
@@ -108,8 +108,22 @@ const helpers = (
       return [...(yield* store.model).workspaces.values()].find((w) => w.path === path)!;
     });
 
+  const trustFiles = () => {
+    const directory = trustDirectory(daemonRoot);
+
+    return readdirSync(directory).map((file) => join(directory, file));
+  };
+
   return {
     repo: () => fakeRepo(root),
+    /** Breaks every stored Trust record the way a disk or an old Daemon might. */
+    breakRecords: (how: "corrupt" | "unreadable") =>
+      Effect.sync(() => {
+        for (const file of trustFiles()) {
+          if (how === "corrupt") writeFileSync(file, "{ not json");
+          else chmodSync(file, 0o000);
+        }
+      }),
     /** Trust writes fail while the private directory is read-only; reads still find nothing. */
     writable: (on: boolean) => Effect.sync(() => chmodSync(daemonRoot, on ? 0o700 : 0o500)),
     register,
@@ -179,6 +193,23 @@ test("a cloned alias of a declined directory grants nothing, and the decline sta
 
   expect(found).toEqual(["declined", "undecided"]);
 });
+
+test.each(["corrupt", "unreadable"] as const)(
+  "a %s earlier record stops a cloned alias from being trusted",
+  async (how) => {
+    const found = await host((h) =>
+      Effect.gen(function* () {
+        const path = h.repo();
+        yield* h.decline(yield* h.register(path));
+        yield* h.breakRecords(how);
+
+        return yield* h.decision(yield* h.register(`${path}/.`, { origin: "cloned" }));
+      })
+    );
+
+    expect(found).toBe("undecided");
+  }
+);
 
 test("removing a declined Workspace and registering it again as cloned grants nothing", async () => {
   const found = await host((h) =>

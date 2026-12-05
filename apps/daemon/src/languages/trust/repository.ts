@@ -9,13 +9,16 @@ import { readJson } from "../discovery/files.ts";
 /** Where a Daemon keeps its Trust records under its private directory `root`. */
 export const trustDirectory = (root: string) => join(root, "language-trust");
 
+/** `decided`: a record names the root. `unreadable`: a record can't be read, so one might. */
+export type ClaimOutcome = "claimed" | "decided" | "unreadable";
+
 /** A file repository that can also grant Trust to a directory nobody has decided on yet. */
 export interface FileTrustRepository extends TrustRepository {
   /**
-   * Writes `record` (revision 1) only when no record, under any scope, names its canonical root;
-   * false when one does. Runs in the same queue as `compareAndSet`.
+   * Writes `record` (revision 1) only when every record reads and none, under any scope, names
+   * its canonical root. Runs in the same queue as `compareAndSet`.
    */
-  claimUndecidedRoot(record: TrustRecord): Promise<boolean>;
+  claimUndecidedRoot(record: TrustRecord): Promise<ClaimOutcome>;
 }
 
 const shared = new Map<string, FileTrustRepository>();
@@ -82,7 +85,7 @@ export function createFileTrustRepository(directory: string): FileTrustRepositor
     return true;
   }
 
-  /** Every record's canonical root; files that don't decode name no decision. */
+  /** Every record's canonical root, or null when one can't be read: it may hold a decision. */
   async function roots() {
     const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
@@ -100,15 +103,19 @@ export function createFileTrustRepository(directory: string): FileTrustRepositor
         )
     );
 
-    return new Set(
-      decoded.flatMap((record) => Option.toArray(Option.map(record, (r) => r.canonicalRoot)))
-    );
+    if (!decoded.every(Option.isSome)) return null;
+
+    return new Set(decoded.map((record) => record.value.canonicalRoot));
   }
 
-  async function claim(record: TrustRecord) {
-    if ((await roots()).has(record.canonicalRoot)) return false;
+  async function claim(record: TrustRecord): Promise<ClaimOutcome> {
+    const known = await roots();
 
-    return write(record, 0);
+    if (known === null) return "unreadable";
+
+    if (known.has(record.canonicalRoot)) return "decided";
+
+    return (await write(record, 0)) ? "claimed" : "decided";
   }
 
   function compareAndSet(record: TrustRecord, expectedRevision: number) {
@@ -119,7 +126,7 @@ export function createFileTrustRepository(directory: string): FileTrustRepositor
     return queued(() => claim(Schema.decodeUnknownSync(TrustRecord)(record)));
   }
 
-  function queued(run: () => Promise<boolean>) {
+  function queued<A>(run: () => Promise<A>): Promise<A> {
     if (pending >= 32)
       return Promise.reject(
         new LanguageError({

@@ -2,6 +2,7 @@
 import { realpath } from "node:fs/promises";
 import { type HostId, LanguageTrust, LanguageTrustScope, type Workspace } from "@polaris/protocol";
 import {
+  type ClaimOutcome,
   type FileTrustRepository,
   sharedFileTrustRepository,
   TrustRecord,
@@ -16,10 +17,10 @@ export const recordStartTrust = async (
   repository: FileTrustRepository,
   hostId: HostId,
   workspace: Workspace
-): Promise<void> => {
+): Promise<ClaimOutcome> => {
   const scope = LanguageTrustScope.cases.Workspace.make({ hostId, workspaceId: workspace.id });
 
-  await repository.claimUndecidedRoot(
+  return repository.claimUndecidedRoot(
     TrustRecord.make({
       canonicalRoot: await realpath(workspace.path),
       trust: LanguageTrust.make({

@@ -24,7 +24,7 @@ export {
   trustDirectory,
 } from "./repository.ts";
 
-export type { FileTrustRepository } from "./repository.ts";
+export type { ClaimOutcome, FileTrustRepository } from "./repository.ts";
 
 export { ExecutionTrustService } from "./service.ts";
 
