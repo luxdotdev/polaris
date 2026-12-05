@@ -13,6 +13,7 @@ import {
   startedOf,
   startLoopCommand,
 } from "./process.ts";
+import { endOf, groupTest, heldDescribe, heldTest, KILLED, spawnedWith } from "./shell.testing.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-record-")));
 
@@ -59,10 +60,6 @@ const gone = async (pid: number) => {
   return startedOf(pid) === null;
 };
 
-/** How many processes on this Host carry `text` in their command line. */
-const spawnedWith = (text: string) =>
-  Bun.spawnSync(["pgrep", "-f", text]).stdout.toString().split("\n").filter(Boolean).length;
-
 describe("a run is recorded before anything is spawned", () => {
   test.each([
     ["refused", (): Effect.Effect<boolean, string> => Effect.succeed(false)],
@@ -94,7 +91,7 @@ describe("a run is recorded before anything is spawned", () => {
   });
 });
 
-describe("a run's process is recorded before its command runs", () => {
+heldDescribe("a run's process is recorded before its command runs", () => {
   test("the command waits for the record, then runs and is read", async () => {
     const marker = join(dir, "ordered");
 
@@ -224,7 +221,7 @@ describe("what a restart may signal of a recorded run", () => {
     try {
       expect(await settleLoopRun(recordOf(child.pid))).toBe("ended");
       await child.exited;
-      expect(child.signalCode).toBe("SIGKILL");
+      expect(endOf(child)).toBe(KILLED);
     } finally {
       child.kill("SIGKILL");
     }
@@ -245,7 +242,7 @@ describe("what a restart may signal of a recorded run", () => {
     }
   });
 
-  test("a root that is gone leaves its process group alone", async () => {
+  groupTest("a root that is gone leaves its process group alone", async () => {
     // The root starts a child in its own group, says its pid, and waits to be told to leave.
     const root = Bun.spawn(["/bin/sh", "-c", "sleep 30 & echo $!; read _"], {
       detached: true,
@@ -391,7 +388,7 @@ describe("a restart signals only while the recorded root is still that process",
   });
 });
 
-test("a held process that is never let run is ended by its stop", async () => {
+heldTest("a held process that is never let run is ended by its stop", async () => {
   const marker = join(dir, "stopped");
   const run = startLoopCommand({ command: `touch ${marker}`, cwd: dir, timeoutMs: 10_000 });
 
@@ -403,7 +400,7 @@ test("a held process that is never let run is ended by its stop", async () => {
   expect(existsSync(marker)).toBe(false);
 });
 
-describe("letting a held command run can fail", () => {
+heldDescribe("letting a held command run can fail", () => {
   test("a process that could not be told to run is ended, and the check reads as not run", async () => {
     const marker = join(dir, "unreleased");
     let pid = 0;
