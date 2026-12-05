@@ -55,11 +55,6 @@ export interface PullRequestFetch {
   readonly baseCommit: string;
   /** Fetch full history (`--unshallow`): only when the user asked for it. */
   readonly unshallow: boolean;
-  /**
-   * The user trusts the Workspace on this Host: its own ssh command, git proxy and
-   * credential helpers authenticate the fetch. Untrusted, only the Host's run.
-   */
-  readonly trusted: boolean;
   /** `DEEPEN_STEPS` unless a test sets them. */
   readonly deepenSteps?: ReadonlyArray<number>;
   readonly timeoutMs?: number;
@@ -125,8 +120,7 @@ const runFetch = async (
   }
 ): Promise<GitResult> => {
   const gitOptions: GitOptions = {
-    config: fetch.trusted ? "trusted-fetch" : "safe",
-    env: { GIT_SSH_COMMAND: await batchSshCommand(fetch.repoPath, fetch.trusted) },
+    env: { GIT_SSH_COMMAND: await batchSshCommand(fetch.repoPath, false) },
     timeoutMs: options.timeoutMs,
   };
 

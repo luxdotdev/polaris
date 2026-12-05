@@ -14,7 +14,7 @@ import { TraceStore } from "../traces/storeService.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { traceReceiver, type ReceiverOptions } from "../traces/receiver.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { ApprovalPolicy, WorkspaceTrust } from "../services.ts";
+import { ApprovalPolicy } from "../services.ts";
 import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
 
 import type { TraceSettings } from "../traces/settings.ts";
@@ -32,7 +32,7 @@ class TraceImplementation extends Context.Service<
 export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
   Layer.fromBuild((memoMap, scope) =>
     Effect.gen(function* () {
-      const context = yield* Effect.context<EventStore | ApprovalPolicy | WorkspaceTrust>();
+      const context = yield* Effect.context<EventStore | ApprovalPolicy>();
 
       let availability: TraceAvailability = TraceAvailability.cases.Unavailable.make({
         code: "starting",

@@ -74,13 +74,16 @@
     ]
   },
   "trust-is-per-host": {
-    "hash": "4d6340bad0904db3",
+    "hash": "87bc28e82e09f136",
     "questions": [
-      "trusted folder on my mac but not on the server",
-      "why does it ask me to trust the workspace again on another machine",
-      "does a worktree need to be trusted separately",
-      "review checkout not trusted",
-      "formatter won't run on remote machine"
+      "do i have to trust a folder again on another machine",
+      "why are plugins not working on my remote host",
+      "formatter not running on remote server",
+      "what does trusting a folder do",
+      "do constellations need trust",
+      "does a worktree need trust separately",
+      "i trusted it on my mac but not on the remote",
+      "is trust needed for worktree setup or reviews"
     ]
   },
   "limit-how-much-work-a-host-takes": {
