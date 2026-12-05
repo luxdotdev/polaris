@@ -15,7 +15,7 @@ import { clientPlatform } from "../../../shared/platform.ts";
 import { polaris } from "../bridge.ts";
 import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
-import { linkToOpen } from "./links.ts";
+import { linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
@@ -151,6 +151,9 @@ const monoFamily = () => {
   return `"SF Mono", SFMono-Regular, ${token === "" ? "ui-monospace, Menlo" : token}, "Symbols Nerd Font Mono", monospace`;
 };
 
+/** One hint for every terminal: only one link is under the pointer at a time. */
+const hint = linkHinter(clientPlatform);
+
 const create = (hostKey: string, terminalId: string): Instance => {
   const term = new Terminal({
     allowProposedApi: true,
@@ -168,7 +171,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
     fontWeight: 400,
     fontWeightBold: 500,
     theme: terminalTheme(),
-    linkHandler: { activate: openLink },
+    linkHandler: { activate: openLink, ...hint },
   });
 
   const fit = new FitAddon();
@@ -177,7 +180,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
   element.className = "h-full w-full";
   term.loadAddon(fit);
   term.loadAddon(new Unicode11Addon());
-  term.loadAddon(new WebLinksAddon(openLink));
+  term.loadAddon(new WebLinksAddon(openLink, hint));
   term.unicode.activeVersion = "11";
 
   const inst: Instance = {
