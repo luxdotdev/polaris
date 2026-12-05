@@ -1,0 +1,127 @@
+{
+  "": {
+    "hash": "18bc6e5793b8ba77",
+    "questions": [
+      "list of keyboard shortcuts",
+      "most useful hotkeys to learn first",
+      "change a keybinding",
+      "how do i see all shortcuts in the app",
+      "rebind a key combination",
+      "do everything without the mouse"
+    ]
+  },
+  "shortcuts-that-change-with-the-view": {
+    "hash": "5ef2002f64342da1",
+    "questions": [
+      "why does cmd s do different things",
+      "cmd s does nothing in the agent view",
+      "same shortcut different action per screen",
+      "browser intercepts cmd n on the docs page",
+      "context dependent hotkeys"
+    ]
+  },
+  "shortcuts-for-views-and-windows": {
+    "hash": "7fe46995b0f3fd82",
+    "questions": [
+      "switch between review and editor with keyboard",
+      "open command palette shortcut",
+      "hide the right side panel",
+      "toggle the terminal",
+      "pressing k doesn't open the jump menu",
+      "switch project with number keys",
+      "open settings hotkey"
+    ]
+  },
+  "shortcuts-for-agent-sessions": {
+    "hash": "96de60b25e1434fa",
+    "questions": [
+      "go to next agent with keyboard",
+      "new chat hotkey",
+      "search text in the conversation",
+      "scroll to latest message shortcut",
+      "focus the message box",
+      "navigate back and forward between sessions"
+    ]
+  },
+  "shortcuts-for-turns-and-approvals": {
+    "hash": "5a54888a48ca7aab",
+    "questions": [
+      "approve with keyboard",
+      "stop the agent hotkey",
+      "new line in the message box without sending",
+      "deny a permission request shortcut",
+      "which approval does the shortcut answer when there are several",
+      "send command to background",
+      "queue message instead of steering"
+    ]
+  },
+  "shortcuts-in-review": {
+    "hash": "7bd3440b8879a85b",
+    "questions": [
+      "next tab in review keyboard",
+      "accept changes with keyboard",
+      "jump to a review in the queue",
+      "review navigation hotkeys"
+    ]
+  },
+  "shortcuts-in-edit": {
+    "hash": "cd294894d5b1101b",
+    "questions": [
+      "quick open file shortcut",
+      "search across all files",
+      "format document hotkey",
+      "toggle word wrap",
+      "restart language server",
+      "markdown preview shortcut",
+      "jump to next change in diff",
+      "generate commit message shortcut"
+    ]
+  },
+  "shortcuts-for-tab-completion": {
+    "hash": "8c881c132927fe70",
+    "questions": [
+      "accept suggestion one word at a time",
+      "dismiss the inline suggestion",
+      "accept autocomplete with tab",
+      "reject the code prediction"
+    ]
+  },
+  "shortcuts-in-data": {
+    "hash": "1a79fe3c9f770b0f",
+    "questions": [
+      "new sql query tab shortcut",
+      "commit table edits with keyboard",
+      "send selected rows to the agent hotkey",
+      "database view shortcuts"
+    ]
+  },
+  "shortcuts-in-traces": {
+    "hash": "73525e55eea931a8",
+    "questions": [
+      "add a trace to the chat with keyboard",
+      "send trace to agent shortcut",
+      "traces view hotkeys",
+      "share the selected trace with the agent"
+    ]
+  },
+  "shortcuts-in-requests": {
+    "hash": "df115341abfa0d3d",
+    "questions": [
+      "send http request shortcut",
+      "save request hotkey",
+      "new api request keyboard",
+      "requests view shortcuts"
+    ]
+  },
+  "shortcuts-that-differ-on-windows": {
+    "hash": "c31a39d6f20fefed",
+    "questions": [
+      "keyboard shortcuts on windows",
+      "what is ctrl instead of cmd",
+      "switch view on windows pc",
+      "next session hotkey windows",
+      "close other tabs on windows no shortcut",
+      "windows equivalent of option key"
+    ]
+  }
+}

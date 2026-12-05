@@ -1,0 +1,84 @@
+{
+  "": {
+    "hash": "aab742159a42ac95",
+    "questions": [
+      "is there an iphone app",
+      "approve agent commands from my phone",
+      "check on agents while away from my desk",
+      "do agents run on the phone",
+      "mobile app overview"
+    ]
+  },
+  "what-the-mobile-app-is": {
+    "hash": "efbf95c0b9cf51b7",
+    "questions": [
+      "what can i do with the phone app",
+      "can i edit code on my phone",
+      "is approving from the phone the same as from the mac",
+      "start a new agent from my iphone",
+      "does the phone app need the same wifi",
+      "lock screen live activity agent count"
+    ]
+  },
+  "a-day-with-the-mobile-app": {
+    "hash": "34de4f0e7a06549b",
+    "questions": [
+      "example of using the phone app day to day",
+      "why am i not getting phone notifications while on my mac",
+      "when does my phone start getting alerts",
+      "dictate instructions to an agent on the go",
+      "approve a command from a notification",
+      "how long until i count as away"
+    ]
+  },
+  "what-you-can-do-on-the-phone-and-what-needs-the-mac": {
+    "hash": "38c2f56e62047fc2",
+    "questions": [
+      "can i add a server from my phone",
+      "can i use a terminal on mobile",
+      "review pull requests on iphone",
+      "fork a session from the phone",
+      "what features are missing on mobile",
+      "attach a photo to a message on my phone",
+      "set up voice transcription key"
+    ]
+  },
+  "supported-devices": {
+    "hash": "259c65bc91c7f9cb",
+    "questions": [
+      "is there an android app",
+      "how do i get the ios app",
+      "testflight invite",
+      "foldable iphone layout",
+      "ipad support"
+    ]
+  },
+  "appearance-and-motion": {
+    "hash": "8b578ee341e1729c",
+    "questions": [
+      "dark theme on the phone app",
+      "change mobile app theme",
+      "turn off animations on iphone",
+      "reduce motion in the app",
+      "navy theme"
+    ]
+  },
+  "in-this-section": {
+    "hash": "2264657fde9aab27",
+    "questions": [
+      "mobile docs index",
+      "phone notifications and widgets docs",
+      "start and steer sessions from phone",
+      "review on the go"
+    ]
+  },
+  "related-pages": {
+    "hash": "a2ef951574c0d72d",
+    "questions": [
+      "how approvals work",
+      "see sessions shared by teammates",
+      "how polaris architecture works",
+      "more about needs you"
+    ]
+  }
+}

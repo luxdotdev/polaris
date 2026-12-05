@@ -1,0 +1,110 @@
+{
+  "": {
+    "hash": "dc11e80664e9b4c3",
+    "questions": [
+      "start agent from my phone",
+      "use polaris on iphone to give agent work",
+      "talk to agent by voice on mobile",
+      "send screenshot to agent from phone"
+    ]
+  },
+  "start-an-agent-session": {
+    "hash": "d6f528e5525023af",
+    "questions": [
+      "new chat on phone",
+      "how to start agent on iphone",
+      "nothing happens after tapping new",
+      "when does the session actually start on mobile",
+      "begin a task from the mobile app"
+    ]
+  },
+  "what-the-new-agent-session-uses-by-default": {
+    "hash": "2efff1d07ea44f2e",
+    "questions": [
+      "which project does a new phone session pick",
+      "why did it start in plan mode",
+      "default model on mobile new session",
+      "phone picked wrong permission mode",
+      "mobile remembers last harness"
+    ]
+  },
+  "change-the-workspace-the-harness-or-the-model": {
+    "hash": "482f36e58ae8e260",
+    "questions": [
+      "switch project on phone before sending",
+      "pick a different model on mobile",
+      "use a separate branch from the phone",
+      "can't select project on disconnected machine",
+      "change effort level on iphone",
+      "run in a new worktree from mobile"
+    ]
+  },
+  "if-no-harness-is-ready": {
+    "hash": "71e694e426cbef20",
+    "questions": [
+      "claude code needs sign in on phone",
+      "codex too old error on mobile",
+      "opencode not installed",
+      "no agent available to start",
+      "check again after installing harness"
+    ]
+  },
+  "drafts": {
+    "hash": "308ed6ede57ccd4b",
+    "questions": [
+      "does the phone keep my unsent message",
+      "continue typing on desktop what i started on phone",
+      "lost my draft",
+      "draft per project on mobile"
+    ]
+  },
+  "what-send-does-in-the-composer": {
+    "hash": "a7fc6ada60e0e36f",
+    "questions": [
+      "what does the send button do while agent is working",
+      "send button turned into stop",
+      "can't send message answer the request above",
+      "placeholder text meaning in composer",
+      "what is the ring next to the model chip"
+    ]
+  },
+  "steer-a-running-turn-or-queue-a-follow-up": {
+    "hash": "7ab16d4519f0c6e3",
+    "questions": [
+      "send message after the agent finishes",
+      "interrupt agent with new instructions mid task",
+      "queue a follow up on phone",
+      "queue button missing",
+      "change agent direction while it works"
+    ]
+  },
+  "dictate-a-message": {
+    "hash": "6b3937abfb8dbfcb",
+    "questions": [
+      "voice input not working no deepgram key",
+      "speak to the agent",
+      "set up speech to text",
+      "how long can i dictate",
+      "polaris voice key set"
+    ]
+  },
+  "attach-photos-and-files": {
+    "hash": "a24fc2bc5b0e4c17",
+    "questions": [
+      "send a photo to the agent",
+      "paste screenshot into chat on phone",
+      "attachment waiting until turn ends",
+      "why don't my attachments show on desktop",
+      "upload file from iphone"
+    ]
+  },
+  "related-pages": {
+    "hash": "a340150bb0cd830a",
+    "questions": [
+      "mobile home screen docs",
+      "composer docs",
+      "first session guide",
+      "mobile settings"
+    ]
+  }
+}

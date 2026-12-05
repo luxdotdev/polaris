@@ -1,0 +1,119 @@
+{
+  "": {
+    "hash": "7897648165e8925b",
+    "questions": [
+      "run agents on my linux server",
+      "keep agents working when my laptop is closed",
+      "connect polaris to a remote machine over ssh",
+      "use a cloud vm for agents",
+      "can i add another mac as a machine"
+    ]
+  },
+  "when-to-add-a-remote-host": {
+    "hash": "7d02b3a1a457121c",
+    "questions": [
+      "why would i run agents on a separate server",
+      "my mac gets slow with several agents building",
+      "agents need a gpu on another machine",
+      "run agents on linux since that's what we deploy to",
+      "do agents keep going while i travel"
+    ]
+  },
+  "what-you-need-before-you-add-a-host": {
+    "hash": "cf915858efd9244a",
+    "questions": [
+      "my server doesn't show up in the ssh list",
+      "does it work with password ssh login",
+      "ssh config requirements",
+      "wildcard host entry in ssh config not detected",
+      "does polaris touch my ssh keys or known_hosts",
+      "2fa prompt when connecting to server"
+    ]
+  },
+  "add-a-remote-host": {
+    "hash": "37d7cd83cde36987",
+    "questions": [
+      "how do i add my dev box",
+      "steps to connect a new server",
+      "install polaris on a remote machine",
+      "skip installing on the server for now",
+      "can an agent set up a new machine by itself",
+      "what is the approval card before install"
+    ]
+  },
+  "what-the-install-does-on-the-host": {
+    "hash": "85c2c4e52e8af5ce",
+    "questions": [
+      "does the install need root or sudo",
+      "daemon stops when i log out of linux",
+      "enable linger command",
+      "does it start again after the server reboots",
+      "how is the downloaded build verified",
+      "server has no internet access during install",
+      "systemd user service for polaris"
+    ]
+  },
+  "windows-wsl-and-windows-hosts": {
+    "hash": "c17d0f5a5bf296d2",
+    "questions": [
+      "does polaris work on windows",
+      "use wsl as a machine",
+      "windows arm support",
+      "windows firewall blocks ssh connection",
+      "wsl 1 not working",
+      "connect to a windows pc over ssh"
+    ]
+  },
+  "upgrades-after-the-first-install": {
+    "hash": "14979666e37471c3",
+    "questions": [
+      "do i need to approve every server upgrade",
+      "server got upgraded without asking",
+      "do agents stop during an upgrade",
+      "how does the remote daemon get updated"
+    ]
+  },
+  "trust-is-per-host": {
+    "hash": "4d6340bad0904db3",
+    "questions": [
+      "trusted folder on my mac but not on the server",
+      "why does it ask me to trust the workspace again on another machine",
+      "does a worktree need to be trusted separately",
+      "review checkout not trusted",
+      "formatter won't run on remote machine"
+    ]
+  },
+  "limit-how-much-work-a-host-takes": {
+    "hash": "522c93e90ec00d14",
+    "questions": [
+      "limit how many agents run on one machine",
+      "too many workers overload my server",
+      "only one job should use the simulator at a time",
+      "polaris lease command",
+      "lease shows overdue",
+      "release a stuck resource lock",
+      "default number of parallel workers"
+    ]
+  },
+  "host-actions-in-settings-hosts": {
+    "hash": "614a7ab4a95f80b8",
+    "questions": [
+      "restart the daemon on my server",
+      "remove a machine from polaris",
+      "rename a server in the app",
+      "reconnect to a host right away",
+      "manually upgrade the daemon on a machine"
+    ]
+  },
+  "when-the-host-key-changes": {
+    "hash": "d282bc6de9003322",
+    "questions": [
+      "remote host identification has changed error",
+      "host shows needs attention after server rebuild",
+      "should i delete the line from known_hosts",
+      "ssh refuses to connect key changed",
+      "is a changed host key an attack",
+      "fix host key mismatch"
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tuning, defaultTuning } from "../src/bm25";
-import { assemble, readPages, siteOrigin } from "../src/build";
+import { assemble, readAllQuestions, readPages, siteOrigin } from "../src/build";
 import { fromJson, search } from "../src/index";
 import { porterStem } from "../src/porter";
 import { type Question, questions } from "../src/questions";
@@ -14,6 +14,8 @@ const root = join(import.meta.dirname, "../../..");
 const pages = await readPages(join(root, "apps/site/content/docs"), siteOrigin);
 
 const glossary = await readFile(join(root, "CONTEXT.md"), "utf8");
+
+const written = await readAllQuestions(pages);
 
 /** The first round's suffix rules, kept here only as the baseline. */
 const lightStem: Stemmer = (word) => {
@@ -32,35 +34,21 @@ type Step = {
   readonly name: string;
   readonly tuning: Tuning;
   readonly synonyms: boolean;
-  readonly share?: number;
+  readonly questions: boolean;
 };
 
-const firstRound = {
-  ...defaultTuning,
-  stem: lightStem,
-  weights: { ...defaultTuning.weights, pairs: 0 },
-  introBoost: 1,
-};
+const noQuestions = { ...defaultTuning.weights, questions: 0 };
+
+const firstRound = { ...defaultTuning, stem: lightStem, weights: noQuestions };
 
 const porter = { ...firstRound, stem: porterStem };
 
-const weakPage = {
-  ...porter,
-  weights: { ...porter.weights, title: 1, keywords: 0.7, description: 0.3 },
-};
-
-const intro = { ...weakPage, introBoost: 1.2 };
-
-const bigram = { ...porter, weights: { ...porter.weights, pairs: 0.3 } };
-
 const steps: readonly Step[] = [
-  { name: "plain BM25 (first-round stems, no synonyms)", tuning: firstRound, synonyms: false },
-  { name: "+ Porter stemmer", tuning: porter, synonyms: false },
-  { name: "+ glossary and everyday synonyms", tuning: porter, synonyms: true },
-  { name: "+ weaker page fields", tuning: weakPage, synonyms: true },
-  { name: "+ intro boost", tuning: intro, synonyms: true },
-  { name: "+ bigram field (0.3), page fields and intro as before", tuning: bigram, synonyms: true },
-  { name: "shipped defaults", tuning: defaultTuning, synonyms: true },
+  { name: "plain BM25 (first-round stems)", tuning: firstRound, synonyms: false, questions: false },
+  { name: "+ Porter stemmer", tuning: porter, synonyms: false, questions: false },
+  { name: "+ CONTEXT.md synonyms", tuning: porter, synonyms: true, questions: false },
+  { name: "+ questions field", tuning: defaultTuning, synonyms: true, questions: true },
+  { name: "questions field, no synonyms", tuning: defaultTuning, synonyms: false, questions: true },
 ];
 
 const sets = {
@@ -71,7 +59,7 @@ const sets = {
 } satisfies Record<string, readonly Question[]>;
 
 function score(step: Step, set: readonly Question[]): string {
-  const parts = assemble(pages, glossary, step.tuning.stem, step.share);
+  const parts = assemble(pages, glossary, step.questions ? written : {}, step.tuning.stem);
   const json = { format: 2 as const, version: "", commit: "", origin: siteOrigin, pages, ...parts };
   const bundle = fromJson(step.synonyms ? json : { ...json, synonyms: {} }, step.tuning);
   let hits = 0;

@@ -1,0 +1,594 @@
+{
+  "": {
+    "hash": "001e39d1d9828d85",
+    "questions": [
+      "list of polaris tools my agent can call",
+      "mcp tools reference",
+      "what tools does the agent get from polaris",
+      "tool inputs and error codes for agents",
+      "polaris mcp server documentation"
+    ]
+  },
+  "how-an-agent-gets-the-server": {
+    "hash": "1d8c740ba350a583",
+    "questions": [
+      "how does codex connect to polaris tools",
+      "is the mcp endpoint secured with a token",
+      "why does my reviewer session have no polaris tools",
+      "when is an agent's tool access revoked",
+      "max request size for the mcp endpoint",
+      "can an agent call tools as another session"
+    ]
+  },
+  "catalogs": {
+    "hash": "8aa429fd21051d74",
+    "questions": [
+      "which tools does a worker get vs the lead",
+      "error E-START-FIRST",
+      "why is visualize missing from my agent's tools",
+      "tools available to a normal session",
+      "what can an inspector call",
+      "when do developer tools show up"
+    ]
+  },
+  "all-tools": {
+    "hash": "8e7773e5a2da805b",
+    "questions": [
+      "table of every tool and who has it",
+      "which tools run without asking in plan mode",
+      "which tools are read only",
+      "which tools accept an idempotency key",
+      "is execute destructive"
+    ]
+  },
+  "results-and-errors": {
+    "hash": "c000f9c13c275557",
+    "questions": [
+      "what does a tool error look like",
+      "E-INPUT unknown field refused",
+      "E-UNAVAILABLE or E-NOT-READY meaning",
+      "structuredContent shape on failure",
+      "what is the Next: line in tool results",
+      "E-SESSION session not on this host"
+    ]
+  },
+  "retries-and-requestid": {
+    "hash": "f2fe6558db75858e",
+    "questions": [
+      "will retrying a tool call do it twice",
+      "idempotency key for agent tools",
+      "duplicate call within five minutes",
+      "retry after daemon restart",
+      "when should an agent reuse requestId"
+    ]
+  },
+  "history": {
+    "hash": "df4e7156dc502017",
+    "questions": [
+      "agent forgot earlier context after compaction",
+      "let an agent read past conversations",
+      "E-AMBIGUOUS session name",
+      "refer to a session by id prefix or title",
+      "E-NOT-FOUND no session matches"
+    ]
+  },
+  "sessions": {
+    "hash": "4680cd33ccac3a20",
+    "questions": [
+      "can an agent start another agent",
+      "agent sends a message to another session",
+      "list running sessions from a tool",
+      "start a session on a new worktree from the agent",
+      "stop another session's turn",
+      "E-SESSION-ACTION refused"
+    ]
+  },
+  "search_history": {
+    "hash": "1b89b3ee4f161c6d",
+    "questions": [
+      "search old chats for a word",
+      "find which turn mentioned an error",
+      "search across all sessions on the host",
+      "is history search regex",
+      "how many turns does history search read"
+    ]
+  },
+  "read_history": {
+    "hash": "011aa8dfd1557c0f",
+    "questions": [
+      "read the last few turns of a session",
+      "open a specific turn by id",
+      "read history character limit",
+      "agent read another session's transcript"
+    ]
+  },
+  "origins": {
+    "hash": "76d9ef184a083654",
+    "questions": [
+      "which agent wrote these lines",
+      "find the session that made a commit",
+      "blame code to an agent conversation",
+      "why do some lines have no origin",
+      "who wrote this file, agent or me"
+    ]
+  },
+  "session-tools": {
+    "hash": "b0bc804c486fc615",
+    "questions": [
+      "tools for waiting, notifications and secrets",
+      "session-level tools every agent has",
+      "how an agent notifies me or asks for a password",
+      "agent tools that don't belong to a constellation"
+    ]
+  },
+  "wait_for_command": {
+    "hash": "4f4876565dcc14a3",
+    "questions": [
+      "agent keeps polling a background command",
+      "wait until a background job finishes",
+      "why does wait time out after 50 seconds",
+      "codex tool timeout 60 seconds",
+      "get the output of a long running command"
+    ]
+  },
+  "notify": {
+    "hash": "d98910d855c89e7c",
+    "questions": [
+      "agent sends me a push notification",
+      "notify my phone when the agent is done",
+      "E-RATE notification too fast",
+      "how often can an agent notify",
+      "notification title length limit"
+    ]
+  },
+  "request_secret": {
+    "hash": "fc378202dd361b05",
+    "questions": [
+      "agent needs an api key without seeing it",
+      "how does an agent ask for a password",
+      "secret request timed out",
+      "where is the secret saved and for how long",
+      "E-NO-TURN when requesting secret",
+      "can the agent read the value i typed"
+    ]
+  },
+  "visualize": {
+    "hash": "fa4ff21ebbd617aa",
+    "questions": [
+      "agent draws a chart in the conversation",
+      "E-VISUAL-EXTERNAL-URL",
+      "max size of an html visualization",
+      "update an earlier visualization",
+      "why was my visualization rejected",
+      "full html document not allowed"
+    ]
+  },
+  "host-and-client-settings": {
+    "hash": "5a984dfeb00dbf50",
+    "questions": [
+      "can an agent change polaris settings",
+      "tools for host and app settings",
+      "agent reads my preferences",
+      "settings tool overview"
+    ]
+  },
+  "settings": {
+    "hash": "4d14d40f95ff55a6",
+    "questions": [
+      "let an agent change a setting",
+      "NotGranted when agent sets a setting",
+      "undo a setting the agent changed",
+      "userOnly setting can't be changed by agent",
+      "list all host settings from a tool"
+    ]
+  },
+  "profiles": {
+    "hash": "79da8994189152fc",
+    "questions": [
+      "cpu profiling tools for agents",
+      "can the agent profile my app",
+      "profiler tool section",
+      "performance recording from an agent"
+    ]
+  },
+  "profile": {
+    "hash": "eca0b8f825bc62e6",
+    "questions": [
+      "profile a node script with an agent",
+      "flame graph of a bun command",
+      "attach profiler to running node process",
+      "E-PROFILE-UNAVAILABLE",
+      "why was profiling my process refused",
+      "does the profiler open a network port"
+    ]
+  },
+  "data": {
+    "hash": "2b89fbded1780e9a",
+    "questions": [
+      "let my agent query the database",
+      "agent waiting on database approval",
+      "E-DATA-DENIED",
+      "E-DATA-TIMEOUT query took too long",
+      "are database passwords shown to the agent",
+      "pending true approvalId from a database tool"
+    ]
+  },
+  "data_sources": {
+    "hash": "2202b7a3279d7295",
+    "questions": [
+      "which databases can the agent see",
+      "list database connections for the project",
+      "E-DATA-UNKNOWN-SOURCE",
+      "what to call before running sql"
+    ]
+  },
+  "describe": {
+    "hash": "a0c482acb4aafa1d",
+    "questions": [
+      "agent looks at table columns",
+      "show schema and indexes of a table",
+      "sample rows from a table",
+      "inspect database structure from a tool"
+    ]
+  },
+  "query": {
+    "hash": "b60c354adf0c6bb0",
+    "questions": [
+      "run a select from the agent",
+      "is the agent's sql read only",
+      "mysql show tables refused",
+      "max rows returned by a query",
+      "bound parameters in agent sql",
+      "where are agent queries logged"
+    ]
+  },
+  "execute": {
+    "hash": "a1905f272ba674dc",
+    "questions": [
+      "let the agent write to the database",
+      "agent update statement needs my approval",
+      "preview a sql write before committing",
+      "remote database write denied without asking",
+      "insert rows from an agent"
+    ]
+  },
+  "trace-tools": {
+    "hash": "70b022c553ce794c",
+    "questions": [
+      "agent reads opentelemetry traces",
+      "E-TRACE-NONE nothing received",
+      "how far back do traces go",
+      "trace id prefix length",
+      "read polaris's own traces"
+    ]
+  },
+  "traces": {
+    "hash": "eeffac2bf2a199f3",
+    "questions": [
+      "list recent traces for my app",
+      "find slow requests over 500ms",
+      "filter traces by route or service",
+      "only show error traces",
+      "traces from the current turn"
+    ]
+  },
+  "trace": {
+    "hash": "3a56f5c90f5506a4",
+    "questions": [
+      "summarise one trace as a tree",
+      "find the critical path of a request",
+      "what counts as a slow span",
+      "show errors in a trace"
+    ]
+  },
+  "span": {
+    "hash": "7fa05442c6dd4745",
+    "questions": [
+      "read one span's attributes and stack trace",
+      "logs attached to a span",
+      "does reading a db span connect to the database",
+      "exception details for a failing span"
+    ]
+  },
+  "trace_stats": {
+    "hash": "71f05a51e67e3a72",
+    "questions": [
+      "p95 latency per endpoint",
+      "which operation errors the most",
+      "group spans by attribute",
+      "count spans by service in the last hour",
+      "slowest operations sorted"
+    ]
+  },
+  "trace_errors": {
+    "hash": "81cba594c4faca64",
+    "questions": [
+      "group similar errors together",
+      "most common exceptions in my app",
+      "error fingerprint",
+      "when did this error first appear"
+    ]
+  },
+  "trace_capture": {
+    "hash": "a3afb0affe2cc94d",
+    "questions": [
+      "record everything that happens while i click",
+      "capture spans for 30 seconds",
+      "stop capturing when a span ends",
+      "trace a desktop app user action",
+      "trace capture timeout under codex"
+    ]
+  },
+  "trace_compare": {
+    "hash": "049fc7824202d20c",
+    "questions": [
+      "did my change make things slower",
+      "compare latency between two versions",
+      "compare last hour to the hour before",
+      "which spans appeared or disappeared",
+      "error rate change between windows"
+    ]
+  },
+  "compare": {
+    "hash": "10995d2a5f4e45af",
+    "questions": [
+      "compare route timings between two turns",
+      "baseline performance before vs after edit",
+      "no baseline fewer than three samples",
+      "compare two traces p50 p95"
+    ]
+  },
+  "requests": {
+    "hash": "f3ca66ba9eb247d7",
+    "questions": [
+      "can the agent call my api",
+      "http request tool for agents",
+      "agent sends http calls",
+      "requests tools section"
+    ]
+  },
+  "send_request": {
+    "hash": "08aac5ac692df9ec",
+    "questions": [
+      "agent sends an http request to my local server",
+      "use a saved .http file from the agent",
+      "E-SEND-REFUSED nothing listening",
+      "calling an external url needs approval",
+      "request timeout 30 seconds",
+      "get the trace id of the request i sent"
+    ]
+  },
+  "constellation-lead-tools": {
+    "hash": "2feafea432a9b287",
+    "questions": [
+      "tools a lead agent uses to manage workers",
+      "what is a task revision vs attempt revision",
+      "worker placement fields",
+      "can a normal session start a multi-agent plan",
+      "valid task id characters"
+    ]
+  },
+  "plan": {
+    "hash": "4affd6935f7e01c9",
+    "questions": [
+      "create tasks for a constellation from the agent",
+      "edit or cancel a task in the plan",
+      "E-TASK-ID invalid id",
+      "add a gate task",
+      "shared resource leases with capacity",
+      "clear a field when editing a task"
+    ]
+  },
+  "dispatch": {
+    "hash": "7e2a41149fdec1ea",
+    "questions": [
+      "start workers on ready tasks",
+      "assign a task to a specific host or model",
+      "dispatch all ready tasks at once",
+      "launch a worker for a task"
+    ]
+  },
+  "review": {
+    "hash": "b50583be175cb929",
+    "questions": [
+      "lead merges a worker's work",
+      "send work back to a worker with feedback",
+      "hand a claim to me for review",
+      "accept refused because of conflicts",
+      "can the lead approve a claim",
+      "what is a receipt"
+    ]
+  },
+  "answer": {
+    "hash": "a7e695a2cf6f3225",
+    "questions": [
+      "lead answers a worker's question",
+      "accept or decline a proposed task",
+      "who answers questions addressed to the user",
+      "reply to worker question tool"
+    ]
+  },
+  "message-lead": {
+    "hash": "75e27dfd1aff9729",
+    "questions": [
+      "steer a worker mid task",
+      "send a note to all workers",
+      "can workers message each other",
+      "lead sends message to one worker"
+    ]
+  },
+  "set_state": {
+    "hash": "4e1e1062f35d8123",
+    "questions": [
+      "pause a constellation",
+      "mark a constellation complete",
+      "hand over to a new lead",
+      "archive or resume the plan from a tool"
+    ]
+  },
+  "read_worker": {
+    "hash": "2e66166878d4cc20",
+    "questions": [
+      "lead reads what a worker did",
+      "see a worker's recent turns",
+      "E-NOT-HERE worker on another host",
+      "page back through a worker's history"
+    ]
+  },
+  "status": {
+    "hash": "0e6ba152e47403f7",
+    "questions": [
+      "see the task graph and ready tasks",
+      "show only open tasks",
+      "should the agent poll status",
+      "what changed since revision",
+      "E-TASK-UNKNOWN"
+    ]
+  },
+  "logbook_read": {
+    "hash": "eacc816572a2ec03",
+    "questions": [
+      "read the history of a task",
+      "can a worker read other tasks' logs",
+      "cursor for reading the task log",
+      "see attempts, questions and reviews on a task"
+    ]
+  },
+  "logbook_note": {
+    "hash": "f22f800c294fd455",
+    "questions": [
+      "leave a note on a task",
+      "does a note wake the lead",
+      "worker writes to the task log",
+      "E-NOT-HERE from logbook"
+    ]
+  },
+  "constellation-worker-tools": {
+    "hash": "a487308402af03fe",
+    "questions": [
+      "tools a worker agent has",
+      "what can a subagent do in a constellation",
+      "worker tool list",
+      "do worker tools take requestId"
+    ]
+  },
+  "block": {
+    "hash": "9e7e3c7cd8a19f5f",
+    "questions": [
+      "worker waits for another task to finish",
+      "pause until dependencies are accepted",
+      "wait for the lead before continuing",
+      "block vs ask"
+    ]
+  },
+  "progress": {
+    "hash": "f1805fdc57ab5066",
+    "questions": [
+      "show progress of a worker in the app",
+      "report 3 of 10 done",
+      "worker progress note",
+      "progress bar for a task"
+    ]
+  },
+  "waiting_on": {
+    "hash": "ebc13d82506b13b4",
+    "questions": [
+      "worker keeps getting nudged while waiting",
+      "tell polaris the worker waits on a build",
+      "end turn while background work runs",
+      "how long can a worker wait before nudge"
+    ]
+  },
+  "ask": {
+    "hash": "e28f423ae839007b",
+    "questions": [
+      "worker asks me a question",
+      "worker asks the lead for a decision",
+      "blocking question from a worker",
+      "how does a worker get an answer"
+    ]
+  },
+  "claim": {
+    "hash": "4e8adfcb2ba8af86",
+    "questions": [
+      "worker submits finished work",
+      "report task done with branch and commits",
+      "update a claim during review",
+      "what fields go in a claim",
+      "mark files changed outside area"
+    ]
+  },
+  "propose": {
+    "hash": "7885fb48d74c675a",
+    "questions": [
+      "worker suggests a new task",
+      "add follow up task from a worker",
+      "propose extra work to the lead",
+      "worker can't create tasks directly"
+    ]
+  },
+  "inspector": {
+    "hash": "e070ca9e2f06f48a",
+    "questions": [
+      "what tools does an inspector have",
+      "second agent check on worker claim",
+      "inspector session tools",
+      "read only checker agent"
+    ]
+  },
+  "verdict": {
+    "hash": "0e745b8505446fde",
+    "questions": [
+      "inspector approves or sends back a claim",
+      "verdict refused claim replaced",
+      "send back reason required",
+      "does codex ask before verdict"
+    ]
+  },
+  "developer-mode-tools": {
+    "hash": "94cb80e4047aea79",
+    "questions": [
+      "extra tools in developer mode",
+      "E-DEVELOPER-MODE",
+      "debug tools for polaris itself",
+      "E-INSPECTION failed read"
+    ]
+  },
+  "daemon_logs": {
+    "hash": "427863a1559586b6",
+    "questions": [
+      "agent reads the daemon logs",
+      "see polaris background service errors",
+      "read stderr of the daemon",
+      "how many log lines can the agent read"
+    ]
+  },
+  "desktop_view": {
+    "hash": "2eb6897989efd77d",
+    "questions": [
+      "agent sees what's on the desktop app screen",
+      "snapshot of the app window for debugging",
+      "which app is read with several desktop apps open",
+      "does the snapshot include my drafts"
+    ]
+  },
+  "other-tool-servers": {
+    "hash": "4d97e01ef899d02c",
+    "questions": [
+      "can the agent control a browser",
+      "agent taps around in the phone simulator",
+      "computer use on native mac apps",
+      "polaris_browser polaris_simulator polaris_desktop",
+      "why doesn't my read only session get browser tools"
+    ]
+  },
+  "related-pages": {
+    "hash": "2929dac4ab51482b",
+    "questions": [
+      "more docs on agent tools",
+      "polaris cli reference",
+      "where are constellations explained",
+      "docs on approvals and visualizations"
+    ]
+  }
+}

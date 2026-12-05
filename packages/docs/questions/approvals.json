@@ -1,0 +1,109 @@
+{
+  "": {
+    "hash": "eee1c6bdc1d2fbf3",
+    "questions": [
+      "agent waiting for my permission",
+      "why did the agent stop and wait",
+      "how do approvals work",
+      "stop agent from running risky commands",
+      "approve commands from anywhere"
+    ]
+  },
+  "what-an-agent-can-ask-you-for": {
+    "hash": "f28ce9d21479049a",
+    "questions": [
+      "types of permission prompts",
+      "what is a grant approval",
+      "agent asking to control an app on my mac",
+      "approval for remote database query",
+      "agent wants to call a new website"
+    ]
+  },
+  "answer-a-tool-approval": {
+    "hash": "08f572c96503e873",
+    "questions": [
+      "approve a command",
+      "stop asking me for bun test every time",
+      "keyboard shortcut to approve",
+      "what happens if i deny a command",
+      "always allow this command",
+      "always here button missing"
+    ]
+  },
+  "answer-a-question": {
+    "hash": "e330fedc96c81866",
+    "questions": [
+      "agent asked multiple choice question",
+      "change my earlier answer",
+      "type my own answer instead of options",
+      "agent asked several questions at once"
+    ]
+  },
+  "give-an-agent-a-secret": {
+    "hash": "0f4bb6937f648e16",
+    "questions": [
+      "give agent api key without showing it",
+      "is my password stored in the chat log",
+      "save securely field",
+      "where does the secret value go"
+    ]
+  },
+  "see-every-waiting-session-in-the-needs-you-view": {
+    "hash": "87d5774a6cc3bae3",
+    "questions": [
+      "see all agents waiting on me",
+      "list of pending approvals across machines",
+      "approve from the sidebar",
+      "which sessions are waiting and for how long"
+    ]
+  },
+  "choose-how-often-an-agent-asks-permission-modes": {
+    "hash": "420ec30b4923e54f",
+    "questions": [
+      "stop the agent asking so often",
+      "let agent run without asking",
+      "difference between auto and full access",
+      "make agent ask before every edit",
+      "default permission mode for new sessions",
+      "supervised mode missing for cursor"
+    ]
+  },
+  "let-agents-start-and-steer-other-agent-sessions": {
+    "hash": "34a773303a59202d",
+    "questions": [
+      "allow agent to launch other agents",
+      "agent wants to change settings permission",
+      "how many sessions can an agent start",
+      "allow for whole workspace"
+    ]
+  },
+  "get-notified-when-an-agent-needs-you": {
+    "hash": "3009a3807c6e7107",
+    "questions": [
+      "notification when agent finishes",
+      "dock badge count",
+      "turn off approval notifications",
+      "only notify for long turns",
+      "menu bar star number meaning"
+    ]
+  },
+  "answer-from-your-phone-raycast-or-glasses": {
+    "hash": "ab8fe97fe3e1a74e",
+    "questions": [
+      "approve from my phone",
+      "approve from lock screen notification",
+      "approve with raycast",
+      "approve on smart glasses",
+      "answer agent without the desktop app"
+    ]
+  },
+  "related-pages": {
+    "hash": "5cf932a9586d0a4a",
+    "questions": [
+      "session states docs",
+      "data source approval docs",
+      "app approvals and computer use docs",
+      "browser and simulator approval docs"
+    ]
+  }
+}

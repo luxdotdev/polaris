@@ -1,0 +1,64 @@
+{
+  "": {
+    "hash": "b4b8f03507fcbed9",
+    "questions": [
+      "how does polaris update",
+      "do i need to update the remote machines myself",
+      "what does upgraded to 0.5.0 mean",
+      "keep polaris up to date",
+      "update vs daemon upgrade overview"
+    ]
+  },
+  "update-the-desktop-app": {
+    "hash": "9dcce01db4720b40",
+    "questions": [
+      "how to install a new version of polaris",
+      "where is restart to update",
+      "check for updates manually",
+      "will updating kill my running agents",
+      "quit and update",
+      "no notification for new version, how do i know"
+    ]
+  },
+  "choose-an-update-channel": {
+    "hash": "5f6c69aa50ce6800",
+    "questions": [
+      "switch to nightly builds",
+      "get beta versions",
+      "go back from nightly to stable",
+      "why didn't switching to stable downgrade me",
+      "release channel setting"
+    ]
+  },
+  "how-daemon-upgrades-work": {
+    "hash": "16f608c0fc1ca248",
+    "questions": [
+      "does upgrading the host stop my sessions",
+      "windows host terminals closed after upgrade",
+      "who upgrades the daemon on my linux server",
+      "where can i see that a host was upgraded",
+      "do i have to approve a daemon upgrade",
+      "upgraded note in the machine bar"
+    ]
+  },
+  "turn-automatic-daemon-upgrades-on-or-off": {
+    "hash": "062ada0fb32c7dfb",
+    "questions": [
+      "stop polaris from auto upgrading my server",
+      "upgrade one host manually",
+      "pin a host to its current daemon version",
+      "keep daemons up to date setting",
+      "only upgrade when i ask"
+    ]
+  },
+  "fix-a-protocol-mismatch": {
+    "hash": "5d1b81cc131b2736",
+    "questions": [
+      "host says protocol mismatch",
+      "can't connect after updating the app",
+      "app and server versions incompatible",
+      "daemon too old error",
+      "how to fix version mismatch with remote host"
+    ]
+  }
+}
