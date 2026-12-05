@@ -157,57 +157,67 @@ export const createWorktree = async (options: CreateWorktreeOptions): Promise<Wo
   return created;
 };
 
+/** Deletes `branch` only if merged into the main worktree's HEAD; `-d` re-checks that itself. */
+const deleteIfMerged = async (mainPath: string, branch: string): Promise<boolean> => {
+  const merged =
+    (await runGitRaw(mainPath, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, "HEAD"]))
+      .code === 0;
+
+  return merged && (await runGitRaw(mainPath, ["branch", "-d", branch])).code === 0;
+};
+
 /**
- * Deleted and pruned: gone from disk and from git's list. A listed worktree with the same
- * leaf name may be this one reached through a symlinked ancestor since moved.
+ * The listed worktree at `path`, or null when it is already removed: gone from disk, and
+ * no listed worktree on its `branch` (one would be it, moved or seen through a retargeted symlink).
  */
-const alreadyRemoved = (worktrees: ReadonlyArray<WorktreeInfo>, path: string): boolean =>
-  !existsSync(path) && !worktrees.some((w) => !w.isMain && basename(w.path) === basename(path));
+const findTarget = (
+  worktrees: ReadonlyArray<WorktreeInfo>,
+  repoPath: string,
+  path: string,
+  branch: string | null
+): WorktreeInfo | null => {
+  const absolute = resolve(repoPath, path);
+  const target = worktrees.find((w) => samePath(w.path, absolute));
+
+  if (target !== undefined) return target;
+  const live = branch === null ? undefined : worktrees.find((w) => w.branch === branch);
+
+  if (live !== undefined)
+    throw new Error(`not a worktree of ${repoPath}: ${path} (${branch} is at ${live.path})`);
+
+  // Without a branch, a missing path cannot be told apart from one a symlink now hides.
+  if (branch === null || existsSync(absolute))
+    throw new Error(`not a worktree of ${repoPath}: ${path}`);
+
+  return null;
+};
 
 /**
  * Removes a worktree. Its branch is kept unless `deleteBranchIfMerged` and the
  * branch is merged into the main worktree's HEAD; an unmerged branch is never
  * deleted (`git branch -d`, never `-D`). A dirty worktree is not removed
- * (no `--force`): git's error is returned instead. A worktree whose directory is
- * already gone counts as removed, whether git still lists it or has pruned it; not
- * when git still lists one of the same name, which a retargeted symlink could hide.
+ * (no `--force`): git's error is returned instead. `branch` is the one recorded for
+ * it: a worktree already deleted and pruned counts as removed when no listed one has it.
  */
 export const removeWorktree = async (options: {
   readonly repoPath: string;
   readonly path: string;
+  readonly branch: string | null;
   readonly deleteBranchIfMerged: boolean;
 }): Promise<{ readonly branchDeleted: boolean }> => {
-  const { repoPath, path, deleteBranchIfMerged } = options;
+  const { repoPath, path, branch, deleteBranchIfMerged } = options;
   const worktrees = await listWorktrees(repoPath);
-  const target = worktrees.find((w) => samePath(w.path, resolve(repoPath, path)));
+  const target = findTarget(worktrees, repoPath, path, branch);
+  const mainPath = worktrees.find((w) => w.isMain)?.path ?? repoPath;
 
-  if (target === undefined && alreadyRemoved(worktrees, resolve(repoPath, path)))
-    return { branchDeleted: false };
+  if (target?.isMain) throw new Error("the main worktree cannot be removed");
 
-  if (target === undefined) throw new Error(`not a worktree of ${repoPath}: ${path}`);
+  if (target !== null) await gitText(mainPath, ["worktree", "remove", target.path]);
+  const removedBranch = target === null ? branch : target.branch;
 
-  if (target.isMain) throw new Error("the main worktree cannot be removed");
-  const main = worktrees.find((w) => w.isMain);
-  const mainPath = main?.path ?? repoPath;
-  await gitText(mainPath, ["worktree", "remove", target.path]);
+  if (!deleteBranchIfMerged || removedBranch === null) return { branchDeleted: false };
 
-  if (!deleteBranchIfMerged || target.branch === null) return { branchDeleted: false };
-
-  const merged =
-    (
-      await runGitRaw(mainPath, [
-        "merge-base",
-        "--is-ancestor",
-        `refs/heads/${target.branch}`,
-        "HEAD",
-      ])
-    ).code === 0;
-
-  if (!merged) return { branchDeleted: false };
-  // `-d` re-checks mergedness itself, so an unmerged branch can never be lost here.
-  const deleted = await runGitRaw(mainPath, ["branch", "-d", target.branch]);
-
-  return { branchDeleted: deleted.code === 0 };
+  return { branchDeleted: await deleteIfMerged(mainPath, removedBranch) };
 };
 
 const commonDir = (repoPath: string): Promise<string> =>

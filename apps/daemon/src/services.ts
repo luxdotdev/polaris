@@ -125,10 +125,14 @@ export class WorktreeTracker extends Context.Service<
       readonly branch: string;
       readonly baseRef: string | null;
     }) => Effect.Effect<WorktreeInfo, ServiceError>;
-    /** Removes the worktree; keeps its branch unless `deleteBranchIfMerged` and it is merged. */
+    /**
+     * Removes the worktree; keeps its branch unless `deleteBranchIfMerged` and it is merged.
+     * `branch` is the one recorded for it: already deleted and pruned, it counts as removed.
+     */
     readonly remove: (options: {
       readonly repoPath: string;
       readonly path: string;
+      readonly branch: string | null;
       readonly deleteBranchIfMerged: boolean;
     }) => Effect.Effect<void, ServiceError>;
   }

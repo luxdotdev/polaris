@@ -77,7 +77,11 @@ describe("WorktreeTracker", () => {
     const list = await run(withTracker((t) => t.list(root)));
     expect(list.map((w) => w.branch)).toEqual(["main", "feature"]);
 
-    await run(withTracker((t) => t.remove({ repoPath: root, path, deleteBranchIfMerged: false })));
+    await run(
+      withTracker((t) =>
+        t.remove({ repoPath: root, path, branch: "feature", deleteBranchIfMerged: false })
+      )
+    );
     expect(existsSync(path)).toBe(false);
     expect(await branchExists(root, "feature")).toBe(true);
   });
@@ -126,7 +130,9 @@ describe("WorktreeTracker", () => {
     await tracker((t) =>
       t.create({ repoPath: root, path: merged, branch: "merged", baseRef: null })
     );
-    await tracker((t) => t.remove({ repoPath: root, path: merged, deleteBranchIfMerged: true }));
+    await tracker((t) =>
+      t.remove({ repoPath: root, path: merged, branch: "merged", deleteBranchIfMerged: true })
+    );
     expect(await branchExists(root, "merged")).toBe(false);
 
     // Unmerged (a commit only on the branch): kept even when deleteBranchIfMerged.
@@ -136,7 +142,9 @@ describe("WorktreeTracker", () => {
     );
     write(unmerged, "work.txt", "work\n");
     await commitAll(unmerged, "work");
-    await tracker((t) => t.remove({ repoPath: root, path: unmerged, deleteBranchIfMerged: true }));
+    await tracker((t) =>
+      t.remove({ repoPath: root, path: unmerged, branch: "unmerged", deleteBranchIfMerged: true })
+    );
     expect(existsSync(unmerged)).toBe(false);
     expect(await branchExists(root, "unmerged")).toBe(true);
   });
@@ -157,6 +165,7 @@ describe("WorktreeTracker", () => {
           t.remove({
             repoPath: root,
             path: join(alias, "polaris", name),
+            branch: name,
             deleteBranchIfMerged: true,
           })
         )
@@ -179,7 +188,45 @@ describe("WorktreeTracker", () => {
 
     const list = await run(withTracker((t) => t.list(root)));
     expect(list.map((w) => w.branch)).toEqual(["main"]);
+    // Both merged: deleted, the pruned one through its recorded branch.
     expect(await branchExists(root, "prunable")).toBe(false);
+    expect(await branchExists(root, "pruned")).toBe(false);
+  });
+
+  test("a pruned Task worktree is removed while another constellation's of the same name stays", async () => {
+    const root = await makeRepo();
+    cleanup.push(root, `${root}.worktrees`);
+    const task = (constellation: string) => join(`${root}.worktrees`, constellation, "E5");
+
+    for (const constellation of ["c1", "c2"]) {
+      await run(
+        withTracker((t) =>
+          t.create({
+            repoPath: root,
+            path: task(constellation),
+            branch: `polaris/${constellation}/E5`,
+            baseRef: null,
+          })
+        )
+      );
+    }
+
+    removeTempDir(task("c1"));
+    await gitText(root, ["worktree", "prune"]);
+    await run(
+      withTracker((t) =>
+        t.remove({
+          repoPath: root,
+          path: task("c1"),
+          branch: "polaris/c1/E5",
+          deleteBranchIfMerged: false,
+        })
+      )
+    );
+
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.map((w) => w.branch)).toEqual(["main", "polaris/c2/E5"]);
+    expect(existsSync(task("c2"))).toBe(true);
   });
 
   test("remove refuses a worktree hidden by a retargeted symlink, and leaves it in place", async () => {
@@ -200,11 +247,13 @@ describe("WorktreeTracker", () => {
 
     const error = await run(
       withTracker((t) =>
-        t.remove({ repoPath: root, path, deleteBranchIfMerged: true }).pipe(Effect.flip)
+        t
+          .remove({ repoPath: root, path, branch: "session", deleteBranchIfMerged: true })
+          .pipe(Effect.flip)
       )
     );
 
-    expect(error.message).toContain("not a worktree of");
+    expect(error.message).toContain("session is at");
     const real = join(`${root}.worktrees`, "polaris", "session");
     expect(existsSync(real)).toBe(true);
     const list = await run(withTracker((t) => t.list(root)));
@@ -218,7 +267,9 @@ describe("WorktreeTracker", () => {
 
     const error = await run(
       withTracker((t) =>
-        t.remove({ repoPath: root, path: other, deleteBranchIfMerged: false }).pipe(Effect.flip)
+        t
+          .remove({ repoPath: root, path: other, branch: null, deleteBranchIfMerged: false })
+          .pipe(Effect.flip)
       )
     );
 

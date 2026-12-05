@@ -26,7 +26,7 @@
   - `Range`: `base` compared with `head`.
 - **WorktreeTracker** (`WorktreeTracker.ts`): git's registry (`worktree list --porcelain -z`) is the source of truth, so worktrees can live anywhere. `watch` emits the list at once, then again on change. It watches the common dir (non-recursive) and `worktrees/` (recursive, re-armed when it appears or vanishes), debounced by 150 ms, with a 30 s poll as a safety net.
   - `create` runs `worktree add -b <branch> <path> [baseRef]`. It checks out the branch instead if it already exists.
-  - `remove` runs `worktree remove` without `--force`, so a dirty worktree is refused. The branch is deleted only when `deleteBranchIfMerged` is set and the branch is an ancestor of the main worktree's HEAD, and then with `branch -d` (never `-D`).
+  - `remove` runs `worktree remove` without `--force`, so a dirty worktree is refused. The branch is deleted only when `deleteBranchIfMerged` is set and the branch is an ancestor of the main worktree's HEAD, and then with `branch -d` (never `-D`). A worktree already deleted and pruned counts as removed when git lists no worktree on its recorded `branch`; one that does is the same worktree, moved or hidden by a retargeted symlink, and is refused.
 - **Checkpoint pruning** (`prune.ts`). Each ref pins a full working-tree snapshot, so refs are pruned by this policy (`planCheckpointPrune`, pure and unit-tested):
 
   | Session | Kept |
