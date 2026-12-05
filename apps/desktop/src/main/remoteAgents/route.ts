@@ -194,22 +194,25 @@ export const enable = Effect.fn("RemoteAgents.enable")(function* (
   return yield* viewOf(next);
 });
 
-/** Unregistering is best effort: the Host already admits no one, and the gateway lists it Offline. */
+/**
+ * Unregistering is best effort: the Host already admits no one. The token goes only to this
+ * app's own gateway, never to a URL the Host stored, which a compromised Host could choose.
+ */
 export const disable = Effect.fn("RemoteAgents.disable")(function* (
   host: RouteHost,
   gateway: Gateway
 ) {
   const before = yield* host.status;
   const next = yield* host.disable;
+  const gatewayUrl = gatewayUrlOf(gateway);
+  const resource = `${gatewayUrl}${GATEWAY_MCP_PATH}`;
   const config = before.config;
   const account = yield* accountFor(before);
 
-  if (config !== null && account !== null)
-    yield* (yield* Accounts).registrationFor(account.id, config.resource).pipe(
+  if (config?.gatewayUrl === gatewayUrl && config.resource === resource && account !== null)
+    yield* (yield* Accounts).registrationFor(account.id, resource).pipe(
       ipc,
-      Effect.flatMap((jwt) =>
-        unregisterHost(gateway.fetch, config.gatewayUrl, jwt, before.host.hostId)
-      ),
+      Effect.flatMap((jwt) => unregisterHost(gateway.fetch, gatewayUrl, jwt, before.host.hostId)),
       Effect.ignore
     );
 

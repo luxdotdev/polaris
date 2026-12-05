@@ -8,6 +8,7 @@
  *   bun apps/gateway/src/live/rig.ts user-session | off | stop
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccountsConfig } from "@polaris/accounts/src/config.ts";
 import * as accountsDb from "@polaris/accounts/src/db/index.ts";
@@ -26,8 +27,8 @@ import { connectDesktop, registerWorkspace, startUserSession, turnOff, turnOn } 
 import { freePort, startPostgres, startTunnel } from "./services.ts";
 import { signInBrowser, signInFake } from "./signIn.ts";
 
-/** Where `start` records the running rig for the other commands and `check.ts`. */
-export const STATE_FILE = "/tmp/polaris-live-rig.json";
+/** Where `start` records the running rig for the other commands; $TMPDIR is per user on macOS. */
+export const STATE_FILE = join(tmpdir(), "polaris-live-rig.json");
 
 export const RigState = Schema.Struct({
   pid: Schema.Number,
@@ -286,7 +287,7 @@ const start = async (fakeGitHub: boolean, harness: RigHarness) => {
     harness,
   };
 
-  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
+  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600, flag: "wx" });
   cleanups.push(() => rmSync(STATE_FILE, { force: true }));
 
   console.log(

@@ -279,6 +279,54 @@ test("links opened at once retry the relay's 429 with backoff instead of failing
   expect(relay.refused).toBe(3);
 });
 
+test("registering a Host ID again with a new Host closes the old link; calls reach the new Host", async () => {
+  const ada = await person();
+  const before = await host();
+  const after = await host();
+  const hostId = crypto.randomUUID();
+  await gw.register(ada.registration, before, "moved", hostId);
+  const client = await gw.client(ada.access);
+  const delegate = { name: "delegate", arguments: { workspace: "w", prompt: "p" } };
+
+  await client.callTool(delegate);
+  await gw.register(ada.registration, after, "moved", hostId);
+  await client.callTool(delegate);
+  await client.close();
+
+  expect(before.received).toHaveLength(1);
+  expect(after.received).toHaveLength(1);
+});
+
+test("a body over the cap is refused before it is read in full", async () => {
+  const ada = await person();
+  let sent = 0;
+  const chunks = 400;
+
+  const huge = new ReadableStream<Uint8Array>(
+    {
+      pull: (controller) => {
+        if (sent === chunks) return controller.close();
+
+        sent++;
+        controller.enqueue(new Uint8Array(64 * 1024).fill(32));
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  const status = await fetch(reserved.resource, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ada.access}`, "content-type": "application/json" },
+    body: huge,
+  }).then(
+    (response) => response.status,
+    () => "closed"
+  );
+
+  expect([413, "closed"]).toContain(status);
+  expect(sent).toBeLessThan(chunks);
+});
+
 test("a link closes its relay socket once idle, and the next call opens a new one", async () => {
   const ada = await person();
   const studio = await host();

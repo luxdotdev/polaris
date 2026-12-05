@@ -3,7 +3,7 @@ import { readConfig } from "./config.ts";
 import { migrateDatabase, openDatabase } from "./db/index.ts";
 import { vaultFor } from "./keys/vault.ts";
 import { stdoutLog } from "./log.ts";
-import { REQUEST_BUDGET_MS } from "./mcp/http.ts";
+import { MAX_BODY_BYTES, REQUEST_BUDGET_MS } from "./mcp/http.ts";
 import { gatewayServer } from "./server.ts";
 
 const config = await Effect.runPromise(readConfig);
@@ -26,6 +26,7 @@ const gateway = gatewayServer({ config, db, vault, log: stdoutLog });
 const http = Bun.serve({
   port: config.port,
   idleTimeout: REQUEST_BUDGET_MS / 1000 + 10,
+  maxRequestBodySize: MAX_BODY_BYTES,
   fetch: gateway.fetch,
 });
 

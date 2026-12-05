@@ -76,31 +76,39 @@ export const registryStore = (db: Database, vault: KeyVault, issuer: string) => 
     ).length > 0;
 
   const insert = async (personId: string, hostId: string, input: HostRegistration) => {
-    const count = (
-      await db.select({ hostId: hostLink.hostId }).from(hostLink).where(mine(personId))
-    ).length;
-
-    if (count >= GATEWAY_MAX_HOSTS) return { ok: false, reason: "limit" } as const;
     const link = await newLink(vault, { issuer, personId, hostId });
 
-    const [row] = await db
-      .insert(hostLink)
-      .values({
-        issuer,
-        personId,
-        hostId,
-        name: input.name,
-        hostRelayAddress: input.relayAddress,
-        hostNoiseKey: input.noiseKey,
-        relayUrl: input.relayUrl,
-        linkRelayAddress: link.relayAddress,
-        linkNoiseKey: link.noiseKey,
-        linkSecret: link.secret,
-        registeredAt: new Date(),
-      })
-      .returning();
+    // The person's lock makes the count and the insert one step: parallel PUTs can't pass the limit.
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${issuer}), hashtext(${personId}))`
+      );
 
-    return { ok: true, row: row!, change: "registered" } as const;
+      const count = (
+        await tx.select({ hostId: hostLink.hostId }).from(hostLink).where(mine(personId))
+      ).length;
+
+      if (count >= GATEWAY_MAX_HOSTS) return { ok: false, reason: "limit" } as const;
+
+      const [row] = await tx
+        .insert(hostLink)
+        .values({
+          issuer,
+          personId,
+          hostId,
+          name: input.name,
+          hostRelayAddress: input.relayAddress,
+          hostNoiseKey: input.noiseKey,
+          relayUrl: input.relayUrl,
+          linkRelayAddress: link.relayAddress,
+          linkNoiseKey: link.noiseKey,
+          linkSecret: link.secret,
+          registeredAt: new Date(),
+        })
+        .returning();
+
+      return { ok: true, row: row!, change: "registered" } as const;
+    });
   };
 
   const update = async (personId: string, hostId: string, input: HostRegistration) => {

@@ -7,7 +7,8 @@ import type { LookupFunction } from "node:net";
 /** The most of a metadata document the server reads. */
 export const METADATA_MAX_BYTES = 64 * 1024;
 
-const TIMEOUT_MS = 5000;
+/** The longest one metadata fetch may take, across every address it tries. */
+export const METADATA_DEADLINE_MS = 5000;
 
 /** How `cimd()` fetches a client's metadata document (`fetchClientMetadataResource`). */
 export type MetadataFetch = (
@@ -15,12 +16,18 @@ export type MetadataFetch = (
   init?: RequestInit
 ) => Promise<Response>;
 
-/** One GET of `url` over a connection to `address` only. */
-export type PinnedGet = (url: URL, headers: Headers, address: LookupAddress) => Promise<Response>;
+/** One GET of `url` over a connection to `address` only, abandoned when `signal` aborts. */
+export type PinnedGet = (
+  url: URL,
+  headers: Headers,
+  address: LookupAddress,
+  signal: AbortSignal
+) => Promise<Response>;
 
 export interface TransportDeps {
   readonly resolve: (hostname: string) => Promise<ReadonlyArray<LookupAddress>>;
   readonly get: PinnedGet;
+  readonly deadlineMs?: number;
 }
 
 const headersOf = (incoming: Record<string, string | Array<string> | undefined>) => {
@@ -34,7 +41,7 @@ const headersOf = (incoming: Record<string, string | Array<string> | undefined>)
 };
 
 /** A GET over TLS to `address`; the hostname stays the Host header, SNI and certificate name. */
-const httpsGet: PinnedGet = (url, headers, address) =>
+const httpsGet: PinnedGet = (url, headers, address, signal) =>
   new Promise<Response>((resolve, reject) => {
     const pin: LookupFunction = (_hostname, options, callback) => {
       if (options.all === true) callback(null, [address]);
@@ -48,7 +55,6 @@ const httpsGet: PinnedGet = (url, headers, address) =>
         method: "GET",
         headers: { ...Object.fromEntries(headers.entries()), host: url.host },
         servername: url.hostname,
-        timeout: TIMEOUT_MS,
         lookup: pin,
       },
       (incoming) => {
@@ -70,7 +76,12 @@ const httpsGet: PinnedGet = (url, headers, address) =>
       }
     );
 
-    outgoing.once("timeout", () => outgoing.destroy(new Error("metadata fetch timed out")));
+    // The deadline covers the whole exchange, so a server trickling bytes can't hold it open.
+    const abandon = () => outgoing.destroy(new Error("metadata fetch timed out or was cancelled"));
+
+    if (signal.aborted) abandon();
+    signal.addEventListener("abort", abandon, { once: true });
+    outgoing.once("close", () => signal.removeEventListener("abort", abandon));
     outgoing.once("error", reject);
     outgoing.end();
   });
@@ -101,10 +112,14 @@ export const metadataTransport =
       throw new TypeError("metadata hostname must resolve only to public addresses");
 
     const failures: Array<Error> = [];
+    const deadline = AbortSignal.timeout(deps.deadlineMs ?? METADATA_DEADLINE_MS);
+    const signal = AbortSignal.any([asked.signal, deadline]);
 
     for (const answer of answers.toSorted((a, b) => a.family - b.family)) {
+      if (signal.aborted) break;
+
       try {
-        return await deps.get(url, asked.headers, answer);
+        return await deps.get(url, asked.headers, answer, signal);
       } catch (error) {
         failures.push(error instanceof Error ? error : new Error(String(error)));
       }

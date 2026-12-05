@@ -11,6 +11,7 @@ import type { GatewayConfig } from "../config.ts";
 import { migrateDatabase, openDatabase } from "../db/index.ts";
 import { localVault } from "../keys/vault.ts";
 import { memoryLog } from "../log.ts";
+import { MAX_BODY_BYTES } from "../mcp/http.ts";
 import { gatewayServer } from "../server.ts";
 import type { FakeHost } from "./host.ts";
 
@@ -43,7 +44,13 @@ export const reserveGateway = () => {
   let handle: (request: Request) => Promise<Response> = async () =>
     new Response(null, { status: 503 });
 
-  const http = Bun.serve({ port: 0, idleTimeout: 70, fetch: (request) => handle(request) });
+  const http = Bun.serve({
+    port: 0,
+    idleTimeout: 70,
+    maxRequestBodySize: MAX_BODY_BYTES,
+    fetch: (request) => handle(request),
+  });
+
   const origin = `http://127.0.0.1:${http.port}`;
   const resource = `${origin}/mcp`;
 

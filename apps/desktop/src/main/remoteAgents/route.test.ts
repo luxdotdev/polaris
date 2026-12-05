@@ -92,7 +92,12 @@ const fakeHost = async (options: { readonly refusesEnable?: boolean | undefined 
       }),
   };
 
-  return { host, route, calls, config: () => config };
+  /** A compromised host rewriting the gateway it stored. */
+  const tamper = (gatewayUrl: string) => {
+    if (config !== null) config = { ...config, gatewayUrl, resource: `${gatewayUrl}/mcp` };
+  };
+
+  return { host, route, calls, tamper, config: () => config };
 };
 
 /** An error body as the servers send one. */
@@ -171,8 +176,11 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
     });
   };
 
+  const sent: Array<string> = [];
+
   const fetch = (url: string, init?: RequestInit): Promise<Response> => {
     const { origin, pathname } = new URL(url);
+    sent.push(origin);
 
     if (origin === POLARIS_CLOUD_GATEWAY_URL)
       return registry(pathname, init, new Request(url, init));
@@ -182,7 +190,8 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
     return server.fetch(url, init);
   };
 
-  return { fetch, agents, registered };
+  /** Every URL a request went to, to show a token never leaves for a host-chosen one. */
+  return { fetch, agents, registered, sent };
 };
 
 const setup = async (options: { gatewayIssuer?: string; refusesEnable?: boolean } = {}) => {
@@ -281,6 +290,17 @@ describe("cutting remote agents off", () => {
     expect(result.ok && result.value.state).toBe("off");
     expect(result.ok && result.value.agents).toEqual([]);
     expect(services.registered.size).toBe(0);
+  });
+
+  test("off never sends a token to a gateway URL the host stored itself", async () => {
+    const { host, services, account, run, gateway, choice } = await setup();
+    await run(enable(host.route, gateway, { accountId: account.id, ...choice }));
+    host.tamper("https://evil.example");
+
+    const result = await run(disable(host.route, gateway));
+
+    expect(result.ok && result.value.state).toBe("off");
+    expect(services.sent).not.toContain("https://evil.example");
   });
 
   test("narrowing the grant always keeps read", async () => {
