@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { encodeControl, encodeDataFrame, RelayOp, toBase64Url } from "@polaris/protocol/relay";
-import { generateRelayIdentity, proveRelayKey } from "@polaris/protocol/relay/party";
-import { TestParty } from "./testing/party.ts";
+import {
+  encodeControl,
+  encodeDataFrame,
+  type GatewayProof,
+  gatewayKeyText,
+  RelayOp,
+  toBase64Url,
+} from "@polaris/protocol/relay";
+import {
+  addressOf,
+  generateRelayIdentity,
+  proveGatewayKey,
+  proveRelayKey,
+} from "@polaris/protocol/relay/party";
+import { type GatewayProver, TestParty } from "./testing/party.ts";
 import { identify, startTestRelay, type TestRelay } from "./testing/relay.ts";
 
 let relay: TestRelay;
@@ -188,4 +200,106 @@ describe("relay abuse limits", () => {
     host.sendRecord(p.address, new Uint8Array(16));
     expect(await host.control("unreachable")).toEqual({ t: "unreachable", peer: p.address });
   }, 20_000);
+});
+
+const otherAddress = await addressOf(generateRelayIdentity());
+
+describe("gateway proofs", () => {
+  const gateway = generateRelayIdentity();
+  const second = generateRelayIdentity();
+  const prove: GatewayProver = (nonce, address) => proveGatewayKey(gateway, nonce, address);
+
+  /** A relay allowing `perIp` sockets an address, and 3 to each of two gateway keys. */
+  const gatewayRelay = (perIp: number) =>
+    startTestRelay({
+      maxConnectionsPerIp: perIp,
+      gatewayKeys: [gatewayKeyText(gateway.publicKey), gatewayKeyText(second.publicKey)],
+      maxConnectionsPerGateway: 3,
+    });
+
+  const refused = () =>
+    TestParty.open(relay.url).then(
+      () => "open",
+      (error: Error) => error.message
+    );
+
+  /** How many closed sockets the relay counted under a gateway key, once it has stopped. */
+  const countedAsGateway = async () => {
+    await relay.stop();
+
+    return relay.events.filter((e) => e.event === "relay.connection" && e.gateway === true).length;
+  };
+
+  test("a valid proof moves the socket to its key's cap, and each key has its own", async () => {
+    relay = gatewayRelay(2);
+
+    // All from one address: three under the first key, a fourth past its cap on the address.
+    for (let i = 0; i < 4; i++) await TestParty.connect(relay.url, "device", { gateway: prove });
+
+    for (let i = 0; i < 3; i++)
+      await TestParty.connect(relay.url, "device", {
+        gateway: (nonce, address) => proveGatewayKey(second, nonce, address),
+      });
+
+    // The address holds only the fourth socket, so one ordinary socket fits and the next doesn't.
+    await TestParty.open(relay.url);
+    expect(await refused()).toBe("relay refused the socket");
+    expect(await countedAsGateway()).toBe(6);
+  });
+
+  const forged: ReadonlyArray<[string, GatewayProver]> = [
+    ["a key the relay doesn't list", (n, a) => proveGatewayKey(generateRelayIdentity(), n, a)],
+    [
+      "a bad signature",
+      () => ({
+        key: gatewayKeyText(gateway.publicKey),
+        sig: toBase64Url(crypto.getRandomValues(new Uint8Array(64))),
+      }),
+    ],
+    [
+      "a proof made for another nonce",
+      (_, a) => proveGatewayKey(gateway, crypto.getRandomValues(new Uint8Array(32)), a),
+    ],
+    ["a proof made for another party's address", (n) => proveGatewayKey(gateway, n, otherAddress)],
+    [
+      "an algorithm the relay doesn't know",
+      (n, a): GatewayProof => ({
+        ...proveGatewayKey(gateway, n, a),
+        key: `ml-dsa-65:${toBase64Url(gateway.publicKey)}`,
+      }),
+    ],
+  ];
+
+  test.each(forged)("%s leaves an ordinary client on its address's cap", async (_, prover) => {
+    relay = gatewayRelay(1);
+    await TestParty.connect(relay.url, "device", { gateway: prover });
+
+    expect(await refused()).toBe("relay refused the socket");
+    expect(await countedAsGateway()).toBe(0);
+  });
+
+  test("a proof replayed on a second socket doesn't lift its cap", async () => {
+    relay = gatewayRelay(1);
+    const identity = generateRelayIdentity();
+    let captured: GatewayProof | null = null;
+
+    const first = await TestParty.connect(relay.url, "device", {
+      identity,
+      gateway: (nonce, address) => (captured = prove(nonce, address)),
+    });
+
+    // The same party and the same proof on a new socket: only the nonce differs.
+    await TestParty.connect(relay.url, "device", {
+      identity,
+      gateway: () => {
+        if (captured === null) throw new Error("the first socket made no proof");
+
+        return captured;
+      },
+    });
+    expect(await first.closed).toEqual({ code: 4409, reason: "replaced" });
+
+    expect(await refused()).toBe("relay refused the socket");
+    expect(await countedAsGateway()).toBe(1);
+  });
 });

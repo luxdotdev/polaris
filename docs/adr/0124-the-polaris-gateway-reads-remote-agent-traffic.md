@@ -18,7 +18,8 @@ on the data path (ADR 0112).
 - A new service, the **Polaris Gateway** (`apps/gateway`, Bun + Effect, on Railway at
   `mcp.polaris.lux.dev`; self-hostable), serves a small Remote catalog of the Polaris MCP
   (`hosts`, `delegate`, `session`) as stateless JSON Streamable HTTP. It terminates TLS from the
-  Remote Agent and Noise to the Host, so it reads that traffic. The relay is unchanged.
+  Remote Agent and Noise to the Host, so it reads that traffic. The relay is unchanged, but
+  for the gateway's socket cap, which a proven gateway key lifts (ADR 0126).
 - The **Account Server is the OAuth authorization server** (Better Auth's `mcp()` plugin with
   Client ID Metadata Documents) and only issues tokens bound to the gateway's resource. It stays
   off the data path. Each OAuth client is its own Remote Agent.

@@ -316,7 +316,9 @@ kind of key says so instead of failing to decrypt.
 
 - The gateway is a relay party with role `device` ([apps/relay](../relay/README.md)). The
   Daemon lists the link's relay address in `peers` while the route is on, beside its Linked
-  Devices and Teammates. The relay is unchanged and can't tell the gateway from a phone.
+  Devices and Teammates. To the relay's routing the gateway is a phone like any other; with a
+  gateway key its sockets also carry a gateway proof, which only changes their socket cap (see
+  Running it).
 - The gateway dials the relay the Host registered (`relayUrl`), proves the link's key, and
   starts `Noise_IK_25519_ChaChaPoly_BLAKE2b` as a Linked Device does, with the Host's Noise
   static key from the registry and an empty payload.
@@ -563,6 +565,7 @@ network addresses.
 | `POLARIS_GATEWAY_KMS_KEY` | yes | The key that seals link keys. An AWS KMS key ARN or alias ARN (`arn:aws:kms:us-east-1:<account>:alias/polaris-gateway`): AWS KMS, in the ARN's region. Or, for self-hosting, 32 random bytes as base64 (`openssl rand -base64 32`): a local key. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with a KMS ARN | The access key of the IAM principal below (Polaris Cloud: the `polaris-gateway` IAM user). `AWS_SESSION_TOKEN` too for temporary credentials. `AWS_REGION` is not read: the region comes from the ARN. |
 | `AWS_ENDPOINT_URL_KMS` | no | Another KMS endpoint, e.g. a VPC endpoint; the tests point it at a fake KMS. |
+| `POLARIS_GATEWAY_RELAY_KEY` | no | The gateway key every link socket proves to the relay, `ed25519:<base64url 32-byte seed>`: a secret, like the AWS key. Without it each link socket is an ordinary client, 32 to an address. |
 | `PORT` | no | Default 8080. |
 
 With a KMS ARN the gateway checks the key before it serves: `DescribeKey` (enabled, symmetric,
@@ -601,13 +604,22 @@ TLS ends in front of the gateway (Railway's edge, or your proxy). Give the proxy
 timeout over 60 s for `session`'s `wait`. A self-hosted gateway's users give their Desktop App
 its URL; their Account Server must name its resource (apps/accounts, `MCP_RESOURCES`).
 
-The gateway holds one relay socket per active Host link, all from one network address, and
-closes a link's socket after **5 minutes** without a call for that Host. The relay caps sockets
-per address at 32, so the relay it dials lists the gateway's address in
-`POLARIS_RELAY_GATEWAY_ADDRESSES`, which caps it at `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY`
-instead (1,024 by default): Host links active within the last 5 minutes. The relay's other limits
-still apply, among them new sockets per address (1/s, burst 20) ([apps/relay](../relay/README.md),
-Limits).
+The gateway holds one relay socket per active Host link and closes a link's socket after
+**5 minutes** without a call for that Host. The relay caps sockets per network address at 32,
+and a gateway's outbound addresses may be shared and may change (Polaris Cloud's do). So each
+link socket proves the **gateway key** in its `auth`: a signature over that socket's challenge
+nonce and the link's relay address ([apps/relay](../relay/README.md), Gateways; ADR 0126). The
+link's own relay identity and Noise key are untouched. A relay that lists the key's public half
+in `POLARIS_RELAY_GATEWAY_KEYS` counts those sockets against the key's cap,
+`POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` (1,024 by default), from any address: Host links
+active within the last 5 minutes. The relay's other limits still apply, among them new sockets
+per address (1/s, burst 20), so a burst of new links past 20 opens at about one a second.
+
+Make a key with `bun apps/gateway/src/links/gatewayKey.ts`: it prints the secret for
+`POLARIS_GATEWAY_RELAY_KEY` and the public key for the relay's `POLARIS_RELAY_GATEWAY_KEYS`. Both
+carry their algorithm (`ed25519:`), so another (ML-DSA) can be added later without another
+format change. To rotate, list the new public key beside the old on the relay, redeploy it, move
+the gateway to the new secret, then drop the old public key.
 
 ## Tests
 
@@ -620,6 +632,10 @@ real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_
 scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
 in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
 `remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.
+
+`src/links/socket.slow.test.ts` dials link sockets with and without a gateway key against the
+real relay binary, limited to one socket an address: with the key they all reach `ready` and the
+relay logs them as gateway sockets; without it the second is refused.
 
 `src/keys/vault.test.ts` runs the AWS KMS vault against a fake KMS at the HTTP boundary
 (`src/keys/fakeKms.ts`: it checks SigV4 signatures and binds data keys to their context); CI

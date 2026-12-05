@@ -5,6 +5,7 @@
 import { freshDatabase } from "@polaris/accounts/src/testing/postgres.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { RelayIdentity } from "@polaris/protocol/relay/party";
 import { Redacted, Schema } from "effect";
 import type { GatewayConfig } from "../config.ts";
 import { migrateDatabase, openDatabase } from "../db/index.ts";
@@ -18,6 +19,8 @@ export interface GatewayStart {
   readonly relayUrls: ReadonlyArray<string>;
   readonly linkIdleMs?: number | undefined;
   readonly backoff?: ((attempt: number) => number) | undefined;
+  /** The gateway key its link sockets prove to the relay. */
+  readonly relayKey?: RelayIdentity | undefined;
 }
 
 /** What `PUT /v1/hosts/{hostId}` takes; tests send bad values on purpose. */
@@ -58,6 +61,7 @@ export const reserveGateway = () => {
       relayUrls: options.relayUrls,
       databaseUrl: Redacted.make(database.url),
       kmsKey: Redacted.make(""),
+      relayKey: options.relayKey === undefined ? undefined : Redacted.make(options.relayKey),
       port: http.port ?? 0,
     };
 

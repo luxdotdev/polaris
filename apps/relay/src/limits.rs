@@ -1,9 +1,7 @@
 //! Abuse limits: token buckets for rates and a per-address gate on connections.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 
-use crate::addresses::AddressRange;
 use crate::wire::Address;
 
 /// Refills `per_second` tokens a second up to `burst`; `take` fails without spending when short.
@@ -41,20 +39,9 @@ pub struct GateLimits {
     pub max_connections_per_ip: usize,
     pub connects_per_second_per_ip: f64,
     pub connect_burst_per_ip: f64,
-    /// Gateway addresses, capped at `max_connections_per_gateway` instead of `…_per_ip`.
-    pub gateways: Vec<AddressRange>,
+    /// Gateway public keys: a socket that proves one is capped per key, not per address.
+    pub gateway_keys: Vec<[u8; 32]>,
     pub max_connections_per_gateway: usize,
-}
-
-impl GateLimits {
-    /// The socket cap for one address: a gateway's own, or the per-address one.
-    fn cap(&self, ip: &str) -> usize {
-        let gateway = ip
-            .parse::<IpAddr>()
-            .is_ok_and(|address| self.gateways.iter().any(|range| range.contains(address)));
-
-        if gateway { self.max_connections_per_gateway } else { self.max_connections_per_ip }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +68,6 @@ impl Refusal {
 
 struct IpState {
     open: usize,
-    cap: usize,
     bucket: TokenBucket,
 }
 
@@ -91,11 +77,15 @@ pub struct ConnectionGate {
     limits: GateLimits,
     open: usize,
     ips: HashMap<String, IpState>,
+    /// Sockets counted under each gateway key, by its index in `gateway_keys`.
+    gateways: Vec<usize>,
 }
 
 impl ConnectionGate {
     pub fn new(limits: GateLimits) -> Self {
-        Self { limits, open: 0, ips: HashMap::new() }
+        let gateways = vec![0; limits.gateway_keys.len()];
+
+        Self { limits, open: 0, ips: HashMap::new(), gateways }
     }
 
     pub fn admit(&mut self, ip: &str, now_ms: f64) -> Option<Refusal> {
@@ -107,7 +97,6 @@ impl ConnectionGate {
 
         let state = self.ips.entry(ip.to_owned()).or_insert_with(|| IpState {
             open: 0,
-            cap: limits.cap(ip),
             bucket: TokenBucket::new(
                 limits.connects_per_second_per_ip,
                 limits.connect_burst_per_ip,
@@ -115,7 +104,7 @@ impl ConnectionGate {
             ),
         });
 
-        if state.open >= state.cap {
+        if state.open >= limits.max_connections_per_ip {
             return Some(Refusal::TooManyConnections);
         }
 
@@ -132,6 +121,30 @@ impl ConnectionGate {
     pub fn release(&mut self, ip: &str) {
         let Some(state) = self.ips.get_mut(ip) else { return };
         state.open = state.open.saturating_sub(1);
+        self.open = self.open.saturating_sub(1);
+    }
+
+    /// Moves one of `ip`'s sockets to gateway key `key`'s count, when the key has room.
+    pub fn to_gateway(&mut self, ip: &str, key: usize) -> bool {
+        let cap = self.limits.max_connections_per_gateway;
+        let (Some(state), Some(count)) = (self.ips.get_mut(ip), self.gateways.get_mut(key)) else {
+            return false;
+        };
+
+        if *count >= cap || state.open == 0 {
+            return false;
+        }
+
+        *count += 1;
+        state.open -= 1;
+
+        true
+    }
+
+    /// Releases a socket counted under gateway key `key`.
+    pub fn release_gateway(&mut self, key: usize) {
+        let Some(count) = self.gateways.get_mut(key) else { return };
+        *count = count.saturating_sub(1);
         self.open = self.open.saturating_sub(1);
     }
 
@@ -209,7 +222,7 @@ mod tests {
             max_connections_per_ip: 10,
             connects_per_second_per_ip: 1.0,
             connect_burst_per_ip: 2.0,
-            gateways: Vec::new(),
+            gateway_keys: Vec::new(),
             max_connections_per_gateway: 10,
         });
 
@@ -230,7 +243,7 @@ mod tests {
             max_connections_per_ip: 2,
             connects_per_second_per_ip: 100.0,
             connect_burst_per_ip: 100.0,
-            gateways: Vec::new(),
+            gateway_keys: Vec::new(),
             max_connections_per_gateway: 2,
         });
 
@@ -245,43 +258,57 @@ mod tests {
         assert_eq!(gate.connections(), 2);
     }
 
-    #[test]
-    fn a_gateway_address_takes_its_own_cap_and_every_other_address_keeps_the_usual_one() {
-        let mut gate = ConnectionGate::new(GateLimits {
-            max_connections: 100,
-            max_connections_per_ip: 2,
-            connects_per_second_per_ip: 100.0,
-            connect_burst_per_ip: 100.0,
-            gateways: crate::addresses::parse_list("203.0.113.0/24,2001:db8::7").unwrap(),
-            max_connections_per_gateway: 5,
-        });
-        let opened = |gate: &mut ConnectionGate, ip: &str| {
-            (0..10).take_while(|_| gate.admit(ip, 0.0).is_none()).count()
-        };
+    fn gateway_gate(max_connections: usize, per_ip: usize, burst: f64) -> ConnectionGate {
+        ConnectionGate::new(GateLimits {
+            max_connections,
+            max_connections_per_ip: per_ip,
+            connects_per_second_per_ip: 1.0,
+            connect_burst_per_ip: burst,
+            gateway_keys: vec![[1; 32], [2; 32]],
+            max_connections_per_gateway: 3,
+        })
+    }
 
-        assert_eq!(opened(&mut gate, "203.0.113.9"), 5);
-        assert_eq!(gate.admit("203.0.113.9", 0.0), Some(Refusal::TooManyConnections));
-        assert_eq!(opened(&mut gate, "2001:db8::7"), 5);
-        assert_eq!(opened(&mut gate, "203.0.114.9"), 2);
-        assert_eq!(opened(&mut gate, "2001:db8::8"), 2);
-        assert_eq!(opened(&mut gate, "not an address"), 2);
+    #[test]
+    fn a_socket_moved_to_a_gateway_key_frees_its_address_until_the_key_is_full() {
+        let mut gate = gateway_gate(100, 2, 100.0);
+        let mut moved = 0;
+
+        // One shared address: each socket is admitted under it, then moves to key 0.
+        for _ in 0..5 {
+            assert_eq!(gate.admit("a", 0.0), None);
+            moved += usize::from(gate.to_gateway("a", 0));
+        }
+
+        assert_eq!(moved, 3);
+        // The two that key 0 had no room for stay on the address, which is now full.
+        assert_eq!(gate.admit("a", 0.0), Some(Refusal::TooManyConnections));
+        // Each key has its own cap.
+        gate.release("a");
+        assert_eq!(gate.admit("a", 0.0), None);
+        assert!(gate.to_gateway("a", 1));
+        // A socket under a key that closes makes room on that key.
+        gate.release_gateway(0);
+        assert!(gate.to_gateway("a", 0));
+        assert!(!gate.to_gateway("a", 7));
+        assert_eq!(gate.connections(), 4);
     }
 
     #[test]
     fn a_gateway_is_still_held_to_the_connect_rate_and_the_relay_total() {
-        let mut gate = ConnectionGate::new(GateLimits {
-            max_connections: 4,
-            max_connections_per_ip: 1,
-            connects_per_second_per_ip: 1.0,
-            connect_burst_per_ip: 3.0,
-            gateways: crate::addresses::parse_list("10.0.0.1").unwrap(),
-            max_connections_per_gateway: 50,
-        });
+        let mut gate = gateway_gate(4, 1, 3.0);
+        let admit = |gate: &mut ConnectionGate, now| {
+            let refused = gate.admit("10.0.0.1", now);
+            if refused.is_none() {
+                assert!(gate.to_gateway("10.0.0.1", 0) || gate.to_gateway("10.0.0.1", 1));
+            }
+            refused
+        };
 
-        assert!((0..3).all(|_| gate.admit("10.0.0.1", 0.0).is_none()));
-        assert_eq!(gate.admit("10.0.0.1", 0.0), Some(Refusal::ConnectingTooFast));
-        assert_eq!(gate.admit("10.0.0.1", 1000.0), None);
-        assert_eq!(gate.admit("10.0.0.1", 5000.0), Some(Refusal::RelayFull));
+        assert!((0..3).all(|_| admit(&mut gate, 0.0).is_none()));
+        assert_eq!(admit(&mut gate, 0.0), Some(Refusal::ConnectingTooFast));
+        assert_eq!(admit(&mut gate, 1000.0), None);
+        assert_eq!(admit(&mut gate, 5000.0), Some(Refusal::RelayFull));
     }
 
     #[test]

@@ -129,6 +129,7 @@ The gateway's settings:
 | `POLARIS_GATEWAY_RELAY_URLS` | Yes | The relays it may reach hosts through, separated by commas. The first is the default. |
 | `DATABASE_URL` | Yes | Postgres for the list of registered hosts. |
 | `POLARIS_GATEWAY_KMS_KEY` | Yes | 32 random bytes, base64 (`openssl rand -base64 32`). They encrypt the gateway's keys for each host. |
+| `POLARIS_GATEWAY_RELAY_KEY` | No | The gateway key it proves to your relay, `ed25519:` and a base64url seed. Make one with `bun apps/gateway/src/links/gatewayKey.ts`, which also prints the public key for your relay. Keep it secret. |
 | `PORT` | No | Default 8080. |
 
 Then:
@@ -136,7 +137,7 @@ Then:
 - Run exactly one copy of the gateway. Two copies cut each other's connections.
 - End TLS in front of it, with an idle timeout over 60 seconds so that `session` can wait.
 - On your account server, set `MCP_RESOURCES` to your gateway's URL plus `/mcp`, so that it signs agents in for your gateway.
-- On your relay, set `POLARIS_RELAY_GATEWAY_ADDRESSES` to the gateway's network address, or a CIDR range that holds it. The gateway holds one connection for each host that an agent used in the last 5 minutes, all from one address, and the relay then allows it up to `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` connections (1,024 by default) instead of 32. Behind a proxy, list the gateway's own address, not the proxy's.
+- On your relay, set `POLARIS_RELAY_GATEWAY_KEYS` to the gateway key's public half (`ed25519:…`). The gateway holds one connection for each host that an agent used in the last 5 minutes, and proves the key on each, so the relay allows it up to `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` connections (1,024 by default) from any address instead of 32 an address.
 
 A gateway reads what remote agents send and receive, so whoever runs it can read that traffic.
 

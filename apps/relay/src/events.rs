@@ -17,6 +17,8 @@ pub enum Event {
         conn: String,
         role: Option<&'static str>,
         authenticated: bool,
+        /// Counted under a gateway key it proved, not its network address.
+        gateway: bool,
         duration_ms: u64,
         frames_in: u64,
         bytes_in: u64,
@@ -132,6 +134,7 @@ mod tests {
             conn: "abc".into(),
             role: Some("device"),
             authenticated: true,
+            gateway: false,
             duration_ms: 12,
             frames_in: 1,
             bytes_in: 2,
@@ -149,7 +152,7 @@ mod tests {
             line(&event, 0),
             concat!(
                 r#"{"time":"1970-01-01T00:00:00.000Z","event":"relay.connection","conn":"abc","#,
-                r#""role":"device","authenticated":true,"durationMs":12,"framesIn":1,"bytesIn":2,"#,
+                r#""role":"device","authenticated":true,"gateway":false,"durationMs":12,"framesIn":1,"bytesIn":2,"#,
                 r#""framesOut":3,"bytesOut":4,"controlIn":5,"unreachable":6,"dropped":7,"wakes":8,"#,
                 r#""closeCode":1000,"endedBy":"peer"}"#
             )

@@ -3,6 +3,7 @@
  * `/healthz` (README is the contract).
  */
 import { REMOTE_AGENT_SCOPE } from "@polaris/protocol";
+import { Redacted } from "effect";
 import { tokenVerifier, type TokenVerifier } from "./auth/tokens.ts";
 import type { GatewayConfig } from "./config.ts";
 import type { Database } from "./db/index.ts";
@@ -42,6 +43,7 @@ export const gatewayServer = (options: GatewayOptions) => {
     seen: (owner) => void store.seen(owner.personId, owner.hostId).catch(() => {}),
     idleMs: options.linkIdleMs,
     backoff: options.backoff,
+    gatewayKey: config.relayKey === undefined ? undefined : Redacted.value(config.relayKey),
   });
 
   const calls = hostCalls({

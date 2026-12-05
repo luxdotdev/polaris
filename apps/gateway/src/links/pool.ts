@@ -2,6 +2,7 @@
  * The gateway's open Host links (README: The link): a link opens on the first call for its
  * Host and closes after 5 minutes without one. Calls arriving while it opens share that open.
  */
+import type { RelayIdentity } from "@polaris/protocol/relay/party";
 import type { Log } from "../log.ts";
 import { type HostLink, type LinkEnd, type LinkTarget, openHostLink } from "./link.ts";
 
@@ -15,6 +16,8 @@ export interface LinkPoolOptions {
   readonly idleMs?: number | undefined;
   /** For tests: the wait before a refused relay upgrade is dialled again. */
   readonly backoff?: ((attempt: number) => number) | undefined;
+  /** The gateway key each link socket proves to the relay, if the gateway has one. */
+  readonly gatewayKey?: RelayIdentity | undefined;
 }
 
 /** Which link: the person's Host, under the link's current relay address (a rotation is a new one). */
@@ -56,7 +59,10 @@ export const linkPool = (options: LinkPoolOptions) => {
       timer: null,
       link: target()
         .then((resolved) =>
-          openHostLink(resolved, deadline, (why) => ended(key, entry, why), options.backoff)
+          openHostLink(resolved, deadline, (why) => ended(key, entry, why), {
+            backoff: options.backoff,
+            gatewayKey: options.gatewayKey,
+          })
         )
         .then((link) => {
           options.log("gateway.link", {
