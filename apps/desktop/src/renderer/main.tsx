@@ -147,6 +147,9 @@ const requestsPreview = location.hash.startsWith("#requests/");
 // `#vulnerabilities/<scene>`: Vulnerabilities on fixtures (features/vulnerabilities/preview).
 const vulnerabilitiesPreview = location.hash.startsWith("#vulnerabilities/");
 
+// `#exposure/<scene>`: Exposure on fixtures (features/exposure/preview).
+const exposurePreview = location.hash.startsWith("#exposure/");
+
 // `#computer-use/<scene>`: computer use's cards on fixtures (features/computer-use/preview).
 const computerUsePreview = location.hash.startsWith("#computer-use/");
 
@@ -300,6 +303,14 @@ if (root !== null && preview) {
 } else if (root !== null && vulnerabilitiesPreview) {
   void import("./features/vulnerabilities/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountVulnerabilitiesPreview(
+      root,
+      location.hash,
+      settingsStore.getState().appearance
+    );
+  });
+} else if (root !== null && exposurePreview) {
+  void import("./features/exposure/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountExposurePreview(
       root,
       location.hash,
       settingsStore.getState().appearance

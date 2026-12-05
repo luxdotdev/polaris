@@ -10,6 +10,7 @@ import { DataMode } from "../features/data/index.ts";
 import { TracesMode } from "../features/traces/index.ts";
 import { RequestsMode } from "../features/requests/index.ts";
 import { VulnerabilitiesMode } from "../features/vulnerabilities/index.ts";
+import { ExposureMode } from "../features/exposure/index.ts";
 import { EditMode } from "../features/editor/explorer/index.ts";
 import { Arcade } from "../features/arcade/index.ts";
 import { CommandPalette } from "../features/palette/index.ts";
@@ -24,7 +25,6 @@ import { useNav, useSelection, useShellActions } from "../shell/hooks.ts";
 import { Sidebar } from "../shell/sidebar/Sidebar.tsx";
 import { TitleBar } from "../shell/TitleBar.tsx";
 import { TopBar } from "../shell/TopBar.tsx";
-import { PlannedView } from "./PlannedViews.tsx";
 import { slots } from "./slots.tsx";
 import { warmModes } from "./warmModes.ts";
 
@@ -34,6 +34,7 @@ const MODE_VIEWS = {
   traces: TracesMode,
   requests: RequestsMode,
   vulnerabilities: VulnerabilitiesMode,
+  exposure: ExposureMode,
 } as const;
 
 /** Review: the subject open (`routes/review.ts`), or the pull request list. */
@@ -74,15 +75,13 @@ const Body = () => {
 
   if (mode === "review") return <Review key="review" />;
 
-  // A static empty state: no pane boundary needed until the view lands.
-  if (mode === "exposure") return <PlannedView key={mode} view={mode} />;
-
   if (
     mode === "edit" ||
     mode === "data" ||
     mode === "traces" ||
     mode === "requests" ||
-    mode === "vulnerabilities"
+    mode === "vulnerabilities" ||
+    mode === "exposure"
   ) {
     const View = MODE_VIEWS[mode];
 
