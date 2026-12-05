@@ -1,0 +1,117 @@
+import { afterEach, expect, test } from "bun:test";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, Logger } from "effect";
+import {
+  daemonLogger,
+  logStamp,
+  OUTPUT_LOG,
+  OUTPUT_LOG_PREVIOUS,
+  outputRotation,
+} from "./outputLog.ts";
+
+const opened: Array<{ fd: number; dir: string }> = [];
+
+afterEach(() => {
+  for (const { fd, dir } of opened.splice(0)) {
+    closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A logs directory whose `daemon.out.log` is open as the service opens stdout, or not. */
+const serviceLog = (flags: "a" | "w") => {
+  const dir = mkdtempSync(join(tmpdir(), "polaris-out-"));
+  const fd = openSync(join(dir, OUTPUT_LOG), flags);
+  opened.push({ fd, dir });
+
+  return { dir, fd, read: (name: string) => readFileSync(join(dir, name), "utf8") };
+};
+
+const at = new Date(2026, 11, 5, 9, 4, 3, 7);
+
+test("past its limit the log rolls over to daemon.out.1.log and carries on at its start", () => {
+  const log = serviceLog("a");
+
+  const rotation = outputRotation({
+    dir: log.dir,
+    fd: log.fd,
+    maxBytes: 30,
+    checkEvery: 2,
+    now: () => at,
+  });
+
+  const line = (text: string) => {
+    writeSync(log.fd, `${text}\n`);
+    rotation.wrote();
+  };
+
+  // Checked after lines 1, 3, 5 and 7: only seven lines (36 bytes) pass 30.
+  for (const text of ["one", "two", "three", "four", "five", "six", "seven", "eight"]) line(text);
+
+  const marker = `[2026-12-05 09:04:03.007] INFO: daemon.out.log rolled over; earlier lines are in daemon.out.1.log\n`;
+
+  expect(log.read(OUTPUT_LOG_PREVIOUS)).toBe("one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+  expect(log.read(OUTPUT_LOG)).toBe(`${marker}eight\n`);
+});
+
+test("a log under its limit is left alone", () => {
+  const log = serviceLog("a");
+  const rotation = outputRotation({ dir: log.dir, fd: log.fd, maxBytes: 1024, checkEvery: 1 });
+
+  writeSync(log.fd, "only line\n");
+  rotation.wrote();
+
+  expect(log.read(OUTPUT_LOG)).toBe("only line\n");
+  expect(() => log.read(OUTPUT_LOG_PREVIOUS)).toThrow();
+});
+
+test("stdout that isn't the service log, or Windows, never rolls a file over", () => {
+  const log = serviceLog("a");
+  const other = serviceLog("a");
+  writeSync(log.fd, "a long enough line\n");
+
+  for (const rotation of [
+    outputRotation({ dir: other.dir, fd: log.fd, maxBytes: 1, checkEvery: 1 }),
+    outputRotation({ dir: log.dir, fd: log.fd, maxBytes: 1, checkEvery: 1, platform: "win32" }),
+  ])
+    rotation.wrote();
+
+  expect(log.read(OUTPUT_LOG)).toBe("a long enough line\n");
+});
+
+test("without append mode it rolls over once and then stops", () => {
+  const log = serviceLog("w");
+  const rotation = outputRotation({ dir: log.dir, fd: log.fd, maxBytes: 4, checkEvery: 1 });
+
+  writeSync(log.fd, "first batch\n");
+  rotation.wrote();
+  writeSync(log.fd, "second batch\n");
+  rotation.wrote();
+
+  expect(log.read(OUTPUT_LOG_PREVIOUS)).toBe("first batch\n");
+});
+
+test("each line is stamped with its date", () => {
+  expect(logStamp(at)).toBe("2026-12-05 09:04:03.007");
+
+  const lines: Array<string> = [];
+  const log = console.log;
+  console.log = (...args: Array<unknown>) => void lines.push(args.join(" "));
+
+  try {
+    Effect.runSync(
+      Effect.logInfo("listening").pipe(
+        Effect.provideService(Logger.CurrentLoggers, new Set([daemonLogger({ wrote: () => {} })]))
+      )
+    );
+  } finally {
+    console.log = log;
+  }
+
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(
+    /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] INFO \(#\d+\): listening$/
+  );
+});
