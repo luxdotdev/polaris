@@ -195,6 +195,7 @@ describe("/btw", () => {
       "why did the retry fire?\nand twice?"
     );
     expect(asideQuestion("  /btw")).toBe("");
+    expect(asideQuestion("/BTW why?")).toBe("why?");
   });
 
   test("anything else is a Turn: /btw mid-message, a longer name, or another command", () => {

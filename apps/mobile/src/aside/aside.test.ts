@@ -64,6 +64,7 @@ describe("/btw in the thread composer", () => {
     ["/btw why is the cache cold?", "why is the cache cold?"],
     ["  /btw   two\nlines ", "two\nlines"],
     ["/btw", ""],
+    ["/BTW why?", "why?"],
   ])("%p asks %p", (text, question) => expect(asideCommand(text)).toBe(question));
 
   test.each(["/btwx why", "why /btw", "/review"])("%p is not an aside", (text) =>

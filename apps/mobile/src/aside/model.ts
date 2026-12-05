@@ -3,10 +3,10 @@
  * thread composer, the open Aside and the cleared ones, who answered, and why an ask failed.
  */
 import {
-  ASIDE_SLASH_COMMAND,
   type Aside,
   type AsideEntry,
   asideBringInText,
+  asideQuestionOf,
   type HarnessKind,
   openAside,
 } from "@polaris/protocol";
@@ -14,14 +14,8 @@ import { harnessName } from "../thread/labels.ts";
 import { clockOf } from "../thread/rows.ts";
 import type { AsideFailure } from "./source.ts";
 
-const COMMAND = new RegExp(`^\\s*/${ASIDE_SLASH_COMMAND}(?:\\s+([\\s\\S]*))?$`);
-
 /** The question after `/btw` in the composer's text ("" for `/btw` alone); null when it isn't one. */
-export const asideCommand = (text: string): string | null => {
-  const match = COMMAND.exec(text);
-
-  return match === null ? null : (match[1] ?? "").trim();
-};
+export const asideCommand = (text: string): string | null => asideQuestionOf(text);
 
 export interface AsideView {
   /** The open Aside, if any. */
