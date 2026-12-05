@@ -122,6 +122,7 @@ const runEngine = <A, E>(
                 driver,
                 sessions: [],
                 latest: () => undefined,
+                server: { restarts: 0 },
                 follow: { emit: () => {}, released: [] },
               },
             ],

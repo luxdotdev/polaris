@@ -347,6 +347,18 @@ const recordInterrupt =
           };
     });
 
+/** The Stop's grace ran out on a Harness that closing would not stop: the Turn keeps working. */
+const recordUnconfirmed =
+  (event: Extract<DomainEvent, { readonly _tag: "InterruptUnconfirmed" }>): Reducer =>
+  (fold) =>
+    updateSession(fold, event.sessionId, (r) => {
+      const turn = r.turns.find((t) => t.id === event.turnId);
+
+      return turn === undefined || turn.status !== "working"
+        ? {}
+        : { turns: upsertTurn(r.turns, patchTurn(turn, { interruptUnconfirmedAt: event.at })) };
+    });
+
 const recordCheckpoint =
   (event: {
     readonly sessionId: SessionId;
@@ -583,6 +595,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     ),
   TurnEnded: recordTurn(false),
   InterruptRequested: recordInterrupt,
+  InterruptUnconfirmed: recordUnconfirmed,
   TurnItemCompleted: recordReply,
   CheckpointRecorded: recordCheckpoint,
   ApprovalRequested:

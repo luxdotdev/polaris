@@ -48,6 +48,8 @@ export interface AgentConnection {
   ) => Effect.Effect<void, never, Scope.Scope>;
   /** Completes when the process exits, with why (null when Polaris stopped it). */
   readonly closed: Deferred.Deferred<string | null>;
+  /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
+  readonly stop: Effect.Effect<void>;
 }
 
 export interface SpawnOptions {
@@ -307,5 +309,10 @@ export const spawnAgent = (
           () => Effect.sync(() => void routes.delete(sessionId))
         ),
       closed,
+      stop: Effect.sync(() => {
+        stopping = true;
+        void proc.stdin.end();
+        stopChild(proc);
+      }),
     } satisfies AgentConnection;
   });

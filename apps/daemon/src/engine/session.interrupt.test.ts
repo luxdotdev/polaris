@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { DomainEvent, TurnId } from "@polaris/protocol";
 import { foldSession, type SessionRecord, workingTurn } from "../store/model.ts";
-import { INTERRUPT_UNCONFIRMED } from "./session.interrupt.ts";
+import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "./session.interrupt.ts";
 import {
+  AT,
   initialSnapshot,
+  newTurn,
   type ModelOptions,
   type ModelSnapshot,
   type Step,
@@ -43,16 +45,30 @@ const step = (before: SessionRecord, input: SessionInput) => {
   };
 };
 
-const interrupted = (steps: ReadonlyArray<Step["type"]>) =>
-  step(record(steps), { type: "turn.interrupt", at: REQUESTED }).after;
+const stop = (before: SessionRecord, at = REQUESTED, force = false) =>
+  step(before, { type: "turn.interrupt", force, at });
 
-const expire = (before: SessionRecord, turnId = workingTurn(before)!.id) =>
-  step(before, { type: "turn.interruptExpired", turnId, at: LATER });
+const interrupted = (steps: ReadonlyArray<Step["type"]>) => stop(record(steps)).after;
+
+/** The grace of `before`'s pending Stop runs out; `stopped` is whether closing ends the work. */
+const expire = (
+  before: SessionRecord,
+  turnId = workingTurn(before)!.id,
+  stopped = true,
+  requestedAt = workingTurn(before)?.interruptRequestedAt ?? REQUESTED
+) => step(before, { type: "turn.interruptExpired", turnId, requestedAt, stopped, at: LATER });
+
+/** A Stop whose grace ran out on a Harness that closing wouldn't stop. */
+const stuck = (steps: ReadonlyArray<Step["type"]>) => {
+  const pending = interrupted(steps);
+
+  return expire(pending, pending.turns[0]!.id, false);
+};
 
 describe("Stop in the session machine", () => {
   test("an Interrupt records when it was asked, on the Turn in flight", () => {
     const working = record(["start"]);
-    const asked = step(working, { type: "turn.interrupt", at: REQUESTED });
+    const asked = stop(working);
 
     expect(asked.rejection).toBeNull();
     expect(asked.events).toEqual([
@@ -70,7 +86,7 @@ describe("Stop in the session machine", () => {
   });
 
   test("a second Interrupt while one is pending is accepted and keeps the first time", () => {
-    const again = step(interrupted(["start"]), { type: "turn.interrupt", at: LATER });
+    const again = stop(interrupted(["start"]), LATER);
 
     expect(again.rejection).toBeNull();
     expect(again.events).toEqual([]);
@@ -78,7 +94,7 @@ describe("Stop in the session machine", () => {
   });
 
   test("with no Turn in flight an Interrupt is refused and records nothing", () => {
-    const idle = step(record(["start", "complete"]), { type: "turn.interrupt", at: REQUESTED });
+    const idle = stop(record(["start", "complete"]));
 
     expect(idle.rejection).toBe("there is no Turn in flight");
     expect(idle.events).toEqual([]);
@@ -169,10 +185,107 @@ describe("Stop in the session machine", () => {
     expect(continued.after.turns[0]).toMatchObject({
       status: "working",
       interruptRequestedAt: null,
+      interruptUnconfirmedAt: null,
       endedAt: null,
     });
     // Its new Stop gets its own grace: the old request must not count as pending.
     expect(expire(continued.after).events).toEqual([]);
+  });
+
+  test("work that closing wouldn't stop keeps its Turn working and its Harness, marked unconfirmed", () => {
+    const left = stuck(["start", "requestApproval"]);
+
+    expect(left.events).toEqual([
+      DomainEvent.cases.InterruptUnconfirmed.make({
+        sessionId: left.after.session.id,
+        turnId: left.after.turns[0]!.id,
+        at: LATER,
+      }),
+    ]);
+    expect(left.effects).toEqual([]);
+    expect(left.after.session.state).toBe("needs-you");
+    expect(left.after.turns[0]).toMatchObject({
+      status: "working",
+      interruptRequestedAt: REQUESTED,
+      interruptUnconfirmedAt: LATER,
+      endedAt: null,
+    });
+    expect(left.after.pending.size).toBe(1);
+  });
+
+  test("a Turn that didn't stop refuses the next Turn and takes no second grace", () => {
+    const left = stuck(["start"]).after;
+
+    const sent = step(left, {
+      type: "turn.send",
+      turn: newTurn("next", 1),
+    });
+
+    expect(sent.rejection).not.toBeNull();
+    expect(sent.events).toEqual([]);
+    expect(stop(left, LATER).events).toEqual([]);
+    expect(expire(left, left.turns[0]!.id, false).events).toEqual([]);
+  });
+
+  test("force is refused while the Harness may still stop the Turn", () => {
+    const early = stop(interrupted(["start"]), LATER, true);
+
+    expect(early.rejection).toBe(
+      "the Harness may still stop this Turn; force is for a Turn that didn't stop"
+    );
+    expect(stop(record(["start"]), REQUESTED, true).rejection).toBe(early.rejection);
+    expect(stop(record(["start", "complete"]), REQUESTED, true).rejection).toBe(
+      "there is no Turn in flight"
+    );
+  });
+
+  test("a forced Stop ends the Turn that didn't stop and closes its Harness", () => {
+    const left = stuck(["start", "requestApproval"]).after;
+
+    expect(stop(left, LATER, true)).toMatchObject({ rejection: null, events: [] });
+    const forced = expire(left);
+
+    expect(forced.tags).toEqual(["ApprovalWithdrawn", "TurnEnded", "SessionStateChanged"]);
+    expect(forced.events[2]).toMatchObject({ state: "dormant", reason: INTERRUPT_FORCED });
+    expect(forced.after.turns[0]).toMatchObject({ status: "interrupted", endedAt: LATER });
+    expect(forced.effects).toEqual(["stopHarness"]);
+  });
+
+  test("the Harness ending a Turn that didn't stop ends it as usual", () => {
+    const left = stuck(["start"]).after;
+
+    const ended = step(left, {
+      type: "harness.turnEnded",
+      turnId: left.turns[0]!.id,
+      status: "interrupted",
+      error: null,
+      checkpoint: null,
+      at: LATER,
+    });
+
+    expect(ended.after.turns[0]?.status).toBe("interrupted");
+    expect(ended.after.session.state).toBe("idle");
+  });
+
+  test("an expiry for an earlier Stop of the same Turn ends nothing", () => {
+    // Stop, the Harness confirms, Continue, Stop again: the first Stop's deadline is stale.
+    const pending = interrupted(["start"]);
+
+    const ended = step(pending, {
+      type: "harness.turnEnded",
+      turnId: pending.turns[0]!.id,
+      status: "interrupted",
+      error: null,
+      checkpoint: null,
+      at: REQUESTED,
+    }).after;
+
+    const again = stop(step(ended, { type: "turn.continue" }).after, LATER).after;
+    const turnId = again.turns[0]!.id;
+
+    expect(again.turns[0]?.interruptRequestedAt).toBe(LATER);
+    expect(expire(again, turnId, true, REQUESTED).events).toEqual([]);
+    expect(expire(again, turnId, true, LATER).tags).toEqual(["TurnEnded", "SessionStateChanged"]);
   });
 
   test("the model's unconfirmed interrupt leaves no Harness and a Turn to continue", () => {
@@ -181,5 +294,17 @@ describe("Stop in the session machine", () => {
     expect(stopped.live).toBe(false);
     expect(stopped.machine.context.record?.session.state).toBe("dormant");
     expect(stepModel(stopped, { type: "continue" }, claude).rejection).toBeNull();
+  });
+
+  test("the model's forced interrupt ends Dormant, forced, with a Turn to continue", () => {
+    const forced = run(["start", "interruptForced"]);
+
+    expect(forced.live).toBe(false);
+    expect(forced.machine.context.record?.session.state).toBe("dormant");
+    expect(forced.machine.context.record?.turns[0]).toMatchObject({
+      status: "interrupted",
+      interruptUnconfirmedAt: AT,
+    });
+    expect(stepModel(forced, { type: "continue" }, claude).rejection).toBeNull();
   });
 });

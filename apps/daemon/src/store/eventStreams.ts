@@ -97,6 +97,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     SessionBackgroundTasksChanged: bySessionId,
     SessionBackgroundCommandFailed: bySessionId,
     InterruptRequested: bySessionId,
+    InterruptUnconfirmed: bySessionId,
     TurnStarted: byTurn,
     TurnItemCompleted: bySessionId,
     TurnEnded: byTurn,

@@ -74,6 +74,11 @@ export interface AppServer {
   readonly stateFile: string;
   /** Connects to the shared server, starting it first if nothing answers on the socket. */
   readonly connect: Effect.Effect<RpcConnection, HarnessError, Scope.Scope>;
+  /**
+   * Stops the server Polaris started, with every thread on it; the next `connect` starts a new
+   * one. The only way to stop a Turn app-server won't interrupt (`HarnessDriver.restartServer`).
+   */
+  readonly restart: Effect.Effect<void, HarnessError>;
 }
 
 export const AppServerState = Schema.Struct({
@@ -547,7 +552,15 @@ export const acquireAppServer = (
       return conn;
     });
 
-    return { socketPath: options.socketPath, stateFile, connect } satisfies AppServer;
+    const restart = lock.withPermits(1)(
+      options.spawn
+        ? Effect.asVoid(stopAppServer({ stateFile, socketPath: options.socketPath }))
+        : Effect.fail(
+            codexError("Polaris didn't start this Codex app-server, so it can't restart it")
+          )
+    );
+
+    return { socketPath: options.socketPath, stateFile, connect, restart } satisfies AppServer;
   });
 
 /**

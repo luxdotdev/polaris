@@ -56,6 +56,8 @@ export interface FakeServer {
   readonly dropEvents: () => void;
   /** How many `/api/event` streams are open now; a session that closed has left. */
   readonly openStreams: () => number;
+  /** How many times `asServer().restart` ran. */
+  readonly restarts: () => number;
   /** Overrides a route, e.g. `respond("GET /api/session/active", () => ({ data: {} }))`. */
   readonly respond: (route: string, handler: Handler) => void;
   /** The requests to a route so far (`"POST /api/session/ses_1/prompt"`). */
@@ -98,6 +100,8 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
   const sessionId = options.sessionId ?? FAKE_SESSION_ID;
   const requests: Array<RecordedRequest> = [];
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  let leases = 0;
+  let restarts = 0;
   const encoder = new TextEncoder();
   let rules: PermissionRuleset = [];
   let nextRpcId = 0;
@@ -270,10 +274,26 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
       })),
     rules: () => rules,
     decide,
+    restarts: () => restarts,
     asServer: (passwordFile = "/nonexistent/opencode-server.password") => ({
-      lease: Effect.succeed({ url, password, opencodePath: "/usr/local/bin/opencode" }),
+      lease: Effect.acquireRelease(
+        Effect.sync(() => {
+          leases += 1;
+
+          return { url, password, opencodePath: "/usr/local/bin/opencode" };
+        }),
+        () => Effect.sync(() => void (leases -= 1))
+      ),
       passwordFile,
       running: Effect.succeed(true),
+      sole: Effect.sync(() => leases === 1),
+      // A restart ends every run on the server and drops its event streams.
+      restart: Effect.sync(() => {
+        restarts += 1;
+
+        for (const controller of streams) controller.close();
+        streams.clear();
+      }),
     }),
     stop: () => {
       for (const controller of streams) controller.close();

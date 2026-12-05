@@ -104,6 +104,7 @@ export const eventCapability = (event: DomainEvent): Capability | null =>
       SessionBackgroundTasksChanged: needs("session.background-tasks"),
       SessionBackgroundCommandFailed: needs("session.background-command-failed"),
       InterruptRequested: needs("session.interrupt-requested"),
+      InterruptUnconfirmed: needs("session.interrupt-requested"),
       SessionCompacted: needs("session.compaction"),
       SessionReplySuggested: needs("sessions.suggested-replies"),
       SessionNotified: needs("session.notify"),

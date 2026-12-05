@@ -1,6 +1,6 @@
 /**
  * Stop in the Session machine (README.md here): the request, its end with no Harness to ask,
- * and its end when the Harness never answers.
+ * and what happens when the Harness never answers.
  */
 import { DomainEvent, type TurnId } from "@polaris/protocol";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
@@ -11,11 +11,27 @@ import { endBackgroundWork } from "./session.subagents.ts";
 /** Dormant's reason when the Harness never ended an interrupted Turn and was closed. */
 export const INTERRUPT_UNCONFIRMED = "interrupt-unconfirmed";
 
-/** `Interrupt`: recorded once for the Turn in flight; again while it is pending, nothing. */
-export const interruptRequested = (record: SessionRecord, at: string, enq: Enqueue) => {
+/** Dormant's reason when a forced Stop restarted the Harness server under the Turn. */
+export const INTERRUPT_FORCED = "interrupt-forced";
+
+const FORCE_TOO_EARLY =
+  "the Harness may still stop this Turn; force is for a Turn that didn't stop";
+
+/**
+ * `Interrupt`: recorded once for the Turn in flight; again while it is pending, nothing.
+ * `force` records nothing either, and is refused until the Stop went unconfirmed.
+ */
+export const interruptRequested = (
+  record: SessionRecord,
+  event: { readonly at: string; readonly force: boolean },
+  enq: Enqueue
+) => {
   const turn = workingTurn(record);
 
   if (turn === undefined) return reject(enq, "there is no Turn in flight");
+
+  if (event.force)
+    return turn.interruptUnconfirmedAt == null ? reject(enq, FORCE_TOO_EARLY) : HANDLED;
 
   if (turn.interruptRequestedAt != null) return HANDLED;
 
@@ -23,7 +39,7 @@ export const interruptRequested = (record: SessionRecord, at: string, enq: Enque
     DomainEvent.cases.InterruptRequested.make({
       sessionId: record.session.id,
       turnId: turn.id,
-      requestedAt: at,
+      requestedAt: event.at,
     }),
   ]);
 };
@@ -49,20 +65,43 @@ export const interruptUnattended = (
   withState: boolean
 ) => (workingTurn(record) === undefined ? undefined : endHere(record, at, enq, withState && null));
 
+interface Expired {
+  readonly turnId: TurnId;
+  readonly requestedAt: string;
+  readonly stopped: boolean;
+  readonly at: string;
+}
+
 /**
- * The grace ran out with the Stop of `turnId` still pending: end the Turn here and close the
- * Harness. A Turn that ended meanwhile, or another Turn, is left alone.
+ * The Stop of `turnId` asked at `requestedAt` got no answer. A Turn that ended meanwhile, another
+ * Turn, or a later Stop of the same Turn is left alone. Where closing the Harness stops its work
+ * (`stopped`) the Turn ends here and the Harness is closed; otherwise the Turn keeps working,
+ * marked `InterruptUnconfirmed`, so nothing new starts beside work that may still run.
  */
 export const interruptExpired = (
   record: SessionRecord,
-  event: { readonly turnId: TurnId; readonly at: string },
+  event: Expired,
   enq: Enqueue,
   withState: boolean
 ) => {
   const turn = workingTurn(record);
 
-  if (turn?.id !== event.turnId || turn.interruptRequestedAt == null) return HANDLED;
-  enq.emit({ type: "effect", effect: "stopHarness" });
+  if (turn?.id !== event.turnId || turn.interruptRequestedAt !== event.requestedAt) return HANDLED;
 
-  return endHere(record, event.at, enq, withState && INTERRUPT_UNCONFIRMED);
+  if (!event.stopped) {
+    if (turn.interruptUnconfirmedAt != null) return HANDLED;
+
+    return settle(enq, record, [
+      DomainEvent.cases.InterruptUnconfirmed.make({
+        sessionId: record.session.id,
+        turnId: turn.id,
+        at: event.at,
+      }),
+    ]);
+  }
+
+  enq.emit({ type: "effect", effect: "stopHarness" });
+  const reason = turn.interruptUnconfirmedAt == null ? INTERRUPT_UNCONFIRMED : INTERRUPT_FORCED;
+
+  return endHere(record, event.at, enq, withState && reason);
 };

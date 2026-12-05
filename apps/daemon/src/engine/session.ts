@@ -47,7 +47,7 @@ import {
   resolvedApproval,
   canRequestDataApproval,
 } from "./session.approvals.ts";
-import { endTurn, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
+import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem, turnEndState } from "./session.failure.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
@@ -82,7 +82,12 @@ const continueTurn = ({ context }: { context: Context }, enq: Enqueue) => {
   }
 
   // The same Turn resumes: back to working, keeping its before-checkpoint.
-  const turn = patchTurn(last, { status: "working", endedAt: null, interruptRequestedAt: null });
+  const turn = patchTurn(last, {
+    status: "working",
+    endedAt: null,
+    interruptRequestedAt: null,
+    interruptUnconfirmedAt: null,
+  });
 
   return settle(enq, record, [DomainEvent.cases.TurnStarted.make({ turn })], {
     state: record.session.state === "idle" ? "working" : "starting",
@@ -222,7 +227,7 @@ const recover = (record: SessionRecord, event: RecoverInput, enq: Enqueue) => {
 
   return settle(enq, record, events, {
     state: "dormant",
-    reason: stoppedFor === "restart" ? "daemon-restart" : "daemon-upgrade",
+    reason: RECOVERY_DORMANT[stoppedFor],
   });
 };
 
@@ -348,7 +353,7 @@ export const sessionMachine = createMachine({
       reject(enq, backgroundStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
       reject(enq, commandBackgroundRefusal(need(context), event)),
-    "turn.interrupt": ({ context, event }, enq) => interruptRequested(need(context), event.at, enq),
+    "turn.interrupt": ({ context, event }, enq) => interruptRequested(need(context), event, enq),
     "approval.respond": ({ context, event }, enq) => {
       const record = need(context);
 

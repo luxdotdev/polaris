@@ -44,7 +44,7 @@ import {
   type Step,
   stepModel,
 } from "./session.testing.ts";
-import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir } from "./testing.ts";
+import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
 
 const PARENT = SessionId.make("s-parent");
 
@@ -58,11 +58,14 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
   Effect.gen(function* () {
     /** The Turn the fake Harness ends when it is next interrupted; null leaves the interrupt unanswered. */
     let confirms: TurnId | null = null;
+    /** Whether the fake Harness runs on a server that closing its session doesn't stop. */
+    let shared = false;
 
     const driver = makeFakeDriver(options.harness, {
       liveCoAttach: options.liveCoAttach,
       switchModel: options.switchModel,
       follow: !options.liveCoAttach,
+      sharedServer: () => shared,
       onInterrupt: () => {
         const turnId = confirms;
         confirms = null;
@@ -230,7 +233,26 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
           // The fake Harness says nothing: the Engine ends the Turn when the grace runs out.
           case "interruptUnconfirmed":
+            shared = false;
+
             return yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+
+          // On a shared server the Turn keeps working once the grace runs out, until forced.
+          case "interruptForced": {
+            shared = true;
+            yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* inEngine(
+              waitFor(
+                (m) => m.sessions.get(SESSION)?.turns.at(-1)?.interruptUnconfirmedAt != null,
+                5000,
+                "the Stop runs out"
+              )
+            );
+
+            return yield* dispatch(
+              Command.cases.Interrupt.make({ sessionId: SESSION, force: true })
+            );
+          }
 
           case "stopBackground": {
             yield* dispatch(

@@ -510,6 +510,7 @@ const fold = (event: DomainEvent): Fold =>
         (m) =>
           updateTurn(upsertTurn(m, turn), turn.id, (view) => ({ ...view, live: noLive })),
       InterruptRequested: () => same,
+      InterruptUnconfirmed: () => same,
       TurnItemCompleted:
         ({ turnId, item, subagentId }): Fold =>
         (m) =>
