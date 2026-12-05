@@ -301,7 +301,7 @@ export const docGroups: readonly DocGroup[] = [
       },
       {
         slug: "cli",
-        title: "Command-line reference",
+        title: "Polaris CLI reference",
         description:
           "Every command of the polaris program on a host: its flags, its output, its exit codes, and who may run it.",
         keywords: [
@@ -317,7 +317,7 @@ export const docGroups: readonly DocGroup[] = [
       },
       {
         slug: "mcp-reference",
-        title: "MCP tool reference",
+        title: "Polaris MCP tool reference",
         description:
           "Every tool on the Polaris MCP server that agent sessions get: who has it, its inputs, its result, its limits and its errors.",
         keywords: ["mcp", "tools", "model context protocol", "requestId", "isError", "findings"],

@@ -20,19 +20,29 @@ const websiteId = `${site.origin}/#website`;
 
 const appId = `${site.origin}/#software`;
 
-const organization = {
+/** lux.dev LLC, the publisher of the site and the app. */
+export const organization = {
   "@type": "Organization",
   "@id": organizationId,
   name: "lux.dev LLC",
   alternateName: "lux.dev",
   url: "https://lux.dev",
   sameAs: ["https://github.com/luxdotdev"],
-  contactPoint: {
-    "@type": "ContactPoint",
-    contactType: "security",
-    email: "security@lux.dev",
-    url: `${repo}/security`,
-  },
+  knowsAbout: ["coding agent orchestration", "Claude Code", "Codex", "developer tools"],
+  contactPoint: [
+    {
+      "@type": "ContactPoint",
+      contactType: "customer support",
+      url: `${site.origin}/contact`,
+      availableLanguage: "en",
+    },
+    {
+      "@type": "ContactPoint",
+      contactType: "security",
+      email: "security@lux.dev",
+      url: `${repo}/security`,
+    },
+  ],
 } satisfies JsonLd;
 
 const website = {
