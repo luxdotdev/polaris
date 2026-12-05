@@ -53,6 +53,7 @@ export interface WorkspaceSpec {
   readonly sessions?: ReadonlyArray<SessionSpec>;
   readonly hidden?: boolean;
   readonly isGitRepo?: boolean;
+  readonly missing?: boolean;
 }
 
 const time = (n: number) => new Date(Date.UTC(2026, 8, 29, 0, n)).toISOString();
@@ -70,6 +71,7 @@ export const hostModel = (workspaces: ReadonlyArray<WorkspaceSpec>): HostModel =
           worktreeRoot: `/code/${w.id}.worktrees`,
           hidden: w.hidden ?? false,
           registeredAt: time(i),
+          missing: w.missing ?? false,
         })
     ),
     worktrees: [],

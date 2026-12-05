@@ -8,12 +8,12 @@ import { stat } from "node:fs/promises";
 import { Effect } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 
-/** Gone only when nothing, or not a directory, is at `path`; any other error (EACCES) counts as there. */
+/** Gone only on ENOENT or a non-directory at `path`; EACCES, ENOTDIR and other errors count as there. */
 export const isDirectoryMissing = (path: string): Effect.Effect<boolean> =>
   Effect.promise(() =>
     stat(path).then(
       (stats) => !stats.isDirectory(),
-      (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR"
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT"
     )
   );
 

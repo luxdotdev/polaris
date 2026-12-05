@@ -502,7 +502,7 @@ describe("Origins", () => {
       })
     );
   }, 30_000);
-  test("a missing Workspace's sessions wait out the backfill until its directory returns", async () => {
+  test("a missing Workspace's sessions wait out the backfill and finish once it returns", async () => {
     const repo = await makeRepo();
     const away = `${repo}.away`;
     const filename = join(tempDir(), "state.sqlite");
@@ -516,43 +516,29 @@ describe("Origins", () => {
       })
     );
 
-    const backfilled = Effect.gen(function* () {
-      const store = yield* EventStore;
-      const failed = yield* (yield* Origins).backfillFinished;
-
-      return {
-        failed,
-        done: yield* store.origins.backfillDone,
-        indexed: (yield* store.origins.indexedTurns([sid])).has(turnKey(sid, turnId!)),
-        missing: [...(yield* store.model).workspaces.values()].map((w) => w.missing),
-      };
-    });
-
     renameSync(repo, away);
 
     await run(
       setup(repo, filename),
       Effect.gen(function* () {
-        expect(yield* backfilled).toEqual({
-          failed: 0,
-          done: false,
-          indexed: false,
-          missing: [true],
-        });
-      })
-    );
+        const store = yield* EventStore;
+        const workspace = [...(yield* store.model).workspaces.values()][0]!;
 
-    renameSync(away, repo);
+        expect(yield* (yield* Origins).backfillFinished).toBe(0);
+        expect(yield* store.origins.backfillDone).toBe(false);
+        expect((yield* store.model).workspaces.get(workspace.id)?.missing).toBe(true);
 
-    await run(
-      setup(repo, filename),
-      Effect.gen(function* () {
-        expect(yield* backfilled).toEqual({
-          failed: 0,
-          done: true,
-          indexed: true,
-          missing: [false],
-        });
+        // The folder returns; the next action in the Workspace notices, and the backfill resumes.
+        renameSync(away, repo);
+        yield* dispatch(
+          Command.cases.SetWorkspaceHidden.make({ workspaceId: workspace.id, hidden: true })
+        );
+        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false, 3000);
+        yield* waitIndexed(sid, turnId!);
+
+        for (let i = 0; i < 300 && !(yield* store.origins.backfillDone); i++)
+          yield* Effect.sleep("10 millis");
+        expect(yield* store.origins.backfillDone).toBe(true);
       })
     );
   }, 30_000);

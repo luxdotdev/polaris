@@ -15,7 +15,16 @@ import {
   type WorkspaceId,
   type WorktreeId,
 } from "@polaris/protocol";
-import { Context, Deferred, type Duration, Effect, Layer, Predicate, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  type Duration,
+  Effect,
+  Layer,
+  Predicate,
+  Semaphore,
+  Stream,
+} from "effect";
 import type { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { ServiceError } from "../services.ts";
@@ -109,6 +118,11 @@ const isAfterCheckpoint = (item: LiveItem): boolean =>
   Predicate.isTagged(item.envelope.event, "CheckpointRecorded") &&
   item.envelope.event.ref.endsWith("/after");
 
+const isWorkspacePresent = (item: LiveItem): boolean =>
+  Predicate.isTagged(item, "Event") &&
+  Predicate.isTagged(item.envelope.event, "WorkspaceUpdated") &&
+  !item.envelope.event.workspace.missing;
+
 /** The sessions the backfill fingerprints: those of git Workspaces whose directory is there. */
 const gitSessions = (model: ReadModel, missing: ReadonlySet<WorkspaceId>) => {
   const ready: Array<SessionId> = [];
@@ -126,6 +140,9 @@ const gitSessions = (model: ReadModel, missing: ReadonlySet<WorkspaceId>) => {
 
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
+  const serial = yield* Semaphore.make(1);
+  /** Set while some sessions wait for their missing Workspace. */
+  let waiting = false;
 
   const engine = yield* cacheDaemonBuild(
     Effect.gen(function* () {
@@ -158,53 +175,71 @@ const make = Effect.gen(function* () {
   ).pipe(Effect.forever);
 
   /**
-   * Once per database: every logged Turn of a git Workspace, one at a time. A failed Turn, or a
-   * session of a missing Workspace, leaves it undone, so the next start tries what is still unmarked.
+   * Once per database: every logged Turn of a git Workspace, one at a time. A failed Turn leaves it
+   * undone until the next start; a missing Workspace's sessions run when it comes back (`recover`).
    */
-  const backfill = Effect.gen(function* () {
-    if (yield* store.origins.backfillDone) return 0;
-    const model = yield* store.model;
+  const backfill = (delay: Duration.Input) =>
+    Effect.gen(function* () {
+      if (yield* store.origins.backfillDone) return 0;
+      const model = yield* store.model;
 
-    const missing = yield* refreshWorkspacePresence(
-      store,
-      [...model.workspaces.values()].filter((w) => w.isGitRepo)
-    );
-
-    const { ready: sessionIds, skipped } = gitSessions(model, missing);
-
-    if (sessionIds.length > 0) {
-      yield* Effect.sleep((yield* OriginsConfig).backfillDelay);
-      const failed = yield* Effect.flatMap(engine, (loaded) => loaded.backfillSessions(sessionIds));
-
-      if (failed > 0) {
-        yield* Effect.logWarning(`Origins backfill: ${failed} Turns failed, retried next start`);
-
-        return failed;
-      }
-    }
-
-    if (skipped > 0) {
-      yield* Effect.logInfo(
-        `Origins backfill: ${skipped} sessions wait for their missing Workspace`
+      const missing = yield* refreshWorkspacePresence(
+        store,
+        [...model.workspaces.values()].filter((w) => w.isGitRepo)
       );
 
+      const { ready: sessionIds, skipped } = gitSessions(model, missing);
+
+      if (sessionIds.length > 0) {
+        yield* Effect.sleep(delay);
+
+        const failed = yield* Effect.flatMap(engine, (loaded) =>
+          loaded.backfillSessions(sessionIds)
+        );
+
+        if (failed > 0) {
+          yield* Effect.logWarning(`Origins backfill: ${failed} Turns failed, retried next start`);
+
+          return failed;
+        }
+      }
+
+      waiting = skipped > 0;
+
+      if (skipped > 0) {
+        yield* Effect.logInfo(
+          `Origins backfill: ${skipped} sessions wait for their missing Workspace`
+        );
+
+        return 0;
+      }
+
+      yield* store.origins.markBackfillDone;
+
       return 0;
-    }
+    }).pipe(
+      serial.withPermits(1),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning("Origins backfill stopped", cause), Number.POSITIVE_INFINITY)
+      )
+    );
 
-    yield* store.origins.markBackfillDone;
-
-    return 0;
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Effect.as(Effect.logWarning("Origins backfill stopped", cause), Number.POSITIVE_INFINITY)
-    )
-  );
+  /** A Workspace that comes back finishes the backfill its sessions waited out, without a restart. */
+  const recover = Effect.scoped(
+    Effect.gen(function* () {
+      const live = yield* store.subscribe({ filter: isWorkspacePresent });
+      yield* Stream.runForEach(live, () => (waiting ? Effect.asVoid(backfill(0)) : Effect.void));
+    })
+  ).pipe(Effect.forever);
 
   const finished = yield* Deferred.make<number>();
 
   yield* Effect.forkScoped(follow);
+  yield* Effect.forkScoped(recover);
   yield* Effect.forkScoped(
-    Effect.flatMap(backfill, (failed) => Deferred.succeed(finished, failed))
+    Effect.flatMap(backfill((yield* OriginsConfig).backfillDelay), (failed) =>
+      Deferred.succeed(finished, failed)
+    )
   );
 
   return Origins.of({
