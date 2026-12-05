@@ -68,6 +68,7 @@ export const fixtureVulnerabilitiesApi = (
             note: input.note,
             by: Actor.cases.Client.make({}),
             at: new Date().toISOString(),
+            imported: null,
           }),
         })
       );
