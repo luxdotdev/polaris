@@ -141,10 +141,9 @@ export const navigatorTools = (
   ),
   define(
     "message_user",
-    "Reach the user, only from a Watch Turn. kind update shows in the transcript without a notification; kind decision puts you in Needs You and notifies the user, with optional options [{label, description?}]. Everything else you write in a Watch Turn stays folded away.",
+    "Reach the user. It is the only way out of a Watch Turn, where everything else you write stays folded away; a Turn the user started may use it too. kind update shows text in the transcript and notifies no one. kind decision puts you in Needs You, notifies the user with text and optional options [{label, description?}] as choices, and waits: the user's answer is this call's result.",
     NavigatorMessageUser,
-    (input) => hooks.messageUser(input, context),
-    { summary: "Message recorded for the user.", mutates: true }
+    (input) => hooks.messageUser(input, context)
   ),
   define(
     "request_handover",

@@ -31,6 +31,7 @@ import { daemonOwned, isComputerUseApproval } from "./session.approvals.ts";
 import { ReviewCheckouts } from "./reviewCheckouts.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { SecretRequests } from "./secretRequests.ts";
+import { isUserDecision } from "./userDecisions.ts";
 import { noHarness, recordRefusedSteer } from "./steerRefusal.ts";
 import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./backgroundFailure.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -197,7 +198,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       // Polaris opened it, not the Harness: its waiting `request_secret` reads the answer.
-      if (secrets.owns(requestId)) return;
+      if (secrets.owns(requestId) || isUserDecision(requestId)) return;
       const entry = live.get(sessionId);
 
       if (entry === undefined) {
