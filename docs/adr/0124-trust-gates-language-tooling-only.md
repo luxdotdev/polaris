@@ -51,6 +51,8 @@ protects nothing.
   Agent Session). An Agent Session, an Extension, a Linked Device or a Teammate claiming either
   origin registers the directory normally, untrusted, without failing.
 - A directory the user registers as it is (`existing`) stays undecided, so the Editor asks.
+- The trade-off: a pull request's repository cloned with "Clone on…" may not be the user's, and
+  the Editor runs its language tooling (plugins, formatters, project TypeScript) without asking.
 - The record is the one the Editor's Trust prompt writes, in the Daemon's private `language-trust`
   directory. A Workspace that already has a record keeps it.
 - Older Daemons drop the unknown key and register the directory untrusted, so no capability gates it.
