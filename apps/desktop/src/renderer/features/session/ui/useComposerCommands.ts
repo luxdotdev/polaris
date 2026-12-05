@@ -44,6 +44,8 @@ export interface ComposerCommandsInput {
   readonly cwd: string | null;
   readonly openModels: () => void;
   readonly toggleFast?: (() => void) | undefined;
+  /** The composer asks `/btw` in the session's Aside; elsewhere `/btw` isn't offered. */
+  readonly asides?: boolean;
 }
 
 export const useComposerCommands = ({
@@ -53,6 +55,7 @@ export const useComposerCommands = ({
   cwd,
   openModels,
   toggleFast,
+  asides = false,
 }: ComposerCommandsInput): ComposerCommands => {
   const scope = { hostKey, workspaceId, harness: harness ?? "" };
   const scopeId = scopeKey(scope);
@@ -80,13 +83,15 @@ export const useComposerCommands = ({
     fast: toggleFast ?? openModels,
     diff: () => void registry.run("view.output"),
     usage: () => void registry.run("settings.usage"),
-    // No Daemon lists `/btw` until Asides ship (ENG-1201).
+    // `/btw` inserts a chip; the session composer asks its question on ↵ (`asideQuestion`).
     aside: () => undefined,
   };
 
   return {
     options: listing.options.filter(
-      (option) => option.action !== "fast" || toggleFast !== undefined
+      (option) =>
+        (option.action !== "fast" || toggleFast !== undefined) &&
+        (option.action !== "aside" || asides)
     ),
     loading: listing.loading,
     want: listing.want,

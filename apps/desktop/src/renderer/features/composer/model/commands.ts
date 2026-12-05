@@ -160,8 +160,26 @@ export const matchMenu = (
   };
 };
 
-/** Whether picking it inserts a chip: a `polaris` command runs in the Client instead. */
-export const insertsChip = (option: CommandOption) => option.run !== "polaris";
+/**
+ * Whether picking it inserts a chip: a `polaris` command runs in the Client instead, except
+ * `/btw`, whose question follows it (`asideQuestion`).
+ */
+export const insertsChip = (option: CommandOption) =>
+  option.run !== "polaris" || option.action === "aside";
+
+/**
+ * The question of a draft that leads with a listed `/btw`, trimmed (empty when none follows);
+ * null for any other draft. It asks in the session's Aside instead of sending a Turn.
+ */
+export const asideQuestion = (text: string, options: ReadonlyArray<CommandOption>) => {
+  const lead = /^\s*\/(\S+)(?:\s(.*))?$/s.exec(text);
+  const name = lead?.[1];
+
+  if (name === undefined) return null;
+  const listed = options.some((o) => o.sigil === "/" && o.name === name && o.action === "aside");
+
+  return listed ? (lead?.[2] ?? "").trim() : null;
+};
 
 export interface CompleteToken {
   readonly option: CommandOption;

@@ -7,7 +7,7 @@ export { Prompt, preloadPrompt } from "./ui/Prompt.tsx";
 
 export type { PromptEditorProps } from "./ui/PromptEditor.tsx";
 
-export { type CommandOption, promptFor } from "./model/commands.ts";
+export { asideQuestion, type CommandOption, promptFor } from "./model/commands.ts";
 
 export { type OfferedReply, offeredReply } from "./model/suggestion.ts";
 

@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { recordPick } from "./frecency.ts";
-import { type CommandOption, findComplete, matchMenu, MENU_LIMIT, promptFor } from "./commands.ts";
+import {
+  asideQuestion,
+  type CommandOption,
+  findComplete,
+  matchMenu,
+  MENU_LIMIT,
+  promptFor,
+} from "./commands.ts";
 
 const option = (name: string, extra: Partial<CommandOption> = {}): CommandOption => ({
   name,
@@ -170,5 +177,36 @@ describe("frecency in the / menu", () => {
 
   test("picks of commands the Harness no longer lists are skipped", () => {
     expect(matchMenu("/", true, OPTIONS, [], picked("/gone"), NOW)?.recent).toBe(0);
+  });
+});
+
+describe("/btw", () => {
+  const btw = option("btw", {
+    kind: "command",
+    source: "built-in",
+    run: "polaris",
+    action: "aside",
+  });
+
+  const listed = [...OPTIONS, btw];
+
+  test("a draft leading with a listed /btw asks its question in the Aside", () => {
+    expect(asideQuestion("/btw why did the retry fire?\nand twice?", listed)).toBe(
+      "why did the retry fire?\nand twice?"
+    );
+    expect(asideQuestion("  /btw", listed)).toBe("");
+  });
+
+  test("anything else is a Turn: /btw unlisted, mid-message, or another command", () => {
+    expect(asideQuestion("/btw why?", OPTIONS)).toBeNull();
+    expect(asideQuestion("so /btw why?", listed)).toBeNull();
+    expect(asideQuestion("/btwx why?", listed)).toBeNull();
+    expect(asideQuestion("/model", listed)).toBeNull();
+  });
+
+  test("typing /btw and a space makes a chip, so the question follows it", () => {
+    expect(findComplete("/btw ", listed, [], { before: "", atHead: true })?.option.name).toBe(
+      "btw"
+    );
   });
 });

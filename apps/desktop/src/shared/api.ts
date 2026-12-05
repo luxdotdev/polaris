@@ -72,8 +72,6 @@ import type {
   HostStatsItem,
   ReadPosition,
   TerminalId,
-  TerminalLaunch,
-  TurnPage,
   UsageBucket,
   UsageReport,
   UsageStreamItem,
@@ -92,6 +90,7 @@ import type { ResourceRequestOutputs } from "./resourcesContract.ts";
 import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "./restart.ts";
 import type { VoiceRequestOutputs } from "./voiceContract.ts";
+import type { SessionRequestOutputs } from "./sessionContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
@@ -447,6 +446,7 @@ export interface RequestOutputs
     VulnerabilitiesRequestOutputs,
     ExposureRequestOutputs,
     VoiceRequestOutputs,
+    SessionRequestOutputs,
     SecretRequestOutputs,
     DataRequestOutputs,
     TracesRequestOutputs,
@@ -524,8 +524,6 @@ export interface RequestOutputs
   "harness.commands": Plain<HarnessCommands>;
   "harness.spinnerVerbs": Plain<SpinnerVerbs> | null;
   "harness.availability": Plain<HostHarnesses>;
-  "session.terminalCommand": TerminalLaunch | null;
-  "session.turns": TurnPage;
   "usage.query": UsageQueryView;
   "terminal.open": { readonly terminalId: TerminalId };
   "terminal.input": null;

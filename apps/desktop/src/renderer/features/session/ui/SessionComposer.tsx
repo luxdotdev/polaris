@@ -31,7 +31,9 @@ import {
 import { patchSessionUi, questionProgress, setQuestionProgress, useSessionUi } from "../state.ts";
 import { typedStep } from "../model/question.ts";
 import type { OutboxActions } from "../outbox.ts";
+import { askFromComposer, showAside } from "../aside/index.ts";
 import {
+  asideQuestion,
   offeredReply,
   promptFor,
   sentMessages,
@@ -158,6 +160,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     cwd: session.cwd,
     openModels: () => setPickerOpen(true),
     toggleFast: change.fast(fastAvailable),
+    asides: hasCapability(host, "session.asides"),
   });
 
   const shownCwd = tildePath(session.cwd, host?.status.host?.homeDir ?? null);
@@ -179,6 +182,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const text = promptFor(ui.draft, commands.options);
   const draft = { text, attachments: ui.attachments.map((a) => a.id) };
   const command = submitCommand(mode, session.id, draft);
+  // `/btw <question>` asks in the Aside: the Turn and the queue are left alone.
+  const aside = shell.active ? null : asideQuestion(ui.draft, commands.options);
 
   const { upload, uploads } = useUploads(
     {
@@ -206,6 +211,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
     if (shell.active) return shell.submit();
 
+    if (aside !== null) return ask(aside);
+
     if (mode.kind === "queue") return queue();
 
     if (command === null) return;
@@ -229,6 +236,16 @@ export const SessionComposer = (props: SessionComposerProps) => {
     void send(hostKey, answer ?? command, SEND_FAILURES[mode.kind]).then((ok) => {
       if (!ok) patchSessionUi(uiKey, () => ({ draft: kept.draft, attachments: kept.attachments }));
     });
+  };
+
+  const ask = (question: string) => {
+    patchSessionUi(uiKey, () => ({ draft: "" }));
+
+    if (question === "") return showAside(hostKey, session.id);
+    void askFromComposer(
+      { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
+      question
+    );
   };
 
   /** A typed answer fills the question card's current question: "next" moves on, else it sends. */
@@ -339,7 +356,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       onChange={(text) => patchSessionUi(uiKey, () => ({ draft: text }))}
       onSubmit={submit}
       onQueue={canQueue(mode) ? queue : undefined}
-      canSubmit={canSubmit({ chrome, shell, command, mode, draft: ui.draft })}
+      canSubmit={aside !== null || canSubmit({ chrome, shell, command, mode, draft: ui.draft })}
       placeholder={chrome.composer?.placeholder ?? placeholderFor(mode)}
       suggestion={offeredReply(session.state, session.suggestedReply, lastTurn?.id ?? null)}
       working={working}
