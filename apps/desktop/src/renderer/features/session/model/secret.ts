@@ -83,85 +83,116 @@ export const secretLine = (label: string) => `Asking for a secret · ${label}`;
 /** A Secret Request known only from its call's reply: `tool:` and the call's id. */
 const TOOL_PREFIX = "tool:";
 
-/** The Secret Requests a Turn's finished `request_secret` calls settled, as their cards show them. */
-const toolSecrets = ({ turn, items }: TurnView): ReadonlyArray<SettledSecret> =>
-  items.flatMap((item) => {
-    const ending = Predicate.isTagged(item, "ToolCall") ? secretEnding(item) : null;
+/** A `request_secret` call that asked: still running, or finished with Polaris's reply. */
+interface SecretCall {
+  readonly id: string;
+  readonly label: string;
+  readonly running: boolean;
+  readonly ending: { readonly label: string; readonly outcome: SecretOutcome } | null;
+  readonly startedAt: string | null;
+}
 
-    if (ending === null) return [];
+const asked = new WeakMap<TurnView, ReadonlyArray<SecretCall>>();
 
-    const request = new ApprovalRequest({
-      id: RequestId.make(`${TOOL_PREFIX}${item.id}`),
-      sessionId: turn.sessionId,
-      turnId: turn.id,
-      kind: "secret",
-      title: ending.label,
-      detail: null,
-      options: [],
-      questions: [],
-      openedAt: item.startedAt ?? turn.startedAt,
-    });
+/** A Turn's calls that asked, in the order they started; a refused call never asked. */
+const secretCalls = (view: TurnView): ReadonlyArray<SecretCall> => {
+  const hit = asked.get(view);
 
-    return [{ request, outcome: ending.outcome }];
+  if (hit !== undefined) return hit;
+
+  const calls = entriesInStartOrder(view).flatMap((entry): Array<SecretCall> => {
+    const item = entry.kind === "completed" ? entry.item : entry.live.item;
+
+    if (item === null || !Predicate.isTagged(item, "ToolCall")) return [];
+    const label = secretLabel(item);
+    const running = entry.kind === "live" || item.status === "running";
+    const ending = running ? null : secretEnding(item);
+
+    if (label === null || (!running && ending === null)) return [];
+
+    return [{ id: entry.id, label, running, ending, startedAt: item.startedAt }];
   });
 
-/**
- * Settled Secret Requests: those this feed saw end, then those only the `request_secret` call's
- * reply still records (a reload, ENG-631), skipping a label the feed already settled in that Turn.
- */
-export const secretCards = (
-  views: ReadonlyArray<TurnView>,
-  seen: ReadonlyArray<SettledSecret>
-): ReadonlyArray<SettledSecret> => {
-  const known = new Set(seen.map(({ request }) => `${request.turnId}\u0000${request.title}`));
+  asked.set(view, calls);
 
-  return [
-    ...seen,
-    ...views
-      .flatMap(toolSecrets)
-      .filter(({ request }) => !known.has(`${request.turnId}\u0000${request.title}`)),
-  ];
+  return calls;
 };
 
-/** A Turn's `request_secret` calls, running or finished, in the order they started. */
-const secretCalls = (view: TurnView) =>
-  entriesInStartOrder(view).flatMap((entry) => {
-    const item = entry.kind === "completed" ? entry.item : entry.live.item;
-    const label = item !== null && Predicate.isTagged(item, "ToolCall") ? secretLabel(item) : null;
+const toolCard = ({ turn }: TurnView, call: SecretCall, outcome: SecretOutcome): SettledSecret => ({
+  request: new ApprovalRequest({
+    id: RequestId.make(`${TOOL_PREFIX}${call.id}`),
+    sessionId: turn.sessionId,
+    turnId: turn.id,
+    kind: "secret",
+    title: call.label,
+    detail: null,
+    options: [],
+    questions: [],
+    openedAt: call.startedAt ?? turn.startedAt,
+  }),
+  outcome,
+});
 
-    return label === null ? [] : [{ id: entry.id, label }];
-  });
+const byOpening = <T>(list: ReadonlyArray<T>, request: (t: T) => ApprovalRequest) =>
+  list.toSorted((a, b) => request(a).openedAt.localeCompare(request(b).openedAt));
+
+export interface SecretPlaces {
+  /** Settled cards: those this feed saw end, then those only a call's reply records (ENG-631). */
+  readonly settled: ReadonlyArray<SettledSecret>;
+  /** The call each card follows, by request id; a request without one closes its Turn. */
+  readonly anchors: ReadonlyMap<string, string>;
+}
 
 /**
- * The call each Secret Request's card follows, by request id (ENG-1141): the one its `tool:` id
- * names, else its Turn's first call with its label not yet taken. Subagents' requests have none.
+ * Pairs each Secret Request with the call that asked (ENG-1141); requests name no call. A pending
+ * one waits on a running call: the first left, in the order they opened. One the feed saw end
+ * takes, latest first, the latest finished call left (else running). A call nobody took and that
+ * finished is a request this feed never saw: its reply makes the card. Subagents' requests stay out.
  */
-export const secretAnchors = (
+export const secretPlaces = (
   views: ReadonlyArray<TurnView>,
-  requests: ReadonlyArray<ApprovalRequest>
-): ReadonlyMap<string, string> => {
-  const calls = new Map(
-    views.map((view): [string, ReturnType<typeof secretCalls>] => [view.turn.id, secretCalls(view)])
+  seen: ReadonlyArray<SettledSecret>,
+  pending: ReadonlyArray<ApprovalRequest>
+): SecretPlaces => {
+  const callsOf = new Map(
+    views.map((view): [string, ReadonlyArray<SecretCall>] => [view.turn.id, secretCalls(view)])
   );
 
   const anchors = new Map<string, string>();
+  const taken = new Set<string>();
 
-  for (const { id } of requests)
-    if (id.startsWith(TOOL_PREFIX)) anchors.set(id, id.slice(TOOL_PREFIX.length));
+  const left = (request: ApprovalRequest) =>
+    request.subagentId == null
+      ? (callsOf.get(request.turnId) ?? []).filter(
+          (call) => call.label === request.title && !taken.has(call.id)
+        )
+      : [];
 
-  const taken = new Set(anchors.values());
-
-  for (const request of requests) {
-    if (anchors.has(request.id) || request.subagentId != null) continue;
-
-    const call = calls
-      .get(request.turnId)
-      ?.find(({ id, label }) => label === request.title && !taken.has(id));
-
-    if (call === undefined) continue;
+  const place = (request: ApprovalRequest, call: SecretCall | undefined) => {
+    if (call === undefined) return;
     anchors.set(request.id, call.id);
     taken.add(call.id);
+  };
+
+  for (const request of byOpening(pending, (r) => r))
+    place(
+      request,
+      left(request).find((c) => c.running)
+    );
+
+  for (const { request } of byOpening(seen, (s) => s.request).reverse()) {
+    const calls = left(request);
+
+    place(request, calls.findLast((c) => !c.running) ?? calls.findLast((c) => c.running));
   }
 
-  return anchors;
+  const replies = views.flatMap((view) =>
+    secretCalls(view).flatMap((call) =>
+      call.ending === null || taken.has(call.id) ? [] : [toolCard(view, call, call.ending.outcome)]
+    )
+  );
+
+  for (const { request } of replies) anchors.set(request.id, request.id.slice(TOOL_PREFIX.length));
+
+  return { settled: [...seen, ...replies], anchors };
 };

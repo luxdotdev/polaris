@@ -30,7 +30,7 @@ import { quietOpening } from "./idleCompaction.ts";
 import type { ShellView } from "./items.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { Entry } from "./runs.ts";
-import { isSecretRequest, secretAnchors, secretCards } from "./secret.ts";
+import { isSecretRequest, secretPlaces } from "./secret.ts";
 import type { Source } from "./sources/index.ts";
 import {
   groupTurns,
@@ -356,6 +356,17 @@ const entryItemIds = (entry: Entry): ReadonlyArray<string> => {
   }
 };
 
+/** Each item id's row, built once per Turn that has a card to place. */
+const itemRows = (rows: ReadonlyArray<Row>) => {
+  const at = new Map<string, number>();
+
+  rows.forEach((row, n) => {
+    if (row.kind === "item") for (const id of entryItemIds(row.entry)) at.set(id, n);
+  });
+
+  return at;
+};
+
 /** Each card after the row holding the call that asked (a Secret Request's); the rest close the Turn. */
 const inPlace = (
   rows: ReadonlyArray<Row>,
@@ -364,16 +375,15 @@ const inPlace = (
 ): ReadonlyArray<Row> => {
   const after = new Map<number, Array<Row>>();
   const tail: Array<Row> = [];
+  let rowOf: Map<string, number> | null = null;
 
   for (const row of asked) {
     const call = anchors.get(row.request.id);
 
-    const at =
-      call === undefined
-        ? -1
-        : rows.findIndex((r) => r.kind === "item" && entryItemIds(r.entry).includes(call));
+    if (call !== undefined && rowOf === null) rowOf = itemRows(rows);
+    const at = call === undefined ? undefined : rowOf?.get(call);
 
-    if (at === -1) tail.push(row);
+    if (at === undefined) tail.push(row);
     else after.set(at, [...(after.get(at) ?? []), row]);
   }
 
@@ -403,12 +413,12 @@ export const conversationRows = ({
   const lastTurnId = turns.at(-1)?.turn.id ?? null;
   const open = openTurns(groups, folds);
   const titles = subagentTitles(turns);
-  const secrets = secretCards(turns, settledSecrets);
 
-  const anchors = secretAnchors(turns, [
-    ...secrets.map(({ request }) => request),
-    ...approvals.filter(isSecretRequest),
-  ]);
+  const { settled: secrets, anchors } = secretPlaces(
+    turns,
+    settledSecrets,
+    approvals.filter(isSecretRequest)
+  );
 
   groups.forEach((group, n) => {
     const ids = new Set<string>(group.views.map((v) => v.turn.id));

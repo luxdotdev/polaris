@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalRequest,
+  RequestId,
   SessionId,
   Subagent,
   SubagentId,
@@ -444,6 +445,83 @@ describe("conversation rows", () => {
       const rows = conversationRows({ turns: [view(0, [before, after])], approvals: [request] });
 
       expect(order(rows)).toEqual(["prompt", "m0", "m1", "approval"]);
+    });
+
+    describe("each card on its own call when one label is asked again", () => {
+      const asked = (id: string, second: number, output: string | null) =>
+        I.ToolCall.make({
+          id,
+          name: "mcp__polaris__request_secret",
+          input: { label: "Tailscale auth key", reason: "To join the tailnet" },
+          output,
+          status: output === null ? "running" : "completed",
+          startedAt: at(second),
+        });
+
+      const running = (id: string, second: number) =>
+        new Map([[id, { item: asked(id, second, null), text: "", output: "" }]]);
+
+      const requestOf = (id: string, second: number) =>
+        new ApprovalRequest({
+          id: RequestId.make(id),
+          sessionId: request.sessionId,
+          turnId: request.turnId,
+          kind: "secret",
+          title: request.title,
+          detail: null,
+          options: [],
+          openedAt: at(second),
+        });
+
+      const keyed = (rows: ReadonlyArray<Row>) =>
+        rows.flatMap((r) => {
+          if (r.kind === "approval") return [r.key];
+
+          return r.kind === "item" && r.entry.kind === "item" ? [r.entry.item.id] : [];
+        });
+
+      test("the later one answered while the first waits", () => {
+        const rows = conversationRows({
+          turns: [view(0, [asked("sB", 3, "The user declined.")], running("sA", 2), "working")],
+          approvals: [requestOf("rA", 2)],
+          settledSecrets: [{ request: requestOf("rB", 3), outcome: "declined" }],
+        });
+
+        expect(keyed(rows)).toEqual(["sA", "approval:rA", "sB", "approval:rB"]);
+      });
+
+      test("an approval before its call waits at the Turn's end, not on an earlier call", () => {
+        const rows = conversationRows({
+          turns: [view(0, [after], running("sA", 2), "working")],
+          approvals: [requestOf("rB", 4), requestOf("rA", 2)],
+        });
+
+        expect(keyed(rows)).toEqual(["sA", "approval:rA", "m1", "approval:rB"]);
+      });
+
+      test("one answered before a reload, one while shown, one waiting", () => {
+        const rows = conversationRows({
+          turns: [
+            view(
+              0,
+              [asked("sA", 2, "Saved. In /tmp/a."), asked("sB", 4, "The user declined.")],
+              running("sC", 6),
+              "working"
+            ),
+          ],
+          approvals: [requestOf("rC", 7)],
+          settledSecrets: [{ request: requestOf("rB", 5), outcome: "declined" }],
+        });
+
+        expect(keyed(rows)).toEqual([
+          "sA",
+          "approval:tool:sA",
+          "sB",
+          "approval:rB",
+          "sC",
+          "approval:rC",
+        ]);
+      });
     });
   });
 
