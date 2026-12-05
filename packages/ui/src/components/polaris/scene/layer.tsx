@@ -2,8 +2,9 @@ import { useEffect, useRef } from "react";
 
 import { reducedMotion } from "../../../lib/motion";
 import type { Pixel } from "./actors";
-import { sceneMapOf, windowCover } from "./art";
+import { elementCover, sceneMapOf, windowCover } from "./art";
 import { type Cover, toScene } from "./geometry";
+import type { SceneMap } from "./map";
 import { frameKey, SceneMotion } from "./motion";
 
 declare global {
@@ -28,13 +29,27 @@ const INPUT = ["pointermove", "pointerdown", "keydown", "wheel"] as const;
 /** With no input in the window for this long the scene rests (still) until the next input. */
 const REST_AFTER_MS = 180_000;
 
+export interface SceneLayerProps {
+  /**
+   * Where the art lands: `window` covers the stage pinned to the window (the app's `Scene`);
+   * `element` reads the scene's `--scene-place-*` (assets.css), for a page that scrolls.
+   */
+  readonly placement?: "window" | "element";
+  /** What visitors keep clear of, as a selector inside the scene; the scene's other children by default. */
+  readonly keepOut?: string;
+}
+
+interface Options {
+  readonly place: (map: SceneMap, scene: HTMLElement) => Cover;
+  readonly keepOut: (scene: HTMLElement) => readonly Element[];
+}
+
 /** The scene's content (headline, setup card) as scene-pixel boxes that visitors keep clear of. */
-const contentBoxes = (scene: HTMLElement, layer: HTMLElement, at: Cover) =>
-  [...scene.children].flatMap((child) => {
-    if (child === layer) return [];
+const contentBoxes = (content: readonly Element[], at: Cover) =>
+  content.map((child) => {
     const r = child.getBoundingClientRect();
 
-    return [toScene({ left: r.left, top: r.top, width: r.width, height: r.height }, at)];
+    return toScene({ left: r.left, top: r.top, width: r.width, height: r.height }, at);
   });
 
 /**
@@ -42,7 +57,12 @@ const contentBoxes = (scene: HTMLElement, layer: HTMLElement, at: Cover) =>
  * (one canvas pixel per scene pixel), scaled and placed as the background is (covering the
  * window), inside `layer`, which is pinned to the scene's visible box and clips it.
  */
-const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElement) => {
+const runScene = (
+  layer: HTMLElement,
+  canvas: HTMLCanvasElement,
+  scene: HTMLElement,
+  options: Options
+) => {
   // A 360×225 bitmap: a software context uploads it cheaply and keeps no GPU canvas around.
   const context = canvas.getContext("2d", { willReadFrequently: true });
   let epoch = performance.now();
@@ -91,15 +111,15 @@ const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElem
     clear();
 
     if (map === undefined) return;
-    // Window coordinates throughout: the art is pinned to the window (bg-fixed).
-    at = windowCover(map);
+    // Window coordinates throughout; the canvas and keep-out boxes are relative to the scene's box.
+    at = options.place(map, scene);
     const box = scene.getBoundingClientRect();
     canvas.width = map.width;
     canvas.height = map.height;
     canvas.style.width = `${map.width * at.scale}px`;
     canvas.style.height = `${map.height * at.scale}px`;
     canvas.style.transform = `translate(${at.x - box.left - scene.clientLeft}px, ${at.y - box.top - scene.clientTop}px)`;
-    model?.setKeepOut(contentBoxes(scene, layer, at));
+    model?.setKeepOut(contentBoxes(options.keepOut(scene), at));
     draw();
   };
 
@@ -153,8 +173,15 @@ const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElem
     if (timer === 0) update();
   };
 
+  const handle = {
+    summon: () => model?.summon(),
+    flying: () => ({ meteor: model?.meteor.flying ?? false, flock: model?.flock.flying ?? false }),
+  };
+
   const visibility = new IntersectionObserver((entries) => {
     onScreen = entries.some((entry) => entry.isIntersecting);
+
+    if (onScreen) window.__polarisScene = handle;
     update();
   });
 
@@ -163,10 +190,11 @@ const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElem
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
-  visibility.observe(scene);
+  // The canvas, not the scene: on a page the art may scroll away while the scene stays.
+  visibility.observe(canvas);
   sizes.observe(scene);
 
-  for (const child of scene.children) if (child !== canvas) sizes.observe(child);
+  for (const child of options.keepOut(scene)) sizes.observe(child);
   themes.observe(document.documentElement, {
     attributeFilter: ["data-theme", "data-reduce-motion"],
   });
@@ -178,13 +206,10 @@ const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElem
 
   for (const kind of INPUT) window.addEventListener(kind, wake, { passive: true });
   setup();
-  window.__polarisScene = {
-    summon: () => model?.summon(),
-    flying: () => ({ meteor: model?.meteor.flying ?? false, flock: model?.flock.flying ?? false }),
-  };
+  window.__polarisScene = handle;
 
   return () => {
-    delete window.__polarisScene;
+    if (window.__polarisScene === handle) delete window.__polarisScene;
     window.clearTimeout(timer);
     visibility.disconnect();
     sizes.disconnect();
@@ -204,7 +229,7 @@ const runScene = (layer: HTMLElement, canvas: HTMLCanvasElement, scene: HTMLElem
  * stepped four times a second (faster only while a meteor or birds pass), painting only on change. Still under Reduce Motion, while the
  * window is hidden or the scene is off screen.
  */
-export function SceneLayer() {
+export function SceneLayer({ placement = "window", keepOut }: SceneLayerProps = {}) {
   const layerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -215,8 +240,16 @@ export function SceneLayer() {
 
     if (layer === null || canvas === null || scene === null || scene === undefined) return;
 
-    return runScene(layer, canvas, scene);
-  }, []);
+    const content = (root: HTMLElement): readonly Element[] =>
+      keepOut === undefined
+        ? [...root.children].filter((child) => child !== layer)
+        : [...root.querySelectorAll(keepOut)];
+
+    return runScene(layer, canvas, scene, {
+      place: placement === "element" ? elementCover : windowCover,
+      keepOut: content,
+    });
+  }, [placement, keepOut]);
 
   return (
     <div

@@ -1,14 +1,19 @@
 import { Actions } from "./actions";
 import { Pixel } from "./pixel";
+import { SkyMotion } from "./sky-motion";
 
 /** The closing sky: one star, one line, the same two actions as the hero. */
 export function FinalCta() {
   return (
     <section
       aria-labelledby="steer"
-      className="cta-sky mt-28 flex flex-col items-center pt-28 pb-[180px] lg:mt-[200px] lg:px-[120px] lg:pt-[200px] lg:pb-[220px]"
+      className="cta-sky relative isolate mt-28 flex flex-col items-center pt-28 pb-[180px] lg:mt-[200px] lg:px-[120px] lg:pt-[200px] lg:pb-[220px]"
     >
-      <div className="clearing flex flex-col items-center gap-5 px-5 pt-10 lg:gap-7 lg:px-40 lg:py-14">
+      <SkyMotion keepOut="[data-sky-keep-out]" />
+      <div
+        data-sky-keep-out
+        className="clearing flex flex-col items-center gap-5 px-5 pt-10 lg:gap-7 lg:px-40 lg:py-14"
+      >
         <Pixel art="logo" size={64} className="lg:hidden" />
         <Pixel art="logo" size={96} className="hidden lg:block" />
         <h2

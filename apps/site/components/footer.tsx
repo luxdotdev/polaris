@@ -93,7 +93,7 @@ export function Footer() {
               </span>
             ))}
           </p>
-          <p>Claude Code and Codex are trademarks of their owners</p>
+          <p>Product names and marks belong to their respective owners</p>
         </div>
       </div>
     </footer>

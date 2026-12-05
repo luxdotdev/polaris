@@ -45,6 +45,14 @@ import { largeRecord } from "./large.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
 import { statsFixture } from "./stats.ts";
+import {
+  SITE_LEAD,
+  SITE_RECEIPTS,
+  SITE_SIGNALS,
+  SITE_WORKSPACE,
+  siteRecord,
+  siteState,
+} from "./site.ts";
 import { formerRecords, gatewayRecord, PARITY } from "./several.ts";
 import {
   b1Model,
@@ -137,6 +145,7 @@ const SCENES = [
   "loop-capped",
   "loop-earlier",
   "loop-lint",
+  "site",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
@@ -153,6 +162,7 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   "loop-capped": loopCappedRecord,
   "loop-earlier": loopRunningRecord,
   "loop-lint": loopLintRecord,
+  site: siteRecord,
 };
 
 /** The Loop scenes fold group A, as Paper L1–L5 draw it. */
@@ -292,6 +302,7 @@ const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
   "loop-capped": { folds: LOOP_FOLDS },
   "loop-earlier": { folds: LOOP_FOLDS, rounds: new Map([["L1", 1]]), selected: "parent:L1" },
   "loop-lint": { folds: LOOP_FOLDS },
+  site: {},
 };
 
 const LEADS = new Map<Scene, () => SessionModel>([
@@ -300,6 +311,8 @@ const LEADS = new Map<Scene, () => SessionModel>([
 ]);
 
 const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
+  if (scene === "site") return siteState(record);
+
   const sessions = [
     leadSession,
     previousLead,
@@ -368,6 +381,12 @@ const bridge: PolarisApi = {
 };
 
 const setPreviewSignals = (scene: Scene) => {
+  if (scene === "site") {
+    setSignals({ workers: SITE_SIGNALS, receipts: SITE_RECEIPTS, leadContext: new Map() });
+
+    return;
+  }
+
   setSignals({
     workers: new Map<string, Partial<WorkerFacts>>([
       [
@@ -429,9 +448,11 @@ export const mountConstellationPreview = (root: HTMLElement, hash: string) => {
   if (scene === "logbook-long") addLongEntries();
   installConstellationClient(fakeClient(store, { unmerged: scene === "handed-unmerged" }));
   setPreviewSignals(scene);
-  patchLeadUi(leadKey(LOCAL, LEAD), () => UI[scene]);
-  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: LEAD });
-  showOutput({ hostKey: LOCAL, workspaceId: WORKSPACE }, LEAD);
+  const lead = scene === "site" ? SITE_LEAD : LEAD;
+
+  patchLeadUi(leadKey(LOCAL, lead), () => UI[scene]);
+  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: lead });
+  showOutput({ hostKey: LOCAL, workspaceId: scene === "site" ? SITE_WORKSPACE : WORKSPACE }, lead);
 
   const commands = createCommandRegistry({ platform: "mac" });
 

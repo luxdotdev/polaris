@@ -13,6 +13,7 @@
     "./celestial": "./src/components/polaris/celestial/bodies.ts",
     "./dither": "./src/components/polaris/dither/cells.ts",
     "./presence": "./src/lib/presence.ts",
+    "./scene-motion": "./src/components/polaris/scene/layer.tsx",
     "./star": "./src/icons/star.ts",
     "./tokens": "./src/tokens/index.ts"
   },
