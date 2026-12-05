@@ -113,6 +113,22 @@ export const TokenBody = Schema.Struct({ token: Schema.String });
 
 export const StatementBody = Schema.Struct({ jwt: Schema.String });
 
+/** One Remote Agent the person let in, for one gateway resource (`GET /v1/remote-agents`). */
+export const AccountRemoteAgent = Schema.Struct({
+  agentId: Schema.String,
+  /** Its Client ID Metadata Document URL: the token's `azp`, what a Host lists it by. */
+  clientId: Schema.String,
+  name: Schema.String,
+  uri: Schema.NullOr(Schema.String),
+  logoUri: Schema.NullOr(Schema.String),
+  resource: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  connectedAt: Schema.String,
+  lastUsedAt: Schema.NullOr(Schema.String),
+});
+
+export type AccountRemoteAgent = typeof AccountRemoteAgent.Type;
+
 /** Better Auth's device authorization start. */
 export const DeviceCodeBody = Schema.Struct({
   device_code: Schema.String,

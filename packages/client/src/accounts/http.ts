@@ -3,6 +3,7 @@ import { Effect, Option, Schema } from "effect";
 import {
   AcceptedInvite,
   type AcceptingDevice,
+  AccountRemoteAgent,
   AccountsError,
   CreatedInvite,
   DeviceCodeBody,
@@ -183,6 +184,25 @@ export const accountServer = (fetch: Fetch, server: string) => {
         method: "DELETE",
         path: `/v1/shares/${encodeURIComponent(inviteId)}/devices`,
         capability,
+      }),
+    /** A 5-minute token only the gateway at `resource` takes, for its Host registry. */
+    registration: (token: string, resource: string) =>
+      Effect.map(
+        call(StatementBody, {
+          method: "POST",
+          path: "/v1/remote-agents/registration",
+          token,
+          body: { resource },
+        }),
+        (body) => body.jwt
+      ),
+    remoteAgents: (token: string) =>
+      call(Schema.Array(AccountRemoteAgent), { path: "/v1/remote-agents", token }),
+    removeRemoteAgent: (token: string, agentId: string) =>
+      noContent({
+        method: "DELETE",
+        path: `/v1/remote-agents/${encodeURIComponent(agentId)}`,
+        token,
       }),
     signOut: (token: string) =>
       noContent({ method: "POST", path: "/api/auth/sign-out", token, body: {} }),
