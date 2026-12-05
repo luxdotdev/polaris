@@ -373,7 +373,7 @@ export default function PromptEditor(props: PromptEditorProps) {
         aria-expanded={open || mention.shown}
         contentEditable={!props.disabled}
         suppressContentEditableWarning
-        spellCheck
+        spellCheck={props.mono !== true}
         data-testid="composer-input"
         data-slot="prompt"
         onFocus={props.onFocus}
