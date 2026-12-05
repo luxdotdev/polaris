@@ -405,7 +405,7 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
     d.reject(
       "E-MERGED-HEAD",
       `Merged head ${mergedHead} differs from claimed head ${attempt.claim.head}`,
-      `Accept with mergedHead ${attempt.claim.head}, the claimed head; the Daemon merges it.`
+      `Accept with mergedHead ${attempt.claim.head} (or an unambiguous prefix of it), the claimed head; the Daemon merges it.`
     );
 };
 
@@ -572,8 +572,8 @@ const validateClaimHead = (
     )
       d.reject(
         "E-CLAIM-HEAD",
-        "The Claim does not match the Attempt branch and its current head",
-        `Claim the committed head on ${attempt.branch}.`
+        `The Claim names ${command.claim.branch} at ${command.claim.head}; ${attempt.branch} is at ${probe.head}`,
+        `Claim branch ${attempt.branch} with head ${probe.head} (or an unambiguous prefix of it) once it holds your work.`
       );
   }
 };

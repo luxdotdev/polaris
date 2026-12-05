@@ -78,6 +78,7 @@ type DispatchKind =
   | "Retry"
   | "Respond"
   | "Interrupt"
+  | "RecallSteer"
   | "Rename"
   | "SetModel"
   | "Archive"
@@ -168,6 +169,8 @@ const commandFor = (world: World, action: DispatchAction): Command | null => {
       return Command.cases.Retry.make({ sessionId });
     case "Interrupt":
       return Command.cases.Interrupt.make({ sessionId });
+    case "RecallSteer":
+      return Command.cases.RecallSteer.make({ sessionId, steerId: CommandId.make("no-steer") });
     case "Rename":
       return Command.cases.RenameSession.make({ sessionId, title: `t${idCounter}` });
     case "SetModel":
@@ -412,6 +415,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
               "Respond",
               "Respond",
               "Interrupt",
+              "RecallSteer",
               "Rename",
               "SetModel",
               "Archive",

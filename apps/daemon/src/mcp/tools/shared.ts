@@ -281,11 +281,18 @@ export const toolFactory = (
       readonly mutates?: boolean;
       /** A refusal carries its findings only, never a graph slice from the command or status. */
       readonly graphFree?: boolean;
+      /** A specific refusal for an input the schema rejects, such as a retired shape. */
+      readonly misuse?: (
+        input: typeof Schema.Json.Type,
+        error: Schema.SchemaError
+      ) => ConstellationRejected | null;
     } = {}
   ): BoundTool => {
     const run = (input: typeof Schema.Json.Type) =>
       Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
-        Effect.mapError((error) => inputRejection(name, error, input)),
+        Effect.mapError(
+          (error) => options.misuse?.(input, error) ?? inputRejection(name, error, input)
+        ),
         Effect.flatMap((decoded) =>
           execute(decoded).pipe(
             Effect.map((result) =>

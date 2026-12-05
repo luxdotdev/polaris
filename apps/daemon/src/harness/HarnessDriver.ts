@@ -243,12 +243,19 @@ export interface HarnessSession {
   readonly steerTurn?: (input: TurnInput) => Effect.Effect<boolean, HarnessError>;
   /**
    * Add guidance to the Turn in flight; fails if the Harness lacks `steer`. `attachments`
-   * need `steerAttachments`; a driver without it never gets any.
+   * need `steerAttachments`; a driver without it never gets any. `steerId` names it for
+   * `recallSteer`.
    */
   readonly steer: (
     text: string,
-    attachments?: ReadonlyArray<Attachment>
+    attachments?: ReadonlyArray<Attachment>,
+    steerId?: string
   ) => Effect.Effect<void, HarnessError>;
+  /**
+   * Take back the steer sent as `steerId` (`RecallSteer`): true when the Harness dropped it
+   * unread, false when the model has it or will. Absent where a steer can't be taken back.
+   */
+  readonly recallSteer?: ((steerId: string) => Effect.Effect<boolean, HarnessError>) | undefined;
   readonly interrupt: Effect.Effect<void, HarnessError>;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */
   readonly stopBackground?: (taskIds: ReadonlyArray<string>) => Effect.Effect<void, HarnessError>;
@@ -282,6 +289,8 @@ export interface HarnessDriver {
     readonly steer: boolean;
     /** A steer can carry attachments (`Steer.attachments`), images inline where the Harness reads them. */
     readonly steerAttachments?: boolean;
+    /** A steer the model hasn't read can be taken back (`recallSteer`); else it is always taken in. */
+    readonly recallSteer?: boolean;
     /** Terminal UI can attach while Polaris stays attached (Codex). */
     readonly liveCoAttach: boolean;
     /** The Harness can change a session's Model between Turns (`SetModel`). */

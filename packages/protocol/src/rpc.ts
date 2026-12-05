@@ -60,7 +60,7 @@ import { HostHarnesses } from "./availability.ts";
 import { PredictionRpcs } from "./predictionRpcs.ts";
 import { InlinePropose } from "./inline.ts";
 import { CommitMessageRpcs } from "./commitMessage.ts";
-import { Command } from "./commands.ts";
+import { Command, DispatchAck } from "./commands.ts";
 import {
   AgentSession,
   ApprovalRequest,
@@ -154,7 +154,7 @@ export { Hello, LanguageConnectionIdentity, LanguageIdentityError } from "./hell
 export const Dispatch = Rpc.make("dispatch", {
   payload: { commandId: CommandId, command: Command },
   /** Sequence of the last event the command produced; a retried commandId returns the original. */
-  success: Schema.Struct({ sequence: Schema.NullOr(Sequence) }),
+  success: DispatchAck,
   error: Schema.Union([CommandRejected, NotFound]),
 }).annotate(CommandAnnotation, CommandBindings.dispatchCommands);
 

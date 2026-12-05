@@ -15,6 +15,7 @@ What each Harness gets, as of ENG-1041 (Polaris 0.12.0). Declared capabilities l
 | Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all |
 | Reviewer (read-only) | yes | yes | refused | refused | refused | refused |
 | Steer | yes | yes | yes | no | no | no |
+| Take a steer back (`RecallSteer`) | while queued (`cancel_async_message`) | no: taken in | while in the inbox (`DELETE …/inbox/{id}`) | n/a | n/a | n/a |
 | Subagents | yes | yes | child sessions | no | no | no |
 | Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
 | Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no |

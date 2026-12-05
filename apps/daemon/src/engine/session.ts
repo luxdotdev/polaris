@@ -11,6 +11,7 @@ import {
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
 import { harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
   afterTurn,
@@ -46,6 +47,7 @@ import {
   canRequestDataApproval,
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
+import { failureItem, turnEndState } from "./session.failure.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
 
@@ -108,7 +110,14 @@ const turnEnded = (
   const turn = record.turns.find((t) => t.id === event.turnId);
 
   if (turn === undefined || turn.status !== "working") return undefined;
-  const events: Array<DomainEvent> = [];
+  // At a usage limit the Turn stops short, like an interrupt, so Continue picks it up.
+  const limited = withState && event.status === "failed" && event.limit != null;
+  const status = limited ? "interrupted" : event.status;
+
+  const events: Array<DomainEvent> =
+    status === "failed"
+      ? failureItem(record.session.id, turn, event.error, event.errorRecorded)
+      : [];
 
   if (event.checkpoint !== null) {
     events.push(
@@ -120,10 +129,6 @@ const turnEnded = (
       })
     );
   }
-
-  // At a usage limit the Turn stops short, like an interrupt, so Continue picks it up.
-  const limited = withState && event.status === "failed" && event.limit != null;
-  const status = limited ? "interrupted" : event.status;
 
   events.push(
     ...withdrawPending(record, "harness", "The Turn ended", turn.id),
@@ -148,26 +153,18 @@ const turnEnded = (
   );
 };
 
-const turnEndState = (event: TurnEndedInput) => {
-  if (event.status !== "failed") return { state: "idle" } as const;
-
-  const reason = event.error ?? "The Turn failed";
-
-  return event.limit == null
-    ? ({ state: "failed", reason } as const)
-    : ({ state: "limited", reason, resetsAt: event.limit.resetsAt } as const);
-};
-
 type ExitedInput = Extract<SessionInput, { type: "harness.exited" }>;
 
 /** The Harness went away: its Turn ends, its requests go, the session Fails or goes Dormant. */
 const exited = (record: SessionRecord, event: ExitedInput, enq: Enqueue, withState: boolean) => {
   const turn = workingTurn(record);
   const reason = event.error ?? "The Harness exited";
+  const failed = turn !== undefined && event.error !== null;
 
   const events = [
+    ...(failed ? failureItem(record.session.id, turn, event.error, event.errorRecorded) : []),
     ...endBackgroundWork(record, event.at),
-    ...(turn ? [endTurn(turn, event.error ? "failed" : "interrupted", event.at)] : []),
+    ...(turn ? [endTurn(turn, failed ? "failed" : "interrupted", event.at)] : []),
     ...withdrawPending(record, "harness", reason),
     ...dropQueue(record, reason),
   ];
@@ -367,19 +364,8 @@ export const sessionMachine = createMachine({
     "queue.resume": resumeQueue,
     "turn.continue": ({ context }, enq) => reject(enq, turnRefusal(need(context), "continue")),
     "turn.retry": ({ context }, enq) => reject(enq, turnRefusal(need(context), "retry")),
-    "turn.steer": ({ context, event }, enq) => {
-      const record = need(context);
-
-      if (workingTurn(record) === undefined || record.session.state === "in-terminal") {
-        return reject(enq, "there is no Turn in flight to steer");
-      }
-
-      if (!event.canSteer)
-        return reject(enq, `${record.session.harness} does not support steering`);
-
-      if (!event.takesAttachments)
-        return reject(enq, `${record.session.harness} can't take attachments in a steer`);
-    },
+    "turn.steer": ({ context, event }, enq) => reject(enq, steerRefusal(need(context), event)),
+    "turn.recall": ({ context }, enq) => reject(enq, recallRefusal(need(context))),
     "background.stop": ({ context, event }, enq) =>
       reject(enq, backgroundStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
@@ -512,6 +498,7 @@ export const sessionMachine = createMachine({
         enq,
         record,
         [
+          ...(turn ? failureItem(record.session.id, turn, event.message) : []),
           ...endBackgroundWork(record, event.at),
           ...(turn ? [endTurn(turn, "failed", event.at)] : []),
           ...withdrawPending(record, "daemon", event.message),

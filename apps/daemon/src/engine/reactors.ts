@@ -8,6 +8,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   Command,
+  type CommandId,
   DomainEvent,
   type EventEnvelope,
   type NotFound,
@@ -40,6 +41,7 @@ export type Reaction = Effect.Effect<void, ServiceError | HarnessError | NotFoun
 
 /** A command that committed, and the model it was decided against. */
 export interface Committed {
+  readonly commandId: CommandId;
   readonly command: Command;
   readonly result: Extract<CommitResult, { _tag: "Committed" }>;
   readonly before: ReadModel;
@@ -304,7 +306,7 @@ const make = Effect.gen(function* () {
           const attachments = committed.attachments ?? [];
 
           if (shell !== undefined) {
-            shell.steers.push({ text: command.text, attachments });
+            shell.steers.push({ id: committed.commandId, text: command.text, attachments });
 
             return Effect.void;
           }
@@ -318,10 +320,12 @@ const make = Effect.gen(function* () {
             turn === undefined
               ? null
               : { sessionId: command.sessionId, turnId: turn.id, text: command.text, attachments },
-            harness?.steer(command.text, attachments) ??
+            harness?.steer(command.text, attachments, committed.commandId) ??
               Effect.fail(noHarness(record?.session.harness ?? "harness"))
           );
         }),
+      // `dispatch` answers with the recall itself (`steerRecall.ts`).
+      RecallSteer: () => Effect.void,
       Interrupt: (command) => interrupt(command.sessionId),
       StopBackgroundTasks: (command) => stopBackground(command.sessionId, command.taskIds),
       BackgroundCommand: (command) => backgroundCommand(command.sessionId, command.itemId),
