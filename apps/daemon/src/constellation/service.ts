@@ -5,6 +5,7 @@ import {
   type ConstellationId,
   ConstellationResult,
   ConstellationProposal,
+  type ConstellationRejected,
   ConstellationSettings,
   type CheckReceipt,
   type Sequence,
@@ -55,6 +56,7 @@ import {
   type VerdictPreparation,
 } from "./inspection/verdict.ts";
 import { fenced, reviewStep } from "./inspection/fence.ts";
+import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
@@ -438,20 +440,54 @@ const make = Effect.gen(function* () {
           `${target.branch} does not contain accepted ${target.unmerged.join(", ")}: merge their branches into it yourself, or the work stays on the old lead branch.`,
         ];
 
+  const noConflict: string | null = null;
+
+  /** An Accept whose merge conflicted is sent back with the conflict's code instead (ENG-1149). */
+  const sendBackOnConflict = Effect.fnUntraced(function* <A extends object, R>(
+    input: ConstellationCommand,
+    commandId: CommandId,
+    rejection: ConstellationRejected,
+    run: (id: CommandId, given: ConstellationCommand) => Effect.Effect<A, ConstellationRejected, R>
+  ) {
+    const found = mergeConflictOf(input, rejection);
+
+    if (found === undefined) return yield* rejection;
+
+    const sendBack = yield* conflictSendBack(yield* store.model, input, commandId, found);
+
+    if (sendBack === null) return yield* rejection;
+
+    const outcome = yield* run(sendBack.commandId, sendBack.command).pipe(
+      Effect.catchTag("ConstellationRejected", () => Effect.fail(rejection))
+    );
+
+    return { ...outcome, conflict: conflictNote(sendBack.taskId, sendBack.base, found) };
+  });
+
   const decided = Effect.fn("Constellations.command")(function* (
     binding: ConstellationBinding,
     commandId: CommandId,
     input: ConstellationCommand
   ) {
     const verdict = Predicate.isTagged(input, "Inspect");
-    const step = committed(binding, commandId, input);
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
+    const run = (id: CommandId, given: ConstellationCommand) =>
+      reviewStep(given)
+        ? fenced(store, given.constellationId, committed(binding, id, given))
+        : committed(binding, id, given);
+
     const {
       commit,
       prepared,
       input: resolved,
-    } = yield* reviewStep(input) ? fenced(store, input.constellationId, step) : step;
+      conflict,
+    } = yield* run(commandId, input).pipe(
+      Effect.map((outcome) => ({ ...outcome, conflict: noConflict })),
+      Effect.catchTag("ConstellationRejected", (rejection) =>
+        sendBackOnConflict(input, commandId, rejection, run)
+      )
+    );
 
     if (Predicate.isTagged(commit, "Committed"))
       yield* runtime.afterCommit(binding, resolved, commit.envelopes);
@@ -488,6 +524,7 @@ const make = Effect.gen(function* () {
           ]
         : []),
       ...unmergedNote(prepared.leadTarget),
+      ...(conflict === null ? [] : [conflict]),
     ];
 
     return notes.length === 0

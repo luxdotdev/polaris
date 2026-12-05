@@ -5,6 +5,7 @@ import type { BoundTool } from "../../mcp/tools.ts";
 import { McpCallMeta } from "../../mcp/tools/shared.ts";
 import { z } from "zod";
 import type { ConstellationAttachment } from "../constellation/attachment.ts";
+import { closedResult, missingToolFinding } from "../../mcp/revocation.ts";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 
 /** The SDK supplies cancellation in its handler context. */
@@ -12,6 +13,8 @@ const HandlerContext = Schema.Struct({
   signal: Schema.optionalKey(Schema.instanceOf(AbortSignal)),
   _meta: Schema.optional(McpCallMeta),
 });
+
+const namesOf = (tools: ReadonlyArray<BoundTool>) => tools.map((tool) => tool.name).join("\n");
 
 export const callClaudeTool = (
   bound: BoundTool,
@@ -69,22 +72,40 @@ export const claudeConstellationOptions = (
 
       if (attachment.listTools !== undefined) {
         const listTools = attachment.listTools;
-        server.instance.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-          tools: (await listTools()).map(({ name, description, inputSchema, annotations }) => ({
-            name,
-            description,
-            inputSchema,
-            annotations,
-          })),
-        }));
+        let listed = namesOf(attachment.tools);
+
+        // A binding that changed since the last list (a new Attempt, a revocation) asks for a fresh one.
+        const current = async () => {
+          const tools = await listTools();
+
+          if (namesOf(tools) !== listed) {
+            listed = namesOf(tools);
+            server.instance.sendToolListChanged();
+          }
+
+          return tools;
+        };
+
+        server.instance.server.setRequestHandler(ListToolsRequestSchema, async () => {
+          const tools = await listTools();
+          listed = namesOf(tools);
+
+          return {
+            tools: tools.map(({ name, description, inputSchema, annotations }) => ({
+              name,
+              description,
+              inputSchema,
+              annotations,
+            })),
+          };
+        });
         server.instance.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-          const bound = (await listTools()).find((entry) => entry.name === request.params.name);
+          const bound = (await current()).find((entry) => entry.name === request.params.name);
 
           if (bound === undefined)
-            return {
-              isError: true,
-              content: [{ type: "text", text: "This binding has no such tool" }],
-            };
+            return attachment.refuse === undefined
+              ? closedResult(missingToolFinding(request.params.name, []))
+              : { ...(await attachment.refuse(request.params.name)) };
 
           return {
             ...(await callClaudeTool(

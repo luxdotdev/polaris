@@ -197,22 +197,18 @@ for (const kind of ["claude", "codex"] as const) {
             expect(yield* run("plan", { operations: [task("A0")] })).toBe("E-ARCHIVED");
             expect(yield* run("status", {})).toBe("ok");
 
-            // The archived Constellation's worker stays revoked and never gains Lead tools.
-            if (kind === "claude") {
-              expect(yield* Effect.promise(() => worker.call("status", {}))).toBe("E-REVOKED");
+            // The archived Constellation's worker stays revoked, says why, and never gains Lead tools.
+            expect(yield* Effect.promise(() => worker.call("status", {}))).toBe("E-ARCHIVED");
+
+            if (kind === "claude")
               expect(yield* Effect.promise(() => worker.call("plan", { operations: [] }))).toBe(
                 "missing"
               );
-            } else {
-              const response = yield* Effect.promise(() =>
-                fetch(workerAttachment.url, {
-                  method: "POST",
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-                })
+            else {
+              expect(yield* Effect.promise(() => worker.names())).toEqual([]);
+              expect(yield* Effect.promise(() => worker.call("plan", { operations: [] }))).toBe(
+                "E-ARCHIVED"
               );
-
-              expect(response.status).toBe(401);
             }
 
             expect(yield* start("Phase 2")).toBe("ok");
