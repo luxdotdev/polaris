@@ -653,7 +653,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         canSteer: ctx.canSteer,
         takesAttachments: (c.attachments ?? []).length === 0 || ctx.canSteerAttachments === true,
       }),
-    Interrupt: (c) => onSession(d, c.sessionId, { type: "turn.interrupt" }),
+    Interrupt: (c) => onSession(d, c.sessionId, { type: "turn.interrupt", at: ctx.now }),
     StopBackgroundTasks: (c) =>
       onSession(d, c.sessionId, {
         type: "background.stop",

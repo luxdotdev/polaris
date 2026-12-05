@@ -28,7 +28,7 @@ import { CONTINUE_PROMPT } from "./decider.ts";
 import { CheckpointPruning } from "./pruning.ts";
 import { daemonOwned, isComputerUseApproval } from "./session.approvals.ts";
 import { ReviewCheckouts } from "./reviewCheckouts.ts";
-import { EngineRuntime } from "./runtime.ts";
+import { DEFAULT_INTERRUPT_GRACE, EngineRuntime } from "./runtime.ts";
 import { SecretRequests } from "./secretRequests.ts";
 import { noHarness, recordRefusedSteer } from "./steerRefusal.ts";
 import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./backgroundFailure.ts";
@@ -157,10 +157,21 @@ const make = Effect.gen(function* () {
 
       if (shell !== undefined) return shell.interrupt();
       const entry = live.get(sessionId);
+      const record = (yield* rt.store.model).sessions.get(sessionId);
+      const turn = record === undefined ? undefined : workingTurn(record);
 
-      if (entry !== undefined) return yield* entry.session.interrupt;
-      // No Harness is running the Turn; end it here.
-      yield* rt.signal(sessionId, { type: "turn.interruptUnattended", at: yield* rt.now });
+      if (entry === undefined) {
+        // No Harness is running the Turn; end it here.
+        yield* rt.signal(sessionId, { type: "turn.interruptUnattended", at: yield* rt.now });
+
+        return;
+      }
+
+      const grace = rt.config.interruptGrace ?? DEFAULT_INTERRUPT_GRACE;
+
+      // The grace starts when the Harness is asked; a call that hangs must not keep the lock.
+      if (turn !== undefined) yield* rt.interruptDeadline(sessionId, turn.id);
+      yield* entry.session.interrupt.pipe(Effect.timeoutOption(grace));
     });
 
   /** The live Harness stops the tasks; its next `BackgroundTasksChanged` drops them. */

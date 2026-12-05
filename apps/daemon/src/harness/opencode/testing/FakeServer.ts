@@ -49,6 +49,8 @@ export interface FakeServer {
   readonly emit: (payload: Payload) => void;
   /** Ends every open `/api/event` stream, as a server that went away would. */
   readonly dropEvents: () => void;
+  /** How many `/api/event` streams are open now; a session that closed has left. */
+  readonly openStreams: () => number;
   /** Overrides a route, e.g. `respond("GET /api/session/active", () => ({ data: {} }))`. */
   readonly respond: (route: string, handler: Handler) => void;
   /** The requests to a route so far (`"POST /api/session/ses_1/prompt"`). */
@@ -240,6 +242,7 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
       for (const controller of streams) controller.close();
       streams.clear();
     },
+    openStreams: () => streams.size,
     respond: (route, handler) => {
       routes.set(route, handler);
     },

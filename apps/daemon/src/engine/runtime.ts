@@ -48,6 +48,8 @@ export interface EngineSettings {
   readonly idleTimeout: Duration.Input;
   /** How long a Harness may take to open for a Turn before the session Fails; default 90 seconds. */
   readonly harnessStartTimeout?: Duration.Input;
+  /** How long a Harness has to end an interrupted Turn before it is closed; default 5 seconds. */
+  readonly interruptGrace?: Duration.Input;
   /** Maximum silence while an Idle session waits on background work; default two hours. */
   readonly backgroundIdleTimeout?: Duration.Input;
   /** Checkpoint pruning policy (`git/prune.ts`); `DEFAULT_CHECKPOINT_POLICY` when unset. */
@@ -70,6 +72,8 @@ export const EngineConfig = Context.Reference<EngineSettings>(
     defaultValue: () => ({ idleTimeout: Duration.minutes(30) }),
   }
 );
+
+export const DEFAULT_INTERRUPT_GRACE = Duration.seconds(5);
 
 /** Something whose `HarnessEvent`s the engine consumes: a live Harness, or a terminal follower. */
 export interface EventSource {
@@ -110,6 +114,7 @@ const make = Effect.gen(function* () {
   const progress = new Map<SessionId, Map<string, Progress>>();
   const shellJobs = new Map<SessionId, ShellJob>();
   const idleTimers = yield* FiberMap.make<SessionId>();
+  const interruptTimers = yield* FiberMap.make<string>();
   const sessionLocks = new Map<SessionId, Semaphore.Semaphore>();
   const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
@@ -266,6 +271,26 @@ const make = Effect.gen(function* () {
         });
   };
 
+  /** Once per interrupted Turn: when the grace runs out the machine ends it, if it still works. */
+  const interruptDeadline = (sessionId: SessionId, turnId: TurnId) =>
+    FiberMap.run(
+      interruptTimers,
+      `${sessionId}:${turnId}`,
+      Effect.sleep(config.interruptGrace ?? DEFAULT_INTERRUPT_GRACE).pipe(
+        Effect.andThen(
+          serially(sessionId)(
+            Effect.flatMap(now, (at) =>
+              signal(sessionId, { type: "turn.interruptExpired", turnId, at })
+            )
+          )
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logError("ending an unconfirmed interrupt failed", cause)
+        )
+      ),
+      { onlyIfMissing: true }
+    ).pipe(Effect.asVoid);
+
   const scheduleIdle = (sessionId: SessionId) =>
     Effect.gen(function* () {
       const record = (yield* store.model).sessions.get(sessionId);
@@ -358,6 +383,7 @@ const make = Effect.gen(function* () {
     capture,
     cancelIdle,
     touchIdle,
+    interruptDeadline,
     stopHarness,
     findTurn,
   };
@@ -418,6 +444,8 @@ export class EngineRuntime extends Context.Service<
     ) => Effect.Effect<{ readonly ref: string; readonly commit: string } | null>;
     readonly touchIdle: (sessionId: SessionId) => Effect.Effect<void> | null;
     readonly cancelIdle: (sessionId: SessionId) => Effect.Effect<void>;
+    /** Start the grace a Harness has to end `turnId` after an interrupt (`interruptGrace`). */
+    readonly interruptDeadline: (sessionId: SessionId, turnId: TurnId) => Effect.Effect<void>;
     /** Stop the Harness on purpose. Never call from the session's own event consumer. */
     readonly stopHarness: (sessionId: SessionId) => Effect.Effect<void>;
     /** A Turn of any age: recent ones are in memory, older ones in SQL. */

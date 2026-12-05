@@ -70,7 +70,7 @@ export const eventSchemas = {
       takesAttachments: Schema.Boolean,
     })
   ),
-  "turn.interrupt": Nothing,
+  "turn.interrupt": standard(Schema.Struct(At)),
   "background.stop": standard(
     Schema.Struct({
       taskIds: Schema.NullOr(Schema.Array(Schema.String)),
@@ -190,6 +190,8 @@ export const eventSchemas = {
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
   "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
   "turn.interruptUnattended": standard(Schema.Struct(At)),
+  /** The grace after `InterruptRequested` ran out with `turnId` still working (`session.interrupt.ts`). */
+  "turn.interruptExpired": standard(Schema.Struct({ turnId: TurnId, ...At })),
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),

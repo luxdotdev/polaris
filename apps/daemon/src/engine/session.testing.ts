@@ -55,6 +55,8 @@ type StepVariant =
   | { readonly type: "continue" }
   | { readonly type: "retry" }
   | { readonly type: "interrupt" }
+  /** Interrupt a Turn whose Harness never ends it: the grace runs out and the Engine closes it. */
+  | { readonly type: "interruptUnconfirmed" }
   /** Stop every background task; the fake Harness answers by reporting none left. */
   | { readonly type: "stopBackground" }
   | { readonly type: "approve" }
@@ -300,7 +302,9 @@ const INPUTS = {
   send: (c) => [{ type: "turn.send", turn: newTurn(`t${c.n}`, c.turnCount) }],
   continue: () => [{ type: "turn.continue" }],
   retry: (c) => [{ type: "turn.retry", turn: newTurn(`t${c.n}`, c.turnCount) }],
-  interrupt: () => [{ type: "turn.interrupt" }],
+  interrupt: () => [{ type: "turn.interrupt", at: AT }],
+  interruptUnconfirmed: (c) =>
+    c.snapshot.live && c.working !== undefined ? [{ type: "turn.interrupt", at: AT }] : [],
   stopBackground: () => [{ type: "background.stop", taskIds: null, canStop: true }],
   approve: (c) => {
     const first = firstPending(c.record);
@@ -468,6 +472,11 @@ export const stepModel = (
       }
 
       break;
+    case "interruptUnconfirmed":
+      // The fake Harness says nothing: the grace runs out, the Turn ends and it is closed.
+      run({ type: "turn.interruptExpired", turnId: workingTurn(record())!.id, at: AT });
+      live = false;
+      break;
     case "stopBackground":
       // The fake Harness stops them and reports none left.
       if (live) run({ type: "harness.backgroundTasksChanged", tasks: [] });
@@ -497,6 +506,7 @@ export const ALL_STEPS: ReadonlyArray<Step> = [
   { type: "start" },
   { type: "fork" },
   ...COMMAND_STEPS.map((type) => ({ type })),
+  { type: "interruptUnconfirmed" },
   { type: "requestApproval" },
   { type: "requestAttach" },
   { type: "requestGrant" },

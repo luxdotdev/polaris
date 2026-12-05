@@ -39,6 +39,7 @@ import { tempDir as sharedTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT } from "./supervisor.start.ts";
+import { DEFAULT_INTERRUPT_GRACE } from "./runtime.ts";
 import { Engine, EngineConfig, type EngineSettings } from "./Engine.ts";
 
 // ── Harness ────────────────────────────────────────────────────────────────
@@ -98,6 +99,8 @@ export const makeFakeDriver = (
       session: FakeHarnessSession
     ) => ReadonlyArray<HarnessEvent>;
     readonly onInterrupt?: (session: FakeHarnessSession) => ReadonlyArray<HarnessEvent>;
+    /** How the interrupt call itself ends (default: at once); `Effect.never` is one that hangs. */
+    readonly interruptReply?: Effect.Effect<void, HarnessError>;
     /** Offer `terminalFollow`, like Claude's hooks. */
     readonly follow?: boolean;
     /** The Harness refuses each steer with this error, after recording it if `recorded`. */
@@ -210,7 +213,7 @@ export const makeFakeDriver = (
           interrupt: Effect.sync(() => {
             session.interrupts++;
             session.emit(...(options.onInterrupt?.(session) ?? []));
-          }),
+          }).pipe(Effect.andThen(options.interruptReply ?? Effect.void)),
           stopBackground: (taskIds) => Effect.sync(() => void session.stopped.push(...taskIds)),
           backgroundCommand: (itemId) =>
             Effect.sync(() => session.backgrounded.push(itemId)).pipe(
@@ -405,6 +408,8 @@ export const engineLayer = (options: {
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
+  /** Default: the Engine's own (5 seconds). */
+  readonly interruptGrace?: Duration.Input;
   /** The auto-archive sweep is off unless a test sets this. */
   readonly autoArchiveSweepInterval?: Duration.Input;
   /** Default: `auto-archive-settings.json` next to `filename`. */
@@ -433,6 +438,7 @@ export const engineLayer = (options: {
     checkpointSweepInterval: options.checkpointSweepInterval ?? null,
     resumeAtResetGrace: options.resumeAtResetGrace ?? Duration.zero,
     harnessStartTimeout: options.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
+    interruptGrace: options.interruptGrace ?? DEFAULT_INTERRUPT_GRACE,
     autoArchiveSweepInterval: options.autoArchiveSweepInterval ?? null,
     autoArchiveSettingsPath:
       options.autoArchiveSettingsPath ??
