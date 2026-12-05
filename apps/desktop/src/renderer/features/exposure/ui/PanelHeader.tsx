@@ -4,6 +4,7 @@
  */
 import type { ExposureService } from "@polaris/protocol";
 import { Button, ButtonKeycap, LockIcon } from "@polaris/ui";
+import { shortcutLabel } from "../../../../shared/chord.ts";
 import { plural } from "../../../shell/copy.ts";
 import {
   frameworkLabel,
@@ -116,7 +117,7 @@ export const PanelHeader = ({
               data-testid="exposure-probe-button"
             >
               {probing ? "Probing…" : probeLabel(counts.unprobed)}
-              {probing ? null : <ButtonKeycap>⌘↵</ButtonKeycap>}
+              {probing ? null : <ButtonKeycap>{shortcutLabel("CmdOrCtrl+Enter")}</ButtonKeycap>}
             </Button>
           ) : null}
         </div>
