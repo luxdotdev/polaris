@@ -13,9 +13,10 @@ import {
   SessionId,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Effect, Schema, Struct } from "effect";
+import { Effect, Result, Schema, Struct } from "effect";
 import type { Engine } from "../../engine/Engine.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import { placeStart, type PlacedStart } from "./placement.ts";
 
 export const StartInput = Schema.Struct({
   ...SessionStartInput.fields,
@@ -85,10 +86,39 @@ export const sessionStartCommand = (
   });
 };
 
+type ControlEngine = Pick<Engine["Service"], "dispatch"> &
+  Partial<Pick<Engine["Service"], "detectWorktrees">>;
+
+/** Places a start; on a Worktree it doesn't know, records the Host's git worktrees and tries again. */
+const placed = (
+  store: EventStore["Service"],
+  engine: ControlEngine,
+  own: AgentSession,
+  input: typeof StartInput.Type
+) =>
+  Effect.gen(function* () {
+    const first = placeStart(yield* store.model, own, input);
+
+    if (
+      Result.isSuccess(first) ||
+      !first.failure.undetected ||
+      engine.detectWorktrees === undefined
+    )
+      return first;
+    const detect = engine.detectWorktrees;
+    const repos = [...(yield* store.model).workspaces.values()].filter((w) => w.isGitRepo);
+
+    yield* Effect.forEach(repos, (workspace) => detect(workspace).pipe(Effect.ignore), {
+      discard: true,
+    });
+
+    return placeStart(yield* store.model, own, input);
+  });
+
 export const sessionControl =
   (
     store: EventStore["Service"],
-    engine: Pick<Engine["Service"], "dispatch">,
+    engine: ControlEngine,
     defaults: SessionDefaultsFor = safeSessionDefaults
   ) =>
   (caller: SessionId, input: SessionControlInput) =>
@@ -118,9 +148,19 @@ export const sessionControl =
           reason: `This session is a pair of ${reviews}'s paired Sweeps and works alone until ${reviews} settles: it can't start, message or stop another session.`,
         });
       let command: Command;
+      let start: PlacedStart | undefined;
 
-      if (input.verb === "start") command = sessionStartCommand(record.session, input, defaults);
-      else if (input.verb === "send")
+      if (input.verb === "start") {
+        const where = yield* placed(store, engine, record.session, input);
+
+        if (Result.isFailure(where)) return yield* where.failure;
+        start = where.success;
+        command = sessionStartCommand(
+          record.session,
+          { ...input, workspaceId: start.workspaceId, placement: start.placement },
+          defaults
+        );
+      } else if (input.verb === "send")
         command = Command.cases.SendTurn.make({
           sessionId: input.sessionId,
           prompt: input.prompt,
@@ -134,5 +174,9 @@ export const sessionControl =
         agentSessionId: caller,
       });
 
-      return `Session ${"sessionId" in command ? command.sessionId : ""}: ${input.verb} accepted.`;
+      const id = "sessionId" in command ? command.sessionId : "";
+
+      return start === undefined
+        ? `Session ${id}: ${input.verb} accepted.`
+        : `Session ${id} is starting in ${start.where}.`;
     });
