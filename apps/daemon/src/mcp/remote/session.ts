@@ -1,18 +1,29 @@
 /**
- * `session` (apps/gateway/README.md): reads any Agent Session of this Host, its state and the
- * tail of its transcript; with `reply`, first sends a Turn to a session this Remote Agent
- * started; with `wait`, holds until it stops working, woken by its own commits.
+ * `session` (apps/gateway/README.md): reads any Agent Session of this Host, its state, what it
+ * changed and the tail of its transcript; with `file`, one changed file's diff; with `reply`,
+ * first sends a Turn to a session this Remote Agent started; with `wait`, holds until it stops
+ * working, woken by its own commits.
  */
 import {
   Actor,
   type AgentSession,
   Command,
   CommandId,
+  REMOTE_TOOL_TEXT_MAX,
+  type RemoteSessionRef,
   type SessionToolInput,
+  type TurnItem,
 } from "@polaris/protocol";
-import { Effect, Match, Result, type Schema, Stream } from "effect";
+import { Effect, Match, Predicate, Result, type Schema, Stream } from "effect";
 import type { ReadModel } from "../../store/model.ts";
-import { transcriptText } from "../sessions/transcript.ts";
+import { type TranscriptTurn, transcriptText } from "../sessions/transcript.ts";
+import {
+  changesDiff,
+  changesSummary,
+  oneFileDiff,
+  type SessionChanges,
+  sessionChanges,
+} from "./changes.ts";
 import {
   callerKey,
   type RemoteCaller,
@@ -26,8 +37,19 @@ import { fail, ok } from "./results.ts";
 /** Turns read for the tail; the newest is kept first, as `read_worker` renders them. */
 const TAIL_TURNS = 4;
 
-/** What the first line and the tail leave of the budget for the `Next:` line and margins. */
+/** The most the transcript's tail takes, whatever the diff leaves. */
 const TAIL_BUDGET = 14_000;
+
+/** The transcript keeps at least this much when the diff wants the rest; it is cut first. */
+const TRANSCRIPT_FLOOR = 3_000;
+
+/** What the transcript's title, its `Earlier turns` line and the separators may take. */
+const TRANSCRIPT_SLACK = 300;
+
+/** A command's output in the tail: its last lines, each clipped, so prose and the diff get the room. */
+const OUTPUT_LINES = 3;
+
+const OUTPUT_LINE_MAX = 200;
 
 const PREFIX_MIN = 6;
 
@@ -130,7 +152,22 @@ const waitFor = (ports: RemotePorts, session: AgentSession, seconds: number) =>
     })
   );
 
-/** The newest Turns as compact text, within the tail's budget. */
+const lastLines = (output: string) => {
+  const lines = output.trimEnd().split("\n");
+
+  const kept = lines
+    .slice(-OUTPUT_LINES)
+    .map((line) => (line.length > OUTPUT_LINE_MAX ? `${line.slice(0, OUTPUT_LINE_MAX)}…` : line));
+
+  return lines.length > OUTPUT_LINES
+    ? [`… ${lines.length - OUTPUT_LINES} earlier lines`, ...kept].join("\n")
+    : kept.join("\n");
+};
+
+const compact = (item: TurnItem): TurnItem =>
+  Predicate.isTagged(item, "CommandExecution") ? { ...item, output: lastLines(item.output) } : item;
+
+/** The newest Turns, read once; `render` writes them as compact text within a budget. */
 const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSession) {
   const model = yield* ports.store.model;
 
@@ -145,18 +182,70 @@ const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSess
     upTo: model.sequence,
   });
 
-  const text = transcriptText(
-    `${session.title} · ${session.harness}`,
-    turns.map((turn) => ({ turn, items: items.get(turn.id) ?? [] })),
-    TAIL_BUDGET
-  );
+  const entries: ReadonlyArray<TranscriptTurn> = turns.map((turn) => ({
+    turn,
+    items: (items.get(turn.id) ?? []).map(compact),
+  }));
 
-  const earlier = (turns[0]?.index ?? 0) > 0 ? turns[0]!.index : 0;
+  const earlier = turns[0]?.index ?? 0;
 
-  return earlier > 0
-    ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
-    : text;
+  return (budget: number) => {
+    const text = transcriptText(`${session.title} · ${session.harness}`, entries, budget);
+
+    return earlier > 0
+      ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
+      : text;
+  };
 });
+
+/** State, changes, transcript and diff within `room`: the transcript is cut first, to its floor. */
+const readBody = Effect.fnUntraced(function* (
+  ports: RemotePorts,
+  session: AgentSession,
+  changes: SessionChanges,
+  room: number
+) {
+  const summary = changesSummary(changes);
+  const render = yield* tail(ports, session);
+  const left = room - summary.length - 4;
+  const full = render(Math.min(TAIL_BUDGET, left - TRANSCRIPT_SLACK));
+  const wanted = changesDiff(changes, Number.POSITIVE_INFINITY, sessionName(session)).length;
+
+  const transcript =
+    full.length + wanted <= left
+      ? full
+      : render(Math.max(TRANSCRIPT_FLOOR, left - wanted) - TRANSCRIPT_SLACK);
+
+  const diff = changesDiff(changes, left - transcript.length, sessionName(session));
+
+  return [summary, transcript, diff].filter((part) => part !== "").join("\n\n");
+});
+
+/** One changed file's diff, for `file`; an error lists the paths it can take. */
+const fileResult = (
+  session: AgentSession,
+  changes: SessionChanges,
+  path: string,
+  room: number,
+  lines: Lines,
+  ref: RemoteSessionRef
+) => {
+  const found = oneFileDiff(changes, path, room);
+
+  if ("text" in found) return ok(`${lines.first}\n\n${found.text}`, lines.next, ref);
+
+  if ("unavailable" in found)
+    return ok(`${lines.first}\n\nChanges: ${found.unavailable}`, lines.next, ref);
+  const listed = found.unknown.slice(0, 10).join(", ");
+
+  return fail(
+    "E-FILE-UNCHANGED",
+    `${sessionName(session)} did not change ${path}`,
+    found.unknown.length === 0
+      ? "It changed no files; call session without file."
+      : `Pass a path it changed: ${listed}${found.unknown.length > 10 ? ", …" : ""}.`
+  );
+};
 
 const replyRefusal = (caller: RemoteCaller, session: AgentSession, label: string, host: string) => {
   if (!caller.config.grant.includes("turn"))
@@ -270,11 +359,16 @@ export const sessionTool = Effect.fn("remote.session")(function* (
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now());
-  const transcript = yield* tail(ports, session);
+  const ref = sessionRef(session, workspaceOf(session), caller.agent);
+  const changes = yield* sessionChanges(ports, session);
+  const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;
 
-  return ok(
-    `${lines.first}\n\n${transcript}`,
-    lines.next,
-    sessionRef(session, workspaceOf(session), caller.agent)
-  );
+  if (input.file === undefined)
+    return ok(
+      `${lines.first}\n\n${yield* readBody(ports, session, changes, room)}`,
+      lines.next,
+      ref
+    );
+
+  return fileResult(session, changes, input.file, room, lines, ref);
 });

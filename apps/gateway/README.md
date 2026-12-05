@@ -161,10 +161,11 @@ Next: session {host: "studio", session: "a1b2c3d4", wait: 45} holds until it fin
 
 ### `session`
 
-Description, as served: *Read an agent session on one of the user's hosts: its state and the
-end of its transcript. With wait (up to 45 seconds) the call holds until the session stops
-working. With reply it first sends the session a new turn; you can reply only to sessions you
-started. You can never answer an approval yourself.*
+Description, as served: *Read an agent session on one of the user's hosts: its state, what it
+changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of
+its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call
+holds until the session stops working. With reply it first sends the session a new turn; you
+can reply only to sessions you started. You can never answer an approval yourself.*
 
 Annotations: `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: true`. Reading
 needs `read`; `reply` needs `turn`. Input (`SessionToolInput`):
@@ -176,26 +177,58 @@ needs `read`; `reply` needs `turn`. Input (`SessionToolInput`):
 | `wait` | integer 0–45 seconds | `0` | Holds until the session is no longer Starting or Working, or the time is up. |
 | `reply` | 1–32,000 characters | none | A new Turn, sent before reading. |
 | `requestId` | 1–64 of `A–Z a–z 0–9 _ -` | none | Only with `reply`: a retry never sends it twice. |
+| `file` | 1–1,000 characters | none | A path from the result's Changes list: that file's whole diff instead of the transcript and the session's diff. |
 
-The first line is the state. Then the transcript's tail: the newest 4 Turns as compact text
-(prompt, replies, commands with output tails, tool calls, file changes), as `read_worker`
-renders them, within 14,000 characters. The newest Turn is kept first; an older one that
-doesn't fit is named and left out. A session with more Turns ends with `Earlier turns (n) are
-not shown; the user reads them in Polaris.`
+The first line is the state. Then what the session changed, the same diff Review shows for its
+Turns: its first Turn's before-checkpoint to its last Turn's after-checkpoint, or the working
+tree while a Turn runs (`git.diff`'s `Turns` spec). Each changed file's path and +/- lines (40
+at most, then a count), then the transcript's tail, then the unified diff. A session whose
+checkout or checkpoints are gone says `Changes: none to read: …`.
 
-```
+The transcript's tail is the newest 4 Turns as compact text (prompt, replies, commands, tool
+calls, file changes), as `read_worker` renders them, within 14,000 characters; a command shows
+its line, its exit code and its output's last 3 lines, each cut at 200 characters. The newest
+Turn is kept first; an older one that doesn't fit is named and left out. A session with more
+Turns ends with `Earlier turns (n) are not shown; the user reads them in Polaris.`
+
+Everything fits in 16,000 characters. The file list always stays; when the diff and the
+transcript don't both fit, the transcript is cut first, down to 3,000 characters, and the diff
+takes the rest: whole files in order while they fit, then a notice naming the files left out
+and the call that reads one: `session {session: "a1b2c3d4", file: "src/auth/session.ts"}
+shows one file's whole diff.` With `file`, the result is the state line, that file's counts
+and its diff (a diff longer than one result is cut, with how many lines were left out). A path
+the session didn't change is `E-FILE-UNCHANGED`, whose fix lists the paths it did.
+
+````
 a1b2c3d4 on studio is Idle: it finished 40 s ago.
+
+Changes since the session started: 2 files, +31 -4.
+- src/auth/redirect.test.ts +24 -0, added
+- src/auth/redirect.ts +7 -4
 
 # Fix the login redirect · claude
 
 ## Turn 1 · completed · started 2026-12-05T18:33:52.058Z
 Prompt: Fix the login redirect, and add a test for the expired-cookie case.
-Assistant: Added `redirect.test.ts` › "expired cookie returns to /sign-in". All 14 tests pass.
 $ bun test (exit 0)
-    14 pass
-Changed modify src/auth/redirect.ts, add src/auth/redirect.test.ts
-Next: session {session: "a1b2c3d4", reply: "…"} sends it more work.
+    … 212 earlier lines
+    redirect.test.ts: expired cookie returns to /sign-in [2.10ms]
+     14 pass
+     0 fail
+Assistant: Added `redirect.test.ts` › "expired cookie returns to /sign-in". All 14 tests pass.
+
+Diff:
+```diff
+diff --git a/src/auth/redirect.test.ts b/src/auth/redirect.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/auth/redirect.test.ts
+@@ -0,0 +1,24 @@
++test("expired cookie returns to /sign-in", async () => {
+…
 ```
+Next: session {session: "a1b2c3d4", reply: "…"} sends it more work.
+````
 
 | State | First line | `Next:` |
 |---|---|---|
