@@ -111,7 +111,8 @@ export const registryHttp = (options: RegistryHttpOptions) => {
 
     log("gateway.registry", { person: personId, host: hostId, change: outcome.change });
 
-    if (outcome.change === "rotated") options.forget(personId, hostId);
+    // An update may name a new Host key or relay: a link opened to the old one must not carry on.
+    if (outcome.change !== "registered") options.forget(personId, hostId);
     const row = outcome.row;
 
     return Response.json({

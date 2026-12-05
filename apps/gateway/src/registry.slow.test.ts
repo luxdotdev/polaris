@@ -119,6 +119,18 @@ test("a person can register at most GATEWAY_MAX_HOSTS hosts", async () => {
   expect((await refusal(over))._tag).toBe("HostLimit");
 });
 
+test("parallel registrations can't pass GATEWAY_MAX_HOSTS", async () => {
+  const token = await tokenFor();
+
+  const tries = Array.from({ length: GATEWAY_MAX_HOSTS + 3 }, (_, i) =>
+    put(token, `p${i}`, body(`parallel ${i}`))
+  );
+
+  const statuses = (await Promise.all(tries)).map((response) => response.status);
+  expect(statuses.filter((status) => status === 200)).toHaveLength(GATEWAY_MAX_HOSTS);
+  expect(statuses.filter((status) => status === 409)).toHaveLength(3);
+});
+
 test("GET lists only the person's hosts; DELETE forgets the link and its keys", async () => {
   const sub = crypto.randomUUID();
   const token = await tokenFor(sub);
