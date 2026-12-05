@@ -204,6 +204,7 @@ printf '%s\\n' "$@" > calls
     ].map((platform) => `polaris-daemon-0.3.0-${platform}.tar.gz`),
   ]);
   handoff("dmg", ["Polaris-0.3.0-arm64.dmg"]);
+  handoff("docs", ["docs-bundle.json"]);
 
   return {
     ...f,
@@ -214,11 +215,20 @@ printf '%s\\n' "$@" > calls
 };
 
 describe("GitHub Release shell", () => {
+  test("a changed docs bundle cannot reach GitHub", () => {
+    const f = publishFixture();
+
+    f.file("handoff/docs/docs-bundle.json", "tampered");
+    expect(f.run().code).not.toBe(0);
+    expect(f.calls()).toEqual([]);
+  });
+
   test("signed assets draft successfully without Windows or Raycast", () => {
     const f = publishFixture();
 
     expect(f.run().code).toBe(0);
     expect(f.calls()).toContain("handoff/dmg/Polaris-0.3.0-arm64.dmg");
+    expect(f.calls()).toContain("handoff/docs/docs-bundle.json");
     expect(f.calls().some((arg) => arg.includes("raycast"))).toBe(false);
     expect(f.calls()).toContain("--draft");
   });

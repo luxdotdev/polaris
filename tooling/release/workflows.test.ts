@@ -257,6 +257,7 @@ describe("Even G2 package", () => {
 
     expect(artifacts).toEqual(["polaris-g2-${{ needs.metadata.outputs.version }}"]);
     expect(downloaded).toEqual([
+      { name: "release-assets-docs", path: "handoff/docs" },
       { name: "release-assets-macos-signed", path: "handoff/macos" },
       { name: "release-assets-dmg-signed", path: "handoff/dmg" },
       { name: "release-assets-windows", path: "handoff/windows" },
@@ -289,7 +290,7 @@ describe("release assets", () => {
     expect(release.jobs.publish!.needs).toContain("raycast");
     expect(release.jobs.publish!.if?.trim()).toBe(
       "always() && needs.sign.result == 'success' && needs.sign-dmg.result == 'success'" +
-        " && (inputs.channel != 'nightly' || needs.windows.result == 'success')"
+        " && needs.docs.result == 'success' && (inputs.channel != 'nightly' || needs.windows.result == 'success')"
     );
     expect(release.jobs.raycast!["continue-on-error"]).not.toBe(true);
 
