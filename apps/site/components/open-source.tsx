@@ -12,7 +12,7 @@ const promises = [
   { title: "No sign-in", body: "Download it and it opens. No account, no seats, no trial." },
   {
     title: "Your agents",
-    body: "Polaris drives your own Claude Code and Codex, on the plans you already have.",
+    body: "Polaris drives the coding agents you already have, on the plans you already pay for.",
   },
   {
     title: "Your machines",
@@ -34,8 +34,8 @@ export function OpenSource() {
         No subscription, no trial, no sign-in. Polaris is Apache-2.0: download it, run it, read
         every line.
       </p>
-      <div className="flex flex-col gap-6 pt-4 lg:flex-row lg:gap-16 lg:pt-14">
-        <ul className="grid gap-5 pb-3 lg:w-[560px] lg:shrink-0 lg:grid-cols-2 lg:gap-x-10 lg:gap-y-10 lg:pt-2 lg:pb-0 xl:w-[620px]">
+      <div className="flex flex-col gap-6 pt-4 lg:gap-12 lg:pt-14 xl:flex-row xl:gap-16">
+        <ul className="grid gap-5 pb-3 lg:grid-cols-2 lg:gap-x-10 lg:gap-y-10 lg:pt-2 lg:pb-0 xl:w-[560px] xl:shrink-0 2xl:w-[620px]">
           {promises.map((promise) => (
             <li
               key={promise.title}
@@ -60,7 +60,7 @@ export function OpenSource() {
 /** The repository, open: where the notify form stood before the source went public. */
 function RepoCard() {
   return (
-    <div className="border-site-rule bg-site-card relative flex flex-col gap-5 overflow-clip rounded-[18px] border p-6 lg:grow lg:p-8">
+    <div className="border-site-rule bg-site-card relative flex min-w-0 flex-col gap-5 overflow-clip rounded-[18px] border p-6 lg:grow lg:p-8">
       <span
         aria-hidden="true"
         className="pixelated halo-starlight absolute -top-10 -right-[90px] h-[180px] w-[400px] bg-size-[100%_100%] opacity-80"
@@ -86,7 +86,7 @@ function RepoCard() {
         </p>
       </div>
       <div className="relative flex flex-col items-start gap-3 pt-2">
-        <code className="border-site-field-border bg-site-field text-site-copy flex h-11 w-full items-center overflow-x-auto rounded-[8px] border px-3.5 font-mono text-[13px] leading-5 whitespace-nowrap">
+        <code className="border-site-field-border bg-site-field text-site-copy flex min-h-11 w-full items-center rounded-[8px] border px-3.5 py-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere] md:text-[13px]">
           git clone {links.source}
         </code>
         <SourceButton size="compact" />

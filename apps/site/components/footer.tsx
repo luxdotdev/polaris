@@ -79,7 +79,7 @@ export function Footer() {
         </div>
         <div className="border-site-rule text-site-kicker flex flex-col gap-1.5 border-t pt-5 text-[12px] leading-[18px] lg:flex-row lg:justify-between lg:pt-6 lg:text-[13px]">
           <p>© 2026 lux.dev LLC · Released under Apache-2.0</p>
-          <p>Claude Code and Codex are trademarks of their owners</p>
+          <p>Product names and marks belong to their respective owners</p>
         </div>
       </div>
     </footer>
