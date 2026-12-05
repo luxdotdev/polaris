@@ -8,6 +8,7 @@ The Polaris docs as data (ENG-1116): the table of contents, the MDX→Markdown c
 |---|---|---|
 | `@polaris/docs` | Daemon, browser | `loadBundle(text)`, `search(bundle, query, { limit })` (ranked sections with `score`), `page(bundle, slug)`, `slugify`, `tokenize`. No remark, no Node APIs. |
 | `@polaris/docs/tool` | anywhere | `DocsInput`, `answerDocs(bundle, input, {version?, origin?})`, `docsDescription`, `docsAnnotations`: shared tool contract, top 5 sections or a page, capped at 8,000 characters, with actionable errors. |
+| `@polaris/docs/bundle.json` | Daemon, browser | Generated bundle data; run the package build before importing. The site builds it in `prebuild` and `predev`. |
 | `@polaris/docs/pages` | anywhere | `docGroups`, `docPages`, `findDoc`: the one table of contents (`apps/site/components/docs/pages.ts` re-exports it). |
 | `@polaris/docs/markdown` | Node, Bun | `mdxToMarkdown`, `pageMarkdown` (a page as served at `.md`), `sectionSpans`. |
 | `@polaris/docs/build` | Node, Bun | `buildBundle(options)`: reads `apps/site/content/docs/*.mdx`. |
