@@ -223,6 +223,14 @@ _Avoid_: Plan, run, workflow, pipeline
 The Agent Session that owns a Constellation: it maps the Tasks, starts their Attempts, hears their outcomes and can hand the Constellation over to a new Lead.
 _Avoid_: Orchestrator (that is the view), conductor, parent
 
+**Navigator**:
+The Agent Session the user talks to about a Constellation it started but doesn't lead: it holds the user's intent, watches the Lead, settles what the user's instructions already settle, and brings the user only the decisions that remain. Its Lead belongs to it as a Worker belongs to its Constellation. Optional: without one, the user talks to the Lead directly.
+_Avoid_: Main thread, supervisor, manager, Orchestrator (that is the view)
+
+**Watch Turn**:
+A Turn Polaris starts on a Navigator when its Lead's Turns end; the user sees only what the Navigator sends them from it (an update, or a decision that puts it in Needs You), and the rest stays folded away.
+_Avoid_: Internal Turn, background Turn, hidden Turn
+
 **Worker**:
 An Agent Session that carries a Constellation's Attempts and isn't its Lead. It belongs to its Constellation: session lists leave it out and reach it through its Lead, and it notifies the user only when it Needs You.
 _Avoid_: Child session, subagent (that is a Harness's own helper)
