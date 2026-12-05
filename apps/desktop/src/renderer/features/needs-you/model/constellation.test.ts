@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ContextUsage } from "@polaris/protocol";
+import { ApprovalRequest, ContextUsage, RequestId, TurnId } from "@polaris/protocol";
+import { NAVIGATOR, withNavigator } from "../../sessions/preview/navigatorFixtures.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { asPlain } from "../../../store/plain.ts";
 import { C1, C2, HOSTS, MODELS, withSetupFailure } from "../../sessions/preview/fixtures.ts";
@@ -182,4 +183,67 @@ test("a blocked worker waits on work or the Lead, not on you: no item, even nudg
   expect(ids).not.toContain("F2");
   expect(ids).not.toContain("F3");
   expect(ids).toEqual(["B1", "B5"]);
+});
+
+describe("a Navigator's decision (ADR 0122)", () => {
+  const build = (state: Parameters<typeof withNavigator>[0]) => {
+    const fixture = withNavigator(state);
+
+    return buildConstellationInbox({ hosts: HOSTS, models: fixture.models, views: fixture.views });
+  };
+
+  const c1 = (result: ReturnType<typeof build>) =>
+    result.groups.find((g) => g.view.constellation.id === C1.constellation.id);
+
+  test("surfaces in its Constellation's group, ahead of the workers' questions, and leaves the plain inbox", () => {
+    const result = build("needs-you");
+
+    expect(c1(result)?.items.map((i) => [`${i.taskId}`, i.kind])).toEqual([
+      ["null", "navigator"],
+      ["B1", "question"],
+      ["B5", "unclaimed"],
+    ]);
+    expect(c1(result)?.navigator?.session.id).toBe(NAVIGATOR);
+    expect(result.sessions.has(inboxKey("local", NAVIGATOR))).toBe(true);
+  });
+
+  test("a Navigator at work adds nothing", () => {
+    const result = build("working");
+
+    expect(c1(result)?.items.some((i) => i.kind === "navigator")).toBe(false);
+    expect(result.sessions.has(inboxKey("local", NAVIGATOR))).toBe(false);
+  });
+
+  test("its own approval rides on its item, so the card can answer it", () => {
+    const fixture = withNavigator("working");
+    const local = fixture.models.local;
+
+    const asking = {
+      ...fixture.navigator,
+      pendingApprovals: [
+        new ApprovalRequest({
+          id: RequestId.make("n1"),
+          sessionId: NAVIGATOR,
+          turnId: TurnId.make("navigator-t1"),
+          kind: "command",
+          title: "Run bun test",
+          detail: null,
+          options: [],
+          openedAt: new Date().toISOString(),
+        }),
+      ],
+    };
+
+    const models = {
+      ...fixture.models,
+      local: { ...local, sessions: new Map([...local.sessions, [NAVIGATOR, asking]]) },
+    };
+
+    const item = buildConstellationInbox({ hosts: HOSTS, models, views: fixture.views })
+      .groups.find((g) => g.view.constellation.id === C1.constellation.id)
+      ?.items.find((i) => i.kind === "navigator");
+
+    expect(item?.request?.sessionId).toBe(NAVIGATOR);
+    expect(item?.request?.title).toBe("Run bun test");
+  });
 });
