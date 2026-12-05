@@ -41,6 +41,7 @@ export interface SessionUi {
   /** The Subagent Output's Subagent tab shows; null shows Changes (or a Lead's tab). */
   readonly subagentId: string | null;
   readonly draft: string;
+  readonly docsPrefill: { readonly title: string; readonly revision: number } | null;
   /** Whether the Host holds the draft (continuity); null until a write or a Host draft. */
   readonly draftStatus: DraftStatus | null;
   readonly attachments: ReadonlyArray<StagedAttachment>;
@@ -56,6 +57,7 @@ const EMPTY: SessionUi = {
   revealPath: null,
   subagentId: null,
   draft: "",
+  docsPrefill: null,
   draftStatus: null,
   attachments: [],
   outbox: [],

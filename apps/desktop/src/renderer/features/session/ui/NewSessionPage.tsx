@@ -157,12 +157,13 @@ const branchLabel = (
   return base === null ? "new worktree" : `new worktree from ${base}`;
 };
 
-export const NewSessionPage = ({
-  hostKey,
-  workspaceId,
-  onStarted,
-  onCancel,
-}: NewSessionPageProps) => {
+export const NewSessionPage = (props: NewSessionPageProps) => {
+  const ui = useSessionUi(uiKey(props.hostKey, `new:${props.workspaceId}`));
+
+  return <NewSessionForm key={ui.docsPrefill?.revision ?? "ordinary"} {...props} />;
+};
+
+const NewSessionForm = ({ hostKey, workspaceId, onStarted, onCancel }: NewSessionPageProps) => {
   const host = useHost(hostKey);
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
   const workspace = hostModel.workspaces.get(workspaceId);
@@ -287,7 +288,7 @@ export const NewSessionPage = ({
       setBusy(false);
 
       if (!started) return;
-      patchSessionUi(key, () => ({ draft: "", attachments: [] }));
+      patchSessionUi(key, () => ({ draft: "", attachments: [], docsPrefill: null }));
       setSessionId(newSessionId());
       onStarted(sessionId);
     });
@@ -371,6 +372,11 @@ export const NewSessionPage = ({
           commands={commandList}
           mentions={mentions}
         />
+        {ui.docsPrefill === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3">
+            From Polaris docs · {ui.docsPrefill.title}
+          </p>
+        )}
         {starting.note === null ? null : (
           <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
             {starting.note}, so this session starts on {permissionLabel(starting.mode)}.

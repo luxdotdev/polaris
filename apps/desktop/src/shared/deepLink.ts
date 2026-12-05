@@ -1,7 +1,8 @@
 /**
- * `polaris://` links, the Raycast extension's contract: `polaris://session/<hostId>/<sessionId>`
- * and `polaris://workspace/<hostId>/<workspaceId>`, ids percent-encoded. A link only navigates.
+ * Links navigate or prefill a draft; never send or change a mode.
+ * See docs/adr/0122-links-may-prefill-never-act.md.
  */
+import { findDoc } from "@polaris/docs/pages";
 import { HostId, SessionId, WorkspaceId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 
@@ -15,12 +16,14 @@ const segment = <S extends Schema.Codec<string, string>>(id: S) =>
 
 const decodeSegments = Schema.decodeUnknownOption(
   Schema.Union([
+    Schema.Tuple([Schema.Literal("docs"), segment(Schema.String)]),
     Schema.Tuple([Schema.Literal("session"), segment(HostId), segment(SessionId)]),
     Schema.Tuple([Schema.Literal("workspace"), segment(HostId), segment(WorkspaceId)]),
   ])
 );
 
 export type DeepLink =
+  | { readonly target: "docs"; readonly slug: string }
   | { readonly target: "session"; readonly hostId: HostId; readonly sessionId: SessionId }
   | { readonly target: "workspace"; readonly hostId: HostId; readonly workspaceId: WorkspaceId };
 
@@ -63,7 +66,7 @@ const partsOf = (text: string): Parts => {
   return { parts: [authority.toLowerCase(), ...path] };
 };
 
-/** Parses a link from the OS; anything but the two shapes above is ignored, with the reason. */
+/** Parses a link from the OS; unknown pages and unsupported shapes are ignored, with the reason. */
 export const parseDeepLink = (text: string): ParsedDeepLink => {
   const parts = partsOf(text);
 
@@ -75,6 +78,12 @@ export const parseDeepLink = (text: string): ParsedDeepLink => {
 
   if (Option.isNone(segments)) return ignored("not a session or workspace link");
   const value = segments.value;
+
+  if (value[0] === "docs") {
+    return findDoc(value[1]) === undefined
+      ? ignored("unknown docs page")
+      : { link: { target: "docs", slug: value[1] } };
+  }
 
   return value[0] === "session"
     ? { link: { target: value[0], hostId: value[1], sessionId: value[2] } }
