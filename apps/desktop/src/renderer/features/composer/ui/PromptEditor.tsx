@@ -66,6 +66,8 @@ export interface PromptEditorProps {
    * and returns its text; null leaves ↑ to history.
    */
   readonly pending?: (() => string | null) | undefined;
+  /** ↓ in the empty prompt, before history: true when it opened something (the Subagent list). */
+  readonly down?: (() => boolean) | undefined;
   /** Shell mode: the draft is a command, set in mono. */
   readonly mono?: boolean | undefined;
   /** The `@` picker's file search in the session's directory; unset, `@` is just text. */
@@ -287,6 +289,8 @@ export default function PromptEditor(props: PromptEditorProps) {
         const taken = toward === -1 && empty ? (latest.current.props.pending?.() ?? null) : null;
 
         if (taken !== null) return taken;
+
+        if (toward === 1 && empty && latest.current.props.down?.() === true) return true;
         const entries = latest.current.props.history?.() ?? NO_HISTORY;
         const step = stepHistory(entries, cursor.current, toward, handle.read().draft.text);
 

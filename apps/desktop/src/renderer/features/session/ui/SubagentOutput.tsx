@@ -5,9 +5,18 @@
  */
 import type { SessionId } from "@polaris/protocol";
 import { Button, cn, CloseIcon, type Harness, IconButton } from "@polaris/ui";
-import { type KeyboardEvent, type ReactNode, type UIEvent, useLayoutEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type UIEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useSession } from "../hooks.ts";
-import { findSubagent, type SubagentCard } from "../model/subagents.ts";
+import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
+import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
 import { showSubagent, uiKey, useSessionUi } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
 import { type SessionTarget, SessionTargetContext } from "./polarisTool/target.ts";
@@ -39,14 +48,22 @@ export const OutputTab = ({
 export interface ShownSubagent {
   readonly card: SubagentCard;
   readonly index: number;
+  /** ↓'s list previews it: Output puts back what it showed when the list closes. */
+  readonly preview: boolean;
+  /** The tab follows the newest running Subagent. */
+  readonly follow: boolean;
 }
 
-/** The Subagent Output shows for this session; null when none is chosen or it has gone. */
+/** The Subagent Output shows for this session, ↓'s preview first; null when none or gone. */
 export const useShownSubagent = (hostKey: string, sessionId: SessionId): ShownSubagent | null => {
   const model = useSession(hostKey, sessionId);
-  const { subagentId } = useSessionUi(uiKey(hostKey, sessionId));
+  const { subagentId, subagentPreview, subagentFollow } = useSessionUi(uiKey(hostKey, sessionId));
+  const preview = subagentPreview === null ? null : findSubagent(model.turns, subagentPreview);
 
-  return findSubagent(model.turns, subagentId);
+  if (preview !== null) return { ...preview, preview: true, follow: false };
+  const kept = findSubagent(model.turns, subagentId);
+
+  return kept === null ? null : { ...kept, preview: false, follow: subagentFollow };
 };
 
 export const closeSubagent = (hostKey: string, sessionId: string) =>
@@ -58,6 +75,67 @@ const STATUS = {
   failed: "failed",
   interrupted: "stopped",
 } as const;
+
+/** ⌘[ or ⌘] (Ctrl elsewhere): the step through the roster it asks for; 0 for any other key. */
+export const cycleStep = (event: {
+  readonly key: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+}): 1 | -1 | 0 => {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return 0;
+
+  if (event.key === "[") return -1;
+
+  return event.key === "]" ? 1 : 0;
+};
+
+/**
+ * A kept Subagent tab: in follow mode it moves to the newest running Subagent, and ⌘[ / ⌘]
+ * steps through the roster (outside the editor, which indents with them).
+ */
+export const useSubagentTabKeys = (
+  hostKey: string,
+  sessionId: SessionId,
+  shown: ShownSubagent | null
+) => {
+  const turns = useSession(hostKey, sessionId).turns;
+  const rows = useMemo(() => subagentRoster(turns).rows, [turns]);
+  const key = uiKey(hostKey, sessionId);
+  const kept = shown === null || shown.preview ? null : shown.card.id;
+  const target = shown?.follow === true ? (followTarget(rows)?.id ?? null) : null;
+  const latest = useRef(rows);
+
+  useLayoutEffect(() => {
+    latest.current = rows;
+  });
+
+  useEffect(() => {
+    if (target !== null && kept !== null && target !== kept) showSubagent(key, target, true);
+  }, [key, kept, target]);
+
+  useEffect(() => {
+    if (kept === null) return;
+
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      const by = cycleStep(event);
+
+      if (by === 0 || event.defaultPrevented) return;
+
+      if (event.target instanceof Element && event.target.closest(".cm-editor") !== null) return;
+      const next = cycleSubagent(latest.current, kept, by);
+
+      if (next === null) return;
+      event.preventDefault();
+      showSubagent(key, next.id);
+    };
+
+    window.addEventListener("keydown", onKey);
+
+    return () => window.removeEventListener("keydown", onKey);
+  }, [key, kept]);
+};
 
 /** The Subagent's tab: its moon and agent type, and a close button back to Changes. */
 export const SubagentTab = ({
@@ -80,6 +158,11 @@ export const SubagentTab = ({
           harness={harness}
         />
         <span className="max-w-40 truncate">{subagent.agent ?? "Subagent"}</span>
+        {shown.preview || shown.follow ? (
+          <span className="text-caption text-text-subtle" data-testid="subagent-tab-mode">
+            {shown.preview ? "preview" : "following"}
+          </span>
+        ) : null}
       </Button>
       <IconButton
         size="sm"

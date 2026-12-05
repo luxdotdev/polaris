@@ -83,7 +83,7 @@ export interface DraftComposerProps {
   readonly disabled?: boolean;
   readonly autoFocus?: boolean;
   /** Each new value focuses the prompt again (another ⌘N on an open new-session page). */
-  readonly focusKey?: number;
+  readonly focusKey?: number | undefined;
   /** Stray typing on the screen goes to this prompt. */
   readonly typeToFocus?: boolean;
   readonly className?: string;
@@ -92,6 +92,8 @@ export interface DraftComposerProps {
   readonly history?: () => ReadonlyArray<string>;
   /** ↑ in the empty prompt takes a waiting message to edit, ahead of history (`PromptEditor`). */
   readonly pending?: (() => string | null) | undefined;
+  /** ↓ in the empty prompt opens the Subagent list (`useSubagentPicker`); true when it did. */
+  readonly down?: (() => boolean) | undefined;
   /** Shell mode (a `!` draft): where the command runs, and whether it waits for this Turn. */
   readonly shell?: { readonly where: string; readonly queued: boolean } | undefined;
   /** The notice strip, when there is something to know (`NoticeStrip`). */
@@ -164,6 +166,7 @@ export const DraftComposer = ({
   commands = NO_COMMANDS,
   history,
   pending,
+  down,
   shell,
   strip,
   status,
@@ -258,6 +261,7 @@ export const DraftComposer = ({
                   menuSlot={menuSlot}
                   history={history}
                   pending={pending}
+                  down={down}
                   mono={shell !== undefined}
                   mentions={shell === undefined ? mentions : null}
                   suggestion={suggestion}

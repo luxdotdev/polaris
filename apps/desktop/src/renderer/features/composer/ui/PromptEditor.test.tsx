@@ -51,12 +51,14 @@ const Composer = ({
   history,
   mono,
   pending,
+  down,
 }: {
   search: MentionSearch;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
   mono?: boolean | undefined;
   pending?: (() => string | null) | undefined;
+  down?: (() => boolean) | undefined;
 }) => {
   const [value, setValue] = useState("");
   const draft = useRef("");
@@ -88,6 +90,7 @@ const Composer = ({
         history={history}
         mono={mono}
         pending={pending}
+        down={down}
       />
     </div>
   );
@@ -135,11 +138,21 @@ const mount = async (
   search: MentionSearch = fakeIndex(),
   history?: () => ReadonlyArray<string>,
   pending?: () => string | null,
-  mono?: boolean
+  mono?: boolean,
+  down?: () => boolean
 ) => {
   const sent: Array<string> = [];
 
-  render(<Composer search={search} sent={sent} history={history} pending={pending} mono={mono} />);
+  render(
+    <Composer
+      search={search}
+      sent={sent}
+      history={history}
+      pending={pending}
+      mono={mono}
+      down={down}
+    />
+  );
   await act(async () => undefined);
 
   return sent;
@@ -314,5 +327,34 @@ describe("↑ in the empty prompt takes back a queued message first (ENG-1134)",
     );
     await press("ArrowUp");
     expect(input().textContent).toBe("sent before");
+  });
+});
+
+describe("↓ in the empty prompt opens the Subagent list (ENG-1137)", () => {
+  test("only from the empty draft: with text, or walking history, ↓ keeps its old meaning", async () => {
+    const opened: Array<string> = [];
+
+    const down = () => {
+      opened.push(input().textContent ?? "");
+
+      return true;
+    };
+
+    await mount(fakeIndex(), () => ["sent before"], undefined, false, down);
+    await press("ArrowUp");
+    expect(input().textContent).toBe("sent before");
+    // Walking history, ↓ steps back to the (empty) draft rather than opening the list.
+    await press("ArrowDown");
+    expect(input().textContent).toBe("");
+    expect(opened).toEqual([]);
+
+    await type("draft");
+    await press("ArrowDown");
+    expect(opened).toEqual([]);
+
+    await act(async () => editor().update(() => $getRoot().clear(), { discrete: true }));
+    await press("ArrowDown");
+    expect(opened).toEqual([""]);
+    expect(input().textContent).toBe("");
   });
 });

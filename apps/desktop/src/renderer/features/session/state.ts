@@ -41,6 +41,10 @@ export interface SessionUi {
   readonly revealPath: string | null;
   /** The Subagent Output's Subagent tab shows; null shows Changes (or a Lead's tab). */
   readonly subagentId: string | null;
+  /** The Subagent ↓'s list previews in Output over whatever it showed; null when none. */
+  readonly subagentPreview: string | null;
+  /** The Subagent tab follows the newest running Subagent (the list's follow mode, kept). */
+  readonly subagentFollow: boolean;
   readonly draft: string;
   readonly docsPrefill: { readonly title: string; readonly prompt: string } | null;
   readonly docsNotice: string | null;
@@ -60,6 +64,8 @@ const EMPTY: SessionUi = {
   diffTurnId: null,
   revealPath: null,
   subagentId: null,
+  subagentPreview: null,
+  subagentFollow: false,
   draft: "",
   docsPrefill: null,
   docsNotice: null,
@@ -109,8 +115,13 @@ export const revealFile = (key: string, path: string | null) =>
     path === null ? { revealPath: null } : { revealPath: path, diffTurnId: null }
   );
 
-export const showSubagent = (key: string, subagentId: string | null) =>
-  patchSessionUi(key, () => ({ subagentId }));
+/** Shows a Subagent's tab, or Changes with null; anything but follow mode itself stops following. */
+export const showSubagent = (key: string, subagentId: string | null, follow = false) =>
+  patchSessionUi(key, () => ({ subagentId, subagentFollow: subagentId !== null && follow }));
+
+/** Output previews this Subagent while ↓'s list is open; null puts back what it showed. */
+export const previewSubagent = (key: string, subagentId: string | null) =>
+  patchSessionUi(key, () => ({ subagentPreview: subagentId }));
 
 /** Change one outbox entry; a no-op once it's gone. */
 export const patchOutgoing = (
