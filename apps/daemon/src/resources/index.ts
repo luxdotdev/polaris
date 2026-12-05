@@ -23,11 +23,14 @@ import {
   WORKERS_RESOURCE,
 } from "./model.ts";
 import { canGrantResource } from "./decide.ts";
+import { capUnderLoad, hostLoad, LOAD_RECHECK_MS } from "./load.ts";
 import { processIdentity, ProcessIdentityUnknown } from "./process.ts";
 
 import { HostResources } from "./service.ts";
 
 export { HostResources, type AcquireLease } from "./service.ts";
+
+export { HostLoad, osHostLoad } from "./load.ts";
 
 /** None while `ps` can't answer: nothing is granted, released or canceled on an unknown process. */
 const identityOf = (pid: number) =>
@@ -73,6 +76,15 @@ export const resourcesLayer = Layer.effect(
     const warned = new Set<string>();
     const defaultCap = Math.max(1, Math.floor(availableParallelism() / 3));
     const workerCap = () => model.resources.get(WORKERS_RESOURCE)?.capacity ?? defaultCap;
+    const load = yield* hostLoad;
+    // Open while a worker waiter is held back by load alone: the recheck loop then runs.
+    const loadHeld = Latch.makeUnsafe(false);
+
+    const capNow = () => {
+      const { load: current, cores } = load.sample();
+
+      return capUnderLoad(workerCap(), current, cores);
+    };
 
     const serialized = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       lock.withPermits(1)(Effect.andThen(refresh, effect));
@@ -133,8 +145,16 @@ export const resourcesLayer = Layer.effect(
     });
 
     const pumpWorkers = Effect.fn("HostResources.pumpWorkers")(function* () {
+      loadHeld.closeUnsafe();
+
       for (const [sessionId, deferred] of workerWaiters) {
         if (workers.size >= workerCap()) break;
+
+        if (workers.size >= capNow()) {
+          loadHeld.openUnsafe();
+          break;
+        }
+
         const requestId = workerRequests.get(sessionId);
 
         if (
@@ -374,6 +394,15 @@ export const resourcesLayer = Layer.effect(
         yield* active.await;
         yield* Effect.sleep(1000);
         yield* serialized(check()).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+      }
+    }).pipe(Effect.forkScoped);
+    yield* Effect.gen(function* () {
+      while (true) {
+        yield* loadHeld.await;
+        yield* Effect.sleep(LOAD_RECHECK_MS);
+        yield* serialized(pumpWorkers()).pipe(
+          Effect.catch((error) => Effect.logWarning(error.message))
+        );
       }
     }).pipe(Effect.forkScoped);
 
