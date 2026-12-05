@@ -84,11 +84,17 @@ export const makeAcpDriver = (
         // A crashed agent is replaced by the next session, not handed out again.
         yield* Deferred.await(conn.closed).pipe(Effect.andThen(invalidate), Effect.forkScoped);
 
+        running = conn;
+
         return { conn, path } satisfies Agent;
       }),
     });
 
     invalidate = RcRef.invalidate(agent);
+    /** The sessions open on the agent process, and the process they are on. */
+    let open = 0;
+    let running: AgentConnection | null = null;
+    const sole = Effect.sync(() => open === 1);
     const commands = new AcpCommands();
 
     const bridge = bridgeFiles(
@@ -150,10 +156,19 @@ export const makeAcpDriver = (
           yield* refusedMode(openOptions.permissionMode);
           const { conn, path } = yield* RcRef.get(agent);
 
+          yield* Effect.acquireRelease(
+            Effect.sync(() => void (open += 1)),
+            () => Effect.sync(() => void (open -= 1))
+          );
+
           return yield* openSession(
-            { harness, binaryPath: path, conn, commands, bridge, toolServers },
+            { harness, binaryPath: path, conn, sole, commands, bridge, toolServers },
             openOptions
           );
         }),
+      // Ends the agent process under its sessions; the next one opened starts another.
+      restartServer: Effect.suspend(() => running?.stop ?? Effect.void).pipe(
+        Effect.andThen(invalidate)
+      ),
     } satisfies HarnessDriver;
   });

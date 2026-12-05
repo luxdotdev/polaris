@@ -60,7 +60,19 @@ export const withdrawPending = (
 export const RECOVERY_REASON = {
   restart: "The Daemon restarted",
   upgrade: "The Daemon is upgrading",
+  // A forced Stop of another session restarted the Harness server they share.
+  "harness-restart": "Its Harness server was restarted",
 } as const;
+
+/** What took a session's Harness away under it, for copy and reasons. */
+export type StoppedFor = keyof typeof RECOVERY_REASON;
+
+/** Dormant's reason once recovery found nothing in flight. */
+export const RECOVERY_DORMANT: Record<StoppedFor, string> = {
+  restart: "daemon-restart",
+  upgrade: "daemon-upgrade",
+  "harness-restart": "harness-restarted",
+};
 
 /** The event with its Turn as `record` folded it: with its user-Turn number and reply preview. */
 const asFolded = (event: DomainEvent, record: SessionRecord | undefined): DomainEvent => {

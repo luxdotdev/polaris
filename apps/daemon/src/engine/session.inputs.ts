@@ -72,7 +72,8 @@ export const eventSchemas = {
   ),
   /** `RecallSteer`: it commits nothing; the reactor asks the Harness what became of the steer. */
   "turn.recall": Nothing,
-  "turn.interrupt": Nothing,
+  /** `force`: restart the shared Harness server of a Turn whose Stop went unconfirmed. */
+  "turn.interrupt": standard(Schema.Struct({ force: Schema.Boolean, ...At })),
   "background.stop": standard(
     Schema.Struct({
       taskIds: Schema.NullOr(Schema.Array(Schema.String)),
@@ -200,11 +201,23 @@ export const eventSchemas = {
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
   "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
   "turn.interruptUnattended": standard(Schema.Struct(At)),
+  /**
+   * The Stop of `turnId` asked at `requestedAt` got no answer (`session.interrupt.ts`). `stopped`:
+   * closing the Harness ends its work, or a forced restart just did; false leaves the Turn working.
+   */
+  "turn.interruptExpired": standard(
+    Schema.Struct({
+      turnId: TurnId,
+      requestedAt: Schema.String,
+      stopped: Schema.Boolean,
+      ...At,
+    })
+  ),
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),
       /** What stopped the Daemon, for copy and reasons only; `cause` decides. Defaults to `cause`. */
-      stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade"])),
+      stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade", "harness-restart"])),
       ...At,
     })
   ),

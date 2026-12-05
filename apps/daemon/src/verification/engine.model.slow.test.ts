@@ -51,9 +51,10 @@ import {
   SessionId,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Effect, Latch, Predicate } from "effect";
+import { Duration, Effect, Latch, Predicate } from "effect";
 import fc from "fast-check";
 import { Engine } from "../engine/Engine.ts";
+import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "../engine/session.interrupt.ts";
 import { type FakeDriver, fakeRepo, makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { checkInvariants } from "./engine.invariants.testing.ts";
 import {
@@ -70,6 +71,12 @@ import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
 
+/** The grace a Stop gets here: short, so runs reach the Daemon ending an unanswered one. */
+const INTERRUPT_GRACE = Duration.millis(8);
+
+/** Long enough after a Stop for its grace to run out and the Turn's end to commit. */
+const STOP_SETTLES_MS = 30;
+
 // ── fast-check commands ─────────────────────────────────────────────────────
 
 type DispatchKind =
@@ -78,6 +85,7 @@ type DispatchKind =
   | "Retry"
   | "Respond"
   | "Interrupt"
+  | "ForceStop"
   | "RecallSteer"
   | "Rename"
   | "SetModel"
@@ -169,6 +177,8 @@ const commandFor = (world: World, action: DispatchAction): Command | null => {
       return Command.cases.Retry.make({ sessionId });
     case "Interrupt":
       return Command.cases.Interrupt.make({ sessionId });
+    case "ForceStop":
+      return Command.cases.Interrupt.make({ sessionId, force: true });
     case "RecallSteer":
       return Command.cases.RecallSteer.make({ sessionId, steerId: CommandId.make("no-steer") });
     case "Rename":
@@ -214,6 +224,9 @@ const describeAction = (a: Action) => {
       return `${a.device}:${a.retry === null ? a.kind : `retry#${a.retry}`}(${a.s})`;
   }
 };
+
+const isStop = (a: Action) =>
+  a.tag === "dispatch" && (a.kind === "Interrupt" || a.kind === "ForceStop");
 
 class Burst extends Step {
   constructor(
@@ -261,7 +274,8 @@ class Burst extends Step {
     if (this.crashAfter === null) {
       await this.scheduler.waitIdle();
       await Promise.all(done);
-      await sleep(2);
+      // A Stop gets its whole grace, so an unanswered one is ended before the next step.
+      await sleep(actions.some(isStop) ? STOP_SETTLES_MS : 2);
 
       return;
     }
@@ -406,36 +420,22 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
     arbitrary: fc.record({
       tag: fc.constant("dispatch" as const),
       device: fc.constantFrom<ClientName>(...CLIENTS),
-      kind:
-        TRACE_DIR === undefined
-          ? fc.constantFrom(
-              "SendTurn",
-              "Continue",
-              "Retry",
-              "Respond",
-              "Respond",
-              "Interrupt",
-              "RecallSteer",
-              "Rename",
-              "SetModel",
-              "Archive",
-              "Unarchive",
-              "Accept",
-              "Remove"
-            )
-          : fc.constantFrom(
-              "SendTurn",
-              "Continue",
-              "Retry",
-              "Respond",
-              "Respond",
-              "Rename",
-              "SetModel",
-              "Archive",
-              "Unarchive",
-              "Accept",
-              "Remove"
-            ),
+      kind: fc.constantFrom(
+        "SendTurn",
+        "Continue",
+        "Retry",
+        "Respond",
+        "Respond",
+        "Interrupt",
+        "ForceStop",
+        "RecallSteer",
+        "Rename",
+        "SetModel",
+        "Archive",
+        "Unarchive",
+        "Accept",
+        "Remove"
+      ),
       s: sessionArb,
       pick: fc.nat(40),
       retry: fc.option(fc.nat(40), { freq: 4 }),
@@ -507,6 +507,24 @@ const tallyLog = (log: ReadonlyArray<AEvent>) => {
   }
 };
 
+/** Stops: asked for, ended by the Harness (Idle), or by the Daemon once the grace ran out. */
+const tallyStops = (log: ReadonlyArray<AEvent>) => {
+  for (const [i, e] of log.entries()) {
+    if (e.tag === "InterruptRequested") reached.stopsRequested++;
+
+    if (e.reason === INTERRUPT_UNCONFIRMED) reached.stopsExpired++;
+
+    if (e.tag === "InterruptUnconfirmed") reached.stopsStuck++;
+
+    if (e.reason === INTERRUPT_FORCED) reached.stopsForced++;
+
+    const before = log[i - 1];
+
+    if (e.what === "state:idle" && before?.what === "TurnEnded:interrupted")
+      reached.stopsConfirmed++;
+  }
+};
+
 /** Events counted by their tag alone. */
 const tallyTag = (e: AEvent) => {
   if (e.tag === "TurnsAccepted") reached.accepted++;
@@ -531,6 +549,7 @@ const tallyAnswerRaces = (world: World) => {
 /** Count what a finished run reached, for POLARIS_PBT_STATS. */
 const tally = (world: World, log: ReadonlyArray<AEvent>) => {
   tallyLog(log);
+  tallyStops(log);
   const ids = new Map<string, number>();
 
   for (const sent of world.sent) ids.set(sent.id, (ids.get(sent.id) ?? 0) + 1);
@@ -560,17 +579,34 @@ const writeTrace = (world: World, log: ReadonlyArray<AEvent>) => {
 
 // ── The property ────────────────────────────────────────────────────────────
 
-/** A Codex-like fake Harness that ends the Turn in flight Interrupted when interrupted. */
-const codexDriver = (): FakeDriver =>
-  makeFakeDriver("codex", {
+let stopsAsked = 0;
+
+/**
+ * A Codex-like fake Harness that ends the Turn in flight Interrupted when interrupted,
+ * except every other time (across runs), when it takes the interrupt and never ends the Turn.
+ * Those take turns too: closing it ends the work, or its server would keep running the Turn.
+ */
+const codexDriver = (): FakeDriver => {
+  let shared = false;
+
+  return makeFakeDriver("codex", {
+    sharedServer: () => shared,
     onInterrupt: (session) => {
       const turn = session.turns.at(-1);
 
-      return turn === undefined
-        ? []
-        : [HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "interrupted", error: null })];
+      if (turn === undefined) return [];
+      const asked = ++stopsAsked;
+
+      if (asked % 2 === 1)
+        return [
+          HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "interrupted", error: null }),
+        ];
+      shared = asked % 4 === 0;
+
+      return [];
     },
   });
+};
 
 const RUNS = pbtRuns(12);
 
@@ -631,10 +667,64 @@ const feedsBehind = async (world: World) => {
     );
 };
 
+const WINDOWS_SQLITE_BUG =
+  "Windows bug: the EventStore's SQLite files stay open after a crash and restart, so the world can't remove them (EBUSY)";
+
+/** One World on a server that closing a session doesn't stop, and that answers no Stop. */
+const sharedServerWorld = () =>
+  new World(4, {
+    fakes: makeFakes(),
+    newDriver: () => makeFakeDriver("codex", { sharedServer: () => true }),
+    interruptGrace: INTERRUPT_GRACE,
+  });
+
 describe("Engine, model-based", () => {
-  posixTest(
-    "Windows bug: the EventStore's SQLite files stay open after a crash and restart, so the world can't remove them (EBUSY)"
-  )(
+  // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
+  posixTest(WINDOWS_SQLITE_BUG)(
+    "a forced Stop and the session beside it match the reference model",
+    async () => {
+      const world = sharedServerWorld();
+      const [s1, s2] = [SessionId.make("s1"), SessionId.make("s2")];
+      const record = (id: SessionId) => world.model().sessions.get(id);
+
+      const stop = (force: boolean) =>
+        world.dispatch(
+          "mac",
+          `cmd-${++idCounter}`,
+          Command.cases.Interrupt.make({ sessionId: s1, force })
+        );
+
+      try {
+        await setUp(world);
+        await stop(false);
+        await eventually(
+          "the Stop runs out with the Turn in flight",
+          () => record(s1)?.turns.at(-1)?.interruptUnconfirmedAt != null
+        );
+        await stop(true);
+        await eventually(
+          "the server restarts under both sessions",
+          () => record(s1)?.session.state === "dormant" && record(s2)?.session.state === "needs-you"
+        );
+
+        expect(world.driver.server.restarts).toBe(1);
+        expect([s1, s2].map((id) => record(id)?.turns.at(-1)?.status)).toEqual([
+          "interrupted",
+          "interrupted",
+        ]);
+        await checkInvariants(world);
+        const log = await world.readLog();
+        tally(world, log);
+        expect(reached.stopsForced).toBeGreaterThan(0);
+        writeTrace(world, log);
+      } finally {
+        await world.dispose();
+      }
+    },
+    30_000
+  );
+
+  posixTest(WINDOWS_SQLITE_BUG)(
     "commands, approvals, restarts and Client feeds match the reference model",
     async () => {
       await fc.assert(
@@ -642,7 +732,11 @@ describe("Engine, model-based", () => {
           fc.integer({ min: 2, max: 6 }),
           fc.commands(commandArbs, { maxCommands: 30, size: "+1" }),
           async (capacity, commands) => {
-            const world = new World(capacity, { fakes: makeFakes(), newDriver: codexDriver });
+            const world = new World(capacity, {
+              fakes: makeFakes(),
+              newDriver: codexDriver,
+              interruptGrace: INTERRUPT_GRACE,
+            });
 
             try {
               await setUp(world);

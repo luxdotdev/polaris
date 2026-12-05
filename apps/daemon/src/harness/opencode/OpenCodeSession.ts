@@ -405,6 +405,8 @@ export const openSession = (
           ? Effect.void
           : client.send("POST", `${sessionPath}/interrupt`).pipe(Effect.asVoid)
       ),
+      // The server stops with its last lease; under other leases it would keep running the Turn.
+      stopsOnClose: deps.server.sole,
       respond,
       setPermissionMode: (next) =>
         Effect.gen(function* () {

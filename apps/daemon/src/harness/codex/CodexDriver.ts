@@ -123,6 +123,7 @@ export const makeCodexDriver = (
         Effect.suspend(() =>
           listCodexCommands({ codexPath: codexPath(), socketPath, clientVersion })(cwd)
         ),
+      restartServer: appServer.restart,
       open: (openOptions) =>
         Effect.suspend(() => {
           const path = codexPath();

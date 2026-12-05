@@ -124,6 +124,7 @@ export const makeOpenCodeDriver = (
       probe: Effect.suspend(() => probeOpenCode(options.opencodePath())),
       listModels,
       listCommands,
+      restartServer: server.restart,
       open: (openOptions) =>
         openSession(
           {

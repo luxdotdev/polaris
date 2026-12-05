@@ -330,6 +330,35 @@ const recordReply =
     return { ...model, sessions: withMap(model.sessions, event.sessionId, { ...record, turns }) };
   };
 
+/** Stop was asked of the Turn in flight: the first request's time stays until a Continue. */
+const recordInterrupt =
+  (event: Extract<DomainEvent, { readonly _tag: "InterruptRequested" }>): Reducer =>
+  (fold) =>
+    updateSession(fold, event.sessionId, (r) => {
+      const turn = r.turns.find((t) => t.id === event.turnId);
+
+      return turn === undefined || turn.status !== "working" || turn.interruptRequestedAt != null
+        ? {}
+        : {
+            turns: upsertTurn(
+              r.turns,
+              patchTurn(turn, { interruptRequestedAt: event.requestedAt })
+            ),
+          };
+    });
+
+/** The Stop's grace ran out on a Harness that closing would not stop: the Turn keeps working. */
+const recordUnconfirmed =
+  (event: Extract<DomainEvent, { readonly _tag: "InterruptUnconfirmed" }>): Reducer =>
+  (fold) =>
+    updateSession(fold, event.sessionId, (r) => {
+      const turn = r.turns.find((t) => t.id === event.turnId);
+
+      return turn === undefined || turn.status !== "working"
+        ? {}
+        : { turns: upsertTurn(r.turns, patchTurn(turn, { interruptUnconfirmedAt: event.at })) };
+    });
+
 const recordCheckpoint =
   (event: {
     readonly sessionId: SessionId;
@@ -569,6 +598,8 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
       event.turn.id
     ),
   TurnEnded: recordTurn(false),
+  InterruptRequested: recordInterrupt,
+  InterruptUnconfirmed: recordUnconfirmed,
   TurnItemCompleted: recordReply,
   CheckpointRecorded: recordCheckpoint,
   ApprovalRequested:

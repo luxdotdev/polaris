@@ -151,6 +151,17 @@ export const DomainEvent = Schema.TaggedUnion({
     /** Set when the item is a Subagent's own, not the Turn's. */
     subagentId: addedNullable(SubagentId),
   },
+  /**
+   * `Interrupt` asked the Turn in flight to stop (capability `session.interrupt-requested`); its
+   * `TurnEnded` is the answer. Folded into `Turn.interruptRequestedAt`.
+   */
+  InterruptRequested: { sessionId: SessionId, turnId: TurnId, requestedAt: Timestamp },
+  /**
+   * The grace ran out and closing the Harness would not stop the Turn (a shared Harness server):
+   * the Turn stays `working` until the Harness ends it or `Interrupt { force }` restarts the
+   * server (capability `session.interrupt-requested`). Folded into `Turn.interruptUnconfirmedAt`.
+   */
+  InterruptUnconfirmed: { sessionId: SessionId, turnId: TurnId, at: Timestamp },
   TurnEnded: { turn: Turn },
 
   /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */
