@@ -7,7 +7,15 @@
  * are only buffered while the buffer is less than half full; a Client that
  * falls behind loses some live output but still gets every item's final state.
  */
-import type { EventEnvelope, SessionId, SubagentId, TurnId, TurnItem } from "@polaris/protocol";
+import type {
+  AsideEntryId,
+  AsideId,
+  EventEnvelope,
+  SessionId,
+  SubagentId,
+  TurnId,
+  TurnItem,
+} from "@polaris/protocol";
 import { type Cause, Data, Effect, Predicate, Queue, Stream } from "effect";
 
 /** What subscribers receive: committed events, and ephemeral output deltas and item progress. */
@@ -33,12 +41,22 @@ export type LiveItem =
       readonly turnId: TurnId;
       readonly item: TurnItem;
       readonly subagentId: SubagentId | null;
+    }
+  | {
+      /** Text an Aside's runner just wrote (ADR 0125); never a Subagent's. */
+      readonly _tag: "AsideDelta";
+      readonly sessionId: SessionId;
+      readonly asideId: AsideId;
+      readonly entryId: AsideEntryId;
+      readonly text: string;
+      /** Characters of the answer written before `text`, so a stream can tell what it already sent. */
+      readonly offset: number;
     };
 
 /** Constructors and matchers for `LiveItem`. */
 export const LiveItem = Data.taggedEnum<LiveItem>();
 
-export type EphemeralItem = Extract<LiveItem, { _tag: "Delta" | "ItemProgress" }>;
+export type EphemeralItem = Extract<LiveItem, { _tag: "Delta" | "ItemProgress" | "AsideDelta" }>;
 
 export interface SubscribeOptions {
   /** Only this session's items; cheaper than a filter, since other sessions' items skip it. */

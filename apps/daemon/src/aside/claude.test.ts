@@ -1,0 +1,117 @@
+import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
+import { Effect, Fiber, Result, Schema } from "effect";
+import { npmFake } from "../harness/testing/shellFake.ts";
+import { isRunning } from "../platform/processes.ts";
+import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { claudeAside } from "./claude.ts";
+
+const roots: Array<string> = [];
+
+// Windows holds the fake's node.exe for a moment after the stream ends.
+afterEach(async () => {
+  for (const root of roots.splice(0)) await removeTempDirSettled(root);
+});
+
+const fake = (source: string) => {
+  const root = newTempDir("pi-aside-claude-");
+  roots.push(root);
+
+  return { root, binary: npmFake(root, "claude", source) };
+};
+
+const job = {
+  instructions: "Answer briefly.",
+  prompt: "What is it doing?",
+  model: "m",
+  effort: null,
+};
+
+const collect = (binary: string, root: string) => {
+  const deltas: Array<string> = [];
+
+  const answer = Effect.scoped(
+    claudeAside(binary, job, root, (text) => Effect.sync(() => void deltas.push(text)))
+  );
+
+  return { deltas, answer };
+};
+
+/** The value after `flag` in an argv. */
+const after = (argv: ReadonlyArray<string>, flag: string) => argv[argv.indexOf(flag) + 1];
+
+test("Claude answers an Aside in print mode with every tool, server, hook and setting off", async () => {
+  const { root, binary } = fake(`
+await Bun.write('input.txt', await Bun.stdin.text());
+await Bun.write('argv.json', JSON.stringify(process.argv.slice(2)));
+const say = (o) => console.log(JSON.stringify(o));
+say({type:'stream_event',event:{type:'content_block_delta',delta:{type:'thinking_delta',thinking:'hm'}}});
+say({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:'Parsing '}}});
+say({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:'files.'}}});
+say({type:'result',subtype:'success',is_error:false,result:'Parsing files.'});
+`);
+
+  const { deltas, answer } = collect(binary, root);
+
+  expect(await Effect.runPromise(answer)).toBe("Parsing files.");
+  expect(deltas).toEqual(["Parsing ", "files."]);
+  expect(await Bun.file(join(root, "input.txt")).text()).toBe("What is it doing?");
+
+  const argv = Schema.decodeUnknownSync(Schema.Array(Schema.String))(
+    await Bun.file(join(root, "argv.json")).json()
+  );
+
+  expect(after(argv, "--tools")).toBe("");
+  expect(after(argv, "--mcp-config")).toBe('{"mcpServers":{}}');
+  expect(after(argv, "--settings")).toBe('{"disableAllHooks":true}');
+  expect(after(argv, "--setting-sources")).toBe("");
+  expect(after(argv, "--system-prompt")).toBe("Answer briefly.");
+  expect(after(argv, "--model")).toBe("m");
+  expect(argv).toContain("--no-session-persistence");
+  expect(argv).toContain("--strict-mcp-config");
+  expect(argv).toContain("--disable-slash-commands");
+  expect(argv).not.toContain("--json-schema");
+  expect(argv).not.toContain("--allowedTools");
+  expect(argv).not.toContain("--effort");
+});
+
+test.each([
+  [
+    "exits before a result",
+    "console.log(JSON.stringify({type:'stream_event',event:{delta:{text:'Half'}}})); process.exit(3);",
+  ],
+  [
+    "reports an error result",
+    "console.log(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true}));",
+  ],
+])("a Claude Aside that %s fails after streaming what it wrote", async (_, source) => {
+  const { root, binary } = fake(source);
+  const { answer } = collect(binary, root);
+  const result = await Effect.runPromise(Effect.result(answer));
+
+  expect(Result.isFailure(result) && result.failure._tag).toBe("HarnessError");
+});
+
+test("stopping a Claude Aside kills its process", async () => {
+  const { root, binary } = fake(`
+await Bun.write('started.tmp', String(process.pid));
+require('node:fs').renameSync('started.tmp', 'started');
+setInterval(() => {}, 1000);
+`);
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkScoped(collect(binary, root).answer);
+
+        while (!(yield* Effect.promise(() => Bun.file(join(root, "started")).exists())))
+          yield* Effect.sleep(10);
+
+        const pid = Number(yield* Effect.promise(() => Bun.file(join(root, "started")).text()));
+
+        yield* Fiber.interrupt(fiber);
+        expect(isRunning(pid)).toBe(false);
+      })
+    )
+  );
+});

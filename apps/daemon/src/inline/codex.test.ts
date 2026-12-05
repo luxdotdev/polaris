@@ -4,7 +4,7 @@ import { Deferred, Effect, Fiber, Result, Stream } from "effect";
 // connectAppServer is connectUnix on POSIX; on Windows it reaches the fake on its loopback port.
 import { connectAppServer } from "../harness/codex/AppServer.ts";
 import { startFakeAppServer, type Handler } from "../harness/codex/testing/FakeAppServer.ts";
-import { codexInline } from "./codex.ts";
+import { codexInline, codexStructured } from "./codex.ts";
 import { propose } from "./proposal.ts";
 import { request } from "./testing.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
@@ -166,4 +166,51 @@ test("Codex schema rejection never emits a final proposal", async () => {
   );
 
   expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-patch");
+});
+
+test("without a schema Codex answers in plain text on the same tool-less ephemeral thread", async () => {
+  const { path, server } = fake((req, conn) => {
+    if (req.method !== "turn/start") return;
+
+    conn.reply({ turn: { id: "turn" } });
+    conn.notify("item/agentMessage/delta", { threadId: "thread", delta: "Parsing " });
+    conn.notify("item/agentMessage/delta", { threadId: "thread", delta: "files." });
+    conn.notify("item/completed", {
+      threadId: "thread",
+      item: { type: "agentMessage", text: "Parsing files." },
+    });
+    conn.notify("turn/completed", {
+      threadId: "thread",
+      turn: { id: "turn", status: "completed" },
+    });
+  });
+
+  const deltas: Array<string> = [];
+
+  const answer = await Effect.runPromise(
+    Effect.scoped(
+      codexStructured(
+        connectAppServer(path),
+        {
+          instructions: "Answer briefly.",
+          prompt: "What is it doing?",
+          model: "gpt-test",
+          effort: null,
+        },
+        "/scratch",
+        (text) => Effect.sync(() => void deltas.push(text))
+      )
+    )
+  );
+
+  expect(answer).toBe("Parsing files.");
+  expect(deltas).toEqual(["Parsing ", "files."]);
+  expect(server.requests("thread/start")[0]?.params).toMatchObject({
+    ephemeral: true,
+    sandbox: "read-only",
+    approvalPolicy: "never",
+    baseInstructions: "Answer briefly.",
+    config: { "features.shell_tool": false, mcp_servers: { external: { enabled: false } } },
+  });
+  expect(server.requests("turn/start")[0]?.params).not.toHaveProperty("outputSchema");
 });

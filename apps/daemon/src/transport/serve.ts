@@ -3,6 +3,9 @@ import { SettingsRpcHandlers } from "../settings/rpc.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { lazySuggestedReplies } from "../suggestedReply/lazy.ts";
+import { AsideAnswering } from "../aside/answering.ts";
+import { AsideRpcHandlers } from "../aside/rpc.ts";
+import { Asides } from "../aside/service.ts";
 import { lazyData, lazyDataHandlers } from "./lazyData.ts";
 import { lazyTraces, lazyTraceHandlers } from "./lazyTraces.ts";
 import { lazyRequestHandlers, lazyRequests } from "./lazyRequests.ts";
@@ -184,8 +187,14 @@ export const traceServices = lazyTraces.pipe(
   Layer.provide(Layer.merge(ReviewerPolicyLive, traceWorkspaceTrust))
 );
 
-/** The Engine, and the Polaris fallback for Suggested Replies, loaded once they're on (ENG-886). */
-const engine = lazySuggestedReplies.pipe(Layer.provideMerge(Engine.layer));
+/**
+ * The Engine, the Polaris fallback for Suggested Replies, loaded once they're on (ENG-886), and
+ * Asides (ADR 0125), whose answers in progress the Engine's session streams read.
+ */
+const engine = Layer.merge(lazySuggestedReplies, Asides.layer()).pipe(
+  Layer.provideMerge(Engine.layer),
+  Layer.provideMerge(AsideAnswering.layer)
+);
 
 export const engineServices = Layer.mergeAll(
   computerUseBindings.pipe(Layer.provideMerge(engine)),
@@ -264,6 +273,7 @@ export const daemonHandlers = Layer.mergeAll(
   PredictionServerLive,
   lazyLanguageHandlers,
   InlineRpcsLive,
+  AsideRpcHandlers,
   PredictionRpcsLive,
   CommitMessageRpcsLive,
   EngineRpcHandlers,
@@ -429,6 +439,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "sessions.auto-archive",
   "sessions.idle-compaction",
   "sessions.suggested-replies",
+  "session.asides",
   "sessions.visuals",
   "terminal",
   "terminal.binary",

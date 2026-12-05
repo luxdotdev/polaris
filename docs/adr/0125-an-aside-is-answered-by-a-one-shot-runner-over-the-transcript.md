@@ -33,4 +33,8 @@ fills the composer, carries an Aside into the conversation.
 - The answer sees a summary, not the Harness's full context: tool results are cut to one line
   and old Turns drop out under the budget. A native fork per Harness (ENG-1203) can replace
   the runner behind the same commands.
-- Each question re-sends the history uncached, a cost counted in the Harness's Usage.
+- Each question re-sends the history uncached. That cost is not in Usage, as for the Suggested
+  Reply fallback (ADR 0106): a runner with no saved session writes none of the logs the Usage
+  index reads.
+- Asides are the owner's: only the user's own Clients (user and device access) are sent them.
+  An Extension, a Teammate or an agent gets no Aside event, snapshot or delta.

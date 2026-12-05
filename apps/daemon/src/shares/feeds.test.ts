@@ -1,6 +1,10 @@
 import {
   ApprovalDecision,
+  AsideAnswerer,
+  AsideEntryId,
+  AsideId,
   DomainEvent,
+  foldAsideEvent,
   EventEnvelope,
   RequestId,
   Sequence,
@@ -60,4 +64,49 @@ test("a Teammate's session feed never shows the owner's Secret Requests or a sec
 
   expect(pending).toEqual(["r0"]);
   expect(sequences).toEqual([3, 5]);
+});
+
+test("a Teammate's session feed never shows the owner's Asides", async () => {
+  const ids = {
+    sessionId: SESSION_ID,
+    asideId: AsideId.make("a1"),
+    entryId: AsideEntryId.make("e1"),
+  };
+
+  const at = "2026-12-05T12:00:00.000Z";
+
+  const asked = DomainEvent.cases.AsideAsked.make({
+    ...ids,
+    question: "Is it stuck?",
+    answeredBy: AsideAnswerer.make({ harness: "codex", model: null }),
+    askedAt: at,
+  });
+
+  const feed = [
+    SessionStreamItem.cases.Snapshot.make({
+      sequence: Sequence.make(1),
+      session,
+      turns: [],
+      pendingApprovals: [approval("r0")],
+      asides: foldAsideEvent([], asked),
+    }),
+    event(asked, 2),
+    SessionStreamItem.cases.AsideDelta.make({
+      asideId: ids.asideId,
+      entryId: ids.entryId,
+      text: "No",
+    }),
+    event(DomainEvent.cases.AsideAnswered.make({ ...ids, answer: "No.", endedAt: at }), 3),
+    event(DomainEvent.cases.AsideCleared.make({ ...ids, clearedAt: at }), 4),
+    event(DomainEvent.cases.ApprovalRequested.make({ request: approval("r1") }), 5),
+  ];
+
+  const seen = await Effect.runPromise(
+    Stream.runCollect(teammateSessionFeed(Stream.fromIterable(feed)))
+  );
+
+  expect(seen.map((item) => item._tag)).toEqual(["Snapshot", "Event"]);
+  expect(seen[0]).toMatchObject({ pendingApprovals: [{ id: "r0" }] });
+  expect(Predicate.isTagged(seen[0], "Snapshot") && (seen[0].asides ?? [])).toEqual([]);
+  expect(seen[1]).toMatchObject({ envelope: { sequence: 5 } });
 });

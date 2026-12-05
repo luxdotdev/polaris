@@ -12,6 +12,8 @@
 import {
   type Actor,
   type AgentSession,
+  type Aside,
+  type AsideEvent,
   type ConstellationId,
   type ApprovalRequest,
   type Comment,
@@ -37,6 +39,7 @@ import {
 import { emptyResources, foldResources, type ResourcesModel } from "../resources/model.ts";
 
 import { pickCelestial } from "./celestial.ts";
+import { withAsideEvent } from "./asides.ts";
 import { carriedBy, type CommentEvent, foldComment } from "./comments.ts";
 import { foldQueuedTurn, leftQueue, type QueuedTurnEvent } from "./queuedTurns.ts";
 import { foldConstellation, graphEvent, type ConstellationRecord } from "./constellation.ts";
@@ -72,6 +75,8 @@ export interface SessionRecord {
   readonly subagents: ReadonlyMap<SubagentId, Subagent>;
   /** Its Comments (ADR 0113, `comments.ts`); absent when it has none. */
   readonly comments?: ReadonlyMap<CommentId, Comment>;
+  /** Its Asides (ADR 0125, `asides.ts`), oldest first; absent when it has none. */
+  readonly asides?: ReadonlyArray<Aside>;
   /** Its queued Turns in arrival order (`queuedTurns.ts`); absent when it has none. */
   readonly queue?: ReadonlyArray<QueuedTurn>;
 }
@@ -389,6 +394,11 @@ const foldVulnerabilityEvent =
     return vulnerabilities === before ? model : { ...model, vulnerabilities };
   };
 
+const foldAside =
+  (event: AsideEvent): Reducer =>
+  ({ model }) =>
+    withAsideEvent(model, event);
+
 const foldCommentEvent =
   (event: CommentEvent): Reducer =>
   ({ model, at }) =>
@@ -554,12 +564,11 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
       // Only for the latest Turn: one that arrives after a newer Turn started is already stale.
       lastTurn(r)?.id === event.reply.turnId ? { session: { suggestedReply: event.reply } } : {}
     ),
-  // Asides don't change the session's record; the session snapshot folds them (`foldAsideEvent`).
-  AsideAsked: () => keep,
-  AsideAnswered: () => keep,
-  AsideFailed: () => keep,
-  AsideStopped: () => keep,
-  AsideCleared: () => keep,
+  AsideAsked: foldAside,
+  AsideAnswered: foldAside,
+  AsideFailed: foldAside,
+  AsideStopped: foldAside,
+  AsideCleared: foldAside,
   /** Only Clients act on these; the read model keeps nothing. */
   SessionBackgroundCommandFailed:
     () =>

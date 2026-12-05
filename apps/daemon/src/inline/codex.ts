@@ -130,10 +130,15 @@ const receive = Effect.fn("inline.codex.receive")(function* (
   }
 });
 
+/** A one-shot Codex request: with no `schema`, the answer is plain text (an Aside's, ADR 0125). */
+export type CodexJob = Omit<StructuredJob, "schema" | "read"> & {
+  readonly schema?: StructuredJob["schema"];
+};
+
 /** A private app-server process; closing the request scope kills it and its ephemeral thread. */
 export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   connect: Effect.Effect<RpcConnection, HarnessError, Scope.Scope>,
-  job: StructuredJob,
+  job: CodexJob,
   cwd: string,
   progress: Progress
 ): Effect.fn.Return<string, HarnessError, Scope.Scope> {
@@ -206,16 +211,20 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
           .pipe(Effect.timeout("2 seconds"), Effect.ignore)
   );
 
+  const turnStart = {
+    threadId: thread.thread.id,
+    model: job.model,
+    effort: job.effort,
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+    approvalPolicy: "never",
+    input: [{ type: "text", text: job.prompt, text_elements: [] }],
+  };
+
   const turn = yield* Schema.decodeUnknownEffect(Turn)(
-    yield* conn.request("turn/start", {
-      threadId: thread.thread.id,
-      model: job.model,
-      effort: job.effort,
-      sandboxPolicy: { type: "readOnly", networkAccess: false },
-      approvalPolicy: "never",
-      input: [{ type: "text", text: job.prompt, text_elements: [] }],
-      outputSchema: job.schema,
-    })
+    yield* conn.request(
+      "turn/start",
+      job.schema === undefined ? turnStart : { ...turnStart, outputSchema: job.schema }
+    )
   ).pipe(
     Effect.mapError(
       () => new HarnessError({ harness: "codex", message: "Invalid Codex turn response" })

@@ -150,6 +150,7 @@ export const featureDefaults = Layer.mergeAll(
   }),
   simulatorDefaults,
   computerUseDefaults,
+  // Unsupported until `serve.ts` layers `AsideRpcHandlers` over it.
   AsideRpcs.toLayer({
     "aside.ask": unsupported("session.asides"),
     "aside.stop": unsupported("session.asides"),

@@ -1,0 +1,400 @@
+/**
+ * The Aside service (ADR 0125): `aside.ask`, `aside.stop` and `aside.clear`. Each question is
+ * answered by a one-shot runner over the session's transcript and recorded as Aside events;
+ * nothing here reaches the session's Harness, and a Turn starting or ending cancels nothing.
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Aside,
+  AsideAnswerer,
+  type AsideEntry,
+  AsideEntryId,
+  AsideId,
+  AsideRefused,
+  DomainEvent,
+  NotFound,
+  openAside,
+  type SessionId,
+  type SuggestedReplySettings,
+} from "@polaris/protocol";
+import {
+  Cause,
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  FiberMap,
+  Layer,
+  Option,
+  type Scope,
+} from "effect";
+import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
+import { Availability } from "../harness/availability/Availability.ts";
+import { HarnessError } from "../harness/HarnessDriver.ts";
+import { asidesOf } from "../store/asides.ts";
+import { EventStore } from "../store/EventStore.ts";
+import { LiveItem } from "../store/hub.ts";
+import type { ReadModel, SessionRecord } from "../store/model.ts";
+import type { RunnableFallback } from "../suggestedReply/rules.ts";
+import { AsideAnswering } from "./answering.ts";
+import { asideHistory, asideMark, type AsideMark } from "./history.ts";
+import { asidePrompt, instructions } from "./prompt.ts";
+import { fallbackAnswerer, ownAnswerer } from "./rules.ts";
+import type { AsideRunner } from "./runner.ts";
+
+/** An answer that takes longer fails; the question stays, and the user can ask again. */
+export const ASIDE_TIMEOUT = Duration.minutes(2);
+
+/** The session's latest Turns an Aside's history is built from; older ones are left out. */
+export const ASIDE_TURNS = 64;
+
+/** Product copy: why an answer failed, as Clients show it. */
+export const RESTARTED = "The Host restarted before the answer finished. Ask again.";
+
+export const TIMED_OUT = "The answer took too long and was stopped. Ask again.";
+
+export interface AsidesOptions {
+  /** Default: the real runners, loaded on the first question. */
+  readonly runner?: AsideRunner;
+  readonly timeout?: Duration.Input;
+}
+
+/** What the service reads besides the log: the Host's Suggested Reply preference, for the fallback. */
+export interface AsideSeams {
+  readonly settings: Effect.Effect<SuggestedReplySettings>;
+}
+
+const refused = (reason: AsideRefused["reason"], message: string) =>
+  new AsideRefused({ reason, message });
+
+const notFound = (sessionId: SessionId) => new NotFound({ what: "session", id: sessionId });
+
+/** A fresh directory only this user can write, removed when the answer's scope closes. */
+const scratch = Effect.acquireRelease(
+  Effect.tryPromise({
+    try: () => mkdtemp(join(tmpdir(), "polaris-aside-")),
+    catch: (cause) =>
+      new HarnessError({
+        harness: "polaris",
+        message: "Could not make a scratch directory",
+        cause,
+      }),
+  }),
+  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }))
+);
+
+const answeringEntry = (aside: Aside | undefined): AsideEntry | undefined =>
+  aside?.entries.find((entry) => entry.status === "answering");
+
+/** Whether `entryId` of the session is still being answered, with the Aside it belongs to. */
+const stillAnswering = (model: ReadModel, sessionId: SessionId, entryId: AsideEntryId) => {
+  const record = model.sessions.get(sessionId);
+
+  return record === undefined
+    ? undefined
+    : asidesOf(record).find((aside) =>
+        aside.entries.some((entry) => entry.id === entryId && entry.status === "answering")
+      );
+};
+
+/** How an answer ended, as its event records it. */
+type Ending =
+  | { readonly kind: "answered"; readonly answer: string }
+  | { readonly kind: "failed"; readonly answer: string; readonly error: string }
+  | { readonly kind: "stopped"; readonly answer: string };
+
+const endingEvent = (
+  ids: { readonly sessionId: SessionId; readonly asideId: AsideId; readonly entryId: AsideEntryId },
+  ending: Ending,
+  endedAt: string
+): DomainEvent => {
+  const fields = { ...ids, answer: ending.answer, endedAt };
+
+  if (ending.kind === "answered") return DomainEvent.cases.AsideAnswered.make(fields);
+
+  if (ending.kind === "stopped") return DomainEvent.cases.AsideStopped.make(fields);
+
+  return DomainEvent.cases.AsideFailed.make({ ...fields, error: ending.error });
+};
+
+/** Every entry the model still has `answering`: after a restart, none has a runner. */
+const orphans = (model: ReadModel, endedAt: string): ReadonlyArray<DomainEvent> =>
+  [...model.sessions.values()].flatMap((record: SessionRecord) =>
+    asidesOf(record).flatMap((aside) =>
+      aside.entries
+        .filter((entry) => entry.status === "answering")
+        .map((entry) =>
+          DomainEvent.cases.AsideFailed.make({
+            sessionId: record.session.id,
+            asideId: aside.id,
+            entryId: entry.id,
+            answer: entry.answer,
+            error: RESTARTED,
+            endedAt,
+          })
+        )
+    )
+  );
+
+const make = (options: AsidesOptions & AsideSeams) =>
+  Effect.gen(function* () {
+    const store = yield* EventStore;
+    const availability = yield* Availability;
+    const answering = yield* AsideAnswering;
+    const running = yield* FiberMap.make<SessionId>();
+    const timeout = options.timeout ?? ASIDE_TIMEOUT;
+    const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+    /** Where the session stood at each open Aside's last question (lost on a restart). */
+    const marks = new Map<AsideId, AsideMark | null>();
+    let runner: AsideRunner | undefined = options.runner;
+
+    const record = (events: (model: ReadModel) => ReadonlyArray<DomainEvent>) =>
+      store
+        .commit({ commandId: null, decide: (model) => Effect.succeed(events(model)) })
+        .pipe(Effect.orDie);
+
+    /** Records the ending unless the entry already ended: the first of answer and Stop wins. */
+    const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
+      Effect.gen(function* () {
+        const endedAt = yield* now;
+
+        yield* record((model) => {
+          const aside = stillAnswering(model, sessionId, entryId);
+
+          return aside === undefined
+            ? []
+            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, endedAt)];
+        });
+        answering.end(sessionId, entryId);
+      });
+
+    /** The Harness that answers this session's Asides now, or null. */
+    const answererOf = (session: SessionRecord["session"]) =>
+      Effect.gen(function* () {
+        // The session's own Harness needs no report; a fallback must be ready now.
+        return (
+          ownAnswerer(session) ??
+          fallbackAnswerer(yield* options.settings, yield* availability.get("when-stale"))
+        );
+      });
+
+    /** The prompt for `entryId`: the session as it stands now, then the Aside before it. */
+    const promptFor = (sessionId: SessionId, asideId: AsideId, entryId: AsideEntryId) =>
+      Effect.gen(function* () {
+        const model = yield* store.model;
+        const session = model.sessions.get(sessionId);
+        const aside = session && asidesOf(session).find((a) => a.id === asideId);
+        const entry = aside?.entries.find((e) => e.id === entryId);
+
+        if (aside === undefined || entry === undefined)
+          return yield* new HarnessError({ harness: "polaris", message: "The session is gone" });
+
+        const turns = yield* store
+          .readTurns({ sessionId, beforeIndex: null, limit: ASIDE_TURNS })
+          .pipe(Effect.orDie);
+
+        const items = yield* store
+          .readTurnItems({ turnIds: turns.map((turn) => turn.id), upTo: model.sequence })
+          .pipe(Effect.orDie);
+
+        const since = marks.get(asideId) ?? null;
+
+        marks.set(asideId, asideMark(turns, items));
+
+        return asidePrompt(
+          asideHistory({ turns, items, since }),
+          aside.entries.filter((e) => e.id !== entryId),
+          entry.question
+        );
+      });
+
+    const answer = (
+      sessionId: SessionId,
+      asideId: AsideId,
+      entryId: AsideEntryId,
+      by: RunnableFallback
+    ): Effect.Effect<string, HarnessError, Scope.Scope> =>
+      Effect.gen(function* () {
+        const prompt = yield* promptFor(sessionId, asideId, entryId);
+
+        runner ??= (yield* Effect.promise(() => import("./live.ts"))).liveAside;
+        const dir = yield* scratch;
+
+        return yield* runner(
+          by.harness,
+          { instructions, prompt, model: by.model, effort: by.effort },
+          dir,
+          (text) =>
+            Effect.suspend(() => {
+              const offset = answering.append(sessionId, entryId, text);
+
+              // Text written after the entry ended (a Stop racing the runner) is dropped.
+              return offset === null
+                ? Effect.void
+                : store.publishEphemeral(
+                    LiveItem.AsideDelta({ sessionId, asideId, entryId, text, offset })
+                  );
+            })
+        );
+      });
+
+    /** One answer from start to its ending event; Stop interrupts it and records its own. */
+    const run = (
+      sessionId: SessionId,
+      asideId: AsideId,
+      entryId: AsideEntryId,
+      by: RunnableFallback
+    ) =>
+      Effect.scoped(answer(sessionId, asideId, entryId, by)).pipe(
+        Effect.timeoutOrElse({
+          duration: timeout,
+          orElse: () => Effect.fail(new HarnessError({ harness: by.harness, message: TIMED_OUT })),
+        }),
+        Effect.matchCauseEffect({
+          onSuccess: (text) => end(sessionId, entryId, { kind: "answered", answer: text }),
+          onFailure: (cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+            const failure = Cause.findErrorOption(cause);
+
+            return Effect.logWarning("aside failed", cause).pipe(
+              Effect.andThen(
+                end(sessionId, entryId, {
+                  kind: "failed",
+                  answer: answering.current(sessionId)?.text ?? "",
+                  error: Option.match(failure, {
+                    onNone: () => "The answer failed unexpectedly. Ask again.",
+                    onSome: (error) => error.message,
+                  }),
+                })
+              )
+            );
+          },
+        })
+      );
+
+    const ask = Effect.fn("aside.ask")(function* (sessionId: SessionId, question: string) {
+      const session = (yield* store.model).sessions.get(sessionId);
+
+      if (session === undefined) return yield* notFound(sessionId);
+
+      if (session.session.turnCount === 0)
+        return yield* refused("no-transcript", "This session has no Turn to answer from yet.");
+      const by = yield* answererOf(session.session);
+
+      if (by === null)
+        return yield* refused(
+          "no-runner",
+          "Asides need Claude Code or Codex ready on this Host to answer."
+        );
+      const entryId = AsideEntryId.make(crypto.randomUUID());
+      const fresh = AsideId.make(crypto.randomUUID());
+      const askedAt = yield* now;
+      let asideId: AsideId | null = null;
+
+      // Under the commit lock: one open Aside, and one answer at a time in it.
+      yield* record((model) => {
+        const latest = model.sessions.get(sessionId);
+
+        if (latest === undefined) return [];
+        const open = openAside(asidesOf(latest));
+
+        if (answeringEntry(open) !== undefined) return [];
+        asideId = open?.id ?? fresh;
+
+        return [
+          DomainEvent.cases.AsideAsked.make({
+            sessionId,
+            asideId,
+            entryId,
+            question,
+            answeredBy: AsideAnswerer.make({ harness: by.harness, model: by.model }),
+            askedAt,
+          }),
+        ];
+      });
+
+      if (asideId === null)
+        return yield* refused("answering", "The last question is still being answered.");
+      answering.start(sessionId, asideId, entryId);
+      yield* FiberMap.run(running, sessionId, run(sessionId, asideId, entryId, by));
+
+      return { asideId, entryId };
+    });
+
+    /** Ends `entryId`'s answer as stopped, keeping what it wrote; nothing once it has ended. */
+    const stopEntry = (sessionId: SessionId, entryId: AsideEntryId) =>
+      Effect.gen(function* () {
+        const current = answering.current(sessionId);
+
+        if (current?.entryId === entryId) yield* FiberMap.remove(running, sessionId);
+
+        yield* end(sessionId, entryId, {
+          kind: "stopped",
+          answer: current?.entryId === entryId ? current.text : "",
+        });
+      });
+
+    const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {
+      if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);
+      yield* stopEntry(sessionId, entryId);
+    });
+
+    const clear = Effect.fn("aside.clear")(function* (sessionId: SessionId) {
+      const session = (yield* store.model).sessions.get(sessionId);
+
+      if (session === undefined) return yield* notFound(sessionId);
+      const entry = answeringEntry(openAside(asidesOf(session)));
+
+      if (entry !== undefined) yield* stopEntry(sessionId, entry.id);
+      const clearedAt = yield* now;
+
+      yield* record((model) => {
+        const latest = model.sessions.get(sessionId);
+        const open = latest && openAside(asidesOf(latest));
+
+        if (open === undefined || answeringEntry(open) !== undefined) return [];
+        marks.delete(open.id);
+
+        return [DomainEvent.cases.AsideCleared.make({ sessionId, asideId: open.id, clearedAt })];
+      });
+    });
+
+    // A restart leaves no runner behind: what was being answered then has failed.
+    const startedAt = yield* now;
+
+    yield* record((model) => orphans(model, startedAt));
+
+    return Asides.of({ ask, stop, clear, inFlight: FiberMap.size(running) });
+  });
+
+export class Asides extends Context.Service<
+  Asides,
+  {
+    readonly ask: (
+      sessionId: SessionId,
+      question: string
+    ) => Effect.Effect<
+      { readonly asideId: AsideId; readonly entryId: AsideEntryId },
+      NotFound | AsideRefused
+    >;
+    readonly stop: (sessionId: SessionId, entryId: AsideEntryId) => Effect.Effect<void, NotFound>;
+    readonly clear: (sessionId: SessionId) => Effect.Effect<void, NotFound>;
+    /** Answers being written now (for tests and diagnostics). */
+    readonly inFlight: Effect.Effect<number>;
+  }
+>()("polaris/daemon/aside/Asides") {
+  /** The Daemon's: on the Host's Suggested Reply preference. Requires `AsideAnswering`. */
+  static readonly layer = (options: AsidesOptions = {}) =>
+    Layer.effect(
+      Asides,
+      Effect.flatMap(SuggestedReplyPreference, (preference) =>
+        make({ ...options, settings: preference.current })
+      )
+    );
+
+  /** The same, on seams a test supplies. */
+  static readonly layerWith = (options: AsidesOptions & AsideSeams) =>
+    Layer.effect(Asides, make(options));
+}
