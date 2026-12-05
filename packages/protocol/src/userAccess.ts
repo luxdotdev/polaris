@@ -124,6 +124,7 @@ export const USER_RPCS = {
   "remoteAccess.disable": "user",
   "host.restartPreview": "any",
   "host.prepareRestart": "user",
+  "host.diagnostics.export": "user",
   "relayRoute.status": "any",
   "relayRoute.enable": "user",
   "relayRoute.setUrl": "user",

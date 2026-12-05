@@ -83,6 +83,7 @@ export const DEVICE_RPCS = {
   "remoteAccess.enable": "local",
   "remoteAccess.disable": "local",
   "host.restartPreview": "local",
+  "host.diagnostics.export": "local",
   "host.prepareRestart": "local",
   "relayRoute.status": "local",
   "relayRoute.enable": "local",

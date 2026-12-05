@@ -58,6 +58,8 @@ export const Capability = Schema.Literals([
   "traces.skill",
   /** `host.restartPreview` and `host.prepareRestart`: Restart daemon's confirm and clean stop (ADR 0087). */
   "host.restart",
+  /** `host.diagnostics.export`: Settings → Hosts' Export diagnostics (ENG-1133). */
+  "host.diagnostics",
   /** `remoteAccess.status`, `remoteAccess.enable` and `remoteAccess.disable` (Tailscale, ADR 0076). */
   "remote-access",
   /** `relayRoute.*` and `devices.*`: the Relay route and Linked Devices (ADR 0080, 0082). */
