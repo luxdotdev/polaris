@@ -4,25 +4,9 @@
  * the inline Critical finding, suggested chips and the composer; no horizon. Data comes from the
  * Host's shared connection.
  */
-import type {
-  CelestialBody,
-  HarnessKind,
-  RiskFinding,
-  SessionId,
-  Turn,
-  Workspace,
-  WorkspaceId,
-} from "@polaris/protocol";
+import type { CelestialBody, HarnessKind, RiskFinding, SessionId, Turn } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   FlatList,
@@ -41,6 +25,8 @@ import { sheetContextOf } from "../composer/useModelSheet.ts";
 import { useVoiceInput } from "../composer/useVoiceInput.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
+import { useThreadAside } from "../aside/index.ts";
+import { useThreadState, useWorkspace } from "./useThread.ts";
 import { useUnfoldWatch } from "./useUnfoldWatch.ts";
 import { composerMode } from "./composer.ts";
 import { Composer, Suggestions } from "./Composer.tsx";
@@ -170,11 +156,6 @@ const useController = (connection: HostConnection | null, sessionId: SessionId):
   return { controller, live: live !== null, lostAt };
 };
 
-const noSubscribe = () => () => {};
-
-const useThreadState = (controller: ThreadController | null) =>
-  useSyncExternalStore(controller?.subscribe ?? noSubscribe, () => controller?.get() ?? null);
-
 /** The session's look in the header: its celestial, working while a Turn runs. */
 interface HeaderBody {
   readonly body: CelestialBody;
@@ -193,6 +174,7 @@ const Header = ({
   away = false,
   onSlot,
   sharing,
+  aside,
 }: {
   readonly title: string;
   readonly line: HeaderLine;
@@ -209,6 +191,8 @@ const Header = ({
   readonly onSlot?: (slot: LayoutRectangle) => void;
   /** Who is watching, and the role chip or Share (SS6). */
   readonly sharing?: ReactNode;
+  /** The way back to the session's open Aside. */
+  readonly aside?: ReactNode;
 }) => {
   const styles = useStyles();
 
@@ -266,6 +250,7 @@ const Header = ({
           </Text>
         </Pressable>
       )}
+      {aside}
       {sharing}
       <InboxBadge />
     </View>
@@ -292,25 +277,6 @@ const FindingRow = ({
       </Text>
     </Pressable>
   );
-};
-
-/** Hosts the Workspace's name once the Host's Snapshot has it. */
-const useWorkspace = (controller: ThreadController | null, workspaceId: WorkspaceId | null) => {
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-
-  useEffect(() => {
-    if (controller === null || workspaceId === null) return;
-    let gone = false;
-    void controller.workspace(workspaceId).then((found) => {
-      if (!gone) setWorkspace(found);
-    });
-
-    return () => {
-      gone = true;
-    };
-  }, [controller, workspaceId]);
-
-  return workspace;
 };
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 50, minimumViewTime: 250 };
@@ -456,6 +422,12 @@ export const ThreadScreen = ({
   const asOf = away ? lostAt : null;
   const slowToOpen = useAfter(state === null || fold === null);
 
+  const aside = useThreadAside(controller, fold, {
+    host: connection?.name ?? "",
+    away,
+    harness: fold?.session.harness ?? "claude",
+  });
+
   // A new Turn ending on screen, or coming back to the app, moves the read position.
   useEffect(report, [report, fold?.turns]);
   useEffect(() => {
@@ -532,6 +504,7 @@ export const ThreadScreen = ({
                 : undefined
             }
             sharing={<Shared.HeaderSharing shared={shared} onShare={() => setSharingOpen(true)} />}
+            aside={aside.pill}
             away={away}
             rising={rise.rising}
             onSlot={rise.onSlot}
@@ -637,6 +610,8 @@ export const ThreadScreen = ({
               voice={voice}
               onSend={() => {
                 voice?.release();
+
+                if (aside.intercept()) return;
                 const sent = attachments.submission();
                 const steers = steersAttachmentsFor(hostId, session.harness);
                 void controller?.submit(sent.attachments, steers).then((taken) => {
@@ -662,6 +637,7 @@ export const ThreadScreen = ({
           sharing={sharingOpen}
           onCloseShare={() => setSharingOpen(false)}
         />
+        {aside.sheet}
         <RiseLayer
           rise={rise}
           body={sessionCelestial(session.celestial)}

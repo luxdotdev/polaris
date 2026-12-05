@@ -46,6 +46,7 @@ import {
 import { secretValue } from "./secret.ts";
 import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
+import { type AsideController, openAsides } from "../aside/controller.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
@@ -75,6 +76,8 @@ export interface ThreadController {
   readonly get: () => ThreadState;
   /** The Host can steer a Turn in flight. */
   readonly canSteer: boolean;
+  /** The session's Aside calls (`/btw`); the Asides themselves are in the fold. */
+  readonly asides: AsideController;
   /** A Workspace's name and path; null when unknown or it couldn't be read. */
   readonly workspace: (workspaceId: WorkspaceId) => Promise<Workspace | null>;
   readonly subscribe: (listener: () => void) => () => void;
@@ -558,6 +561,7 @@ export const openThread = (
   return {
     get: () => state,
     canSteer: source.canSteer,
+    asides: openAsides(source.asides, sessionId),
     workspace: (workspaceId) => run(source.workspace(workspaceId)).catch(() => null),
     subscribe: (listener) => {
       listeners.add(listener);

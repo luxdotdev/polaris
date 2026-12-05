@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  Aside,
+  AsideAnswerer,
+  AsideEntry,
+  AsideEntryId,
+  AsideId,
   ConstellationId,
   DomainEvent,
   RequestId,
@@ -203,5 +208,65 @@ describe("the user Turn", () => {
     );
 
     expect(state?.session.currentUserTurn?.number).toBe(2);
+  });
+});
+
+describe("asides", () => {
+  const answering = new Aside({
+    id: AsideId.make("a-1"),
+    sessionId,
+    openedAt: at,
+    clearedAt: null,
+    entries: [
+      new AsideEntry({
+        id: AsideEntryId.make("e-1"),
+        question: "why?",
+        answer: "",
+        answeredBy: new AsideAnswerer({ harness: "claude", model: null }),
+        status: "answering",
+        error: null,
+        askedAt: at,
+        endedAt: null,
+      }),
+    ],
+  });
+
+  const delta = (text: string) =>
+    SessionStreamItem.cases.AsideDelta.make({
+      asideId: answering.id,
+      entryId: AsideEntryId.make("e-1"),
+      text,
+    });
+
+  const opened = SessionStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(1),
+    session: session(),
+    turns: [],
+    pendingApprovals: [],
+    asides: [answering],
+  });
+
+  const answerOf = (state: SessionFold | null) => state?.asides[0]?.entries[0]?.answer;
+
+  test("after a reconnect's Snapshot, the text so far streams on", () =>
+    expect(answerOf(fold(opened, delta("Because "), delta("the cache.")))).toBe(
+      "Because the cache."
+    ));
+
+  test("the ending event's text replaces the deltas, and a late delta adds nothing", () => {
+    const answered = event(
+      2,
+      DomainEvent.cases.AsideAnswered.make({
+        sessionId,
+        asideId: answering.id,
+        entryId: AsideEntryId.make("e-1"),
+        answer: "Because the cache was cold.",
+        endedAt: at,
+      })
+    );
+
+    expect(answerOf(fold(opened, delta("Becau"), answered, delta("se")))).toBe(
+      "Because the cache was cold."
+    );
   });
 });

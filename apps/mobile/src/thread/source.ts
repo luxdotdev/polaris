@@ -5,6 +5,9 @@
  * `DaemonClient` (a `ThreadClient`); tests pass one over in-memory handlers.
  */
 import {
+  AskAside,
+  ClearAside,
+  StopAside,
   type Command,
   CommandId,
   type ComposerDraft,
@@ -39,6 +42,7 @@ import { Data, Effect, Option, Predicate, type Redacted, Stream } from "effect";
 import { type RpcClient, RpcGroup } from "effect/rpc";
 import { tracedDispatch } from "../selfTraces/index.ts";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
+import { type AsideSource, daemonAsideSource } from "../aside/source.ts";
 
 /** Why a call or feed failed, as the user reads it. */
 export class ThreadFailure extends Data.TaggedError("ThreadFailure")<{
@@ -87,6 +91,8 @@ export interface ThreadSource {
     beforeIndex: number,
     limit: number
   ) => Effect.Effect<TurnPage | null, ThreadFailure>;
+  /** Asides (`session.asides`); null where the Host or this connection can't ask them. */
+  readonly asides: AsideSource | null;
 }
 
 export interface FindingsQuery {
@@ -144,7 +150,10 @@ export const ThreadRpcs = gateUserRpcs(
     GetRiskSummary,
     WatchRiskSummary,
     ReadTurns,
-    ProvideSecret
+    ProvideSecret,
+    AskAside,
+    StopAside,
+    ClearAside
   )
 );
 
@@ -234,6 +243,7 @@ export const daemonThreadSource = (options: DaemonThreadOptions): ThreadSource =
     workspace,
     canSteer: has("session.steer"),
     canSteerAttachments: has("session.steer-attachments"),
+    asides: has("session.asides") ? daemonAsideSource(live) : null,
     olderTurns: (sessionId, beforeIndex, limit) =>
       has("session.turn-paging")
         ? withClient(live, (client) => client["session.turns"]({ sessionId, beforeIndex, limit }))
