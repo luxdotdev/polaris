@@ -1,0 +1,99 @@
+{
+  "": {
+    "hash": "776e8c07c5faebeb",
+    "questions": [
+      "use claude from my phone to code on my computer",
+      "let a cloud agent run tasks on my mac",
+      "how do i control my coding agent remotely",
+      "what is mcp.polaris.lux.dev",
+      "can claude on the web start a session on my machine",
+      "how does claude reach my laptop from outside my network",
+      "who runs the gateway and does it go through the relay"
+    ]
+  },
+  "what-a-remote-agent-can-do": {
+    "hash": "18ea616941da36d1",
+    "questions": [
+      "what can claude do on my host",
+      "which tools does the remote agent get",
+      "can the cloud agent approve commands for me",
+      "can a remote agent read my files or secrets",
+      "how do i see which sessions were started by claude",
+      "does it wait for the agent to finish a task",
+      "can claude send follow-up messages to any session",
+      "start a task on a new branch from a remote agent"
+    ]
+  },
+  "before-you-connect-an-agent": {
+    "hash": "2192d56d436ff293",
+    "questions": [
+      "how to enable remote access on my machine",
+      "claude can't see my host, why",
+      "turn on remote agents setting",
+      "does the agent work when my computer is asleep",
+      "is my prompt data visible to polaris cloud",
+      "how do i keep remote agent traffic private",
+      "choose what the cloud agent is allowed to do",
+      "where is remote access in settings"
+    ]
+  },
+  "connect-claude": {
+    "hash": "a272e00cd3169fd3",
+    "questions": [
+      "add polaris to claude as a connector",
+      "how to hook up claude code to polaris over http",
+      "claude custom connector url",
+      "sign in to polaris from claude",
+      "test that claude can see my hosts",
+      "claude mcp add command for polaris",
+      "allow claude with github login"
+    ]
+  },
+  "connect-executor": {
+    "hash": "fb880521bbe4ae70",
+    "questions": [
+      "set up polaris in executor",
+      "executor asks for approval every time it delegates, why",
+      "add polaris to executor by url",
+      "self-hosted executor can't sign in",
+      "what is a client id metadata document",
+      "polaris app missing from executor catalog"
+    ]
+  },
+  "signing-in-and-tokens": {
+    "hash": "f0a249fd32288f3e",
+    "questions": [
+      "how long does an agent stay signed in",
+      "revoke a cloud agent's access",
+      "stop all remote agents at once",
+      "why does the allow page show my github name",
+      "do claude and executor share sessions",
+      "how often do i have to re-authorize an agent",
+      "kill switch for remote access"
+    ]
+  },
+  "use-your-own-gateway": {
+    "hash": "6e7afe0c2b5d343d",
+    "questions": [
+      "self host the mcp gateway",
+      "can i run my own server instead of polaris cloud",
+      "point the agent at a custom gateway url",
+      "host only accepts one gateway, how to switch",
+      "avoid polaris cloud for remote agents",
+      "private gateway setup"
+    ]
+  },
+  "when-a-call-fails": {
+    "hash": "7114b7b5151124d0",
+    "questions": [
+      "E-HOST-OFFLINE error",
+      "agent says host is offline but polaris is running",
+      "too many calls error from the agent",
+      "E-NOT-ADMITTED what does it mean",
+      "agent can't send a turn to my session",
+      "reconnect polaris connector after token error",
+      "remote agent rate limit per minute",
+      "host belongs to a different account error"
+    ]
+  }
+}

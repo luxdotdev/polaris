@@ -341,6 +341,21 @@ export const docGroups: readonly DocGroup[] = [
         keywords: ["even g2", "glasses", "smart glasses", "voice", "tailscale"],
       },
       {
+        slug: "remote-agents",
+        title: "Remote agents",
+        description:
+          "Let Claude, Executor and other cloud agents start and follow agent sessions on your hosts through the Polaris Gateway.",
+        keywords: [
+          "remote agents",
+          "polaris gateway",
+          "claude connector",
+          "executor",
+          "mcp",
+          "oauth",
+          "cloud agent",
+        ],
+      },
+      {
         slug: "sdk",
         title: "Build an extension",
         description:

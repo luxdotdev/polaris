@@ -1,0 +1,87 @@
+You are in Claude on your phone, away from your desk. You ask it to fix a failing test in the `polaris` workspace on your Mac Studio. Claude hands the work to an agent session on the Mac Studio, follows it, and tells you when it is done. When that session wants to run a command that needs your approval, you answer it in Polaris, as you would any other.
+
+Claude here is a remote agent: an agent that runs outside all of your hosts, such as Claude on the web or an agent in Executor. A remote agent reaches your hosts through the Polaris Gateway, a service at `https://mcp.polaris.lux.dev/mcp` that Polaris Cloud runs. The gateway passes each call through the Polaris Relay to the daemon on your host, and the daemon decides whether to allow it.
+
+## What a remote agent can do
+
+A remote agent sees three tools:
+
+| Tool | What it does |
+| --- | --- |
+| `hosts` | Lists the hosts where you turned remote agents on: whether each is online, its workspaces, harnesses and models, and its agent sessions. |
+| `delegate` | Starts an agent session in a workspace on one of those hosts, by default on a new worktree. |
+| `session` | Reads an agent session's state and its latest turns, waits up to 45 seconds for it to finish, or sends it a new turn. |
+
+A remote agent can never answer an approval. When a session it started needs you, the agent tells you to answer in the Desktop App or on your phone. It can send turns only to sessions that it started, and it cannot reach files, settings, secrets, terminals or git on the host. The Desktop App and the Mobile App show a session it started as <Ui>Started by Claude</Ui>, or by the name of that agent.
+
+## Before you connect an agent
+
+Remote agents are off on every host until you turn them on. Turn them on for each host that a remote agent may use:
+
+<Steps>
+  <Step>In the Polaris Desktop App, sign in to your Polaris account.</Step>
+  <Step>Open <Ui>Settings → Hosts</Ui>, then open the host.</Step>
+  <Step>Under <Ui>Remote access</Ui>, turn on <Ui>Remote agents</Ui>.</Step>
+  <Step>Choose what remote agents may do on this host, and the permission mode of the sessions they start.</Step>
+</Steps>
+
+The host must be online for a remote agent to use it. A call to an offline host fails at once, and nothing waits to run later.
+
+<Callout kind="note">
+The Polaris Gateway reads what a remote agent sends to your hosts and what it receives back, such as prompts and the latest turns of a session. The Polaris Relay still reads nothing. To keep that traffic off Polaris Cloud, run your own gateway.
+</Callout>
+
+## Connect Claude
+
+Claude connects to the gateway as a custom connector. When it connects for the first time, it opens a page where you sign in to your Polaris account with GitHub and allow it.
+
+<Steps>
+  <Step>In Claude, open <Ui>Settings → Connectors</Ui>.</Step>
+  <Step>Choose <Ui>Add custom connector</Ui>.</Step>
+  <Step>Name it `Polaris`, and enter `https://mcp.polaris.lux.dev/mcp` as its URL.</Step>
+  <Step>Choose <Ui>Connect</Ui>. Sign in to Polaris and allow Claude.</Step>
+</Steps>
+
+In Claude Code, add the gateway as an HTTP server, then run `/mcp` and choose `polaris` to sign in:
+
+```sh
+claude mcp add --transport http polaris https://mcp.polaris.lux.dev/mcp
+```
+
+Ask Claude to list your hosts to check the connection. It calls `hosts` and names each host where remote agents are on.
+
+## Connect Executor
+
+Executor runs the sign-in for you, and its agents then reach your hosts through its `polaris` tools.
+
+<Steps>
+  <Step>In Executor, find <Ui>Polaris</Ui> in the app catalog and install it. If the catalog has no Polaris app yet, add a service by URL instead, with the name `Polaris` and the URL `https://mcp.polaris.lux.dev/mcp`.</Step>
+  <Step>Connect your account. Executor opens the Polaris sign-in page: sign in with GitHub and allow Executor.</Step>
+  <Step>Ask an agent in Executor to list your Polaris hosts.</Step>
+</Steps>
+
+Executor asks you before every `delegate` call, because it starts work on your machine. Reading hosts and sessions needs no extra approval.
+
+Executor Cloud signs in without more setup. A local or self-hosted Executor can sign in only if it publishes a client ID metadata document: the Polaris account server accepts no other kind of client.
+
+## Signing in and tokens
+
+The page where you allow an agent names the agent, your GitHub login and the gateway. It asks once for each agent. An agent's access lasts 15 minutes at a time, and it renews that access on its own until you remove it. Each agent you allow is a separate remote agent: Claude and Executor each see only the sessions they started as their own.
+
+To cut every remote agent off a host at once, turn off <Ui>Remote agents</Ui> on that host. Its next call fails with `E-HOST-OFFLINE`, even if the gateway is down.
+
+## Use your own gateway
+
+Anyone can run a Polaris Gateway. Connect an agent to yours as above, with your gateway's URL in place of `https://mcp.polaris.lux.dev/mcp`. In the Desktop App, choose your gateway when you turn on <Ui>Remote agents</Ui>; a host accepts calls only from the gateway it was turned on for.
+
+## When a call fails
+
+Every error names its code and says what to do next. The ones you are most likely to see:
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `E-HOST-OFFLINE` | The host is asleep, Polaris is not running there, or remote agents are off. | Wake the host or open Polaris there, then ask again. |
+| `E-NOT-ADMITTED` | The host accepts remote agents from another Polaris account. | Sign the agent in with the account that turned remote agents on. |
+| `E-TOKEN` | The host could not check the agent's sign-in. | Reconnect Polaris in the agent's connector settings. |
+| `E-NOT-GRANTED` | You did not allow this on the host, or the session was not started by this agent. | Change what remote agents may do in the host's settings, or send the turn yourself. |
+| `E-RATE` | The agent made over 60 calls in a minute. | The agent waits 20 seconds and calls again. |
