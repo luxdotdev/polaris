@@ -18,6 +18,8 @@ export interface SteerSent {
   readonly turnId: TurnId;
   readonly text: string;
   readonly attachments: ReadonlyArray<Attachment>;
+  /** The id `recallSteer` names it by, when the Engine gave one. */
+  readonly steerId?: string | undefined;
 }
 
 /** Claude Code took the steer in: it shows in its Turn from here, with what it carried. */

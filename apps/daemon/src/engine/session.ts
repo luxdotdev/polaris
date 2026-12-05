@@ -11,6 +11,7 @@ import {
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
 import { harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
   afterTurn,
@@ -363,19 +364,8 @@ export const sessionMachine = createMachine({
     "queue.resume": resumeQueue,
     "turn.continue": ({ context }, enq) => reject(enq, turnRefusal(need(context), "continue")),
     "turn.retry": ({ context }, enq) => reject(enq, turnRefusal(need(context), "retry")),
-    "turn.steer": ({ context, event }, enq) => {
-      const record = need(context);
-
-      if (workingTurn(record) === undefined || record.session.state === "in-terminal") {
-        return reject(enq, "there is no Turn in flight to steer");
-      }
-
-      if (!event.canSteer)
-        return reject(enq, `${record.session.harness} does not support steering`);
-
-      if (!event.takesAttachments)
-        return reject(enq, `${record.session.harness} can't take attachments in a steer`);
-    },
+    "turn.steer": ({ context, event }, enq) => reject(enq, steerRefusal(need(context), event)),
+    "turn.recall": ({ context }, enq) => reject(enq, recallRefusal(need(context))),
     "background.stop": ({ context, event }, enq) =>
       reject(enq, backgroundStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>

@@ -49,6 +49,9 @@ export interface FakeHarnessSession {
   readonly steers: Array<string>;
   /** Each steer's attachments, in the order of `steers`. */
   readonly steerAttachments: Array<ReadonlyArray<Attachment>>;
+  /** Each steer's id, in the order of `steers`, and the ids the engine asked it to take back. */
+  readonly steerIds: Array<string | undefined>;
+  readonly recalls: Array<string>;
   /** Background task ids the engine asked it to stop. */
   readonly stopped: Array<string>;
   /** Running commands the engine moved to the background (null: every one). */
@@ -71,6 +74,19 @@ export interface FakeDriver {
     readonly released: Array<SessionId>;
   };
 }
+
+/** The fake's `recallSteer`: records the id asked for, then answers as the test says. */
+const recalled =
+  (
+    session: FakeHarnessSession,
+    answer: (steerId: string) => Effect.Effect<boolean, HarnessError>
+  ) =>
+  (steerId: string) =>
+    Effect.suspend(() => {
+      session.recalls.push(steerId);
+
+      return answer(steerId);
+    });
 
 export const makeFakeDriver = (
   kind: HarnessKind,
@@ -101,11 +117,14 @@ export const makeFakeDriver = (
     readonly follow?: boolean;
     /** The Harness refuses each steer with this error, after recording it if `recorded`. */
     readonly refuseSteer?: HarnessError;
+    /** It can take a steer back, and what it answers; absent like a Harness that can't. */
+    readonly recallSteer?: (steerId: string) => Effect.Effect<boolean, HarnessError>;
     /** Permission modes it can't keep, with why, like Cursor CLI's supervised. */
     readonly refusedModes?: Partial<Record<PermissionMode, string>>;
   } = {}
 ): FakeDriver => {
   const sessions: Array<FakeHarnessSession> = [];
+  const { recallSteer } = options;
   const followQueues = new Map<SessionId, Queue.Queue<HarnessEvent, Cause.Done>>();
 
   const followQueue = (sessionId: SessionId) => {
@@ -136,6 +155,7 @@ export const makeFakeDriver = (
     capabilities: {
       steer: options.steer ?? false,
       steerAttachments: options.steerAttachments ?? options.steer ?? false,
+      recallSteer: recallSteer !== undefined,
       liveCoAttach: options.liveCoAttach ?? false,
       switchModel: options.switchModel ?? true,
       stopBackground: true,
@@ -160,6 +180,8 @@ export const makeFakeDriver = (
           responses: [],
           steers: [],
           steerAttachments: [],
+          steerIds: [],
+          recalls: [],
           stopped: [],
           backgrounded: [],
           modes: [],
@@ -199,13 +221,15 @@ export const makeFakeDriver = (
 
               return true;
             }),
-          steer: (text, attachments = []) =>
+          steer: (text, attachments = [], steerId) =>
             options.refuseSteer === undefined
               ? Effect.sync(() => {
                   session.steers.push(text);
                   session.steerAttachments.push(attachments);
+                  session.steerIds.push(steerId);
                 })
               : Effect.fail(options.refuseSteer),
+          recallSteer: recallSteer && recalled(session, recallSteer),
           interrupt: Effect.sync(() => {
             session.interrupts++;
             session.emit(...(options.onInterrupt?.(session) ?? []));
@@ -396,6 +420,7 @@ export const engineLayer = (options: {
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
+  readonly steerRecallTimeout?: Duration.Input;
   /** The auto-archive sweep is off unless a test sets this. */
   readonly autoArchiveSweepInterval?: Duration.Input;
   /** Default: `auto-archive-settings.json` next to `filename`. */
@@ -424,6 +449,7 @@ export const engineLayer = (options: {
     checkpointSweepInterval: options.checkpointSweepInterval ?? null,
     resumeAtResetGrace: options.resumeAtResetGrace ?? Duration.zero,
     harnessStartTimeout: options.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
+    steerRecallTimeout: options.steerRecallTimeout ?? "3 seconds",
     autoArchiveSweepInterval: options.autoArchiveSweepInterval ?? null,
     autoArchiveSettingsPath:
       options.autoArchiveSettingsPath ??

@@ -361,6 +361,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.service-tier",
   "session.steer",
   "session.steer-attachments",
+  "session.recall-steer",
   "session.fork",
   "session.terminal-handoff",
   "session.terminal-command",
