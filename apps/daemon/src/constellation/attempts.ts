@@ -14,6 +14,7 @@ import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
@@ -166,14 +167,15 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
 
   if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
 
-  if (d.findings.length === 0)
-    d.emit(
-      ConstellationEvent.cases.AttemptStarted.make({
-        ...d.fields(),
-        attempt: draft,
-        actor: d.actor(),
-      })
-    );
+  if (d.findings.length > 0) return;
+  d.emit(
+    ConstellationEvent.cases.AttemptStarted.make({
+      ...d.fields(),
+      attempt: draft,
+      actor: d.actor(),
+    })
+  );
+  routeHeld(d, draft);
 };
 
 export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) => {

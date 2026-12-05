@@ -350,6 +350,8 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   NotificationQueued: () => () => Effect.void,
   LeadNotified: () => () => Effect.void,
   OperatorMessageSent: () => () => Effect.void,
+  OperatorMessageHeld: () => () => Effect.void,
+  OperatorMessageRouted: () => () => Effect.void,
   OperatorMessageResolved: () => () => Effect.void,
   PeerMessage: () => () => Effect.void,
   LogbookNoted: () => () => Effect.void,

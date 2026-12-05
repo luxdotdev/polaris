@@ -425,6 +425,8 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   NotificationQueued: () => keep,
   LeadNotified: () => keep,
   OperatorMessageSent: () => keep,
+  OperatorMessageHeld: () => keep,
+  OperatorMessageRouted: () => keep,
   OperatorMessageResolved: () => keep,
   PeerMessage: () => keep,
   LogbookNoted: () => keep,

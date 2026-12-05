@@ -274,6 +274,8 @@ const fold = (event: DomainEvent): Fold =>
       NotificationQueued: () => unchanged,
       LeadNotified: () => unchanged,
       OperatorMessageSent: () => unchanged,
+      OperatorMessageHeld: () => unchanged,
+      OperatorMessageRouted: () => unchanged,
       OperatorMessageResolved: () => unchanged,
       PeerMessage: () => unchanged,
       LogbookNoted: () => unchanged,

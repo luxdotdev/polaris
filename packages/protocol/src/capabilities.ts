@@ -20,6 +20,8 @@ export const Capability = Schema.Literals([
   "constellation.logbook",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
+  /** `OperatorMessageHeld` and `OperatorMessageRouted`: a message held for a Task's next Attempt. */
+  "constellation.held-messages",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",
