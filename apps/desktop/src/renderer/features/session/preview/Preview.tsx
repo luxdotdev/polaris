@@ -59,7 +59,7 @@ import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
 import { secret } from "./secretScene.ts";
-import { SHARED_SESSION_ID, shared, sharedDraft } from "./sharedScene.ts";
+import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
   isSharingScene,
   SHARING_SCENES,
@@ -191,6 +191,7 @@ const SCENES = {
   "visualizations-30": visualizations30,
   "traces-output": tracesOutput,
   shared,
+  "shared-recall": sharedRecall,
 } as const;
 
 const SCENE_NAMES = [
@@ -220,6 +221,7 @@ const SCENE_NAMES = [
   "visualizations-30",
   "traces-output",
   "shared",
+  "shared-recall",
   "new",
   "new-docs",
   "new-docs-kept",

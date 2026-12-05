@@ -50,11 +50,13 @@ const Composer = ({
   sent,
   history,
   mono,
+  pending,
 }: {
   search: MentionSearch;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
   mono?: boolean | undefined;
+  pending?: (() => string | null) | undefined;
 }) => {
   const [value, setValue] = useState("");
   const draft = useRef("");
@@ -85,6 +87,7 @@ const Composer = ({
         mentions={search}
         history={history}
         mono={mono}
+        pending={pending}
       />
     </div>
   );
@@ -131,11 +134,12 @@ const press = async (key: string) => {
 const mount = async (
   search: MentionSearch = fakeIndex(),
   history?: () => ReadonlyArray<string>,
+  pending?: () => string | null,
   mono?: boolean
 ) => {
   const sent: Array<string> = [];
 
-  render(<Composer search={search} sent={sent} history={history} mono={mono} />);
+  render(<Composer search={search} sent={sent} history={history} pending={pending} mono={mono} />);
   await act(async () => undefined);
 
   return sent;
@@ -281,7 +285,34 @@ describe("spellcheck (ENG-898, ENG-1159)", () => {
     expect(input().getAttribute("spellcheck")).toBe("true");
     cleanup();
 
-    await mount(fakeIndex(), undefined, true);
+    await mount(fakeIndex(), undefined, undefined, true);
     expect(input().getAttribute("spellcheck")).toBe("false");
+  });
+});
+
+describe("↑ in the empty prompt takes back a queued message first (ENG-1134)", () => {
+  test("the queued message wins over history, and only from the empty prompt", async () => {
+    const queue = ["queued follow-up"];
+    const take = jest.fn(() => queue.shift() ?? null);
+
+    await mount(fakeIndex(), () => ["sent before"], take);
+    await type("draft");
+    await press("ArrowUp");
+    expect(take).not.toHaveBeenCalled();
+    expect(input().textContent).toBe("sent before");
+
+    await act(async () => editor().update(() => $getRoot().clear(), { discrete: true }));
+    await press("ArrowUp");
+    expect(input().textContent).toBe("queued follow-up");
+  });
+
+  test("with nothing queued, ↑ walks history as before", async () => {
+    await mount(
+      fakeIndex(),
+      () => ["sent before"],
+      () => null
+    );
+    await press("ArrowUp");
+    expect(input().textContent).toBe("sent before");
   });
 });

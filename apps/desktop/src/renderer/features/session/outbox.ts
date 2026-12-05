@@ -88,27 +88,31 @@ const useSettle = (uiKey: string, turns: SessionModel["turns"], outbox: Readonly
   }, [uiKey, turns, outbox]);
 
 /** Sends the first waiting follow-up once the session takes a Turn again. */
-const useSendQueued = (input: OutboxInput, outbox: ReadonlyArray<Outbound>) => {
+const useSendQueued = (
+  input: OutboxInput,
+  outbox: ReadonlyArray<Outbound>,
+  held: string | null
+) => {
   const { hostKey, uiKey, sessionId, ready, model } = input;
   const turnCount = model.turns.length;
 
   useEffect(() => {
-    const next = ready ? nextQueued(outbox) : null;
+    const next = ready ? nextQueued(outbox, held) : null;
 
     if (next === null) return;
     const sending: Outbound = { ...next, status: "sending", baseline: turnCount, error: null };
     patchOutgoing(uiKey, next.id, () => sending);
     deliver(hostKey, uiKey, sending, sessionId);
-  }, [ready, outbox, hostKey, uiKey, sessionId, turnCount]);
+  }, [ready, outbox, held, hostKey, uiKey, sessionId, turnCount]);
 };
 
 export const useOutbox = (input: OutboxInput): OutboxActions => {
   const { hostKey, uiKey, sessionId, model, canSteer } = input;
-  const { outbox } = useSessionUi(uiKey);
+  const { outbox, recall } = useSessionUi(uiKey);
   const live = model.turns.at(-1);
 
   useSettle(uiKey, model.turns, outbox);
-  useSendQueued(input, outbox);
+  useSendQueued(input, outbox, recall?.kind === "outbox" ? recall.id : null);
 
   const add = (entry: Outbound) =>
     patchSessionUi(uiKey, (ui) => ({ outbox: [...ui.outbox, entry] }));
@@ -149,6 +153,10 @@ export const useOutbox = (input: OutboxInput): OutboxActions => {
       const entry = ui.outbox.find((e) => e.id === id);
 
       if (entry === undefined) return {};
+
+      // Being edited in the composer already: cancelling leaves the draft as it is.
+      if (ui.recall?.kind === "outbox" && ui.recall.id === id)
+        return { outbox: ui.outbox.filter((e) => e.id !== id), recall: null };
 
       return {
         outbox: ui.outbox.filter((e) => e.id !== id),
