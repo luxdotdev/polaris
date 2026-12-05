@@ -24,6 +24,9 @@ Every agent session gets Polaris's own tools. Some features have no button in th
 | "Use my Stripe test key" | The agent asks you for the key in a masked field. The key never enters the conversation. | [Give an agent a secret](/docs/approvals#give-an-agent-a-secret) |
 | "What did we decide about this last week?" | The agent searches your earlier agent sessions and reads the one that matches. | [Search earlier agent sessions](/docs/agent-tools#search-earlier-agent-sessions) |
 | "Start a Codex session to write the migration" | The agent starts another agent session and gives it the prompt. The first time, you approve a grant. | [Start another agent session](/docs/agent-tools#ask-an-agent-to-start-another-agent-session) |
+| "Sweep this workspace for security flaws" | The agent runs a sweep: it checks the code, records each vulnerability with its evidence, and says what it checked. | [Vulnerabilities](/docs/vulnerabilities) |
+| "Fix until no open High is left" | A lead runs a loop: rounds of fixes until no open vulnerability at high or above remains, or the round cap stops it. | [Loops](/docs/loops) |
+| "What can anyone reach without signing in?" | The agent lists each service's routes and whether the code requires sign-in, and can probe them live. | [Exposure](/docs/exposure) |
 | "Tell me when the tests pass" | The agent sends you a notification: on your Mac, or on your phone when you are away. | [Mobile attention](/docs/mobile-attention) |
 
 For every feature that you reach by asking, with examples and limits, see [What your agent can do in Polaris](/docs/agent-tools).
