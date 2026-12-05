@@ -139,7 +139,7 @@ function Rows({ moment }: { readonly moment: Moment }) {
               </span>
               <span className="text-caption text-text-subtle truncate">{view.line}</span>
             </span>
-            <span className="text-text-faint shrink-0 font-mono text-[11px] leading-[14px]">
+            <span className="text-text-subtle shrink-0 font-mono text-[11px] leading-[14px]">
               {session.host}
             </span>
           </li>
@@ -172,7 +172,7 @@ export function DayTimeline() {
           <WellBody key="text">
             <div className="flex items-center justify-between gap-3">
               <Kicker parts={[moment.time, moment.name]} />
-              <span className="text-caption text-text-faint hidden md:inline">← → to step</span>
+              <span className="text-caption text-text-subtle hidden md:inline">← → to step</span>
             </div>
             <TickMeter
               count={moments.length}

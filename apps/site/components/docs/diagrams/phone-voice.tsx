@@ -68,7 +68,7 @@ export function Thread({ phase }: { readonly phase: Phase }) {
             <p className="bg-raised text-text-strong max-w-[210px] rounded-[16px] px-3 py-1.5 text-[13px] leading-[18px]">
               {WORDS.join(" ")}
             </p>
-            <span className="text-text-faint text-[10.5px]">Steered this turn</span>
+            <span className="text-text-subtle text-[10.5px]">Steered this turn</span>
           </div>
           <ToolWell>
             <p className="text-text-strong">Read test/utils/retry.ts</p>
@@ -129,7 +129,7 @@ export function Composer({
           aria-live="polite"
           className={cn(
             "min-h-[36px] text-[13px] leading-[18px]",
-            text === "" ? "text-text-faint" : "text-text-strong"
+            text === "" ? "text-text-subtle" : "text-text-strong"
           )}
         >
           {text === "" ? "Steer this turn" : text}

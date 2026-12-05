@@ -42,7 +42,7 @@ function TitleBar() {
         />
       </div>
       <span className="flex-1" />
-      <span className="bg-panel text-body text-text-faint hidden h-[34px] w-[220px] shrink-0 items-center gap-2.5 rounded-full pr-1.5 pl-3.5 @[620px]:flex">
+      <span className="bg-panel text-body text-text-subtle hidden h-[34px] w-[220px] shrink-0 items-center gap-2.5 rounded-full pr-1.5 pl-3.5 @[620px]:flex">
         <SearchIcon size={14} />
         <span className="flex-1 truncate">Jump to a session</span>
         <Kbd>K</Kbd>
@@ -173,7 +173,7 @@ export function AppWindow({
                   <HarnessPicker harness={session.harness} model="Opus 5.5" celestial="ringed" />
                 }
                 sendDisabled
-                input={<span className="text-body text-text-faint py-px">Ask for a change</span>}
+                input={<span className="text-body text-text-subtle py-px">Ask for a change</span>}
               />
             </div>
           </section>

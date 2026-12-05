@@ -309,7 +309,7 @@ export function ReviewFindings() {
         <div key="files" className="flex flex-col">
           <div className="flex items-center justify-between gap-2 px-4 pt-3">
             <Kicker parts={["files", FILES.length]} />
-            <span className="text-caption text-text-faint">
+            <span className="text-caption text-text-subtle">
               {finding ? `${fileName(finding.path)}:${finding.lines}` : "pick a finding"}
             </span>
           </div>

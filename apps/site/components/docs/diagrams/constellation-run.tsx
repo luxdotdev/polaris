@@ -248,7 +248,7 @@ export function ConstellationRun() {
           <WellBody key="text">
             <div className="flex items-center justify-between gap-3">
               <Kicker parts={[`step ${index + 1} of ${steps.length}`, step.name]} />
-              <span className="text-caption text-text-faint hidden md:inline">← → to step</span>
+              <span className="text-caption text-text-subtle hidden md:inline">← → to step</span>
             </div>
             <TickMeter
               count={steps.length}
