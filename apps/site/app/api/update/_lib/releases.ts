@@ -1,3 +1,4 @@
+import { apiError } from "../../../../lib/api-error";
 import { Function, Schema } from "effect";
 import { compareVersions, parseVersion } from "./version.ts";
 
@@ -175,6 +176,14 @@ const sources = {
 export const latestRelease = (channel: Channel = "stable") => sources[channel]();
 
 export const CHANNEL_ERROR = "Use channel=stable or channel=nightly.";
+
+export const invalidChannel = () =>
+  apiError({
+    status: 400,
+    code: "invalid_channel",
+    error: CHANNEL_ERROR,
+    fix: "Leave channel out for Stable, or pass channel=nightly.",
+  });
 
 /** `?channel=nightly` or `?channel=stable`; absent means stable, anything else is null. */
 export function requestChannel(request: Request): Channel | null {
