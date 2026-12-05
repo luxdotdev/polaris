@@ -1,7 +1,8 @@
 /**
  * Settings → Constellations (DESIGN.md, SR-04): what a new Constellation's workers start on, per
  * role (spec §4, precedence 3), drawn as a star chart over the role rows; then the Inspector's
- * Harness and Model; then how many workers each host runs at once; then the permissions they inherit.
+ * Harness and Model; the experimental Navigator; then how many workers each host runs at once; then
+ * the permissions they inherit.
  */
 import { DEFAULT_PERMISSION_MODE, type PermissionMode } from "@polaris/protocol";
 import {
@@ -11,6 +12,7 @@ import {
   SettingsGrid,
   SettingsHostRow,
   SettingsPage,
+  SettingsToggleRow,
   SettingsWell,
 } from "@polaris/ui";
 import { useCallback, useEffect, useState } from "react";
@@ -250,6 +252,26 @@ const Inspector = () => {
   );
 };
 
+/** Experimental (ADR 0122): read when a constellation starts, so running ones keep their mode. */
+const Navigator = () => {
+  const defaults = useSettings((s) => s.sessions.constellationDefaults);
+
+  return (
+    <SettingsCard title="Navigator" aside="Experimental" data-testid="constellation-navigator">
+      <SettingsWell>
+        <SettingsToggleRow
+          title="Start constellations with a navigator"
+          caption="The session that starts a constellation watches its lead and brings you only what needs you. Applies when a constellation starts; running ones keep their mode."
+          checked={defaults.navigator === true}
+          onCheckedChange={(navigator) =>
+            setSessionPrefs({ constellationDefaults: { ...defaults, navigator } })
+          }
+        />
+      </SettingsWell>
+    </SettingsCard>
+  );
+};
+
 /** Fits the host row's fact lane in a two-up card. */
 const METER = 96;
 
@@ -452,6 +474,7 @@ export const ConstellationsPage = () => (
   >
     <WorkersStartOn />
     <Inspector />
+    <Navigator />
     <SettingsGrid>
       <WorkersAtOnce />
       <Permissions />
