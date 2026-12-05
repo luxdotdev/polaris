@@ -68,7 +68,8 @@ export const claudeAside = Effect.fn("aside.claude")(function* (
   binary: string,
   job: AsideJob,
   cwd: string,
-  progress: (text: string) => Effect.Effect<void>
+  progress: (text: string) => Effect.Effect<void>,
+  alive: Effect.Effect<void> = Effect.void
 ): Effect.fn.Return<string, HarnessError, Scope.Scope> {
   const proc = yield* ownedChild(launchArgv(binary, claudeAsideArgs(job)), {
     cwd,
@@ -95,6 +96,9 @@ export const claudeAside = Effect.fn("aside.claude")(function* (
     Stream.runForEach((line) =>
       Effect.gen(function* () {
         const event = Option.getOrUndefined(decodeEvent(line));
+
+        // Thinking and bookkeeping lines carry no answer text, but the process is at work.
+        yield* alive;
 
         if (event === undefined) return;
         const text = event.event?.delta?.text;

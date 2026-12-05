@@ -5,7 +5,9 @@
  * lacks; a revoked token can't connect; a feed survives a Daemon restart.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { SessionId } from "@polaris/protocol";
+import { Cause, Effect, Exit, Option, Scope } from "effect";
+import { connectPairing } from "./connection.ts";
 import { launchDaemon, type TestDaemon } from "./daemon.testing.ts";
 import {
   createPolaris,
@@ -14,6 +16,7 @@ import {
   HostUnreachable,
   NotGranted,
   openPolaris,
+  openTransport,
   parsePairing,
   type PolarisClient,
   type SessionView,
@@ -177,6 +180,35 @@ describe("an Extension with read only", () => {
     expect(viaEffect).toBe("turn");
   }, 30_000);
 });
+
+test("an Extension asking an Aside is refused with a typed error, never a defect", async () => {
+  const pairing = await daemon.pair("Asker", ["read", "turn", "approve"]);
+
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const live = yield* connectPairing(parsePairing(pairing), {
+        clientName: "sdk-tests",
+        clientVersion: "0",
+        openTransport,
+      });
+
+      const asked = yield* live.client["aside.ask"]({
+        sessionId: SessionId.make("any-session"),
+        question: "What is it doing?",
+      }).pipe(Effect.exit);
+
+      yield* Scope.close(live.scope, Exit.void);
+
+      return asked;
+    })
+  );
+
+  // Asides are the owner's (ADR 0125): the refusal names the access an Extension can't hold.
+  const failure = Exit.isFailure(outcome) ? Cause.findErrorOption(outcome.cause) : Option.none();
+
+  expect(Option.getOrNull(failure)).toBeInstanceOf(NotGranted);
+  expect(Option.getOrNull(failure)).toMatchObject({ what: "aside.ask" });
+}, 30_000);
 
 test("a revoked pairing can't connect", async () => {
   const pairing = await daemon.pair("Revoked", ["read"]);

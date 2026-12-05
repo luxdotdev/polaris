@@ -18,7 +18,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { agentSession, report, sessionId, turn, workspace } from "../suggestedReply/testing.ts";
 import { AsideAnswering } from "./answering.ts";
 import type { AsideJob, AsideRunner } from "./runner.ts";
-import { ASIDE_TIMEOUT, Asides } from "./service.ts";
+import { ASIDE_SILENCE, ASIDE_TIMEOUT, Asides } from "./service.ts";
 
 export interface Call {
   readonly harness: string;
@@ -120,6 +120,7 @@ export interface WorldOptions {
   readonly ready?: ReadonlyArray<"claude" | "codex">;
   readonly settings?: SuggestedReplySettings;
   readonly timeout?: Duration.Input;
+  readonly silence?: Duration.Input;
   /** Runs right after each live subscription opens, before its stream reads anything else. */
   readonly afterSubscribe?: () => Effect.Effect<void>;
   /** Runs after each commit, before its caller goes on. */
@@ -146,6 +147,7 @@ export const world = (options: WorldOptions): Layer.Layer<World> => {
     runner: options.runner,
     settings: Effect.succeed(options.settings ?? SuggestedReplySettings.make({ enabled: false })),
     timeout: options.timeout ?? ASIDE_TIMEOUT,
+    silence: options.silence ?? ASIDE_SILENCE,
   }).pipe(
     Layer.provideMerge(engine),
     Layer.provide(

@@ -25,9 +25,11 @@ import {
   Context,
   Duration,
   Effect,
+  Fiber,
   FiberMap,
   Layer,
   Option,
+  Predicate,
   type Scope,
   Semaphore,
 } from "effect";
@@ -41,9 +43,11 @@ import type { ReadModel, SessionRecord } from "../store/model.ts";
 import type { RunnableFallback } from "../suggestedReply/rules.ts";
 import { AsideAnswering } from "./answering.ts";
 import { asideHistory, asideMark, type AsideMark } from "./history.ts";
+import { withInFlight } from "./inFlight.ts";
 import { asidePrompt, instructions } from "./prompt.ts";
 import { fallbackAnswerer, ownAnswerer } from "./rules.ts";
 import type { AsideRunner } from "./runner.ts";
+import { silenceDeadline } from "./silence.ts";
 
 /** An answer that takes longer fails; the question stays, and the user can ask again. */
 export const ASIDE_TIMEOUT = Duration.minutes(2);
@@ -56,10 +60,16 @@ export const RESTARTED = "The Host restarted before the answer finished. Ask aga
 
 export const TIMED_OUT = "The answer took too long and was stopped. Ask again.";
 
+/** A Harness that sends nothing at all for this long is stuck: the answer fails without the wait. */
+export const ASIDE_SILENCE = Duration.seconds(30);
+
+export const WENT_SILENT = "The Harness stopped responding, so the answer was stopped. Ask again.";
+
 export interface AsidesOptions {
   /** Default: the real runners, or the scripted one under `POLARIS_BENCH_HARNESS=1`. */
   readonly runner?: AsideRunner;
   readonly timeout?: Duration.Input;
+  readonly silence?: Duration.Input;
 }
 
 /** What the service reads besides the log: the Host's Suggested Reply preference, for the fallback. */
@@ -152,8 +162,10 @@ const make = (options: AsidesOptions & AsideSeams) =>
     const store = yield* EventStore;
     const availability = yield* Availability;
     const answering = yield* AsideAnswering;
-    const running = yield* FiberMap.make<SessionId>();
+    /** Each answer's fiber, kept until its runner is reaped (after its ending event, on a Stop). */
+    const running = yield* FiberMap.make<AsideEntryId>();
     const timeout = options.timeout ?? ASIDE_TIMEOUT;
+    const silence = options.silence ?? ASIDE_SILENCE;
     const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
     /** Where the session stood at each open Aside's last question (lost on a restart). */
     const marks = new Map<AsideId, AsideMark | null>();
@@ -222,8 +234,11 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
         marks.set(asideId, asideMark(turns, items));
 
+        // What the Turn in flight is writing now; the mark above counts committed items only.
+        const live = withInFlight(turns, items, yield* store.inFlight(sessionId));
+
         return asidePrompt(
-          asideHistory({ turns, items, since }),
+          asideHistory({ turns, items: live, since }),
           aside.entries.filter((e) => e.id !== entryId),
           entry.question
         );
@@ -233,7 +248,8 @@ const make = (options: AsidesOptions & AsideSeams) =>
       sessionId: SessionId,
       asideId: AsideId,
       entryId: AsideEntryId,
-      by: RunnableFallback
+      by: RunnableFallback,
+      alive: Effect.Effect<void>
     ): Effect.Effect<string, HarnessError, Scope.Scope> =>
       Effect.gen(function* () {
         const prompt = yield* promptFor(sessionId, asideId, entryId);
@@ -252,44 +268,90 @@ const make = (options: AsidesOptions & AsideSeams) =>
               // Text written after the entry ended (a Stop racing the runner) is dropped.
               return offset === null
                 ? Effect.void
-                : store.publishEphemeral(
-                    LiveItem.AsideDelta({ sessionId, asideId, entryId, text, offset })
-                  );
-            })
+                : store
+                    .publishEphemeral(
+                      LiveItem.AsideDelta({ sessionId, asideId, entryId, text, offset })
+                    )
+                    .pipe(Effect.andThen(alive));
+            }),
+          alive
         );
       });
 
-    /** One answer from start to its ending event; Stop interrupts it and records its own. */
+    const failed = (sessionId: SessionId, entryId: AsideEntryId, error: string) =>
+      end(sessionId, entryId, {
+        kind: "failed",
+        answer: answering.current(sessionId)?.text ?? "",
+        error,
+      });
+
+    /** How the runner's own fiber ended, recorded; an interrupt is Stop's, which recorded its own. */
+    const settle = (sessionId: SessionId, entryId: AsideEntryId) =>
+      Effect.matchCauseEffect({
+        onSuccess: (text: string) => end(sessionId, entryId, { kind: "answered", answer: text }),
+        onFailure: (cause: Cause.Cause<HarnessError>) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("aside failed", cause).pipe(
+                Effect.andThen(
+                  failed(
+                    sessionId,
+                    entryId,
+                    Option.match(Cause.findErrorOption(cause), {
+                      onNone: () => "The answer failed unexpectedly. Ask again.",
+                      onSome: (error) => error.message,
+                    })
+                  )
+                )
+              ),
+      });
+
+    /**
+     * One answer from start to its ending event. The runner has its own fiber, so a timeout
+     * records the failure at once and only then waits for the process to be ended and reaped.
+     */
     const run = (
       sessionId: SessionId,
       asideId: AsideId,
       entryId: AsideEntryId,
       by: RunnableFallback
     ) =>
-      Effect.scoped(answer(sessionId, asideId, entryId, by)).pipe(
-        Effect.timeoutOrElse({
-          duration: timeout,
-          orElse: () => Effect.fail(new HarnessError({ harness: by.harness, message: TIMED_OUT })),
-        }),
-        Effect.matchCauseEffect({
-          onSuccess: (text) => end(sessionId, entryId, { kind: "answered", answer: text }),
-          onFailure: (cause) => {
-            if (Cause.hasInterruptsOnly(cause)) return Effect.void;
-            const failure = Cause.findErrorOption(cause);
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const quiet = yield* silenceDeadline(silence);
 
-            return Effect.logWarning("aside failed", cause).pipe(
-              Effect.andThen(
-                end(sessionId, entryId, {
-                  kind: "failed",
-                  answer: answering.current(sessionId)?.text ?? "",
-                  error: Option.match(failure, {
-                    onNone: () => "The answer failed unexpectedly. Ask again.",
-                    onSome: (error) => error.message,
-                  }),
-                })
-              )
+          const job = yield* Effect.forkDetach(
+            Effect.interruptible(
+              Effect.scoped(answer(sessionId, asideId, entryId, by, quiet.alive))
+            )
+          );
+
+          /** Recorded first; only then is the runner ended and reaped, behind the event. */
+          const cut = (error: string) =>
+            failed(sessionId, entryId, error).pipe(
+              Effect.andThen(Effect.logWarning(`aside on ${by.harness} cut short: ${error}`)),
+              Effect.andThen(Fiber.interrupt(job)),
+              Effect.andThen(Effect.interrupt)
             );
-          },
+
+          return yield* restore(
+            Effect.raceFirst(
+              Fiber.join(job).pipe(Effect.timeoutOption(timeout)),
+              Effect.as(quiet.expired, WENT_SILENT)
+            )
+          ).pipe(
+            Effect.flatMap((ended) =>
+              Predicate.isString(ended)
+                ? cut(ended)
+                : Option.match(ended, {
+                    onSome: (text) => Effect.succeed(text),
+                    onNone: () => cut(TIMED_OUT),
+                  })
+            ),
+            settle(sessionId, entryId),
+            // However this ends (Stop interrupts it), the runner's process group is ended and reaped.
+            Effect.ensuring(Fiber.interrupt(job))
+          );
         })
       );
 
@@ -344,7 +406,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
             answering.start(sessionId, opened, entryId);
             yield* FiberMap.run(
               running,
-              sessionId,
+              entryId,
               Effect.interruptible(run(sessionId, opened, entryId, by))
             );
 
@@ -359,17 +421,22 @@ const make = (options: AsidesOptions & AsideSeams) =>
       return { asideId, entryId };
     });
 
-    /** Ends `entryId`'s answer as stopped, keeping what it wrote; nothing once it has ended. */
+    /**
+     * Ends `entryId`'s answer as stopped, keeping what it wrote; nothing once it has ended. The
+     * event is recorded first, and the runner is ended and reaped behind it.
+     */
     const stopEntry = (sessionId: SessionId, entryId: AsideEntryId) =>
       Effect.gen(function* () {
         const current = answering.current(sessionId);
+        const mine = current?.entryId === entryId;
 
-        if (current?.entryId === entryId) yield* FiberMap.remove(running, sessionId);
+        yield* end(sessionId, entryId, { kind: "stopped", answer: mine ? current.text : "" });
 
-        yield* end(sessionId, entryId, {
-          kind: "stopped",
-          answer: current?.entryId === entryId ? current.text : "",
-        });
+        if (!mine) return;
+        const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
+
+        // Interrupted without waiting; it stays in the map until its runner is reaped.
+        fiber?.interruptUnsafe();
       });
 
     const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {

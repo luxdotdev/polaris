@@ -6,6 +6,9 @@ import { clip, oneLine } from "./builder.ts";
 /** Characters of a key argument or a result's first line, at most. */
 const DETAIL_LIMIT = 160;
 
+/** Characters of one assistant message an Aside reads, at most: a reply runs longer than a prompt. */
+export const MESSAGE_LIMIT = 8_000;
+
 /** Input fields that say what a Tool Call acts on, most telling first. */
 const KEY_ARGUMENTS = [
   "command",
@@ -102,7 +105,7 @@ export const activityLine = (item: TurnItem): string | null =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
       AssistantMessage: (message) =>
-        message.text.trim() === "" ? null : `Assistant: ${clip(message.text)}`,
+        message.text.trim() === "" ? null : `Assistant: ${clip(message.text, MESSAGE_LIMIT)}`,
       UserMessage: (message) => `User (while it worked): ${clip(message.text)}`,
       Reasoning: () => null,
       CommandExecution: commandLine,

@@ -89,7 +89,8 @@ const receive = Effect.fn("inline.codex.receive")(function* (
   conn: RpcConnection,
   threadId: string,
   turnId: string,
-  progress: Progress
+  progress: Progress,
+  alive: Effect.Effect<void>
 ) {
   let finalText: string | null = null;
 
@@ -103,6 +104,9 @@ const receive = Effect.fn("inline.codex.receive")(function* (
           })
       )
     );
+
+    // Anything the app-server sends, reasoning included, shows it is at work.
+    yield* alive;
 
     if (Predicate.isTagged(incoming, "Request")) {
       yield* conn.respondError(
@@ -140,7 +144,8 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   connect: Effect.Effect<RpcConnection, HarnessError, Scope.Scope>,
   job: CodexJob,
   cwd: string,
-  progress: Progress
+  progress: Progress,
+  alive: Effect.Effect<void> = Effect.void
 ): Effect.fn.Return<string, HarnessError, Scope.Scope> {
   const conn = yield* connect;
   yield* conn.request("initialize", {
@@ -149,6 +154,7 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   });
 
   yield* conn.notify("initialized");
+  yield* alive;
 
   const configured = yield* Schema.decodeUnknownEffect(Config)(
     yield* conn.request("config/read", { includeLayers: false, cwd })
@@ -217,6 +223,7 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
 
   let turnId: string | null = null;
 
+  yield* alive;
   yield* Effect.addFinalizer(() =>
     turnId === null
       ? Effect.void
@@ -246,8 +253,9 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   );
 
   turnId = turn.turn.id;
+  yield* alive;
 
-  const text = yield* receive(conn, thread.thread.id, turnId, progress);
+  const text = yield* receive(conn, thread.thread.id, turnId, progress, alive);
 
   turnId = null;
 

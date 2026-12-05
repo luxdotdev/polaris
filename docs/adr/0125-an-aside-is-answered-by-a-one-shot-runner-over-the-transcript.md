@@ -33,6 +33,11 @@ fills the composer, carries an Aside into the conversation.
 - The answer sees a summary, not the Harness's full context: tool results are cut to one line
   and old Turns drop out under the budget. A native fork per Harness (ENG-1203) can replace
   the runner behind the same commands.
+- The working Turn's unfinished message and tool calls are in the prompt too. They aren't
+  events yet, so the live hub keeps each session's in-flight output in memory until the item
+  completes or the Turn ends: a bounded cost paid on every text delta, Aside or not.
+- Stop, Clear, the timeout and a 30-second silence deadline record the entry's ending at once;
+  the runner's process is ended behind the event, so it can outlive the entry by the kill grace.
 - Each question re-sends the history uncached. That cost is not in Usage, as for the Suggested
   Reply fallback (ADR 0106): a runner with no saved session writes none of the logs the Usage
   index reads.

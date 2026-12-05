@@ -65,6 +65,76 @@ export interface SubscribeOptions {
   readonly includeConstellation?: boolean;
 }
 
+/** Characters of one item's live text kept for an Aside: the newest, older text is dropped. */
+export const LIVE_TEXT_LIMIT = 8_000;
+
+/** A session's Turn in flight as its live output shows it, before any of it is committed. */
+export interface InFlight {
+  readonly turnId: TurnId;
+  /** Each unfinished message's text so far (its newest `LIVE_TEXT_LIMIT` characters), by item id. */
+  readonly texts: ReadonlyMap<string, string>;
+  /** Each unfinished item as last reported: a running command, Tool Call or plan. */
+  readonly items: ReadonlyMap<string, TurnItem>;
+}
+
+interface Flight {
+  turnId: TurnId;
+  readonly texts: Map<string, string>;
+  readonly items: Map<string, TurnItem>;
+}
+
+/**
+ * What each session's Turn in flight has written and not committed yet, for an Aside asked
+ * mid-message (ADR 0125). Fed by what the hub publishes anyway: no timer, and nothing kept
+ * once the item completes or the Turn ends.
+ */
+class InFlightOutput {
+  readonly #bySession = new Map<SessionId, Flight>();
+
+  get(sessionId: SessionId): InFlight | null {
+    return this.#bySession.get(sessionId) ?? null;
+  }
+
+  #flight(sessionId: SessionId, turnId: TurnId): Flight {
+    const known = this.#bySession.get(sessionId);
+
+    if (known?.turnId === turnId) return known;
+    const fresh: Flight = { turnId, texts: new Map(), items: new Map() };
+
+    this.#bySession.set(sessionId, fresh);
+
+    return fresh;
+  }
+
+  note(item: LiveItem): void {
+    if (Predicate.isTagged(item, "Delta")) {
+      if (item.field !== "text" || item.subagentId !== null) return;
+      const { texts } = this.#flight(item.sessionId, item.turnId);
+      const text = (texts.get(item.itemId) ?? "") + item.text;
+
+      // Trimmed only once it is twice the limit, so a long message isn't re-sliced per Delta.
+      texts.set(
+        item.itemId,
+        text.length > LIVE_TEXT_LIMIT * 2 ? text.slice(-LIVE_TEXT_LIMIT) : text
+      );
+    } else if (Predicate.isTagged(item, "ItemProgress")) {
+      if (item.subagentId === null)
+        this.#flight(item.sessionId, item.turnId).items.set(item.item.id, item.item);
+    } else if (Predicate.isTagged(item, "Event")) this.#settle(item.envelope.event);
+  }
+
+  /** A completed item's live text goes; a Turn starting or ending drops the session's. */
+  #settle(event: EventEnvelope["event"]): void {
+    if (Predicate.isTagged(event, "TurnItemCompleted")) {
+      const flight = this.#bySession.get(event.sessionId);
+
+      flight?.texts.delete(event.item.id);
+      flight?.items.delete(event.item.id);
+    } else if (Predicate.isTagged(event, "TurnEnded") || Predicate.isTagged(event, "TurnStarted"))
+      this.#bySession.delete(event.turn.sessionId);
+  }
+}
+
 interface Subscriber {
   readonly includeConstellation: boolean;
   readonly queue: Queue.Queue<LiveItem, Cause.Done>;
@@ -82,6 +152,7 @@ export class LiveHub {
   readonly #bySession = new Map<SessionId, Set<Subscriber>>();
   readonly #capacity: number;
   readonly #ephemeralLimit: number;
+  readonly #inFlight = new InFlightOutput();
   #size = 0;
 
   constructor(capacity: number) {
@@ -94,7 +165,14 @@ export class LiveHub {
     return this.#size;
   }
 
+  /** The session's uncommitted live output, or null when its Turn has written none. */
+  inFlight(sessionId: SessionId): InFlight | null {
+    return this.#inFlight.get(sessionId);
+  }
+
   publish(item: LiveItem, relatedSessions: ReadonlyArray<SessionId> = NO_RELATED_SESSIONS): void {
+    if (!Predicate.isTagged(item, "AsideDelta")) this.#inFlight.note(item);
+
     if (this.#everything.size > 0) this.#offer(this.#everything, item);
 
     if (item.sessionId !== null) {

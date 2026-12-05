@@ -292,6 +292,8 @@ test("Stop ends the answer as stopped with what it had written, and again does n
       yield* waitUntil(() => live.current(sessionId)?.text === "Partial");
       yield* stop(entryId);
       yield* stop(entryId);
+      // The runner is ended behind the event; an answer it finished now would be dropped anyway.
+      yield* waitUntil(() => fake.calls[0]?.interrupted === true);
       yield* fake.release;
 
       return yield* asides;
@@ -418,7 +420,10 @@ test.each([
       if (failWith !== undefined) yield* fake.release;
       yield* settled;
 
-      return { entries: (yield* asides)[0]!.entries, left: yield* (yield* Asides).inFlight };
+      const service = yield* Asides;
+      const left = yield* eventually(service.inFlight, (n) => n === 0);
+
+      return { entries: (yield* asides)[0]!.entries, left };
     })
   );
 

@@ -23,13 +23,17 @@ export const turnBlock = (turn: {
   readonly prompt: string | null;
   readonly reply?: string | null;
   readonly activity?: ReadonlyArray<string>;
+  /** Characters of the reply, at most; Fork keeps `PART_LIMIT`. */
+  readonly replyLimit?: number;
 }): string =>
   [
     turn.label,
     ...(turn.prompt === null ? [] : [`User: ${clip(turn.prompt) || "(no prompt recorded)"}`]),
     ...(turn.reply === undefined
       ? []
-      : [`Assistant: ${turn.reply === null ? "(no reply recorded)" : clip(turn.reply)}`]),
+      : [
+          `Assistant: ${turn.reply === null ? "(no reply recorded)" : clip(turn.reply, turn.replyLimit)}`,
+        ]),
     ...(turn.activity ?? []),
   ].join("\n");
 

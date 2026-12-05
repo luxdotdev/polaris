@@ -5,7 +5,7 @@
  */
 import { inStartOrder, type Turn, type TurnId, type TurnItem } from "@polaris/protocol";
 import { finalReply } from "../engine/fork.ts";
-import { activityLine } from "./activity.ts";
+import { activityLine, MESSAGE_LIMIT } from "./activity.ts";
 import { clip, omittedNote, turnBlock } from "./builder.ts";
 
 /** Characters of session history an Aside's prompt carries, at most. */
@@ -71,8 +71,8 @@ const splitAtMark = (
     : [{ turn, items: after, continued: true, isNew: true }, before];
 };
 
-/** Characters of one activity line, at most. */
-const LINE_LIMIT = 2_100;
+/** Characters of one activity line, at most: a whole assistant message and its label. */
+const LINE_LIMIT = MESSAGE_LIMIT + 100;
 
 /** Transcript text can't open or close the history's own tags (or any other). */
 export const escapeTags = (text: string): string =>
@@ -111,7 +111,12 @@ const partBlock = (part: Part, limit: number): string => {
     const reply = finalReply(part.items);
 
     return clip(
-      turnBlock({ label, prompt, reply: reply === null ? null : escapeTags(reply) }),
+      turnBlock({
+        label,
+        prompt,
+        reply: reply === null ? null : escapeTags(reply),
+        replyLimit: MESSAGE_LIMIT,
+      }),
       limit
     );
   }

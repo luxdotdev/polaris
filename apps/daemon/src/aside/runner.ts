@@ -18,5 +18,7 @@ export type AsideRunner = (
   harness: InlineHarness,
   job: AsideJob,
   cwd: string,
-  progress: (text: string) => Effect.Effect<void>
+  progress: (text: string) => Effect.Effect<void>,
+  /** Run on any sign of life from the Harness process, text or not: it resets the silence deadline. */
+  alive: Effect.Effect<void>
 ) => Effect.Effect<string, HarnessError, Scope.Scope>;
