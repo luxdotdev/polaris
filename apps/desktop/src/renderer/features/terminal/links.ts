@@ -2,6 +2,7 @@
  * Clickable links in terminal output: plain URLs and OSC 8 hyperlinks open in the browser on
  * ⌘-click (Ctrl-click off macOS), so a plain click still selects text. Only web links open.
  */
+import { keyPlatformOf, modifierLabel } from "../../../shared/chord.ts";
 import { externalUrl } from "../../../shared/externalUrl.ts";
 import type { ClientPlatform } from "../../../shared/platform.ts";
 
@@ -21,9 +22,11 @@ export const linkToOpen = (
   return modified ? externalUrl(text) : null;
 };
 
-/** The hint over a link that opens, since a plain click only selects: "⌘-click to open". */
+/** The hint over a link that opens, since a plain click only selects ("Ctrl-click to open"). */
 export const linkHint = (text: string, platform: ClientPlatform): string | null =>
-  externalUrl(text) === null ? null : `${platform === "darwin" ? "⌘" : "Ctrl"}-click to open`;
+  externalUrl(text) === null
+    ? null
+    : `${modifierLabel("CmdOrCtrl", keyPlatformOf(platform))}-click to open`;
 
 const HINT_CLASS =
   "rounded-control border-hairline bg-surface-raised text-caption text-text-default shadow-float pointer-events-none fixed z-50 flex h-6 items-center border px-2 whitespace-nowrap";
