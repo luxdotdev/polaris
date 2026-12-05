@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   BackgroundTask,
+  ConstellationId,
   Sequence,
   TurnDetail,
   TurnId,
@@ -151,6 +152,36 @@ describe("a Turn the Harness started folds into the Turn before it", () => {
 
     expect(rows[at - 1]).toMatchObject({ kind: "item", partId: "t2" });
     expect(rows[at + 1]).toMatchObject({ kind: "prompt", turnId: "t3" });
+  });
+});
+
+describe("a Turn Polaris started for a Constellation (ADR 0122)", () => {
+  const constellationId = ConstellationId.make("c1");
+
+  test.each([
+    ["a Constellation digest", TurnTrigger.cases.ConstellationDigest.make({ constellationId })],
+    [
+      "a Watch Turn",
+      TurnTrigger.cases.WatchTurn.make({
+        constellationId,
+        leadTurnIds: [TurnId.make("lead-1")],
+        sinceRevision: 2,
+      }),
+    ],
+  ])("%s opens a shown Turn of its own, and the Harness's Turns after it join it", (_, trigger) => {
+    const polaris: TurnView = {
+      ...prompted(1),
+      turn: turnWith({ id: TurnId.make("t1"), index: 1, prompt: "digest", trigger }),
+    };
+
+    const session = [prompted(0), polaris, continuation(2), prompted(3)];
+
+    expect(groupTurns(session).map((g) => `${g.id} #${g.number} ×${g.views.length}`)).toEqual([
+      "t0 #1 ×1",
+      "t1 #2 ×2",
+      "t3 #3 ×1",
+    ]);
+    expect(continuesOlder([polaris])).toBe(false);
   });
 });
 

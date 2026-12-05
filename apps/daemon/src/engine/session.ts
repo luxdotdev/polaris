@@ -20,6 +20,7 @@ import {
   isPaused,
   queueOrRefuse,
   resumeQueue,
+  sendWhileWorking,
 } from "./session.queue.ts";
 import { type Context, type Enqueue, HANDLED, need, reject, settle } from "./session.settle.ts";
 import { DomainEvent, type SessionState, type Turn } from "@polaris/protocol";
@@ -616,13 +617,7 @@ export const sessionMachine = createMachine({
         working: {
           id: "working",
           on: {
-            "turn.send": ({ context, event }, enq) => {
-              const record = need(context);
-
-              return workingTurn(record)?.trigger != null
-                ? settle(enq, record, [])
-                : queueOrRefuse({ context, event }, enq);
-            },
+            "turn.send": sendWhileWorking,
           },
         },
         "needs-you": {

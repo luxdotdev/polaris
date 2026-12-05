@@ -3,6 +3,7 @@
  * Sessions (with pending approvals), folded from the host feed exactly as the
  * Daemon folds its log (`apps/daemon/src/store/model.ts`). A Snapshot resets it.
  */
+import { harnessTriggered } from "@polaris/protocol";
 import type {
   CurrentUserTurn,
   HostResource,
@@ -60,7 +61,7 @@ export interface SessionEntry {
   readonly lastTurnPreview: string | null;
   /** The latest Turn's id, seen live; snapshots don't carry it. */
   readonly lastTurnId?: string | null;
-  /** The latest Turn the user prompted (no `trigger`), seen live; snapshots don't carry it. */
+  /** The latest Turn the Harness didn't start itself, seen live; snapshots don't carry it. */
   readonly userTurn?: UserTurn | undefined;
   /** The latest notification an agent sent from this session (`notify`), seen live. */
   readonly lastNotification?: SessionNotification;
@@ -192,10 +193,9 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
     ...entry,
     lastTurnPreview: turn.prompt.slice(0, 140),
     lastTurnId: turn.id,
-    userTurn:
-      turn.trigger == null
-        ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
-        : entry.userTurn,
+    userTurn: !harnessTriggered(turn.trigger)
+      ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
+      : entry.userTurn,
     session: {
       ...entry.session,
       turnCount: Math.max(entry.session.turnCount, turn.index + 1),

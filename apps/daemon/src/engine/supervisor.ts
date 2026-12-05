@@ -9,6 +9,7 @@ import {
   type Attachment,
   Compaction,
   DomainEvent,
+  harnessTriggered,
   NotFound,
   type SessionId,
   Subagent,
@@ -286,7 +287,7 @@ const make = (
           const working = record?.turns.find((turn) => turn.status === "working");
           // A user command committed before this queued native start: correlate the merged run.
 
-          if (e.trigger != null && working !== undefined && working.id !== e.turnId) {
+          if (harnessTriggered(e.trigger) && working !== undefined && working.id !== e.turnId) {
             turnAliases.set(entry, e.turnId, working.id);
           }
 
