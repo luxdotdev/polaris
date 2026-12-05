@@ -41,6 +41,12 @@ describe("the bundle", () => {
     expect(page(bundle, "no-such-page")).toBeUndefined();
   });
 
+  test("bundle pages and every section omit the site Markdown footer", () => {
+    for (const entry of bundle.json.pages) expect(entry.markdown).not.toContain("Polaris docs:");
+
+    for (const section of bundle.sections) expect(section.markdown).not.toContain("Polaris docs:");
+  });
+
   test("search ranks best first and honours the limit", () => {
     const results = search(bundle, "unlink my phone", { limit: 3 });
     const scores = results.map((result) => result.score);

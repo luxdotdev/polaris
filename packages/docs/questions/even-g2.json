@@ -56,7 +56,7 @@
     ]
   },
   "fix-a-host-that-the-glasses-cannot-reach": {
-    "hash": "bf97c2bdd4b7e712",
+    "hash": "4f48a4ad3786c5ab",
     "questions": [
       "load failed on the glasses phone page",
       "glasses can't connect to my machine",

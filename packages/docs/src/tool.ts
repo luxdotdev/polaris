@@ -132,7 +132,7 @@ export function answerDocs(
 
   const blocks = results.map(
     (section) =>
-      `## ${section.title} — ${section.heading}\n${origin}/docs/${section.slug}${section.anchor === "" ? "" : `#${section.anchor}`}\n\n${section.markdown}`
+      `## ${section.title} — ${section.heading}\n${origin}/docs/${section.slug}${section.anchor === "" ? "" : `#${section.anchor}`}\n\n${section.markdown.replace(/^#{1,3}[ \t]+[^\n]*(?:\n|$)\n*/, "")}`
   );
 
   return {

@@ -32,10 +32,20 @@ test("question answers contain the top five sections in rank order", () => {
   for (const section of results) {
     const position = answer.text.indexOf(`## ${section.title} — ${section.heading}`);
     expect(position).toBeGreaterThan(previous);
-    expect(answer.text).toContain(section.markdown);
+    expect(answer.text).toContain(
+      section.markdown.slice(section.markdown.indexOf("\n") + 1).trim()
+    );
     expect(answer.text).toContain(section.url);
     previous = position;
   }
+});
+
+test("question answers have one heading per section and page answers retain their headings", () => {
+  const answer = answerDocs(bundle, { question: "phone notifications" });
+  expect(answer.text.match(/^#{1,3} /gm)).toHaveLength(5);
+  const full = answerDocs(bundle, { page: "extensions" });
+  expect(full.text).toContain("## Build your own");
+  expect(full.text).not.toContain("Polaris docs:");
 });
 
 test("oversized answers keep the best sections and report the cut inside the cap", () => {

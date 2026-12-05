@@ -106,7 +106,7 @@
     ]
   },
   "when-the-host-key-changes": {
-    "hash": "d282bc6de9003322",
+    "hash": "5821b535c3482516",
     "questions": [
       "remote host identification has changed error",
       "host shows needs attention after server rebuild",

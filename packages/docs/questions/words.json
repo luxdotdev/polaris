@@ -132,7 +132,7 @@
     ]
   },
   "closing-the-window-vs-quitting": {
-    "hash": "67b8407dd571942b",
+    "hash": "017f6dff29f3adfb",
     "questions": [
       "does closing the window stop my agents",
       "agents still running after i quit",
