@@ -2,18 +2,9 @@ import { ConstellationEvent } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationDecision } from "../../engine/constellation.ts";
 import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
-import { accepted } from "../projections.ts";
-
-type Reason = Extract<ConstellationEvent, { _tag: "NavigatorReleased" }>["reason"];
-
-/** Completing with a live Task left unaccepted is a cancel; every Task accepted is completed. */
-const completedReason = (record: ConstellationRecord): Reason =>
-  record.graph.tasks.every((task) => task.canceled || accepted(record.graph, task.id))
-    ? "completed"
-    : "canceled";
 
 /**
- * Frees the Navigator in the commit that completes, cancels or archives its Constellation: the
+ * Frees the Navigator in the commit that completes or archives its Constellation: the
  * decision gains `NavigatorReleased` after its last graph event.
  */
 export const withNavigatorRelease = (
@@ -43,7 +34,8 @@ export const withNavigatorRelease = (
         constellationId: record.graph.id,
         revision: Math.max(...graphEvents.map((event) => event.revision)) + 1,
         sessionId,
-        reason: closed.state === "archived" ? "archived" : completedReason(record),
+        // "canceled" stays unused: reserved until a Constellation can be canceled.
+        reason: closed.state === "archived" ? "archived" : "completed",
       }),
     ],
   };

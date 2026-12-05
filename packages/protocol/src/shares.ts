@@ -221,10 +221,18 @@ export const RefreshStatement = Rpc.make("account.refreshStatement", {
 export class ShareRefused extends Schema.TaggedError<ShareRefused>()("ShareRefused", {
   /**
    * `expiry`: past, or beyond the maximum. `worker`: the target is a Worker's session, shared
-   * only through its Constellation. `invite`: the issuer does not know the Invite or the
+   * only through its Constellation. `navigated`: the target is a Lead with a Navigator
+   * attached, shared only through it. `invite`: the issuer does not know the Invite or the
    * capability. `issuer-unreachable`. `ended`: a revoked Share is not renewed.
    */
-  reason: Schema.Literals(["expiry", "worker", "invite", "issuer-unreachable", "ended"]),
+  reason: Schema.Literals([
+    "expiry",
+    "worker",
+    "navigated",
+    "invite",
+    "issuer-unreachable",
+    "ended",
+  ]),
 }) {}
 
 /**

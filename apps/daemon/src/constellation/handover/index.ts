@@ -1,4 +1,11 @@
-import { CommandId, type ConstellationId, SessionId, type TurnId } from "@polaris/protocol";
+import {
+  CommandId,
+  type Constellation,
+  type ConstellationId,
+  SessionId,
+  Starter,
+  type TurnId,
+} from "@polaris/protocol";
 import { Effect, Predicate, Option } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -12,6 +19,12 @@ import { journalContext } from "../delivery/journal.ts";
 import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
 import { handoverHeader } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
+
+/** Under a Navigator the new Lead is the Navigator's, as the first one was (ADR 0122). */
+const leadStarter = (graph: Constellation) =>
+  graph.navigatorSessionId == null
+    ? {}
+    : { starter: Starter.cases.AgentSession.make({ sessionId: graph.navigatorSessionId }) };
 
 export const withHandoverPreparation = (
   runtime: ConstellationRuntimeService
@@ -149,6 +162,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
 
           const session = patchSession(old.session, {
             ...selection,
+            ...leadStarter(graph.graph),
             id: to,
             title: `${graph.graph.name} · Lead`,
             state: "dormant",

@@ -35,6 +35,11 @@ import { Engine } from "./Engine.ts";
 import { hostItemsFor, sessionItemsFor } from "./limitedCompat.ts";
 import { actorHostItemsFor, actorSessionItemsFor, actorTurnPageFor } from "./actorCompat.ts";
 import { planHostItemsFor, planSessionItemsFor } from "./planCompat.ts";
+import {
+  triggerHostItemsFor,
+  triggerSessionItemsFor,
+  triggerTurnPageFor,
+} from "./triggerCompat.ts";
 
 /** Client-declared presentation name; used only for Starter metadata, never authority. */
 export class ClientName extends Context.Service<ClientName, string>()(
@@ -163,8 +168,11 @@ const SubscribeHostHandler = DaemonRpcs.toLayerHandler(
       const capabilities = announcedAll(client.annotations);
 
       const compat = composeCompat(
-        composeCompat(hostItemsFor(capabilities), actorHostItemsFor(capabilities)),
-        planHostItemsFor(capabilities)
+        composeCompat(
+          composeCompat(hostItemsFor(capabilities), actorHostItemsFor(capabilities)),
+          planHostItemsFor(capabilities)
+        ),
+        triggerHostItemsFor(capabilities)
       );
 
       const items = engine.subscribeHost(afterSequence, {
@@ -186,8 +194,11 @@ const SubscribeSessionHandler = DaemonRpcs.toLayerHandler(
       const capabilities = announcedAll(client.annotations);
 
       const compat = composeCompat(
-        composeCompat(sessionItemsFor(capabilities), actorSessionItemsFor(capabilities)),
-        planSessionItemsFor(capabilities)
+        composeCompat(
+          composeCompat(sessionItemsFor(capabilities), actorSessionItemsFor(capabilities)),
+          planSessionItemsFor(capabilities)
+        ),
+        triggerSessionItemsFor(capabilities)
       );
 
       const items = engine.subscribeSession({
@@ -237,7 +248,12 @@ const ReadTurnsHandler = DaemonRpcs.toLayerHandler(
     const engine = yield* Engine;
 
     return ({ sessionId, beforeIndex, limit }, { client }) => {
-      const compat = actorTurnPageFor(announcedAll(client.annotations));
+      const capabilities = announcedAll(client.annotations);
+
+      const compat = composeCompat(
+        actorTurnPageFor(capabilities),
+        triggerTurnPageFor(capabilities)
+      );
 
       const page = engine.readTurnPage({
         sessionId,

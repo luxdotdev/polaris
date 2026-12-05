@@ -1,6 +1,7 @@
 import {
   ConstellationCommand,
   MessageTarget,
+  SetConstellationStateAction,
   type AttemptId,
   type ConstellationRejected,
   type ConstellationResult,
@@ -52,8 +53,8 @@ export interface NavigatorHookContext {
 }
 
 /**
- * The Navigator tools whose effects other Tasks implement (ENG-1166): `answer` and `escalate`
- * (D4), `messageUser` (D5), `requestHandover` (D6). Each is pending until attached.
+ * The Navigator tools' effects (ENG-1166): `answer` and `escalate` (D4) and `messageUser` (D5)
+ * are pending until attached; `requestHandover` runs the Lead handover unless replaced.
  */
 export interface NavigatorHooks {
   readonly answer: (input: typeof NavigatorAnswer.Type, context: NavigatorHookContext) => Outcome;
@@ -80,11 +81,23 @@ const pending = (tool: string) => () =>
     )
   );
 
+/** The Navigator's handover is the Lead's own, at the Lead's next Turn boundary. */
+const requestHandover: NavigatorHooks["requestHandover"] = (input, context) =>
+  context.submit(
+    ConstellationCommand.cases.SetState.make({
+      constellationId: context.binding.constellationId,
+      action: SetConstellationStateAction.cases.HandOver.make({
+        summary: input.summary,
+        interrupt: false,
+      }),
+    })
+  );
+
 export const pendingNavigatorHooks: NavigatorHooks = {
   answer: pending("answer"),
   escalate: pending("escalate"),
   messageUser: pending("message_user"),
-  requestHandover: pending("request_handover"),
+  requestHandover,
 };
 
 const hooksByCommands = new WeakMap<ConstellationCommands, NavigatorHooks>();
@@ -141,14 +154,13 @@ export const navigatorTools = (
   ),
   define(
     "message_user",
-    "Reach the user, only from a Watch Turn. kind update shows in the transcript without a notification; kind decision puts you in Needs You and notifies the user, with optional options [{label, description?}]. Everything else you write in a Watch Turn stays folded away.",
+    "Reach the user. It is the only way out of a Watch Turn, where everything else you write stays folded away; a Turn the user started may use it too. kind update shows text in the transcript and notifies no one. kind decision puts you in Needs You, notifies the user with text and optional options [{label, description?}] as choices, and waits: the user's answer is this call's result.",
     NavigatorMessageUser,
-    (input) => hooks.messageUser(input, context),
-    { summary: "Message recorded for the user.", mutates: true }
+    (input) => hooks.messageUser(input, context)
   ),
   define(
     "request_handover",
-    "Ask for a fresh Lead to take over the Constellation, with a summary for it. The new Lead nests under you.",
+    "Ask for a fresh Lead to take over the Constellation, with a summary of what it should know. The Lead hands over at its next Turn boundary, and the new Lead nests under you.",
     NavigatorHandover,
     (input) => hooks.requestHandover(input, context),
     { summary: "Handover requested.", mutates: true }
