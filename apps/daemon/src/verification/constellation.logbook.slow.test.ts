@@ -404,7 +404,7 @@ const message = (ref: Reference, taskId: TaskId, index: number): Step => {
     }),
     context: ctx({ binding: by.binding }),
     // A lost Attempt's Task holds up to 5 messages for its next Attempt.
-    allowed: live(attempt) || (attempt?.state === "lost" && attempt.held < 5),
+    allowed: (attempt?.state === "lost" && attempt.held < 5) || live(attempt),
     apply: () => {
       if (attempt?.state === "lost") attempt.held += 1;
       ref.rows.push(row(taskId, "Message", by.role, attempt?.number ?? null));
