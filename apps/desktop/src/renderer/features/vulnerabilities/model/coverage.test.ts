@@ -9,6 +9,7 @@ const sweep = (n: number, clean: ReadonlyArray<string>, notChecked: ReadonlyArra
     sessionId: SessionId.make(`s-${n}`),
     harness: "codex",
     model: null,
+    source: null,
     scope: "api",
     coverage: new SweepCoverage({ clean, notChecked }),
     found: [],
