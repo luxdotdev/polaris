@@ -10,11 +10,34 @@ import {
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
-import type { toolFactory, BoundTool, StartTarget } from "./shared.ts";
+import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 
 const C = ConstellationCommand.cases;
+
+/** A send-back's reason, given as `reason` or its alias `feedback`. */
+const sendBackReason = (reason: string | undefined, feedback: string | undefined) => {
+  if (reason !== undefined && feedback !== undefined && reason !== feedback)
+    return Effect.fail(
+      rejection(
+        "E-INPUT",
+        "Invalid input for review: action.reason and action.feedback differ; feedback is an alias of reason.",
+        "Send the send-back's reason once, as action.reason."
+      )
+    );
+  const text = reason ?? feedback;
+
+  return text === undefined
+    ? Effect.fail(
+        rejection(
+          "E-INPUT",
+          "Invalid input for review: action.reason is missing; expected a string with a length of at least 1.",
+          "Add action.reason: what the worker must change (feedback is accepted as its alias)."
+        )
+      )
+    : Effect.succeed(text);
+};
 
 const R = ReviewAction.cases;
 
@@ -104,8 +127,12 @@ export const leadTools = (
           Effect.succeed(R.Accept.make(value)),
         Stop: (value) => Effect.succeed(R.Stop.make(value)),
         HandUp: (value) => Effect.succeed(R.HandUp.make(value)),
-        SendBack: Effect.fnUntraced(function* (value) {
-          return R.SendBack.make({ ...value, worker: yield* resolve.worker(value.worker) });
+        SendBack: Effect.fnUntraced(function* ({ feedback, reason, ...value }) {
+          return R.SendBack.make({
+            ...value,
+            reason: yield* sendBackReason(reason, feedback),
+            worker: yield* resolve.worker(value.worker),
+          });
         }),
       });
 

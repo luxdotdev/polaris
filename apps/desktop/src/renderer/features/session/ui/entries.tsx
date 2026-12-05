@@ -13,6 +13,7 @@ import type { SubagentCard } from "../model/subagents.ts";
 import { useElapsed } from "../hooks.ts";
 import { type Hue, Item, LiveMark, WELL } from "./items.tsx";
 import { DesktopRunRow } from "./computerUse/DesktopRunRow.tsx";
+import { LiveWell } from "./liveWell.tsx";
 import { Markdown } from "./markdown/index.tsx";
 import { SourcesPill } from "./sources.tsx";
 
@@ -233,6 +234,8 @@ const entryId = (entry: Entry) => {
       return `subagent:${entry.card.id}`;
     case "sources":
       return `sources:${entry.id}`;
+    case "well":
+      return `well:${entry.well.id}`;
   }
 };
 
@@ -269,5 +272,7 @@ export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx:
       return <Subagent card={entry.card} ctx={ctx} />;
     case "sources":
       return <SourcesPill sources={entry.sources} />;
+    case "well":
+      return <LiveWell well={entry.well} ctx={ctx} />;
   }
 };

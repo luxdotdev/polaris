@@ -1,4 +1,5 @@
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { claimInputOf } from "./claimInput.testing.ts";
 import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -150,12 +151,19 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
             }),
           });
           writeFileSync(join(a1.attempt.worktree, "uncommitted.txt"), "unfinished\n");
-          yield* call(a1.attachment.tools, "claim", { claim: a1.claim }, "E-CLAIM-DIRTY");
+          yield* call(a1.attachment.tools, "claim", claimInputOf(a1.claim), "E-CLAIM-DIRTY");
           rmSync(join(a1.attempt.worktree, "uncommitted.txt"));
 
+          // Workers claim, and the Lead accepts, by short SHA; Polaris records the full head.
           for (const worker of first)
-            yield* call(worker.attachment.tools, "claim", { claim: worker.claim });
+            yield* call(worker.attachment.tools, "claim", {
+              ...claimInputOf(worker.claim),
+              head: worker.claim.head.slice(0, 7),
+            });
           let current = yield* status();
+          expect(first.map((worker) => latest(current, worker.attempt.taskId).claim?.head)).toEqual(
+            first.map((worker) => worker.claim.head)
+          );
           expect(current.projections.find((item) => item.taskId === "G1")?.state).toBe("waiting");
           yield* call(
             lead.tools,
@@ -187,7 +195,7 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
             AttemptCause.cases.SentBack.make({ ref: a1.attempt.id })
           );
           expect(followup.claim.head).not.toBe(a1.claim.head);
-          yield* call(followup.attachment.tools, "claim", { claim: followup.claim });
+          yield* call(followup.attachment.tools, "claim", claimInputOf(followup.claim));
 
           for (const worker of [followup, first[1]!, first[2]!]) {
             const integration = repo(root, "G1");
@@ -199,12 +207,13 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
               task: worker.attempt.taskId,
               revision: latest(current, worker.attempt.taskId).revision,
               action: ReviewAction.cases.Accept.make({
-                mergedHead: worker.claim.head,
+                mergedHead: worker.claim.head.slice(0, 7),
                 receipts: [],
               }),
             });
             const accepted = latest(yield* status(), worker.attempt.taskId);
             expect(accepted.state).toBe("accepted");
+            expect(accepted.mergedHead).toBe(worker.claim.head);
             expect(accepted.evidence).toBe("verified");
           }
 
@@ -215,7 +224,7 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
           });
           const gate = yield* runAttempt(starts.shift()!, commands, driver);
           expect(gate.attempt.sessionId).toBe(LEAD);
-          yield* call(gate.attachment.tools, "claim", { claim: gate.claim });
+          yield* call(gate.attachment.tools, "claim", claimInputOf(gate.claim));
           current = yield* status();
           yield* call(lead.tools, "review", {
             task: "G1",

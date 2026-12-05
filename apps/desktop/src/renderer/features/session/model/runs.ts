@@ -8,6 +8,7 @@
 import { type DesktopRun, foldDesktop } from "./computerUse/fold.ts";
 import { plural } from "./format.ts";
 import type { ItemView } from "./items.ts";
+import type { LiveWellView } from "./liveWell.ts";
 import { nativeJoinsRuns, nativePhrases, nativeVerb } from "./nativeTools/index.ts";
 import { type Source, sourceOf } from "./sources/index.ts";
 import type { SubagentCard } from "./subagents.ts";
@@ -186,6 +187,8 @@ export type Entry =
     }
   /** A Subagent, where the Turn spawned it. */
   | { readonly kind: "subagent"; readonly card: SubagentCard }
+  /** The calls since the agent last spoke, while it still works (`liveWell.ts`). */
+  | { readonly kind: "well"; readonly well: LiveWellView }
   /** The pages it fetched and the searches it ran, where the first one was. */
   | {
       readonly kind: "sources";

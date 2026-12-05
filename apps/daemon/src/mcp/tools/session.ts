@@ -3,12 +3,14 @@ import { ConstellationRejected, type SessionId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { sessionBinding } from "../binding.ts";
+import { inputDecodeOptions } from "../inputIssues.ts";
 import { NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
 import { splitRequestId, type Idempotency } from "./idempotency.ts";
 import type { resolvers } from "./resolve.ts";
 import {
   errorResult,
   inputRejection,
+  requestIdRejection,
   jsonSchema,
   rejection,
   withRequestId,
@@ -38,14 +40,8 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
   inputSchema: jsonSchema(schema),
   call: (input, signal, meta = {}) =>
     Effect.runPromise(
-      Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-        Effect.mapError(() =>
-          rejection(
-            "E-INPUT",
-            `Invalid input for ${name}`,
-            "Use the fields in this tool's input schema."
-          )
-        ),
+      Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
+        Effect.mapError((error) => inputRejection(name, error, input)),
         Effect.flatMap((decoded) => run(decoded, meta)),
         Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
       ),
@@ -201,8 +197,8 @@ export const notifyTool = (
   ids: Idempotency
 ): BoundTool => {
   const send = (rest: typeof Schema.Json.Type, requestId: string | undefined) =>
-    Schema.decodeUnknownEffect(NotifyInputSchema)(rest, { onExcessProperty: "error" }).pipe(
-      Effect.mapError(() => inputRejection("notify")),
+    Schema.decodeUnknownEffect(NotifyInputSchema)(rest, inputDecodeOptions).pipe(
+      Effect.mapError((error) => inputRejection("notify", error, rest)),
       Effect.flatMap((decoded) => {
         const call = ids.begin(sessionId, "notify", requestId, rest);
 
@@ -226,7 +222,7 @@ export const notifyTool = (
     call: (input) =>
       Effect.runPromise(
         splitRequestId(input).pipe(
-          Effect.mapError(() => inputRejection("notify")),
+          Effect.mapError((error) => requestIdRejection("notify", error, input)),
           Effect.flatMap(({ requestId, rest }) => send(rest, requestId)),
           Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
         )

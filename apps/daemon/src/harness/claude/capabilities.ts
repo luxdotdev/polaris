@@ -4,6 +4,7 @@ import type { HarnessDriver } from "../HarnessDriver.ts";
 export const CLAUDE_CAPABILITIES = {
   steer: true,
   steerAttachments: true,
+  recallSteer: true,
   liveCoAttach: false,
   switchModel: true,
   stopBackground: true,

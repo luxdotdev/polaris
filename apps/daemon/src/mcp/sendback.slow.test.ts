@@ -1,4 +1,5 @@
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
+import { claimInputOf } from "./tools/claimInput.testing.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { type Attempt, type Constellation, type Turn, TurnId } from "@polaris/protocol";
@@ -60,7 +61,7 @@ for (const fresh of [false, true])
               if (!restart) yield* finish(initial.sessionId);
 
               yield* Effect.promise(() =>
-                call(worker(initial), commands, "claim", { claim: report() })
+                call(worker(initial), commands, "claim", claimInputOf(report()))
               );
               const previous = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
 
@@ -179,7 +180,9 @@ test("retry restart recovers after its first Turn falls out of the recent 32 Tur
         const store = yield* EventStore;
         const initial = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
         yield* finish(initial.sessionId);
-        yield* Effect.promise(() => call(worker(initial), commands, "claim", { claim: report() }));
+        yield* Effect.promise(() =>
+          call(worker(initial), commands, "claim", claimInputOf(report()))
+        );
         const previous = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
         yield* Effect.promise(() =>
           call(lead, commands, "review", {
