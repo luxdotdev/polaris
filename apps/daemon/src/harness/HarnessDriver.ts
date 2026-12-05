@@ -160,6 +160,8 @@ export type HarnessEvent = Data.TaggedEnum<{
     readonly limit?: { readonly resetsAt: string | null } | undefined;
     /** A failed Turn the account's gated access refused; `error` is its copy. */
     readonly denied?: ModelAccessDenied | undefined;
+    /** A failed Turn the Harness's provider refused for its sign-in (a 401): re-probe sign-in. */
+    readonly signInRefused?: true | undefined;
   };
   TitleSuggested: { readonly title: string };
   /** The Harness's own Suggested Reply for a Turn that just ended. */

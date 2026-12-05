@@ -5,7 +5,7 @@ import { HARNESS_CATALOGUE } from "@polaris/protocol";
 import { Deferred, Duration, Effect, Fiber, type Scope, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { TestClock } from "effect/testing";
-import { Availability, STALE_AFTER } from "./Availability.ts";
+import { Availability, HarnessSignIn, SIGN_IN_REFUSED, STALE_AFTER } from "./Availability.ts";
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 import { shellFake, shPath } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -52,7 +52,7 @@ const statuses = (report: { harnesses: ReadonlyArray<{ harness: string; status: 
 /** Runs `body` against the handlers, on a Host with `env`. */
 const run = <A, E>(
   env: Record<string, string>,
-  body: Effect.Effect<A, E, Scope.Scope | Availability>
+  body: Effect.Effect<A, E, Scope.Scope | Availability | HarnessSignIn>
 ) =>
   Effect.runPromise(
     Effect.scoped(body).pipe(Effect.provide(Availability.layer({ env, bench: false })))
@@ -96,6 +96,30 @@ describe("harness.availability", () => {
       cursor: "not-installed",
     });
     expect(await host.probes()).toBe(2);
+  });
+
+  test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
+    const host = fakeHost();
+    host.signIn();
+
+    const [refused, refreshed] = await run(
+      host.env,
+      Effect.gen(function* () {
+        const rpc = yield* client;
+        yield* rpc["harness.availability"]({ refresh: false });
+        yield* (yield* HarnessSignIn).signInRefused("codex");
+        const refused = yield* rpc["harness.availability"]({ refresh: false });
+        const refreshed = yield* rpc["harness.availability"]({ refresh: true });
+
+        return [refused, refreshed] as const;
+      })
+    );
+
+    expect(refused.harnesses.find((h) => h.harness === "codex")).toMatchObject({
+      status: "needs-sign-in",
+      detail: SIGN_IN_REFUSED,
+    });
+    expect(statuses(refreshed).codex).toBe("ready");
   });
 
   test("concurrent asks share one probe", async () => {

@@ -1,21 +1,24 @@
 /** Handlers for `harness.availability` and `harness.watchAvailability`. */
 import { HarnessAvailabilityQuery, WatchHarnessAvailability } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { RpcGroup } from "effect/rpc";
-import { Availability } from "./Availability.ts";
+import { Availability, HarnessSignIn } from "./Availability.ts";
 
 export class AvailabilityRpcs extends RpcGroup.make(
   HarnessAvailabilityQuery,
   WatchHarnessAvailability
 ) {}
 
-/** Requires `Availability`. */
+/** Requires `Availability`; with `HarnessSignIn`, a refresh also forgets refused sign-ins. */
 export const AvailabilityRpcsLive = AvailabilityRpcs.toLayer(
   Effect.gen(function* () {
     const availability = yield* Availability;
+    const signIn = yield* Effect.serviceOption(HarnessSignIn);
 
     return {
-      "harness.availability": ({ refresh }) => availability.get(refresh),
+      // A Client refreshes after a sign-in terminal exits, so it also forgets refused sign-ins.
+      "harness.availability": ({ refresh }) =>
+        refresh && Option.isSome(signIn) ? signIn.value.recheck : availability.get(refresh),
       "harness.watchAvailability": () => availability.changes,
     };
   })

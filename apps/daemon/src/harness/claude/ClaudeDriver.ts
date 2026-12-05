@@ -282,13 +282,14 @@ const openSession = Effect.fnUntraced(function* (
     for (const [uuid, steer] of steers) if (steer.turnId === turn.turnId) steers.delete(uuid);
     emitAll(translator.closeOpenTools(turn.turnId, status === "completed" ? "failed" : "declined"));
     translator.endTurn(status);
-    const limit = usageLimit.take();
+    const { limit, signInRefused } = usageLimit.take(status);
     emit(
       HarnessEvent.TurnEnded({
         turnId: turn.turnId,
         status,
         error,
-        limit: status === "failed" ? limit : undefined,
+        limit,
+        signInRefused,
       })
     );
     limits?.refresh();

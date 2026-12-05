@@ -164,7 +164,9 @@ const harnesses = HarnessRegistryLive.pipe(
       browserMcp,
       lazySimulator,
       lazyComputerUse,
-      suggestedReplyPreference
+      suggestedReplyPreference,
+      // A Turn refused for its sign-in re-probes it (ENG-1153).
+      availability
     )
   )
 );
