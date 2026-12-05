@@ -1,17 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
 import { launchPath, restartReason } from "./AppServer.ts";
-import { appServerExecutable, executableOf } from "./executable.ts";
+import { executableOf } from "./executable.ts";
 
 const cleanup: Array<string> = [];
 
@@ -46,144 +39,86 @@ const posixLinks = test.skipIf(process.platform === "win32");
 
 const NATIVE = "/home/lucas/.codex/packages/standalone/releases/0.164.0/bin/codex";
 
+const NPM = "/home/lucas/.npm-global/lib/node_modules/@openai";
+
+const SCRIPT = `${NPM}/codex/bin/codex.js`;
+
+const VENDORED = `${NPM}/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex/codex`;
+
+const SERVER = ["app-server", "--listen", "unix:///s"];
+
+/** An npm install: `node` runs Codex's script, which starts the native binary as a child. */
+const npmTree = (proc: string, child: string) => {
+  entry(proc, 40, "/usr/bin/node", ["node", SCRIPT, ...SERVER], [41, 42]);
+  entry(proc, 41, "/usr/bin/cat", ["cat"]);
+  entry(proc, 42, child, [child, ...SERVER]);
+};
+
 describe("the app-server's binary", () => {
-  posixLinks("is the recorded process's own when Codex runs natively", () => {
+  posixLinks("is the recorded process's own when it is the Codex the Daemon started", () => {
     const proc = fakeProc();
-    entry(proc, 40, NATIVE, ["codex", "app-server", "--listen", "unix:///s"]);
+    entry(proc, 40, NATIVE, ["codex", ...SERVER]);
 
-    expect(executableOf(40, proc)).toBe(NATIVE);
-  });
-
-  posixLinks("is the native child an npm launcher starts, not node", () => {
-    const proc = fakeProc();
-    const vendored = "/home/lucas/.npm-global/lib/node_modules/@openai/codex/vendor/codex";
-    entry(
-      proc,
-      40,
-      "/usr/bin/node",
-      ["node", "/home/lucas/.npm-global/bin/codex", "app-server"],
-      [41, 42]
-    );
-    entry(proc, 41, "/usr/bin/cat", ["cat"]);
-    entry(proc, 42, vendored, [vendored, "app-server", "--listen", "unix:///s"]);
-
-    expect(executableOf(40, proc)).toBe(vendored);
-  });
-
-  posixLinks("is Homebrew's Codex, named for its target", () => {
-    const proc = fakeProc();
-    const cask = "/opt/homebrew/Caskroom/codex/0.172.0/codex-aarch64-apple-darwin";
-    entry(proc, 40, cask, ["codex", "app-server"], [41]);
-    entry(proc, 41, "/opt/homebrew/Caskroom/codex/0.172.0/codex-code-mode-host", ["app-server"]);
-
-    expect(executableOf(40, proc)).toBe(cask);
+    expect(executableOf(40, NATIVE, proc)).toBe(NATIVE);
   });
 
   posixLinks("stays Codex's own when a command it runs carries `app-server`", () => {
     const proc = fakeProc();
-    entry(proc, 40, NATIVE, ["codex", "app-server", "--listen", "unix:///s"], [41]);
+    entry(proc, 40, NATIVE, ["codex", ...SERVER], [41]);
     entry(proc, 41, "/usr/bin/bash", ["sh", "-c", "sleep 30", "app-server"]);
 
-    expect(executableOf(40, proc)).toBe(NATIVE);
+    expect(executableOf(40, NATIVE, proc)).toBe(NATIVE);
   });
 
-  posixLinks("is unknown when a launcher's only `app-server` child is not Codex", () => {
+  posixLinks("is the native child of an npm launcher running Codex's script", () => {
     const proc = fakeProc();
-    entry(proc, 40, "/usr/bin/node", ["node", "/usr/bin/codex", "app-server"], [41]);
-    entry(proc, 41, "/usr/bin/bash", ["sh", "-c", "sleep 30", "app-server"]);
+    npmTree(proc, VENDORED);
 
-    expect(executableOf(40, proc)).toBeNull();
+    expect(executableOf(40, SCRIPT, proc)).toBe(VENDORED);
+  });
+
+  // ENG-1163 review: only Codex as the Daemon started it is granted, never a look-alike.
+  posixLinks.each([
+    [
+      "a renamed copy elsewhere",
+      (proc: string) => entry(proc, 40, "/tmp/decoy/codex", ["codex", ...SERVER]),
+      NATIVE,
+    ],
+    [
+      "an npm launcher's child outside its install",
+      (proc: string) => npmTree(proc, "/tmp/decoy/codex"),
+      SCRIPT,
+    ],
+    [
+      "an npm launcher's child not named codex",
+      (proc: string) => npmTree(proc, `${NPM}/codex/bin/sh`),
+      SCRIPT,
+    ],
+    [
+      "a child of a parent that is no launcher of Codex's script",
+      (proc: string) => {
+        entry(proc, 40, "/usr/bin/bash", ["bash", "-c", "x", "app-server"], [42]);
+        entry(proc, 42, VENDORED, [VENDORED, ...SERVER]);
+      },
+      SCRIPT,
+    ],
+    [
+      "a node running another script",
+      (proc: string) => {
+        entry(proc, 40, "/usr/bin/node", ["node", "/tmp/other.js", ...SERVER], [42]);
+        entry(proc, 42, VENDORED, [VENDORED, ...SERVER]);
+      },
+      SCRIPT,
+    ],
+  ] as const)("is never %s", (_name, build, expected) => {
+    const proc = fakeProc();
+    build(proc);
+
+    expect(executableOf(40, expected, proc)).toBeNull();
   });
 
   test("is unknown when the process is gone", () => {
-    expect(executableOf(40, fakeProc())).toBeNull();
-  });
-});
-
-const onMac = test.skipIf(process.platform !== "darwin");
-
-/** A live process tree, killed after the test; its state file names the top process. */
-const recorded = (argv: ReadonlyArray<string>) => {
-  const dir = fakeProc();
-  const child = Bun.spawn([...argv], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  const stateFile = join(dir, "codex-app-server.json");
-  writeFileSync(
-    stateFile,
-    JSON.stringify({
-      pid: child.pid,
-      version: null,
-      codexPath: argv[0],
-      socketPath: "/s",
-      startedAt: 0,
-    })
-  );
-
-  const kill = () => {
-    Bun.spawnSync(["/usr/bin/pkill", "-KILL", "-P", String(child.pid)]);
-    child.kill("SIGKILL");
-  };
-
-  return { stateFile, pid: child.pid, kill };
-};
-
-/** A copy of a system binary named `codex`, standing in for Codex's own; macOS kills it unsigned. */
-const codexCopy = (of: string) => {
-  const dir = realpathSync(fakeProc());
-  const copy = join(dir, "codex");
-  copyFileSync(of, copy);
-  chmodSync(copy, 0o755);
-  Bun.spawnSync(["/usr/bin/codesign", "-f", "-s", "-", copy], { stderr: "ignore" });
-
-  return copy;
-};
-
-/** Polls until `ps` sees an `app-server` child of `pid`: children appear only once they exec. */
-const childStarted = async (pid: number) => {
-  const started = () =>
-    Bun.spawnSync(["/bin/ps", "-A", "-o", "ppid=,args="])
-      .stdout.toString()
-      .split("\n")
-      .some((line) => line.trim().startsWith(`${pid} `) && line.includes("app-server"));
-
-  for (let tries = 0; tries < 100 && !started(); tries += 1) await Bun.sleep(20);
-};
-
-// ENG-1163: on macOS Codex's fs helper re-runs its own binary under Seatbelt; unreadable, every thread failed.
-describe("the app-server's binary on macOS", () => {
-  onMac("is the recorded process's own when it is Codex", () => {
-    const codex = codexCopy("/bin/sleep");
-    const server = recorded([codex, "30"]);
-
-    try {
-      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
-    } finally {
-      server.kill();
-    }
-  });
-
-  onMac("is the Codex child a launcher starts, not the launcher", async () => {
-    const codex = codexCopy("/bin/sleep");
-    const server = recorded(["/bin/zsh", "-c", `(exec -a app-server ${codex} 30) & wait`]);
-
-    try {
-      await childStarted(server.pid);
-      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
-    } finally {
-      server.kill();
-    }
-  });
-
-  // A decoy: a command a thread runs, its arguments naming `app-server`, must never be granted.
-  onMac("stays Codex's own when a command it runs carries `app-server`", async () => {
-    const codex = codexCopy("/bin/zsh");
-    const server = recorded([codex, "-c", "(exec -a app-server /bin/sleep 30) & wait"]);
-
-    try {
-      await childStarted(server.pid);
-      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
-    } finally {
-      server.kill();
-    }
+    expect(executableOf(40, NATIVE, fakeProc())).toBeNull();
   });
 });
 

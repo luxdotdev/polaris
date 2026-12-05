@@ -4,9 +4,10 @@
  * read-only thread must be able to read it. See docs/adr/0055-the-reviewer-reads-only-its-checkout.md.
  */
 import { readFileSync, readlinkSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { isWithin } from "../../files/fs.ts";
 import { childEnv } from "../../service/childEnv.ts";
-import { readAppServerState } from "./AppServer.ts";
+import { launchPath, readAppServerState } from "./AppServer.ts";
 
 const readOr = <A>(read: () => A, fallback: A): A => {
   try {
@@ -16,10 +17,10 @@ const readOr = <A>(read: () => A, fallback: A): A => {
   }
 };
 
-/** How a Host's processes are read: their children, whether one is an app-server, its binary. */
+/** How a Host's processes are read: children, arguments and the binary's real path. */
 interface ProcessTable {
   readonly childrenOf: (pid: number) => ReadonlyArray<number>;
-  readonly isAppServer: (pid: number) => boolean;
+  readonly argvOf: (pid: number) => ReadonlyArray<string>;
   readonly binaryOf: (pid: number) => string | null;
 }
 
@@ -31,10 +32,10 @@ const procTable = (proc: string): ProcessTable => ({
       .filter((part) => part !== "")
       .map(Number)
       .filter((child) => Number.isInteger(child) && child > 0),
-  isAppServer: (pid) =>
+  argvOf: (pid) =>
     readOr(() => readFileSync(join(proc, String(pid), "cmdline"), "utf8"), "")
       .split("\0")
-      .includes("app-server"),
+      .filter((part) => part !== ""),
   binaryOf: (pid) => readOr(() => readlinkSync(join(proc, String(pid), "exe")), null),
 });
 
@@ -66,8 +67,8 @@ const darwinTable = (): ProcessTable => {
 
   return {
     childrenOf: (pid) => rows.filter((row) => row.ppid === pid).map((row) => row.pid),
-    isAppServer: (pid) =>
-      rows.some((row) => row.pid === pid && row.args.split(" ").includes("app-server")),
+    // `ps` joins arguments with spaces, so a path with a space never matches: nothing is granted.
+    argvOf: (pid) => rows.find((row) => row.pid === pid)?.args.split(" ") ?? [],
     // `-d txt` lists the mapped binaries; the first is the program the process runs.
     binaryOf: (pid) =>
       output(["/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), "-d", "txt", "-Fn"])
@@ -77,37 +78,52 @@ const darwinTable = (): ProcessTable => {
   };
 };
 
-/** Codex's own binary: `codex`, or Homebrew's `codex-<target triple>`; no launcher or shell. */
-const CODEX_BINARY = /^codex(-[a-z0-9_]+-(apple-darwin|unknown-linux-(gnu|musl)))?$/;
+/** The runtimes an npm install's `codex` script runs under (`#!/usr/bin/env node`). */
+const LAUNCHERS = new Set(["node", "nodejs", "bun"]);
 
-const isCodex = (binary: string) => CODEX_BINARY.test(basename(binary));
+/** Where an npm script's native binary may live: its package's scope (`@openai`), or the package. */
+const installOf = (script: string) => {
+  const pkg = dirname(dirname(script));
 
-/**
- * The Codex binary `pid` runs: its own when it is Codex, else the `app-server` child its
- * launcher started that is Codex. Anything else (a shell a thread runs) is never granted.
- */
-const executableIn = (table: ProcessTable, pid: number): string | null => {
-  const own = table.binaryOf(pid);
-
-  if (own !== null && isCodex(own)) return own;
-
-  const binaries = table
-    .childrenOf(pid)
-    .filter((child) => table.isAppServer(child))
-    .map((child) => table.binaryOf(child));
-
-  return binaries.find((binary): binary is string => binary !== null && isCodex(binary)) ?? null;
+  return basename(dirname(pkg)).startsWith("@") ? dirname(pkg) : pkg;
 };
 
 /**
- * The real path of the Codex binary `pid` runs: an npm install starts the native `codex` as a
- * child of `node`, with the same `app-server` arguments. Linux's `/proc`.
+ * The Codex binary `pid` runs, checked against `expected`, the real path the Daemon started.
+ * Either the process runs `expected` itself, or it is a node launcher running `expected` as its
+ * script, and its `app-server` child runs a binary named `codex` inside that script's install.
+ * Anything else (a shell a thread runs, a renamed copy elsewhere) is never granted.
  */
-export const executableOf = (pid: number, proc = "/proc"): string | null =>
-  executableIn(procTable(proc), pid);
+const executableIn = (table: ProcessTable, pid: number, expected: string): string | null => {
+  const own = table.binaryOf(pid);
+
+  if (own === expected) return own;
+
+  const launcher =
+    own !== null && LAUNCHERS.has(basename(own)) && table.argvOf(pid).includes(expected);
+
+  if (!launcher) return null;
+  const install = installOf(expected);
+
+  const native = table
+    .childrenOf(pid)
+    .filter((child) => table.argvOf(child).includes("app-server"))
+    .map((child) => table.binaryOf(child))
+    .find(
+      (binary): binary is string =>
+        binary !== null && basename(binary) === "codex" && isWithin(install, binary)
+    );
+
+  return native ?? null;
+};
+
+/** The real path of the Codex binary `pid` runs, from Linux's `/proc`. */
+export const executableOf = (pid: number, expected: string, proc = "/proc"): string | null =>
+  executableIn(procTable(proc), pid, expected);
 
 /** The same on macOS, from `ps` and `lsof`. */
-export const darwinExecutableOf = (pid: number): string | null => executableIn(darwinTable(), pid);
+export const darwinExecutableOf = (pid: number, expected: string): string | null =>
+  executableIn(darwinTable(), pid, expected);
 
 /** The recorded app-server's binary, which Codex's sandbox runs; null off Linux and macOS. */
 export const appServerExecutable = (
@@ -118,6 +134,9 @@ export const appServerExecutable = (
   const state = readAppServerState(stateFile);
 
   if (state === null) return null;
+  const expected = state.launchedBy ?? launchPath(state.codexPath);
 
-  return platform === "linux" ? executableOf(state.pid) : darwinExecutableOf(state.pid);
+  return platform === "linux"
+    ? executableOf(state.pid, expected)
+    : darwinExecutableOf(state.pid, expected);
 };
