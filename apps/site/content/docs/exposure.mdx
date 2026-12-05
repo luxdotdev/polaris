@@ -1,1 +1,98 @@
-This page is being written.
+import { ExposureCases } from "../../components/docs/diagrams/exposure-cases";
+import { ExposureRoutes } from "../../components/docs/diagrams/exposure-routes";
+
+An agent adds a middleware and says that the dashboard now needs sign-in. The code looks right. But the code is only what you expect the service to do. The running service may be an older build, or it may sit behind something that the code doesn't show. Exposure puts the two side by side: what the code implies about each route, and what the running service actually answers to a request that doesn't sign in.
+
+Exposure lists every route of every service in a workspace, and says which ones anyone can reach without signing in. Use it to audit your own services, to check a fix, and to find the routes where the code and the running service disagree.
+
+## Open Exposure
+
+Exposure is one of the views in the title bar. The **Security** and **All-in** view presets show it. Its shortcut follows its place in the title bar: <Kbd>⌘5</Kbd> under Security, and <Kbd>⌘8</Kbd> under All-in. Under any other preset, choose <Ui>Go to Exposure</Ui> in the command palette, or add the view in Settings → Views.
+
+Exposure maps the checkout of the selected agent session. If no agent session is selected, it maps the checkout of the agent session in the workspace that changed most recently.
+
+## Services, frameworks and origins
+
+Polaris finds the services in the checkout by reading the code. It never runs the code, and it sends nothing while it maps. A service is a package that depends on a framework that Polaris recognises:
+
+| Framework | Routes |
+| --- | --- |
+| Next.js | App Router routes and pages, Pages Router pages and `api/` routes |
+| Hono, Express | Each `app.get(…)`, `app.post(…)` and the like, with the routers that they mount |
+| Effect | The endpoints of an `HttpApi` |
+| Fastify, Koa, NestJS | Found as services, without routes yet |
+
+A Dockerfile is a service too. If it sits beside a package, it joins that package's service. The map refreshes by itself whenever the code or the environment files change.
+
+The sidebar lists the services, each with its folder, its framework and how many of its routes are open. Under the services, **Origins** says where probes of the selected service go. An origin is the scheme, host and port that the service answers on:
+
+- **No environment:** Polaris infers `localhost` and a port from the service's scripts, its code, its Dockerfile's `EXPOSE`, or 3000 for Next.js.
+- **Each Requests environment:** set the variable `<name>.origin` in `http-client.env.json` or `http-client.private.env.json`, for example `api.origin`, where `api` is the package name without its scope.
+
+So probing a local server or a staging server is the same environment switch as in [Requests](/docs/data-traces-requests#requests-send-http-requests-from-the-host). A dot marks a local origin, on the host itself. A lock marks a remote origin.
+
+## Read the routes
+
+Above the routes, one sentence counts what anyone can reach without signing in, how many of those a probe confirmed, and how many routes differ from the code. The routes sit in three groups:
+
+| Group | What it holds |
+| --- | --- |
+| Differs from the code | Routes where the probe contradicts the code. The code implies sign-in and the probe got in, or the code implies anyone and the probe was refused. Each row's second line says both, for example "Code: signed in · Probe: 200 without signing in". |
+| Without signing in | Routes that anyone can reach, by the probe's answer or, without one, by the code. |
+| Signed in | Routes that refused a probe, or that the code guards and no probe has settled. This group starts folded. |
+
+Each row shows the method, the path, the handler's file and line, and the probe's status and age. If a vulnerability is linked to the route, its severity sits at the end of the row. Filter the routes by path, file or method in the sidebar.
+
+Choose a route in the figure below to see its two sides. **In the code** is what the code implies, with the reason: the guard and where it is, or the session read in the handler. **Probe** is what was sent and what came back.
+
+<ExposureRoutes />
+
+In the app, the route's detail also has <Ui>Open in Edit</Ui> for its handler, <Ui>Open send in Requests</Ui> for its probe, and <Ui>Probe again</Ui>.
+
+## Code says vs probe says
+
+A probe's answer outranks the code. The code can only suggest. A guard's name, such as `requireAuth`, or a handler that reads a session is a hint, not proof. Only Next.js middleware that Polaris can read completely makes the code say "signed in". A session cookie proves nothing either, because anyone can send one.
+
+Step through the cases to see where each route lands:
+
+<ExposureCases />
+
+A route that differs from the code is worth a look, but not every one is a flaw. Start with the routes where the code implies sign-in and the probe got in.
+
+## What a probe sends
+
+Nothing is probed until you or an agent start a probe. To probe the selected service, choose <Ui>Probe n not yet probed</Ui> or press <Kbd>⌘↵</Kbd>. A probe covers the service's read routes at once:
+
+- **Reads only.** Only routes for GET, HEAD or any method are probed, and each probe is one GET. Writes are never probed: a POST, PUT, PATCH or DELETE route reads "not probed".
+- **Never signed in.** Each GET goes out with no cookie and no Authorization header.
+- **From the host.** Polaris sends the probes from the host of the checkout, to the origin of the chosen environment. `localhost` means the host.
+- **Filled-in paths.** Path parameters such as `[id]` or `:id` are filled with `1`.
+- **Bounded.** A probe sends at most 50 routes, 4 at a time. Each send has 5 seconds to answer, and the whole probe 40 seconds. Routes that it doesn't reach read "not sent".
+
+A 2xx answer means that anyone can reach the route. A 401, a 403 or a redirect to a sign-in page means that the route asks for sign-in. A 404, a 405, an error or no answer settles nothing.
+
+## Each probe is a send in Requests
+
+Each probe is a send, the same as one that you make in Requests. It lands in the send log of the agent session, with its trace if the service sends one. Choose <Ui>Open send in Requests</Ui> in a route's detail to see the request and the response.
+
+The probes that you start never need an approval, like every send that you make yourself. An agent can probe too, with the `exposure` tool. Its probe of a remote origin waits for your approval of that origin, the same as its other sends. See [what agents can send](/docs/data-traces-requests#what-agents-can-send).
+
+## Linked vulnerabilities
+
+A vulnerability links to a route when one of its locations names the service, by name or folder, and the route as method and path, for example `GET /dashboard/exports`. The route's row shows the vulnerability's severity. Its detail shows the title and the status, with <Ui>Open in Vulnerabilities</Ui>. If several vulnerabilities name the route, an open one comes first, then the highest severity. See [Vulnerabilities](/docs/vulnerabilities).
+
+## When the host is offline
+
+The services, the routes and the probes all come from the host of the workspace. When the host is offline, Exposure keeps the routes from the last scan, dimmed, and says how old they are. Nothing can be probed until the host is back. Choose <Ui>Reconnect</Ui>, or <Ui>Hosts settings</Ui> to check the host. See [Remote hosts](/docs/remote-hosts).
+
+## When routes may be missing
+
+Polaris reads code within budgets of files, bytes, memory and time, so a large or unusual service can be read only in part. When that happens, the panel says so under the summary, for example "Some routes may be missing: reading its code took too long." Routes in workspace packages that a service imports by name are not found yet.
+
+If the checkout has no service in a recognised framework, Exposure says that it found none and lists the frameworks that it recognises.
+
+## Next steps
+
+- [Vulnerabilities](/docs/vulnerabilities)
+- [Data, traces and requests](/docs/data-traces-requests)
+- [Security](/docs/security)
