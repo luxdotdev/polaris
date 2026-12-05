@@ -9,6 +9,7 @@ import { entriesInStartOrder, type TurnEntry, type TurnView } from "../../../sto
 import { quietOpening } from "./idleCompaction.ts";
 import type { Row } from "./conversation.ts";
 import { completedItemView, isUserShell, liveItemView, type ShellView } from "./items.ts";
+import { withLiveWell, wellPlan } from "./liveWell.ts";
 import { type Entry, groupItems } from "./runs.ts";
 import { subagentCard } from "./subagents.ts";
 import { noTitles, type SubagentTitles, withSubagentTitle } from "./subagentTitles.ts";
@@ -96,7 +97,8 @@ const turnEntries = (view: TurnView, titles: SubagentTitles): ReadonlyArray<Entr
     .filter((s) => !placed.has(s.subagent.id))
     .map((s): Entry => ({ kind: "subagent", card: subagentCard(s, undefined) }));
 
-  return [...entries, ...orphans];
+  // While it works, the calls since it last spoke gather into the live well.
+  return [...withLiveWell(entries, view.turn.status === "working", wellPlan(items)), ...orphans];
 };
 
 const entryKey = (entry: Entry) => {
@@ -111,6 +113,8 @@ const entryKey = (entry: Entry) => {
       return `subagent:${entry.card.id}`;
     case "sources":
       return `sources:${entry.id}`;
+    case "well":
+      return `well:${entry.well.id}`;
   }
 };
 
