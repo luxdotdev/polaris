@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
 import { appServerExecutable } from "./executable.ts";
 
-// Real processes, `ps`, `lsof` and `codesign`: slow tier (ADR 0096).
+// Real processes, `ps` and `lsof`: slow tier (ADR 0096).
 const cleanup: Array<string> = [];
 
 afterEach(() => {
@@ -19,7 +19,16 @@ const fakeProc = () => {
   return dir;
 };
 
-const onMac = test.skipIf(process.platform !== "darwin");
+// A fresh copy's first exec checks its signature (about a second), more on a loaded runner.
+const onMac = (name: string, run: () => void | Promise<void>) =>
+  test.skipIf(process.platform !== "darwin")(name, run, 30_000);
+
+/** Bun code that waits; `app-server` after it lands in the process's arguments. */
+const SLEEPS = "await Bun.sleep(30_000)";
+
+/** Bun code that starts an `app-server` child running `binary`, then waits. */
+const startsAppServer = (binary: string) =>
+  `Bun.spawn([${JSON.stringify(binary)}, "-e", ${JSON.stringify(SLEEPS)}, "app-server"]); ${SLEEPS}`;
 
 /** A live process tree, killed after the test; its state file says the Daemon started `launchedBy`. */
 const recorded = (argv: ReadonlyArray<string>, launchedBy: string) => {
@@ -46,30 +55,28 @@ const recorded = (argv: ReadonlyArray<string>, launchedBy: string) => {
   return { stateFile, pid: child.pid, kill };
 };
 
-/** A copy of a system binary at `path` under a fresh dir; macOS kills it unsigned. */
-const copyOf = (of: string, path: string) => {
-  const root = realpathSync(fakeProc());
+/**
+ * A copy of Bun's own binary at `path` under `root`. System binaries are arm64e, which macOS
+ * before 26 kills once re-signed outside the system; Bun is plain arm64 and stays signed.
+ */
+const bunAt = (root: string, path: string) => {
   const copy = join(root, path);
   mkdirSync(dirname(copy), { recursive: true });
-  copyFileSync(of, copy);
-  chmodSync(copy, 0o755);
-  Bun.spawnSync(["/usr/bin/codesign", "-f", "-s", "-", copy], { stderr: "ignore" });
+  copyFileSync(process.execPath, copy);
 
-  return { root, copy };
+  return copy;
 };
 
-/** An npm-like install: a `node` (zsh) running Codex's script, a native `codex` (sleep) in it. */
+/** An npm-like install: a `node` running Codex's script, which starts a native `codex` in it. */
 const npmInstall = () => {
-  const { root, copy: node } = copyOf("/bin/zsh", "bin/node");
+  const root = realpathSync(fakeProc());
+  const node = bunAt(root, "bin/node");
+  const native = bunAt(root, "lib/node_modules/@openai/codex-darwin-arm64/vendor/codex/codex");
   const script = join(root, "lib/node_modules/@openai/codex/bin/codex.js");
   mkdirSync(dirname(script), { recursive: true });
-  writeFileSync(script, "");
-  const native = join(root, "lib/node_modules/@openai/codex-darwin-arm64/vendor/codex/codex");
-  mkdirSync(dirname(native), { recursive: true });
-  copyFileSync("/bin/sleep", native);
-  Bun.spawnSync(["/usr/bin/codesign", "-f", "-s", "-", native], { stderr: "ignore" });
+  writeFileSync(script, startsAppServer(native));
 
-  return { node, script, native, starts: `(exec -a app-server ${native} 30) & wait` };
+  return { node, script, native };
 };
 
 /** Polls until `ps` sees an `app-server` child of `pid`: children appear only once they exec. */
@@ -80,7 +87,9 @@ const childStarted = async (pid: number) => {
       .split("\n")
       .some((line) => line.trim().startsWith(`${pid} `) && line.includes("app-server"));
 
-  for (let tries = 0; tries < 100 && !started(); tries += 1) await Bun.sleep(20);
+  const deadline = Date.now() + 10_000;
+
+  while (Date.now() < deadline && !started()) await Bun.sleep(20);
 };
 
 /** Runs `argv` as the recorded app-server and reads what would be granted. */
@@ -99,8 +108,8 @@ const granted = async (argv: ReadonlyArray<string>, launchedBy: string) => {
 // ENG-1163: on macOS Codex's fs helper re-runs its own binary under Seatbelt; unreadable, every thread failed.
 describe("the app-server's binary on macOS", () => {
   onMac("is the recorded process's own when it is the Codex the Daemon started", () => {
-    const { copy: codex } = copyOf("/bin/sleep", "codex");
-    const server = recorded([codex, "30"], codex);
+    const codex = bunAt(realpathSync(fakeProc()), "codex");
+    const server = recorded([codex, "-e", SLEEPS], codex);
 
     try {
       expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
@@ -110,31 +119,30 @@ describe("the app-server's binary on macOS", () => {
   });
 
   onMac("stays Codex's own when a command it runs carries `app-server`", async () => {
-    const { copy: codex } = copyOf("/bin/zsh", "codex");
+    const codex = bunAt(realpathSync(fakeProc()), "codex");
 
-    expect(await granted([codex, "-c", "(exec -a app-server /bin/sleep 30) & wait"], codex)).toBe(
-      codex
-    );
+    expect(await granted([codex, "-e", startsAppServer(process.execPath)], codex)).toBe(codex);
   });
 
   onMac("is the native child of an npm launcher running Codex's script", async () => {
     const npm = npmInstall();
 
-    expect(await granted([npm.node, "-c", npm.starts, npm.script], npm.script)).toBe(npm.native);
+    expect(await granted([npm.node, npm.script], npm.script)).toBe(npm.native);
   });
 
   onMac(
     "is never a Codex-named child of a parent that is no launcher of Codex's script",
     async () => {
       const npm = npmInstall();
+      const starts = `${npm.native} -e '${SLEEPS}' app-server & wait`;
 
-      expect(await granted(["/bin/zsh", "-c", npm.starts, npm.script], npm.script)).toBeNull();
+      expect(await granted(["/bin/zsh", "-c", starts, npm.script], npm.script)).toBeNull();
     }
   );
 
   onMac("is never a renamed copy the Daemon didn't start", () => {
-    const { copy: decoy } = copyOf("/bin/sleep", "codex");
-    const server = recorded([decoy, "30"], "/opt/homebrew/bin/codex");
+    const decoy = bunAt(realpathSync(fakeProc()), "codex");
+    const server = recorded([decoy, "-e", SLEEPS], "/opt/homebrew/bin/codex");
 
     try {
       expect(appServerExecutable(server.stateFile, "darwin")).toBeNull();
