@@ -610,7 +610,11 @@ describe("no raw ids outside Show raw", () => {
     ],
     [
       "E-TRACE-NONE: No traces have reached this checkout\nFix: Set up tracing in Traces (⌘5). Export to http://127.0.0.1:4318/otlp/9f2c.",
-      "Set up tracing in Traces (⌘5)",
+      "Set up tracing in Traces",
+    ],
+    [
+      "E-TRACE-OFF: Tracing is off on this host\nFix: Check Traces (⌘5) on the host and retry.",
+      "Check Traces on the host and retry.",
     ],
     ["E-NEW: Something\nFix: Call some_new_tool { a, b } again.", null],
     ["E-NEW: Something\nFix: Switch to release/2026-12 and retry.", null],

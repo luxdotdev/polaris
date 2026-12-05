@@ -5,6 +5,9 @@
 import { scrubIds } from "./ids.ts";
 import { KNOWN_FIXES } from "./knownFixes.ts";
 
+/** " (⌘5)" in a Daemon fix: renderer copy shows shortcuts through chord.ts, never typed. */
+const SHORTCUT = /\s\((?:\u2318|\u2325|\u21e7|\u2303)[^)]*\)/gu;
+
 type Rewrite = readonly [RegExp, (m: RegExpExecArray) => string];
 
 /** The Daemon's fixes that name a branch, head, tool or field, rewritten in words. */
@@ -59,7 +62,7 @@ const FIXES: ReadonlyArray<Rewrite> = [
   ],
   [/^Call vulnerability_update once with /, () => "Name each duplicate in its own update"],
   [/^Propose it with vulnerability_update /, () => "Propose dismissing it; you decide"],
-  [/^Set up tracing in Traces \(⌘5\)\./, () => "Set up tracing in Traces (⌘5)"],
+  [/^Set up tracing in Traces \(\S+\)\./, () => "Set up tracing in Traces"],
 ];
 
 // An E-INPUT fix (`mcp/inputIssues.ts`): its issues' own fixes, then the schema pointer.
@@ -74,7 +77,7 @@ export const fixInWords = (fix: string): string | null => {
     if (m !== null) return scrubIds(words(m));
   }
 
-  if (KNOWN_FIXES.has(fix)) return fix;
+  if (KNOWN_FIXES.has(fix)) return fix.replace(SHORTCUT, "");
 
   return INPUT.exec(fix)?.[1]?.trim() ?? null;
 };
