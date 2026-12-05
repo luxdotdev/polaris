@@ -7,9 +7,9 @@ owner and a Teammate. It never decides what anyone may do on a Host and is never
 CONTEXT.md's Sharing section).
 
 One Bun process serves [Better Auth](https://better-auth.com) under `/api/auth` (GitHub sign-in, the
-JWT plugin's JWKS with key rotation, Bearer sessions, the device authorization flow), a few browser
-pages (`/sign-in`, `/device`), and the Polaris API under `/v1` (an Effect `HttpApi`), on Postgres
-through Drizzle.
+JWT plugin's JWKS with key rotation, Bearer sessions, the device authorization flow, and OAuth for
+Remote Agents), a few browser pages (`/sign-in`, `/device`, `/consent`), and the Polaris API under
+`/v1` (an Effect `HttpApi`), on Postgres through Drizzle.
 
 **This README is the contract.** Daemons, Clients and Extensions code against it; change it here
 first.
@@ -20,6 +20,7 @@ first.
 |---|---|---|
 | Account Server (issuer) | `https://auth.polaris.lux.dev` | your `BETTER_AUTH_URL` |
 | Polaris Relay | `wss://relay.polaris.lux.dev/v1` | your relay ([apps/relay](../relay/README.md)) |
+| Polaris Gateway | `https://mcp.polaris.lux.dev` | your gateway ([apps/gateway](../gateway/README.md)), named in `MCP_RESOURCES` |
 | GitHub | github.com, Polaris's OAuth app | your OAuth app on github.com or GitHub Enterprise Server |
 | Postgres | Polaris's | your own |
 
@@ -32,8 +33,9 @@ trusts only the issuer pinned on each Share.
 The issuer `{iss}` is the server's origin, exactly `BETTER_AUTH_URL` (no path, no trailing slash).
 Bodies are JSON. Errors are JSON with a `_tag` (`Unauthorized` 401, `PersonNotFound` 404,
 `InviteNotFound` 404, `InviteClosed` 409, `InvalidInvite` 400, `CommitEmailNotAllowed` 400,
-`InvalidGrant` 400; a body
-that doesn't match the schema is 400).
+`InvalidGrant` 400, `InvalidResource` 400, `RemoteAgentNotFound` 404; a body
+that doesn't match the schema is 400). The OAuth endpoints under `/api/auth` answer errors as
+OAuth does (`{error, error_description}`).
 
 ### Statements
 
@@ -140,6 +142,104 @@ where `share` is `{id, title, kind: "session" | "constellation"}`, `host` is
   `ETag` also rolls over every 5 minutes so a waiting Host always holds statements with at least 10
   minutes left. Waiting requests on one instance wake at once; across instances within 5 s.
 
+### MCP OAuth for Remote Agents
+
+The Account Server is the OAuth 2.1 authorization server for the Polaris Gateway
+([ADR 0124](../../docs/adr/0124-the-polaris-gateway-reads-remote-agent-traffic.md),
+[apps/gateway](../gateway/README.md)). A Remote Agent (a cloud agent's MCP client) signs the
+person in here and gets tokens bound to one gateway's resource. The Account Server still
+decides nothing on a Host and carries no traffic: the gateway and each Host verify the token
+themselves, against the JWKS above. Each OAuth client is its own Remote Agent.
+
+It is Better Auth's `mcp()` plugin (`@better-auth/mcp`, on the OAuth provider) with `cimd()`
+(`@better-auth/cimd`, metadata profile `mcp-2026-07-28`) beside the `jwt()` plugin already
+here, which signs the tokens with the statements' keys.
+
+- **Discovery.** `GET {iss}/.well-known/oauth-authorization-server` (RFC 8414; the
+  path-inserted `/.well-known/oauth-authorization-server/api/auth` answers the same) names the
+  `authorization_endpoint`, `token_endpoint`, `revocation_endpoint` and `jwks_uri`, with
+  `issuer: {iss}`, `code_challenge_methods_supported: ["S256"]`,
+  `grant_types_supported: ["authorization_code", "refresh_token"]`,
+  `scopes_supported: ["agent", "offline_access"]` and
+  `client_id_metadata_document_supported: true`. Clients read the endpoints from it and never
+  hard-code them. The gateway's RFC 9728 document points here.
+- **Clients: Client ID Metadata Documents only.** A client's `client_id` is the HTTPS URL of
+  its metadata document, which the server fetches (bounded, no redirects to private addresses)
+  and caches. It must name `client_name` and `redirect_uris`; `client_uri` and `logo_uri` are
+  shown on the consent page. Clients are public (`token_endpoint_auth_method: "none"`) and use
+  PKCE S256. There is no dynamic client registration and no pre-registered client.
+- **The resource.** A request must name `resource` (RFC 8707), and it must be one the server
+  was configured with (`MCP_RESOURCES`; Polaris Cloud: `https://mcp.polaris.lux.dev/mcp`).
+  Tokens are issued for that resource only: no token for the Account Server's own API is ever
+  issued to an OAuth client, and a session token is never one.
+- **Signing in and consent.** `/sign-in` signs the person in with GitHub as for a device;
+  `/consent` then names the client (its `client_name`, the host of its `client_id`, its logo),
+  the gateway, and what consenting means: *this agent can start and follow agent sessions on
+  the hosts where you turned remote agents on, and <gateway host> can read what it sends and
+  receives*. Consent is asked once per client and resource, and again after it is removed.
+- **Access token.** An EdDSA JWT, header `typ: "at+jwt"` and the signing key's `kid`, valid
+  **15 minutes** (`accessTokenExpiresIn: 900`):
+
+  ```json
+  {
+    "iss": "https://auth.polaris.lux.dev",
+    "aud": "https://mcp.polaris.lux.dev/mcp",
+    "sub": "<personId>",
+    "azp": "https://claude.ai/oauth/polaris-client.json",
+    "client_name": "Claude",
+    "scope": "agent offline_access",
+    "iat": 1794862973,
+    "exp": 1794863873,
+    "jti": "<random>"
+  }
+  ```
+
+  `iss` is the issuer exactly, as in a statement, and `sub` the same person ID. `azp` is the
+  client id and `client_name` its display name when the token was issued (a custom claim, so
+  a Host names the agent without fetching anything). `scope` holds `agent`. It carries no
+  login, email or commit email. `@polaris/protocol`'s `RemoteAgentTokenClaims` is this shape.
+- **Refresh token.** Opaque, 30 days, rotated on every use (a rotated one is honoured for 30 s
+  more, for a client that retries), issued with `offline_access`. It dies when the person
+  removes the agent, signs out everywhere or deletes the Account.
+- **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
+  `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
+  token as a statement (no `cnf`).
+
+#### The registration token
+
+A Desktop App registers Hosts with a gateway. It must not hand the gateway its session token,
+so it asks for a token only the gateway's Host registry accepts:
+
+`POST /v1/remote-agents/registration {resource}` with the Bearer session token gives `{jwt}`:
+an EdDSA JWT, header `typ: "polaris-registration+jwt"`, valid 5 minutes, with `iss`,
+`aud` = `resource`, `sub` = the person ID and `scope: "hosts"`
+(`GatewayRegistrationClaims`). `resource` must be one of `MCP_RESOURCES`, else 400
+`InvalidResource`. No Host admits it and `/mcp` refuses it.
+
+#### Remote Agents
+
+What the Desktop App's Settings › Accounts lists and revokes, with the Bearer session token:
+
+| | Request | Response |
+|---|---|---|
+| `GET /v1/remote-agents` | | `[{agentId, clientId, name, uri, logoUri, resource, scopes, connectedAt, lastUsedAt}]`, newest use first |
+| `DELETE /v1/remote-agents/{agentId}` | | 204 |
+| `POST /v1/remote-agents/registration` | `{resource}` | `{jwt}` |
+
+- One entry per consent: a client the person let in, for one resource. `agentId` is the
+  consent's opaque ID; `clientId` is the metadata document URL (the token's `azp`), which a
+  Host shows beside the sessions that agent started; `name`, `uri` and `logoUri` are the
+  client's metadata as last fetched (`uri` and `logoUri` may be `null`).
+- `connectedAt` is when the person consented; `lastUsedAt` when a token was last issued to it
+  (`null` before the first), so at most 15 minutes behind its real use.
+- `DELETE` removes the consent and every refresh token of that client for that person, then
+  answers 204; an unknown or someone else's `agentId` is 404 `RemoteAgentNotFound`. The agent's
+  last access token still verifies until its `exp`, so the agent is cut off on every Host
+  **within 15 minutes**; turning the route off on a Host cuts it there at once. Connecting
+  again asks for consent again.
+- Signing out everywhere, revoking the session the consent was given in, or deleting the
+  person removes its agents the same way.
+
 ## Running it
 
 ### Configuration
@@ -153,6 +253,7 @@ where `share` is `{id, title, kind: "session" | "constellation"}`, `host` is
 | `GITHUB_URL`, `GITHUB_API_URL` | no | GitHub Enterprise Server: `https://git.example.com` and `https://git.example.com/api/v3`. Default github.com. |
 | `PORT` | no | Default 3000. |
 | `TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to call Better Auth from a browser. |
+| `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`. Unset turns MCP OAuth and the Remote Agents API off (404). |
 
 ### A GitHub OAuth app
 

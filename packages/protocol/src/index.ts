@@ -68,6 +68,8 @@ export * from "./shareGrants.ts";
 
 export * from "./remoteAccess.ts";
 
+export * from "./remoteAgents.ts";
+
 export * from "./restart.ts";
 
 export * from "./linkedDevices.ts";

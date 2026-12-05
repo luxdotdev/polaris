@@ -83,6 +83,13 @@ export const Capability = Schema.Literals([
    */
   "shares.contributor",
   /**
+   * Remote Agents (ADR 0124): `remoteAgents.*`, and the `RemoteAgentRpcs` group a Polaris
+   * Gateway calls over the relay. Advertised only when the Daemon serves them.
+   */
+  "remote-agents",
+  /** A Client announces it when it decodes the `RemoteAgent` Actor and Starter; others read `Client` and `User`. */
+  "actor.remote-agent",
+  /**
    * Comments (ADR 0113): `AddComment`, `EditComment`, `ResolveComment`, `ReopenComment`, the
    * `Comment*` events, `SendFeedback.commentIds`, `Turn.commentIds` and the session snapshot's
    * `comments`. Needed on both sides: a Client without it is sent none of them.
