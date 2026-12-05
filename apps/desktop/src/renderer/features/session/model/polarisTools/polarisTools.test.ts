@@ -396,10 +396,164 @@ describe("history tools", () => {
       ].join("\n"),
     });
 
-    expect(line(view)).toBe("Read Fix the flaky test's last 1 Turn");
+    expect(line(view)).toBe("Read Fix the flaky test · last 1 Turn");
+    expect(view.reply).toBeNull();
     expect(view.sessions).toEqual([{ id: "s-abc", title: "Fix the flaky test" }]);
     expect(view.well?.kind === "turns" ? view.well.turns.map((t) => t.reply) : []).toEqual([
       "The race is gone.",
     ]);
+  });
+
+  test("read_history by id names the session, never its id, and opens it as Open session", () => {
+    const id = "session_bfc65d59-a3cc-4d58-bc1f-b53482b0b4d7";
+
+    const view = call("mcp__polaris__read_history", `{"session":"${id}","turns":1}`, {
+      text: `Session ${id}\nNext: Continue with what you found.`,
+    });
+
+    expect(view.subject).toEqual({ text: "bfc65d59", mono: true, session: id });
+    expect(view.sessions).toEqual([{ id, title: null }]);
+    expect(view.reply).toBeNull();
+  });
+});
+
+describe("no raw ids outside Show raw", () => {
+  const attempt = "mcp:e531f023593d6dc1738e4c1a9b2f5d7e8a0c3b6d:G:attempt";
+
+  test.each([
+    [`E-REVISION: Attempt ${attempt} is at revision 3`, "attempt changed"],
+    [`E-REVIEW: Attempt ${attempt} has no Claim to review`, "no Claim to review"],
+    [
+      `E-REVISION: Attempt ${attempt}'s Claim changed at revision 6; it now claims 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d`,
+      "its Claim changed; it now claims 3f9c2e1",
+    ],
+    [
+      "E-MERGE-CONFLICT: Merging polaris/0b1e/G-x at 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d into main conflicts in DESIGN.md; nothing was merged",
+      "merge conflicts in DESIGN.md",
+    ],
+    [`E-TASK-ACTIVE: Task G has active Attempt ${attempt}`, "already has an active Attempt"],
+  ])("a refusal says what was wrong without its refs (%s)", (finding, detail) => {
+    const view = call(
+      "mcp__polaris__review",
+      '{"task":"G","action":{"_tag":"Accept"}}',
+      {
+        text: `${finding}\nFix: Read status.\nRevision: 4\nNext: Apply these fixes and retry.`,
+      },
+      "failed"
+    );
+
+    expect(line(view)).toBe(`Didn't accept G ${detail}`);
+    expect(view.refusal?.message).not.toContain("mcp:");
+    expect(view.raw.output).toContain(finding);
+  });
+
+  test.each([
+    [
+      'Error: MCP error -32602: Input validation error: Invalid arguments for tool claim: [\n  {"code":"invalid_type","path":["claim"],"message":"Invalid input: expected object, received undefined"}\n]',
+      "invalid input: claim: expected object, received undefined",
+    ],
+    ["InputValidationError: JSON parse failed (7509 bytes)", "the input wasn't valid JSON"],
+    ["Error: Schema validation failed", "the input didn't match the tool's schema"],
+  ])("a Harness's own failure in words (%s)", (text, detail) => {
+    const view = call("mcp__polaris__claim", "{}", { text }, "failed");
+
+    expect(view.detail).toEqual([{ text: detail }]);
+  });
+
+  test("a session a worker runs in reads by its short id until the Host names it", () => {
+    const id = "40aafec7-69a2-42a1-a939-717f22e7b557";
+
+    const view = call(
+      "mcp__polaris__dispatch",
+      `{"tasks":[{"taskId":"G4","worker":{"session":"${id}"}}]}`
+    );
+
+    expect(view.detail).toEqual([
+      { text: "in its session" },
+      { text: "40aafec7", mono: true, session: id },
+    ]);
+  });
+
+  test("Codex's reply wrapped as JSON in a text block reads as Polaris's reply", () => {
+    const inner = JSON.stringify({
+      content: [
+        {
+          type: "text",
+          text: "E-TARGET: Task P1 has no active worker\nFix: Choose an active peer from status.",
+        },
+      ],
+    });
+
+    const view = call(
+      "polaris.message",
+      '{"to":"P1","text":"hi"}',
+      { json: JSON.stringify({ content: [{ type: "text", text: inner }] }) },
+      "failed"
+    );
+
+    expect(line(view)).toBe("Didn't message P1 no active worker");
+  });
+
+  test.each([
+    [
+      "logbook_read",
+      '{"task":"B2"}',
+      "Logbook · B2 · cursor 812\nEntries (3):\nNext: pass since: 812",
+      "Read B2's Logbook",
+      "3 entries",
+    ],
+    [
+      "daemon_logs",
+      '{"lines":40,"stream":"stderr"}',
+      "boot\nNext: Inspect.",
+      "Read the Daemon's logs last 40 lines · stderr",
+      null,
+    ],
+    [
+      "query",
+      '{"source":"app","sql":"select 1"}',
+      "1 row · 4 ms · query q_0a1b2c3d",
+      "Queried app select 1",
+      "1 row · 4 ms",
+    ],
+    [
+      "settings",
+      '{"verb":"get","key":"constellation.inspector"}',
+      '{"key":"constellation.inspector"}',
+      "Read the setting constellation.inspector",
+      null,
+    ],
+    [
+      "traces",
+      '{"status":"error"}',
+      "All turns · 12 traces",
+      "Listed traces errors only",
+      "12 traces",
+    ],
+    [
+      "send_request",
+      '{"method":"POST","url":"http://localhost:3000/api"}',
+      "HTTP 201 Created · 34 ms",
+      "Sent POST http://localhost:3000/api",
+      "201 Created · 34 ms",
+    ],
+  ])("%s has its own row, its reply's ids in Show raw", (tool, input, text, expected, caption) => {
+    const view = call(`mcp__polaris__${tool}`, input, { text });
+
+    expect(line(view)).toBe(expected);
+    expect(view.caption).toBe(caption);
+    expect(view.reply).toBeNull();
+  });
+
+  test("sessions' start opens the session it started, by title, never its id", () => {
+    const id = "session_5653255b-b633-40b5-a536-4addd0e1f2a3";
+
+    const view = call("mcp__polaris__sessions", '{"verb":"start","prompt":"Fix the flaky test"}', {
+      text: `Session ${id}: start accepted.`,
+    });
+
+    expect(line(view)).toBe("Started a session “Fix the flaky test”");
+    expect(view.sessions).toEqual([{ id, title: null }]);
+    expect(view.reply).toBeNull();
   });
 });

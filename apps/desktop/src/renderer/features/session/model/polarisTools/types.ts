@@ -14,6 +14,8 @@ export interface Segment {
   readonly hue?: string;
   /** A Severity: drawn as its badge, `text` being its label (rule/severity-is-a-badge). */
   readonly severity?: Severity;
+  /** A session id or worker ref: shown as the session's title where the row's Host knows it. */
+  readonly session?: string;
 }
 
 /** A Vulnerability a well lists: id, Severity badge (none when the reply didn't say), title. */
@@ -89,7 +91,8 @@ export type Well =
 /** A session a history row names, which opens from it. */
 export interface SessionRef {
   readonly id: string;
-  readonly title: string;
+  /** Its title from the call's reply; null when only the Host's record can name it. */
+  readonly title: string | null;
 }
 
 /** A session `sessions` listed, or a match `search_history` found: where, then what. */

@@ -40,6 +40,8 @@ export interface SessionSpec {
   readonly id: string;
   readonly state: SessionState;
   readonly createdAt?: string;
+  /** The session's title; its id when absent. */
+  readonly title?: string;
   /** A Constellation worker's session, as the Daemon marks it. */
   readonly worker?: boolean;
 }
@@ -77,7 +79,7 @@ export const hostModel = (workspaces: ReadonlyArray<WorkspaceSpec>): HostModel =
               id: SessionId.make(s.id),
               workspaceId: WorkspaceId.make(w.id),
               harness: "claude",
-              title: s.id,
+              title: s.title ?? s.id,
               cwd: `/code/${w.id}`,
               worktreeId: null,
               state: s.state,

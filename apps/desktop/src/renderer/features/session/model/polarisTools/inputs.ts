@@ -180,3 +180,64 @@ export const decodeInput = <S extends Schema.Decoder<object>>(
   schema: S,
   item: ToolCallItem
 ): S["Type"] => Option.getOrElse(Schema.decodeUnknownOption(schema)(item.input), () => ({}));
+
+/** `sessions`: list by default; start, send and stop act on a session (`mcp/sessions/control.ts`). */
+export const SessionsActInput = Schema.Struct({
+  verb: opt(Str),
+  sessionId: opt(Str),
+  prompt: opt(Str),
+  harness: opt(Str),
+});
+
+export const LogbookReadInput = Schema.Struct({ task: opt(Str), since: opt(Schema.Number) });
+
+export const LogbookNoteInput = Schema.Struct({ task: opt(Str), text: opt(Str) });
+
+export const DaemonLogsInput = Schema.Struct({ lines: opt(Schema.Number), stream: opt(Str) });
+
+export const DataInput = Schema.Struct({
+  source: opt(Str),
+  table: opt(Str),
+  sql: opt(Str),
+  reason: opt(Str),
+});
+
+export const TracesInput = Schema.Struct({
+  turn: opt(Schema.Union([Schema.Number, Str])),
+  route: opt(Str),
+  service: opt(Str),
+  status: opt(Str),
+  id: opt(Str),
+  trace: opt(Str),
+  span: opt(Str),
+  name: opt(Str),
+  seconds: opt(Schema.Number),
+  until: opt(Str),
+  sinceMinutes: opt(Schema.Number),
+});
+
+export const SettingsInput = Schema.Struct({
+  verb: opt(Str),
+  key: opt(Str),
+  value: opt(Schema.Unknown),
+});
+
+export const OriginsInput = Schema.Struct({ path: opt(Str), lines: opt(Str), commit: opt(Str) });
+
+export const SendRequestInput = Schema.Struct({
+  method: opt(Str),
+  url: opt(Str),
+  file: opt(Str),
+  name: opt(Str),
+});
+
+export const DocsInput = Schema.Struct({ question: opt(Str), page: opt(Str) });
+
+export const ProfileInput = Schema.Struct({
+  command: List(Str),
+  process: opt(Schema.Number),
+  attach: opt(Schema.Number),
+  id: opt(Str),
+});
+
+export const ImportInput = Schema.Struct({ path: opt(Str) });

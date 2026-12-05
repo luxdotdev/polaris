@@ -13,6 +13,19 @@ export const SessionTargetContext = createContext<SessionTarget | null>(null);
 
 export const useSessionTarget = (): SessionTarget | null => useContext(SessionTargetContext);
 
+/** A session's title on the row's own Host; null outside a session or when the Host has none. */
+export const useSessionTitle = (id: string | undefined): string | null => {
+  const target = useSessionTarget();
+
+  return useApp((s) => {
+    if (target === null || id === undefined) return null;
+
+    const title = s.hostModels[target.hostKey]?.sessions.get(SessionId.make(id))?.session.title;
+
+    return title === undefined || title === "" ? null : title;
+  });
+};
+
 /** Opens a session the row names on the row's own Host; null outside a session. */
 export const useOpenSession = (): ((id: string) => void) | null => {
   const target = useSessionTarget();

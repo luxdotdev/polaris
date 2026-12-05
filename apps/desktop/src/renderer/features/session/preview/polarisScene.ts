@@ -51,6 +51,85 @@ const TRANSCRIPT = [
   "Next: Steer with message, or review its Claim when it arrives.",
 ].join("\n");
 
+const ATTEMPT = "mcp:e531f023593d6dc1738e4c1a9b2f5d7e8a0c3b6d:G:attempt";
+
+const WORKER = "40aafec7-69a2-42a1-a939-717f22e7b557";
+
+type Call = (
+  id: string,
+  name: string,
+  input: string,
+  output: RecordedOutput,
+  status?: Status
+) => TurnItem;
+
+/** ENG-1160's calls, each of which once showed an id, a raw name or JSON on its row. */
+const idCalls = (call: Call) => [
+  call(
+    "f1",
+    "mcp__polaris__review",
+    '{"task":"G","revision":3,"action":{"_tag":"Accept","mergedHead":"3f9c2e1aa4b5c6d7e8f9"}}',
+    refused(
+      "E-REVISION",
+      `Attempt ${ATTEMPT} is at revision 3`,
+      "Read status and review the current Attempt.",
+      41
+    ),
+    "failed"
+  ),
+  call(
+    "f2",
+    "mcp__polaris__dispatch",
+    `{"tasks":[{"taskId":"G4","worker":{"session":"${WORKER}"}}]}`,
+    recorded("Dispatch recorded.", 42)
+  ),
+  call(
+    "f3",
+    "mcp__polaris__read_history",
+    '{"session":"s-items","turns":1}',
+    "Session s-items\n## Turn 3 · completed · started 2026-12-05T09:12:00Z\nAssistant: The rows read in glossary words now.\nNext: Continue with what you found."
+  ),
+  call(
+    "f4",
+    "mcp__polaris__logbook_read",
+    '{"task":"B2"}',
+    "Logbook · B2 · cursor 812\nAttempts:\nB2 Attempt 1 (a-b2) · dispatched · working · from #700\nEntries (3):\nNext: pass since: 812 to read only what follows."
+  ),
+  call(
+    "f5",
+    "mcp__polaris__daemon_logs",
+    '{"lines":40,"stream":"stderr"}',
+    "12:04:11 engine: Turn 4 completed\n12:04:12 mcp: claim recorded\nNext: Inspect the relevant view or recent log lines."
+  ),
+  call(
+    "f6",
+    "mcp__polaris__sessions",
+    '{"verb":"start","prompt":"Lead the usability constellation","placement":{"_tag":"ExistingWorktree","path":"/code/polaris"}}',
+    "Error: Schema validation failed",
+    "failed"
+  ),
+  call(
+    "f7",
+    "mcp__polaris__query",
+    '{"source":"app","sql":"select id, state from sessions where state = \'idle\'"}',
+    "4 rows · 6 ms · query q_7c1e2a90\nid (text)  state (text)"
+  ),
+  call("f8", "mcp__polaris__traces", '{"route":"/api/*","status":"error"}', "All turns · 3 traces"),
+  call(
+    "f9",
+    "mcp__polaris__settings",
+    '{"verb":"set","key":"constellation.inspector","value":{"harness":"codex"}}',
+    '{"key":"constellation.inspector","value":{"harness":"codex"}}'
+  ),
+  call(
+    "f10",
+    "mcp__polaris__claim",
+    "{}",
+    "InputValidationError: JSON parse failed (7509 bytes)",
+    "failed"
+  ),
+];
+
 export const polarisTools = (): SessionModel => {
   const s = session("s-polaris", { title: "Constellations v1" });
 
@@ -191,6 +270,7 @@ export const polarisTools = (): SessionModel => {
           )
         ),
       ]),
+      view(turn(s.id, 8, "Check the Lead's tools read in words", "completed"), [...idCalls(call)]),
       view(turn(s.id, 9, "Sweep sign-in and sessions", "working"), [
         ...vulnerabilityCalls(call),
         call("w11", "polaris.wait_for_command", '{"timeoutSeconds":45}', null, "running"),
