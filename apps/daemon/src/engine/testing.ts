@@ -31,7 +31,6 @@ import {
   Checkpoints,
   HarnessRegistry,
   ReviewCheckoutGit,
-  WorkspaceTrust,
   type WorktreeInfo,
   WorktreeTracker,
 } from "../services.ts";
@@ -308,18 +307,12 @@ export const makeFakes = (): Fakes => ({
   attachments: new Map(),
 });
 
-/** No Workspace is trusted; Review fetch tests over real Trust records use `workspaceTrustLayer`. */
-export const untrustedWorkspaces = Layer.succeed(WorkspaceTrust)({
-  trusted: () => Effect.succeed(false),
-});
-
 export const fakeServices = (
   fakes: Fakes,
   drivers: ReadonlyArray<FakeDriver>,
   suggestedRepliesPath: string = join(tempDir(), "suggested-replies.json")
 ) =>
   Layer.mergeAll(
-    untrustedWorkspaces,
     SuggestedReplyPreference.layer(suggestedRepliesPath),
     Layer.succeed(Checkpoints)({
       capture: ({ sessionId, turnId, label }) =>
@@ -423,8 +416,6 @@ export const engineLayer = (options: {
   readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
   /** Default: `pendingReviewCheckoutGit`. */
   readonly reviewCheckoutGit?: Layer.Layer<ReviewCheckoutGit>;
-  /** Default: `untrustedWorkspaces`. */
-  readonly workspaceTrust?: Layer.Layer<WorkspaceTrust>;
   /** Default: the fake, which writes no refs; `CheckpointsLive` snapshots real repositories. */
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
@@ -474,7 +465,6 @@ export const engineLayer = (options: {
 
   return Engine.layer.pipe(
     Layer.provideMerge(store),
-    Layer.provide(options.workspaceTrust ?? Layer.empty),
     Layer.provide(options.checkpoints ?? Layer.empty),
     Layer.provide(
       options.checkpoints === undefined ? services : Layer.merge(services, options.checkpoints)

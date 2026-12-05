@@ -92,7 +92,6 @@ import {
   HostAddressStreams,
 } from "../browser/index.ts";
 import { configuredGatewayPort } from "../gateway/index.ts";
-import { workspaceTrustLayer } from "./workspaceTrust.ts";
 import {
   armShutdownDeadline,
   armShutdownGrace,
@@ -178,11 +177,7 @@ const harnesses = HarnessRegistryLive.pipe(
  */
 export const dataServices = lazyData;
 
-const traceWorkspaceTrust = Layer.suspend(() => workspaceTrustLayer(paths().root));
-
-export const traceServices = lazyTraces.pipe(
-  Layer.provide(Layer.merge(ReviewerPolicyLive, traceWorkspaceTrust))
-);
+export const traceServices = lazyTraces.pipe(Layer.provide(ReviewerPolicyLive));
 
 /** The Engine, and the Polaris fallback for Suggested Replies, loaded once they're on (ENG-886). */
 const engine = lazySuggestedReplies.pipe(Layer.provideMerge(Engine.layer));
@@ -202,7 +197,6 @@ export const engineServices = Layer.mergeAll(
       CheckpointsLive,
       WorktreeTrackerLive,
       ReviewCheckoutGitLive,
-      traceWorkspaceTrust,
       AttachmentStoreLive(),
       TerminalsDaemonLive,
       ReviewerPolicyLive,
