@@ -1002,6 +1002,19 @@ module constellations {
     }
   }
 
+  // `quint run --step=deliveryStep`: a question queued for the Lead and delivered, plain or steered;
+  // the full `step` has too many options to reach a steered delivery in 3000 traces.
+  action deliveryStep = {
+    nondet t = TASKS.oneOf()
+    nondet s = SESSIONS.oneOf()
+    nondet id = IDS.oneOf()
+    nondet a = view.attempts.indices().union(Set(-1)).oneOf()
+    any {
+      plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
+      start(t, s, latest(view, t)), ask(a, id), deliver, deliverSteered,
+    }
+  }
+
   // `quint run --step=heldStep`: a message held for a Task's next Attempt (ENG-1145), routed when
   // it starts and delivered, so `witnessHeldDelivered` stays covered.
   action heldStep = {

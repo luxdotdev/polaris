@@ -56,8 +56,6 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
       "witnessAccepted",
       "witnessGate",
       "witnessHandover",
-      "witnessDelivery",
-      "witnessSteeredDelivery",
       "witnessAudit",
       "witnessSlotAudit",
       "witnessRelay",
@@ -70,6 +68,8 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
     step: "inspectionStep",
     witnesses: ["witnessInspection", "witnessInspectorAccept", "witnessInspectorSendBack"],
   },
+  // `step` has too many options to reach a steered delivery in 3000 traces.
+  { step: "deliveryStep", witnesses: ["witnessDelivery", "witnessSteeredDelivery"] },
   // `step` reached recovery in 1 of 3000 traces; its own step keeps it covered (ENG-352).
   { step: "recoveryStep", witnesses: ["witnessRecovery"] },
   // A held message needs a settled Attempt, a message, a retry and a delivery in a row (ENG-1145).
