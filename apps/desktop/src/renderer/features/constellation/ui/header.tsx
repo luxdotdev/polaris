@@ -34,24 +34,30 @@ export const Header = (props: HeaderProps) => {
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2"
       data-testid="constellation-header"
     >
-      <ConstellationMark />
-      <h2 className="text-heading-sm text-text-strong min-w-0 shrink truncate">{c.name}</h2>
-      <span className="text-body text-text-subtle shrink-0" data-testid="constellation-state">
-        {ledBy} · {c.state}
-        {c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}
-      </span>
-      {empty ? null : <ProgressStrip segments={segments} />}
-      {/* Stats and the selector wrap as one, so the selector stays at the end of Stats' row. */}
-      <span className="flex min-w-0 flex-1 items-center gap-3">
-        {empty ? null : (
-          <StatsPopover
-            hostKey={props.hostKey}
-            record={record}
-            open={props.statsOpen}
-            onOpenChange={props.onStatsOpen}
-          />
-        )}
-        <span className="ml-auto flex min-w-0">
+      {/* One row at any width: the name and its state truncate so Stats and the selector stay whole. */}
+      <span
+        className="flex min-w-0 basis-full items-center gap-3"
+        data-testid="constellation-title"
+      >
+        <ConstellationMark />
+        <h2 className="text-heading-sm text-text-strong min-w-12 shrink truncate">{c.name}</h2>
+        <span
+          className="text-body text-text-subtle min-w-0 shrink-[2] truncate"
+          data-testid="constellation-state"
+        >
+          {ledBy} · {c.state}
+          {c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}
+        </span>
+        {empty ? null : <ProgressStrip segments={segments} />}
+        <span className="ml-auto flex shrink-0 items-center gap-3">
+          {empty ? null : (
+            <StatsPopover
+              hostKey={props.hostKey}
+              record={record}
+              open={props.statsOpen}
+              onOpenChange={props.onStatsOpen}
+            />
+          )}
           <ConstellationPicker {...props.picker} shownId={c.id} />
         </span>
       </span>

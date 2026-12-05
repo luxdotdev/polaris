@@ -1,14 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { DomainEvent, ExitCondition, LoopReading, Task, TaskId } from "@polaris/protocol";
-import { constellationOf, task } from "../../preview/graph.ts";
+import {
+  Attempt,
+  type AttemptState,
+  DomainEvent,
+  ExitCondition,
+  Loop,
+  LoopReading,
+  LoopRound,
+  Task,
+  TaskId,
+} from "@polaris/protocol";
+import { attempt, constellationOf, task } from "../../preview/graph.ts";
 import { loopCappedRecord, loopExitedRecord, loopRunningRecord } from "../../preview/loops.ts";
 import { plainFacts } from "../facts.ts";
 import { applyEnvelopes, merged, startedRecord } from "../fold.ts";
 import { railKey } from "../keys.ts";
-import { buildRail, DEFAULT_RAIL, type ParentRow, type RailRow } from "../rail.ts";
+import { buildRail, DEFAULT_RAIL, parentFold, type ParentRow, type RailRow } from "../rail.ts";
 import type { TaskRow } from "../task.ts";
 import type { ConstellationRecord } from "../types.ts";
-import { readingView } from "./view.ts";
+import { loopView, readingView } from "./view.ts";
 
 const E = DomainEvent.cases;
 
@@ -28,8 +38,73 @@ const base = (record: ConstellationRecord, round: number) => ({
   at: "2026-12-04T16:28:00Z",
 });
 
-const rail = (record: ConstellationRecord, rounds?: ReadonlyMap<string, number>) =>
-  buildRail(record, plainFacts(), { ...DEFAULT_RAIL, rounds: rounds ?? new Map() });
+const rail = (
+  record: ConstellationRecord,
+  rounds?: ReadonlyMap<string, number>,
+  open: ReadonlyArray<string> = []
+) =>
+  buildRail(record, plainFacts(), {
+    ...DEFAULT_RAIL,
+    rounds: rounds ?? new Map(),
+    folds: new Map(open.map((id) => [parentFold(id), true])),
+  });
+
+const taskRows = (rows: ReadonlyArray<RailRow>) =>
+  rows.filter((r): r is TaskRow => r.kind === "task");
+
+const LINT = ExitCondition.cases.Command.make({ command: "bun run lint" });
+
+const round = (n: number, reading: LoopReading | null) =>
+  new LoopRound({
+    round: n,
+    startedAt: `2026-12-04T1${4 + n}:00:00Z`,
+    reading,
+    met: reading === null ? null : false,
+    checkedAt: reading === null ? null : `2026-12-04T1${4 + n}:30:00Z`,
+    after: null,
+  });
+
+/** L1 → P → T and P → F2 (Round 2's fix Task), in Round 2: T was accepted in Round 1. */
+const nestedRecord = () => {
+  const tried = (taskId: string, state: AttemptState, n: number) =>
+    new Attempt(merged(attempt({ taskId, state, minutes: 60 - n * 20, n }), { round: n }));
+
+  const errors = LoopReading.cases.Command.make({
+    command: "bun run lint",
+    exitCode: 1,
+    summary: "3 errors",
+    count: 3,
+  });
+
+  const loop = new Loop({
+    taskId: L1,
+    until: LINT,
+    cap: 4,
+    round: 2,
+    status: "running",
+    rounds: [round(1, errors), round(2, null)],
+    endedBy: null,
+    endedReason: null,
+    handedUpAt: null,
+    handedUpReason: null,
+  });
+
+  const declared = { loop: { until: LINT, cap: 4 } };
+
+  return startedRecord(
+    constellationOf({
+      tasks: [
+        new Task(merged(task({ id: "L1", title: "Lint until clean" }), declared)),
+        task({ id: "P", title: "Lint the jobs", parent: "L1" }),
+        task({ id: "T", title: "Fix jobs/", parent: "P" }),
+        new Task(merged(task({ id: "F2", title: "Fix the queue", parent: "P" }), { round: 2 })),
+      ],
+      attempts: [tried("T", "accepted", 1), tried("T", "working", 2), tried("F2", "working", 2)],
+      loops: [loop],
+    }),
+    10
+  );
+};
 
 const loopRow = (rows: ReadonlyArray<RailRow>) => {
   const row = rows.find((r): r is ParentRow => r.kind === "parent" && r.task.id === "L1");
@@ -46,6 +121,15 @@ const children = (rows: ReadonlyArray<RailRow>) => {
   const end = rows.findIndex((r, n) => n > at && (r.kind !== "task" || r.tree.depth <= depth));
 
   return rows.slice(at + 1, end).filter((r): r is TaskRow => r.kind === "task");
+};
+
+/** The running fixture's Loop with a cap of 50 Rounds. */
+const running50 = () => {
+  const loop = loopRunningRecord().constellation.loops?.[0];
+
+  if (loop === undefined) throw new Error("the fixture has a Loop");
+
+  return merged(loop, { cap: 50 });
 };
 
 const states = (rows: ReadonlyArray<TaskRow>) =>
@@ -97,6 +181,13 @@ describe("the Loop fold", () => {
 
     expect(loop).toMatchObject({ status: "running", round: 6, cap: 6, handedUpAt: null });
     expect(raised.constellation.tasks.find((t) => t.id === "L1")?.loop?.cap).toBe(6);
+  });
+
+  test("a status is the one its event names: a raised cap alone leaves a capped Loop stopped", () => {
+    const capped = loopCappedRecord();
+    const raised = fold(capped, [E.LoopCapRaised.make({ ...base(capped, 5), cap: 6, by: "user" })]);
+
+    expect(raised.constellation.loops?.[0]).toMatchObject({ status: "capped", cap: 6, round: 5 });
   });
 
   test("a plan that declares a Loop opens its Round 1", () => {
@@ -174,6 +265,73 @@ describe("a Loop on the rail", () => {
     expect(loop.note).toMatch(/^Round 1 · \d\d:\d\d to \d\d:\d\d · 6 attempts$/);
     expect(loop.aside).toBe("at the end of round 1");
     expect(loop.pips).toEqual(["shown", "run", "run", "left", "left"]);
+  });
+
+  test("a new Round reads its children as the Daemon projects them: one with no deps is ready", () => {
+    const capped = loopCappedRecord();
+
+    const next = fold(capped, [
+      E.LoopCapRaised.make({ ...base(capped, 5), cap: 6, by: "user" }),
+      E.LoopRoundStarted.make(base(capped, 6)),
+    ]);
+
+    expect(states(children(rail(next).rows))).toEqual({ S1: "ready", S2: "ready", C1: "ready" });
+  });
+
+  test("an earlier Round reaches Tasks nested under the Loop's children", () => {
+    const record = nestedRecord();
+
+    expect(states(taskRows(rail(record, undefined, ["P"]).rows))).toEqual({
+      T: "working",
+      F2: "working",
+    });
+    expect(states(taskRows(rail(record, new Map([["L1", 1]]), ["P"]).rows))).toEqual({
+      T: "done",
+    });
+  });
+
+  test("an ended Loop keeps its stepper, who ended it, and its earlier Rounds", () => {
+    const running = loopRunningRecord();
+
+    const ended = fold(running, [
+      E.LoopEnded.make({ ...base(running, 3), by: "user", reason: null }),
+    ]);
+
+    const { loop } = loopRow(rail(ended).rows);
+
+    expect(loop).toMatchObject({
+      status: "ended",
+      state: { word: "ended", tone: "faint", detail: "in round 3" },
+      note: "Ended by you in round 3",
+      actions: [],
+    });
+    expect(loopRow(rail(ended, new Map([["L1", 1]])).rows).loop).toMatchObject({
+      shown: 1,
+      earlier: true,
+    });
+  });
+
+  test("a long Loop's stepper draws at most seven pips around the shown Round", () => {
+    const loop = running50();
+
+    expect(loopView(loop, undefined, [])).toMatchObject({
+      pips: ["run", "run", "shown", "left", "left", "left", "left"],
+      elided: { before: false, after: true },
+    });
+    expect(loopView(merged(loop, { round: 30 }), 25, [])).toMatchObject({
+      pips: ["run", "run", "run", "shown", "run", "run", "run"],
+      elided: { before: true, after: true },
+    });
+  });
+
+  test("an exited long Loop names the Rounds it didn't need as a range", () => {
+    const exited = loopExitedRecord().constellation.loops?.[0];
+
+    if (exited === undefined) throw new Error("the fixture has a Loop");
+
+    expect(loopView(merged(exited, { cap: 50 }), undefined, []).aside).toMatch(
+      /^rounds 4 to 50 not needed · \d\d:\d\d$/
+    );
   });
 
   test("stopped at its cap: neutral, waiting on the lead, with Raise cap and End loop", () => {

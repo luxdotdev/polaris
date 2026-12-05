@@ -104,19 +104,28 @@ type LoopBase = Pick<
   "constellationId" | "revision" | "taskId" | "at"
 >;
 
-/** A Loop command as the decider commits it: raising the cap starts the next Round. */
-const loopEvents = (action: LoopAction, base: LoopBase, round: number): ReadonlyArray<Event> =>
-  Match.value(action).pipe(
+/** The events the Daemon commits for `action`; a cap raised from a stop starts the next Round. */
+const loopEvents = (
+  action: LoopAction,
+  base: LoopBase,
+  loop: { readonly round: number; readonly status: string }
+): ReadonlyArray<Event> => {
+  const { round } = loop;
+
+  return Match.value(action).pipe(
     Match.tagsExhaustive({
       End: ({ reason }) => [E.LoopEnded.make({ ...base, round, by: "user", reason })],
       RaiseCap: ({ cap }) => [
         E.LoopCapRaised.make({ ...base, cap, by: "user" }),
-        E.LoopRoundStarted.make({ ...base, revision: base.revision + 1, round: round + 1 }),
+        ...(loop.status === "capped"
+          ? [E.LoopRoundStarted.make({ ...base, revision: base.revision + 1, round: round + 1 })]
+          : []),
       ],
       Recheck: () => [E.LoopRecheckRequested.make({ ...base, round, by: "user" })],
       HandUp: ({ reason }) => [E.LoopHandedUp.make({ ...base, round, reason })],
     })
   );
+};
 
 /** `unmerged`: Accept is refused as if the Lead's branch lacked the claimed head. */
 export const fakeClient = (
@@ -262,7 +271,7 @@ export const fakeClient = (
         at,
       };
 
-      commit(hostKey, loopEvents(input.action, base, loop.round));
+      commit(hostKey, loopEvents(input.action, base, loop));
 
       return ok("Loop updated");
     },

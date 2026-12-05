@@ -3,6 +3,7 @@
  * Screenshots of the Constellation tab on fixtures (`#constellation/<scene>`) at 1440×900
  * against Paper C1–C9, Moonlit, Midnight and light, and every density; `--frames` scrolls the
  * 128-Task scene. The completed scene also shoots its card alone at 1440, 900 and 2560 wide.
+ * Every shot checks the header's title row: Stats sits whole on it, inside the panel.
  *
  *   node scripts/constellationTabScreens.ts --out <dir> [--build] [--scenes lead,focus] [--frames]
  */
@@ -164,6 +165,28 @@ const frames = async (page: Page) => {
   console.log(`screens: large scroll frames ${JSON.stringify(result)}`);
 };
 
+const misfits: string[] = [];
+
+/** Stats on the title's row and inside it: not clipped, not wrapped onto a line of its own. */
+const headerFits = async (page: Page, label: string) => {
+  const fit = await page.evaluate<{ inside: boolean; sameRow: boolean } | null>(`(() => {
+    const row = document.querySelector('[data-testid="constellation-header"]');
+    const stats = document.querySelector('[data-testid="constellation-stats"]');
+    const title = row?.querySelector("h2");
+    if (!row || !title) return null;
+    // An empty Constellation has no Stats.
+    if (!stats) return { inside: true, sameRow: true };
+    const r = row.getBoundingClientRect(), s = stats.getBoundingClientRect(), t = title.getBoundingClientRect();
+    return {
+      inside: s.left >= r.left - 0.5 && s.right <= r.right + 0.5 && row.scrollWidth <= row.clientWidth,
+      sameRow: Math.abs((s.top + s.bottom) / 2 - (t.top + t.bottom) / 2) < 6,
+    };
+  })()`);
+
+  if (fit === null) misfits.push(`${label}: no header`);
+  else if (!fit.inside || !fit.sameRow) misfits.push(`${label}: Stats ${JSON.stringify(fit)}`);
+};
+
 try {
   const page = await app.firstWindow();
 
@@ -197,6 +220,7 @@ try {
 
         await page.screenshot({ path });
         console.log(`screens: ${path}`);
+        await headerFits(page, `${scene}-${theme}-${density}`);
 
         if (scene === "completed") await completionCard(page, `${scene}-${theme}-${density}`);
 
@@ -215,6 +239,9 @@ try {
 
     if (scene === "large" && args.includes("--frames")) await frames(page);
   }
+
+  if (misfits.length > 0)
+    throw new Error(`screens: the header doesn't fit:\n${misfits.join("\n")}`);
 } finally {
   await app.close();
   await daemon.stop();
