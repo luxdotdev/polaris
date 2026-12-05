@@ -593,7 +593,9 @@ of the KMS key is fine: KMS keeps the old key material for `Decrypt`.
 
 Migrations in `drizzle/` run on every start (`MIGRATIONS_DIR` in the image). Build the image
 from the repository root with `docker build -f apps/gateway/Dockerfile -t polaris-gateway .`;
-`railway.json` is Railway's config for it (one replica, health check `/healthz`).
+run one replica, health-checked at `/healthz`. Polaris Cloud's Railway service keeps those
+settings on the service, not in a file; [docs/deploy/gateway.md](../../docs/deploy/gateway.md)
+is its deploy runbook.
 
 TLS ends in front of the gateway (Railway's edge, or your proxy). Give the proxy an idle
 timeout over 60 s for `session`'s `wait`. A self-hosted gateway's users give their Desktop App
