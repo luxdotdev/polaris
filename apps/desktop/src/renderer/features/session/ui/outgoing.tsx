@@ -9,6 +9,7 @@ import { SentAttachments } from "../../attachments/index.ts";
 import type { Outgoing } from "../model/outbox.ts";
 import type { Recallable } from "../model/recall.ts";
 import { useSessionUi } from "../state.ts";
+import { TAKING_BACK } from "./recallSteer.ts";
 import { SentBody, type SentWhere } from "./sentBody.tsx";
 
 const BUBBLE =
@@ -81,8 +82,11 @@ export const EDITING_IN_COMPOSER = "Editing in the composer";
 const isHeld = (entry: Outgoing, held: Recallable | null) =>
   held?.kind === "outbox" && held.id === entry.id;
 
+const takingBack = (entry: Outgoing, held: Recallable | null) =>
+  held?.kind === "steer" && held.id === entry.id && held.answer === "asking";
+
 const waitingLabel = (entry: Outgoing, editing: boolean): string => {
-  if (entry.kind === "steer") return "Steering…";
+  if (entry.kind === "steer") return editing ? TAKING_BACK : "Steering…";
 
   if (editing) return EDITING_IN_COMPOSER;
 
@@ -98,7 +102,11 @@ export const OutgoingMessage = ({
   held,
 }: OutgoingProps) => {
   const above = <SentAttachments hostKey={where.hostKey} attachments={entry.attachments} />;
-  const editing = entry.status === "waiting" && isHeld(entry, held);
+
+  const editing =
+    entry.kind === "steer"
+      ? takingBack(entry, held)
+      : entry.status === "waiting" && isHeld(entry, held);
 
   if (entry.status !== "failed")
     return (

@@ -43,6 +43,8 @@ export interface Outgoing<A extends OutboxAttachment = OutboxAttachment> {
   readonly error: string | null;
   /** A follow-up shell command (`!…`): it runs as its own Turn. */
   readonly shell?: boolean;
+  /** A steer's dispatch `commandId`, which `RecallSteer` names; set when it's sent. */
+  readonly commandId?: string;
 }
 
 /** Said when a steer's Turn ended without the Harness reporting it. */

@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { afterEach, describe, expect, test } from "bun:test";
-import { TurnId } from "@polaris/protocol";
+import { CommandId, TurnId } from "@polaris/protocol";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
@@ -10,7 +10,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { queuedOutgoing } from "../model/outbox.ts";
+import { queuedOutgoing, steerOutgoing } from "../model/outbox.ts";
 import type { Recallable } from "../model/recall.ts";
 import { OutgoingMessage, Steered } from "./outgoing.tsx";
 
@@ -23,7 +23,7 @@ const HOST = "host-sent";
 
 const mount = (
   text: string,
-  held?: { readonly recall: Recallable | null; readonly id: string }
+  held?: { readonly recall: Recallable | null; readonly id: string; readonly steer?: boolean }
 ) => {
   const bridge = installFakeBridge();
 
@@ -70,7 +70,12 @@ const mount = (
         <Steered text={text} where={{ hostKey: HOST, harness: "claude", cwd: "/repo" }} />
       ) : (
         <OutgoingMessage
-          entry={{ ...queuedOutgoing(text, []), id: held.id }}
+          entry={{
+            ...(held.steer === true
+              ? { ...steerOutgoing([], "t0", text), status: "sent" as const }
+              : queuedOutgoing(text, [])),
+            id: held.id,
+          }}
           where={{ hostKey: HOST, harness: "claude", cwd: "/repo" }}
           canSteer
           onRetry={() => undefined}
@@ -134,5 +139,26 @@ describe("a queued follow-up's bubble while ↑ holds a message (ENG-1134)", () 
     const { screen } = mount("tidy up", { id: "o-1", recall });
 
     expect(status(screen)).toEqual({ status: "Queued for after this turn", cancel: true });
+  });
+});
+
+describe("a steer's bubble while ↑ takes it back (ENG-1136)", () => {
+  const steer = (answer: "asking" | "taken-in") =>
+    ({
+      kind: "steer",
+      id: "s-1",
+      text: "use tabs",
+      commandId: CommandId.make("cmd-1"),
+      answer,
+    }) as const;
+
+  test.each([
+    ["while the Host answers, it says it's being taken back", steer("asking"), "Taking back…"],
+    ["taken in, it's steering again until it lands", steer("taken-in"), "Steering…"],
+    ["nothing held, it's steering", null, "Steering…"],
+  ])("%s", (_, recall, label) => {
+    const { screen } = mount("use tabs", { id: "s-1", recall, steer: true });
+
+    expect(screen.getByTestId("outgoing-status").textContent).toBe(label);
   });
 });

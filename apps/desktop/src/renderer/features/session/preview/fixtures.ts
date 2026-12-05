@@ -484,6 +484,7 @@ export const steerOutbox = (turnId: string): ReadonlyArray<Outgoing<StagedAttach
   {
     ...steerOutgoing<StagedAttachment>([], turnId, "And drop the hover shadow"),
     status: "sent",
+    commandId: "preview-steer",
   },
   {
     ...steerOutgoing<StagedAttachment>([], turnId, "Use the token, not a literal"),

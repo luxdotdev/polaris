@@ -1,7 +1,8 @@
 /**
  * ↑ in an empty composer takes back a message still waiting to send (`../model/recall.ts`):
  * sending the draft edits it, clearing the draft cancels it. Outbox follow-ups change here;
- * a shared queue's Turns change on the Host (EditQueuedTurn, CancelQueuedTurn).
+ * a shared queue's Turns change on the Host (EditQueuedTurn, CancelQueuedTurn). A steer is
+ * asked back from its Harness (`recallSteer.ts`).
  */
 import type { SessionId } from "@polaris/protocol";
 import { useEffect } from "react";
@@ -24,6 +25,7 @@ import {
   readSessionUi,
   type StagedAttachment,
 } from "../state.ts";
+import { ASKING_CAPTION, recallSteer, TAKEN_IN_CAPTION } from "./recallSteer.ts";
 
 export interface RecallInput {
   readonly hostKey: string;
@@ -31,6 +33,8 @@ export interface RecallInput {
   readonly sessionId: SessionId;
   readonly model: SessionModel;
   readonly viewer: QueueViewer;
+  /** The Host takes steers back (capability `session.recall-steer`). */
+  readonly steers: boolean;
 }
 
 export interface Recall {
@@ -87,8 +91,20 @@ const apply = (
   ).then(restore(uiKey, outcome.text));
 };
 
-const listOf = (uiKey: string, queued: SessionModel["queuedTurns"], viewer: QueueViewer) =>
-  recallables({ outbox: readSessionUi(uiKey).outbox, queued: queued ?? [], viewer });
+const listOf = (
+  uiKey: string,
+  queued: SessionModel["queuedTurns"],
+  viewer: QueueViewer,
+  steers: boolean
+) => recallables({ outbox: readSessionUi(uiKey).outbox, queued: queued ?? [], viewer, steers });
+
+const captionOf = (held: Recallable | null): string | null => {
+  if (held === null) return null;
+
+  if (held.kind !== "steer") return EDITING_CAPTION;
+
+  return held.answer === "asking" ? ASKING_CAPTION : TAKEN_IN_CAPTION;
+};
 
 /** `held` and `outbox` are the session's UI state as rendered, so the hook follows them. */
 export const useRecall = (
@@ -96,30 +112,43 @@ export const useRecall = (
   held: Recallable | null,
   outbox: ReadonlyArray<unknown>
 ): Recall => {
-  const { uiKey, model, viewer } = input;
+  const { uiKey, model, viewer, steers } = input;
   const queued = model.queuedTurns;
 
   // The held message started, or was cancelled elsewhere: the draft is just a draft again.
+  // A steer stays held until the Host answers, even once it lands.
   useEffect(() => {
     const now = readSessionUi(uiKey).recall;
 
-    if (now !== null && stillWaiting(now, listOf(uiKey, queued, viewer)) === null)
+    if (now === null || now.kind === "steer") return;
+
+    if (stillWaiting(now, listOf(uiKey, queued, viewer, steers)) === null)
       patchSessionUi(uiKey, () => ({ recall: null }));
-  }, [uiKey, held, outbox, queued, viewer]);
+  }, [uiKey, held, outbox, queued, viewer, steers]);
 
   return {
     take: () => {
       const ui = readSessionUi(uiKey);
 
       if (ui.recall !== null || ui.draft.trim() !== "" || ui.attachments.length > 0) return null;
-      const newest = listOf(uiKey, queued, viewer)[0] ?? null;
+      const newest = listOf(uiKey, queued, viewer, steers)[0] ?? null;
 
       if (newest !== null) patchSessionUi(uiKey, () => ({ recall: newest }));
+
+      if (newest?.kind === "steer") recallSteer(input, newest);
 
       return newest?.text ?? null;
     },
     onDraft: (draft) => {
       const held = readSessionUi(uiKey).recall;
+
+      // A steer is already asked back: emptying the draft only lets it go.
+      if (held?.kind === "steer") {
+        if (draft.trim() === "") patchSessionUi(uiKey, () => ({ recall: null }));
+
+        return;
+      }
+
       const outcome = held === null ? null : clearRecalled(held, draft);
 
       if (outcome === null) return;
@@ -130,6 +159,14 @@ export const useRecall = (
       const ui = readSessionUi(uiKey);
 
       if (ui.recall === null) return false;
+
+      // A recalled steer's draft sends as any other: a steer while the Turn works, else a Turn.
+      if (ui.recall.kind === "steer") {
+        patchSessionUi(uiKey, () => ({ recall: null }));
+
+        return false;
+      }
+
       const outcome = sendRecalled(ui.recall, text);
       const takes = ui.recall.kind === "outbox";
 
@@ -143,6 +180,6 @@ export const useRecall = (
 
       return true;
     },
-    caption: held === null ? null : EDITING_CAPTION,
+    caption: captionOf(held),
   };
 };

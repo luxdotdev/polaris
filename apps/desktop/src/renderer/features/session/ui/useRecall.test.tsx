@@ -2,13 +2,14 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Predicate } from "effect";
-import { Actor, QueuedTurn, TurnId } from "@polaris/protocol";
+import { Actor, AttachmentId, CommandId, QueuedTurn, TurnId } from "@polaris/protocol";
 import { at, sessionId } from "../../../store/fixtures.testing.ts";
 import { emptySessionModel, type SessionModel } from "../../../store/sessionModel.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { nextQueued, queuedOutgoing } from "../model/outbox.ts";
-import { patchSessionUi, readSessionUi, useSessionUi } from "../state.ts";
+import { nextQueued, queuedOutgoing, steerOutgoing } from "../model/outbox.ts";
+import { patchSessionUi, readSessionUi, type StagedAttachment, useSessionUi } from "../state.ts";
+import { ASKING_CAPTION, TAKEN_IN_CAPTION } from "./recallSteer.ts";
 import { EDITING_CAPTION, useRecall } from "./useRecall.ts";
 
 afterEach(() => {
@@ -33,7 +34,7 @@ const queued = (id: string, prompt: string) =>
   });
 
 /** The hook over the real session UI store, as `SessionComposer` mounts it. */
-const mount = (model: SessionModel = emptySessionModel) => {
+const mount = (model: SessionModel = emptySessionModel, steers = false) => {
   keys += 1;
   const uiKey = `recall-${keys}`;
   const bridge = installFakeBridge();
@@ -43,7 +44,7 @@ const mount = (model: SessionModel = emptySessionModel) => {
       const ui = useSessionUi(uiKey);
 
       return useRecall(
-        { hostKey: "h", uiKey, sessionId, model: m, viewer: { kind: "owner" } },
+        { hostKey: "h", uiKey, sessionId, model: m, viewer: { kind: "owner" }, steers },
         ui.recall,
         ui.outbox
       );
@@ -71,6 +72,8 @@ const mount = (model: SessionModel = emptySessionModel) => {
     bridge.sent("dispatch").map(({ command }) => {
       if (Predicate.isTagged(command, "EditQueuedTurn"))
         return `edit ${command.turnId}: ${command.prompt}`;
+
+      if (Predicate.isTagged(command, "RecallSteer")) return `recall ${command.steerId}`;
 
       return Predicate.isTagged(command, "CancelQueuedTurn") ? `cancel ${command.turnId}` : "other";
     });
@@ -168,5 +171,91 @@ describe("↑ takes back the viewer's Turn in a shared queue", () => {
     expect(readSessionUi(uiKey).recall).toBeNull();
     expect(hook.result.current.submit("second")).toBe(false);
     expect(commands()).toEqual([]);
+  });
+});
+
+describe("↑ takes a steer back from its Harness (ENG-1136)", () => {
+  const shot: StagedAttachment = {
+    id: AttachmentId.make("a-1"),
+    name: "shot.png",
+    mimeType: "image/png",
+    size: 10,
+    hostPath: "/tmp/shot.png",
+    width: 1,
+    height: 1,
+  };
+
+  const withSteer = (answer: "withdrawn" | "taken-in" | null) => {
+    const env = mount(emptySessionModel, true);
+
+    const steer = {
+      ...steerOutgoing([], "t0", "use tabs", [shot]),
+      status: "sent" as const,
+      commandId: CommandId.make("cmd-steer"),
+    };
+
+    if (answer === null) env.bridge.refuse("dispatch", { code: "Refused", message: "no turn" });
+    else env.bridge.answerOk("dispatch", { sequence: null, recall: answer });
+    act(() => patchSessionUi(env.uiKey, () => ({ outbox: [steer] })));
+
+    return { ...env, steer };
+  };
+
+  test("its text comes back at once, and the recall names the commandId the steer went with", () => {
+    const { hook, up, commands } = withSteer("withdrawn");
+
+    expect(up()).toBe("use tabs");
+    expect(hook.result.current.caption).toBe(ASKING_CAPTION);
+    expect(commands()).toEqual(["recall cmd-steer"]);
+  });
+
+  test("withdrawn: its bubble goes and its attachments come back with the text", async () => {
+    const { uiKey, hook, up, settle } = withSteer("withdrawn");
+
+    up();
+    await settle();
+
+    expect(readSessionUi(uiKey)).toMatchObject({
+      outbox: [],
+      recall: null,
+      draft: "use tabs",
+      attachments: [shot],
+    });
+    expect(hook.result.current.caption).toBeNull();
+  });
+
+  test("taken in: it stays in the Turn and the draft is labelled a correction", async () => {
+    const { uiKey, hook, up, settle } = withSteer("taken-in");
+
+    up();
+    await settle();
+
+    expect(readSessionUi(uiKey).outbox.map((e) => e.text)).toEqual(["use tabs"]);
+    expect(readSessionUi(uiKey).attachments).toEqual([]);
+    expect(hook.result.current.caption).toBe(TAKEN_IN_CAPTION);
+    // Sent, the correction goes as any draft does; the held steer lets go.
+    act(() => expect(hook.result.current.submit("use spaces")).toBe(false));
+    expect(readSessionUi(uiKey).recall).toBeNull();
+  });
+
+  test("refused (the Turn ended): the text stays as a plain draft", async () => {
+    const { uiKey, hook, up, settle } = withSteer(null);
+
+    up();
+    await settle();
+
+    expect(readSessionUi(uiKey)).toMatchObject({ recall: null, draft: "use tabs" });
+    expect(readSessionUi(uiKey).outbox).toHaveLength(1);
+    expect(hook.result.current.caption).toBeNull();
+  });
+
+  test("a draft sent before the answer keeps the withdrawn steer's files out of the composer", async () => {
+    const { uiKey, hook, up, settle } = withSteer("withdrawn");
+
+    up();
+    act(() => void hook.result.current.submit("use tabs"));
+    await settle();
+
+    expect(readSessionUi(uiKey)).toMatchObject({ outbox: [], attachments: [] });
   });
 });

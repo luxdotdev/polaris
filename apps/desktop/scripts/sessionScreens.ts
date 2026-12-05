@@ -78,6 +78,8 @@ const SHOT_SCENES = new Map([
   ["recall-shared", "shared-recall"],
   ["subagent-list", "subagents"],
   ["subagent-follow", "subagents"],
+  ["recall-steer", "steer-recall"],
+  ["recall-steer-gone", "steer-withdraw"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -115,6 +117,19 @@ const subagentFollow = async (page: Page) => {
   }
 
   await page.getByText("following", { exact: true }).waitFor();
+};
+
+/** ↑ on a steer still on its way (ENG-1136): taken in, labelled; withdrawn, its bubble gone. */
+const recallSteer = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  if (((await input.textContent()) ?? "").trim() === "") {
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+  }
+
+  await input.getByText("And drop the hover shadow").waitFor();
+  await page.waitForFunction(`!document.body.textContent.includes("Taking the steer back")`);
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -272,6 +287,8 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall-shared", recallQueued],
   ["subagent-list", subagentList],
   ["subagent-follow", subagentFollow],
+  ["recall-steer", recallSteer],
+  ["recall-steer-gone", recallSteer],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
