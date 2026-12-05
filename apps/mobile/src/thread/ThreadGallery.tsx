@@ -41,6 +41,12 @@ const DATA = launched("polarisDevData", Schema.Literals(["worst", "visuals"]));
 
 const WORST = DATA === "worst";
 
+/** `-polarisDevAside answering|answered|failed|fallback|earlier|refused` plays an Aside state. */
+const ASIDE = launched(
+  "polarisDevAside",
+  Schema.Literals(["answering", "answered", "failed", "fallback", "earlier", "refused"])
+);
+
 // A release bundle resolves gallery.testing.ts to an empty module (ENG-555).
 if (__DEV__)
   setVisualsScene(
@@ -151,6 +157,9 @@ export const ThreadGallery = () => {
   const [offline, setOffline] = useState(false);
   const host = useGalleryHost(dataset);
   useScript(host, setOffline);
+  useEffect(() => {
+    if (host !== null && ASIDE !== null) void host.playAside(ASIDE);
+  }, [host]);
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
