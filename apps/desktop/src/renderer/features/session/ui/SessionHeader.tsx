@@ -22,6 +22,7 @@ import {
   Input,
   sessionCelestial,
 } from "@polaris/ui";
+import { Predicate } from "effect";
 import { useState } from "react";
 import type { SessionData } from "../../../store/plain.ts";
 import { sessionStateLabel, usageLimitLine } from "../../../shell/copy.ts";
@@ -51,8 +52,36 @@ export const startedBy = (starter: SessionData["starter"]) =>
     Cli: () => "Started by the CLI",
     AgentSession: (s) => `Started by session ${s.sessionId}`,
     Extension: (s) => `Started by extension ${s.pairingId}`,
-    RemoteAgent: (s) => `Started by ${s.name}`,
+    RemoteAgent: (s) => `Started by remote agent ${s.name} (${clientHost(s.clientId)})`,
   });
+
+/** Where a Remote Agent's metadata lives: its name is self-asserted, this host is not. */
+const clientHost = (clientId: string) => URL.parse(clientId)?.host ?? clientId;
+
+/** "from Claude" in the state line, for a session a Remote Agent started; null otherwise. */
+export const remoteStarterLabel = (starter: SessionData["starter"]): string | null =>
+  Predicate.isTagged(starter, "RemoteAgent") ? `from ${starter.name}` : null;
+
+const RemoteStarter = ({ starter }: { readonly starter: SessionData["starter"] }) => {
+  const label = remoteStarterLabel(starter);
+
+  if (label === null) return null;
+
+  return (
+    <>
+      <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
+        ·
+      </span>
+      <span
+        className="text-body text-text-subtle min-w-0 truncate"
+        title={startedBy(starter)}
+        data-testid="session-remote-starter"
+      >
+        {label}
+      </span>
+    </>
+  );
+};
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -227,6 +256,7 @@ export const SessionHeader = (props: SessionHeaderProps) => {
           ) : (
             stateLine
           )}
+          <RemoteStarter starter={session.starter} />
           {branch === undefined ? null : (
             <>
               <span className="text-body text-text-subtle shrink-0" aria-hidden="true">

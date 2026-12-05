@@ -24,7 +24,7 @@ import { DaemonCard } from "./DaemonCard.tsx";
 import { useEscape } from "./escape.ts";
 import { HarnessesCard } from "./HarnessesCard.tsx";
 import { Breadcrumb, Header, RemoveConfirm } from "./Header.tsx";
-import { RemoteAccessCard, routesOf } from "./RemoteAccessCard.tsx";
+import { hasRoutes, RemoteAccessCard } from "./RemoteAccessCard.tsx";
 import { hostName, type Pill, pageLine, pill, type RestartPhase } from "./state.ts";
 import { VitalsCard } from "./VitalsCard.tsx";
 import { HostComputerUseCard, servesComputerUse } from "../../computer-use/index.ts";
@@ -197,7 +197,6 @@ export const HostPage = ({ machine, now, onBack }: HostPageProps) => {
   const clock = Math.max(now, Date.now());
   const facts = factsOf(machine, clock);
   const stats = useHostStats(machine.key, facts.connected);
-  const routes = routesOf(machine);
 
   useEscape(() => {
     if (removing) setRemoving(false);
@@ -240,7 +239,7 @@ export const HostPage = ({ machine, now, onBack }: HostPageProps) => {
       {servesComputerUse(machine) ? <HostComputerUseCard machine={machine} /> : null}
       <DesktopAppsCard machine={machine} now={clock} />
       <SettingsGrid>
-        {routes.relay || routes.tailscale ? <RemoteAccessCard machine={machine} /> : null}
+        {hasRoutes(machine) ? <RemoteAccessCard machine={machine} /> : null}
         <DaemonCard
           machine={machine}
           restart={restart}
