@@ -1,0 +1,86 @@
+{
+  "": {
+    "hash": "bd9e975aac176ad8",
+    "questions": [
+      "review agent changes on my phone",
+      "read a diff on iphone",
+      "can I review pull requests in the mobile app",
+      "approve code changes from my phone",
+      "follow a big multi-agent job on mobile"
+    ]
+  },
+  "the-review-tab": {
+    "hash": "3633e0f8a8e13871",
+    "questions": [
+      "where are the changes waiting for review on the phone",
+      "review tab badge number",
+      "accept a turn without opening it",
+      "nothing to review message",
+      "which turn shows first in the review list",
+      "open the review from a session on mobile"
+    ]
+  },
+  "review-a-turn": {
+    "hash": "fa1ce93904d98ffd",
+    "questions": [
+      "see changed files on the phone",
+      "side by side diff on iphone",
+      "swipe to next file in diff",
+      "open the walkthrough on mobile",
+      "what did the reviewer read",
+      "why are some findings collapsed"
+    ]
+  },
+  "act-on-a-finding": {
+    "hash": "7865dd68f165dfb4",
+    "questions": [
+      "ask the agent to fix a flagged line from my phone",
+      "dismiss a false positive",
+      "mark a warning as not a problem",
+      "ask the reviewer a question about an issue",
+      "reasons for dismissing a finding",
+      "does the reviewer learn from my feedback"
+    ]
+  },
+  "accept-or-send-back-a-turn": {
+    "hash": "5cfc7faf3fa85e6f",
+    "questions": [
+      "accept waits for the risk summary",
+      "send changes back to the agent from phone",
+      "accept with a critical issue open",
+      "accept button greyed out",
+      "does accepting one turn accept earlier turns"
+    ]
+  },
+  "follow-a-constellation": {
+    "hash": "2fcfa0da39a54958",
+    "questions": [
+      "what do the star colors mean",
+      "watch tasks progress on the phone",
+      "message the lead agent from mobile",
+      "view all tasks list",
+      "what does B3 mean on the chart",
+      "see cost of a constellation on iphone"
+    ]
+  },
+  "answer-a-claim": {
+    "hash": "d4e352c60df8e1ce",
+    "questions": [
+      "accept a worker's finished task on my phone",
+      "send back a task with a reason",
+      "amber dot above the composer",
+      "what happens after I accept a claim",
+      "answer a claim on iphone duo",
+      "worker asked me a question how do I reply"
+    ]
+  },
+  "related-pages": {
+    "hash": "504b280905ae136d",
+    "questions": [
+      "desktop review docs",
+      "how constellations work",
+      "mobile notifications page",
+      "more on reviewing from desktop"
+    ]
+  }
+}

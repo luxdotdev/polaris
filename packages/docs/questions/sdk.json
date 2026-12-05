@@ -1,0 +1,180 @@
+{
+  "": {
+    "hash": "d2f99f1d1f28661e",
+    "questions": [
+      "write my own script that talks to polaris",
+      "is there an api for polaris",
+      "build a stream deck button that lights up when an agent waits",
+      "typescript library to control agents programmatically",
+      "can I automate polaris from code",
+      "make a plugin for polaris"
+    ]
+  },
+  "words-this-guide-uses": {
+    "hash": "e5be04dca66f2881",
+    "questions": [
+      "what does grant mean in the sdk",
+      "what is a pairing string",
+      "difference between host and daemon",
+      "sdk terminology explained",
+      "what counts as a turn"
+    ]
+  },
+  "what-you-need": {
+    "hash": "c8a93136a74af291",
+    "questions": [
+      "sdk requirements node version",
+      "which polaris version does the sdk need",
+      "can I use bun with the sdk",
+      "prerequisites before writing an extension",
+      "does the sdk work in a browser"
+    ]
+  },
+  "1-install-the-sdk": {
+    "hash": "e23d998fa1d293c3",
+    "questions": [
+      "npm package name for polaris sdk",
+      "how to install the polaris sdk",
+      "top-level await error in my script",
+      "what dependencies does the sdk pull in",
+      "set up a new node project for an extension"
+    ]
+  },
+  "2-pair-your-extension": {
+    "hash": "7aea2f19a77cbbb2",
+    "questions": [
+      "get a token so my script can access the host",
+      "where do I create an api key for my extension",
+      "pairing string only shown once, lost it",
+      "can my script run on another machine than the host",
+      "qr code for connecting an extension",
+      "which permissions to give my extension"
+    ]
+  },
+  "3-run-the-file": {
+    "hash": "f432834db180f65b",
+    "questions": [
+      "how do I run the standup example",
+      "run extension with tsx or bun",
+      "follow a specific session id from the command line",
+      "which session does the script follow by default"
+    ]
+  },
+  "4-connect-to-the-host": {
+    "hash": "4741152eeeef8230",
+    "questions": [
+      "createPolaris example",
+      "connect to a host from typescript",
+      "print the daemon version from a script",
+      "do I need to call connect first",
+      "use several hosts in one extension",
+      "set the name the host shows for my extension"
+    ]
+  },
+  "5-list-the-agent-sessions": {
+    "hash": "262ed84ef8a0c5a8",
+    "questions": [
+      "list all sessions on a machine via sdk",
+      "get current state once instead of streaming",
+      "subscribeHost feed example",
+      "how to see which agents are waiting for me in code",
+      "what happens to the feed when the connection drops",
+      "are archived sessions returned"
+    ]
+  },
+  "6-follow-an-agent-session": {
+    "hash": "88d54e03a2c923f7",
+    "questions": [
+      "stream an agent conversation live in my script",
+      "subscribeSession turnLimit",
+      "print each command the agent runs",
+      "stop watching when the agent is done working",
+      "get partial text while agent is still writing",
+      "what item types can a turn contain"
+    ]
+  },
+  "7-send-a-turn": {
+    "hash": "b1a253b618634444",
+    "questions": [
+      "send a prompt to an agent from code",
+      "sendTurn NotGranted error",
+      "stop the running agent from a script",
+      "resume a turn after daemon restart via sdk",
+      "why does sending a message need approve permission",
+      "interrupt an agent programmatically"
+    ]
+  },
+  "8-answer-approvals": {
+    "hash": "12dfac31e180af21",
+    "questions": [
+      "auto approve agent requests from a script",
+      "respondToApproval example",
+      "deny a command with a reason",
+      "remember true rejected by daemon",
+      "answer an agent's question in code",
+      "alwaysAllowable what does it do"
+    ]
+  },
+  "9-start-an-agent-session": {
+    "hash": "d44ea4cfbb069893",
+    "questions": [
+      "start a new agent from a script",
+      "startSession on a new branch",
+      "which harness names can I pass",
+      "run codex instead of claude from the sdk",
+      "set permission mode when starting via sdk",
+      "start a session in a git worktree programmatically"
+    ]
+  },
+  "the-effect-api": {
+    "hash": "fd03c2253a8f4257",
+    "questions": [
+      "use the sdk with effect",
+      "openPolaris vs createPolaris",
+      "feeds as streams instead of async iterators",
+      "catch NotGranted with catchTag",
+      "which effect version does the sdk need"
+    ]
+  },
+  "open-an-agent-session-in-the-desktop-app": {
+    "hash": "2f5fc929802ce3f0",
+    "questions": [
+      "deep link to open a session in the app",
+      "polaris:// url scheme",
+      "open in polaris button from my tool",
+      "link to a specific conversation in the mac app"
+    ]
+  },
+  "pairing-strings-in-your-extension": {
+    "hash": "4d4f4b8bf8181d98",
+    "questions": [
+      "what is inside a pairing string",
+      "parsePairing InvalidPairing error",
+      "where should I store the token safely",
+      "ExtensionTokenRejected revoked",
+      "support multiple hosts in my extension",
+      "pol_ext_ token format"
+    ]
+  },
+  "run-in-a-browser-or-a-web-view": {
+    "hash": "8354d05dc743425a",
+    "questions": [
+      "use the sdk in a web app",
+      "HostUnreachable in browser",
+      "socket pairing doesn't work in webview",
+      "can a web page connect to my host",
+      "browser build of the sdk"
+    ]
+  },
+  "ship-your-extension": {
+    "hash": "70827b9f636ac790",
+    "questions": [
+      "publish my extension to other users",
+      "best practices before releasing an extension",
+      "ProtocolMismatch update polaris or extension",
+      "which grants should my extension request",
+      "error messages to show users when pairing fails",
+      "should I bundle my token in the package"
+    ]
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "": {
+    "hash": "4ac80a3094d12721",
+    "questions": [
+      "what is a typical day like using polaris",
+      "how do people actually use this with several agents at once",
+      "walkthrough of a full workflow from start to finish",
+      "overview example of running multiple coding agents",
+      "is there a tour of the app",
+      "what does my job become when agents write the code"
+    ]
+  },
+  "0910-start-three-agent-sessions-on-two-hosts": {
+    "hash": "7cfc28c77c724d61",
+    "questions": [
+      "start several agents at once on my mac and a linux server",
+      "do the agents run inside the desktop app",
+      "run claude code on one machine and codex on another",
+      "new chat shortcut",
+      "see conversations from my laptop and remote box in one window",
+      "where do the agents actually run"
+    ]
+  },
+  "0940-steer-a-running-turn": {
+    "hash": "90db18e3690ccf23",
+    "questions": [
+      "agent is going the wrong way, how do i correct it without stopping",
+      "send a message while the agent is still working",
+      "difference between enter and cmd enter in the message box",
+      "interrupt the agent mid response",
+      "queue a follow-up message for after it finishes",
+      "redirect claude without losing context"
+    ]
+  },
+  "1100-watch-the-sidebar-instead-of-the-conversations": {
+    "hash": "c1cd8b6c58ea815a",
+    "questions": [
+      "how do i know which agent needs me without watching each chat",
+      "what does the raised hand icon mean",
+      "sidebar icons meaning dot vs moving pattern",
+      "waiting on 2 subagents what does that mean",
+      "turn finished notification came late",
+      "count of sessions waiting for me in the top bar"
+    ]
+  },
+  "1230-approve-a-command-from-your-phone": {
+    "hash": "e036b8c024b384d4",
+    "questions": [
+      "approve an agent's command from my iphone",
+      "can i approve without opening the app on my phone",
+      "stop phone notifications while i'm at my computer",
+      "agent wants to run psql and is waiting",
+      "face id approval from a notification",
+      "get pinged on phone when agent needs permission"
+    ]
+  },
+  "1400-split-a-large-change-into-a-constellation": {
+    "hash": "d73a635fb6fdbee8",
+    "questions": [
+      "split a big feature across several agents in parallel",
+      "agent context fills up on a large change",
+      "how do lead and worker agents work together",
+      "where do the worker sessions go, they're not in my sidebar",
+      "what happens when a worker finishes its part",
+      "multi agent plan with dependencies"
+    ]
+  },
+  "1630-review-a-change-and-open-a-pull-request": {
+    "hash": "cb2bde84480debcd",
+    "questions": [
+      "review an agent's changes and open a pr",
+      "commit push and create pull request in one step",
+      "what to look at first in a big diff",
+      "how do i mark a session as done",
+      "accept the agent's work",
+      "lead agent asks me to decide on a change"
+    ]
+  },
+  "1830-close-the-laptop-while-devbox-keeps-working": {
+    "hash": "dd1809433a14a440",
+    "questions": [
+      "do agents keep working when i close my laptop",
+      "agent hit usage limit and stopped",
+      "automatically continue when my plan limit resets",
+      "agents paused when mac went to sleep",
+      "is the usage limit an error",
+      "keep agents running overnight"
+    ]
+  },
+  "the-next-morning-reconnect-and-catch-up": {
+    "hash": "5fd718cd4e8dda66",
+    "questions": [
+      "what happens when i open my laptop again",
+      "did i miss anything that happened overnight",
+      "hosts show reconnecting and greyed out",
+      "are events lost while disconnected",
+      "catch up on agent work after being away"
+    ]
+  },
+  "where-to-start": {
+    "hash": "64b062dcc70bb5c3",
+    "questions": [
+      "how do i get started",
+      "first steps after installing",
+      "set up my phone to get approvals",
+      "where should a new user begin",
+      "install and start my first agent"
+    ]
+  }
+}

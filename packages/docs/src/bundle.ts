@@ -1,7 +1,14 @@
 /** The docs bundle's shape: pages, their sections, the BM25 index, and the release it was built from. */
 import { Schema } from "effect";
 
-export const fieldNames = ["title", "heading", "keywords", "description", "body", "pairs"] as const;
+export const fieldNames = [
+  "title",
+  "heading",
+  "keywords",
+  "description",
+  "body",
+  "questions",
+] as const;
 
 export type Field = (typeof fieldNames)[number];
 

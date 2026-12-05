@@ -1,0 +1,156 @@
+{
+  "": {
+    "hash": "cdbe120cc335aa0c",
+    "questions": [
+      "things i can ask the agent to do that have no button",
+      "hidden agent features",
+      "what tools does the agent have built in",
+      "can the agent do stuff without me clicking anything",
+      "do i need to know tool names to use them"
+    ]
+  },
+  "what-you-can-ask-for": {
+    "hash": "d351df81637276d1",
+    "questions": [
+      "list of things to ask the agent",
+      "example requests for the agent",
+      "which agent abilities need permission first",
+      "what can my coding agent do in polaris",
+      "can every chat do the same things"
+    ]
+  },
+  "search-earlier-agent-sessions": {
+    "hash": "69b01cff874ab529",
+    "questions": [
+      "agent forgot what we did last week",
+      "find an old conversation with the agent",
+      "remember context after compaction",
+      "search past chats",
+      "how do i get the agent to recall a previous decision",
+      "agent lost memory after context filled up"
+    ]
+  },
+  "where-the-agent-searches": {
+    "hash": "992ba2aff11e44ea",
+    "questions": [
+      "search all chats in a project not just this one",
+      "does history search look across every machine",
+      "default search scope for past conversations",
+      "search every session on the server",
+      "limit search to current conversation"
+    ]
+  },
+  "what-the-agent-searches-and-gets-back": {
+    "hash": "0840a27b3de9cde6",
+    "questions": [
+      "does history search include command output",
+      "is the agent's thinking searchable",
+      "what does a past conversation search return",
+      "is search case sensitive",
+      "why doesn't search find words from the agent's reasoning",
+      "how are search results ordered"
+    ]
+  },
+  "limits": {
+    "hash": "98a38b6108b03ad9",
+    "questions": [
+      "max number of search results from history",
+      "history search stops before oldest messages",
+      "can my mac agent search chats on my linux vm",
+      "how many past messages can the agent read at once",
+      "search history too long truncated"
+    ]
+  },
+  "find-out-why-code-was-written": {
+    "hash": "eec64c50e16bf625",
+    "questions": [
+      "why was this line written",
+      "which chat wrote this code",
+      "find the prompt behind a commit",
+      "who wrote this function agent or human",
+      "trace code back to the conversation that made it",
+      "blame a line to an ai session"
+    ]
+  },
+  "ask-an-agent-to-start-another-agent-session": {
+    "hash": "469c26bd75773c66",
+    "questions": [
+      "can an agent spawn another agent",
+      "start a codex session from claude",
+      "polaris session start command",
+      "agent start new chat with a prompt",
+      "why does polaris session start fail in my terminal",
+      "limit on how many sessions an agent can launch",
+      "child session uses which model and permission"
+    ]
+  },
+  "get-a-notification": {
+    "hash": "39278c81b228cc13",
+    "questions": [
+      "ping me when tests finish",
+      "agent push notification to my phone",
+      "why didn't i get the agent's notification on my phone",
+      "how often can an agent notify me",
+      "duplicate notifications from agent"
+    ]
+  },
+  "give-the-agent-a-secret": {
+    "hash": "ed95c38129eea64b",
+    "questions": [
+      "give the agent my api key safely",
+      "paste a password without it showing in chat",
+      "how long can the agent use my token",
+      "store stripe key for agent",
+      "agent asks for a key in a hidden field"
+    ]
+  },
+  "read-or-change-a-setting": {
+    "hash": "f17d7ebfae79f46c",
+    "questions": [
+      "ask the agent to change settings",
+      "can the agent edit my preferences",
+      "agent can't change default permission mode",
+      "change desktop setting via chat needs app open",
+      "undo a setting the agent changed"
+    ]
+  },
+  "profile-slow-code": {
+    "hash": "d58af939906e1e80",
+    "questions": [
+      "find what's slow in my tests",
+      "cpu profile node script",
+      "flame chart of slow function",
+      "attach profiler to running process",
+      "ask agent to profile performance"
+    ]
+  },
+  "data-traces-and-requests": {
+    "hash": "756b1a852004004f",
+    "questions": [
+      "agent check database rows",
+      "let the agent query my db",
+      "agent call an api endpoint",
+      "why is this request slow ask the agent",
+      "can the agent write to the database"
+    ]
+  },
+  "run-a-constellation": {
+    "hash": "31976030ae44725e",
+    "questions": [
+      "have one agent manage several agents",
+      "split big change into parallel agents",
+      "make an agent the lead",
+      "multi agent planning with review",
+      "how to get workers to do tasks"
+    ]
+  },
+  "related-pages": {
+    "hash": "ec63abbde81c7dbf",
+    "questions": [
+      "mcp tool reference",
+      "cli reference for polaris",
+      "more about agent features",
+      "docs on approvals and visualizations"
+    ]
+  }
+}

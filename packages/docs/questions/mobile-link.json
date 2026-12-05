@@ -1,0 +1,120 @@
+{
+  "": {
+    "hash": "84924c1992794f65",
+    "questions": [
+      "connect my iphone to my mac",
+      "set up the phone app",
+      "scan qr code to pair phone",
+      "phone can't see my sessions",
+      "how does the phone reach my computer from anywhere"
+    ]
+  },
+  "how-linking-works": {
+    "hash": "034eef392747d9e5",
+    "questions": [
+      "is the phone connection encrypted",
+      "do i need to open ports for the phone",
+      "does the phone need to be on the same network",
+      "what can a linked phone do",
+      "how does pairing the phone work under the hood",
+      "can the relay read my traffic"
+    ]
+  },
+  "before-you-link-turn-on-the-polaris-relay": {
+    "hash": "412d601a5aab9c6d",
+    "questions": [
+      "phone doesn't show one of my servers",
+      "enable remote access for phone",
+      "self host the relay",
+      "use my own relay url",
+      "relay is off by default"
+    ]
+  },
+  "link-the-phone-with-the-qr-code": {
+    "hash": "b186a06488e1dc9e",
+    "questions": [
+      "link a device button missing",
+      "where is the qr code for the phone",
+      "qr code expired",
+      "how long is the pairing code valid",
+      "scan the code with my iphone"
+    ]
+  },
+  "link-the-phone-without-the-camera": {
+    "hash": "ba0b39fba3d4c350",
+    "questions": [
+      "camera not working can't scan qr",
+      "link phone with a copied link",
+      "paste a link instead of scanning",
+      "pair phone using universal clipboard",
+      "is the link safe to send"
+    ]
+  },
+  "if-linking-fails": {
+    "hash": "6104f31fa51c8403",
+    "questions": [
+      "couldn't link error",
+      "that isn't a polaris link",
+      "qr code already used",
+      "phone pairing failed try again",
+      "linking doesn't work"
+    ]
+  },
+  "what-the-polaris-relay-can-and-cannot-see": {
+    "hash": "86bf2e3763214b53",
+    "questions": [
+      "privacy of the relay",
+      "can polaris see my prompts",
+      "are notifications encrypted",
+      "what metadata does the relay store",
+      "does apple push service see my notification text",
+      "is my code sent through the cloud"
+    ]
+  },
+  "add-the-hosts-of-another-mac": {
+    "hash": "1b9233cb7fc3e75d",
+    "questions": [
+      "link my phone to a second mac",
+      "add servers from my work laptop to the phone",
+      "use one phone with two computers",
+      "link another mac"
+    ]
+  },
+  "unlink-the-phone": {
+    "hash": "2748ee6aaf8a419e",
+    "questions": [
+      "lost my phone",
+      "remove phone access",
+      "stop a phone from controlling my machines",
+      "revoke an old iphone"
+    ]
+  },
+  "unlink-from-every-host-on-the-mac": {
+    "hash": "6824d558c523b0db",
+    "questions": [
+      "remove a phone from all servers",
+      "unlink phone from desktop settings",
+      "phone stolen cut off access",
+      "use the phone again after removing it"
+    ]
+  },
+  "unlink-from-one-host-on-the-phone": {
+    "hash": "aceae56fd79ba818",
+    "questions": [
+      "remove one server from the phone app",
+      "still linked message after unlinking",
+      "unlink when the host is offline",
+      "stop notifications from one machine",
+      "host didn't respond when unlinking"
+    ]
+  },
+  "related-pages": {
+    "hash": "6ceea2627c90b47c",
+    "questions": [
+      "phone home screen docs",
+      "mobile app overview",
+      "add a remote server",
+      "settings reference"
+    ]
+  }
+}

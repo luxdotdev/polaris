@@ -1,0 +1,110 @@
+{
+  "": {
+    "hash": "feafb91ff4f799ab",
+    "questions": [
+      "check what the agent's code actually did",
+      "verify the migration worked before accepting",
+      "send the database rows to the agent",
+      "inspect database, traces and http calls",
+      "which folder do data and traces look at"
+    ]
+  },
+  "data-query-the-databases-of-the-checkout": {
+    "hash": "944607d5fe1164eb",
+    "questions": [
+      "browse my database in polaris",
+      "which databases are supported",
+      "sql client inside the app",
+      "does it work with mysql",
+      "query sqlite file"
+    ]
+  },
+  "how-polaris-finds-data-sources": {
+    "hash": "840c47513a390964",
+    "questions": [
+      "my database isn't showing up",
+      "how does it detect my database connection",
+      "add a database manually",
+      "does it read my .env file",
+      "docker compose postgres not detected",
+      "monorepo with a database per package",
+      "does polaris run my code to find databases"
+    ]
+  },
+  "read-and-change-rows": {
+    "hash": "dded384de7ce93ba",
+    "questions": [
+      "edit a row in a table",
+      "save my cell edits to the database",
+      "open a new query tab",
+      "send query results to the agent",
+      "view table contents"
+    ]
+  },
+  "what-agents-can-do-with-a-data-source": {
+    "hash": "a86e3338f1167ad0",
+    "questions": [
+      "can the agent write to my production database",
+      "does the agent see my database password",
+      "let the agent read the staging db",
+      "turn off writes for agents",
+      "agent asks before every insert",
+      "why can't i edit my sqlite database",
+      "ssh tunnel database treated as remote",
+      "asked to approve the database again"
+    ]
+  },
+  "the-query-log-and-schema-changes": {
+    "hash": "a53b4b4b2bdeebf1",
+    "questions": [
+      "see what queries the agent ran",
+      "agent used psql directly, does it show up",
+      "rerun a previous query",
+      "what tables did the migration change",
+      "history of sql run per turn"
+    ]
+  },
+  "traces-follow-a-request-through-your-app": {
+    "hash": "f9a41ff4a015ee58",
+    "questions": [
+      "set up opentelemetry with polaris",
+      "where do my otel traces go",
+      "find why a request is slow",
+      "see errors in a test run",
+      "flame chart cpu profile",
+      "which turn produced this trace",
+      "OTEL_EXPORTER_OTLP_ENDPOINT set automatically"
+    ]
+  },
+  "requests-send-http-requests-from-the-host": {
+    "hash": "18a9b55271c7aed0",
+    "questions": [
+      "postman inside polaris",
+      "send an http request to my api",
+      "where are saved requests stored",
+      "localhost points to the server not my mac",
+      "send a request again from history",
+      "use .http files",
+      "switch between dev and staging environment"
+    ]
+  },
+  "what-agents-can-send": {
+    "hash": "842b9c66e893df08",
+    "questions": [
+      "can the agent call external apis",
+      "agent's post request waiting for approval",
+      "allow agent to hit staging server",
+      "kubectl port-forward counts as remote",
+      "do my own requests need approval"
+    ]
+  },
+  "next-steps": {
+    "hash": "44f87bb3a71a6c98",
+    "questions": [
+      "use the browser and simulator",
+      "terminal in the output pane",
+      "what to read next after data and traces",
+      "review the agent's changes"
+    ]
+  }
+}

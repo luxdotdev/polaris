@@ -12,6 +12,8 @@
   },
   "scripts": {
     "build": "bun scripts/build-bundle.ts",
+    "questions": "bun scripts/questions.ts",
+    "benchmark": "bun scripts/benchmark.ts",
     "typecheck": "bun check -p .",
     "test": "bun ../../tooling/test/watchdog.ts"
   },

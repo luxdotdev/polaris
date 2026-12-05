@@ -1,0 +1,131 @@
+{
+  "": {
+    "hash": "3926a772202aaaa8",
+    "questions": [
+      "where do i type messages to the agent",
+      "what can the message box do",
+      "correct the agent without starting over",
+      "chat input features",
+      "prompt box options"
+    ]
+  },
+  "steer-a-running-turn-or-queue-the-next-message": {
+    "hash": "525471ad04740655",
+    "questions": [
+      "send a message while the agent is still working",
+      "interrupt agent and change direction",
+      "line up my next prompt for later",
+      "how do i stop the agent mid response",
+      "my message got queued instead of sent",
+      "bring back the last message i sent",
+      "enter vs cmd enter while agent runs"
+    ]
+  },
+  "run-slash-commands-and-skills": {
+    "hash": "a20f8cb64ea861e1",
+    "questions": [
+      "use slash commands in polaris",
+      "how to run a claude skill",
+      "codex dollar sign skills",
+      "/config doesn't show up",
+      "switch model with a command",
+      "start a fresh chat with /clear",
+      "what does /goal do"
+    ]
+  },
+  "mention-a-file-with": {
+    "hash": "152d3f1f62fb0d06",
+    "questions": [
+      "reference a file in my prompt",
+      "at sign file search",
+      "file picker doesn't show ignored files",
+      "point the agent at a specific file",
+      "search inside a folder when tagging files"
+    ]
+  },
+  "run-a-shell-command-with": {
+    "hash": "c6ab0e7959ba2517",
+    "questions": [
+      "run git status from the chat",
+      "exclamation mark shell mode",
+      "let the agent see output of a command",
+      "shell command timed out after 10 minutes",
+      "exit shell mode in composer",
+      "can i run terminal commands in the prompt box"
+    ]
+  },
+  "attach-files-and-images": {
+    "hash": "d275fa660daa8c81",
+    "questions": [
+      "paste a screenshot to the agent",
+      "drag and drop a file into chat",
+      "attach image when host is remote",
+      "copy dropped file into my project instead",
+      "how long are attachments kept",
+      "send part of a web page to the agent"
+    ]
+  },
+  "accept-a-suggested-reply": {
+    "hash": "2b42fc0d6e89f73f",
+    "questions": [
+      "grey text in the empty message box",
+      "turn off reply suggestions",
+      "accept the suggested answer with tab",
+      "get rid of autocomplete reply",
+      "does the suggested reply send automatically"
+    ]
+  },
+  "the-strip-above-the-composer": {
+    "hash": "908149bbc5b33905",
+    "questions": [
+      "banner above the input box",
+      "see the agent's todo list",
+      "where are my queued messages",
+      "context almost full warning",
+      "how long has the agent been working",
+      "usage limit notice above chat"
+    ]
+  },
+  "the-composer-footer-model-subagents-context-and-permissions": {
+    "hash": "0b2f0ba4541ef730",
+    "questions": [
+      "change model and effort level",
+      "where are older models",
+      "what are the little moons at the bottom",
+      "change approval mode for a chat",
+      "circle icon showing context usage",
+      "see what subagents are doing"
+    ]
+  },
+  "see-what-fills-the-context-window": {
+    "hash": "a211bf2aae61b551",
+    "questions": [
+      "what's using up my context",
+      "compact the conversation manually",
+      "free up context space",
+      "mcp servers taking too much context",
+      "compact now button missing",
+      "context breakdown only shows total"
+    ]
+  },
+  "fork-an-agent-session-to-change-harness-or-retry": {
+    "hash": "1bdb1ccba4d0c818",
+    "questions": [
+      "switch from claude to codex in the same chat",
+      "retry from an earlier message",
+      "can i change the agent type of a session",
+      "branch a conversation",
+      "copy a chat to try a different agent",
+      "does forking change the original"
+    ]
+  },
+  "related-pages": {
+    "hash": "e2ca5b2f5bf318bc",
+    "questions": [
+      "getting started with your first agent",
+      "approvals docs",
+      "list of keyboard shortcuts",
+      "more about the composer"
+    ]
+  }
+}

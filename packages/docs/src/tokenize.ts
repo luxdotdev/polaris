@@ -22,8 +22,3 @@ export function words(text: string): string[] {
 export function tokenize(text: string, stem: Stemmer = porterStem): string[] {
   return words(text).map(stem);
 }
-
-/** Adjacent token pairs, as "a b" terms. */
-export function pairs(tokens: readonly string[]): string[] {
-  return tokens.slice(1).map((token, i) => `${tokens[i] ?? ""} ${token}`);
-}

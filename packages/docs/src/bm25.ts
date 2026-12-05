@@ -1,10 +1,10 @@
 /** BM25F over sections: each field's term frequency is weighted and length-normalised, then saturated once. */
 import { type BundleJson, type Field, fieldNames } from "./bundle";
 import { porterStem } from "./porter";
-import { type Stemmer, pairs, tokenize } from "./tokenize";
+import { type Stemmer, tokenize } from "./tokenize";
 
-/** A section's text per field; `pairs` is derived from heading and body. */
-export type FieldText = Readonly<Record<Exclude<Field, "pairs">, string>>;
+/** A section's text per field; `questions` holds the questions written for it (questions/<slug>.json). */
+export type FieldText = Readonly<Record<Field, string>>;
 
 type Index = BundleJson["index"];
 
@@ -21,28 +21,27 @@ export type Tuning = {
 
 export const defaultTuning: Tuning = {
   stem: porterStem,
-  weights: { title: 2, heading: 5, keywords: 1, description: 0.5, body: 1, pairs: 0.3 },
-  lengthNorm: { title: 0.3, heading: 0.5, keywords: 0.3, description: 0.3, body: 0.75, pairs: 0.5 },
+  weights: { title: 2, heading: 5, keywords: 1, description: 0.5, body: 0.5, questions: 1 },
+  lengthNorm: {
+    title: 0.3,
+    heading: 0.5,
+    keywords: 0.3,
+    description: 0.3,
+    body: 0.75,
+    questions: 0.75,
+  },
   k1: 2,
   synonymWeight: 1,
   introBoost: 1,
 };
-
-function fieldTokens(section: FieldText, stem: Stemmer): string[][] {
-  const heading = tokenize(section.heading, stem);
-  const body = tokenize(section.body, stem);
-
-  return fieldNames.map((field) =>
-    field === "pairs" ? pairs([...heading, ...body]) : tokenize(section[field], stem)
-  );
-}
 
 export function buildIndex(sections: readonly FieldText[], stem: Stemmer = porterStem): Index {
   const lengths = fieldNames.map(() => sections.map(() => 0));
   const postings: Record<string, number[]> = {};
 
   sections.forEach((section, id) => {
-    fieldTokens(section, stem).forEach((tokens, f) => {
+    fieldNames.forEach((field, f) => {
+      const tokens = tokenize(section[field], stem);
       const counts = new Map<string, number>();
 
       lengths[f]![id] = tokens.length;

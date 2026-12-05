@@ -1,7 +1,7 @@
-/** A query as weighted terms: the user's stemmed words and their adjacent pairs, then synonyms of any 1–3 word run. */
+/** A query as weighted terms: the user's stemmed words, then the synonyms of any run of 1–3 of them. */
 import { type Tuning, defaultTuning } from "./bm25";
 import type { SynonymTable } from "./synonyms";
-import { pairs, tokenize } from "./tokenize";
+import { tokenize } from "./tokenize";
 
 function runs(tokens: readonly string[]): string[] {
   return [1, 2, 3].flatMap((n) =>
@@ -15,14 +15,8 @@ type Add = (term: string, weight: number) => void;
 
 function addSynonyms(tokens: readonly string[], synonyms: SynonymTable, tuning: Tuning, add: Add) {
   for (const run of runs(tokens)) {
-    for (const expansion of synonyms[run] ?? []) {
-      const words = expansion.split(" ");
-
-      for (const word of words) add(word, tuning.synonymWeight);
-
-      if (tuning.weights.pairs > 0)
-        for (const pair of pairs(words)) add(pair, tuning.synonymWeight);
-    }
+    for (const expansion of synonyms[run] ?? [])
+      for (const word of expansion.split(" ")) add(word, tuning.synonymWeight);
   }
 }
 
@@ -40,7 +34,6 @@ export function queryTerms(
 
   for (const token of tokens) add(token, 1);
 
-  if (tuning.weights.pairs > 0) for (const pair of pairs(tokens)) add(pair, 1);
   addSynonyms(tokens, synonyms, tuning, add);
 
   return terms;

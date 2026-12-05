@@ -1,0 +1,83 @@
+{
+  "": {
+    "hash": "2bd1a099cf1fca7f",
+    "questions": [
+      "agent drew a chart in the chat",
+      "interactive diagrams in replies",
+      "what are the sliders in the agent's answer",
+      "can the agent make charts",
+      "show results as a graph instead of text"
+    ]
+  },
+  "examples": {
+    "hash": "f23a2d589aedec22",
+    "questions": [
+      "examples of what the agent can draw",
+      "latency chart of traces example",
+      "compare options with a slider",
+      "preview a constellation task graph before it starts",
+      "rollout plan diagram",
+      "sample charts and diagrams"
+    ]
+  },
+  "when-an-agent-draws-a-visualization": {
+    "hash": "ac34f7b90d10db19",
+    "questions": [
+      "when does the agent make a chart",
+      "ask the agent for a chart",
+      "drawing message in the conversation",
+      "make the agent draw a diagram of the flow",
+      "why did the agent show a picture instead of text"
+    ]
+  },
+  "use-a-visualization-in-the-conversation": {
+    "hash": "eb6e71fb67eefd9e",
+    "questions": [
+      "make the chart full screen",
+      "card says revised below",
+      "does the chart follow dark mode",
+      "slider values reset when i expand",
+      "close the expanded diagram"
+    ]
+  },
+  "what-a-visualization-can-and-cannot-reach": {
+    "hash": "80114402a974322e",
+    "questions": [
+      "is it safe, can the chart access my files",
+      "link in chart asks open this link",
+      "stopped it tried to open another page",
+      "chart can't load data from the internet",
+      "http link won't open in diagram",
+      "can the widget talk to the agent"
+    ]
+  },
+  "choose-how-often-the-agent-draws": {
+    "hash": "31c0aab2c3272d0e",
+    "questions": [
+      "turn off charts in answers",
+      "agent draws too many diagrams",
+      "only draw when i ask",
+      "text only replies setting",
+      "visuals setting rich simple off",
+      "changed setting but old charts still there"
+    ]
+  },
+  "visualizations-on-the-mobile-app": {
+    "hash": "e6ccdb9aef67ff21",
+    "questions": [
+      "view charts on my phone",
+      "open diagram full screen on iphone",
+      "do visualizations work on mobile",
+      "tap chart card on phone"
+    ]
+  },
+  "related-pages": {
+    "hash": "661f9a752016abe6",
+    "questions": [
+      "more about the message box",
+      "polaris phone app docs",
+      "where are all the settings",
+      "related docs for charts"
+    ]
+  }
+}

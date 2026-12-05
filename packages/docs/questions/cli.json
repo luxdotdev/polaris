@@ -1,0 +1,333 @@
+{
+  "": {
+    "hash": "2348cdc61c8bc6c5",
+    "questions": [
+      "is there a command line tool",
+      "polaris terminal commands",
+      "control sessions from the shell",
+      "cli reference",
+      "script polaris from bash"
+    ]
+  },
+  "where-the-cli-is": {
+    "hash": "ccfa0f04285cd35f",
+    "questions": [
+      "polaris: command not found",
+      "add polaris to my path",
+      "where is the polaris binary installed",
+      "install the polaris command on mac",
+      "run polaris cli on windows",
+      "install command needs admin password"
+    ]
+  },
+  "all-commands": {
+    "hash": "ac3dbe2a9305455d",
+    "questions": [
+      "list of cli commands",
+      "which commands work without the daemon running",
+      "polaris --help",
+      "what subcommands are there",
+      "can i manage extensions from the cli"
+    ]
+  },
+  "who-can-run-each-command": {
+    "hash": "1657e4643b026b5a",
+    "questions": [
+      "UserAccessRequired error",
+      "why can't i start a session from my terminal",
+      "cli refused my command",
+      "can an agent start other agents from its shell",
+      "codex agent can't start sessions",
+      "permission prompt when agent runs polaris"
+    ]
+  },
+  "flags-output-and-exit-codes": {
+    "hash": "4fc87c219f4b6c8c",
+    "questions": [
+      "get json output from the cli",
+      "what does exit code 4 mean",
+      "cli times out connecting",
+      "run command on another server with --host",
+      "pass a list as an argument",
+      "POLARIS_HOME environment variable",
+      "custom socket path"
+    ]
+  },
+  "agent-session-commands": {
+    "hash": "85db7c2037461355",
+    "questions": [
+      "manage agent sessions from command line",
+      "session subcommands",
+      "start send stop sessions in cli",
+      "cli commands for chats"
+    ]
+  },
+  "polaris-session-list": {
+    "hash": "264f4816361eeeca",
+    "questions": [
+      "list all sessions in terminal",
+      "get session ids with jq",
+      "see pending approvals per session from shell",
+      "show running agents cli"
+    ]
+  },
+  "polaris-session-show": {
+    "hash": "2030e9294319793b",
+    "questions": [
+      "print one session's recent messages",
+      "view a conversation in terminal",
+      "limit how many turns are shown",
+      "session not found exit code 3"
+    ]
+  },
+  "polaris-session-watch": {
+    "hash": "fa5c59954fa0679f",
+    "questions": [
+      "tail a session live",
+      "stream agent output in terminal",
+      "follow an agent as it works",
+      "watch events as json lines"
+    ]
+  },
+  "polaris-session-start": {
+    "hash": "6ca994be32cbd70f",
+    "questions": [
+      "start an agent from the command line",
+      "pipe a long prompt from a file",
+      "start session in a new worktree branch",
+      "choose model and effort from cli",
+      "harness is required error",
+      "no workspace contains the current folder",
+      "how many sessions can an agent start"
+    ]
+  },
+  "polaris-session-send": {
+    "hash": "09831a40bed59843",
+    "questions": [
+      "send a follow up message from terminal",
+      "message an existing session via cli",
+      "attach files when sending from cli",
+      "why does sending to another session ask for approval"
+    ]
+  },
+  "polaris-session-stop": {
+    "hash": "791dbf67ec8a464f",
+    "questions": [
+      "cancel an agent's current task from shell",
+      "interrupt a running agent cli",
+      "stop without closing the session",
+      "agent going wrong way halt it from terminal"
+    ]
+  },
+  "polaris-session-setstartlimit": {
+    "hash": "b06bf832320840bd",
+    "questions": [
+      "let an agent start more than 5 sessions",
+      "raise the sub session limit",
+      "change max concurrent child sessions",
+      "setStartLimit refused"
+    ]
+  },
+  "workspace-approval-and-host-commands": {
+    "hash": "2179b1f781c97dab",
+    "questions": [
+      "workspace commands in cli",
+      "approval and host commands",
+      "list projects and approvals from terminal",
+      "cli commands for this machine info"
+    ]
+  },
+  "polaris-workspace-list": {
+    "hash": "a0f068bc060ca2a6",
+    "questions": [
+      "list my projects from the terminal",
+      "get workspace ids",
+      "find workspace path cli",
+      "which folders are registered on this server"
+    ]
+  },
+  "polaris-workspace-add": {
+    "hash": "c24cc3b22ae6f205",
+    "questions": [
+      "add a repo folder from command line",
+      "register a project via cli",
+      "workspace add refused",
+      "rename workspace when adding"
+    ]
+  },
+  "polaris-approval-list": {
+    "hash": "b114677b39b18b8a",
+    "questions": [
+      "see pending approvals in terminal",
+      "can i approve from the cli",
+      "count waiting permission requests",
+      "what is waiting for my approval on the server"
+    ]
+  },
+  "polaris-host-list": {
+    "hash": "d793b8cca2f0fe9b",
+    "questions": [
+      "check daemon version on a server",
+      "show this machine's host id",
+      "when did the daemon start",
+      "host name and platform from cli"
+    ]
+  },
+  "settings-commands": {
+    "hash": "40c9df0f8849024d",
+    "questions": [
+      "change settings from the command line",
+      "read config from terminal",
+      "cli for preferences",
+      "get or set a host setting in shell"
+    ]
+  },
+  "polaris-settings-list-describe-get": {
+    "hash": "a3d208613e8467d4",
+    "questions": [
+      "print all settings",
+      "what does a setting do cli",
+      "read a setting value as json",
+      "is this setting changed from default",
+      "setting does not exist error"
+    ]
+  },
+  "polaris-settings-set": {
+    "hash": "9d18179d4ef6dee0",
+    "questions": [
+      "change a setting from the terminal",
+      "turn off visuals via cli",
+      "set a value only if not already set",
+      "why can't i change settings from my shell"
+    ]
+  },
+  "host-tools": {
+    "hash": "da5992e3fc6e972c",
+    "questions": [
+      "host utility commands",
+      "lease, tailscale and voice commands",
+      "extra cli tools for the machine",
+      "deepgram and tailscale cli"
+    ]
+  },
+  "polaris-lease": {
+    "hash": "a11edca1961b6d72",
+    "questions": [
+      "only one simulator at a time for agents",
+      "queue commands for a shared resource",
+      "lock a resource while running tests",
+      "waiting on simulator message",
+      "exit code 127 from lease"
+    ]
+  },
+  "polaris-constellation-stats": {
+    "hash": "5cbea966a95065a7",
+    "questions": [
+      "how much did a multi agent run cost",
+      "token usage per task",
+      "cost breakdown by role",
+      "is the cost estimate accurate"
+    ]
+  },
+  "polaris-extension": {
+    "hash": "805bd9422ce7d57b",
+    "questions": [
+      "list paired extensions cli",
+      "revoke an extension from terminal",
+      "pair raycast from command line",
+      "see when an extension was last used"
+    ]
+  },
+  "polaris-tailscale": {
+    "hash": "8f7b9335024d3b0c",
+    "questions": [
+      "enable tailscale remote access",
+      "check tailscale status",
+      "why can't my glasses connect",
+      "turn off remote access cli"
+    ]
+  },
+  "polaris-voice-key": {
+    "hash": "4e896e28ddcdb51c",
+    "questions": [
+      "set deepgram api key",
+      "where is the voice key stored",
+      "remove speech to text key",
+      "voice dictation not working key"
+    ]
+  },
+  "daemon-lifecycle-commands": {
+    "hash": "67bc18e9d8b66af1",
+    "questions": [
+      "install upgrade uninstall daemon commands",
+      "manage the background service manually",
+      "do lifecycle commands need the daemon running",
+      "commands the app runs when setting up a server"
+    ]
+  },
+  "polaris-version": {
+    "hash": "c936afd065c87360",
+    "questions": [
+      "check polaris version in terminal",
+      "which build is installed",
+      "print platform and version",
+      "is my cli link working"
+    ]
+  },
+  "polaris-selftest": {
+    "hash": "522d09a9a8f13fbf",
+    "questions": [
+      "verify the install works",
+      "diagnose a broken build",
+      "check file search and relay work",
+      "health check command"
+    ]
+  },
+  "polaris-install": {
+    "hash": "f576357a6e948eb4",
+    "questions": [
+      "install daemon manually on linux",
+      "start daemon on boot",
+      "systemd user service for polaris",
+      "verify download checksum",
+      "scheduled task already exists on windows",
+      "install a build compiled from source"
+    ]
+  },
+  "polaris-upgrade": {
+    "hash": "ef9aa75472fe3bb7",
+    "questions": [
+      "upgrade daemon without stopping agents",
+      "update server to a new build",
+      "will upgrading kill my sessions",
+      "upgrade on windows ends terminals"
+    ]
+  },
+  "polaris-uninstall": {
+    "hash": "5e2085874d387509",
+    "questions": [
+      "remove polaris from a server",
+      "delete all session history",
+      "uninstall but keep my data",
+      "completely wipe polaris"
+    ]
+  },
+  "internal-commands": {
+    "hash": "7fd7b96850a39549",
+    "questions": [
+      "what is polaris serve",
+      "polaris bridge exit code 69",
+      "what runs polaris mcp-bridge",
+      "should i run these commands myself"
+    ]
+  },
+  "related-pages": {
+    "hash": "9075dea8bbd24212",
+    "questions": [
+      "what agents can do in polaris",
+      "build an extension sdk",
+      "approvals docs",
+      "remote host setup"
+    ]
+  }
+}
