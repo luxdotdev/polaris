@@ -81,6 +81,10 @@ const STOP_WITNESSES = [
   "witnessStopPending",
   "witnessStopConfirmed",
   "witnessStopExpired",
+  "witnessStopStuck",
+  "witnessStopForced",
+  "witnessStuckEnded",
+  "witnessServerLost",
   "witnessStopAgain",
   "witnessStopContinued",
 ];
@@ -798,7 +802,7 @@ simulateWitnessed("review", REVIEW_WITNESSES);
 
 simulateWitnessed("removal", REMOVAL_WITNESSES);
 
-simulateWitnessed("stop", STOP_WITNESSES);
+simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
 simulateWitnessed(
   "current_constellations",

@@ -135,6 +135,7 @@ module polaris_test {
           accepted: 0,
           removed: false,
           stopAsked: false,
+          stuck: false,
         },
         harness == Set(),
         safety,
@@ -610,6 +611,123 @@ module polaris_test {
         safety,
       })
 
+  /**
+   * ENG-1131: a Harness on a server that closing wouldn't stop. The grace runs out and the Turn
+   * stays in flight with its approval and its Harness, so no new Turn starts; a forced Stop
+   * restarts the server, and only then the Turn ends Interrupted and the session goes Dormant.
+   */
+  run aStopThatDidntStopBlocksUntilForcedTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopStuck))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log[5] == { seq: 6, session: "s1", cmd: "", kind: InterruptUnconfirmed },
+        log.length() == 6,
+        viewOf(log, "s1").turn == "working",
+        viewOf(log, "s1").state == "needs-you",
+        viewOf(log, "s1").pending == Set("r1"),
+        harness == Set("s1"),
+        reactor == Set(),
+        witnessStopStuck,
+        safety,
+      })
+      .then(clientSends("phone", "k3", SendTurn("s1")))
+      .then(clientSends("mac", "k4", ForceStop("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k3") == [Rejected],
+        answers.get("k4") == [Ok(0)],
+        log.length() == 6,
+        safety,
+      })
+      .then(harnessReports("s1", HStopForced))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log[6].kind == ApprovalWithdrawn({ req: "r1", by: "daemon" }),
+        log[7].kind == TurnEnded("interrupted"),
+        log[8].kind == StateChanged("dormant"),
+        reactor == Set("s1"),
+        witnessStopForced,
+        not(witnessStopExpired),
+        safety,
+      })
+      .then(reactorRuns("s1"))
+      .expect(harness == Set() and safety)
+
+  /**
+   * ENG-1131: the session beside a forced Stop loses its Harness with the server. Its Turn is
+   * Interrupted by the recovery rule, so it Needs You: no Turn ends unnoticed, none continues.
+   */
+  run aForcedStopInterruptsTheSessionBesideItTest =
+    turnRunning
+      .then(clientSends("mac", "k2", SendTurn("s2")))
+      .then(clientSends("mac", "k3", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(reactorRuns("s2"))
+      .then(harnessReports("s1", HStopStuck))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(clientSends("mac", "k4", ForceStop("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopForced))
+      .then(harnessReports("s2", HServerLost))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "dormant",
+        viewOf(log, "s2").turn == "interrupted",
+        viewOf(log, "s2").state == "needs-you",
+        witnessServerLost,
+        safety,
+      })
+
+  /** ENG-1131: force is refused before a Stop and inside its grace; the grace is taken once. */
+  run forceIsOnlyForATurnThatDidntStopTest =
+    turnRunning
+      .then(clientSends("mac", "k2", ForceStop("s1")))
+      .then(clientSends("mac", "k3", Interrupt("s1")))
+      .then(clientSends("phone", "k4", ForceStop("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k2") == [Rejected],
+        answers.get("k4") == [Rejected],
+        log.length() == 3,
+        safety,
+      })
+      // Both outcomes of one grace reported: the first decides, the second finds it taken.
+      .then(harnessReports("s1", HStopStuck))
+      .then(harnessReports("s1", HStopExpired))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log.length() == 4,
+        log[3].kind == InterruptUnconfirmed,
+        viewOf(log, "s1").turn == "working",
+        reactor == Set(),
+        safety,
+      })
+      // The work was only slow to stop: the Harness ending the Turn frees the session.
+      .then(harnessReports("s1", HTurnInterrupted))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "idle",
+        harness == Set("s1"),
+        witnessStuckEnded,
+        safety,
+      })
+
   /** ENG-1131: the grace of a Turn that ended meanwhile ends nothing, and stops no Harness. */
   run aLateExpiryIsIgnoredTest =
     turnRunning
@@ -817,6 +935,7 @@ module polaris_finding2_test {
           accepted: 0,
           removed: false,
           stopAsked: false,
+          stuck: false,
         },
         not(archivedIsClosed),
       })

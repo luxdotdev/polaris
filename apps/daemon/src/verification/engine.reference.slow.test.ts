@@ -17,6 +17,7 @@ const accepted = (status: "interrupted" | "failed", state: string): View => ({
   pending: new Set(),
   accepted: 0,
   stopAsked: false,
+  stuck: false,
 });
 
 describe("the reference decider after AcceptTurns", () => {

@@ -54,7 +54,7 @@ import {
 import { Duration, Effect, Latch, Predicate } from "effect";
 import fc from "fast-check";
 import { Engine } from "../engine/Engine.ts";
-import { INTERRUPT_UNCONFIRMED } from "../engine/session.interrupt.ts";
+import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "../engine/session.interrupt.ts";
 import { type FakeDriver, fakeRepo, makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { checkInvariants } from "./engine.invariants.testing.ts";
 import {
@@ -85,6 +85,7 @@ type DispatchKind =
   | "Retry"
   | "Respond"
   | "Interrupt"
+  | "ForceStop"
   | "RecallSteer"
   | "Rename"
   | "SetModel"
@@ -176,6 +177,8 @@ const commandFor = (world: World, action: DispatchAction): Command | null => {
       return Command.cases.Retry.make({ sessionId });
     case "Interrupt":
       return Command.cases.Interrupt.make({ sessionId });
+    case "ForceStop":
+      return Command.cases.Interrupt.make({ sessionId, force: true });
     case "RecallSteer":
       return Command.cases.RecallSteer.make({ sessionId, steerId: CommandId.make("no-steer") });
     case "Rename":
@@ -222,7 +225,8 @@ const describeAction = (a: Action) => {
   }
 };
 
-const isStop = (a: Action) => a.tag === "dispatch" && a.kind === "Interrupt";
+const isStop = (a: Action) =>
+  a.tag === "dispatch" && (a.kind === "Interrupt" || a.kind === "ForceStop");
 
 class Burst extends Step {
   constructor(
@@ -423,6 +427,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
         "Respond",
         "Respond",
         "Interrupt",
+        "ForceStop",
         "RecallSteer",
         "Rename",
         "SetModel",
@@ -509,6 +514,10 @@ const tallyStops = (log: ReadonlyArray<AEvent>) => {
 
     if (e.reason === INTERRUPT_UNCONFIRMED) reached.stopsExpired++;
 
+    if (e.tag === "InterruptUnconfirmed") reached.stopsStuck++;
+
+    if (e.reason === INTERRUPT_FORCED) reached.stopsForced++;
+
     const before = log[i - 1];
 
     if (e.what === "state:idle" && before?.what === "TurnEnded:interrupted")
@@ -575,17 +584,29 @@ let stopsAsked = 0;
 /**
  * A Codex-like fake Harness that ends the Turn in flight Interrupted when interrupted,
  * except every other time (across runs), when it takes the interrupt and never ends the Turn.
+ * Those take turns too: closing it ends the work, or its server would keep running the Turn.
  */
-const codexDriver = (): FakeDriver =>
-  makeFakeDriver("codex", {
+const codexDriver = (): FakeDriver => {
+  let shared = false;
+
+  return makeFakeDriver("codex", {
+    sharedServer: () => shared,
     onInterrupt: (session) => {
       const turn = session.turns.at(-1);
 
-      return turn === undefined || ++stopsAsked % 2 === 0
-        ? []
-        : [HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "interrupted", error: null })];
+      if (turn === undefined) return [];
+      const asked = ++stopsAsked;
+
+      if (asked % 2 === 1)
+        return [
+          HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "interrupted", error: null }),
+        ];
+      shared = asked % 4 === 0;
+
+      return [];
     },
   });
+};
 
 const RUNS = pbtRuns(12);
 
@@ -646,10 +667,64 @@ const feedsBehind = async (world: World) => {
     );
 };
 
+const WINDOWS_SQLITE_BUG =
+  "Windows bug: the EventStore's SQLite files stay open after a crash and restart, so the world can't remove them (EBUSY)";
+
+/** One World on a server that closing a session doesn't stop, and that answers no Stop. */
+const sharedServerWorld = () =>
+  new World(4, {
+    fakes: makeFakes(),
+    newDriver: () => makeFakeDriver("codex", { sharedServer: () => true }),
+    interruptGrace: INTERRUPT_GRACE,
+  });
+
 describe("Engine, model-based", () => {
-  posixTest(
-    "Windows bug: the EventStore's SQLite files stay open after a crash and restart, so the world can't remove them (EBUSY)"
-  )(
+  // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
+  posixTest(WINDOWS_SQLITE_BUG)(
+    "a forced Stop and the session beside it match the reference model",
+    async () => {
+      const world = sharedServerWorld();
+      const [s1, s2] = [SessionId.make("s1"), SessionId.make("s2")];
+      const record = (id: SessionId) => world.model().sessions.get(id);
+
+      const stop = (force: boolean) =>
+        world.dispatch(
+          "mac",
+          `cmd-${++idCounter}`,
+          Command.cases.Interrupt.make({ sessionId: s1, force })
+        );
+
+      try {
+        await setUp(world);
+        await stop(false);
+        await eventually(
+          "the Stop runs out with the Turn in flight",
+          () => record(s1)?.turns.at(-1)?.interruptUnconfirmedAt != null
+        );
+        await stop(true);
+        await eventually(
+          "the server restarts under both sessions",
+          () => record(s1)?.session.state === "dormant" && record(s2)?.session.state === "needs-you"
+        );
+
+        expect(world.driver.server.restarts).toBe(1);
+        expect([s1, s2].map((id) => record(id)?.turns.at(-1)?.status)).toEqual([
+          "interrupted",
+          "interrupted",
+        ]);
+        await checkInvariants(world);
+        const log = await world.readLog();
+        tally(world, log);
+        expect(reached.stopsForced).toBeGreaterThan(0);
+        writeTrace(world, log);
+      } finally {
+        await world.dispose();
+      }
+    },
+    30_000
+  );
+
+  posixTest(WINDOWS_SQLITE_BUG)(
     "commands, approvals, restarts and Client feeds match the reference model",
     async () => {
       await fc.assert(

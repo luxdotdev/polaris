@@ -55,7 +55,10 @@ const TCommand = Schema.Union([
   }),
   SessionCommand("ArchiveSession"),
   SessionCommand("UnarchiveSession"),
-  SessionCommand("Interrupt"),
+  Schema.TaggedStruct("Interrupt", {
+    sessionId: Schema.String,
+    force: Schema.optional(Schema.Boolean),
+  }),
   Schema.TaggedStruct("AcceptTurns", { sessionId: Schema.String, throughTurnId: Schema.String }),
   Schema.TaggedStruct("RemoveWorkspace", { workspaceId: Schema.String }),
   Schema.Struct({ _tag: Schema.String, sessionId: Schema.optional(Schema.String) }),
@@ -178,7 +181,7 @@ const specCommand = (
     Match.tag("RespondToApproval", (c) => `Respond({ session: ${q(s)}, req: ${q(c.requestId)} })`),
     Match.tag("ArchiveSession", () => `Archive(${q(s)})`),
     Match.tag("UnarchiveSession", () => `Unarchive(${q(s)})`),
-    Match.tag("Interrupt", () => `Interrupt(${q(s)})`),
+    Match.tag("Interrupt", (c) => `${c.force === true ? "ForceStop" : "Interrupt"}(${q(s)})`),
     Match.tag(
       "AcceptTurns",
       (c) => `AcceptTurns({ session: ${q(s)}, through: ${turnNumber(c.throughTurnId)} })`
@@ -193,6 +196,12 @@ const ENDS = new Set(["completed", "failed"]);
 /** Dormant's reason once the grace of a Stop ran out (`engine/session.interrupt.ts`). */
 const INTERRUPT_UNCONFIRMED = "interrupt-unconfirmed";
 
+/** Dormant's reason once a forced Stop ended a Turn that didn't stop. */
+const INTERRUPT_FORCED = "interrupt-forced";
+
+/** Dormant's reason for a session beside a forced Stop, with nothing in flight (`RECOVERY_DORMANT`). */
+const HARNESS_RESTARTED = "harness-restarted";
+
 /** The Daemon withdrawing what was pending as it ends a Turn whose Stop went unanswered. */
 const isStopWithdrawal = (e: TEvent) =>
   e.tag === "ApprovalWithdrawn" && byOf(e) === "daemon" && e.reason === "Interrupted";
@@ -205,6 +214,8 @@ const INTERRUPTED_ENDS = [
   { report: "HTurnInterrupted", state: "idle", reason: null },
   // The grace ran out: the Daemon ended it and closes the Harness.
   { report: "HStopExpired", state: "dormant", reason: INTERRUPT_UNCONFIRMED },
+  // A forced Stop restarted the server under a Turn that didn't stop.
+  { report: "HStopForced", state: "dormant", reason: INTERRUPT_FORCED },
 ] as const;
 
 type InterruptedEnd = (typeof INTERRUPTED_ENDS)[number];
@@ -287,6 +298,8 @@ class Replayer {
         return out(`TurnEnded(${q(e.status!)})`);
       case "InterruptRequested":
         return out("InterruptRequested");
+      case "InterruptUnconfirmed":
+        return out("InterruptUnconfirmed");
       case "TurnItemCompleted":
         return out("ItemCompleted");
       case "SessionStateChanged": {
@@ -443,8 +456,13 @@ class Replayer {
     } else if (e.tag === "TurnItemCompleted") {
       this.i++;
       this.harness(s, e.inputRefused === true ? "HInputRefused" : "HItem", [e]);
+    } else if (e.tag === "InterruptUnconfirmed") {
+      this.i++;
+      this.harness(s, "HStopStuck", [e]);
     } else if (this.endsTurn(e, s)) {
       this.turnEnded(e, s);
+    } else if (this.losesServer(e)) {
+      this.serverLost(e, s);
     } else if (withdrawalOf(e) !== null) {
       this.withdrawal(e, s);
     } else if (e.tag === "SessionStateChanged" && norm(e.state!) === this.stateOf(s)) {
@@ -462,6 +480,37 @@ class Replayer {
     const followed = this.take(s, (x) => x.tag === "SessionStateChanged" && x.state === "working");
 
     this.harness(s, `${withdrawalOf(e)}(${q(e.requestId!)})`, followed ? [e, followed] : [e]);
+  }
+
+  /** The recovery rule outside a restart: a forced Stop restarted this session's Harness server. */
+  private losesServer(e: TEvent): boolean {
+    return (
+      (e.tag === "TurnEnded" && e.status === "interrupted") ||
+      (e.tag === "SessionStateChanged" && e.state === "dormant" && e.reason === HARNESS_RESTARTED)
+    );
+  }
+
+  private serverLost(e: TEvent, s: string) {
+    const events = [e];
+    this.i++;
+
+    if (e.tag === "TurnEnded") {
+      for (;;) {
+        const next = this.take(
+          s,
+          (x) =>
+            (x.tag === "ApprovalWithdrawn" && byOf(x) === "daemon") ||
+            (x.tag === "SessionStateChanged" && x.state === "needs-you")
+        );
+
+        if (next === null) break;
+        events.push(next);
+
+        if (next.tag === "SessionStateChanged") break;
+      }
+    }
+
+    this.harness(s, "HServerLost", events);
   }
 
   private endsTurn(e: TEvent, s: string): boolean {
@@ -493,7 +542,12 @@ class Replayer {
     if (closing === null || report === undefined)
       throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
     // The expiry's `stopHarness` runs once its events are committed.
-    this.harness(s, report, [...events, closing], report === "HStopExpired");
+    this.harness(
+      s,
+      report,
+      [...events, closing],
+      report === "HStopExpired" || report === "HStopForced"
+    );
   }
 
   /** The next Daemon event of session `s` if `pred` holds for it, skipping dropped ones. */

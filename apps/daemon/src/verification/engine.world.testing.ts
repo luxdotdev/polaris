@@ -92,6 +92,8 @@ export const reached = {
   stopsRequested: 0,
   stopsConfirmed: 0,
   stopsExpired: 0,
+  stopsStuck: 0,
+  stopsForced: 0,
   feedSnapshots: 0,
   feedDrops: 0,
   feedDefects: 0,
