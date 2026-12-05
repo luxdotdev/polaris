@@ -205,7 +205,40 @@ const claimStep = (ref: Reference, taskId: TaskId, index: number): Step => {
   };
 };
 
-/** Accept as of the latest revision, the Claim's own, or just before it: refused only after an amendment. */
+/**
+ * Stop past the Attempt's revision: read as a Constellation revision, the one after the latest
+ * (never seen) or the latest itself, which saw a Claim recorded at or before it.
+ */
+const pastRevisionStep = (
+  ref: Reference,
+  attempt: ReturnType<typeof latest>,
+  index: number,
+  mutable: boolean
+): Step => {
+  const revision = index % 2 === 0 ? (attempt?.revision ?? 0) + 1 : ref.revision;
+  const recorded = attempt?.claimConstellationRevision ?? null;
+
+  return {
+    command: C.Review.make({
+      constellationId: CID,
+      attemptId: AttemptId.make(attempt?.id ?? "missing"),
+      revision,
+      action: ReviewAction.cases.Stop.make({ reason: "stale command" }),
+    }),
+    context: ctx(),
+    allowed:
+      mutable &&
+      active(attempt?.state) &&
+      (revision === attempt?.revision ||
+        (attempt?.state === "review" &&
+          recorded !== null &&
+          revision > attempt.revision &&
+          revision >= recorded &&
+          revision <= ref.revision)),
+  };
+};
+
+/** Accept as of the latest revision, the Claim's own revision, or just before the Claim. */
 const acceptStep = (
   ref: Reference,
   attempt: ReturnType<typeof latest>,
@@ -224,7 +257,7 @@ const acceptStep = (
       action: ReviewAction.cases.Accept.make({ mergedHead: attempt?.head ?? "head", receipts: [] }),
     }),
     context: ctx(),
-    allowed: mutable && attempt?.state === "review" && (seen !== 2 || attempt.amended === false),
+    allowed: mutable && attempt?.state === "review" && seen !== 2,
   };
 };
 
@@ -265,16 +298,7 @@ const step = (ref: Reference, op: number, index: number): Step => {
       allowed: mutable && (attempt?.state === "review" || attempt?.state === "blocked"),
     };
 
-  if (action === 5)
-    return {
-      command: C.Review.make({
-        ...base,
-        revision: (attempt?.revision ?? 0) + 1,
-        action: ReviewAction.cases.Stop.make({ reason: "stale command" }),
-      }),
-      context: ctx(),
-      allowed: false,
-    };
+  if (action === 5) return pastRevisionStep(ref, attempt, index, mutable);
 
   if (action === 6)
     return {

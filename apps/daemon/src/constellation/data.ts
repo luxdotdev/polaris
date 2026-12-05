@@ -61,6 +61,7 @@ export const attemptData = (attempt: Attempt) => ({
   failedChecks: attempt.failedChecks,
   claimedAt: attempt.claimedAt,
   claimRevision: attempt.claimRevision,
+  claimConstellationRevision: attempt.claimConstellationRevision,
   previousClaimHead: attempt.previousClaimHead,
   approvedByUserAt: attempt.approvedByUserAt,
   handedUpAt: attempt.handedUpAt,

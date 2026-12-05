@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Predicate } from "effect";
-import { ReviewAction, WorkerPlacement } from "@polaris/protocol";
+import { Claim, ReviewAction, WorkerPlacement } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { C, CID, LEAD, apply, claimed, ctx, draft, report } from "./constellation.testing.ts";
 import { decideConstellation } from "./constellation.ts";
@@ -66,14 +65,35 @@ test("an Accept of an unchanged Claim tolerates later progress, approval and han
   expect(accept(record, seen).rejection).toBeNull();
 });
 
-const review = (record: ConstellationRecord, revision: number, action: ReviewAction) =>
+test("an Accept is refused when the reviewer saw an older Claim or none", () => {
+  const before = claimed();
+  const first = before.graph.attempts[0]!.revision;
+
+  expect(accept(before, first - 1).rejection?.findings[0]?.code).toBe("E-REVISION");
+
+  const amended = amend(before, "amended-head");
+  const findings = accept(amended, first).rejection?.findings.map((f) => f.code);
+
+  expect(findings).toContain("E-REVISION");
+  expect(accept(amended, first, "amended-head").rejection?.findings[0]?.code).toBe("E-REVISION");
+  expect(accept(amended, first + 1, "amended-head").rejection).toBeNull();
+});
+
+const lead = ctx({
+  binding: { kind: "session", sessionId: LEAD },
+  attempts: [draft(draft().taskId, "retry")],
+});
+
+const reviewOf = (
+  record: ConstellationRecord,
+  revision: number,
+  action: ReviewAction,
+  attemptId = record.graph.attempts.at(-1)!.id
+) =>
   decideConstellation(
     record,
-    C.Review.make({ constellationId: CID, attemptId: draft().id, revision, action }),
-    ctx({
-      binding: { kind: "session", sessionId: LEAD },
-      attempts: [draft(draft().taskId, "retry")],
-    })
+    C.Review.make({ constellationId: CID, attemptId, revision, action }),
+    lead
   );
 
 const actions: ReadonlyArray<[string, ReviewAction]> = [
@@ -89,40 +109,112 @@ const actions: ReadonlyArray<[string, ReviewAction]> = [
   ["HandUp", ReviewAction.cases.HandUp.make({ reason: "Yours" })],
 ];
 
-describe("a review naming a stale revision of an unchanged head acts at the current one", () => {
-  test.each(actions)("%s", (_, action) => {
-    const record = claimed();
-    const current = record.graph.attempts[0]!.revision;
+/** The Claimed record after a progress note, so the Constellation moved on past the Claim. */
+const claimedThenProgressed = () =>
+  apply(
+    claimed(),
+    C.WorkerProgress.make({ constellationId: CID, attemptId: draft().id, note: "waiting" }),
+    worker
+  );
 
-    for (const stale of [0, current - 1]) {
-      const decision = review(record, stale, action);
+describe("a review naming the Constellation revision from a result since the Claim acts on it", () => {
+  test.each(actions)("%s", (_, action) => {
+    const record = claimedThenProgressed();
+    const attempt = record.graph.attempts[0]!;
+    const recorded = attempt.claimConstellationRevision!;
+
+    expect(recorded).toBeGreaterThan(attempt.revision);
+
+    for (const revision of [recorded, record.graph.revision]) {
+      const decision = reviewOf(record, revision, action);
 
       expect(decision.rejection).toBeNull();
-      expect(decision.events[0]).toMatchObject({ attemptRevision: current + 1 });
+      expect(decision.events[0]).toMatchObject({ attemptRevision: attempt.revision + 1 });
     }
 
-    expect(review(record, current + 1, action).rejection?.findings[0]?.code).toBe("E-REVISION");
+    expect(
+      reviewOf(record, record.graph.revision + 1, action).rejection?.findings[0]
+    ).toMatchObject({
+      code: "E-REVISION",
+      message: `Attempt ${attempt.id} is at revision ${attempt.revision}`,
+    });
   });
 });
 
-describe("a review naming a revision from before the head moved is refused", () => {
-  test.each(actions)("%s", (_, action) => {
-    const before = claimed();
-    const seen = before.graph.attempts[0]!.revision;
-    const amended = amend(before, "amended-head");
-    const current = amended.graph.attempts[0]!.revision;
+const acceptHead = ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] });
 
-    const withHead = Predicate.isTagged(action, "Accept")
-      ? ReviewAction.cases.Accept.make({ mergedHead: "amended-head", receipts: [] })
-      : action;
+test("a Constellation revision from before the Claim is refused, naming when it was recorded", () => {
+  const record = claimedThenProgressed();
+  const attempt = record.graph.attempts[0]!;
+  const recorded = attempt.claimConstellationRevision!;
 
-    const [found] = review(amended, seen, withHead).rejection?.findings ?? [];
-
-    expect(found).toMatchObject({
-      code: "E-REVISION",
-      message: `Attempt ${draft().id}'s Claim changed at revision ${current}; it now claims amended-head`,
-      fix: `Its head moved from head. Review the Claim at amended-head, then retry with revision ${current}.`,
-    });
-    expect(review(amended, current, withHead).rejection).toBeNull();
+  expect(recorded - 1).toBeGreaterThan(attempt.revision);
+  expect(reviewOf(record, recorded - 1, acceptHead).rejection?.findings[0]).toMatchObject({
+    code: "E-REVISION",
+    fix: `Constellation revision ${recorded - 1} is from before this Claim (recorded at ${recorded}). Review the Claim at head, then retry with revision ${attempt.revision}.`,
   });
+  expect(
+    reviewOf(record, attempt.claimRevision! - 1, acceptHead).rejection?.findings[0]?.code
+  ).toBe("E-REVISION");
+});
+
+test("a replacement Attempt claiming the same head needs a revision from after its own Claim", () => {
+  const first = claimedThenProgressed();
+  const seen = first.graph.revision;
+
+  const sentBack = apply(
+    first,
+    C.Review.make({
+      constellationId: CID,
+      attemptId: draft().id,
+      revision: seen,
+      action: actions[1]![1],
+    }),
+    lead
+  );
+
+  const replacement = claimed(
+    sentBack,
+    new Claim({
+      branch: "polaris/A",
+      head: "head",
+      commits: ["head"],
+      receipts: [],
+      notDone: [],
+      followups: [],
+      questions: [],
+      outsideArea: [],
+      decisions: ["head stands: the send-back asked only for a reply"],
+      summary: "Replied without changing the code.",
+    })
+  );
+
+  const retry = replacement.graph.attempts.at(-1)!;
+
+  expect(retry.id).not.toBe(draft().id);
+  expect(seen).toBeGreaterThan(retry.revision);
+
+  const [found] = reviewOf(replacement, seen, acceptHead).rejection?.findings ?? [];
+
+  expect(found?.code).toBe("E-REVISION");
+  expect(found?.fix).toContain(
+    `is from before this Claim (recorded at ${retry.claimConstellationRevision})`
+  );
+  expect(reviewOf(replacement, replacement.graph.revision, acceptHead).rejection).toBeNull();
+});
+
+test("a re-claim makes every revision from before it stale, naming the head it replaced", () => {
+  const before = claimedThenProgressed();
+  const amended = amend(before, "amended-head");
+  const attempt = amended.graph.attempts[0]!;
+  const withHead = ReviewAction.cases.Accept.make({ mergedHead: "amended-head", receipts: [] });
+
+  for (const stale of [before.graph.revision, attempt.claimRevision! - 1]) {
+    expect(reviewOf(amended, stale, withHead).rejection?.findings[0]).toMatchObject({
+      code: "E-REVISION",
+      fix: `Its head moved from head. Review the Claim at amended-head, then retry with revision ${attempt.revision}.`,
+    });
+  }
+
+  expect(reviewOf(amended, amended.graph.revision, withHead).rejection).toBeNull();
 });

@@ -479,6 +479,11 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
    * revision or later saw this Claim; bumps that leave the Claim alone don't make it stale.
    */
   claimRevision: optionalNullable(Revision),
+  /**
+   * The Constellation revision that recorded the current Claim. A review naming a Constellation
+   * revision from then on (as tool results report it) saw this Claim.
+   */
+  claimConstellationRevision: optionalNullable(Revision),
   /** The head this Claim amended while in review (a re-claim on the same Attempt); null otherwise. */
   previousClaimHead: optionalNullable(Schema.String),
   /** The user's verdict (ClaimApproved); the Lead still merges and accepts. */

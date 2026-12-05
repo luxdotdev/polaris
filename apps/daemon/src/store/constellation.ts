@@ -335,6 +335,7 @@ export const foldConstellation = (
           claim: e.claim,
           claimedAt: at,
           claimRevision: e.attemptRevision,
+          claimConstellationRevision: e.revision,
           previousClaimHead: amendedHead(next, e.attemptId),
           approvedByUserAt: null,
           reviewedBy: null,

@@ -63,7 +63,7 @@ test("a user's approval tells the Lead once to merge and accept", () => {
   expect(again.graph.pendingNotifications).toHaveLength(pending.length);
 });
 
-test("user approval and Lead hand-up remain review metadata with role guards", () => {
+test("user approval and Lead hand-up remain review metadata with revision and role guards", () => {
   const record = claimed();
   const approve = review(record, ReviewAction.cases.Approve.make({}));
   expect(
@@ -78,6 +78,13 @@ test("user approval and Lead hand-up remain review metadata with role guards", (
     rejection: null,
     events: [],
   });
+  expect(
+    decideConstellation(
+      approved,
+      C.Review.make({ ...approve, revision: approve.revision - 1 }),
+      ctx()
+    ).rejection?.findings[0]?.code
+  ).toBe("E-REVISION");
   const handUp = review(approved, ReviewAction.cases.HandUp.make({ reason: "Choose the design" }));
   expect(decideConstellation(approved, handUp, ctx()).events).toEqual([]);
   const handed = apply(approved, handUp, ctx({ binding: { kind: "session", sessionId: LEAD } }));
