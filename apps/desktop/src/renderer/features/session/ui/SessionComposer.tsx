@@ -45,6 +45,7 @@ import { useModelChange } from "./useModelChange.ts";
 import { ComposerStatus, draftCaption } from "./ComposerStatus.tsx";
 import { useSharedQueue } from "./useSharedQueue.tsx";
 import { useRecall } from "./useRecall.ts";
+import { useSubagentPicker } from "./SubagentPicker.tsx";
 import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { notices } from "../model/notices.ts";
@@ -295,6 +296,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       : undefined;
 
   const roster = subagentRoster(model.turns);
+  const picker = useSubagentPicker(uiKey, roster, harness);
 
   const strip = (
     <>
@@ -326,6 +328,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
       className="px-panel pb-panel"
       harness={harness}
       typeToFocus
+      focusKey={picker.focusKey}
+      notice={picker.view}
       picker={
         <>
           <HarnessChip
@@ -385,6 +389,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       mentions={mentions}
       history={history}
       pending={chrome.composer === undefined ? recall.take : undefined}
+      down={chrome.composer === undefined ? picker.open : undefined}
     />
   );
 };

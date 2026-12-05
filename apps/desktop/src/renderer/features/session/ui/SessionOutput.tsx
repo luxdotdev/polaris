@@ -50,7 +50,13 @@ import { useFilesTick } from "../output/watch.ts";
 import { type ScopeNote, useDiffScope } from "../output/sessionScope.ts";
 import { ScopeNoteLine } from "../output/ScopeNote.tsx";
 import type { SessionViewProps } from "./SessionIntent.tsx";
-import { OutputTab, SubagentPane, SubagentTab, useShownSubagent } from "./SubagentOutput.tsx";
+import {
+  OutputTab,
+  SubagentPane,
+  SubagentTab,
+  useShownSubagent,
+  useSubagentTabKeys,
+} from "./SubagentOutput.tsx";
 import { EditorPlaceProvider, OpenInEditorButton } from "../../editor-links/index.ts";
 import { leaveBrowser } from "../output/browser.ts";
 import { BrowserOutputTab, SessionBrowser, useBrowserShown } from "./BrowserOutput.tsx";
@@ -609,6 +615,8 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
   const ui = useSessionUi(key);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const subagent = useShownSubagent(hostKey, sessionId);
+
+  useSubagentTabKeys(hostKey, sessionId, subagent);
   const browser = useBrowserShown(hostKey, sessionId, subagent !== null);
   const simulator = useSimulatorShown(hostKey, sessionId, subagent !== null) && !browser;
 

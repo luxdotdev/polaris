@@ -2,7 +2,15 @@
 import { Option, Schema } from "effect";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CLOSED, editOpens, type Memories, migrate, toggled } from "./memory.ts";
+import {
+  CLOSED,
+  editOpens,
+  type Memories,
+  migrate,
+  type OutputMemory,
+  remember,
+  toggled,
+} from "./memory.ts";
 
 const STORAGE_KEY = "polaris.output.open.v1";
 
@@ -70,3 +78,16 @@ export const setOutputOpen = (key: string, open: boolean) =>
 
 /** The session's first edit opens Output, once, unless the user has chosen for this session. */
 export const openForEdit = (key: string) => update((memories) => editOpens(memories, key));
+
+/** Output's open state now, for a preview to put back (`restoreOutput`). */
+export type { OutputMemory } from "./memory.ts";
+
+export const outputMemory = (key: string): OutputMemory => store.getState()[key] ?? CLOSED;
+
+/** Opens Output for a preview without counting it as the user's choice. */
+export const openForPreview = (key: string) =>
+  update((memories) => remember(memories, key, { ...(memories[key] ?? CLOSED), open: true }));
+
+/** Puts Output back as it was before a preview opened it. */
+export const restoreOutput = (key: string, was: OutputMemory) =>
+  update((memories) => remember(memories, key, was));
