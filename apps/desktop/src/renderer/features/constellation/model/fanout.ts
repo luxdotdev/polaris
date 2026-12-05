@@ -20,6 +20,8 @@ export interface FanOutInput {
   readonly available: boolean;
   /** The Turn the user closed the suggestion for. */
   readonly dismissedTurn: string | null;
+  /** The draft already asks for a Constellation (`/constellation`). */
+  readonly planning?: boolean;
 }
 
 export interface FanOut {
@@ -31,7 +33,8 @@ export interface FanOut {
 export const fanOut = (input: FanOutInput): FanOut | null => {
   const { turn } = input;
 
-  if (turn === null || !input.available || input.inConstellation) return null;
+  if (turn === null || !input.available || input.inConstellation || input.planning === true)
+    return null;
 
   if (turn.subagents < FAN_OUT || turn.id === input.dismissedTurn) return null;
 

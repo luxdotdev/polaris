@@ -146,6 +146,7 @@ describe("the fan-out suggestion (ENG-1138)", () => {
     fireEvent.click(screen.getByTestId("fanout-plan"));
     await settle();
     expect(readSessionUi(key).draft).toBe("/constellation ");
+    expect(screen.queryByTestId("notice-fanout")).toBeNull();
 
     fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
     await settle();

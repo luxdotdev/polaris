@@ -323,6 +323,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     inConstellation: lead || worker,
     available: constellations,
     dismissedTurn: ui.fanOutDismissed,
+    planning: ui.draft.trimStart().startsWith("/constellation"),
   });
 
   const planConstellation = () => {

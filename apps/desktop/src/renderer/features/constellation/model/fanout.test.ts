@@ -19,6 +19,7 @@ describe("the fan-out suggestion (ENG-1138)", () => {
     ["a Host without constellations", { available: false }],
     ["a Turn whose suggestion was closed", { dismissedTurn: "t1" }],
     ["a session with no Turn", { turn: null }],
+    ["a draft that already asks for one", { planning: true }],
   ] as const)("none for %s", (_, patch) => {
     expect(fanOut({ ...base, ...patch })).toBeNull();
   });
