@@ -13,6 +13,6 @@ export {
 
 export { type JsonLd, docJsonLd, homeJsonLd, jsonLdScript } from "./json-ld";
 
-export { mdxToMarkdown } from "./mdx";
+export { mdxToMarkdown } from "@polaris/docs/markdown";
 
 export { markdownResponse, textResponse } from "./response";
