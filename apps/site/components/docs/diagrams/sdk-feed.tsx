@@ -111,6 +111,9 @@ const KEYWORDS = new Set([
   "new",
   "break",
   "instanceof",
+  "function",
+  "yield",
+  "type",
 ]);
 
 const TOKEN = /(\/\/.*$|`(?:[^`\\]|\\.)*`|"[^"]*"|[A-Za-z_$][\w$]*|\s+|.)/gm;
@@ -128,11 +131,11 @@ function tone(token: string, next: string) {
 }
 
 /** A light highlighter for the figure's few lines: keywords, strings, comments, calls, types. */
-function Code({ code }: { readonly code: string }) {
+export function Code({ code }: { readonly code: string }) {
   const tokens = code.match(TOKEN) ?? [];
 
   return (
-    <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[12px] leading-[19px]">
+    <pre tabIndex={0} className="overflow-x-auto px-4 py-3.5 font-mono text-[12px] leading-[19px]">
       {tokens.map((token, i) => (
         <span
           key={i}
@@ -155,7 +158,7 @@ function Terminal({ out }: { readonly out: readonly Out[] }) {
           className={cn(
             line.tone === undefined && "text-text-strong",
             line.tone === "dim" && "text-text-subtle",
-            line.tone === "live" && "text-text-faint animate-pulse",
+            line.tone === "live" && "text-text-subtle animate-pulse",
             line.tone === "fail" && "text-failed-text"
           )}
         >

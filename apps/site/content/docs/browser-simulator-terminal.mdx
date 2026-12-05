@@ -1,6 +1,10 @@
 When an agent builds a page, the fastest review is to look at it. Open the dev server in the browser tab, pick the button that looks wrong, and send it to the agent with a few words about what to change. The agent works in the same tab, so you never explain where the problem is.
 
-The browser, the simulator and the terminal let you and your agents run the app that you build. You and your agents use the same browser tabs, the same simulators and the same shells. All three run on the host of the agent session, so they work the same way on a remote host.
+The browser, the simulator and the terminal let you and your agents run the app that you build. You and your agents use the same browser tabs and the same simulators. The terminal gives you a shell on the host, where the agents run their own commands. All three run on the host of the agent session, so they work the same way on a remote host.
+
+Each tool is shared at a different level. Host addresses, simulators and the apps that you always allow for computer use belong to the host. Browser logins and the terminal drawer belong to the workspace. Browser tabs belong to the agent session. In the figure, choose a tool to see what each level holds, and what an agent can do with the tool.
+
+<WhoSharesWhat />
 
 ## Browser: see the web app that the agent builds
 
@@ -14,7 +18,11 @@ A loopback address always means the host of the agent session, not your Mac. The
 - any `*.localhost` name
 - a loopback IP address, such as `127.0.0.1`
 
-Thus `localhost:3000` opens the dev server that runs on the host, even if the host is a remote Linux machine. Every other address loads from the network of your Mac.
+Thus `localhost:3000` opens the dev server that runs on the host, even if the host is a remote Linux machine. The address bar marks such an address with <Ui>Host address</Ui>. Every other address loads from the network of your Mac. This includes a name that only resolves to a loopback address, such as `localtest.me`: on your Mac, it reaches your Mac, not the host.
+
+In the figure, the agent session runs on a Linux host called devbox. Choose an address to see which machine loads it. Then choose **On this Mac** to see the same addresses when the host is your Mac.
+
+<HostAddresses />
 
 ### Show the agent an element on the page
 

@@ -43,7 +43,17 @@ Polaris runs language servers on the host. They give you go to definition, hover
 
 ## Tab completion
 
-Tab completion predicts your next edit, not only the rest of the line. The prediction model runs on one of your hosts, or on your own model server. Polaris offers two models:
+Tab completion predicts your next edit, not only the rest of the line. A prediction can be one of these:
+
+- **An insertion at the cursor.** The rest of the line appears as faint ghost text.
+- **An edit near the cursor.** For example, after you rename a parameter, the next line that uses the old name. The old text is struck through, and the new text is green.
+- **A jump.** The next edit is farther away in the file. The hint at the end of your line names its line, such as "Ln 8 ↓". The first <Kbd>Tab</Kbd> moves the cursor to the edit, and the second <Kbd>Tab</Kbd> applies it.
+
+<Kbd>Tab</Kbd> applies only what the editor shows. In the figure, choose a kind of prediction, then press <Kbd>Tab</Kbd> in the code or choose **Accept**.
+
+<EditPredictions />
+
+The prediction model runs on one of your hosts, or on your own model server. Polaris offers two models:
 
 | Model | Memory it needs |
 | --- | --- |
@@ -73,9 +83,15 @@ The <Ui>Aggressiveness</Ui> setting controls how readily predictions appear:
 
 ## Inline blame
 
-Inline blame shows who wrote the line at the cursor, and when. It appears at the end of the line. If an agent session wrote the line, inline blame names that agent session too.
+Inline blame shows who wrote the line at the cursor, and when. It appears at the end of the line. If an agent session wrote the line, inline blame names that agent session too. If several agent sessions wrote it, it shows how many.
 
-To turn on inline blame, use one of these:
+To see the details, hover over the annotation or press <Kbd>⌥B</Kbd>. A card lists the commit that last changed the line, and each agent session that wrote it, with its harness and the turns that wrote the line. Choose a session to open it at that turn. Choose the commit to open the file's diff in that commit. A line that you changed but did not commit shows "Not committed".
+
+In the figure, choose a line of code to move the cursor to it. The card under the code shows what the hover card lists for that line.
+
+<InlineBlame />
+
+Inline blame is on by default. To turn it off or on again, use one of these:
 
 - The <Ui>Inline blame</Ui> switch in Settings → Editor.
 - The **Toggle inline blame** command in the command palette (<Kbd>⇧⌘P</Kbd>).

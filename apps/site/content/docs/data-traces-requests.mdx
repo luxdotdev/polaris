@@ -30,14 +30,24 @@ In a monorepo, Polaris also reads the same files in each package. To add a datab
 - To stage a change, edit a cell. Press <Kbd>⌘S</Kbd> to commit the staged changes to the database.
 - To add rows to the agent session, select the rows and press <Kbd>⌘L</Kbd>.
 
+The figure below shows Data for one checkout. The sidebar switches between the data sources and the query log. The **invoices** tab has one staged edit, and the **Query 1** tab has results that you can add to the agent session.
+
+<DataView />
+
 ### What agents can do with a data source
 
 An agent names a data source but never sees its credentials. What an agent can do depends on where the database runs:
 
 | Data source | Agents can read | Agents can write |
 | --- | --- | --- |
-| Local: a database server on the host itself | Without asking | After you allow writes |
-| Remote: anywhere else | After you approve the data source | After you approve the data source and allow writes |
+| Local: a database server on the host itself | Without asking | Writes are allowed. Each write asks you first. |
+| Remote: anywhere else | After you approve the data source | Writes are off until you allow them. Then each write asks you first. |
+
+When an agent wants to write, the agent session needs you. The approval shows the SQL, the result of a dry run that Polaris rolled back, and the rows before and after the change. To allow writes or to turn them off, click the connection bar above the tabs and set **Writes**. SQLite data sources are read-only: agents can read a local SQLite file, but nobody can change it from Data.
+
+Choose where a database runs and how its writes are set, and the figure shows what happens when an agent reads or writes:
+
+<DataAgentAccess />
 
 A data source counts as local only if Polaris sees that a database server process on the host owns its port. A tunnel counts as remote. On a Windows host, every data source counts as remote.
 
@@ -63,6 +73,10 @@ In Traces, you can do these things:
 - Read CPU profiles as flame charts beside the spans that they overlap.
 - Add the selected trace to the agent session with <Kbd>⌘L</Kbd>.
 
+The figure below shows Traces for one checkout. The sidebar lists traces under the turn that produced them. Select a trace or a span to see its spans and its attributes. The test trace has an error span: a call to another service that timed out.
+
+<TracesView />
+
 To set where each workspace's traces go, open Settings → Traces.
 
 ## Requests: send HTTP requests from the host
@@ -76,6 +90,10 @@ Requests is an HTTP client inside the checkout. Polaris saves each request in a 
 | <Kbd>⌘S</Kbd> | Save the request. |
 
 Polaris sends each request from the host of the checkout, not from your Mac. Thus `localhost` means the host. For each send, Polaris records the response, the timing, who sent the request and the trace that the request started. The send log keeps every send, so you can examine a send or send it again.
+
+The figure below shows a saved request and its send. Choose the environment and who sends the request. The `dev` environment points to the host itself. The `staging` environment points to another server, so an agent's send waits for your approval.
+
+<RequestsView />
 
 ### What agents can send
 
