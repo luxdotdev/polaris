@@ -30,7 +30,7 @@ import { quietOpening } from "./idleCompaction.ts";
 import type { ShellView } from "./items.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { Entry } from "./runs.ts";
-import { secretCards } from "./secret.ts";
+import { isSecretRequest, secretPlaces } from "./secret.ts";
 import type { Source } from "./sources/index.ts";
 import {
   groupTurns,
@@ -334,7 +334,7 @@ const approvalRow = (
   request: ApprovalRequest,
   settled: SecretOutcome | null = null,
   wrote: WriteOutcome | null = null
-): Row => ({
+): ApprovalRow => ({
   kind: "approval",
   key: `approval:${request.id}`,
   request,
@@ -342,7 +342,62 @@ const approvalRow = (
   wrote,
 });
 
-/** Every row, in order; pending approvals follow the Turn that asked, or close the list. */
+type ApprovalRow = Extract<Row, { readonly kind: "approval" }>;
+
+const entryAnchors = (entry: Entry): ReadonlyArray<string> => {
+  switch (entry.kind) {
+    case "item":
+      return [entry.item.id];
+    case "run":
+    case "desktop":
+      return entry.items.map((item) => item.id);
+    case "subagent":
+      return [entry.card.id];
+    default:
+      return [];
+  }
+};
+
+/** Each item's row, and each Subagent's, built once per Turn that has a card to place. */
+const itemRows = (rows: ReadonlyArray<Row>) => {
+  const at = new Map<string, number>();
+
+  rows.forEach((row, n) => {
+    if (row.kind === "item") for (const id of entryAnchors(row.entry)) at.set(id, n);
+  });
+
+  return at;
+};
+
+/** Each card after the row holding the call that asked (a Secret Request's); the rest close the Turn. */
+const inPlace = (
+  rows: ReadonlyArray<Row>,
+  asked: ReadonlyArray<ApprovalRow>,
+  anchors: ReadonlyMap<string, string>
+): ReadonlyArray<Row> => {
+  const after = new Map<number, Array<Row>>();
+  const tail: Array<Row> = [];
+  let rowOf: Map<string, number> | null = null;
+
+  for (const row of asked) {
+    const call = anchors.get(row.request.id);
+
+    if (call !== undefined && rowOf === null) rowOf = itemRows(rows);
+    const at = call === undefined ? undefined : rowOf?.get(call);
+
+    if (at === undefined) tail.push(row);
+    else after.set(at, [...(after.get(at) ?? []), row]);
+  }
+
+  return after.size === 0
+    ? [...rows, ...tail]
+    : [...rows.flatMap((row, n) => [row, ...(after.get(n) ?? [])]), ...tail];
+};
+
+/**
+ * Every row, in order; a Secret Request sits after the call that asked, other approvals follow
+ * the Turn that asked, and those for no shown Turn close the list.
+ */
 export const conversationRows = ({
   turns,
   approvals,
@@ -360,23 +415,31 @@ export const conversationRows = ({
   const lastTurnId = turns.at(-1)?.turn.id ?? null;
   const open = openTurns(groups, folds);
   const titles = subagentTitles(turns);
-  const secrets = secretCards(turns, settledSecrets);
+
+  const { settled: secrets, anchors } = secretPlaces(
+    turns,
+    settledSecrets,
+    approvals.filter(isSecretRequest)
+  );
 
   groups.forEach((group, n) => {
-    rows.push(...groupRows(group, open[n] ?? true, n === lastGroup, lastTurnId, titles));
-    const ids = new Set(group.views.map((v) => v.turn.id));
+    const ids = new Set<string>(group.views.map((v) => v.turn.id));
+    const asking = approvals.filter((request) => ids.has(request.turnId));
 
-    for (const { request, outcome } of secrets)
-      if (ids.has(request.turnId)) rows.push(approvalRow(request, outcome));
+    const asked: Array<ApprovalRow> = [
+      ...secrets
+        .filter(({ request }) => ids.has(request.turnId))
+        .map(({ request, outcome }) => approvalRow(request, outcome)),
+      ...settledWrites
+        .filter(({ request }) => ids.has(request.turnId))
+        .map(({ request, outcome }) => approvalRow(request, null, outcome)),
+      ...asking.map((request) => approvalRow(request)),
+    ];
 
-    for (const { request, outcome } of settledWrites)
-      if (ids.has(request.turnId)) rows.push(approvalRow(request, null, outcome));
+    for (const request of asking) placed.add(request.id);
+    const own = groupRows(group, open[n] ?? true, n === lastGroup, lastTurnId, titles);
 
-    for (const request of approvals) {
-      if (!ids.has(request.turnId)) continue;
-      rows.push(approvalRow(request));
-      placed.add(request.id);
-    }
+    rows.push(...inPlace(own, asked, anchors));
   });
 
   for (const request of approvals) if (!placed.has(request.id)) rows.push(approvalRow(request));

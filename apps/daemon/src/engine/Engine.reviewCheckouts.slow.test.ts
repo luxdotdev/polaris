@@ -3,7 +3,8 @@
  * real `ReviewCheckoutGit` over scratch repositories (a local code host with
  * `refs/pull/<n>/head`, a user clone). The Harness is fake.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { forgetHostRewrites } from "../git/review/testing.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -48,6 +49,8 @@ import {
   tempDir,
   waitFor,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 type Env = Engine | EventStore;
 

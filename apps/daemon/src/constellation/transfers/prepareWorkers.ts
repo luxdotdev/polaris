@@ -8,6 +8,7 @@ import {
   type PreparedWorktree,
   type TaskDefinition,
   type WorktreeSetup,
+  ConstellationTransferError,
   WorkerPlacement,
   RemotePlacementRequest,
   WorktreeRequest,
@@ -22,7 +23,7 @@ import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
-import { leadRef } from "../leadCheckout.ts";
+import { leadRef, verifiedLeadPath } from "../leadCheckout.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 
 export interface WorkerPreparation {
@@ -222,6 +223,23 @@ const prepareOne = Effect.fnUntraced(function* <R>(
     : prepareRemote(input, worker, baseHead);
 });
 
+/** The Lead's checkout to base new work on, checked against its repository before any worktree. */
+const verifiedCheckout = Effect.fnUntraced(function* (
+  record: ConstellationRecord,
+  sessionCwd: string
+) {
+  const refuse = (e: ConstellationTransferError) =>
+    refusal(record, [finding(e.code, e.message, e.fix ?? "Check the Lead's repository.")]);
+
+  const path = yield* gitOperation(() => verifiedLeadPath(record.graph, sessionCwd)).pipe(
+    Effect.mapError(refuse)
+  );
+
+  if (path instanceof ConstellationTransferError) return yield* refuse(path);
+
+  return path ?? sessionCwd;
+});
+
 /** Inject into Runtime.prepare; remote allocation waits for the Client, then E revalidates under commit. */
 export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
   command: ConstellationCommand,
@@ -239,9 +257,9 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
     Predicate.isTagged(command.action, "SendBack") &&
     command.action.mergeConflictBase !== null;
 
-  const leadPath = model.sessions.get(graph.leadSessionId)?.session.cwd;
+  const sessionCwd = model.sessions.get(graph.leadSessionId)?.session.cwd;
 
-  if (leadPath === undefined)
+  if (sessionCwd === undefined)
     return yield* refusal(record, [
       finding("E-LEAD", "The Lead checkout is unavailable", "Restore the Lead Session."),
     ]);
@@ -253,8 +271,12 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
     : [];
 
   if (shared.length > 0) return yield* refusal(record, shared);
+  const wanted = requests(command, record);
 
-  for (const request of requests(command, record)) {
+  if (wanted.length === 0) return attempts;
+  const leadPath = yield* verifiedCheckout(record, sessionCwd);
+
+  for (const request of wanted) {
     const task = graph.tasks.find((t) => t.id === request.taskId);
 
     if (task === undefined) continue;

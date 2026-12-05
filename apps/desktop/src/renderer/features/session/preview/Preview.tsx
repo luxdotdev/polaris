@@ -13,6 +13,7 @@ import {
   Sequence,
   UsageStreamItem,
   Workspace,
+  WorkspaceId,
   Worktree,
   type SessionId,
 } from "@polaris/protocol";
@@ -59,7 +60,7 @@ import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
 import { secret } from "./secretScene.ts";
-import { SHARED_SESSION_ID, shared, sharedDraft } from "./sharedScene.ts";
+import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
   isSharingScene,
   SHARING_SCENES,
@@ -79,6 +80,7 @@ import { visualizations, visualizations30 } from "./visualizationScene.ts";
 import { background, waitingSidebar } from "./background.ts";
 import { MODELS, PATCH } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
+import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import {
@@ -191,6 +193,7 @@ const SCENES = {
   "visualizations-30": visualizations30,
   "traces-output": tracesOutput,
   shared,
+  "shared-recall": sharedRecall,
 } as const;
 
 const SCENE_NAMES = [
@@ -220,6 +223,7 @@ const SCENE_NAMES = [
   "visualizations-30",
   "traces-output",
   "shared",
+  "shared-recall",
   "new",
   "new-docs",
   "new-docs-kept",
@@ -230,10 +234,12 @@ const SCENE_NAMES = [
   "no-host",
   "windows",
   "data-output",
+  "missing-workspace",
   ...WORST_SCENES,
   ...WORST_CONVERSATION_SCENES,
   ...SHARING_SCENES,
   ...SECURITY_SCENES,
+  ...STEER_RECALL_SCENES,
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
@@ -448,7 +454,9 @@ const answerScene = (
   if (method === "git.diff")
     return { ok: true, value: { bytes: new TextEncoder().encode(PATCH), files: 3 } };
 
-  if (method === "dispatch") return { ok: true, value: { sequence: null } };
+  if (method === "dispatch")
+    // SAFETY: `method` is "dispatch", so `input` is that request's input.
+    return { ok: true, value: previewDispatch(scene, input as RequestInput<"dispatch">) };
 
   if (method === "usage.query") {
     const forSession = "sessionId" in input && input.sessionId !== null;
@@ -557,7 +565,8 @@ const bridgeFor = (scene: Scene): PolarisApi => ({
 const stateFor = (
   models: ReadonlyArray<SessionModel>,
   windows = false,
-  folder = workspace
+  folder = workspace,
+  others: ReadonlyArray<Workspace> = []
 ): AppState => {
   return {
     ...initialState,
@@ -566,7 +575,7 @@ const stateFor = (
       [HOST]: {
         ...modelFromSnapshot({
           sequence: Sequence.make(90),
-          workspaces: [windows ? windowsWorkspace : folder],
+          workspaces: [windows ? windowsWorkspace : folder, ...others],
           worktrees: [windows ? windowsWorktree : worktree],
           sessions: models.flatMap((m) =>
             m.session === null
@@ -609,11 +618,13 @@ const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
 
 /** `windows` shows the default session, on "This PC". */
 const modelScene = (scene: Scene): Scene => {
-  if (scene === "windows") return "session";
+  if (scene === "windows" || scene === "missing-workspace") return "session";
 
   if (scene === "security") return "markdown";
 
   if (isSharingScene(scene)) return "shared";
+
+  if (isSteerRecallScene(scene)) return "steer";
 
   return scene === "data-output" ? "data-write" : scene;
 };
@@ -621,6 +632,18 @@ const modelScene = (scene: Scene): Scene => {
 const previewPlatform = (scene: Scene) => {
   if (scene === "windows") setClientPlatform("win32");
 };
+
+/** A Workspace whose folder was deleted on its Host (ENG-1152). */
+const missingWorkspace = new Workspace({
+  id: WorkspaceId.make("w-next"),
+  name: "next.js",
+  path: "/Users/lucas/code/next.js",
+  isGitRepo: true,
+  worktreeRoot: "/Users/lucas/code/next.js.worktrees",
+  hidden: false,
+  registeredAt: workspace.registeredAt,
+  missing: true,
+});
 
 /** The fixture store; for the Teammate's scene, the shown session moves to the owner's Host. */
 const sceneState = (
@@ -642,7 +665,13 @@ const sceneState = (
       })
     : workspace;
 
-  const base = stateFor(scene.startsWith("new-docs") ? [] : models, scene === "windows", folder);
+  const base = stateFor(
+    scene.startsWith("new-docs") ? [] : models,
+    scene === "windows",
+    folder,
+    scene === "missing-workspace" ? [missingWorkspace] : []
+  );
+
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   return scene === "shared-teammate" && shown !== undefined
@@ -727,11 +756,16 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
 
   openDocsPreview(navigation, scene);
 
-  if (scene === "steer" && shown?.session != null) {
+  if ((scene === "steer" || isSteerRecallScene(scene)) && shown?.session != null) {
     const key = uiKey(HOST, shown.session.id);
     const turnId = shown.turns.at(-1)?.turn.id ?? "";
 
-    patchSessionUi(key, () => ({ outbox: steerOutbox(turnId) }));
+    const outbox = steerOutbox(turnId);
+
+    // ↑ takes the newest: leave only the steers, so it reaches the one still on its way.
+    patchSessionUi(key, () => ({
+      outbox: scene === "steer" ? outbox : outbox.filter((e) => e.kind === "steer"),
+    }));
   }
 
   // Main's record of the notify call's banner, which the preview has no main process to send.

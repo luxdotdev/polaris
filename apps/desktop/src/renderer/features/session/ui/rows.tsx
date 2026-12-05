@@ -54,7 +54,7 @@ import { Trigger, Waiting } from "./background.tsx";
 import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
 import { EntryView } from "./entries.tsx";
-import { OutgoingMessage, Steered } from "./outgoing.tsx";
+import { ShownOutgoing, Steered } from "./outgoing.tsx";
 import { SentBody } from "./sentBody.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
@@ -780,12 +780,13 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       );
     case "outgoing":
       return (
-        <OutgoingMessage
+        <ShownOutgoing
           entry={row.entry}
           where={sentWhere(ctx)}
           canSteer={ctx.canSteer}
           onRetry={() => ctx.outbox.retry(row.entry.id)}
           onEdit={() => ctx.outbox.edit(row.entry.id)}
+          sessionUiKey={uiKey(ctx.diff.hostKey, ctx.diff.sessionId)}
         />
       );
     case "approval":

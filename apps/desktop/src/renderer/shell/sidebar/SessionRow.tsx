@@ -30,6 +30,8 @@ export interface SessionRowProps {
   readonly hostKey: string;
   readonly entry: SessionEntry;
   readonly now: number;
+  /** Dismissed from Needs You on this Mac: the row shows calm until the session changes. */
+  readonly dismissed?: boolean;
 }
 
 /** Row's `asChild` can't slot (it renders several children), so the row itself is the button. */
@@ -162,12 +164,12 @@ const useSelectedSession = (hostKey: string, entry: SessionEntry) => {
 };
 
 /** DESIGN.md, Session rows: Harness tile with the state inside, title, what it's doing, age. */
-export const SessionRow = ({ hostKey, entry, now }: SessionRowProps) => {
+export const SessionRow = ({ hostKey, entry, now, dismissed = false }: SessionRowProps) => {
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
   const selected = useSelectedSession(hostKey, entry);
   const { session } = entry;
-  const state = shownState(entry);
+  const state = shownState(entry, dismissed);
   const waiting = useWaiting(hostKey, entry);
 
   // What a Working session is doing now, from its feed if open; a string, so deltas don't re-render.
@@ -191,7 +193,13 @@ export const SessionRow = ({ hostKey, entry, now }: SessionRowProps) => {
             data-state={state}
             variant="session"
             selected={selected}
-            tone={needsYou(entry) ? "needs-you" : session.state === "dormant" ? "quiet" : "default"}
+            tone={
+              needsYou(entry) && !dismissed
+                ? "needs-you"
+                : session.state === "dormant"
+                  ? "quiet"
+                  : "default"
+            }
             leading={
               <SessionTile
                 state={state}

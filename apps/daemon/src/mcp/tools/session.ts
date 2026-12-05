@@ -15,6 +15,7 @@ import {
   rejection,
   withRequestId,
   type BoundTool,
+  type McpCallMeta,
   type McpToolResult,
   type ConstellationCommands,
 } from "./shared.ts";
@@ -32,16 +33,16 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
   name: string,
   description: string,
   schema: S,
-  run: (input: S["Type"]) => Effect.Effect<McpToolResult, ConstellationRejected>
+  run: (input: S["Type"], meta: McpCallMeta) => Effect.Effect<McpToolResult, ConstellationRejected>
 ): BoundTool => ({
   name,
   description,
   inputSchema: jsonSchema(schema),
-  call: (input, signal) =>
+  call: (input, signal, meta = {}) =>
     Effect.runPromise(
       Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
         Effect.mapError((error) => inputRejection(name, error, input)),
-        Effect.flatMap(run),
+        Effect.flatMap((decoded) => run(decoded, meta)),
         Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
       ),
       signal === undefined ? undefined : { signal }

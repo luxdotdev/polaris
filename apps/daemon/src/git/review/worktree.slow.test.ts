@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { forgetHostRewrites } from "./testing.ts";
 import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { gitText, resolveCommit, runGitRaw } from "../git.ts";
@@ -22,6 +23,8 @@ import {
   moveCheckout,
   removeCheckout,
 } from "./worktree.ts";
+
+afterAll(forgetHostRewrites);
 
 // Each test runs tens of real gits: the heavy-git budget, which is longer on Windows.
 setDefaultTimeout(HEAVY_GIT_MS);

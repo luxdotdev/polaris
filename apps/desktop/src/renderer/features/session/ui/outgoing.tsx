@@ -7,6 +7,9 @@ import { Button, cn, PixelFailedIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { SentAttachments } from "../../attachments/index.ts";
 import type { Outgoing } from "../model/outbox.ts";
+import type { Recallable } from "../model/recall.ts";
+import { useSessionUi } from "../state.ts";
+import { TAKING_BACK } from "./recallSteer.ts";
 import { SentBody, type SentWhere } from "./sentBody.tsx";
 
 const BUBBLE =
@@ -69,22 +72,47 @@ export interface OutgoingProps {
   readonly canSteer: boolean;
   readonly onRetry: () => void;
   readonly onEdit: () => void;
+  /** The message ↑ took into the composer, if any (`../model/recall.ts`). */
+  readonly held: Recallable | null;
 }
 
-const waitingLabel = (entry: Outgoing): string => {
-  if (entry.kind === "steer") return "Steering…";
+/** Said under a follow-up while ↑ holds it in the composer. */
+export const EDITING_IN_COMPOSER = "Editing in the composer";
+
+const isHeld = (entry: Outgoing, held: Recallable | null) =>
+  held?.kind === "outbox" && held.id === entry.id;
+
+const takingBack = (entry: Outgoing, held: Recallable | null) =>
+  held?.kind === "steer" && held.id === entry.id && held.answer === "asking";
+
+const waitingLabel = (entry: Outgoing, editing: boolean): string => {
+  if (entry.kind === "steer") return editing ? TAKING_BACK : "Steering…";
+
+  if (editing) return EDITING_IN_COMPOSER;
 
   return entry.status === "waiting" ? "Queued for after this turn" : "Sending…";
 };
 
-export const OutgoingMessage = ({ entry, where, canSteer, onRetry, onEdit }: OutgoingProps) => {
+export const OutgoingMessage = ({
+  entry,
+  where,
+  canSteer,
+  onRetry,
+  onEdit,
+  held,
+}: OutgoingProps) => {
   const above = <SentAttachments hostKey={where.hostKey} attachments={entry.attachments} />;
+
+  const editing =
+    entry.kind === "steer"
+      ? takingBack(entry, held)
+      : entry.status === "waiting" && isHeld(entry, held);
 
   if (entry.status !== "failed")
     return (
       <Bubble text={entry.text} where={where} faded above={above} testId="outgoing">
-        <span data-testid="outgoing-status">{waitingLabel(entry)}</span>
-        {entry.status === "waiting" ? (
+        <span data-testid="outgoing-status">{waitingLabel(entry, editing)}</span>
+        {entry.status === "waiting" && !editing ? (
           <Button variant="ghost" size="sm" onClick={onEdit}>
             Cancel
           </Button>
@@ -108,3 +136,11 @@ export const OutgoingMessage = ({ entry, where, canSteer, onRetry, onEdit }: Out
     </Bubble>
   );
 };
+
+/** The row's follow-up, reading which message ↑ holds from the session's UI state. */
+export const ShownOutgoing = ({
+  sessionUiKey,
+  ...props
+}: Omit<OutgoingProps, "held"> & { readonly sessionUiKey: string }) => (
+  <OutgoingMessage {...props} held={useSessionUi(sessionUiKey).recall} />
+);

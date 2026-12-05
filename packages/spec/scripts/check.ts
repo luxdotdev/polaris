@@ -13,6 +13,13 @@
  * witness counts below are stable; change `--seed` to explore elsewhere.
  */
 import { join } from "node:path";
+import {
+  FINDINGS,
+  REMOVAL_WITNESSES,
+  REVIEW_WITNESSES,
+  STOP_WITNESSES,
+  WITNESSES,
+} from "./expectations/index.ts";
 
 const args = process.argv.slice(2);
 
@@ -45,67 +52,6 @@ const inPart = (command: string | undefined) =>
 const dir = join(import.meta.dir, "..");
 
 const quint = join(dir, "node_modules", ".bin", "quint");
-
-/** States the simulation must reach, or its checks prove little (see polaris.qnt). */
-
-const WITNESSES = [
-  "witnessDropped",
-  "witnessFeedFailed",
-  "witnessResumedAfterDrop",
-  "witnessDuplicateAnswered",
-  "witnessRetryAfterCrash",
-  "witnessAnswerRace",
-  "witnessHarnessWithdrew",
-  "witnessRestartWithdrew",
-  "witnessContinued",
-  "witnessLimited",
-  "witnessRetried",
-  "witnessBatchOfTwo",
-  "witnessArchived",
-  "witnessUnarchived",
-  "witnessArchiveRefused",
-  "witnessLateRequest",
-];
-
-/** The same for the `review` instance (Clients accepting Turns and recording Verdicts). */
-
-const REVIEW_WITNESSES = ["witnessAccepted", "witnessAcceptRefused", "witnessVerdict"];
-
-/** The same for the `removal` instance (Clients removing the Workspace, ADR 0086). */
-
-const REMOVAL_WITNESSES = ["witnessRemoved", "witnessRemoveRefused", "witnessPurgedRefused"];
-
-/** The same for the `stop` instance (Clients stopping Turns, ENG-1131). */
-
-const STOP_WITNESSES = [
-  "witnessStopPending",
-  "witnessStopConfirmed",
-  "witnessStopExpired",
-  "witnessStopStuck",
-  "witnessStopForced",
-  "witnessStuckEnded",
-  "witnessServerLost",
-  "witnessStopAgain",
-  "witnessStopContinued",
-];
-
-/** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
-
-const FINDINGS = [
-  { main: "finding1", invariant: "hostFeedCanProgress", what: "the host feed stalls on a gap" },
-  { main: "finding2", invariant: "archivedIsClosed", what: "Archive leaves a Turn in flight" },
-  { main: "finding3", invariant: "approvalsNeedATurn", what: "a late request is recorded" },
-  {
-    main: "finding4",
-    invariant: "acceptedNeverInFlight",
-    what: "Continue reopens an accepted Turn",
-  },
-  {
-    main: "finding5",
-    invariant: "feedsFailVisibly",
-    what: "an upstream defect leaves the feed silent",
-  },
-];
 
 let failed = false;
 
@@ -836,6 +782,14 @@ simulateWitnessed(
   ["witnessRecovery"],
   "constellations.qnt",
   "recoveryStep"
+);
+
+// A held message needs a settled Attempt, a message, a retry and a delivery in a row (ENG-1145).
+simulateWitnessed(
+  "current_constellations",
+  ["witnessHeldDelivered"],
+  "constellations.qnt",
+  "heldStep"
 );
 
 // Leases need a nudge, a Stopped notice and a quiet Host in a row (ENG-1015).

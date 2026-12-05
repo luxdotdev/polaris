@@ -45,6 +45,8 @@ import { accountsHandlers } from "../accounts/ipc.ts";
 import { gitHandlers } from "./git.ts";
 import { constellationHandlers, resourceHandlers } from "./constellation.ts";
 import { remoteAccessHandlers } from "./remoteAccess.ts";
+import { diagnosticsHandlers } from "./diagnostics.ts";
+import type { DiagnosticsSaver } from "../diagnostics/index.ts";
 import type { PickedApp } from "../../shared/computerUseContract.ts";
 import { computerUseHandlers } from "./computerUse.ts";
 import { linkedDevicesHandlers } from "./linkedDevices.ts";
@@ -82,6 +84,8 @@ export interface RequestContext {
   readonly predictionPlacement?: MainPredictionPlacement;
   /** A native folder picker; null when the user cancels. */
   readonly chooseFolder?: (title: string, buttonLabel: string) => Promise<string | null>;
+  /** Export diagnostics' save panel and this app's crash log (ENG-1133). */
+  readonly diagnostics?: DiagnosticsSaver;
   readonly updates: Pick<AppUpdates, "get" | "check" | "setAutomatic" | "setChannel">;
   readonly restartToUpdate: () => void;
   readonly showAppInFinder: () => void;
@@ -312,6 +316,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...constellationHandlers,
   ...resourceHandlers,
   ...remoteAccessHandlers,
+  ...diagnosticsHandlers(ctx.diagnostics),
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
   ...userAccessHandlers,

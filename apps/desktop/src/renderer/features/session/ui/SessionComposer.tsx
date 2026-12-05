@@ -44,6 +44,8 @@ import { useComposerCommands } from "./useComposerCommands.ts";
 import { useModelChange } from "./useModelChange.ts";
 import { ComposerStatus, draftCaption } from "./ComposerStatus.tsx";
 import { useSharedQueue } from "./useSharedQueue.tsx";
+import { useRecall } from "./useRecall.ts";
+import { useSubagentPicker } from "./SubagentPicker.tsx";
 import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { notices } from "../model/notices.ts";
@@ -144,11 +146,25 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
-  // Scans every Turn, so it runs on ↑/↓ against the latest render's Turns, not on each frame.
-  const history = () => sentHistory(model.turns, chrome);
-
   const change = useModelChange(props);
   const shared = useSharedQueue(hostKey, session.id, model);
+
+  const recall = useRecall(
+    {
+      hostKey,
+      uiKey,
+      sessionId: session.id,
+      model,
+      viewer: shared.viewer,
+      steers: hasCapability(host, "session.recall-steer"),
+    },
+    ui.recall,
+    ui.outbox
+  );
+
+  // Scans every Turn, so it runs on ↑/↓ against the latest render's Turns, not on each frame.
+  // While ↑ holds a message, ↑/↓ only move the caret.
+  const history = () => (ui.recall === null ? sentHistory(model.turns, chrome) : []);
   const fastAvailable = session.harness === "codex" && hasCapability(host, "session.service-tier");
 
   const commands: ComposerCommands = useComposerCommands({
@@ -191,6 +207,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
   );
 
   const queue = () => {
+    if (recall.submit(text)) return;
+
     if (shell.active) return shell.submit();
 
     if (!canQueue(mode) || (ui.draft.trim() === "" && ui.attachments.length === 0)) return;
@@ -203,6 +221,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const submit = () => {
     if (chrome.composer !== undefined) return submitElsewhere(chrome.composer.onSubmit);
+
+    if (recall.submit(text)) return;
 
     if (shell.active) return shell.submit();
 
@@ -283,6 +303,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       : undefined;
 
   const roster = subagentRoster(model.turns);
+  const picker = useSubagentPicker(uiKey, roster, harness);
 
   const strip = (
     <>
@@ -314,6 +335,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
       className="px-panel pb-panel"
       harness={harness}
       typeToFocus
+      focusKey={picker.focusKey}
+      notice={picker.view}
       picker={
         <>
           <HarnessChip
@@ -336,10 +359,13 @@ export const SessionComposer = (props: SessionComposerProps) => {
         </>
       }
       value={ui.draft}
-      onChange={(text) => patchSessionUi(uiKey, () => ({ draft: text }))}
+      onChange={(text) => {
+        patchSessionUi(uiKey, () => ({ draft: text }));
+        recall.onDraft(text);
+      }}
       onSubmit={submit}
       onQueue={canQueue(mode) ? queue : undefined}
-      canSubmit={canSubmit({ chrome, shell, command, mode, draft: ui.draft })}
+      canSubmit={ui.recall !== null || canSubmit({ chrome, shell, command, mode, draft: ui.draft })}
       placeholder={chrome.composer?.placeholder ?? placeholderFor(mode)}
       suggestion={offeredReply(session.state, session.suggestedReply, lastTurn?.id ?? null)}
       working={working}
@@ -354,7 +380,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
             openSubagent({ hostKey, workspaceId: session.workspaceId }, session.id, id)
           }
           turnNumber={lastTurn === null ? null : turnNumber(model.turns, lastTurn.id)}
-          draft={draftCaption(ui.draft, ui.draftStatus)}
+          draft={recall.caption ?? draftCaption(ui.draft, ui.draftStatus)}
         />
       }
       onEscape={isWorking ? stop : shell.escape}
@@ -369,6 +395,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
       commands={commands}
       mentions={mentions}
       history={history}
+      pending={chrome.composer === undefined ? recall.take : undefined}
+      down={chrome.composer === undefined ? picker.open : undefined}
     />
   );
 };

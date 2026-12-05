@@ -479,6 +479,11 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
    * revision or later saw this Claim; bumps that leave the Claim alone don't make it stale.
    */
   claimRevision: optionalNullable(Revision),
+  /**
+   * The Constellation revision that recorded the current Claim. A review naming a Constellation
+   * revision from then on (as tool results report it) saw this Claim.
+   */
+  claimConstellationRevision: optionalNullable(Revision),
   /** The head this Claim amended while in review (a re-claim on the same Attempt); null otherwise. */
   previousClaimHead: optionalNullable(Schema.String),
   /** The user's verdict (ClaimApproved); the Lead still merges and accepts. */
@@ -585,6 +590,11 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
    * Absent on graphs started before it was recorded.
    */
   leadBranch: Schema.optional(Schema.NonEmptyString),
+  /**
+   * The checkout that stands in for the Lead session's own once a retarget names one
+   * (ADR 0099). Absent until then.
+   */
+  leadCheckout: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   revision: Revision,

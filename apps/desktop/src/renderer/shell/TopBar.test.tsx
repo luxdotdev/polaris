@@ -20,12 +20,12 @@ afterEach(cleanup);
 const page = () => within(document.body);
 
 /** The real top bar on a remote Host ("studio") and this Mac, two Workspaces each. */
-const mount = () => {
+const mount = (local = workspaces("local", 2)) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: [hostView("local"), hostView("studio")],
     hostModels: {
-      local: hostModel(workspaces("local", 2)),
+      local: hostModel(local),
       studio: hostModel(workspaces("studio", 2)),
     },
   }));
@@ -114,4 +114,27 @@ test("a collapsed Host keeps the open chip, without a ⌃N", () => {
   });
 
   expect(chipText()).toEqual(["studio1", `local0${shortcutLabel(0)}`, `local1${shortcutLabel(1)}`]);
+});
+
+test("a Workspace whose folder is gone says so on its chip and in its menu", async () => {
+  mount([{ id: "local0" }, { id: "gone", missing: true }]);
+  const chip = page().getByText("gone").closest("button")!;
+
+  expect(chip.textContent).toContain("folder not found");
+  expect(chip.getAttribute("title")).toBe("/code/gone\nFolder not found · background work paused");
+
+  await act(async () => {
+    fireEvent.contextMenu(chip);
+  });
+  const menu = page().getByTestId("workspace-context-menu");
+
+  expect(menu.textContent).toContain("Folder not found · background work paused");
+  expect(
+    within(menu)
+      .getByRole("menuitem", { name: /New session/ })
+      .getAttribute("aria-disabled")
+  ).toBe("true");
+  expect(within(menu).getByRole("menuitem", { name: /Hide/ }).getAttribute("aria-disabled")).toBe(
+    null
+  );
 });

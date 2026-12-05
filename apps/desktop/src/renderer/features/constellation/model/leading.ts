@@ -29,17 +29,25 @@ export const ledBy = <A extends Led>(all: Iterable<A>, leadSessionId: string): R
   return [...mine.filter((c) => isLive(c.state)), ...mine.filter((c) => !isLive(c.state))];
 };
 
+/** A pick in the selector, with the Constellations the Lead had when it was made. */
+export interface ShownPick {
+  readonly id: string;
+  readonly known: ReadonlySet<string>;
+}
+
 /**
- * The one the tab shows: the pick while it is still this Lead's, else the newest live one,
- * else the newest completed one. Null when every one is archived (the session no longer leads).
+ * The one the tab shows: the pick while it is still this Lead's and no live one started since,
+ * else the newest live one, else the newest completed one. Null when every one is archived.
  */
 export const shownOf = <A extends Led>(
   ordered: ReadonlyArray<A>,
-  picked: string | null
+  picked: ShownPick | null
 ): A | null => {
   const open = ordered.find((c) => c.state !== "archived") ?? null;
 
-  if (open === null) return null;
+  if (open === null || picked === null) return open;
 
-  return ordered.find((c) => c.id === picked) ?? open;
+  const startedSince = ordered.some((c) => isLive(c.state) && !picked.known.has(c.id));
+
+  return startedSince ? open : (ordered.find((c) => c.id === picked.id) ?? open);
 };

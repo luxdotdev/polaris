@@ -20,6 +20,10 @@ export const Capability = Schema.Literals([
   "constellation.logbook",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
+  /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
+  "constellation.retarget",
+  /** `OperatorMessageHeld` and `OperatorMessageRouted`: a message held for a Task's next Attempt. */
+  "constellation.held-messages",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",
@@ -58,6 +62,8 @@ export const Capability = Schema.Literals([
   "traces.skill",
   /** `host.restartPreview` and `host.prepareRestart`: Restart daemon's confirm and clean stop (ADR 0087). */
   "host.restart",
+  /** `host.diagnostics.export`: Settings → Hosts' Export diagnostics (ENG-1133). */
+  "host.diagnostics",
   /** `remoteAccess.status`, `remoteAccess.enable` and `remoteAccess.disable` (Tailscale, ADR 0076). */
   "remote-access",
   /** `relayRoute.*` and `devices.*`: the Relay route and Linked Devices (ADR 0080, 0082). */

@@ -10,6 +10,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type Folds, noFolds } from "./model/conversation.ts";
 import type { Outgoing } from "./model/outbox.ts";
+import type { Recallable } from "./model/recall.ts";
 
 export interface StagedAttachment {
   readonly id: AttachmentId;
@@ -40,6 +41,10 @@ export interface SessionUi {
   readonly revealPath: string | null;
   /** The Subagent Output's Subagent tab shows; null shows Changes (or a Lead's tab). */
   readonly subagentId: string | null;
+  /** The Subagent ↓'s list previews in Output over whatever it showed; null when none. */
+  readonly subagentPreview: string | null;
+  /** The Subagent tab follows the newest running Subagent (the list's follow mode, kept). */
+  readonly subagentFollow: boolean;
   readonly draft: string;
   readonly docsPrefill: { readonly title: string; readonly prompt: string } | null;
   readonly docsNotice: string | null;
@@ -48,6 +53,8 @@ export interface SessionUi {
   readonly attachments: ReadonlyArray<StagedAttachment>;
   /** Steers and queued follow-ups (⌘↵) not in the conversation yet (`model/outbox.ts`). */
   readonly outbox: ReadonlyArray<Outgoing<StagedAttachment>>;
+  /** The waiting message ↑ took into the draft to edit (`model/recall.ts`); null when none. */
+  readonly recall: Recallable | null;
   /** The open question card's progress, shared with the composer, which answers its question. */
   readonly question: { readonly requestId: string; readonly progress: QuestionProgress } | null;
 }
@@ -57,12 +64,15 @@ const EMPTY: SessionUi = {
   diffTurnId: null,
   revealPath: null,
   subagentId: null,
+  subagentPreview: null,
+  subagentFollow: false,
   draft: "",
   docsPrefill: null,
   docsNotice: null,
   draftStatus: null,
   attachments: [],
   outbox: [],
+  recall: null,
   question: null,
 };
 
@@ -73,6 +83,9 @@ const store = createStore<UiState>(() => ({}));
 export const uiKey = (hostKey: string, sessionId: string) => `${hostKey}\u0000${sessionId}`;
 
 export const useSessionUi = (key: string): SessionUi => useStore(store, (s) => s[key] ?? EMPTY);
+
+/** The session's UI state now, for handlers that must not read a stale render. */
+export const readSessionUi = (key: string): SessionUi => store.getState()[key] ?? EMPTY;
 
 export const patchSessionUi = (key: string, patch: (ui: SessionUi) => Partial<SessionUi>) =>
   store.setState((s) => {
@@ -102,8 +115,13 @@ export const revealFile = (key: string, path: string | null) =>
     path === null ? { revealPath: null } : { revealPath: path, diffTurnId: null }
   );
 
-export const showSubagent = (key: string, subagentId: string | null) =>
-  patchSessionUi(key, () => ({ subagentId }));
+/** Shows a Subagent's tab, or Changes with null; anything but follow mode itself stops following. */
+export const showSubagent = (key: string, subagentId: string | null, follow = false) =>
+  patchSessionUi(key, () => ({ subagentId, subagentFollow: subagentId !== null && follow }));
+
+/** Output previews this Subagent while ↓'s list is open; null puts back what it showed. */
+export const previewSubagent = (key: string, subagentId: string | null) =>
+  patchSessionUi(key, () => ({ subagentPreview: subagentId }));
 
 /** Change one outbox entry; a no-op once it's gone. */
 export const patchOutgoing = (

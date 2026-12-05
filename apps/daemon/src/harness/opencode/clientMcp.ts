@@ -7,6 +7,7 @@
 import { Effect, Option, Schema, type Scope } from "effect";
 import { readLines } from "../../lines.ts";
 import { harnessEnv } from "../environment.ts";
+import { McpCallMeta } from "../../mcp/tools/shared.ts";
 import { inLocation, type OpenCodeClient } from "./Client.ts";
 
 const RpcId = Schema.Union([Schema.String, Schema.Number]);
@@ -32,7 +33,11 @@ const decodeInitialize = Schema.decodeUnknownOption(
 );
 
 const decodeCall = Schema.decodeUnknownOption(
-  Schema.Struct({ name: Schema.String, arguments: Schema.optional(Schema.Json) })
+  Schema.Struct({
+    name: Schema.String,
+    arguments: Schema.optional(Schema.Json),
+    _meta: Schema.optional(McpCallMeta),
+  })
 );
 
 /** OpenCode names the session whose model made the call in the request's `_meta`. */
@@ -48,7 +53,11 @@ export interface HostedTool {
   readonly description: string;
   readonly inputSchema: object;
   readonly annotations?: object | undefined;
-  readonly call: (input: typeof Schema.Json.Type, signal: AbortSignal) => Promise<object>;
+  readonly call: (
+    input: typeof Schema.Json.Type,
+    signal: AbortSignal,
+    meta?: McpCallMeta
+  ) => Promise<object>;
 }
 
 /** One side of a socket: takes each frame OpenCode sends; `close` stops what it started. */
@@ -96,7 +105,7 @@ export const toolEndpoint =
       running.set(id, abort);
 
       try {
-        return { result: await tool.call(request.arguments ?? {}, abort.signal) };
+        return { result: await tool.call(request.arguments ?? {}, abort.signal, request._meta) };
       } catch (cause) {
         return { result: toolError(cause instanceof Error ? cause.message : String(cause)) };
       } finally {

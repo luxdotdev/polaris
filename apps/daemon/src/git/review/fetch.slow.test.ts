@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { forgetHostRewrites } from "./testing.ts";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ReviewCheckoutBlocker } from "@polaris/protocol";
@@ -14,11 +15,14 @@ import {
   contributor,
   createForge,
   FORK_URL,
+  mapToBase,
   publishPullRequest,
   pushMain,
   pushMainCommits,
   userClone,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 // Each test runs tens of real gits: past bun's 5 s default on a loaded runner (as commit.slow.test.ts).
 setDefaultTimeout(15_000);
@@ -142,7 +146,7 @@ describe("fetchPullRequest", () => {
     const user = await userClone(forge, { remoteUrl: FORK_URL });
     cleanup.push(user);
     await gitText(user, ["remote", "add", "upstream", "git@github.com:acme/app.git"]);
-    await gitText(user, ["config", `url.${forge.base}.insteadOf`, "git@github.com:acme/app.git"]);
+    mapToBase(forge, "git@github.com:acme/app.git");
 
     expect(await pickFetchSource(user, BASE_REPO)).toEqual({
       source: "upstream",
@@ -216,7 +220,6 @@ describe("fetchPullRequest", () => {
     const user = await userClone(forge, { remoteUrl: "git@github.com:acme/app.git" });
     const bin = tempDir("polaris-ssh-");
     cleanup.push(user, bin);
-    await gitText(user, ["config", "--unset-all", `url.${forge.base}.insteadOf`]);
     const own = fakeSsh(bin, "repo-ssh");
     const host = fakeSsh(bin, "host-ssh");
     await gitText(user, ["config", "core.sshCommand", `${own.command} -o UserOwnOption=yes`]);

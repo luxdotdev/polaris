@@ -24,7 +24,10 @@ const KEYS = ["offsetWidth", "offsetHeight"] as const;
 function size(this: HTMLElement, key: (typeof KEYS)[number]) {
   if (key === "offsetWidth") return 270;
 
-  return this.hasAttribute("data-index") ? 28 : 2000;
+  if (!this.hasAttribute("data-index")) return 2000;
+
+  // A note under a source wraps to two lines.
+  return this.querySelector('[data-testid="data-tree-note"]') === null ? 28 : 44;
 }
 
 /** Installs the fake layout for the file's tests and resets the tab store after each. */

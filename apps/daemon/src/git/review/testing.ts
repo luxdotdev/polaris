@@ -118,6 +118,30 @@ export const publishPullRequest = async (
   return head;
 };
 
+const ownGlobal = process.env.GIT_CONFIG_GLOBAL;
+
+/** Puts back the global config `userClone` replaced: call it in the file's `afterAll`. */
+export const forgetHostRewrites = () => {
+  if (ownGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = ownGlobal;
+};
+
+/** The Host's global config, which the latest forge's file is: Polaris refuses a repository's own rewrites. */
+const hostRewrites = (forge: Forge, extra: Record<string, string> = {}) => {
+  const path = join(forge.root, "host.gitconfig");
+  const rewrites = { [BASE_URL]: forge.base, [FORK_URL]: forge.fork, ...extra };
+
+  const text = Object.entries(rewrites)
+    .map(([from, to]) => `[url "${to}"]\n\tinsteadOf = ${from}\n`)
+    .join("");
+
+  write(forge.root, "host.gitconfig", text);
+  process.env.GIT_CONFIG_GLOBAL = path;
+};
+
+/** Also maps `url` to the forge's base repository, in the Host's config. */
+export const mapToBase = (forge: Forge, url: string) => hostRewrites(forge, { [url]: forge.base });
+
 /**
  * The user's clone: `origin` is `remoteUrl` (the base repository by default)
  * as a GitHub URL; both GitHub URLs are mapped to the local repositories.
@@ -146,8 +170,7 @@ export const userClone = async (
     HOST
   );
   await identity(dir);
-  await gitText(dir, ["config", `url.${forge.base}.insteadOf`, BASE_URL], HOST);
-  await gitText(dir, ["config", `url.${forge.fork}.insteadOf`, FORK_URL], HOST);
+  hostRewrites(forge);
   await gitText(dir, ["remote", "set-url", "origin", options.remoteUrl ?? BASE_URL], HOST);
 
   return dir;

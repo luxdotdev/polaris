@@ -24,7 +24,15 @@
  */
 import { harnessEnv } from "../environment.ts";
 import { harnessProcesses } from "../processIdentity.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect, Option, Schema, type Scope, Semaphore } from "effect";
 import type { HarnessError } from "../HarnessDriver.ts";
@@ -90,6 +98,8 @@ export const AppServerState = Schema.Struct({
   startedAt: Schema.Number,
   /** Older servers may retain the execve envelope in their own environment. */
   sanitizedEnv: Schema.optional(Schema.Boolean),
+  /** The path it was started by: `codexPath`'s real path (see `launchPath`); older servers lack it. */
+  launchedBy: Schema.optional(Schema.String),
   /** Windows: the loopback URL it listens on instead of the socket (see `windowsLaunch`). */
   listen: Schema.optional(Schema.String),
   /** Windows: the pid that owns that port, checked before anything is sent to it. */
@@ -132,8 +142,24 @@ const writeState = (stateFile: string, state: AppServerState) => {
   renameSync(temporary, stateFile);
 };
 
-const restartReason = (state: AppServerState, installed: string | null): string | null => {
+/**
+ * The path to start Codex by: its real one. Codex's sandbox re-runs the path it was started by,
+ * and a permission profile grants only real paths, so a link (`~/.local/bin/codex`) fails there.
+ */
+export const launchPath = (codexPath: string): string => {
+  try {
+    return realpathSync(codexPath);
+  } catch {
+    return codexPath;
+  }
+};
+
+/** Why a recorded server should be replaced once idle, or null. */
+export const restartReason = (state: AppServerState, installed: string | null): string | null => {
   if (state.sanitizedEnv !== true) return "clear the legacy hand-off environment";
+
+  if (!windows && state.launchedBy === undefined && launchPath(state.codexPath) !== state.codexPath)
+    return "start Codex by its real path, so its sandbox can run it again";
 
   if (installed === null || state.version === null || installed === state.version) return null;
 
@@ -459,6 +485,7 @@ export const acquireAppServer = (
       const version = yield* versionOf(codexPath);
 
       const timeoutMs = options.startTimeoutMs ?? 15_000;
+      const launchedBy = windows ? codexPath : launchPath(codexPath);
 
       const { pid, windows: bound } = yield* Effect.tryPromise({
         try: (): Promise<Launched> =>
@@ -470,7 +497,12 @@ export const acquireAppServer = (
                 timeoutMs,
               }).then((launched) => ({ pid: launched.pid, windows: launched }))
             : posixLaunch(
-                launchArgv({ codexPath, socketPath: options.socketPath, logFile, systemdRun })
+                launchArgv({
+                  codexPath: launchedBy,
+                  socketPath: options.socketPath,
+                  logFile,
+                  systemdRun,
+                })
               ),
         catch: (cause) => codexError("Failed to start codex app-server", cause),
       });
@@ -484,6 +516,7 @@ export const acquireAppServer = (
         socketPath: options.socketPath,
         startedAt: Date.now(),
         sanitizedEnv: true,
+        launchedBy,
       } satisfies AppServerState;
 
       yield* Effect.sync(() =>

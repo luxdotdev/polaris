@@ -31,7 +31,7 @@ import {
   steeredDigest,
 } from "../model/index.ts";
 import { showLeadTab } from "../leadTab.ts";
-import { type LeadTab, leadKey, patchLeadUi, useLeadUi } from "../state.ts";
+import { type LeadTab, leadKey, patchLeadUi, useLeadUi, useViewConstellation } from "../state.ts";
 import { DigestCard } from "./cards.tsx";
 import { ConstellationTab } from "./ConstellationTab.tsx";
 import { HandoverFocus, useWorkerChrome, WorkerFocus } from "./focus.tsx";
@@ -55,6 +55,8 @@ const LeadIntent = ({
 }: SessionSlot & { readonly record: ConstellationRecord }) => {
   const ui = useLeadUi(leadKey(hostKey, sessionId));
   const leadTitle = useTitle(hostKey, sessionId);
+
+  useViewConstellation(leadKey(hostKey, sessionId), record.constellation.id);
   const facts = useFacts(record);
 
   // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.

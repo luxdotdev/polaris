@@ -119,7 +119,7 @@ describe("polarisToolView", () => {
           content: [
             {
               type: "text",
-              text: "E-REVISION: Attempt changed\nFix: Read status and review the current Claim.\nRevision: 12\nNext: Apply these fixes and retry.",
+              text: "E-REVISION: Attempt changed\nFix: Read status and retry with the current Attempt revision.\nRevision: 12\nNext: Apply these fixes and retry.",
             },
           ],
           isError: true,
@@ -134,7 +134,7 @@ describe("polarisToolView", () => {
     expect(view.refusal).toEqual({
       code: "E-REVISION",
       message: "Attempt changed",
-      fix: "Read status and review the current Claim.",
+      fix: "Read status and retry with the current Attempt revision.",
     });
     expect(view.reply).toBe("Nothing changed · revision 12");
   });
@@ -396,10 +396,254 @@ describe("history tools", () => {
       ].join("\n"),
     });
 
-    expect(line(view)).toBe("Read Fix the flaky test's last 1 Turn");
+    expect(line(view)).toBe("Read Fix the flaky test · last 1 Turn");
+    expect(view.reply).toBeNull();
     expect(view.sessions).toEqual([{ id: "s-abc", title: "Fix the flaky test" }]);
     expect(view.well?.kind === "turns" ? view.well.turns.map((t) => t.reply) : []).toEqual([
       "The race is gone.",
     ]);
+  });
+
+  test("read_history by id names the session, never its id, and opens it as Open session", () => {
+    const id = "session_bfc65d59-a3cc-4d58-bc1f-b53482b0b4d7";
+
+    const view = call("mcp__polaris__read_history", `{"session":"${id}","turns":1}`, {
+      text: `Session ${id}\nNext: Continue with what you found.`,
+    });
+
+    expect(view.subject).toEqual({ text: "bfc65d59", mono: true, session: id });
+    expect(view.sessions).toEqual([{ id, title: null }]);
+    expect(view.reply).toBeNull();
+  });
+});
+
+describe("no raw ids outside Show raw", () => {
+  const attempt = "mcp:e531f023593d6dc1738e4c1a9b2f5d7e8a0c3b6d:G:attempt";
+
+  test.each([
+    [`E-REVISION: Attempt ${attempt} is at revision 3`, "attempt changed"],
+    [`E-REVIEW: Attempt ${attempt} has no Claim to review`, "no Claim to review"],
+    [
+      `E-REVISION: Attempt ${attempt}'s Claim changed at revision 6; it now claims 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d`,
+      "its Claim changed; it now claims 3f9c2e1",
+    ],
+    [
+      "E-MERGE-CONFLICT: Merging polaris/0b1e/G-x at 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d into main conflicts in DESIGN.md; nothing was merged",
+      "merge conflicts in DESIGN.md",
+    ],
+    [`E-TASK-ACTIVE: Task G has active Attempt ${attempt}`, "already has an active Attempt"],
+  ])("a refusal says what was wrong without its refs (%s)", (finding, detail) => {
+    const view = call(
+      "mcp__polaris__review",
+      '{"task":"G","action":{"_tag":"Accept"}}',
+      {
+        text: `${finding}\nFix: Read status.\nRevision: 4\nNext: Apply these fixes and retry.`,
+      },
+      "failed"
+    );
+
+    expect(line(view)).toBe(`Didn't accept G ${detail}`);
+    expect(view.refusal?.message).not.toContain("mcp:");
+    expect(view.raw.output).toContain(finding);
+  });
+
+  test.each([
+    [
+      'Error: MCP error -32602: Input validation error: Invalid arguments for tool claim: [\n  {"code":"invalid_type","path":["claim"],"message":"Invalid input: expected object, received undefined"}\n]',
+      "invalid input: claim: expected object, received undefined",
+    ],
+    ["InputValidationError: JSON parse failed (7509 bytes)", "the input wasn't valid JSON"],
+    ["Error: Schema validation failed", "the input didn't match the tool's schema"],
+  ])("a Harness's own failure in words (%s)", (text, detail) => {
+    const view = call("mcp__polaris__claim", "{}", { text }, "failed");
+
+    expect(view.detail).toEqual([{ text: detail }]);
+  });
+
+  test("a session a worker runs in reads by its short id until the Host names it", () => {
+    const id = "40aafec7-69a2-42a1-a939-717f22e7b557";
+
+    const view = call(
+      "mcp__polaris__dispatch",
+      `{"tasks":[{"taskId":"G4","worker":{"session":"${id}"}}]}`
+    );
+
+    expect(view.detail).toEqual([
+      { text: "in its session" },
+      { text: "40aafec7", mono: true, session: id },
+    ]);
+  });
+
+  test("Codex's reply wrapped as JSON in a text block reads as Polaris's reply", () => {
+    const inner = JSON.stringify({
+      content: [
+        {
+          type: "text",
+          text: "E-TARGET: Task P1 has no active worker\nFix: Choose an active peer from status.",
+        },
+      ],
+    });
+
+    const view = call(
+      "polaris.message",
+      '{"to":"P1","text":"hi"}',
+      { json: JSON.stringify({ content: [{ type: "text", text: inner }] }) },
+      "failed"
+    );
+
+    expect(line(view)).toBe("Didn't message P1 no active worker");
+  });
+
+  test.each([
+    [
+      "logbook_read",
+      '{"task":"B2"}',
+      "Logbook · B2 · cursor 812\nEntries (3):\nNext: pass since: 812",
+      "Read B2's Logbook",
+      "3 entries",
+    ],
+    [
+      "daemon_logs",
+      '{"lines":40,"stream":"stderr"}',
+      "boot\nNext: Inspect.",
+      "Read the Daemon's logs last 40 lines · stderr",
+      null,
+    ],
+    [
+      "query",
+      '{"source":"app","sql":"select 1"}',
+      "1 row · 4 ms · query q_0a1b2c3d",
+      "Queried app select 1",
+      "1 row · 4 ms",
+    ],
+    [
+      "settings",
+      '{"verb":"get","key":"constellation.inspector"}',
+      '{"key":"constellation.inspector"}',
+      "Read the setting constellation.inspector",
+      null,
+    ],
+    [
+      "traces",
+      '{"status":"error"}',
+      "All turns · 12 traces",
+      "Listed traces errors only",
+      "12 traces",
+    ],
+    [
+      "send_request",
+      '{"method":"POST","url":"http://localhost:3000/api"}',
+      "HTTP 201 Created · 34 ms",
+      "Sent POST http://localhost:3000/api",
+      "201 Created · 34 ms",
+    ],
+  ])("%s has its own row, its reply's ids in Show raw", (tool, input, text, expected, caption) => {
+    const view = call(`mcp__polaris__${tool}`, input, { text });
+
+    expect(line(view)).toBe(expected);
+    expect(view.caption).toBe(caption);
+    expect(view.reply).toBeNull();
+  });
+
+  test("sessions' start opens the session it started, by title, never its id", () => {
+    const id = "session_5653255b-b633-40b5-a536-4addd0e1f2a3";
+
+    const view = call("mcp__polaris__sessions", '{"verb":"start","prompt":"Fix the flaky test"}', {
+      text: `Session ${id}: start accepted.`,
+    });
+
+    expect(line(view)).toBe("Started a session “Fix the flaky test”");
+    expect(view.sessions).toEqual([{ id, title: null }]);
+    expect(view.reply).toBeNull();
+  });
+
+  test.each([
+    ['{"harness":"codex"}', "Set constellation.inspector to Codex"],
+    [
+      '{"harness":"codex","model":"gpt-6.1-sol"}',
+      "Set constellation.inspector to Codex · gpt-6.1-sol",
+    ],
+    ["true", "Set constellation.inspector to on"],
+    [
+      '{"harness":"codex","limits":{"turns":3}}',
+      "Set constellation.inspector to harness, limits set",
+    ],
+    [
+      '{"6f1c2b9e-4d3a-4e8b-9c7d-1a2b3c4d5e6f":{"kind":"on-archive"},"0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d":{"kind":"never"}}',
+      "Set attachments.workspaces to 2 Workspaces set",
+    ],
+    ['{"9f8e7d6c5b4a39281706f5e4d3c2b1a0":{"on":true}}', "Set harness.overrides to 1 entry set"],
+  ])("a setting's value reads in words, never JSON (%s)", (value, expected) => {
+    const key = expected.split(" ")[1] ?? "";
+
+    const view = call("mcp__polaris__settings", `{"verb":"set","key":"${key}","value":${value}}`, {
+      text: value,
+    });
+
+    expect(line(view)).toBe(expected);
+  });
+
+  test.each([
+    [
+      "E-MERGE-CONFLICT: Merging polaris/0b1e/G-x at 3f9c2e1 into lucas/eng-1127-usability conflicts in DESIGN.md; nothing was merged\nFix: Send it back with mergeConflictBase lucas/eng-1127-usability so the worker merges lucas/eng-1127-usability first, or merge it into lucas/eng-1127-usability yourself, then accept with mergedHead 3f9c2e1.",
+      "Send it back to merge the lead branch first, or merge it yourself and accept again",
+    ],
+    [
+      "E-SESSION: This call isn't inside a Turn\nFix: Call send_request from within a turn.",
+      "Make this request from inside a Turn",
+    ],
+    [
+      "E-CLAIM-HEAD: The Claim names polaris/665690aa/F4-rows at 2f187da; polaris/665690aa/F4-rows is at 9c1e0b4\nFix: Claim branch polaris/665690aa/F4-rows with head 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b (or an unambiguous prefix of it) once it holds your work.",
+      "Commit your work, then claim the branch's current head",
+    ],
+    [
+      "E-LEAD-BRANCH: The lead branch lucas/eng-1127-usability no longer exists\nFix: Recreate lucas/eng-1127-usability at the integrated work, then accept again.",
+      "Recreate the lead branch at the integrated work, then accept again",
+    ],
+    [
+      "E-INPUT: Invalid input for review: action.reason is missing; expected a string.\nFix: Add action.reason: a string. The tool's input schema lists every field.",
+      "Add action.reason: a string.",
+    ],
+    [
+      "E-REVISION: Attempt changed\nFix: Review the Claim at 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b, then retry with revision 7.",
+      "Review the current Claim, then retry",
+    ],
+    [
+      "E-TRACE-NONE: No traces have reached this checkout\nFix: Set up tracing in Traces (⌘5). Export to http://127.0.0.1:4318/otlp/9f2c.",
+      "Set up tracing in Traces (⌘5)",
+    ],
+    ["E-NEW: Something\nFix: Call some_new_tool { a, b } again.", null],
+    ["E-NEW: Something\nFix: Switch to release/2026-12 and retry.", null],
+  ])("a refusal's fix reads in words, without tool names or branches (%#)", (text, fix) => {
+    const view = call("mcp__polaris__review", "{}", { text }, "failed");
+
+    expect(view.refusal?.fix ?? null).toBe(fix);
+    expect(view.refusal?.message).not.toMatch(/polaris\/|lucas\/|[0-9a-f]{40}/);
+  });
+
+  test.each([
+    [
+      "E-INPUT: Invalid input for vulnerability_record: places[0].file is missing; expected a string.",
+      "places[0].file is missing; expected a string",
+    ],
+    [
+      "E-INPUT: Invalid input for sessions: cwd is in no Workspace or Worktree on this Host.",
+      "cwd is in no Workspace or Worktree on this Host",
+    ],
+    ["E-INPUT: Invalid input for plan", "the input didn't match the tool's schema"],
+    [
+      "E-REFERENCE: session Fix the flaky test is unknown or ambiguous",
+      "no session, or more than one, has that name",
+    ],
+  ])("a refusal names what was wrong, never the tool (%#)", (text, detail) => {
+    const view = call(
+      "mcp__polaris__sessions",
+      "{}",
+      { text: `${text}\nFix: Read the field.` },
+      "failed"
+    );
+
+    expect(view.detail).toEqual([{ text: detail }]);
+    expect(view.refusal?.message).not.toMatch(/vulnerability_record|Invalid input for/);
   });
 });

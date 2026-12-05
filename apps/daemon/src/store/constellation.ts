@@ -9,6 +9,8 @@ import {
   ConstellationHandover,
   type ConstellationNotification,
   type ConstellationQuestion,
+  type MessageHold,
+  type MessageRoute,
   PendingOperatorMessage,
   type DomainEvent,
   liveQuestions,
@@ -37,6 +39,11 @@ export interface GraphQuestion {
   readonly answer: string | null;
 }
 
+export interface MessageHoldState {
+  readonly hold: MessageHold;
+  readonly route: { readonly sessionId: SessionId; readonly route: MessageRoute } | null;
+}
+
 export interface ConstellationRecord {
   readonly graph: Constellation;
   readonly promoted: ReadonlySet<TaskId>;
@@ -51,6 +58,8 @@ export interface ConstellationRecord {
   >;
   readonly sentMessages: ConstellationRecord["messages"];
   readonly messageTargets: ReadonlyMap<string, ReadonlyArray<SessionId>>;
+  /** Held operator messages by id, with the route each got once its recipient started. */
+  readonly holds: ReadonlyMap<string, MessageHoldState>;
   readonly handoverRequest: Extract<ConstellationEvent, { _tag: "LeadHandoverRequested" }> | null;
   readonly peers: ReadonlyMap<string, Extract<ConstellationEvent, { _tag: "PeerMessage" }>>;
   readonly inputDeliveries: ReadonlySet<string>;
@@ -213,6 +222,7 @@ const started = (graph: Constellation): ConstellationRecord => ({
   messages: new Map(),
   sentMessages: new Map(),
   messageTargets: new Map(),
+  holds: new Map(),
   handoverRequest: null,
   peers: new Map(),
   inputDeliveries: new Set(),
@@ -266,6 +276,13 @@ export const foldConstellation = (
       next = { ...next, handoverRequest: null };
       graph = new Constellation({ ...graphData(graph), leadSessionId: e.to });
       next = { ...next, handovers: [...next.handovers, handoverOf(record, e, at)] };
+    },
+    LeadTargetChanged: (e) => {
+      graph = new Constellation({
+        ...graphData(graph),
+        leadBranch: e.branch,
+        leadCheckout: e.leadCheckout ?? graph.leadCheckout,
+      });
     },
     TaskDeclared: (e) => {
       graph = declared(graph, e.task, at);
@@ -335,6 +352,7 @@ export const foldConstellation = (
           claim: e.claim,
           claimedAt: at,
           claimRevision: e.attemptRevision,
+          claimConstellationRevision: e.revision,
           previousClaimHead: amendedHead(next, e.attemptId),
           approvedByUserAt: null,
           reviewedBy: null,
@@ -594,10 +612,32 @@ export const foldConstellation = (
           };
       }
     },
+    OperatorMessageHeld: (e) => {
+      next = {
+        ...next,
+        holds: new Map([...next.holds, [e.id, { hold: e.hold, route: null }]]),
+        messageTargets: new Map([...next.messageTargets, [e.id, []]]),
+      };
+    },
+    OperatorMessageRouted: (e) => {
+      const held = next.holds.get(e.id);
+
+      if (held === undefined) return;
+      next = {
+        ...next,
+        holds: new Map([
+          ...next.holds,
+          [e.id, { ...held, route: { sessionId: e.sessionId, route: e.route } }],
+        ]),
+        messageTargets: new Map([...next.messageTargets, [e.id, [e.sessionId]]]),
+      };
+    },
     OperatorMessageResolved: (e) => {
       const messages = new Map(next.messages);
       messages.delete(e.id);
-      next = { ...next, messages };
+      const holds = new Map(next.holds);
+      holds.delete(e.id);
+      next = { ...next, messages, holds };
     },
     PeerMessage: (e) => {
       next = { ...next, peers: new Map([...next.peers, [peerMessageId(e), e]]) };

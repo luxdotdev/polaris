@@ -286,7 +286,12 @@ const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
   "logbook-feed": { tab: "logbook" },
   "logbook-long": { tab: "logbook", selected: "task:B1", focus: { kind: "task", taskId: "B1" } },
   several: {},
-  "several-completed": { shown: PARITY },
+  "several-completed": {
+    shown: {
+      id: PARITY,
+      known: new Set([...formerRecords(), gatewayRecord()].map((r) => r.constellation.id)),
+    },
+  },
   "loop-running": { folds: LOOP_FOLDS },
   "loop-exited": { folds: LOOP_FOLDS },
   "loop-capped": { folds: LOOP_FOLDS },

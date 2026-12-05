@@ -58,6 +58,23 @@ export const MessageTarget = Schema.TaggedUnion({
 
 export type MessageTarget = typeof MessageTarget.Type;
 
+/**
+ * What a held operator message waits for (ENG-1145): the Task's next Attempt after a settled one.
+ * A hold for an idle worker's next Turn (ENG-1156) is another case here.
+ */
+export const MessageHold = Schema.TaggedUnion({
+  NextAttempt: { taskId: TaskId, after: AttemptId },
+});
+
+export type MessageHold = typeof MessageHold.Type;
+
+/** What a held message was routed to, with its recipient Session: an Attempt, or a Turn later. */
+export const MessageRoute = Schema.TaggedUnion({
+  Attempt: { attemptId: AttemptId },
+});
+
+export type MessageRoute = typeof MessageRoute.Type;
+
 export const MessageAuthority = Schema.Literals([
   "conversation",
   "recommend_and_return",
@@ -149,6 +166,15 @@ export const ConstellationCommand = Schema.TaggedUnion({
     authority: Schema.optionalKey(MessageAuthority),
   },
   SetState: { constellationId: ConstellationId, action: SetConstellationStateAction },
+  /**
+   * Move where later Accepts merge (ADR 0099): the lead branch, the Lead's checkout, or both.
+   * A checkout alone takes the branch it is on. The Lead's or the user's.
+   */
+  Retarget: {
+    constellationId: ConstellationId,
+    branch: optionalNullable(Schema.NonEmptyString),
+    checkout: optionalNullable(Schema.NonEmptyString),
+  },
   WorkerBlock: {
     constellationId: ConstellationId,
     attemptId: AttemptId,

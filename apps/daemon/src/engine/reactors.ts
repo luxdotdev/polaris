@@ -14,6 +14,7 @@ import {
   type NotFound,
   type SessionId,
   type Turn,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Context, Effect, Inspectable, Layer, Predicate, Option } from "effect";
 import { DataSources, DataQueries } from "../data/services.ts";
@@ -36,6 +37,7 @@ import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./ba
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
+import { refreshWorkspacePresence } from "../workspaces/presence.ts";
 import { recoverSession } from "./recovery.constellation.ts";
 
 export type Reaction = Effect.Effect<void, ServiceError | HarnessError | NotFound>;
@@ -100,6 +102,15 @@ const make = Effect.gen(function* () {
       yield* worktrees.detectExisting(workspace);
     });
 
+  /** A user action in a Workspace marked missing looks again, so a returned folder recovers now. */
+  const recheckMissing = (workspaceId: WorkspaceId, model: ReadModel) => {
+    const workspace = model.workspaces.get(workspaceId);
+
+    return workspace?.missing === true
+      ? Effect.asVoid(refreshWorkspacePresence(rt.store, [workspace]))
+      : Effect.void;
+  };
+
   const startSession = (command: CommandOf<"StartSession">, { result }: Committed) =>
     Effect.gen(function* () {
       const record = result.model.sessions.get(command.sessionId);
@@ -107,6 +118,7 @@ const make = Effect.gen(function* () {
       const turn = turnFrom(result.envelopes);
 
       if (record === undefined || workspace === undefined || turn === undefined) return;
+      yield* recheckMissing(command.workspaceId, result.model);
 
       if (Predicate.isTagged(command.placement, "NewWorktree")) {
         const created = yield* worktrees.create(command.sessionId, workspace, {
@@ -422,7 +434,7 @@ const make = Effect.gen(function* () {
       UnarchiveSession: (command) => worktrees.restore(command.sessionId),
       RemoveWorkspace: (command) => removeWorkspace(command, committed),
       SetWorktreeSetup: () => Effect.void,
-      SetWorkspaceHidden: () => Effect.void,
+      SetWorkspaceHidden: (command) => recheckMissing(command.workspaceId, committed.result.model),
       RenameSession: () => Effect.void,
       PinSession: () => Effect.void,
       // LimitResume follows the committed event and schedules the Continue.

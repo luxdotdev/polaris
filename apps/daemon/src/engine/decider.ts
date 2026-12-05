@@ -243,6 +243,7 @@ const setWorkspaceHidden = (d: Deciding, command: CommandOf<"SetWorkspaceHidden"
     hidden: command.hidden,
     worktreeSetup: workspace.worktreeSetup,
     registeredAt: workspace.registeredAt,
+    missing: workspace.missing,
   });
 
   return d.ok(DomainEvent.cases.WorkspaceUpdated.make({ workspace: updated }));
@@ -604,6 +605,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
             sessionGrant: workspace.sessionGrant,
             hidden: workspace.hidden,
             registeredAt: workspace.registeredAt,
+            missing: workspace.missing,
             worktreeSetup: c.setup,
           }),
         })

@@ -18,7 +18,13 @@ export {
 
 export type { CheckoutRegistry, CheckoutRegistration, CanonicalCheckout } from "./checkout.ts";
 
-export { createFileTrustRepository, trustDirectory } from "./repository.ts";
+export {
+  createFileTrustRepository,
+  sharedFileTrustRepository,
+  trustDirectory,
+} from "./repository.ts";
+
+export type { ClaimOutcome, FileTrustRepository } from "./repository.ts";
 
 export { ExecutionTrustService } from "./service.ts";
 
