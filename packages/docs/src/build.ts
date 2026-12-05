@@ -44,7 +44,7 @@ export async function readPages(contentDir: string, origin: string): Promise<Bun
         group: entry.group,
         keywords: [...(entry.keywords ?? [])],
         url: docUrl(origin, entry.slug),
-        markdown: pageMarkdown(entry, source, origin),
+        markdown: pageMarkdown(entry, source, origin, { footer: false }),
       };
     })
   );

@@ -52,7 +52,7 @@
     ]
   },
   "fix-a-protocol-mismatch": {
-    "hash": "5d1b81cc131b2736",
+    "hash": "59660eb1951820b6",
     "questions": [
       "host says protocol mismatch",
       "can't connect after updating the app",

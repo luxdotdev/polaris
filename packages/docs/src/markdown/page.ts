@@ -28,7 +28,12 @@ export type SectionSpan = {
 export const docUrl = (origin: string, slug: string): string => `${origin}/docs/${slug}`;
 
 /** One docs page as Markdown, from its MDX source: title, summary, group and link, the body, and a footer. */
-export function pageMarkdown(page: PageInfo, source: string, origin: string): string {
+export function pageMarkdown(
+  page: PageInfo,
+  source: string,
+  origin: string,
+  options: { readonly footer?: boolean } = {}
+): string {
   const body = mdxToMarkdown(source, { origin });
 
   return [
@@ -40,10 +45,14 @@ export function pageMarkdown(page: PageInfo, source: string, origin: string): st
     "",
     body,
     "",
-    "---",
-    "",
-    `Polaris docs: ${origin}/docs. Every page as Markdown: ${origin}/llms.txt.`,
-    "",
+    ...(options.footer === false
+      ? []
+      : [
+          "---",
+          "",
+          `Polaris docs: ${origin}/docs. Every page as Markdown: ${origin}/llms.txt.`,
+          "",
+        ]),
   ].join("\n");
 }
 
