@@ -17,6 +17,7 @@ import type {
   VulnerabilityLink,
 } from "@polaris/protocol";
 import { Data } from "effect";
+import type { ImportedReport } from "./import/report.ts";
 
 export type VulnerabilityCaller = Data.TaggedEnum<{
   /** A Client of the user's, past the user gate. */
@@ -62,6 +63,8 @@ export type VulnerabilityCommand = Data.TaggedEnum<{
   Reopen: { readonly vulnerabilityId: VulnerabilityId };
   /** `from` is the same flaw as `into`. */
   Merge: { readonly from: VulnerabilityId; readonly into: VulnerabilityId };
+  /** A scanner's report, read and parsed whole, as one finished Sweep (ENG-1087). */
+  Import: { readonly report: ImportedReport };
   /** The Finding is on a change that fixes the Vulnerability: it takes its Severity. */
   LinkFinding: {
     readonly vulnerabilityId: VulnerabilityId;

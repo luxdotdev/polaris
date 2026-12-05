@@ -260,6 +260,7 @@ export const RPC_CAPABILITIES = {
   "vulnerabilities.dismiss": "vulnerabilities",
   "vulnerabilities.reopen": "vulnerabilities",
   "vulnerabilities.merge": "vulnerabilities",
+  "vulnerabilities.import": "vulnerabilities",
   "requests.watch": "requests",
   "requests.save": "requests",
   "requests.send": "requests",
