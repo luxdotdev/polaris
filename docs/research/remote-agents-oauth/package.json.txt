@@ -1,0 +1,11 @@
+{
+  "name": "remote-agents-oauth-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@better-auth/cimd": "1.7.25",
+    "@better-auth/mcp": "1.7.25",
+    "@better-auth/oauth-provider": "1.7.25",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

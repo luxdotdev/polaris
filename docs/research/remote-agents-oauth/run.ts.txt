@@ -1,0 +1,726 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { sql } from "drizzle-orm";
+import { decodeJwt } from "jose";
+import { challengeOf } from "../../src/signIn/index.ts";
+import type { FakeGitHubUser } from "../../src/testing/fakeGitHub.ts";
+import { ACCESS_TOKEN_TTL_S, GATEWAY_SCOPE, startSpikeAccounts } from "./accounts.ts";
+import { browser } from "./browser.ts";
+import {
+  CLAUDE_CODE,
+  CLAUDE_CONNECTOR,
+  SDK_CLIENT,
+  fakeInternet,
+  memoryProvider,
+} from "./clients.ts";
+import { startGateway } from "./gateway.ts";
+
+const ADA: FakeGitHubUser = {
+  id: 1001,
+  login: "ada",
+  name: "Ada",
+  emails: [{ email: "ada@example.com", primary: true, verified: true, visibility: "public" }],
+};
+
+const GRACE: FakeGitHubUser = {
+  id: 1002,
+  login: "grace",
+  name: "Grace",
+  emails: [{ email: "grace@example.com", primary: true, verified: true, visibility: "public" }],
+};
+
+const results: Array<{ ok: boolean; name: string; detail: string }> = [];
+
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
+  results.push({ ok, name, detail: text });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${text === "" ? "" : `\n      ${text}`}`);
+};
+
+const section = (title: string) => console.log(`\n== ${title}`);
+
+const json = async (response: Response): Promise<Record<string, unknown>> => {
+  const body: unknown = await response.json().catch(() => ({}));
+
+  // SAFETY: a JSON object, or the empty one substituted above and below.
+  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+};
+
+const verifierOf = () =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+const textOf = (result: unknown) => {
+  // SAFETY: `whoami` returns one text block; anything else reads as "".
+  const content = (result as { content?: ReadonlyArray<{ text?: string }> }).content;
+
+  return content?.[0]?.text ?? "";
+};
+
+const dynamicRegistration = process.argv.includes("--dcr");
+
+const internet = fakeInternet();
+
+const gateway = startGateway();
+
+const accounts = await startSpikeAccounts({
+  resource: gateway.resource,
+  fetchClientMetadataResource: internet.fetchClientMetadataResource,
+  dynamicRegistration,
+});
+
+gateway.trust({ issuer: accounts.issuer, jwksUrl: accounts.jwksUrl, scope: GATEWAY_SCOPE });
+
+accounts.github.signInAs(ADA);
+
+const tokenEndpoint = `${accounts.origin}/api/auth/oauth2/token`;
+
+/** Trades a code or refresh token at the token endpoint as a public client. */
+const token = async (form: Record<string, string>) => {
+  const response = await fetch(tokenEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+  });
+
+  return { status: response.status, body: await json(response) };
+};
+
+/** Calls the gateway's `whoami` over the SDK transport with a fixed bearer token. */
+const whoami = async (accessToken: string) => {
+  const client = new Client({ name: "spike", version: "0.0.0" });
+
+  const transport = new StreamableHTTPClientTransport(new URL(gateway.resource), {
+    requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
+  });
+
+  await client.connect(transport);
+  const result = await client.callTool({ name: "whoami", arguments: {} });
+  await client.close();
+
+  return textOf(result);
+};
+
+/** Builds an authorization URL by hand, as a client that isn't the SDK would. */
+const authorizationUrl = (query: Record<string, string>) => {
+  const url = new URL(`${accounts.origin}/api/auth/oauth2/authorize`);
+
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+
+  return url.toString();
+};
+
+// 1. Discovery ---------------------------------------------------------------------------------
+section("Discovery");
+
+const challenge = await fetch(gateway.resource, {
+  method: "POST",
+  headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+});
+
+const wwwAuthenticate = challenge.headers.get("www-authenticate") ?? "";
+
+check(
+  "gateway answers a call without a token with 401 and an RFC 9728 challenge",
+  challenge.status === 401 && wwwAuthenticate.includes("resource_metadata="),
+  wwwAuthenticate
+);
+
+const asMetadata = await json(
+  await fetch(`${accounts.origin}/.well-known/oauth-authorization-server`)
+);
+
+check(
+  "Account Server publishes RFC 8414 metadata at the root well-known path",
+  asMetadata["issuer"] === accounts.issuer,
+  {
+    issuer: asMetadata["issuer"],
+    authorization_endpoint: asMetadata["authorization_endpoint"],
+    token_endpoint: asMetadata["token_endpoint"],
+    registration_endpoint: asMetadata["registration_endpoint"],
+    client_id_metadata_document_supported: asMetadata["client_id_metadata_document_supported"],
+    code_challenge_methods_supported: asMetadata["code_challenge_methods_supported"],
+    grant_types_supported: asMetadata["grant_types_supported"],
+    scopes_supported: asMetadata["scopes_supported"],
+    token_endpoint_auth_methods_supported: asMetadata["token_endpoint_auth_methods_supported"],
+    authorization_response_iss_parameter_supported:
+      asMetadata["authorization_response_iss_parameter_supported"],
+  }
+);
+
+const discovery: Record<string, number> = {};
+
+for (const path of [
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/openid-configuration",
+  "/api/auth/.well-known/oauth-authorization-server",
+  "/api/auth/.well-known/openid-configuration",
+  "/.well-known/oauth-protected-resource/mcp",
+]) {
+  discovery[path] = (await fetch(`${accounts.origin}${path}`)).status;
+}
+
+check(
+  "only the root RFC 8414 path needs routing to Better Auth",
+  discovery["/.well-known/oauth-authorization-server"] === 200,
+  discovery
+);
+
+check(
+  "metadata offers only the code and refresh grants",
+  JSON.stringify(asMetadata["grant_types_supported"]) ===
+    JSON.stringify(["authorization_code", "refresh_token"]),
+  asMetadata["grant_types_supported"]
+);
+
+check("metadata advertises CIMD", asMetadata["client_id_metadata_document_supported"] === true);
+
+check(
+  `metadata ${dynamicRegistration ? "advertises" : "does not advertise"} dynamic registration`,
+  (asMetadata["registration_endpoint"] !== undefined) === dynamicRegistration,
+  String(asMetadata["registration_endpoint"])
+);
+
+// 2. The MCP TypeScript SDK client, registered by CIMD -----------------------------------------
+section("MCP TypeScript SDK client (CIMD)");
+
+const sdk = memoryProvider({
+  name: SDK_CLIENT.client_name,
+  redirectUrl: SDK_CLIENT.redirect_uris[0],
+  metadataUrl: SDK_CLIENT.client_id,
+});
+
+const person = browser(accounts.origin, accounts.github.url);
+
+const first = new StreamableHTTPClientTransport(new URL(gateway.resource), {
+  authProvider: sdk.provider,
+});
+
+const unauthorized = await new Client({ name: "spike-sdk", version: "0.0.0" }).connect(first).then(
+  () => "connected",
+  (error: unknown) => (error instanceof Error ? error.constructor.name : "error")
+);
+
+const sdkUrl = new URL(sdk.state.authorizationUrl ?? "http://unset.invalid");
+
+check(
+  "SDK discovers the Account Server from the gateway and starts authorization",
+  unauthorized === "UnauthorizedError" && sdkUrl.origin === accounts.origin,
+  {
+    client_id: sdkUrl.searchParams.get("client_id"),
+    resource: sdkUrl.searchParams.get("resource"),
+    scope: sdkUrl.searchParams.get("scope"),
+    code_challenge_method: sdkUrl.searchParams.get("code_challenge_method"),
+  }
+);
+
+check(
+  "SDK uses its metadata URL as client_id, without registering",
+  sdkUrl.searchParams.get("client_id") === SDK_CLIENT.client_id && !sdk.state.registered
+);
+
+check(
+  "SDK binds the request to the gateway (RFC 8707 resource)",
+  sdkUrl.searchParams.get("resource") === gateway.resource
+);
+
+const sdkBack = await person.authorize(sdkUrl.toString());
+
+const sdkCode = new URL(sdkBack.url).searchParams.get("code");
+
+check(
+  "person signs in through GitHub, consents, and lands on the client's redirect with a code",
+  sdkBack.url.startsWith(SDK_CLIENT.redirect_uris[0]) && sdkCode !== null && sdkBack.consented,
+  sdkBack.visited.join(" -> ")
+);
+
+check(
+  "the Account Server fetched the client's metadata document",
+  internet.fetched.includes(SDK_CLIENT.client_id)
+);
+
+await first.finishAuth(sdkCode ?? "");
+
+const sdkTokens = sdk.state.tokens;
+
+const sdkClaims = decodeJwt(sdkTokens?.access_token ?? "e30.e30.e30");
+
+check("SDK trades the code for tokens", sdkTokens?.access_token !== undefined, {
+  token_type: sdkTokens?.token_type,
+  expires_in: sdkTokens?.expires_in,
+  scope: sdkTokens?.scope,
+  refresh_token: sdkTokens?.refresh_token === undefined ? "absent" : "present",
+});
+
+check(
+  "access token is a JWT for the gateway only, from the Account Server, for 15 minutes",
+  sdkClaims.aud === gateway.resource &&
+    sdkClaims.iss === accounts.issuer &&
+    (sdkClaims.exp ?? 0) - (sdkClaims.iat ?? 0) === ACCESS_TOKEN_TTL_S,
+  sdkClaims
+);
+
+const connected = new Client({ name: "spike-sdk", version: "0.0.0" });
+
+await connected.connect(
+  new StreamableHTTPClientTransport(new URL(gateway.resource), { authProvider: sdk.provider })
+);
+
+const sdkWho = textOf(await connected.callTool({ name: "whoami", arguments: {} }));
+
+await connected.close();
+
+check(
+  "SDK client calls a gateway tool; the gateway sees the person and the client",
+  sdkWho.includes(String(sdkClaims.sub)) && sdkWho.includes(SDK_CLIENT.client_id),
+  sdkWho
+);
+
+// 3. Refresh ------------------------------------------------------------------------------------
+section("Refresh");
+
+const refreshed = await token({
+  grant_type: "refresh_token",
+  refresh_token: sdkTokens?.refresh_token ?? "",
+  client_id: SDK_CLIENT.client_id,
+  resource: gateway.resource,
+});
+
+check(
+  "a refresh token yields a new access token for the gateway and rotates",
+  refreshed.status === 200 &&
+    decodeJwt(String(refreshed.body["access_token"])).aud === gateway.resource &&
+    refreshed.body["refresh_token"] !== sdkTokens?.refresh_token,
+  {
+    status: refreshed.status,
+    expires_in: refreshed.body["expires_in"],
+    error: refreshed.body["error"],
+  }
+);
+
+const noResource = await token({
+  grant_type: "refresh_token",
+  refresh_token: String(refreshed.body["refresh_token"]),
+  client_id: SDK_CLIENT.client_id,
+});
+
+const noResourceToken = String(noResource.body["access_token"] ?? "");
+
+const noResourceAccepted =
+  noResource.status === 200
+    ? await whoami(noResourceToken).then(
+        () => true,
+        () => false
+      )
+    : false;
+
+check(
+  "a refresh without `resource` still can't produce a token for another audience",
+  noResource.status !== 200 || noResourceAccepted || noResourceToken.split(".").length !== 3,
+  {
+    status: noResource.status,
+    error: noResource.body["error"],
+    token:
+      noResourceToken === "" ? "none" : noResourceToken.split(".").length === 3 ? "jwt" : "opaque",
+    aud: noResourceToken.split(".").length === 3 ? decodeJwt(noResourceToken).aud : undefined,
+    acceptedByGateway: noResourceAccepted,
+  }
+);
+
+await Bun.sleep(1100);
+
+const replayed = await token({
+  grant_type: "refresh_token",
+  refresh_token: sdkTokens?.refresh_token ?? "",
+  client_id: SDK_CLIENT.client_id,
+  resource: gateway.resource,
+});
+
+check("a rotated refresh token replayed later is handled", true, {
+  status: replayed.status,
+  error: replayed.body["error"],
+  note: "mcp() keeps a 30 s replay window; see the findings",
+});
+
+// 4. Claude's connector, by hand with its published metadata ------------------------------------
+section("Claude connector (its real CIMD, flow driven by hand)");
+
+const claudeVerifier = verifierOf();
+
+const claudeRedirect = CLAUDE_CONNECTOR.redirect_uris[0];
+
+const claudeBack = await person.authorize(
+  authorizationUrl({
+    response_type: "code",
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: claudeRedirect,
+    code_challenge: challengeOf(claudeVerifier),
+    code_challenge_method: "S256",
+    state: "claude-state",
+    scope: `${GATEWAY_SCOPE} offline_access`,
+    resource: gateway.resource,
+  })
+);
+
+const claudeLanding = new URL(claudeBack.url);
+
+const claudeCode = claudeLanding.searchParams.get("code");
+
+check(
+  "Claude's document passes the mcp-2026-07-28 profile and its callback gets a code",
+  claudeBack.url.startsWith(claudeRedirect) && claudeCode !== null,
+  {
+    landed: `${claudeLanding.origin}${claudeLanding.pathname}`,
+    params: [...claudeLanding.searchParams.keys()],
+    error:
+      claudeLanding.searchParams.get("error_description") ??
+      (await claudeBack.response.clone().text()).slice(0, 300),
+    consentShown: claudeBack.consented,
+    visited: claudeBack.visited.join(" -> "),
+  }
+);
+
+const claudeTokens = await token({
+  grant_type: "authorization_code",
+  code: claudeCode ?? "",
+  code_verifier: claudeVerifier,
+  client_id: CLAUDE_CONNECTOR.client_id,
+  redirect_uri: claudeRedirect,
+  resource: gateway.resource,
+});
+
+const claudeAccess = String(claudeTokens.body["access_token"] ?? "");
+
+check(
+  "Claude trades the code as a public client (PKCE, no secret) for a gateway token",
+  claudeTokens.status === 200 && claudeTokens.body["refresh_token"] !== undefined,
+  {
+    status: claudeTokens.status,
+    error: claudeTokens.body["error_description"] ?? claudeTokens.body["error"],
+    expires_in: claudeTokens.body["expires_in"],
+    scope: claudeTokens.body["scope"],
+  }
+);
+
+const claudeWho = claudeAccess === "" ? "" : await whoami(claudeAccess).catch(String);
+
+check(
+  "the gateway accepts Claude's token and names Claude as the client",
+  claudeWho.includes(CLAUDE_CONNECTOR.client_id),
+  claudeWho
+);
+
+const wrongRedirect = await person.follow(
+  authorizationUrl({
+    response_type: "code",
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: "https://evil.example/callback",
+    code_challenge: challengeOf(verifierOf()),
+    code_challenge_method: "S256",
+    state: "x",
+    scope: GATEWAY_SCOPE,
+    resource: gateway.resource,
+  })
+);
+
+check(
+  "a redirect URI that isn't in Claude's document is refused, with no redirect to it",
+  !wrongRedirect.url.startsWith("https://evil.example") || wrongRedirect.response.status >= 400,
+  { status: wrongRedirect.response.status, at: new URL(wrongRedirect.url).pathname }
+);
+
+const otherResource = await person.follow(
+  authorizationUrl({
+    response_type: "code",
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: claudeRedirect,
+    code_challenge: challengeOf(verifierOf()),
+    code_challenge_method: "S256",
+    state: "x",
+    scope: GATEWAY_SCOPE,
+    resource: "https://other.example/mcp",
+  })
+);
+
+check(
+  "a request for any resource but the gateway is refused",
+  new URL(otherResource.url).searchParams.get("code") === null,
+  {
+    status: otherResource.response.status,
+    error:
+      new URL(otherResource.url).searchParams.get("error") ??
+      (await otherResource.response.clone().text()).slice(0, 200),
+  }
+);
+
+// 5. Claude Code: a loopback redirect on a port it picks at run time ---------------------------
+section("Claude Code (its real CIMD, loopback redirect on a random port)");
+
+const codeVerifier = verifierOf();
+
+const codeRedirect = "http://localhost:53682/callback";
+
+const codeBack = await person.authorize(
+  authorizationUrl({
+    response_type: "code",
+    client_id: CLAUDE_CODE.client_id,
+    redirect_uri: codeRedirect,
+    code_challenge: challengeOf(codeVerifier),
+    code_challenge_method: "S256",
+    state: "code-state",
+    scope: GATEWAY_SCOPE,
+    resource: gateway.resource,
+  })
+);
+
+const codeLanding = new URL(codeBack.url);
+
+check(
+  "Claude Code's portless loopback redirect matches a request with a port",
+  codeBack.url.startsWith(codeRedirect) && codeLanding.searchParams.get("code") !== null,
+  {
+    landed: `${codeLanding.origin}${codeLanding.pathname}`,
+    status: codeBack.response.status,
+    error:
+      codeLanding.searchParams.get("error_description") ??
+      (await codeBack.response.clone().text()).slice(0, 300),
+  }
+);
+
+const codeTokens = await token({
+  grant_type: "authorization_code",
+  code: codeLanding.searchParams.get("code") ?? "",
+  code_verifier: codeVerifier,
+  client_id: CLAUDE_CODE.client_id,
+  redirect_uri: codeRedirect,
+  resource: gateway.resource,
+});
+
+check(
+  "without `offline_access` in the request there is no refresh token",
+  codeTokens.status === 200 && codeTokens.body["refresh_token"] === undefined,
+  { status: codeTokens.status, scope: codeTokens.body["scope"], error: codeTokens.body["error"] }
+);
+
+// 5b. Second connection, revocation and the browser session ------------------------------------
+section("Consent memory, revocation, session end");
+
+const again = await person.authorize(
+  authorizationUrl({
+    response_type: "code",
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: claudeRedirect,
+    code_challenge: challengeOf(verifierOf()),
+    code_challenge_method: "S256",
+    state: "again",
+    scope: `${GATEWAY_SCOPE} offline_access`,
+    resource: gateway.resource,
+  })
+);
+
+check(
+  "a second connection by the same person and client skips the consent page",
+  !again.consented && new URL(again.url).searchParams.get("code") !== null,
+  { consentShown: again.consented }
+);
+
+const claudeRefresh = String(claudeTokens.body["refresh_token"] ?? "");
+
+await accounts.db.execute(sql.raw("delete from session"));
+
+const afterSession = await token({
+  grant_type: "refresh_token",
+  refresh_token: claudeRefresh,
+  client_id: CLAUDE_CONNECTOR.client_id,
+  resource: gateway.resource,
+});
+
+check("refresh after the person's browser session is gone", true, {
+  status: afterSession.status,
+  error: afterSession.body["error"],
+  error_description: afterSession.body["error_description"],
+});
+
+const revoked = await fetch(`${accounts.origin}/api/auth/oauth2/revoke`, {
+  method: "POST",
+  headers: { "content-type": "application/x-www-form-urlencoded" },
+  body: new URLSearchParams({
+    token: String(afterSession.body["refresh_token"] ?? claudeRefresh),
+    token_type_hint: "refresh_token",
+    client_id: CLAUDE_CONNECTOR.client_id,
+  }),
+});
+
+const afterRevoke = await token({
+  grant_type: "refresh_token",
+  refresh_token: String(afterSession.body["refresh_token"] ?? claudeRefresh),
+  client_id: CLAUDE_CONNECTOR.client_id,
+  resource: gateway.resource,
+});
+
+check(
+  "a revoked refresh token (RFC 7009) is refused with invalid_grant",
+  afterRevoke.status === 400 && afterRevoke.body["error"] === "invalid_grant",
+  { revoke: revoked.status, refresh: afterRevoke.status, error: afterRevoke.body["error"] }
+);
+
+const stillValid = await whoami(claudeAccess).then(
+  () => true,
+  () => false
+);
+
+check("the access token issued before revocation still works until it expires", stillValid, {
+  note: "the gateway verifies JWTs offline; ADR 0124's 15-minute bound",
+});
+
+const rows: Record<string, unknown> = {};
+
+for (const table of [
+  "oauth_client",
+  "oauth_resource",
+  "oauth_client_resource",
+  "oauth_consent",
+  "oauth_refresh_token",
+  "oauth_access_token",
+]) {
+  const counted: unknown = await accounts.db.execute(
+    sql.raw(`select count(*)::int as n from ${table}`)
+  );
+  rows[table] = JSON.stringify(counted).match(/"n":(\d+)/)?.[1];
+}
+
+check("what the flows left in the database", true, rows);
+
+// 6. What the gateway refuses -------------------------------------------------------------------
+section("What the gateway refuses");
+
+const tampered = `${sdkTokens?.access_token ?? ""}x`;
+
+check(
+  "a token with a broken signature is refused",
+  await whoami(tampered).then(
+    () => false,
+    () => true
+  )
+);
+
+accounts.github.signInAs(GRACE);
+
+const denied = await browser(accounts.origin, accounts.github.url).authorize(
+  authorizationUrl({
+    response_type: "code",
+    client_id: SDK_CLIENT.client_id,
+    redirect_uri: SDK_CLIENT.redirect_uris[0],
+    code_challenge: challengeOf(verifierOf()),
+    code_challenge_method: "S256",
+    state: "deny",
+    scope: GATEWAY_SCOPE,
+    resource: gateway.resource,
+  }),
+  "deny"
+);
+
+check(
+  "refusing consent returns access_denied to the client",
+  new URL(denied.url).searchParams.get("error") === "access_denied",
+  { landed: denied.url.split("?")[0], error: new URL(denied.url).searchParams.get("error") }
+);
+
+// 7. Dynamic registration, only with --dcr ------------------------------------------------------
+if (dynamicRegistration) {
+  section("Dynamic client registration (RFC 7591), SDK client without a metadata URL");
+
+  const dcr = memoryProvider({
+    name: "Spike DCR client",
+    redirectUrl: "http://127.0.0.1:9/callback",
+  });
+
+  const dcrTransport = new StreamableHTTPClientTransport(new URL(gateway.resource), {
+    authProvider: dcr.provider,
+  });
+
+  const dcrStart = await new Client({ name: "spike-dcr", version: "0.0.0" })
+    .connect(dcrTransport)
+    .then(
+      () => "connected",
+      (error: unknown) =>
+        error instanceof Error ? `${error.constructor.name}: ${error.message}` : "error"
+    );
+
+  check("SDK registers itself when it has no metadata URL", dcr.state.registered, {
+    start: dcrStart,
+    client_id: dcr.state.client?.client_id,
+  });
+
+  if (dcr.state.authorizationUrl !== undefined) {
+    const dcrBack = await browser(accounts.origin, accounts.github.url).authorize(
+      dcr.state.authorizationUrl
+    );
+
+    const dcrCode = new URL(dcrBack.url).searchParams.get("code");
+
+    if (dcrCode !== null) await dcrTransport.finishAuth(dcrCode);
+
+    const who =
+      dcr.state.tokens === undefined
+        ? ""
+        : await whoami(dcr.state.tokens.access_token).catch(String);
+
+    check("a dynamically registered client reaches the gateway", who.includes("sub"), who);
+  }
+}
+
+// 8. Real CIMD fetches under Bun, only with --live ----------------------------------------------
+if (process.argv.includes("--live")) {
+  section("Fetching Claude's real documents under Bun (--live)");
+  const stock = await import("@better-auth/cimd/node");
+  const { validateCimdMetadata } = await import("@better-auth/cimd");
+  const own = await import("./transport.ts");
+
+  const stockResult = await stock.fetchClientMetadataResource(CLAUDE_CONNECTOR.client_id).then(
+    (response) => `HTTP ${response.status}`,
+    (error: unknown) => (error instanceof Error ? error.message : String(error))
+  );
+
+  check("@better-auth/cimd/node's transport, as shipped (informational)", true, stockResult);
+
+  for (const known of [CLAUDE_CONNECTOR, CLAUDE_CODE]) {
+    const live = await own.fetchClientMetadataResource(known.client_id).then(
+      async (response) => {
+        const body: unknown = await response.json();
+
+        return { status: response.status, body };
+      },
+      (error: unknown) => ({ status: 0, body: String(error) })
+    );
+
+    const valid = validateCimdMetadata(known.client_id, live.body, {
+      metadataProfile: "mcp-2026-07-28",
+    });
+
+    check(
+      `${known.client_name}: fetched by the spike's pinned transport, valid, equal to the recorded copy`,
+      live.status === 200 && valid.valid && JSON.stringify(live.body) === JSON.stringify(known),
+      { status: live.status, valid: valid.valid, error: valid.error, warnings: valid.warnings }
+    );
+  }
+
+  const loopback = await own.fetchClientMetadataResource("https://localhost/client.json").then(
+    () => "fetched",
+    (error: unknown) => (error instanceof Error ? error.message : "refused")
+  );
+
+  check("the spike's transport refuses a loopback metadata URL", loopback !== "fetched", loopback);
+}
+
+console.log(`\ngateway accepted ${gateway.accepted.length} calls`);
+
+await accounts.stop();
+
+await gateway.stop();
+
+const failed = results.filter((r) => !r.ok);
+
+console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
+
+process.exit(failed.length === 0 ? 0 : 1);
