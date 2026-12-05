@@ -148,6 +148,14 @@ _Avoid_: Autocomplete, prompt suggestion, ghost reply, Edit Prediction (that is 
 One use of a tool by an Agent Session within a Turn: a built-in tool, an MCP server's tool, or a Skill being loaded.
 _Avoid_: Activity, step, action
 
+**Polaris MCP**:
+The tools a Daemon gives every Agent Session it runs: history, Constellations, Data, Traces, Visualizations and the rest. Each Agent Session reaches its Host's Polaris MCP only.
+_Avoid_: Polaris tools server, remote MCP
+
+**Docs MCP Server**:
+An MCP server that serves the Polaris docs, searched and read by agents, for the Release they ask about. It reads only the docs, never a Host.
+_Avoid_: Polaris MCP (that is the per-session one), remote MCP, docs server
+
 **Secret Request**:
 A request an Agent Session makes for a value the user types, such as an API key, kept out of the conversation and the event log; the agent receives a file path, never the value.
 _Avoid_: Credential prompt, password question
