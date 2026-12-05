@@ -6,6 +6,8 @@
 import { Button, Input } from "@polaris/ui";
 import { useState } from "react";
 import { type ActorViewer, ActorAvatar, turnAuthorLabel } from "../../comments/index.ts";
+import { asideQuestion } from "../../composer/index.ts";
+import { showFailure } from "../dispatch.ts";
 import {
   mayChange,
   pausedLine,
@@ -42,6 +44,16 @@ const Editing = ({
   const [text, setText] = useState(queued.prompt);
 
   const save = () => {
+    // `/btw` is never a Turn: the edit stays open, unsent, with why.
+    if (asideQuestion(text) !== null) {
+      showFailure(
+        "Couldn't edit",
+        "A queued turn can't be an aside · ask with /btw in the composer"
+      );
+
+      return;
+    }
+
     if (text.trim() !== "" && text !== queued.prompt) onSave(text);
     onDone();
   };

@@ -5,14 +5,16 @@ import { hasCapability, useHost, useSession } from "../hooks.ts";
 import { uiKey } from "../state.ts";
 import { OutputTab } from "../ui/SubagentOutput.tsx";
 import { asideView } from "./model.ts";
-import { setAsideShown } from "./state.ts";
+import { useAsideUi } from "./state.ts";
+import { pickAside } from "./requests.ts";
 
 /** Whether the session's Output offers the Aside tab. */
 export const useAsideTabVisible = (hostKey: string, sessionId: SessionId): boolean => {
   const host = useHost(hostKey);
   const asides = useSession(hostKey, sessionId).asides ?? [];
+  const refused = useAsideUi(uiKey(hostKey, sessionId)).refusal !== null;
 
-  return hasCapability(host, "session.asides") || asides.length > 0;
+  return hasCapability(host, "session.asides") || asides.length > 0 || refused;
 };
 
 export const AsideOutputTab = ({
@@ -20,14 +22,11 @@ export const AsideOutputTab = ({
   sessionId,
   on,
   harness,
-  onPick,
 }: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
   readonly on: boolean;
   readonly harness: TintHue;
-  /** Leaves the other tabs. */
-  readonly onPick: () => void;
 }) => {
   const visible = useAsideTabVisible(hostKey, sessionId);
   const answering = asideView(useSession(hostKey, sessionId).asides ?? []).answering !== null;
@@ -35,14 +34,7 @@ export const AsideOutputTab = ({
   if (!visible) return null;
 
   return (
-    <OutputTab
-      id="aside"
-      on={on}
-      onClick={() => {
-        onPick();
-        setAsideShown(uiKey(hostKey, sessionId), true);
-      }}
-    >
+    <OutputTab id="aside" on={on} onClick={() => pickAside(hostKey, sessionId)}>
       Aside
       {answering && !on ? (
         <span

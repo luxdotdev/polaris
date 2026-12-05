@@ -190,18 +190,17 @@ describe("/btw", () => {
 
   const listed = [...OPTIONS, btw];
 
-  test("a draft leading with a listed /btw asks its question in the Aside", () => {
-    expect(asideQuestion("/btw why did the retry fire?\nand twice?", listed)).toBe(
+  test("a draft leading with /btw asks in the Aside, listed or not (the menu may not have loaded)", () => {
+    expect(asideQuestion("/btw why did the retry fire?\nand twice?")).toBe(
       "why did the retry fire?\nand twice?"
     );
-    expect(asideQuestion("  /btw", listed)).toBe("");
+    expect(asideQuestion("  /btw")).toBe("");
   });
 
-  test("anything else is a Turn: /btw unlisted, mid-message, or another command", () => {
-    expect(asideQuestion("/btw why?", OPTIONS)).toBeNull();
-    expect(asideQuestion("so /btw why?", listed)).toBeNull();
-    expect(asideQuestion("/btwx why?", listed)).toBeNull();
-    expect(asideQuestion("/model", listed)).toBeNull();
+  test("anything else is a Turn: /btw mid-message, a longer name, or another command", () => {
+    expect(asideQuestion("so /btw why?")).toBeNull();
+    expect(asideQuestion("/btwx why?")).toBeNull();
+    expect(asideQuestion("/model")).toBeNull();
   });
 
   test("typing /btw and a space makes a chip, so the question follows it", () => {

@@ -720,7 +720,6 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
             sessionId={sessionId}
             on={aside}
             harness={harness ?? "starlight"}
-            onPick={leaveOthers}
           />
           {subagent === null ? null : (
             <SubagentTab shown={subagent} harness={harness} onClose={close} />

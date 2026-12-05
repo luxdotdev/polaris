@@ -12,7 +12,7 @@ import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useLeadConstellation } from "../../constellation/hooks.ts";
-import { send } from "../dispatch.ts";
+import { send, showFailure } from "../dispatch.ts";
 import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
 import { formatElapsed, tildePath } from "../model/format.ts";
@@ -184,7 +184,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const draft = { text, attachments: ui.attachments.map((a) => a.id) };
   const command = submitCommand(mode, session.id, draft);
   // `/btw <question>` asks in the Aside: the Turn and the queue are left alone.
-  const aside = shell.active ? null : asideQuestion(ui.draft, commands.options);
+  const aside = asideQuestion(ui.draft);
 
   const { upload, uploads } = useUploads(
     {
@@ -209,6 +209,12 @@ export const SessionComposer = (props: SessionComposerProps) => {
     if (route.kind === "shell") shell.submit();
 
     if (route.kind === "aside") ask(route.question);
+
+    if (route.kind === "aside-elsewhere")
+      showFailure(
+        "Couldn't ask",
+        "/btw asks in a session's own composer, not when steering a task"
+      );
 
     return route.kind !== "turn";
   };
@@ -259,7 +265,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
     if (question === "") return showAside(hostKey, session.id);
     void askFromComposer(
       { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
-      question
+      question,
+      hasCapability(host, "session.asides")
     ).then((ok) => {
       if (ok) patchSessionUi(uiKey, ({ draft }) => ({ draft: draft === kept ? "" : draft }));
     });

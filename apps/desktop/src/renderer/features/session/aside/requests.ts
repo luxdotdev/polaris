@@ -5,8 +5,12 @@
 import type { AsideEntryId, SessionId } from "@polaris/protocol";
 import type { IpcError } from "../../../../shared/api.ts";
 import { polaris } from "../../bridge.ts";
-import { uiKey } from "../state.ts";
+import { setDataOutputShown } from "../../data/output/index.ts";
+import { setTracesOutputShown } from "../../traces/output/index.ts";
+import { showSubagent, uiKey } from "../state.ts";
+import { leaveBrowser } from "../output/browser.ts";
 import { setOutputOpen } from "../output/open.ts";
+import { leaveSimulator } from "../output/simulator.ts";
 import { refusalText } from "./model.ts";
 import { asideUi, patchAsideUi } from "./state.ts";
 
@@ -21,12 +25,22 @@ const keyOf = (target: AsideTarget) => uiKey(target.hostKey, target.sessionId);
 
 const refused = (target: AsideTarget, error: IpcError) => refusalText(error, target.hostLabel);
 
-/** Shows Output on the Aside tab. */
-export const showAside = (hostKey: string, sessionId: string) => {
+/** Picks the Aside tab: it leaves every other Output tab, which would draw over it. */
+export const pickAside = (hostKey: string, sessionId: string) => {
   const key = uiKey(hostKey, sessionId);
 
+  showSubagent(key, null);
+  leaveBrowser(hostKey, sessionId);
+  leaveSimulator(hostKey, sessionId);
+  setDataOutputShown(key, false);
+  setTracesOutputShown(key, false);
   patchAsideUi(key, { shown: true, viewing: null });
-  setOutputOpen(key, true);
+};
+
+/** Shows Output on the Aside tab. */
+export const showAside = (hostKey: string, sessionId: string) => {
+  pickAside(hostKey, sessionId);
+  setOutputOpen(uiKey(hostKey, sessionId), true);
 };
 
 /**
@@ -48,21 +62,34 @@ export const askAside = async (target: AsideTarget, question: string, restore = 
     question: text,
   });
 
-  patchAsideUi(
-    key,
-    result.ok
-      ? { asking: false }
-      : { asking: false, refusal: refused(target, result.error), draft: restore ? text : draft }
-  );
+  if (result.ok) patchAsideUi(key, { asking: false });
+  else {
+    // Back into the composer only if nothing was typed there since.
+    const back = restore && asideUi(key).draft === draft ? text : asideUi(key).draft;
+
+    patchAsideUi(key, { asking: false, refusal: refused(target, result.error), draft: back });
+  }
 
   return result.ok;
 };
 
-/** `/btw <question>` from the session's composer: the Aside tab shows, and it asks there. */
-export const askFromComposer = (target: AsideTarget, question: string) => {
+/**
+ * `/btw <question>` from the session's composer: the Aside tab shows and it asks there; true once
+ * the Host took it. A Host without Asides (`available` false) is refused here, with why.
+ */
+export const askFromComposer = async (
+  target: AsideTarget,
+  question: string,
+  available: boolean
+) => {
   showAside(target.hostKey, target.sessionId);
 
-  return askAside(target, question, false);
+  if (available) return askAside(target, question, false);
+  patchAsideUi(keyOf(target), {
+    refusal: refused(target, { code: "Unsupported", message: "session.asides" }),
+  });
+
+  return false;
 };
 
 export const stopAside = async (target: AsideTarget, entryId: AsideEntryId) => {

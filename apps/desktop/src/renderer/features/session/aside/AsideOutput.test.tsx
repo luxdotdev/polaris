@@ -26,7 +26,9 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { uiKey, useSessionUi } from "../state.ts";
 import { SessionOutput } from "../ui/SessionOutput.tsx";
+import { pickBrowser } from "../output/browser.ts";
 import { askFromComposer } from "./requests.ts";
+import { asideUi, patchAsideUi } from "./state.ts";
 
 afterEach(() => {
   cleanup();
@@ -151,7 +153,9 @@ describe("Output's Aside tab", () => {
     fireEvent.click(screen.getByTestId("output-tab-changes"));
     expect(screen.queryByTestId("aside-output")).toBeNull();
 
-    await act(() => askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why the retry?"));
+    await act(() =>
+      askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why the retry?", true)
+    );
 
     expect(screen.getByTestId("aside-output")).not.toBeNull();
     expect(bridge.sent("aside.ask").map((s) => s.question)).toEqual(["Why the retry?"]);
@@ -163,11 +167,64 @@ describe("Output's Aside tab", () => {
     bridge.refuse("aside.ask", { code: "AsideRefused", message: "no-runner" });
 
     const accepted = await act(() =>
-      askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why the retry?")
+      askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why the retry?", true)
     );
 
     expect([accepted, screen.getByTestId("aside-refusal").textContent]).toEqual([
       false,
+      "No harness on this host can answer an aside",
+    ]);
+  });
+
+  test("/btw over the Browser tab brings the Aside forward, which the Browser would hide", async () => {
+    const { screen, bridge, hostKey } = mount([]);
+
+    act(() => pickBrowser(hostKey, sessionId));
+    expect(screen.queryByTestId("aside-output")).toBeNull();
+
+    await act(() => askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why?", true));
+
+    expect(screen.getByTestId("aside-output")).not.toBeNull();
+    expect(bridge.sent("aside.ask")).toHaveLength(1);
+  });
+
+  test("/btw to a Host without Asides is refused here, with why, and asks nothing", async () => {
+    const { screen, bridge, hostKey } = mount([]);
+
+    const accepted = await act(() =>
+      askFromComposer({ hostKey, sessionId, hostLabel: "studio" }, "Why the retry?", false)
+    );
+
+    expect([accepted, screen.getByTestId("aside-refusal").textContent, bridge.methods()]).toEqual([
+      false,
+      "The daemon on studio can't answer asides · update it",
+      [],
+    ]);
+  });
+
+  test("a refusal arriving after the user typed again leaves the new text alone", async () => {
+    const { screen, bridge, hostKey } = mount([]);
+    const key = uiKey(hostKey, sessionId);
+    let refuse: () => void = () => undefined;
+
+    bridge.answer(
+      "aside.ask",
+      () =>
+        new Promise((resolve) => {
+          refuse = () =>
+            resolve({ ok: false, error: { code: "AsideRefused", message: "no-runner" } });
+        })
+    );
+    type(screen, "Why the retry?");
+    await settle();
+    act(() => patchAsideUi(key, { draft: "And the timeout?" }));
+    await act(async () => {
+      refuse();
+      await Bun.sleep(5);
+    });
+
+    expect([asideUi(key).draft, screen.getByTestId("aside-refusal").textContent]).toEqual([
+      "And the timeout?",
       "No harness on this host can answer an aside",
     ]);
   });
