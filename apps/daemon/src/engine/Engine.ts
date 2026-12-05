@@ -18,13 +18,11 @@
  */
 import {
   type AutoArchiveSettings,
-  type CommandRejected,
   type FileError,
   GitError,
   type HostStreamItem,
   type IdleCompactionSettings,
   NotFound,
-  type NotGranted,
   type ReviewCheckoutId,
   type ReviewCheckoutStatus,
   type Sequence,
@@ -41,7 +39,7 @@ import { CommentOutdating } from "./commentOutdating.ts";
 import type { ServiceError } from "../services.ts";
 import { registerHandoffContributor } from "../service/upgrade.ts";
 import { AutoArchive } from "./autoArchive.ts";
-import { Dispatcher, type DispatchInput } from "./dispatch.ts";
+import { type Dispatch, Dispatcher } from "./dispatch.ts";
 import { IdleCompaction } from "./idleCompaction.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { SuggestedReplyPreference } from "./suggestedReplyPreference.ts";
@@ -81,12 +79,7 @@ export class Engine extends Context.Service<
       readonly sessionId: SessionId;
       readonly interruptionId: string;
     }>;
-    readonly dispatch: (
-      input: DispatchInput
-    ) => Effect.Effect<
-      { readonly sequence: Sequence | null },
-      CommandRejected | NotFound | NotGranted
-    >;
+    readonly dispatch: Dispatch;
     /** An agent's Secret Request on its Turn in flight, until answered or timed out (ADR 0089). */
     readonly requestSecret: SecretRequests["Service"]["request"];
     /** Saves a Secret Request's value and answers it `Provided`. */
