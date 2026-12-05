@@ -44,6 +44,7 @@ export { unavailableCommands } from "./unavailable.ts";
 
 export {
   attachNavigatorHooks,
+  deferredNavigatorHooks,
   type NavigatorHookContext,
   type NavigatorHooks,
 } from "./navigator.ts";

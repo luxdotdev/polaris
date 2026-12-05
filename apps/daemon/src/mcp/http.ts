@@ -3,7 +3,6 @@ import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
 import { Engine } from "../engine/Engine.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
-import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Effect, Option, Schema } from "effect";
@@ -19,7 +18,7 @@ import {
   attachSessionTools,
   attachVisualizations,
   availableConstellationTools,
-  navigatorQuestionHooks,
+  deferredNavigatorHooks,
 } from "./tools.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
@@ -227,9 +226,7 @@ const attachMessageUser = (commands: ConstellationCommands) =>
     const engine = yield* Effect.serviceOption(Engine);
 
     if (Option.isSome(engine))
-      attachNavigatorHooks(commands, {
-        messageUser: messageUserHook(commands, engine.value.askUser),
-      });
+      attachNavigatorHooks(commands, deferredNavigatorHooks(commands, engine.value.askUser));
   });
 
 const inspectionToolsFromContext = (
@@ -298,7 +295,7 @@ export const mcpHttp = (
     const store = yield* Effect.serviceOption(EventStore);
     const held = heldFromPairs(Option.getOrUndefined(store));
     yield* inspectionToolsFromContext(commands, held);
-    attachNavigatorHooks(commands, navigatorQuestionHooks);
+    attachNavigatorHooks(commands, deferredNavigatorHooks(commands));
 
     const started: LeadStarted = yield* leadStarted;
 
