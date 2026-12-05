@@ -13,6 +13,7 @@ export const taskData = (task: TaskDefinition) => ({
   parent: task.parent,
   inspect: task.inspect,
   loop: task.loop,
+  sweep: task.sweep,
 });
 
 /** A declared Task's own fields: its definition and the Round a fix Task belongs to. */

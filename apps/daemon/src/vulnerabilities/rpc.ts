@@ -30,7 +30,7 @@ const userOf = (client: Rpc.ServerClient) =>
     : Effect.fail(
         new VulnerabilityRefused({
           code: "E-USER-ONLY",
-          message: "Only the user can dismiss, reopen or merge a Vulnerability here",
+          message: "Only the user can dismiss, reopen, merge or import Vulnerabilities here",
           fix: "Use the vulnerability_update tool to propose a dismissal or name a duplicate.",
         })
       );
@@ -83,6 +83,19 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
           VulnerabilityCommand.Reopen({ vulnerabilityId: payload.vulnerabilityId }),
           payload.vulnerabilityId
         ),
+      "vulnerabilities.import": (payload, { client }) =>
+        Effect.gen(function* () {
+          const caller = yield* userOf(client);
+
+          return yield* vulnerabilities.importReport({
+            workspaceId: payload.workspaceId,
+            caller,
+            commandId: payload.commandId,
+            path: payload.path,
+            base: null,
+            roots: null,
+          });
+        }).pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error))),
       "vulnerabilities.merge": (payload, { client }) =>
         change(
           client,

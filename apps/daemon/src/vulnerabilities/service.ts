@@ -4,7 +4,7 @@
  */
 import {
   canonicalModel,
-  type CommandId,
+  CommandId,
   NotFound,
   RiskSummaryRef,
   type RiskFindingId,
@@ -14,11 +14,13 @@ import {
   type Vulnerability,
   VulnerabilityFeedItem,
   type VulnerabilityId,
+  type VulnerabilityImport,
   VulnerabilityList,
   type VulnerabilityRefused,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Result, Stream } from "effect";
+import { pairedSweeps, pairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
 import type { ServiceError } from "../services.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
@@ -32,6 +34,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
+import { importOutcome, loadImport } from "./import/index.ts";
 
 export interface VulnerabilityRequest {
   readonly workspaceId: WorkspaceId;
@@ -44,10 +47,26 @@ export interface VulnerabilityRequest {
 /** An Agent Session as a caller: its Workspace, and the Harness and Model it runs on now. */
 export interface AgentCaller {
   readonly workspaceId: WorkspaceId;
+  /** Where the session works: its import paths resolve against it. */
+  readonly cwd: string;
+  /** The Workspace's root; null when this Host no longer lists the Workspace. */
+  readonly root: string | null;
   readonly caller: Extract<VulnerabilityCaller, { readonly _tag: "Agent" }>;
 }
 
 type Failure = VulnerabilityRefused | NotFound | ServiceError;
+
+/** An import as an entry point asks for it (ENG-1087). */
+export interface ImportRequest {
+  readonly workspaceId: WorkspaceId;
+  readonly caller: VulnerabilityCaller;
+  readonly commandId: CommandId | null;
+  readonly path: string;
+  /** What a relative `path` resolves against; the Workspace's root when null. */
+  readonly base: string | null;
+  /** Where the path must lie; null for the user, who may import any path on the Host. */
+  readonly roots: ReadonlyArray<string> | null;
+}
 
 const bookIn = (model: ReadModel, workspaceId: WorkspaceId): VulnerabilityBook =>
   model.vulnerabilities?.get(workspaceId) ?? emptyBook;
@@ -74,9 +93,22 @@ export class Vulnerabilities extends Context.Service<
   {
     /** Decide and commit one command; answers the Workspace's book after it. */
     readonly command: (request: VulnerabilityRequest) => Effect.Effect<VulnerabilityBook, Failure>;
+    /**
+     * Import a scanner's report as one finished Sweep, in one commit (ENG-1087): refused whole
+     * when unreadable, oversized or malformed. The same report again changes nothing.
+     */
+    readonly importReport: (request: ImportRequest) => Effect.Effect<VulnerabilityImport, Failure>;
     /** `sessionId` as the caller of an agent tool; NotFound when this Host doesn't hold it. */
     readonly agent: (sessionId: SessionId) => Effect.Effect<AgentCaller, NotFound>;
     readonly book: (workspaceId: WorkspaceId) => Effect.Effect<VulnerabilityBook, NotFound>;
+    /**
+     * `book` as `sessionId` may see it: a pair's worker of a running paired Sweeps review Task
+     * gets nothing only its sibling pairs produced (`pairingVisibility`).
+     */
+    readonly seenBy: (
+      sessionId: SessionId,
+      book: VulnerabilityBook
+    ) => Effect.Effect<VulnerabilityBook>;
     /** The list, then the records each later change touched. */
     readonly watch: (workspaceId: WorkspaceId) => Stream.Stream<VulnerabilityFeedItem, NotFound>;
     /**
@@ -121,6 +153,13 @@ export class Vulnerabilities extends Context.Service<
                     workspaceId: request.workspaceId,
                     caller: request.caller,
                     at,
+                    // The caller's pairing and what it may see, from the graphs this lock holds.
+                    paired: pairedSweeps(
+                      model.constellations,
+                      VulnerabilityCaller.$is("Agent")(request.caller)
+                        ? request.caller.sessionId
+                        : null
+                    ),
                   },
                   request.command
                 )
@@ -135,13 +174,16 @@ export class Vulnerabilities extends Context.Service<
       });
 
       const agent = Effect.fnUntraced(function* (sessionId: SessionId) {
-        const session = (yield* store.model).sessions.get(sessionId)?.session;
+        const model = yield* store.model;
+        const session = model.sessions.get(sessionId)?.session;
 
         if (session === undefined)
           return yield* new NotFound({ what: "Agent session", id: sessionId });
 
         return {
           workspaceId: session.workspaceId,
+          cwd: session.cwd,
+          root: model.workspaces.get(session.workspaceId)?.path ?? null,
           caller: VulnerabilityCaller.Agent({
             sessionId,
             harness: session.harness,
@@ -151,6 +193,11 @@ export class Vulnerabilities extends Context.Service<
           }),
         };
       });
+
+      const seenBy = (sessionId: SessionId, shown: VulnerabilityBook) =>
+        Effect.map(store.model, (model) =>
+          seenBook(pairingVisibility(model.constellations, sessionId), shown)
+        );
 
       const watch = (workspaceId: WorkspaceId) =>
         Stream.unwrap(
@@ -214,7 +261,38 @@ export class Vulnerabilities extends Context.Service<
           });
         });
 
-      return Vulnerabilities.of({ command, agent, book, watch, linkFinding });
+      const importReport = Effect.fnUntraced(function* (request: ImportRequest) {
+        const workspace = (yield* store.model).workspaces.get(request.workspaceId);
+
+        if (workspace === undefined) return yield* missingWorkspace(request.workspaceId);
+
+        const report = yield* loadImport({
+          path: request.path,
+          base: request.base ?? workspace.path,
+          roots: request.roots,
+          root: workspace.path,
+        });
+
+        const before = yield* book(request.workspaceId);
+
+        const after = yield* command({
+          workspaceId: request.workspaceId,
+          caller: request.caller,
+          // Keyed by content too: a retry applies once, a changed report under one key is new.
+          commandId:
+            request.commandId === null
+              ? null
+              : CommandId.make(`${request.commandId}:${report.source.digest.slice(0, 16)}`),
+          command: VulnerabilityCommand.Import({ report }),
+        });
+
+        const outcome = importOutcome(before, after, report.source.digest, report.skipped);
+
+        // The commit records the Sweep, or found it recorded: it is in the book after.
+        return outcome ?? (yield* Effect.die(new Error("The import's Sweep is not in the book")));
+      });
+
+      return Vulnerabilities.of({ command, importReport, agent, book, seenBy, watch, linkFinding });
     })
   );
 }

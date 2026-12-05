@@ -53,12 +53,14 @@ export const WORKER_TOOL_NAMES = [
   "trace_compare",
   "compare",
   "send_request",
+  "exposure",
   "profile",
   "sweep_start",
   "vulnerability_record",
   "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
+  "vulnerabilities_import",
   "visualize",
 ];
 
@@ -95,12 +97,14 @@ export const LEAD_TOOL_NAMES = [
   "trace_compare",
   "compare",
   "send_request",
+  "exposure",
   "profile",
   "sweep_start",
   "vulnerability_record",
   "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
+  "vulnerabilities_import",
   "visualize",
 ];
 

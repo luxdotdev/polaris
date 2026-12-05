@@ -64,6 +64,7 @@ import type { ProfileSessionTools } from "../tools/profile.ts";
 import type { RequestSessionTools } from "./requests.ts";
 
 import type { OriginSessionTools } from "./origins.ts";
+import type { ExposureSessionTools } from "../../exposure/agent.ts";
 
 import type { VulnerabilitySessionTools } from "./vulnerabilities.ts";
 
@@ -92,6 +93,8 @@ export interface SessionTools {
   readonly requests?: RequestSessionTools;
   /** The `origins` tool, where the Daemon runs `Origins` (ADR 0111). */
   readonly origins?: OriginSessionTools;
+  /** The `exposure` tool, where the Daemon runs Exposure (ENG-1091). */
+  readonly exposure?: ExposureSessionTools;
   /** The Vulnerability tools, where the Daemon runs `Vulnerabilities` (ADR 0123). */
   readonly vulnerabilities?: VulnerabilitySessionTools;
   /** The session's Turns as text; null when this Daemon doesn't hold the session. */

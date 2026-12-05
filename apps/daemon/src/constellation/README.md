@@ -86,6 +86,10 @@ stateDiagram-v2
 
 `constellation.loop.test.ts` covers the decider, `loop/*.test.ts` the checks, the process tree and deadline, the runner (the fence, the late authorization, the restart), the count over the Vulnerability store and the capability gate, and `verification/constellation.loop.slow.test.ts` runs random sequences against a reference fold that counts Rounds on its own; its traces replay against the Quint spec (`packages/spec/README.md`).
 
+## Paired Sweeps
+
+A review Task declared with `sweep: Paired` runs one worker per Harness and Model pair, each sweeping independently into the Workspace's Vulnerabilities, and `status` shows what they agree on. Until every pair is accepted, a pair's worker is served nothing its sibling pairs produced: `pairingVisibility` is the one rule, asked by the Vulnerability tools, `status`, the history and session tools and the Logbook; it holds a Loop's readings from a pair too, in `status` and the stream (`sweeps/seenLoops.ts`). `sweeps/README.md` has the flow, the surfaces and the rules (ENG-1088, ENG-1102).
+
 ## Inspection
 
 An Inspection is a step on a Claim's review (ADR 0119): `inspection/decide.ts` holds the decider
