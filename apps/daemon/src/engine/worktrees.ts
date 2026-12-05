@@ -136,6 +136,7 @@ const make = (rt: EngineRuntime["Service"]): Worktrees["Service"] => {
       yield* rt.worktrees.remove({
         repoPath: workspace.path,
         path: worktree.path,
+        branch: worktree.branch,
         deleteBranchIfMerged: deleteMergedBranch,
       });
       yield* rt.recordFor(sessionId, () => [removed(workspace.id, worktree.id)]);

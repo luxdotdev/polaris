@@ -1,5 +1,6 @@
 import { CheckReceipt, Claim, ToolCallReference } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
+import { describeInputError } from "../inputIssues.ts";
 import { rejection } from "./shared.ts";
 
 const R = CheckReceipt.cases;
@@ -54,12 +55,17 @@ export const claimOf = ({ receipts, ...fields }: ClaimInput) =>
     ),
   });
 
-/** The retired `{ claim: { … } }` shape, refused with how to send the same report now. */
-export const nestedClaim = (input: typeof Schema.Json.Type) =>
-  Predicate.isObject(input) && "claim" in input
-    ? rejection(
-        "E-CLAIM-SHAPE",
-        "claim no longer takes a nested claim object",
-        "Send its fields at the top level: { branch, head, commits, receipts, notDone, followups, questions, outsideArea, decisions, summary }. A Verified receipt is { label, hostId, sessionId, turnId, itemId }; a Reported one is { label, text }."
-      )
-    : null;
+/**
+ * The retired `{ claim: { … } }` shape, refused through the shared input formatter (values
+ * redacted) with how to send the same report now.
+ */
+export const nestedClaim = (input: typeof Schema.Json.Type, error: Schema.SchemaError) => {
+  if (!Predicate.isObject(input) || !("claim" in input)) return null;
+  const described = describeInputError("claim", error, input);
+
+  return rejection(
+    "E-CLAIM-SHAPE",
+    `claim no longer takes a nested claim object. ${described.message}`,
+    "Send its fields at the top level: { branch, head, commits, receipts, notDone, followups, questions, outsideArea, decisions, summary }. A Verified receipt is { label, hostId, sessionId, turnId, itemId }; a Reported one is { label, text }."
+  );
+};

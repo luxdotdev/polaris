@@ -202,11 +202,15 @@ test("claim takes its fields at the top level and flat receipts", async () => {
 test("the retired nested claim shape is refused with the flat shape as its fix", async () => {
   const fake = fakeCommands();
   const tools = constellationTools(workerBinding, fake.commands);
-  const result = await invoke(tools, "claim", { claim: flatClaim });
+
+  const result = await invoke(tools, "claim", {
+    claim: { ...flatClaim, summary: "token sk-live-1234567890" },
+  });
 
   expect(result.isError).toBe(true);
   expect(result.content[0]?.text).toContain("E-CLAIM-SHAPE");
   expect(result.content[0]?.text).toContain("{ label, hostId, sessionId, turnId, itemId }");
+  expect(result.content[0]?.text).not.toContain("sk-live-1234567890");
   expect(fake.calls).toEqual([]);
 });
 
