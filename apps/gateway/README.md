@@ -305,6 +305,15 @@ For each registered Host the gateway makes a **Host link**: its own relay identi
 so its own relay address) and Noise static key (X25519). The private halves are stored
 encrypted under a KMS key and never leave the gateway; one link's keys open no other Host.
 
+`KeyVault` (`src/keys/`) seals them. With AWS KMS it uses envelope encryption: each seal asks
+`GenerateDataKey` for an AES-256 data key, encrypts with AES-256-GCM in the gateway, and stores
+the KMS-encrypted data key beside the ciphertext. The link (issuer, person, Host) binds both
+layers: its SHA-256 digest is the KMS `EncryptionContext` (`polaris:link`; CloudTrail logs it in
+the clear) and the link itself is the AES associated data. Opening costs one `Decrypt`, and the
+gateway caches opened data keys in memory (1,024), so reopening a link costs none. The sealed
+blob's first byte says which vault sealed it: 1 a local key, 2 AWS KMS; a gateway given the other
+kind of key says so instead of failing to decrypt.
+
 - The gateway is a relay party with role `device` ([apps/relay](../relay/README.md)). The
   Daemon lists the link's relay address in `peers` while the route is on, beside its Linked
   Devices and Teammates. The relay is unchanged and can't tell the gateway from a phone.
@@ -551,8 +560,34 @@ network addresses.
 | `POLARIS_GATEWAY_ISSUER` | yes | The one Account Server whose tokens it accepts, e.g. `https://auth.polaris.lux.dev`. |
 | `POLARIS_GATEWAY_RELAY_URLS` | yes | Comma-separated relays it may dial; the first is the default. Polaris Cloud: `wss://relay.polaris.lux.dev/v1`. |
 | `DATABASE_URL` | yes | Postgres for the registry. |
-| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that encrypts link keys: a KMS key reference, or for self-hosting 32 random bytes, base64 (`openssl rand -base64 32`). Only the second works today: the KMS adapter behind `KeyVault` (`src/keys/vault.ts`) is not built, and a reference stops the gateway at start. |
+| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that seals link keys. An AWS KMS key ARN or alias ARN (`arn:aws:kms:us-east-1:<account>:alias/polaris-gateway`): AWS KMS, in the ARN's region. Or, for self-hosting, 32 random bytes as base64 (`openssl rand -base64 32`): a local key. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with a KMS ARN | The access key of the IAM principal below (Polaris Cloud: the `polaris-gateway` IAM user). `AWS_SESSION_TOKEN` too for temporary credentials. `AWS_REGION` is not read: the region comes from the ARN. |
+| `AWS_ENDPOINT_URL_KMS` | no | Another KMS endpoint, e.g. a VPC endpoint; the tests point it at a fake KMS. |
 | `PORT` | no | Default 8080. |
+
+With a KMS ARN the gateway checks the key before it serves: `DescribeKey` (enabled, symmetric,
+`ENCRYPT_DECRYPT`), then one `GenerateDataKey` and `Decrypt`. If any fails it stops with a
+`KeyVaultError` naming the key and the action AWS refused. The principal needs this policy on
+that key and nothing else. This build calls three of the four; `kms:Encrypt` is unused today
+but stays in the policy Polaris Cloud's key was set up with:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+      "Resource": "arn:aws:kms:us-east-1:<account>:key/<key-id>"
+    }
+  ]
+}
+```
+
+The `Resource` is the key ARN, not the alias ARN: IAM matches the key. Link keys sealed under
+one key open only under it; changing `POLARIS_GATEWAY_KMS_KEY` to another key (or from a local
+key to KMS) leaves existing links unopenable. Automatic rotation
+of the KMS key is fine: KMS keeps the old key material for `Decrypt`.
 
 Migrations in `drizzle/` run on every start (`MIGRATIONS_DIR` in the image). Build the image
 from the repository root with `docker build -f apps/gateway/Dockerfile -t polaris-gateway .`;
@@ -581,6 +616,10 @@ real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_
 scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
 in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
 `remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.
+
+`src/keys/vault.test.ts` runs the AWS KMS vault against a fake KMS at the HTTP boundary
+(`src/keys/fakeKms.ts`: it checks SigV4 signatures and binds data keys to their context); CI
+never calls AWS.
 
 For a live check with claude.ai, `src/live/` runs the whole stack on one Mac behind temporary
 cloudflared tunnels; the runbook is

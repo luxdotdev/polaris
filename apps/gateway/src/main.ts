@@ -8,7 +8,7 @@ import { gatewayServer } from "./server.ts";
 
 const config = await Effect.runPromise(readConfig);
 
-const vault = await vaultFor(config.kmsKey);
+const vault = await vaultFor(config.kmsKey, process.env);
 
 const { db } = openDatabase(Redacted.value(config.databaseUrl));
 
