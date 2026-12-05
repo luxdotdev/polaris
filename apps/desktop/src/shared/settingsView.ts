@@ -3,6 +3,8 @@ import type { SessionPrefs } from "./contract.ts";
 
 export interface SettingsView extends Appearance {
   readonly keybindings: import("./keybindingOverrides.ts").KeybindingOverrides;
+  /** The title bar's views (Settings → Views), defaults filled in. */
+  readonly views: import("./views.ts").ViewsSetting;
   readonly sessionDefaults: SessionDefaults;
   /** Settings → Sessions, defaults filled in. */
   readonly sessions: SessionPrefs;

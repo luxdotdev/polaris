@@ -10,6 +10,7 @@ import {
   type TurnItem,
 } from "@polaris/protocol";
 import { Data, Effect, Match } from "effect";
+import { type PairingVisibility, pairingVisibility } from "../../constellation/sweeps/index.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { ServiceError } from "../../services.ts";
@@ -23,6 +24,8 @@ export type HistoryOutcome = Data.TaggedEnum<{
   NoCaller: Record<never, never>;
   NotFound: { readonly reference: string };
   Ambiguous: { readonly reference: string; readonly candidates: ReadonlyArray<AgentSession> };
+  /** A session the caller may not read while `review`'s paired Sweeps run (`pairingVisibility`). */
+  Withheld: { readonly reference: string; readonly review: string };
 }>;
 
 export const HistoryOutcome = Data.taggedEnum<HistoryOutcome>();
@@ -154,23 +157,38 @@ const turnHits = (
 
 const byRecent = (a: AgentSession, b: AgentSession) => b.updatedAt.localeCompare(a.updatedAt);
 
-/** The sessions a scope covers, most recently updated first. */
-const inScope = (model: ReadModel, caller: AgentSession, scope: Exclude<HistoryScope, "session">) =>
+/** Who reads, and what its place in running paired Sweeps keeps from it. */
+interface Reader {
+  readonly session: AgentSession;
+  readonly visibility: PairingVisibility;
+}
+
+/** The sessions a scope covers that the reader may read, most recently updated first. */
+const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, "session">) =>
   [...model.sessions.values()]
     .flatMap(({ session }) =>
-      scope === "host" || session.workspaceId === caller.workspaceId ? [session] : []
+      (scope === "host" || session.workspaceId === reader.session.workspaceId) &&
+      !reader.visibility.hidesSession(session.id)
+        ? [session]
+        : []
     )
     .sort(byRecent);
 
-/** An exact id, then a unique id prefix, then a unique exact title (case-insensitive). */
-const resolveSession = (model: ReadModel, caller: AgentSession, reference: string | null) => {
-  if (reference === null) return Effect.succeed(caller);
+/** The session, unless the reader's sibling pairs' work could be read from it. */
+const readable = (reader: Reader, session: AgentSession, reference: string) =>
+  reader.visibility.hidesSession(session.id)
+    ? Effect.fail(
+        new Unresolved({
+          outcome: HistoryOutcome.Withheld({
+            reference,
+            review: reader.visibility.sides.map((side) => side.review).join(", "),
+          }),
+        })
+      )
+    : Effect.succeed(session);
 
-  const sessions = [...model.sessions.values()].map((record) => record.session);
-  const exact = sessions.find((session) => session.id === reference);
-
-  if (exact !== undefined) return Effect.succeed(exact);
-
+/** The sessions a prefix or a title names: the id prefix first, then the exact title. */
+const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
   const lower = reference.toLowerCase();
 
   const prefixed =
@@ -178,14 +196,33 @@ const resolveSession = (model: ReadModel, caller: AgentSession, reference: strin
       ? sessions.filter((session) => session.id.startsWith(reference))
       : [];
 
-  const matches =
-    prefixed.length > 0
-      ? prefixed
-      : sessions.filter((session) => session.title.toLowerCase() === lower);
+  return prefixed.length > 0
+    ? prefixed
+    : sessions.filter((session) => session.title.toLowerCase() === lower);
+};
 
+/**
+ * An exact id, then a unique id prefix, then a unique exact title (case-insensitive), among the
+ * sessions the reader may read: one held from it is no candidate, and is never listed.
+ */
+const resolveSession = (model: ReadModel, reader: Reader, reference: string | null) => {
+  if (reference === null) return Effect.succeed(reader.session);
+
+  const sessions = [...model.sessions.values()].map((record) => record.session);
+  const exact = sessions.find((session) => session.id === reference);
+
+  if (exact !== undefined) return readable(reader, exact, reference);
+
+  const every = named(sessions, reference);
+  const matches = every.filter((session) => !reader.visibility.hidesSession(session.id));
   const [only] = matches;
 
   if (matches.length === 1 && only !== undefined) return Effect.succeed(only);
+
+  // Only held sessions carry the name: say why, without saying which or how many.
+  const [heldOne] = every;
+
+  if (matches.length === 0 && heldOne !== undefined) return readable(reader, heldOne, reference);
 
   return Effect.fail(
     new Unresolved({
@@ -272,15 +309,15 @@ const searchText = (options: SearchOptions, scan: Scan) => {
 
 const search = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  caller: AgentSession,
+  reader: Reader,
   options: SearchOptions
 ) {
   const model = yield* store.model;
 
   const targets =
     options.scope === "session"
-      ? [yield* resolveSession(model, caller, options.session)]
-      : inScope(model, caller, options.scope);
+      ? [yield* resolveSession(model, reader, options.session)]
+      : inScope(model, reader, options.scope);
 
   const terms = termsOf(options.query);
   const scan: Scan = { hits: [], turns: 0, sessions: 0 };
@@ -295,13 +332,14 @@ const search = Effect.fnUntraced(function* (
 
 const list = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  caller: AgentSession,
+  reader: Reader,
   options: ListOptions
 ) {
   const model = yield* store.model;
   const terms = termsOf(options.query ?? "");
+  const caller = reader.session;
 
-  const sessions = inScope(model, caller, options.scope).filter(
+  const sessions = inScope(model, reader, options.scope).filter(
     (session) => matchAt(session.title, terms) >= 0
   );
 
@@ -322,16 +360,21 @@ const list = Effect.fnUntraced(function* (
   });
 });
 
-/** The sessions holding Turn `turnId`: the caller's first, then any on this Host. */
+/** The sessions holding Turn `turnId` the reader may read: its own first, then any on this Host. */
 const sessionsWithTurn = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  caller: AgentSession,
+  reader: Reader,
   turnId: TurnId
 ) {
+  const caller = reader.session;
+
   if ((yield* store.readTurn({ sessionId: caller.id, turnId })) !== null) return [caller];
 
   const model = yield* store.model;
-  const ids = yield* store.readTurnIds([...model.sessions.keys()]);
+
+  const ids = yield* store.readTurnIds(
+    [...model.sessions.keys()].filter((id) => !reader.visibility.hidesSession(id))
+  );
 
   return [...ids].flatMap(([sessionId, turnIds]) => {
     const session = model.sessions.get(sessionId)?.session;
@@ -343,7 +386,7 @@ const sessionsWithTurn = Effect.fnUntraced(function* (
 /** The session and one-based Turn number of Turn `reference`, or why it didn't resolve. */
 const locateTurn = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  caller: AgentSession,
+  reader: Reader,
   session: string | null,
   reference: string
 ) {
@@ -351,8 +394,8 @@ const locateTurn = Effect.fnUntraced(function* (
 
   const holders =
     session === null
-      ? yield* sessionsWithTurn(store, caller, turnId)
-      : [yield* resolveSession(yield* store.model, caller, session)];
+      ? yield* sessionsWithTurn(store, reader, turnId)
+      : [yield* resolveSession(yield* store.model, reader, session)];
 
   const [only] = holders;
 
@@ -371,14 +414,14 @@ const locateTurn = Effect.fnUntraced(function* (
 
 const read = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  caller: AgentSession,
+  reader: Reader,
   options: ReadOptions
 ) {
   const turn =
-    options.turn == null ? null : yield* locateTurn(store, caller, options.session, options.turn);
+    options.turn == null ? null : yield* locateTurn(store, reader, options.session, options.turn);
 
   const session =
-    turn?.session ?? (yield* resolveSession(yield* store.model, caller, options.session));
+    turn?.session ?? (yield* resolveSession(yield* store.model, reader, options.session));
 
   const transcript = yield* readTranscript(store, session.id, {
     turns: options.turns,
@@ -404,17 +447,21 @@ const asCaller =
     store: EventStore["Service"],
     run: (
       store: EventStore["Service"],
-      caller: AgentSession,
+      reader: Reader,
       options: O
     ) => Effect.Effect<HistoryOutcome, ServiceError | Unresolved>
   ) =>
   (callerId: SessionId, options: O): Effect.Effect<HistoryOutcome, ServiceError> =>
     Effect.gen(function* () {
-      const caller = (yield* store.model).sessions.get(callerId)?.session;
+      const model = yield* store.model;
+      const session = model.sessions.get(callerId)?.session;
 
-      if (caller === undefined) return HistoryOutcome.NoCaller();
+      if (session === undefined) return HistoryOutcome.NoCaller();
 
-      return yield* run(store, caller, options);
+      // A pair's worker of running paired Sweeps reads its own pair's sessions only (ENG-1102).
+      const visibility = pairingVisibility(model.constellations, callerId);
+
+      return yield* run(store, { session, visibility }, options);
     }).pipe(Effect.catchTag("Unresolved", (error) => Effect.succeed(error.outcome)));
 
 export const history = (store: EventStore["Service"]) => ({

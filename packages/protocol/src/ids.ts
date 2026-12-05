@@ -105,3 +105,17 @@ export type InviteId = typeof InviteId.Type;
 export const CommentId = Schema.String.pipe(Schema.brand("CommentId"));
 
 export type CommentId = typeof CommentId.Type;
+
+/** A Vulnerability within its Workspace: `V-<n>`, numbered by the Daemon in the order recorded. */
+export const VulnerabilityId = Schema.String.check(Schema.isPattern(/^V-[1-9]\d*$/)).pipe(
+  Schema.brand("VulnerabilityId")
+);
+
+export type VulnerabilityId = typeof VulnerabilityId.Type;
+
+/** A Sweep within its Workspace: `S-<n>`, numbered by the Daemon in the order started. */
+export const SweepId = Schema.String.check(Schema.isPattern(/^S-[1-9]\d*$/)).pipe(
+  Schema.brand("SweepId")
+);
+
+export type SweepId = typeof SweepId.Type;

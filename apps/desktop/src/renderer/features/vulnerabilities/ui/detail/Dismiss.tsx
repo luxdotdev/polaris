@@ -1,0 +1,274 @@
+/**
+ * Dismissing is the user's alone (Paper V2; CONTEXT.md, Open/Fixed/Dismissed): the menu asks why
+ * with GitHub's four reasons and wants a note with Mitigated. An agent's proposal is a neutral
+ * card the user accepts or answers with another reason; nothing dismisses without a click here.
+ */
+import {
+  DISMISSAL_REASON_LABELS,
+  type DismissalProposal,
+  type DismissalReason,
+  type SessionId,
+  type Sweep,
+  type Vulnerability,
+} from "@polaris/protocol";
+import {
+  Button,
+  ChevronDownIcon,
+  cn,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Textarea,
+} from "@polaris/ui";
+import { useState } from "react";
+import { useApp } from "../../../../shell/hooks.ts";
+import { sweepLabel } from "../../model/copy.ts";
+import { Age, Hue } from "../bits.tsx";
+
+const REASONS: ReadonlyArray<{ readonly value: DismissalReason; readonly hint: string }> = [
+  { value: "false-positive", hint: "The code doesn’t do what the sweep says." },
+  { value: "wont-fix", hint: "It’s real, and you accept the risk." },
+  { value: "used-in-tests", hint: "Only test code reaches it." },
+  { value: "mitigated", hint: "Something else stops it. Say what." },
+];
+
+/** Mitigated needs the note that says what stops it. */
+export const needsNote = (reason: DismissalReason) => reason === "mitigated";
+
+/** "S3", the proposing session's title, or "An agent". */
+export const useProposer = (
+  hostKey: string,
+  sessionId: SessionId | null,
+  sweeps: ReadonlyArray<Sweep>
+) => {
+  const title = useApp((s) =>
+    sessionId === null ? undefined : s.hostModels[hostKey]?.sessions.get(sessionId)?.session.title
+  );
+
+  const sweep = sessionId === null ? undefined : sweeps.find((s) => s.sessionId === sessionId);
+
+  return { name: sweep === undefined ? (title ?? "An agent") : sweepLabel(sweep.id), sweep };
+};
+
+export type Dismiss = (reason: DismissalReason, note: string | null) => Promise<string | null>;
+
+const ReasonOption = ({
+  reason,
+  hint,
+  checked,
+  proposedBy,
+  onPick,
+}: {
+  readonly reason: DismissalReason;
+  readonly hint: string;
+  readonly checked: boolean;
+  readonly proposedBy: string | null;
+  readonly onPick: () => void;
+}) => (
+  <label
+    aria-label={DISMISSAL_REASON_LABELS[reason]}
+    className={cn(
+      "hover:bg-fill-hover flex cursor-default gap-2.5 rounded-[10px] px-2.5 py-2",
+      checked && "bg-fill-selected"
+    )}
+  >
+    <input
+      type="radio"
+      name="dismiss-reason"
+      value={reason}
+      checked={checked}
+      onChange={onPick}
+      className="accent-text-strong mt-[3px]"
+    />
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-body text-text-strong">
+        {DISMISSAL_REASON_LABELS[reason]}
+        {proposedBy === null ? null : (
+          <span className="text-micro text-text-subtle ml-2 font-normal">
+            {proposedBy} proposed
+          </span>
+        )}
+      </span>
+      <span className="text-caption text-text-subtle">{hint}</span>
+    </span>
+  </label>
+);
+
+export const DismissMenu = ({
+  open,
+  onOpenChange,
+  proposal,
+  proposer,
+  onDismiss,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly proposal: DismissalProposal | null;
+  readonly proposer: string | null;
+  readonly onDismiss: Dismiss;
+}) => {
+  const [reason, setReason] = useState<DismissalReason | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const missingNote = reason !== null && needsNote(reason) && note.trim() === "";
+
+  const submit = async () => {
+    if (reason === null || missingNote) return;
+    setBusy(true);
+    const failed = await onDismiss(reason, note.trim() === "" ? null : note.trim());
+
+    setBusy(false);
+    setError(failed);
+
+    if (failed === null) onOpenChange(false);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <Button data-testid="vulnerability-dismiss">
+          Dismiss
+          <ChevronDownIcon size={12} />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-[350px] p-1.5"
+        data-testid="vulnerability-dismiss-menu"
+      >
+        <div className="flex flex-col gap-0.5 px-2.5 pt-2 pb-1.5">
+          <h2 className="text-body text-text-strong font-medium">Why dismiss it?</h2>
+          <p className="text-caption text-text-subtle">
+            Only you can dismiss. It stays under Dismissed, and you can reopen it.
+          </p>
+        </div>
+        <div role="radiogroup" aria-label="Reason" className="flex flex-col gap-0.5">
+          {REASONS.map((r) => (
+            <ReasonOption
+              key={r.value}
+              reason={r.value}
+              hint={r.hint}
+              checked={reason === r.value}
+              proposedBy={proposal?.reason === r.value ? proposer : null}
+              onPick={() => setReason(r.value)}
+            />
+          ))}
+        </div>
+        {reason === null ? null : (
+          <div className="px-2.5 pt-1.5">
+            <Textarea
+              aria-label={needsNote(reason) ? "What stops it" : "Note"}
+              data-testid="vulnerability-dismiss-note"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder={needsNote(reason) ? "What stops it" : "A note, if you want one"}
+              rows={2}
+            />
+          </div>
+        )}
+        {error === null ? null : (
+          <p role="alert" className="text-caption text-failed-text px-2.5 pt-1.5">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 px-2.5 pt-2.5 pb-1.5">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            data-testid="vulnerability-dismiss-confirm"
+            disabled={reason === null || missingNote || busy}
+            onClick={() => void submit()}
+          >
+            {reason === null ? "Dismiss" : `Dismiss as ${DISMISSAL_REASON_LABELS[reason]}`}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+};
+
+/** An agent's proposal, waiting on the user: neutral, never Needs You. */
+export const ProposalCard = ({
+  hostKey,
+  proposal,
+  sweeps,
+  onAccept,
+  onAnotherReason,
+}: {
+  readonly hostKey: string;
+  readonly proposal: DismissalProposal;
+  readonly sweeps: ReadonlyArray<Sweep>;
+  readonly onAccept: () => void;
+  readonly onAnotherReason: () => void;
+}) => {
+  const { name, sweep } = useProposer(hostKey, proposal.sessionId, sweeps);
+  const label = DISMISSAL_REASON_LABELS[proposal.reason];
+
+  return (
+    <section
+      aria-label="Proposed dismissal"
+      data-testid="vulnerability-proposal"
+      className="rounded-card border-hairline flex flex-col gap-2 border px-3.5 py-3"
+    >
+      <div className="flex items-center gap-2">
+        <Hue harness={sweep?.harness ?? null} />
+        <p className="text-body text-text-strong min-w-0 flex-1 truncate">
+          {name} proposes dismissing it as {label}
+        </p>
+        <Age at={proposal.at} />
+      </div>
+      {proposal.note === "" ? null : (
+        <p className="text-body text-text-default pl-4">“{proposal.note}”</p>
+      )}
+      <div className="flex gap-2 pl-4">
+        <Button
+          variant="primary"
+          size="sm"
+          data-testid="vulnerability-proposal-accept"
+          onClick={onAccept}
+        >
+          Dismiss as {label}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onAnotherReason}>
+          Another reason
+        </Button>
+      </div>
+    </section>
+  );
+};
+
+/** A Dismissed record: why, and Reopen. */
+export const DismissedNote = ({
+  v,
+  onReopen,
+}: {
+  readonly v: Vulnerability;
+  readonly onReopen: () => void;
+}) =>
+  v.dismissal === null ? null : (
+    <section
+      aria-label="Dismissed"
+      className="rounded-card border-hairline bg-surface-sunken flex flex-col gap-1.5 border px-3.5 py-3"
+    >
+      <div className="flex items-center gap-2">
+        <p className="text-body text-text-strong min-w-0 flex-1">
+          Dismissed as {DISMISSAL_REASON_LABELS[v.dismissal.reason]} by you
+        </p>
+        <Age at={v.dismissal.at} />
+      </div>
+      {v.dismissal.note === null ? null : (
+        <p className="text-caption text-text-subtle">{v.dismissal.note}</p>
+      )}
+      <Button
+        size="sm"
+        className="self-start"
+        data-testid="vulnerability-reopen"
+        onClick={onReopen}
+      >
+        Reopen
+      </Button>
+    </section>
+  );

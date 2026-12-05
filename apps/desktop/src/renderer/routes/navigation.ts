@@ -7,6 +7,7 @@ import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Route } from "../../shared/api.ts";
+import { ViewId } from "../../shared/views.ts";
 import { tracedAction } from "../features/selfTraces/actions.ts";
 import type { AppState, AppStore } from "../store/store.ts";
 import {
@@ -35,17 +36,15 @@ import {
 
 export type NavStore = StoreApi<NavState>;
 
-const keepsMode = (mode: Route): Route =>
-  mode === "edit" || mode === "data" || mode === "traces" || mode === "requests"
-    ? mode
-    : "orchestrate";
+/** Every view but Orchestrate and Review follows the Workspace. */
+const keepsMode = (mode: Route): Route => (mode === "review" ? "orchestrate" : mode);
 
 const NO_OVERLAY = { jumpOpen: false, paletteOpen: false, helpOpen: false, folder: null } as const;
 
 const STORAGE_KEY = "polaris.navigation.v1";
 
 const Persisted = Schema.Struct({
-  mode: Schema.Literals(["orchestrate", "review", "edit", "data", "traces", "requests"]),
+  mode: ViewId,
   hostKey: Schema.NullOr(Schema.String),
   workspaceId: Schema.NullOr(Schema.String),
   sessionId: Schema.NullOr(Schema.String),
@@ -233,7 +232,7 @@ export const createNavigation = ({
       sessionId: null,
       shared: null,
       pane: "session",
-      // Edit, Data and Traces follow the Workspace: choosing another one keeps them open on it.
+      // Edit, Data, Traces and the rest follow the Workspace: choosing another one keeps them open.
       mode: keepsMode(store.getState().mode),
       settings: null,
     });

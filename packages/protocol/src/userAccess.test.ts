@@ -45,6 +45,7 @@ const READ_ONLY = [
   "devices.list",
   "devices.watch",
   "dispatch",
+  "exposure.watch",
   "extensions.list",
   "files.listDir",
   "files.searchPaths",

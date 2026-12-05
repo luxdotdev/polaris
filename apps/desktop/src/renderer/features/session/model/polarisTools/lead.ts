@@ -8,6 +8,7 @@ import type {
   ReviewInput,
   SetStateInput,
 } from "./inputs.ts";
+import { loopNote } from "./loop.ts";
 import type { ToolResult } from "./result.ts";
 import type { Built, Segment, TaskLine, TurnLine } from "./types.ts";
 import {
@@ -46,6 +47,7 @@ const taskLine = (op: Operation): TaskLine => {
 
   const note: Array<Segment> = [
     ...(task?.kind === "gate" ? [{ text: "Gate" }] : []),
+    ...loopNote(task?.loop),
     ...(deps.length > 0 ? [{ text: `after ${ids(deps)}` }] : []),
     ...(area === undefined ? [] : [{ text: area, mono: true }]),
   ];

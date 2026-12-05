@@ -4,6 +4,7 @@ import { CHANNELS, type AppEvent } from "../shared/api.ts";
 import { createClientSettingsBridge } from "./clientSettings.ts";
 import { clientPreferenceApplier } from "./clientSettingsApply.ts";
 import type { Settings } from "./settings.ts";
+import { DEFAULT_VIEWS } from "../shared/views.ts";
 
 const publish = (event: AppEvent) => {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
@@ -24,7 +25,7 @@ export const publishClientPrediction = (before: Settings, after: Settings) => {
   });
 };
 
-type ApplyInput = Omit<Parameters<typeof clientPreferenceApplier>[0], "keybindings">;
+type ApplyInput = Omit<Parameters<typeof clientPreferenceApplier>[0], "keybindings" | "views">;
 
 export const desktopClientSettings = (get: () => Settings, input: ApplyInput) =>
   createClientSettingsBridge({
@@ -39,6 +40,7 @@ export const desktopClientSettings = (get: () => Settings, input: ApplyInput) =>
     apply: clientPreferenceApplier({
       ...input,
       keybindings: () => publish({ kind: "keybindings", keybindings: get().keybindings ?? {} }),
+      views: () => publish({ kind: "views", views: get().views ?? DEFAULT_VIEWS }),
     }),
     publish,
   });

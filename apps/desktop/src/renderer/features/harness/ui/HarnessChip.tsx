@@ -14,6 +14,8 @@ import {
 } from "@polaris/ui";
 import { useRef, useState } from "react";
 import { useHost } from "../../session/hooks.ts";
+import { gateModel } from "../granted.ts";
+import { listingOf } from "../listings.ts";
 import { useAvailability, useHarnessModels } from "../live.ts";
 import {
   choose,
@@ -25,9 +27,11 @@ import {
   shortlist,
 } from "../model/models.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
+import { chipBadge, filterModels, offersSecurity, refusal } from "../model/security.ts";
+import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
-import { FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
+import { AccessBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
 
 export interface HarnessChipProps {
   readonly hostKey: string;
@@ -63,6 +67,17 @@ interface Staged {
   readonly serviceTier?: "default" | "priority" | null;
 }
 
+/** Whether the open card staged anything the session doesn't already have. */
+const changed = (staged: Staged, current: Staged) =>
+  staged.model !== current.model ||
+  staged.effort !== current.effort ||
+  (staged.serviceTier ?? null) !== (current.serviceTier ?? null);
+
+const chipLabel = (name: string, label: string, cvp: boolean, fast: boolean) =>
+  [name, label, cvp ? "CVP: Defense Access" : null, fast ? "fast mode on" : null]
+    .filter((p) => p !== null)
+    .join(", ");
+
 const footerStatus = (name: string, version: string | null, host: string | undefined) =>
   [version === null ? name : `${name} ${version}`, host].filter((p) => p !== undefined).join(" · ");
 
@@ -79,12 +94,20 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const { options } = useAvailability(hostKey);
   const host = useHost(hostKey);
   const name = harnessHue(harness).name;
-  const { top, more } = shortlist(harness, models.models);
+  const filterable = offersSecurity(models.models);
+  const remembered = useModelFilter();
+  const filter = filterable ? remembered : "all";
+  const { top, more } = shortlist(harness, filterModels(filter, models.models));
   const shownModel = staged?.model ?? model;
   const shownEffort = staged === null ? effort : staged.effort;
   const shownTier = staged === null ? props.serviceTier : staged.serviceTier;
   const selected = findModel(models.models, shownModel);
+  // A Model the account can't run is never sent: its row can't be picked, nor its effort or tier.
+  const listing = listingOf(models);
+  const settable = props.modelBlocked === undefined && refusal(listing, shownModel) === null;
   const version = options.find((o) => o.kind === harness)?.version ?? null;
+  const cvp = chipBadge(findModel(models.models, model), models.access);
+  const fast = harness === "codex" && props.serviceTier === "priority";
 
   // One send per opening: what was staged, if it differs from what the session has.
   const commit = () => {
@@ -92,11 +115,13 @@ export const HarnessChip = (props: HarnessChipProps) => {
 
     if (
       staged !== null &&
-      (staged.model !== model ||
-        staged.effort !== effort ||
-        (staged.serviceTier ?? null) !== (props.serviceTier ?? null))
+      changed(staged, { model, effort, serviceTier: props.serviceTier ?? null })
     )
-      props.onModel({
+      gateModel(
+        listing,
+        "Couldn't switch",
+        props.onModel
+      )({
         ...(picked === undefined
           ? { model: staged.model, effort: staged.effort }
           : choose(picked, staged.effort)),
@@ -111,6 +136,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
     setOpen(next);
   };
 
+  // A refused row can't be clicked, and commit() checks access again before sending.
   const stageModel = (m: ModelData) =>
     setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
 
@@ -121,9 +147,19 @@ export const HarnessChip = (props: HarnessChipProps) => {
           <HarnessPicker
             harness={harness}
             model={modelLabel(models.models, model, effort)}
-            aria-label={`${name}, ${modelLabel(models.models, model, effort)}${props.serviceTier === "priority" ? ", fast mode on" : ""}`}
+            aria-label={chipLabel(
+              name,
+              modelLabel(models.models, model, effort),
+              cvp !== null,
+              fast
+            )}
             suffix={
-              harness === "codex" && props.serviceTier === "priority" ? <FastIcon /> : undefined
+              cvp === null && !fast ? undefined : (
+                <>
+                  {cvp === null ? null : <AccessBadge>{cvp}</AccessBadge>}
+                  {fast ? <FastIcon /> : null}
+                </>
+              )
             }
             working={working}
             celestial={props.celestial}
@@ -141,7 +177,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             content.current
-              ?.querySelector<HTMLElement>("[data-selected], [role=radio], [data-row]")
+              ?.querySelector<HTMLElement>(
+                "[data-selected], [role=radio]:not([aria-disabled]), [data-row]"
+              )
               ?.focus();
           }}
           header={{
@@ -163,6 +201,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
               top={top}
               more={more}
               shown={selected?.id ?? shownModel}
+              access={models.access}
+              filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
               blocked={props.modelBlocked}
               loading={models.loading}
@@ -178,9 +218,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
               key="settings"
               hostKey={hostKey}
               harness={harness}
-              model={props.modelBlocked === undefined ? selected : undefined}
+              model={settable ? selected : undefined}
               effort={shownEffort}
-              fastAvailable={props.fastAvailable === true && props.modelBlocked === undefined}
+              fastAvailable={props.fastAvailable === true && settable}
               fast={shownTier === "priority"}
               onEffort={(next) =>
                 setStaged({ model: shownModel, effort: next, serviceTier: shownTier ?? null })

@@ -1,9 +1,10 @@
 /** The site as Markdown for agents: each docs page, the docs index, the home page, llms.txt and the 404. */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pageMarkdown } from "@polaris/docs/markdown";
+import { mdxToMarkdown, pageMarkdown } from "@polaris/docs/markdown";
 import { type DocPage, docGroups, docPages, findDoc } from "../../components/docs/pages";
 import { links, repo, site } from "../../components/links";
+import { findSitePage, sitePages } from "../../components/site-pages";
 
 export const sdkPackage = "@doellsoftware/polaris-sdk";
 
@@ -25,6 +26,33 @@ export async function docMarkdown(slug: string, root = defaultRoot()): Promise<s
   const source = await readFile(docSourcePath(slug, root), "utf8");
 
   return pageMarkdown({ ...doc.page, group: doc.group }, source, site.origin);
+}
+
+export const sitePageUrl = (slug: string): string => `${site.origin}/${slug}`;
+
+export const sitePageSourcePath = (slug: string, root = defaultRoot()): string =>
+  join(root, "content/pages", `${slug}.mdx`);
+
+/** /about, /contact or /privacy as Markdown; undefined for any other slug. */
+export async function sitePageMarkdown(
+  slug: string,
+  root = defaultRoot()
+): Promise<string | undefined> {
+  const page = findSitePage(slug);
+
+  if (!page) return undefined;
+  const source = await readFile(sitePageSourcePath(slug, root), "utf8");
+
+  return [
+    `# ${page.title}`,
+    "",
+    `> ${page.description}`,
+    "",
+    `Web page: ${sitePageUrl(slug)}`,
+    "",
+    mdxToMarkdown(source, { origin: site.origin }),
+    "",
+  ].join("\n");
 }
 
 const pageLine = (page: DocPage): string =>
@@ -64,7 +92,7 @@ const whenToUse = [
     sdkPackage +
     "`).",
   "",
-  "Polaris is not a harness or a model: it drives third-party harnesses and does not replace them. It has no hosted service or public web API; everything runs on your own machines.",
+  "Polaris is not a harness or a model: it drives third-party harnesses and does not replace them. Agent sessions run on your own machines, not a hosted service. Agents drive Polaris through its command-line tool (`polaris`) and the Polaris MCP on each host; this site's own HTTP endpoints (update checks, downloads, docs as Markdown) are described in OpenAPI.",
   "",
 ];
 
@@ -75,6 +103,19 @@ const projectLinks = [
   `- [Source on GitHub](${repo}): the app, the daemon, the SDK and this site, under Apache-2.0.`,
   `- [Releases and changelog](${links.changelog})`,
   `- [SDK on npm](https://www.npmjs.com/package/${sdkPackage}): build extensions in TypeScript.`,
+  ...sitePages.map(
+    (page) => `- [${page.title}](${sitePageUrl(page.slug)}.md): ${page.description}`
+  ),
+  "",
+];
+
+const developerLinks = [
+  "## For developers and agents",
+  "",
+  `- [Polaris CLI reference](${docMarkdownUrl("cli")}): every \`polaris\` command, including starting agent sessions from a script or an agent.`,
+  `- [Polaris MCP reference](${docMarkdownUrl("mcp-reference")}): every tool the Polaris MCP gives an agent session.`,
+  `- [Polaris SDK](${docMarkdownUrl("sdk")}): build extensions on \`${sdkPackage}\`.`,
+  `- [OpenAPI description](${site.origin}/openapi.json): this site's HTTP endpoints (update checks, downloads, docs as Markdown). Catalog: ${site.origin}/.well-known/api-catalog.`,
   "",
 ];
 
@@ -111,6 +152,7 @@ export function llmsTxt(): string {
     "The home page and every docs page are Markdown too: append `.md` to a docs URL, or request the page with `Accept: text/markdown`.",
     "",
     ...whenToUse,
+    ...developerLinks,
     ...docsSections(),
     ...projectLinks,
     "## Optional",
@@ -134,6 +176,38 @@ export async function llmsFullTxt(root = defaultRoot()): Promise<string> {
     "",
     ...pages.filter((page) => page !== undefined),
   ].join("\n");
+}
+
+const downloads = {
+  mac: {
+    title: "Download Polaris for macOS",
+    lines: [
+      `A browser that opens ${site.origin}${links.download} gets the newest stable release's DMG (Apple silicon) from GitHub Releases. With no stable release, it gets the releases page.`,
+      "",
+      "- Requires a Mac with Apple silicon.",
+      `- Every version, with notes and checksums: ${links.changelog}`,
+      `- Install and first launch: ${docMarkdownUrl("install")}`,
+    ],
+  },
+  windows: {
+    title: "Download Polaris for Windows (experimental)",
+    lines: [
+      `A browser that opens ${site.origin}${links.windows.detect} gets the newest stable release's Windows installer from GitHub Releases, for x64 or arm64 (\`?arch=x64\` or \`?arch=arm64\`; without it, the browser's architecture).`,
+      "",
+      "- The Windows build is experimental and unsigned. It connects only to remote hosts.",
+      `- Every version: ${links.changelog}`,
+      `- Install: ${docMarkdownUrl("install")}`,
+    ],
+  },
+} as const;
+
+/** What /download/mac or /download/windows does, for an agent that asked for Markdown instead of the binary. */
+export function downloadMarkdown(os: string): string | undefined {
+  const download = os === "mac" || os === "windows" ? downloads[os] : undefined;
+
+  if (!download) return undefined;
+
+  return [`# ${download.title}`, "", ...download.lines, ""].join("\n");
 }
 
 /** The body of a 404 for agents that asked for Markdown. */

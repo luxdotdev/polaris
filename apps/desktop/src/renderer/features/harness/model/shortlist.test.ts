@@ -8,6 +8,8 @@ const row = (id: string, name: string, isDefault = false): ModelData => ({
   efforts: ["low", "medium", "high"],
   defaultEffort: null,
   isDefault,
+  security: false,
+  gate: null,
 });
 
 /** Claude Code 2.1.286's `supportedModels()`, in its order. */

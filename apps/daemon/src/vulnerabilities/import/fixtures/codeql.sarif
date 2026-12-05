@@ -1,0 +1,46 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": { "name": "CodeQL", "semanticVersion": "2.19.0" },
+        "extensions": [
+          {
+            "name": "codeql/javascript-queries",
+            "rules": [
+              {
+                "id": "js/path-injection",
+                "shortDescription": { "text": "Uncontrolled data used in path expression" },
+                "fullDescription": {
+                  "text": "Accessing paths influenced by users can allow an attacker to access unexpected resources."
+                },
+                "messageStrings": { "default": { "text": "This path depends on {0}." } },
+                "properties": {
+                  "security-severity": "7.5",
+                  "tags": ["security", "external/cwe/cwe-022"]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "originalUriBaseIds": { "%SRCROOT%": { "uri": "file:///repo/" } },
+      "automationDetails": { "id": "/language:javascript/" },
+      "results": [
+        {
+          "rule": { "id": "js/path-injection", "index": 0, "toolComponent": { "index": 0 } },
+          "message": { "id": "default", "arguments": ["a user-provided value"] },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "src/files.ts", "uriBaseId": "%SRCROOT%" },
+                "region": { "startLine": 21, "endLine": 21 }
+              }
+            }
+          ],
+          "partialFingerprints": { "primaryLocationLineHash": "c0de11ne:1" }
+        }
+      ]
+    }
+  ]
+}

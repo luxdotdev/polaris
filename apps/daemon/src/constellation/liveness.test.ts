@@ -9,7 +9,7 @@ import {
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Fiber, Layer, Stream } from "effect";
 import {
   C,
   CID,
@@ -26,6 +26,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { ConstellationLiveness } from "./liveness.ts";
 import { projectTasks, enrichProjections } from "./projections.ts";
 import { subscribeConstellation } from "./streams.ts";
+import { ONE, SR1, SR2, sweepingEvents, TWO } from "./sweeps/testing.ts";
 
 const seed = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -252,6 +253,57 @@ test("liveness says whether the Attempt's first Turn has started, from its start
           decide: () => Effect.succeed([]),
         });
         expect((yield* feed.read(record)).get(draft().id)?.firstTurn).toBe(true);
+      })
+    ).pipe(Effect.provide(layer))
+  );
+});
+
+test("a pair's worker is sent its own liveness and never its sibling pair's, on subscribing or live", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const feed = yield* ConstellationLiveness;
+
+        yield* store.commit({
+          commandId: null,
+          decide: () => Effect.succeed([...sweepingEvents()]),
+        });
+        yield* feed.queued(ONE, 3);
+        yield* feed.queued(TWO, 1);
+
+        const sent = yield* subscribeConstellation(
+          store,
+          { kind: "session", sessionId: TWO },
+          CID,
+          null,
+          feed
+        ).pipe(Stream.take(4), Stream.runCollect, Effect.forkScoped);
+
+        yield* Effect.yieldNow;
+        yield* feed.queued(ONE, 5);
+        yield* feed.queued(TWO, 2);
+
+        const items = yield* Fiber.join(sent);
+        const [snapshot] = items;
+
+        expect(items.map((item) => item._tag)).toEqual([
+          "Snapshot",
+          "Synchronized",
+          "LivenessChanged",
+          "LivenessChanged",
+        ]);
+        expect(items.slice(2)).toMatchObject([
+          { attemptId: draft(SR2, "w2").id, liveness: { queuedInput: 1 } },
+          { attemptId: draft(SR2, "w2").id, liveness: { queuedInput: 2 } },
+        ]);
+
+        const projected = ConstellationStreamItem.guards.Snapshot(snapshot!)
+          ? snapshot.projections
+          : [];
+
+        expect(projected.find((p) => p.taskId === SR1)?.liveness).toBeNull();
+        expect(projected.find((p) => p.taskId === SR2)?.liveness?.queuedInput).toBe(1);
       })
     ).pipe(Effect.provide(layer))
   );

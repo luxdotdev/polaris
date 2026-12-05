@@ -97,6 +97,22 @@ export const docGroups: readonly DocGroup[] = [
         keywords: ["browser", "simulator", "emulator", "terminal", "localhost", "computer use"],
       },
       {
+        slug: "views",
+        title: "Views and view presets",
+        description:
+          "Choose which views sit in the title bar: Minimal, Full-stack, Security or All-in, then adjust. Hiding a view never takes tools from your agents.",
+        keywords: [
+          "view preset",
+          "minimal",
+          "full-stack",
+          "security",
+          "all-in",
+          "custom",
+          "title bar",
+          "⌘1",
+        ],
+      },
+      {
         slug: "settings",
         title: "Settings",
         description: "Where each setting lives, and the defaults that are worth changing.",
@@ -177,6 +193,56 @@ export const docGroups: readonly DocGroup[] = [
         title: "Shared sessions",
         description: "Let a teammate watch, comment on or steer one of your agent sessions.",
         keywords: ["share", "teammate", "collaborate", "polaris account"],
+      },
+    ],
+  },
+  {
+    title: "Security work",
+    pages: [
+      {
+        slug: "security",
+        title: "Security work in Polaris",
+        description:
+          "Audit, fix and verify with agents: gated security models, the Security view preset, and how sweeps, vulnerabilities, exposure and loops fit together.",
+        keywords: [
+          "security",
+          "audit",
+          "claude mythos",
+          "daybreak",
+          "cvp",
+          "gated model",
+          "defensive",
+        ],
+      },
+      {
+        slug: "vulnerabilities",
+        title: "Vulnerabilities and sweeps",
+        description:
+          "What agents find when they sweep a workspace, how a fix is verified by an independent sweep, imports from SARIF and Codex Security, and paired sweeps in a constellation.",
+        keywords: [
+          "⌘7",
+          "vulnerability",
+          "sweep",
+          "severity",
+          "sarif",
+          "codex security",
+          "paired sweeps",
+          "dismiss",
+        ],
+      },
+      {
+        slug: "exposure",
+        title: "Exposure",
+        description:
+          "Every route a service serves, whether the code says it needs signing in, and what a live probe without signing in actually got back.",
+        keywords: ["⌘8", "routes", "auth", "probe", "origin", "services", "attack surface"],
+      },
+      {
+        slug: "loops",
+        title: "Loops",
+        description:
+          "A constellation task that repeats in rounds until a check passes, such as no open High vulnerabilities or a clean lint, or until its cap.",
+        keywords: ["loop", "round", "until", "cap", "check", "fix until clean"],
       },
     ],
   },
@@ -301,7 +367,7 @@ export const docGroups: readonly DocGroup[] = [
       },
       {
         slug: "cli",
-        title: "Command-line reference",
+        title: "Polaris CLI reference",
         description:
           "Every command of the polaris program on a host: its flags, its output, its exit codes, and who may run it.",
         keywords: [
@@ -317,7 +383,7 @@ export const docGroups: readonly DocGroup[] = [
       },
       {
         slug: "mcp-reference",
-        title: "MCP tool reference",
+        title: "Polaris MCP tool reference",
         description:
           "Every tool on the Polaris MCP server that agent sessions get: who has it, its inputs, its result, its limits and its errors.",
         keywords: ["mcp", "tools", "model context protocol", "requestId", "isError", "findings"],

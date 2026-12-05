@@ -13,7 +13,7 @@ import { type PolarisToolView, withBanner } from "../../model/polarisTools/index
 // The glyph alone: the Constellation feature's index imports the session feature.
 import { ConstellationMark } from "../../../constellation/ui/glyphs.tsx";
 import { Segments, RawBody, RefusalBody, WellBody } from "./well.tsx";
-import { useOpenSession, useSessionTarget } from "./target.ts";
+import { useOpenSession, useOpenVulnerabilities, useSessionTarget } from "./target.ts";
 
 export { SessionTargetContext } from "./target.ts";
 
@@ -64,6 +64,8 @@ const Foot = ({
 }) => {
   const { openTask } = useSessionChrome();
   const openSession = useOpenSession();
+  const openVulnerabilities = useOpenVulnerabilities();
+  const link = view.vulnerabilities;
   const links = openTask === undefined ? [] : view.links;
   const sessions = openSession === null ? [] : view.sessions;
 
@@ -86,6 +88,17 @@ const Foot = ({
           Open {session.title}
         </Button>
       ))}
+      {link === null || openVulnerabilities === null ? null : (
+        <Button
+          variant="ghost"
+          size="sm"
+          title={link.id ?? undefined}
+          onClick={() => openVulnerabilities(link.id)}
+          data-testid="polaris-tool-open-vulnerabilities"
+        >
+          Open in Vulnerabilities
+        </Button>
+      )}
       <Button variant="ghost" size="sm" onClick={onRaw} data-testid="polaris-tool-show-raw">
         {raw ? "Hide raw" : "Show raw"}
       </Button>

@@ -88,18 +88,34 @@ export const sessionStartCommand = (
 export const sessionControl =
   (
     store: EventStore["Service"],
-    engine: Engine["Service"],
+    engine: Pick<Engine["Service"], "dispatch">,
     defaults: SessionDefaultsFor = safeSessionDefaults
   ) =>
   (caller: SessionId, input: SessionControlInput) =>
     Effect.gen(function* () {
       const commandId = CommandId.make(crypto.randomUUID());
-      const record = (yield* store.model).sessions.get(caller);
+      const model = yield* store.model;
+      const record = model.sessions.get(caller);
 
       if (record === undefined)
         return yield* new CommandRejected({
           commandId,
           reason: "This session is not on this Host.",
+        });
+
+      // A pair's worker of running paired Sweeps works alone (ENG-1102): another session
+      // would carry its sibling pairs' work to it, or its own to them.
+      const { pairingVisibility } = yield* Effect.promise(
+        () => import("../../constellation/sweeps/visibility.ts")
+      );
+
+      const { sides, hidesSession } = pairingVisibility(model.constellations, caller);
+      const reviews = sides.map((side) => side.review).join(", ");
+
+      if (sides.length > 0 && (input.verb === "start" || hidesSession(input.sessionId)))
+        return yield* new CommandRejected({
+          commandId,
+          reason: `This session is a pair of ${reviews}'s paired Sweeps and works alone until ${reviews} settles: it can't start, message or stop another session.`,
         });
       let command: Command;
 

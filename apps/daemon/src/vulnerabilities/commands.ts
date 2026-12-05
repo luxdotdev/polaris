@@ -1,0 +1,76 @@
+/**
+ * What the Vulnerabilities decider is asked, and by whom (ADR 0123). The entry point names
+ * the caller: an RPC is the user, an MCP tool is the calling Agent Session; it is never input.
+ */
+import type {
+  Actor,
+  DismissalReason,
+  HarnessKind,
+  ModelId,
+  RiskFindingId,
+  RiskSummaryId,
+  SessionId,
+  SweepCoverage,
+  VulnerabilityDraft,
+  VulnerabilityEvidence,
+  VulnerabilityId,
+  VulnerabilityLink,
+} from "@polaris/protocol";
+import { Data } from "effect";
+import type { ImportedReport } from "./import/report.ts";
+
+export type VulnerabilityCaller = Data.TaggedEnum<{
+  /** A Client of the user's, past the user gate. */
+  User: { readonly actor: Actor };
+  /** An Agent Session, with the Harness and Model it runs on now. */
+  Agent: {
+    readonly sessionId: SessionId;
+    readonly harness: HarnessKind;
+    readonly model: ModelId | null;
+  };
+  /** The Daemon's own modules (the Reviewer linking a Risk Finding). */
+  Daemon: Record<never, never>;
+}>;
+
+export const VulnerabilityCaller = Data.taggedEnum<VulnerabilityCaller>();
+
+export type VulnerabilityCommand = Data.TaggedEnum<{
+  StartSweep: { readonly scope: string };
+  /** `known` names a recorded one this Sweep found again; else `fingerprints` decide. */
+  Record: {
+    readonly draft: VulnerabilityDraft;
+    readonly fingerprints: ReadonlyArray<string>;
+    readonly known: VulnerabilityId | null;
+  };
+  Update: {
+    readonly vulnerabilityId: VulnerabilityId;
+    readonly evidence: VulnerabilityEvidence | null;
+    readonly suggestedFix: string | null;
+    /** The calling session fixed it; the decider stamps its Harness and Model. */
+    readonly fix: { readonly commit: string | null; readonly note: string | null } | null;
+    readonly proposeDismissal: { readonly reason: DismissalReason; readonly note: string } | null;
+    readonly links: ReadonlyArray<VulnerabilityLink>;
+  };
+  FinishSweep: {
+    readonly coverage: SweepCoverage;
+    readonly noLongerFinds: ReadonlyArray<VulnerabilityId>;
+  };
+  Dismiss: {
+    readonly vulnerabilityId: VulnerabilityId;
+    readonly reason: DismissalReason;
+    readonly note: string | null;
+  };
+  Reopen: { readonly vulnerabilityId: VulnerabilityId };
+  /** `from` is the same flaw as `into`. */
+  Merge: { readonly from: VulnerabilityId; readonly into: VulnerabilityId };
+  /** A scanner's report, read and parsed whole, as one finished Sweep (ENG-1087). */
+  Import: { readonly report: ImportedReport };
+  /** The Finding is on a change that fixes the Vulnerability: it takes its Severity. */
+  LinkFinding: {
+    readonly vulnerabilityId: VulnerabilityId;
+    readonly summaryId: RiskSummaryId;
+    readonly findingId: RiskFindingId;
+  };
+}>;
+
+export const VulnerabilityCommand = Data.taggedEnum<VulnerabilityCommand>();

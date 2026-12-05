@@ -251,6 +251,29 @@ const queuedTurns = Effect.gen(function* () {
   `;
 });
 
+/** Vulnerabilities and Sweeps (ADR 0123): each record as its Workspace's events last folded it. */
+const vulnerabilities = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS vulnerabilities (
+      workspace_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS sweeps (
+      workspace_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, id)
+    ) WITHOUT ROWID
+  `;
+});
+
 export const migrations = SqliteMigrator.fromRecord({
   "0001_event_store": init,
   "0002_subagents": subagents,
@@ -265,6 +288,7 @@ export const migrations = SqliteMigrator.fromRecord({
   "0009_origins": origins,
   "0010_comments": comments,
   "0011_queued_turns": queuedTurns,
+  "0012_vulnerabilities": vulnerabilities,
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });
