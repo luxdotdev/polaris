@@ -79,14 +79,14 @@ export default async function DocPage({ params }: Params) {
             <span className="text-site-link">{doc.page.title}</span>
           </p>
           <header className="flex flex-col gap-3.5 lg:mt-6">
-            <h1 className="text-text-strong text-[34px] leading-10 tracking-[-0.02em] lg:text-[44px] lg:leading-[50px]">
+            <h1 className="text-text-strong text-[34px] leading-10 tracking-[-0.02em] text-balance lg:text-[44px] lg:leading-[50px]">
               {doc.page.title}
             </h1>
-            <p className="text-site-muted text-[17px] leading-[26px] lg:text-[19px] lg:leading-[29px]">
+            <p className="text-site-muted text-[17px] leading-[26px] text-pretty lg:text-[19px] lg:leading-[29px]">
               {doc.page.description}
             </p>
           </header>
-          <article className="mt-8">
+          <article className="mt-8 text-pretty">
             <Content />
           </article>
           <nav aria-label="Previous and next" className="mt-16 flex flex-col gap-4 md:flex-row">

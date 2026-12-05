@@ -30,7 +30,7 @@ export function H2({ children }: { readonly children?: ReactNode }) {
     <h2
       id={id}
       data-toc
-      className="text-text-strong group mt-14 mb-4 scroll-mt-28 text-[24px] leading-8 tracking-[-0.01em] first:mt-0"
+      className="text-text-strong group mt-14 mb-4 scroll-mt-28 text-[24px] leading-8 tracking-[-0.01em] text-balance first:mt-0"
     >
       <a href={`#${id}`} className="no-underline">
         {children}
@@ -45,7 +45,7 @@ export function H3({ children }: { readonly children?: ReactNode }) {
   return (
     <h3
       id={id}
-      className="text-text-strong mt-10 mb-3 scroll-mt-28 text-[18px] leading-7 font-medium"
+      className="text-text-strong mt-10 mb-3 scroll-mt-28 text-[18px] leading-7 font-medium text-balance"
     >
       {children}
     </h3>
@@ -53,7 +53,7 @@ export function H3({ children }: { readonly children?: ReactNode }) {
 }
 
 export function P(props: ComponentPropsWithoutRef<"p">) {
-  return <p className="text-site-copy my-4 text-[16px] leading-[26px]" {...props} />;
+  return <p className="text-site-copy my-4 text-[16px] leading-[26px] text-pretty" {...props} />;
 }
 
 export function A({ href = "", ...props }: ComponentPropsWithoutRef<"a">) {
