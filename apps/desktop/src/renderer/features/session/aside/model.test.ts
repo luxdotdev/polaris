@@ -43,11 +43,11 @@ describe("the Aside tab's view", () => {
       aside("a4", false, [entry("e3"), entry("e4", { status: "answering" })]),
     ]);
 
-    expect([view.open?.id, view.history.map((a) => a.id), view.answering?.id]).toEqual([
-      "a4",
-      ["a3", "a1"],
-      "e4",
-    ]);
+    expect([
+      String(view.open?.id),
+      view.history.map((a) => String(a.id)),
+      String(view.answering?.id),
+    ]).toEqual(["a4", ["a3", "a1"], "e4"]);
   });
 
   test("an earlier entry still answering doesn't block: only the last can", () => {

@@ -40,6 +40,12 @@ export const COMMANDS: ReadonlyArray<CommandOption> = [
     kind: "command",
     source: "built-in",
   }),
+  entry("btw", "Ask an aside without interrupting", {
+    kind: "command",
+    source: "built-in",
+    run: "polaris",
+    action: "aside",
+  }),
   entry("model", "Set the AI model for Claude Code", {
     kind: "command",
     source: "built-in",

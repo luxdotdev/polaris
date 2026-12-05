@@ -182,7 +182,7 @@ describe("Output's Aside tab", () => {
     await settle();
 
     expect(bridge.sent("aside.ask")).toEqual([]);
-    expect(bridge.sent("aside.stop").map((s) => s.entryId)).toEqual(["e2"]);
+    expect(bridge.sent("aside.stop").map((s) => String(s.entryId))).toEqual(["e2"]);
   });
 
   test("Bring into session fills the session's composer and sends nothing", async () => {
