@@ -4,6 +4,7 @@ import type { ConstellationRecord } from "../store/constellation.ts";
 import type { GraphDecision } from "./decision.ts";
 import { MessageTarget } from "@polaris/protocol";
 import { accepted, latestAttempt } from "./projections.ts";
+import { releaseHeld } from "./heldMessages.ts";
 import { completionTasks } from "./parents.ts";
 import { waitClosure, waitGraph } from "./waitGraph.ts";
 
@@ -112,6 +113,7 @@ export const cancelBlockTarget = (d: GraphDecision, taskId: TaskId, taskRevision
   );
 
   d.emit(ConstellationEvent.cases.TaskCanceled.make({ ...d.fields(), taskId, taskRevision }));
+  releaseHeld(d, taskId);
 
   for (const attempt of waiting)
     d.notify(
