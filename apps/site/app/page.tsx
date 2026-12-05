@@ -6,10 +6,12 @@ import { Hero } from "../components/hero";
 import { Hosts } from "../components/hosts";
 import { Nav } from "../components/nav";
 import { OpenSource } from "../components/open-source";
+import { SkyMotion } from "../components/sky-motion";
 
 export default function Home() {
   return (
-    <div className="hero-sky">
+    <div className="hero-sky relative isolate">
+      <SkyMotion keepOut="[data-sky-keep-out]" />
       <Nav />
       <main>
         <Hero />

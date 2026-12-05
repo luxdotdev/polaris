@@ -9,7 +9,10 @@ export function Hero() {
       aria-labelledby="hero"
       className="mx-auto flex max-w-[1440px] flex-col items-center pb-8 lg:pb-[50px]"
     >
-      <div className="clearing flex flex-col items-center gap-5 px-5 pt-14 pb-2 lg:gap-7 lg:px-[200px] lg:pt-24 lg:pb-[34px]">
+      <div
+        data-sky-keep-out
+        className="clearing flex flex-col items-center gap-5 px-5 pt-14 pb-2 lg:gap-7 lg:px-[200px] lg:pt-24 lg:pb-[34px]"
+      >
         <p className="border-site-pill-border bg-site-pill text-site-copy flex h-7 items-center gap-2 rounded-full border pr-3 pl-2.5 text-[13px] leading-4 lg:h-[30px] lg:gap-2.5">
           <span aria-hidden="true" className="bg-starlight size-1.5" />
           Free and open source
@@ -32,7 +35,7 @@ export function Hero() {
           />
         </div>
       </div>
-      <div className="w-full pt-10 pl-5 md:px-12 lg:px-[120px] lg:pt-0">
+      <div data-sky-keep-out className="w-full pt-10 pl-5 md:px-12 lg:px-[120px] lg:pt-0">
         <Shot
           alt="The Polaris Orchestrator: agent sessions on several hosts, one asking for approval, beside a review of its changes."
           dark={orchestrate}
