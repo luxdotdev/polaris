@@ -140,6 +140,11 @@ export class Workspace extends Schema.Class<Workspace>("Workspace")({
   worktreeSetup: optionalNullable(WorktreeSetup),
   sessionGrant: defaultSessionGrant,
   registeredAt: Timestamp,
+  /** Its directory is gone: the Daemon stops background work for it until it returns (ENG-1152). */
+  missing: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false))
+  ),
 }) {}
 
 export class Worktree extends Schema.Class<Worktree>("Worktree")({

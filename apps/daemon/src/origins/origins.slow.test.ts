@@ -3,7 +3,15 @@
  * Checkpoints snapshot the repository, and `Origins` blames and matches them through real git.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   Command,
@@ -494,6 +502,61 @@ describe("Origins", () => {
       })
     );
   }, 30_000);
+  test("a missing Workspace's sessions wait out the backfill until its directory returns", async () => {
+    const repo = await makeRepo();
+    const away = `${repo}.away`;
+    const filename = join(tempDir(), "state.sqlite");
+    let turnId: TurnId | undefined;
+
+    await run(
+      setup(repo, filename, false),
+      Effect.gen(function* () {
+        const workspace = yield* registerWorkspace(repo);
+        turnId = yield* agentTurn(workspace, sid, "total", false);
+      })
+    );
+
+    const backfilled = Effect.gen(function* () {
+      const store = yield* EventStore;
+      const failed = yield* (yield* Origins).backfillFinished;
+
+      return {
+        failed,
+        done: yield* store.origins.backfillDone,
+        indexed: (yield* store.origins.indexedTurns([sid])).has(turnKey(sid, turnId!)),
+        missing: [...(yield* store.model).workspaces.values()].map((w) => w.missing),
+      };
+    });
+
+    renameSync(repo, away);
+
+    await run(
+      setup(repo, filename),
+      Effect.gen(function* () {
+        expect(yield* backfilled).toEqual({
+          failed: 0,
+          done: false,
+          indexed: false,
+          missing: [true],
+        });
+      })
+    );
+
+    renameSync(away, repo);
+
+    await run(
+      setup(repo, filename),
+      Effect.gen(function* () {
+        expect(yield* backfilled).toEqual({
+          failed: 0,
+          done: true,
+          indexed: true,
+          missing: [false],
+        });
+      })
+    );
+  }, 30_000);
+
   test("an Origin's Turn carries the number the conversation shows for it", async () => {
     const repo = await makeRepo();
     const claude = fakeClaude(repo);

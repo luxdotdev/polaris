@@ -21,6 +21,7 @@ import type { ReadModel } from "../store/model.ts";
 import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { cacheDaemonBuild } from "../transport/lazy.ts";
+import { refreshWorkspacePresence } from "../workspaces/presence.ts";
 
 export interface BlameRequest {
   readonly workspaceId: WorkspaceId;
@@ -108,11 +109,20 @@ const isAfterCheckpoint = (item: LiveItem): boolean =>
   Predicate.isTagged(item.envelope.event, "CheckpointRecorded") &&
   item.envelope.event.ref.endsWith("/after");
 
-/** The sessions the backfill fingerprints: those of git Workspaces. */
-const gitSessions = (model: ReadModel) =>
-  [...model.sessions.values()].flatMap(({ session }) =>
-    model.workspaces.get(session.workspaceId)?.isGitRepo === true ? [session.id] : []
-  );
+/** The sessions the backfill fingerprints: those of git Workspaces whose directory is there. */
+const gitSessions = (model: ReadModel, missing: ReadonlySet<WorkspaceId>) => {
+  const ready: Array<SessionId> = [];
+  let skipped = 0;
+
+  for (const { session } of model.sessions.values()) {
+    if (model.workspaces.get(session.workspaceId)?.isGitRepo !== true) continue;
+
+    if (missing.has(session.workspaceId)) skipped += 1;
+    else ready.push(session.id);
+  }
+
+  return { ready, skipped };
+};
 
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -148,12 +158,19 @@ const make = Effect.gen(function* () {
   ).pipe(Effect.forever);
 
   /**
-   * Once per database: every logged Turn of a git Workspace, one at a time. A Turn that failed
-   * leaves it undone, so the next start tries the Turns still unmarked.
+   * Once per database: every logged Turn of a git Workspace, one at a time. A failed Turn, or a
+   * session of a missing Workspace, leaves it undone, so the next start tries what is still unmarked.
    */
   const backfill = Effect.gen(function* () {
     if (yield* store.origins.backfillDone) return 0;
-    const sessionIds = gitSessions(yield* store.model);
+    const model = yield* store.model;
+
+    const missing = yield* refreshWorkspacePresence(
+      store,
+      [...model.workspaces.values()].filter((w) => w.isGitRepo)
+    );
+
+    const { ready: sessionIds, skipped } = gitSessions(model, missing);
 
     if (sessionIds.length > 0) {
       yield* Effect.sleep((yield* OriginsConfig).backfillDelay);
@@ -164,6 +181,14 @@ const make = Effect.gen(function* () {
 
         return failed;
       }
+    }
+
+    if (skipped > 0) {
+      yield* Effect.logInfo(
+        `Origins backfill: ${skipped} sessions wait for their missing Workspace`
+      );
+
+      return 0;
     }
 
     yield* store.origins.markBackfillDone;

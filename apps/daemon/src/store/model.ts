@@ -484,6 +484,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
           hidden: workspace.hidden,
           worktreeSetup: workspace.worktreeSetup,
           registeredAt: workspace.registeredAt,
+          missing: workspace.missing,
           sessionGrant: [...new Set([...workspace.sessionGrant, event.kind])],
         })
       ),
