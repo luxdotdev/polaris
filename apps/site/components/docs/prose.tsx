@@ -109,7 +109,7 @@ export function Pre(props: ComponentPropsWithoutRef<"pre">) {
 
 export function Table(props: ComponentPropsWithoutRef<"table">) {
   return (
-    <div className="my-6 overflow-x-auto" role="region" aria-label="Table" tabIndex={0}>
+    <div className="my-6 overflow-x-auto" tabIndex={0}>
       <table className="w-full border-collapse text-left text-[15px] leading-6" {...props} />
     </div>
   );
