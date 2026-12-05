@@ -8,7 +8,8 @@ CONTEXT.md's Sharing section).
 
 One Bun process serves [Better Auth](https://better-auth.com) under `/api/auth` (GitHub sign-in, the
 JWT plugin's JWKS with key rotation, Bearer sessions, the device authorization flow, and OAuth for
-Remote Agents), a few browser pages (`/sign-in`, `/device`, `/consent`), and the Polaris API under
+Remote Agents), a few browser pages (`/sign-in`, `/device`, `/oauth/sign-in`, `/oauth/consent`,
+`/remote-agents`), and the Polaris API under
 `/v1` (an Effect `HttpApi`), on Postgres through Drizzle.
 
 **This README is the contract.** Daemons, Clients and Extensions code against it; change it here
@@ -164,19 +165,24 @@ here, which signs the tokens with the statements' keys.
   `client_id_metadata_document_supported: true`. Clients read the endpoints from it and never
   hard-code them. The gateway's RFC 9728 document points here.
 - **Clients: Client ID Metadata Documents only.** A client's `client_id` is the HTTPS URL of
-  its metadata document, which the server fetches (bounded, no redirects to private addresses)
-  and caches. It must name `client_name` and `redirect_uris`; `client_uri` and `logo_uri` are
+  its metadata document, which the server fetches and caches (up to an hour, less when its
+  `max-age` says so). The fetch is HTTPS only, refused unless every DNS answer for the host is a
+  public address, tries each answer in turn (IPv4 first), follows no redirect, reads at most
+  64 KiB and gives up after 5 s. It must name `client_name` and `redirect_uris`; `client_uri` and `logo_uri` are
   shown on the consent page. Clients are public (`token_endpoint_auth_method: "none"`) and use
   PKCE S256. There is no dynamic client registration and no pre-registered client.
 - **The resource.** A request must name `resource` (RFC 8707), and it must be one the server
   was configured with (`MCP_RESOURCES`; Polaris Cloud: `https://mcp.polaris.lux.dev/mcp`).
   Tokens are issued for that resource only: no token for the Account Server's own API is ever
   issued to an OAuth client, and a session token is never one.
-- **Signing in and consent.** `/sign-in` signs the person in with GitHub as for a device;
-  `/consent` then names the client (its `client_name`, the host of its `client_id`, its logo),
-  the gateway, and what consenting means: *this agent can start and follow agent sessions on
-  the hosts where you turned remote agents on, and <gateway host> can read what it sends and
-  receives*. Consent is asked once per client and resource, and again after it is removed.
+- **Signing in and consent.** `/oauth/sign-in` signs the person in with GitHub (a browser
+  already signed in here skips it); `/oauth/consent` then names the client (its `client_name`,
+  which is self-asserted, beside the host of its `client_id` and its logo; the redirect's host
+  when it differs, or that it finishes in an app on this computer for a loopback redirect), the
+  signed-in login, the gateway, and what consenting means: *this agent can start and follow
+  agent sessions on the hosts where you turned remote agents on, and <gateway host> can read
+  what it sends and receives*. Any HTTPS metadata document is accepted; there is no allowlist.
+  Consent is asked once per client and resource, and again after it is removed.
 - **Access token.** An EdDSA JWT, header `typ: "at+jwt"` and the signing key's `kid`, valid
   **15 minutes** (`accessTokenExpiresIn: 900`):
 
@@ -200,7 +206,8 @@ here, which signs the tokens with the statements' keys.
   login, email or commit email. `@polaris/protocol`'s `RemoteAgentTokenClaims` is this shape.
 - **Refresh token.** Opaque, 30 days, rotated on every use (a rotated one is honoured for 30 s
   more, for a client that retries), issued with `offline_access`. It dies when the person
-  removes the agent, signs out everywhere or deletes the Account.
+  removes the agent, signs out the browser session they connected it in or everywhere, or
+  deletes the Account. The browser session merely expiring leaves it.
 - **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).
@@ -237,8 +244,11 @@ What the Desktop App's Settings › Accounts lists and revokes, with the Bearer 
   last access token still verifies until its `exp`, so the agent is cut off on every Host
   **within 15 minutes**; turning the route off on a Host cuts it there at once. Connecting
   again asks for consent again.
-- Signing out everywhere, revoking the session the consent was given in, or deleting the
-  person removes its agents the same way.
+- Signing out everywhere (`/api/auth/revoke-sessions`), signing out or revoking the browser
+  session an agent was connected in, or deleting the person removes those agents the same way.
+  Better Auth's own `POST /api/auth/oauth2/delete-consent` removes only the consent: the refresh
+  tokens keep working, so use `DELETE` here.
+- `{iss}/remote-agents` is the same list as a page for a signed-in browser, with Disconnect.
 
 ## Running it
 
@@ -253,7 +263,7 @@ What the Desktop App's Settings › Accounts lists and revokes, with the Bearer 
 | `GITHUB_URL`, `GITHUB_API_URL` | no | GitHub Enterprise Server: `https://git.example.com` and `https://git.example.com/api/v3`. Default github.com. |
 | `PORT` | no | Default 3000. |
 | `TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to call Better Auth from a browser. |
-| `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`. Unset turns MCP OAuth and the Remote Agents API off (404). |
+| `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404). |
 
 ### A GitHub OAuth app
 
@@ -302,13 +312,17 @@ BETTER_AUTH_URL=http://localhost:3000 DATABASE_URL=postgres://… BETTER_AUTH_SE
 
 - `src/api/definition.ts` is the `/v1` API as an Effect `HttpApi`; `src/api/handlers.ts` implements
   it. `src/auth/` configures Better Auth; `src/server/pages.ts` holds the browser pages and
-  `src/signIn/` the pending sign-ins and code exchange behind them.
+  `src/signIn/` the pending sign-ins and code exchange behind them. `src/remoteAgents/` is MCP OAuth:
+  the `mcp()` and `cimd()` setup, the CIMD fetch transport, the Remote Agents list and revoke, and
+  their pages.
 - Schema changes: edit `src/db/schema.ts`, then `bunx drizzle-kit generate --name <what>` in this
   directory, and commit the new file under `drizzle/`.
 - Tests: `bun run --cwd apps/accounts test`. The slow tier runs the whole server against a fake
   GitHub (`src/testing/fakeGitHub.ts`) and a real Postgres: a `postgres:17-alpine` container it
   starts and leaves running (`polaris-accounts-test-pg`), or `ACCOUNTS_TEST_DATABASE_URL` (an admin
-  URL; each test file creates and drops its own database).
+  URL; each test file creates and drops its own database). `src/remoteAgents.slow.test.ts` runs the
+  MCP TypeScript SDK client against a fake gateway, with client metadata served by a fake internet
+  (`src/testing/remoteAgents.ts`).
 - **CI and Docker.** Only the slow tier (`*.slow.test.ts`) needs Postgres; the fast tier needs
   nothing. CI's `ubuntu-latest` runners have Docker, so the "other packages" test job starts the
   container itself. Where there is no Docker, run Postgres as a service (a GitHub Actions

@@ -112,6 +112,33 @@ export class InvalidGrant extends Schema.TaggedError<InvalidGrant>()(
   { httpApiStatus: 400 }
 ) {}
 
+/** A `resource` that isn't one of the gateways this server issues tokens for (`MCP_RESOURCES`). */
+export class InvalidResource extends Schema.TaggedError<InvalidResource>()(
+  "InvalidResource",
+  { resource: Schema.String, message: Schema.String },
+  { httpApiStatus: 400 }
+) {}
+
+export class RemoteAgentNotFound extends Schema.TaggedError<RemoteAgentNotFound>()(
+  "RemoteAgentNotFound",
+  { agentId: Schema.String },
+  { httpApiStatus: 404 }
+) {}
+
+/** One Remote Agent: the person's consent to one OAuth client, for one gateway resource. */
+export const RemoteAgent = Schema.Struct({
+  agentId: Schema.String,
+  /** The client's metadata document URL, the token's `azp`. */
+  clientId: Schema.String,
+  name: Schema.String,
+  uri: Schema.NullOr(Schema.String),
+  logoUri: Schema.NullOr(Schema.String),
+  resource: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  connectedAt: Schema.String,
+  lastUsedAt: Schema.NullOr(Schema.String),
+});
+
 /** The signed-in person and the session they signed in with, set by {@link SessionAuth}. */
 export class CurrentPerson extends Context.Service<
   CurrentPerson,
@@ -222,9 +249,28 @@ export class SharesGroup extends HttpApiGroup.make("shares")
   .middleware(CapabilityAuth)
   .prefix("/v1") {}
 
+/** What the Desktop App lists and revokes in Settings › Accounts; 404 while MCP OAuth is off. */
+export class RemoteAgentsGroup extends HttpApiGroup.make("remoteAgents")
+  .add(
+    HttpApiEndpoint.get("list", "/remote-agents", { success: Schema.Array(RemoteAgent) }),
+    HttpApiEndpoint.delete("revoke", "/remote-agents/:agentId", {
+      params: { agentId: Schema.String },
+      success: HttpApiSchema.NoContent,
+      error: RemoteAgentNotFound,
+    }),
+    HttpApiEndpoint.post("registration", "/remote-agents/registration", {
+      payload: Schema.Struct({ resource: Schema.String }),
+      success: Schema.Struct({ jwt: Schema.String }),
+      error: InvalidResource,
+    })
+  )
+  .middleware(SessionAuth)
+  .prefix("/v1") {}
+
 /** The Polaris endpoints of an Account Server; Better Auth's are under `/api/auth`. */
 export class AccountsApi extends HttpApi.make("accounts")
   .add(SignInGroup)
   .add(AccountGroup)
   .add(InvitesGroup)
-  .add(SharesGroup) {}
+  .add(SharesGroup)
+  .add(RemoteAgentsGroup) {}
