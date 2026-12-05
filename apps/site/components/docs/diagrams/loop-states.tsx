@@ -30,7 +30,7 @@ const loopStates: readonly GraphState[] = [
     label: "Check not run",
     glyph: "blocked",
     detail:
-      "The daemon could not read the exit condition, so it had nothing to judge. The reason shows on the reading line, for example that the workspace is not trusted on this host. The loop shows Check again and End loop.",
+      "The daemon could not read the exit condition, so it had nothing to judge. The reason shows on the reading line, for example that the command did not finish within 10 minutes. The loop shows Check again and End loop.",
   },
   {
     id: "handed-up",
