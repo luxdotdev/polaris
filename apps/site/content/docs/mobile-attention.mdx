@@ -1,1 +1,148 @@
-This page is being written.
+import { PhoneLockApproval } from "../../components/docs/diagrams/phone-lock";
+import { PhoneSurfaces } from "../../components/docs/diagrams/phone-surfaces";
+
+You are in a coffee line when your phone buzzes. The lock screen says "Claude Code needs you", then "mac-studio · Migrate billing schema", then the command the agent wants to run. You press and hold the notification, tap <Ui>Approve</Ui>, and look at the phone for Face ID. The app does not open. The migration runs while you order.
+
+The Mobile App lets you answer an agent from the lock screen in a few seconds. This page covers notifications, the needs you inbox, the Live Activity and the widgets.
+
+Some terms used on this page:
+
+- A **host** is a computer that runs agents. Its **daemon** is the Polaris background process on it.
+- An **agent session** is one conversation with one agent on one host.
+- **Needs You** is the state of an agent session that waits for you: an approval, a question or a secret request.
+- A **constellation** is a set of tasks that a lead agent session runs through worker agent sessions. See [constellations](/docs/constellations).
+
+## How a notification reaches your phone
+
+The host decides what to tell you, not a server. When an agent session needs you, the steps are:
+
+1. The host's daemon writes the notification.
+2. The daemon seals the notification to a key that only your phone holds.
+3. The daemon sends the sealed notification through the Polaris Relay and Apple's push service. Neither service can read it.
+4. Your phone opens the notification and shows it.
+
+When you answer, the phone sends the answer straight to the host that asked. The answer travels over the phone's end-to-end encrypted link to that host. The agent continues as if you had answered at the Mac.
+
+<PhoneLockApproval />
+
+## What sends a notification
+
+Each host sends a notification for these events. The examples use Claude Code; other harnesses use their own name.
+
+| Event | When it arrives | Title | Body |
+| --- | --- | --- | --- |
+| An agent asks for approval | At once | "Claude Code needs you" | The request, such as the command to run |
+| An agent asks a question | At once | "Claude Code needs you" | The question |
+| An agent makes a secret request | At once | "Claude Code is asking for a secret" | The secret's name only |
+| A turn finishes | When the agent session stays idle for 3 seconds | "Claude Code finished a turn" | The start of the reply |
+| A turn fails | When the agent session stays idle for 3 seconds | "Claude Code's turn failed" | The start of the reply, or "It ended with an error" |
+| An agent sends you a notification | At once | The agent's own title | The agent's own text |
+| A constellation needs you | At once | What the constellation needs, such as a failed task | The details |
+
+Every notification shows the host and the agent session under its title, for example "mac-studio · Migrate billing schema".
+
+A worker in a constellation sends only Needs You notifications. Its lead reports everything else.
+
+## Answer from a notification
+
+Press and hold a notification to see its actions. The actions depend on the request:
+
+| Request | Actions |
+| --- | --- |
+| An approval | <Ui>Approve</Ui>, <Ui>Always here</Ui> and <Ui>Deny</Ui> |
+| An approval that Polaris allows only once, such as attaching a profiler | <Ui>Approve</Ui> and <Ui>Deny</Ui> |
+| A question or a secret request | No actions. Tap the notification to open the agent session, then answer there. |
+
+Each action asks for Face ID or your passcode first. The app does not open.
+
+After you choose an action, the phone connects to the host and sends your answer. If the host does not answer within 20 seconds, the phone shows "Your answer wasn't sent". In that case, open Polaris and answer again.
+
+Tap any notification to open what it is about. A notification about a constellation opens the constellation. Every other notification opens its agent session.
+
+## Quiet phone while you are at your Mac
+
+While you use the Desktop App, your hosts hold the phone's notifications. The Desktop App tells your hosts when you are present. While you are present:
+
+- The hosts hold each Needs You notification. When you step away, the held notifications reach the phone. If you answer a request at the Mac first, its notification never reaches the phone.
+- The hosts do not send finished turns or agents' notifications to the phone. The Desktop App already showed them to you.
+
+The Desktop App marks you as away in these cases:
+
+- You do not touch the keyboard or the mouse for 3 minutes.
+- You lock the screen, or the screensaver starts.
+- The Mac sleeps.
+
+This setting is on by default. To turn it off, open the Desktop App's **Settings → Sessions** and turn off <Ui>Quiet my phone while I'm at this computer</Ui>.
+
+## Choose what reaches the phone
+
+Three settings control which notifications reach the phone:
+
+| Setting | Where | What it does when off |
+| --- | --- | --- |
+| A host's <Ui>Notifications</Ui> | On the phone: **Settings → Hosts**, tap the host | That host sends this phone no notifications at all. |
+| Constellation notifications | On the phone: **Settings → Notifications**, then <Ui>Turn off constellation notifications</Ui> | No host sends this phone a notification when a constellation needs you. Other notifications still arrive. |
+| Notifications for Polaris | iOS Settings | Controls sounds, banners and Focus, as for any app. |
+
+Both Polaris settings are on by default.
+
+## The needs you inbox
+
+The needs you inbox lists every agent session that waits for you, on every host. To open it, tap the needs you badge in the header. The badge shows on Home, the Review tab, Settings and each agent session. It hides when nothing needs you.
+
+- The inbox lists requests oldest first, in the same order as Home.
+- You answer each request in place, as on Home.
+- The footer shows the [connection state](/docs/connection-states) of each host.
+- If a request is on a host that is not connected, the footer says "answer when it's back". You can answer that request when the host reconnects.
+
+## Outside the app
+
+You do not always need a notification. The lock screen, the Dynamic Island and the home screen show what your agents do. The figure below shows each surface.
+
+<PhoneSurfaces />
+
+### The Live Activity
+
+The Live Activity shows the work on all your hosts on the lock screen and in the Dynamic Island. Polaris shows one Live Activity for all hosts, not one for each agent session. It shows:
+
+- The celestials of the working agent sessions. A celestial is the planet or star that identifies an agent session.
+- How many agents work, and for how long.
+- The newest step: the agent session's title over its latest tool line.
+
+The Live Activity follows these rules:
+
+- It starts when an agent works or waits for you.
+- When a request waits, the request takes over the Live Activity and the Dynamic Island. <Ui>Approve</Ui>, <Ui>Always here</Ui> and <Ui>Deny</Ui> work from there, after Face ID.
+- If the request is a question, or the command is too long to show in full, the Live Activity shows <Ui>Answer in Polaris</Ui> instead. It opens the agent session.
+- It ends when every host stays idle for 10 minutes.
+- It shows up to six hosts. With more, it keeps the hosts that have work or a request.
+
+Each host sends its part of the Live Activity sealed, like a notification. If the phone cannot open one part, the Live Activity says "Open Polaris to see every host".
+
+### Widgets
+
+Polaris has two widgets:
+
+| Widget name | Where | What it shows |
+| --- | --- | --- |
+| Polaris | The lock screen, beside the date | A one-line summary, for example "✦ 2 need you · 3 working" |
+| Agent sessions | The home screen, medium size | The summary, then Home's top three agent sessions, each with a state glyph, its title and its age |
+
+To add a widget:
+
+1. Press and hold the lock screen or the home screen.
+2. Open the widget list.
+3. Add **Polaris** or **Agent sessions**.
+
+In the Agent sessions widget, tap a row to open its agent session. Tap anywhere else to open Home.
+
+The widgets update while the app runs. A new Needs You notification also updates them when the app is closed.
+
+The widgets, the Live Activity and the notifications use the app's theme. The Dynamic Island is always black.
+
+## Related pages
+
+- [Approvals and Needs You](/docs/approvals)
+- [Home and your agent sessions](/docs/mobile-home)
+- [Link your phone](/docs/mobile-link)
+- [Constellations](/docs/constellations)

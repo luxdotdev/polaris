@@ -1,1 +1,125 @@
-This page is being written.
+import { PhoneReview } from "../../components/docs/diagrams/phone-review";
+
+You are on the couch after dinner. The tab bar says "Review · 2". The first turn has one High finding: the migration drops an old index before the new one exists. You read the three flagged lines, tap <Ui>Ask Claude Code to fix</Ui>, and move on. The second turn has no findings, so you accept it from the list. Then the lead of a constellation hands you a claim, and you accept it with one tap.
+
+The Mobile App reviews the turns that agents finish, and it answers the claims that constellations hand you. It does not review pull requests. Review pull requests in the Desktop App.
+
+Some terms used on this page:
+
+- A **turn** is one message from you plus everything the agent does in response. Each turn has a diff that you can review.
+- A **risk summary** is Polaris's review of a turn. It lists **findings**: places in the change that need your eyes. Each finding has a severity: Critical, High, Medium or Low.
+- A **constellation** is a set of tasks that a **lead** agent session runs through **worker** agent sessions.
+- A **claim** is a worker's statement that its task is done, with its branch, its checks and any questions for you.
+
+## The Review tab
+
+The <Ui>Review</Ui> tab collects every agent session that has a turn ready to review, from every host. When turns wait, the tab's label shows how many, for example "Review · 2".
+
+The tab orders the turns like this:
+
+- The turn that most needs you is on top, as a raised card. Turns with open Critical findings come first.
+- The other turns follow as rows. Each row shows its count of findings for each severity.
+- Turns with no findings sit in their own group. Each of these rows has <Ui>Accept</Ui>, so you can accept the turn without opening it.
+
+When nothing waits, the tab says "Nothing to review" and "An agent session appears here when its turn ends."
+
+You can also open a turn's review from its agent session. Tap the <Ui>Review</Ui> pill in the header of the agent session.
+
+## Review a turn
+
+A turn's review has three parts, from top to bottom:
+
+1. **The risk summary.** It shows what the reviewer read, such as "Read 3 files at 9be04d · 1m ago", and the count of open findings for each severity. Tap the line under the counts to open the walkthrough, which explains the change in groups by intent.
+2. **Findings.** Each finding shows its severity, its reason and the lines it flags. Open Critical findings always show in full. Other findings fold to one row until you tap them.
+3. **Files.** Every changed file, with its counts of added and removed lines. Tap a file to read its diff full screen. Swipe sideways to go to the next file. Turn the phone sideways to see the old and new versions side by side.
+
+The figure below switches between the findings and a file's diff.
+
+<PhoneReview />
+
+### Act on a finding
+
+Each finding has these actions. The fix action names the agent's harness, such as Claude Code:
+
+| Action | What it does |
+| --- | --- |
+| <Ui>Ask Claude Code to fix</Ui> | Sends the agent a new turn. The turn quotes the flagged lines and asks for a fix. |
+| <Ui>Ask the reviewer</Ui> | Opens a short thread with the reviewer about this finding only. |
+| Thumbs down (<Ui>Not a problem</Ui>) | Asks why the finding is not a problem, then dismisses it. |
+
+When you tap the thumbs down, pick one reason:
+
+- <Ui>False positive</Ui>
+- <Ui>Not important</Ui>
+- <Ui>Intended</Ui>
+- <Ui>Already handled</Ui>
+- <Ui>Wrong severity</Ui>
+- <Ui>Out of scope</Ui>
+
+The reviewer learns from your reasons. A dismissed finding no longer counts toward the totals. A dismissed Critical finding stays in the list, folded, with a "dismissed" note.
+
+### Accept or send back a turn
+
+The bar at the foot of the review holds <Ui>Send back</Ui> and <Ui>Accept turn 7</Ui>, with the number of the turn you review.
+
+- <Ui>Accept</Ui> accepts every turn up to and including this one. It works only when the risk summary is ready. Until then, the button says "Accept waits for the risk summary".
+- <Ui>Send back</Ui> opens a one-line reply. Your words go to the agent as its next turn.
+
+<Callout kind="caution" title="Accepting with a Critical finding open">
+  If a Critical finding is open, Accept first lists each open Critical finding and asks you to confirm. Read each one before you accept. Critical findings are secrets, security holes and data loss.
+</Callout>
+
+See [review changes](/docs/review) for how review works in the Desktop App.
+
+## Follow a constellation
+
+A constellation shows as one row on Home. The row has a task bar and a count, such as "3 of 7 tasks · lead". Tap the row to open the constellation. A notification about a constellation also opens it.
+
+The top of the constellation screen is a star chart. Each star is one task. The chart groups tasks in rows by band, and labels each task by band and place. For example, "B3" is the third task of band B. The colour of a star shows the state of its task:
+
+| Star | Task state |
+| --- | --- |
+| White | Done |
+| White, with movement inside | Working |
+| Amber | In review |
+| Red | Blocked or failed |
+| Hollow grey ring | Waiting |
+
+You can do these things on the star chart:
+
+- Tap a star to open its task. The task sheet shows the task's status, attempt, claim and worker.
+- Tap the stats chip to see the constellation's numbers. These include the cost for each role, how many claims were accepted on the first try, and the workers' time.
+- If the constellation has more than about 30 tasks, the chart shows dots instead of stars. Tap <Ui>View all tasks</Ui> for the list.
+
+Below the chart is the lead's conversation. To message the lead, type in the lead's composer. When you scroll back through the conversation, the chart folds to one line.
+
+## Answer a claim
+
+When the lead hands you a claim, a notice with an amber dot appears above the lead's composer. The notice names the task.
+
+To answer the claim:
+
+1. Tap <Ui>Review</Ui> on the notice. The claim sheet opens. It shows the task, the worker's summary, its checks, and its branch and head commit.
+2. If the claim is good, tap <Ui>Accept</Ui>. The phone tells the lead at once.
+3. If the claim needs changes, tap <Ui>Send back…</Ui>.
+4. Type what should change. A send-back needs a reason.
+5. Tap <Ui>Send back</Ui>.
+
+On a large constellation, you can also answer from the <Ui>View all tasks</Ui> list. On an unfolded iPhone Duo, the claim pane works the same way. A handed claim there shows the worker's question after "Asks ·". Tap <Ui>Accept</Ui> or <Ui>Send back</Ui>, type your answer in the one-line reply, then tap the same button again to send. An answer is optional for Accept.
+
+The lead receives your verdict as a message:
+
+| Choice | What the lead does |
+| --- | --- |
+| <Ui>Accept</Ui> | Merges the claim and accepts the task. Your answer, if any, goes with it. |
+| <Ui>Send back</Ui> | Sends the claim back to the worker with your reason. |
+
+On an unfolded iPhone Duo, the star chart spans both halves of the screen, and the claim sits in the second half.
+
+See [constellations](/docs/constellations) for how a constellation plans, runs and merges its tasks.
+
+## Related pages
+
+- [Review changes](/docs/review)
+- [Constellations](/docs/constellations)
+- [Answer from anywhere](/docs/mobile-attention)

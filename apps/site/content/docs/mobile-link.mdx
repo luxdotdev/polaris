@@ -1,1 +1,149 @@
-This page is being written.
+import { PhoneLinkFlow } from "../../components/docs/diagrams/phone-link";
+
+You link the Mobile App to your hosts once, from the Desktop App. After that, the phone reaches your hosts from any network through the Polaris Relay, until you unlink it. A linked phone is a linked device: it can do on each host everything that the Desktop App can do.
+
+The first time you open the Mobile App, it shows <Ui>Link this iPhone</Ui> and one line: "Your agent sessions run on your Mac. Link it to follow them and answer from here." You show a QR code on your Mac and scan it with the phone. A few seconds later, Home lists the agent sessions on your Mac and on your other hosts.
+
+## How linking works
+
+Linking introduces the phone to each host:
+
+1. The Desktop App shows a QR code. The code holds a one-time secret and the public keys of each host.
+2. The phone scans the code and sends its own public key to the host.
+3. Each host stores the phone's public key.
+4. From then on, the phone and each host open an encrypted channel to each other through the Polaris Relay.
+
+The Polaris Relay is a service between the phone and your hosts. The phone and the daemon on each host both connect out to the relay. As a result, no host needs an open port, and the phone does not need to be on the same network. The relay passes the encrypted traffic between them. It cannot read the traffic, because the keys stay on the phone and on the hosts.
+
+A linked phone has the same power as the Desktop App on each host that it reaches. It can start agent sessions, send messages and answer approvals. Settings → Devices on your Mac says this under the list of devices: "Each one can do anything you can do here."
+
+## Before you link: turn on the Polaris Relay
+
+The phone reaches only the hosts that have the Polaris Relay turned on. The Polaris Relay is off for each host until you turn it on. To turn it on for a host:
+
+<Steps>
+  <Step>On your Mac, open Settings → Hosts.</Step>
+  <Step>Choose the host.</Step>
+  <Step>In <Ui>Remote access</Ui>, turn on <Ui>Polaris Relay</Ui>.</Step>
+  <Step>Do steps 2 and 3 again for each host that the phone must reach.</Step>
+</Steps>
+
+By default, the host uses the relay that Polaris runs, Polaris Cloud. If you run your own relay, choose <Ui>Use your own relay</Ui> and enter its URL.
+
+## Link the phone with the QR code
+
+The <Ui>Link a device</Ui> button appears only when at least one host has the Polaris Relay on and connected.
+
+<Steps>
+  <Step>On your Mac, open Settings → Devices.</Step>
+  <Step>Choose <Ui>Link a device</Ui>. The Desktop App shows a QR code and the time left.</Step>
+  <Step>Open the Mobile App on your iPhone. On first use, it opens on <Ui>Link this iPhone</Ui>.</Step>
+  <Step>Point the camera at the QR code.</Step>
+</Steps>
+
+The phone names the hosts that it found, for example "Found 2 hosts on mac-studio". Then it shows "Linking through the Polaris Relay…". When the link is done, the star in the sky brightens and the phone shows "Linked this iPhone". After a moment, the app opens Home.
+
+<PhoneLinkFlow />
+
+The QR code works one time, for 5 minutes. If the code expires, choose <Ui>Link a device</Ui> again to get a new code.
+
+### Link the phone without the camera
+
+<Steps>
+  <Step>In Settings → Devices on your Mac, choose <Ui>Link a device</Ui>.</Step>
+  <Step>Choose <Ui>Copy link</Ui>.</Step>
+  <Step>Send the link to your phone, for example with Universal Clipboard.</Step>
+  <Step>In the Mobile App, tap <Ui>Paste a link instead</Ui>.</Step>
+  <Step>Paste the link into the field.</Step>
+  <Step>Tap <Ui>Link</Ui>.</Step>
+</Steps>
+
+The link is a secret. The Desktop App clears it from your Mac's clipboard after one minute.
+
+### If linking fails
+
+When linking fails, the star dims and the sheet shows "Couldn't link" with the reason. Common reasons:
+
+- "That isn't a Polaris link." The pasted text is not a link from the Desktop App.
+- The code expired, or someone already used it.
+
+To try again:
+
+<Steps>
+  <Step>If the code expired or was already used, choose <Ui>Link a device</Ui> on your Mac to make a new code.</Step>
+  <Step>On the phone, tap <Ui>Scan again</Ui> or <Ui>Paste a link instead</Ui>.</Step>
+</Steps>
+
+## What the Polaris Relay can and cannot see
+
+The relay knows the phone and each host only by a relay address. A relay address comes from a public key. The relay does not know your name, the names of your hosts or the name of your phone.
+
+The following table lists what the relay can and cannot see:
+
+| The relay can see | The relay cannot see |
+| --- | --- |
+| The relay address of each host and of your phone | Your prompts, the agents' replies or any file |
+| Which phones each host lists as linked | The commands that agents ask to run, or your answers |
+| When each one is online | The text of any notification |
+| The size and time of each message | The contents of the Live Activity |
+| The network address of each open connection, held in memory only | The keys of the encrypted channel |
+| For a notification: the phone's push token, the size of the payload, and which host sent it | |
+
+Notifications and Live Activity updates are sealed in the same way. Each host seals a notification with a key that only your phone holds. The relay and Apple's push service carry the sealed payload, and only the phone can open it. See [Answer from anywhere](/docs/mobile-attention).
+
+## Add the hosts of another Mac
+
+If another Mac knows other hosts, you can add those hosts to the same phone.
+
+<Steps>
+  <Step>On the phone, open Settings → Hosts.</Step>
+  <Step>Tap <Ui>Link another Mac</Ui>. The phone opens the scanner.</Step>
+  <Step>On the other Mac, open Settings → Devices.</Step>
+  <Step>Choose <Ui>Link a device</Ui>.</Step>
+  <Step>Scan the QR code with the phone.</Step>
+</Steps>
+
+The hosts of the other Mac join the list. Your other hosts stay linked.
+
+## Unlink the phone
+
+Unlink a phone that you no longer use, or a phone that you lost. You can unlink the phone from every host on the Mac, or from one host on the phone.
+
+<Callout kind="caution" title="Unlink a lost phone from the Mac">
+  If you lose the phone, unlink it in Settings → Devices on your Mac. A lost phone cannot unlink itself, and until you unlink it, your hosts accept it.
+</Callout>
+
+### Unlink from every host on the Mac
+
+<Steps>
+  <Step>On your Mac, open Settings → Devices.</Step>
+  <Step>Under <Ui>Linked devices</Ui>, find the phone and choose <Ui>Unlink</Ui>.</Step>
+  <Step>Confirm with <Ui>Unlink</Ui> and the phone's name.</Step>
+</Steps>
+
+The phone loses access to every host at once. To use the phone again, link it again.
+
+### Unlink from one host on the phone
+
+<Steps>
+  <Step>On the phone, open Settings → Hosts.</Step>
+  <Step>Tap the host.</Step>
+  <Step>Tap <Ui>Unlink this iPhone from</Ui> and the host's name.</Step>
+  <Step>Tap <Ui>Unlink</Ui> to confirm.</Step>
+</Steps>
+
+The host forgets the phone and stops its notifications to the phone. Its agent sessions leave Home. Your other hosts stay linked.
+
+If the host does not answer within 5 seconds, for example because it is offline, the host still accepts the phone. The phone shows "Still linked to" and the host's name. In that case, do one of these:
+
+- Unlink again when the host is online.
+- Unlink the phone in Settings → Devices on your Mac.
+
+When you unlink the phone from its last host, the phone also makes a new notification key. After that, a host that missed the unlink cannot send the phone a notification that it can read.
+
+## Related pages
+
+- [Polaris on your phone](/docs/mobile)
+- [Home and your agent sessions](/docs/mobile-home)
+- [Add a remote host](/docs/remote-hosts)
+- [Settings](/docs/settings)

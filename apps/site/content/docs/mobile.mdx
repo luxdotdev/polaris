@@ -1,76 +1,93 @@
-The Mobile App puts your agent sessions on your iPhone. Answer approvals, reply to agents and start new agent sessions on any of your hosts, away from your desk. It has no editor.
+import { PhoneGlance } from "../../components/docs/diagrams/phone-glance";
 
-The Mobile App is on TestFlight, by invitation.
+The Polaris Mobile App lets you follow and answer your agents from an iPhone while they keep working on your hosts. A host is a computer that runs your agents, such as your Mac or a Linux server. The agents run on the hosts, not on the phone.
 
-## How the phone reaches your hosts
+For example, you leave your desk at noon with three agents at work: one on your Mac and two on a Linux server called devbox. On the way to lunch, your phone shows a notification: the billing migration on devbox wants to run a command. You read the command on the lock screen and press <Ui>Approve</Ui>. The agent on devbox continues at once.
 
-The phone is a linked device. It reaches your hosts through the Polaris Relay, so it works on any network. The relay carries end-to-end encrypted traffic and cannot read it.
+## What the Mobile App is
 
-Each host's relay route is off until you turn it on.
+The Mobile App is a client, like the Desktop App. It does not run agents, and it has no editor. It connects to the daemon on each host. The daemon is the Polaris program that runs the agents on that host.
 
-## Link your iPhone
+The Mobile App shows the same agent sessions as the Desktop App. An agent session is one conversation with one agent. An answer that you give on the phone is the same as an answer from the Desktop App, and the agent cannot tell the difference.
 
-<Steps>
-  <Step>On your Mac, open Settings → Devices.</Step>
-  <Step>Choose <Ui>Link a device</Ui>. Polaris shows a QR code.</Step>
-  <Step>Open the Mobile App on your iPhone and scan the QR code.</Step>
-</Steps>
+You link the phone once, from the Desktop App. After that, the phone reaches your hosts from any network through the Polaris Relay. The Polaris Relay is a service that passes encrypted traffic between the phone and each host. It cannot read that traffic. See [Link your phone](/docs/mobile-link).
 
-After linking, the phone sees every host that your Desktop App knows.
+You use the phone for five jobs:
 
-## Home
+- **Answer.** Approvals and questions reach you as notifications, on the lock screen, and on Home. Most answers take one tap and Face ID.
+- **Watch.** Home lists the agent sessions on every linked host. A Live Activity on the lock screen counts the agents that are working.
+- **Steer.** Open an agent session to read the conversation. Type or dictate a message, or attach a screenshot.
+- **Start.** Start an agent session on any host with the <Ui>New</Ui> button.
+- **Decide.** Review a finished turn. Accept or send back a claim from a constellation.
 
-Home ranks your agent sessions in three groups: needs you, working and recent. Approvals appear inline, so you can answer most of them from Home.
+A turn is one round of work: your message and everything the agent does in reply. A constellation is a group of agent sessions that work on one plan, and a claim is a worker's statement that its task is done.
 
-An approval whose command runs past four lines opens inside its agent session. Read the whole command there before you answer.
+## A day with the Mobile App
 
-Long-press a row for its menu.
+This example day shows each job in use:
 
-## Talk to an agent
+1. **08:30, on the train.** You tap <Ui>New</Ui>, choose the `billing` workspace on devbox, and dictate the task. The agent session starts when you send the message.
+2. **10:15, in a meeting.** The Live Activity on the lock screen shows "3 working". You do not open the app.
+3. **12:05, at lunch.** A notification says "Claude Code needs you" for the migration on devbox. You approve the command from the notification.
+4. **15:40, between meetings.** The <Ui>Review</Ui> tab shows "Review · 2". You read the summary of one turn. It has no findings, so you accept it.
+5. **16:20, in a coffee line.** The agent on the login fix is still working. You open its agent session and tap the mic. You tell the agent to use the retry helper instead of a sleep. The agent changes course in the same turn.
+6. **19:00, at home.** The lead of a constellation sends you a claim with a question. You answer "keep the old table for one release" and press <Ui>Accept</Ui>. The lead merges the claim.
 
-Open an agent session to read its thread and reply.
+<PhoneGlance />
 
-- Attach a photo or a file, or paste an image.
-- Tap the mic to dictate. Voice needs a speech-to-text key (Deepgram) on the host.
-- While a turn runs, a text message steers the agent. A message with attachments waits as a follow-up until the turn ends.
+While you use the Desktop App, the phone stays quiet. Your hosts hold each request that needs you and send it to the phone when you leave the Desktop App. The Desktop App counts you as away after 3 minutes without input, or at once when you lock the Mac or it sleeps. See [Answer from anywhere](/docs/mobile-attention).
 
-## Start an agent session
+## What you can do on the phone and what needs the Mac
 
-Tap <Ui>New session</Ui>. It starts with your last workspace, harness and model. You can change them first.
+The following table lists what the phone can do, and what you must do in the Desktop App:
 
-- Turn on <Ui>New worktree</Ui> to give the agent its own branch.
-- Turn on <Ui>Plan first</Ui> to have the agent propose a plan before it changes files.
-
-## Review and constellations
-
-Review shows the changes of each turn.
-
-The Constellation view shows a constellation's tasks. You can act on a claim that is in review:
-
-| Action | What it does |
+| On the phone, you can | In the Desktop App, you must |
 | --- | --- |
-| <Ui>Accept</Ui> | Approves the claim and then messages the lead. |
-| <Ui>Send back</Ui> | Messages the lead to send the claim back. |
+| See the agent sessions on every linked host | Add a host, or fix a host that is offline |
+| Read a conversation, with its tool runs and visualizations | Edit files, use a terminal, or open Finder |
+| Answer approvals, questions and secret requests | Turn the Polaris Relay on or off for a host |
+| Start an agent session, with a harness, a model, a permission mode and a worktree | Set the speech-to-text key that voice input needs |
+| Send, steer and queue messages, by typing or by voice | Review pull requests |
+| Attach photos and files, or paste an image | Change developer mode |
+| Review a turn: accept it, send it back, or ask the agent to fix a finding | Fork an agent session |
+| Follow a constellation, and accept or send back a claim | |
+| Rename, pin and archive agent sessions | |
+| Watch and answer agent sessions that teammates share with you | |
 
-See [constellations](/docs/constellations).
+A harness is the agent program that runs a session, such as Claude Code. A worktree is a separate copy of the repository, so that the agent's changes do not touch your own checkout.
 
-## Hosts
+## Supported devices
 
-Hosts shows each host's connection state and route. It is read-only. Fix a host from the Desktop App. See [connection states](/docs/connection-states).
+The Mobile App runs on iPhone. It is available on TestFlight, by invitation.
 
-## Notifications
+On an iPhone Duo, the layout changes with the hinge:
 
-The Mobile App notifies you when:
+- **Folded:** the app is the same as on any iPhone.
+- **Unfolded:** the second half shows the item that you tap in the first half, such as a tool step, a file or a finding.
+- **Half-folded, in an agent session:** the conversation is above the fold and the composer is below it, like a laptop.
+- **Half-folded, on Home:** the agent sessions are above the fold and the requests that need you are below it, as large buttons.
 
-- an agent session needs you
-- a turn finishes
-- an agent sends a notification
-- a constellation needs you
+## Appearance and motion
 
-Notifications are sealed end to end. The relay cannot read them.
+The app has two themes:
 
-## Widgets and Live Activities
+- **Midnight**, the default, on a black ground
+- **Moonlit**, a navy night with a softer ground
 
-- A lock-screen widget shows counts, for example "✦ 2 need you · 3 working".
-- A medium home-screen widget shows your top three agent sessions.
-- A Live Activity shows a running agent session on the lock screen and in the Dynamic Island.
+To choose a theme, open Settings and tap a card under <Ui>Appearance</Ui>.
+
+Motion follows the iOS Reduce Motion setting by default. To change it, open Settings, tap <Ui>Motion</Ui>, and choose <Ui>Reduced</Ui> or <Ui>Full</Ui>.
+
+## In this section
+
+- [Link your phone](/docs/mobile-link): link once, what the Polaris Relay can and cannot see, and how to unlink.
+- [Home and your agent sessions](/docs/mobile-home): Home, the Needs You card, a conversation, and your hosts.
+- [Answer from anywhere](/docs/mobile-attention): notifications, the lock screen, the Live Activity and widgets.
+- [Start and steer agent sessions](/docs/mobile-sessions): New, the composer, voice and attachments.
+- [Review and constellations on the go](/docs/mobile-review): review a turn and answer a claim.
+
+## Related pages
+
+- [How Polaris fits together](/docs/how-it-fits)
+- [Approvals and Needs You](/docs/approvals)
+- [Shared sessions](/docs/shared-sessions)
