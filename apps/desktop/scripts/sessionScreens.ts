@@ -76,6 +76,8 @@ const SHOT_SCENES = new Map([
   ["jump", "long"],
   ["recall", "steer"],
   ["recall-shared", "shared-recall"],
+  ["subagent-list", "subagents"],
+  ["subagent-follow", "subagents"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -88,6 +90,31 @@ const recallQueued = async (page: Page) => {
   }
 
   await page.getByText("Editing a queued message", { exact: false }).first().waitFor();
+};
+
+/** ↓ in the empty composer: the Subagent list, ↓ again previews the second in Output (ENG-1137). */
+const subagentList = async (page: Page) => {
+  if ((await page.getByTestId("subagent-picker").count()) === 0) {
+    await page.locator('[data-testid="composer-input"]:visible').click();
+    await page.keyboard.press("ArrowDown");
+    await page.getByTestId("subagent-picker").waitFor();
+    await page.keyboard.press("ArrowDown");
+  }
+
+  await page.locator('[data-testid="subagent-tab-mode"]').waitFor();
+};
+
+/** ↓, ⇥ follow, ↵: the kept Subagent tab, following the newest running Subagent. */
+const subagentFollow = async (page: Page) => {
+  if ((await page.getByText("following", { exact: true }).count()) === 0) {
+    await page.locator('[data-testid="composer-input"]:visible').click();
+    await page.keyboard.press("ArrowDown");
+    await page.getByTestId("subagent-picker").waitFor();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+  }
+
+  await page.getByText("following", { exact: true }).waitFor();
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -243,6 +270,8 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["windows-hover", hoverUpgradedHost],
   ["recall", recallQueued],
   ["recall-shared", recallQueued],
+  ["subagent-list", subagentList],
+  ["subagent-follow", subagentFollow],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -269,6 +298,8 @@ const open = async (page: Page, scene: string) => {
     await (scene === "chip"
       ? page.locator(".composer-chip").first().waitFor()
       : page.getByTestId("command-menu").waitFor());
+  } else if (OPENERS.has(scene)) {
+    await OPENERS.get(scene)?.(page);
   } else if (scene.startsWith("subagent-")) {
     await openSubagent(page, scene);
   } else if (scene.startsWith("background-")) {
@@ -277,8 +308,6 @@ const open = async (page: Page, scene: string) => {
     await openPolaris(page, scene);
   } else if (TRANSCRIPT_SHOTS.has(scene)) {
     await openTranscriptShot(page, scene);
-  } else if (OPENERS.has(scene)) {
-    await OPENERS.get(scene)?.(page);
   } else if (scene === "viewer") {
     await page.locator('[data-testid="sent-image"][data-state="ready"]').first().click();
     await page.getByTestId("attachment-viewer").locator("img").waitFor();
