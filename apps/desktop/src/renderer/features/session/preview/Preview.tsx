@@ -222,6 +222,8 @@ const SCENE_NAMES = [
   "attachments",
   "subagents",
   "fan-out",
+  "stopping",
+  "didnt-stop",
   "background",
   "order",
   "polaris",

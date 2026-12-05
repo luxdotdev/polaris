@@ -61,7 +61,7 @@ export const workingStrip = (input: {
         elapsed,
         label: `${name} didn't stop`,
         status: "unconfirmed",
-        detail: "force stop restarts it and interrupts its other sessions",
+        detail: "interrupts its other sessions",
         onForceStop: stop.forceStop,
       };
     default:
