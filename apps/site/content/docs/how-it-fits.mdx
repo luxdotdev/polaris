@@ -1,0 +1,77 @@
+import { TurnFlow } from "../../components/docs/diagrams/turn-flow";
+
+You can quit the Desktop App, put your laptop to sleep, or lose Wi-Fi in the middle of a turn. An agent on a server keeps working through all of it. When you come back, the conversation shows where the agent is now, not where you left it.
+
+This works because agents run on hosts, not in the app. Each host runs a daemon, and the daemon keeps the agent sessions on that host alive. The Desktop App and the Mobile App only show the agent sessions and send your messages. As a result, an agent on a server that stays on keeps working when you close your laptop.
+
+## The parts of Polaris
+
+Polaris has these parts:
+
+<HostMap />
+
+<Terms>
+  <Term name="Host">A machine where code lives and agents run. Your Mac is a host. So is any Mac or Linux machine that you add over SSH.</Term>
+  <Term name="Daemon">The background program that Polaris runs on each host. It owns the host's agent sessions, files, git, terminals, and language tools.</Term>
+  <Term name="Client">An app that connects to daemons: the Desktop App or the Mobile App. One client can connect to many hosts.</Term>
+  <Term name="Workspace">A folder on a host that you registered with Polaris, usually a git repository. It stays registered until you remove it.</Term>
+  <Term name="Agent session">One conversation with one harness, in one workspace. It survives restarts of the daemon and of the app.</Term>
+  <Term name="Turn">One message from you, plus everything the agent does in response. Review, diffs, and checkpoints work turn by turn.</Term>
+  <Term name="Harness">The coding agent that does the work, such as Claude Code or Codex. Polaris drives the harness, but does not replace it.</Term>
+</Terms>
+
+## How clients reach hosts
+
+Each client reaches a host in one of three ways:
+
+- The Desktop App reaches the daemon on your Mac directly.
+- The Desktop App reaches a remote host over SSH. It uses the hosts and keys in your `~/.ssh/config`.
+- The Mobile App reaches hosts through the Polaris Relay. First, you [link the phone](/docs/mobile-link) in Settings → Devices.
+
+## Why no message is lost or repeated
+
+A client never stores your agent sessions. Each daemon keeps a log of every event on its host, and each event has a sequence number. A client reads events from that log and remembers the last sequence number that it saw. If the connection drops, the client asks for every event after that number when it reconnects. As a result, no event is lost, and no event arrives twice.
+
+One turn travels this path:
+
+1. You type a prompt in the Desktop App. The app sends it as a command to the daemon on the host where the agent session runs.
+2. The daemon checks the command against the session's state. It writes the new turn to its event log, and only then answers the app.
+3. The daemon gives the turn to the harness. Each finished item, such as a command, an edit, or a message, goes into the log with its own sequence number.
+4. Every connected client receives the same events in the same order.
+5. If your laptop loses the network, the agent keeps working on the host, and the daemon keeps logging events.
+6. When the Desktop App reconnects, it asks for every event after the last number it saw. The daemon sends the missed events, then continues live. If you quit the app instead, it loads a fresh snapshot of the session when it opens again.
+
+<TurnFlow />
+
+## What keeps running when you close the app or the laptop
+
+The following table shows what happens to agents when you do each action:
+
+| You do this | Agents on your Mac | Agents on a remote host |
+| --- | --- | --- |
+| Close the Desktop App window | Keep working | Keep working |
+| Quit the Desktop App (<Kbd>⌘Q</Kbd>) | Keep working | Keep working |
+| Close the laptop lid | Pause until the Mac wakes | Keep working |
+| Lose the network | Keep working | Keep working, and the app reconnects later |
+| Restart the daemon | Stop | Stop |
+
+If a daemon restarts during a turn, the turn ends as interrupted. Polaris does not continue an interrupted turn by itself. (The one exception: Polaris continues a constellation worker's interrupted turn once.) After the restart:
+
+- An agent session that was in a turn goes to Needs You. You decide whether to continue it.
+- The other live agent sessions go to Dormant. Each one resumes when you send its next prompt.
+
+<Callout kind="tip" title="Keep long work on a server">
+  If an agent must work overnight, run it on a remote host that stays on. Your laptop can sleep, and the Mobile App still notifies you when the agent needs you.
+</Callout>
+
+## How one app shows many hosts
+
+The Desktop App shows every host in one window. The top bar has a chip for each workspace. If you have more than 10 workspaces, the top bar groups them by host instead.
+
+Each host has its own connection state, such as Connected or Reconnecting. The connection state is separate from the states of the host's agent sessions. See [Connection states](/docs/connection-states).
+
+## Next steps
+
+- [Add a remote host](/docs/remote-hosts): run agents on a machine that stays on.
+- [Agent session states](/docs/session-states): what each state in the sidebar means.
+- [Orchestrate](/docs/orchestrate): the sidebar, the conversation, and the output pane.

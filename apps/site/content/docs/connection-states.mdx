@@ -1,0 +1,62 @@
+You open your laptop on a train. For a few seconds, each remote host reads Reconnecting and shows its last known state, dimmed. Then the Desktop App catches up on everything that the agents did while the laptop slept. You do nothing. This page covers the cases where a host needs you.
+
+Every host has a connection state. The connection state tells you whether the Desktop App can reach the daemon on that host right now. A host is a machine that runs a Polaris daemon, and the daemon runs the agent sessions. Agents do not depend on the connection state: they keep working while the Desktop App reconnects.
+
+<Figure caption="The four connection states. Connected and Reconnecting need nothing from you. Needs Attention shows a reason and a fix. Offline shows when Polaris last saw the host.">
+  <ConnectionStates />
+</Figure>
+
+## The four connection states
+
+A host is always in exactly one of these states:
+
+| State | What you see | What to do |
+| --- | --- | --- |
+| Connected | "Connected · 47 ms". The number is the round-trip time. | Nothing. |
+| Reconnecting | The last known state, dimmed, and "Reconnecting · 12s" | Wait. Polaris retries by itself. |
+| Needs Attention | A card with the reason and a fix | Read the reason, then apply the fix. |
+| Offline | "Offline · last seen 2h ago" | Turn the host on, then choose <Ui>Retry now</Ui>. |
+
+<Ui>Retry now</Ui> shows in Reconnecting, Needs Attention and Offline. It does not show when the host is connected.
+
+## Reconnecting is not a failure
+
+A dropped link is normal. A laptop sleeps, the Wi-Fi network changes, or a VPN reconnects. During Reconnecting, Polaris shows what it last knew about the host, dimmed. Polaris retries immediately, and then waits longer between each try, up to 2 minutes. When the link returns, Polaris catches up on everything that happened.
+
+The agent sessions on the host do not stop. Their turns finish, and their approvals wait for you.
+
+## Needs Attention: problems that only you can fix
+
+Needs Attention means that Polaris cannot connect or install without you. The host shows a card with the reason and the fix. Polaris shows the card inline on the host, never as a dialog.
+
+| Reason | What it means | What the card offers |
+| --- | --- | --- |
+| Host key unknown | SSH does not know the host's key yet. | <Ui>Open in terminal</Ui>, to connect once and accept the key |
+| Host key changed | The host's key no longer matches `known_hosts`. | A copy of `ssh-keygen -R <alias>`. See [when the host key changes](/docs/remote-hosts#when-the-host-key-changes). |
+| Authentication failed | SSH refused your key, for example "Permission denied (publickey)". Polaris never answers password or 2FA prompts. | <Ui>Retry</Ui>, after you load a key into `ssh-agent` |
+| Daemon not running | Polaris reached the host, but no daemon answered. | <Ui>Start daemon</Ui> |
+| Protocol mismatch | The daemon and the Desktop App use different protocol versions. | <Ui>Upgrade</Ui> if the daemon is older. If the Desktop App is older, update the Desktop App. |
+| First install awaiting approval | The host has no daemon yet. | The install approval. See [remote hosts](/docs/remote-hosts). |
+
+For SSH problems (host key and authentication), Polaris does not retry by itself, so it does not send failed logins to the host. When you fix the problem, choose <Ui>Retry now</Ui>. For problems that an install or upgrade can fix, Polaris checks again every 2 minutes.
+
+<Callout kind="warning" title="A changed host key has no one-click fix">
+  Before you change `known_hosts`, ask the host's owner whether the key really changed. A changed key can mean that someone is between you and the host. Polaris cannot tell that apart from a rebuilt machine.
+</Callout>
+
+## Offline: the host was unreachable for 10 minutes
+
+A host becomes Offline after 10 minutes of failed tries. Offline hosts show when Polaris last saw them. Polaris then tries again every 10 minutes. When the host is back, choose <Ui>Retry now</Ui> to connect immediately.
+
+## The crossed-out Wi-Fi icon in the title bar
+
+The title bar shows a crossed-out Wi-Fi icon in two cases:
+
+- This Mac has no network.
+- Every remote host is unreachable.
+
+Select the icon to see one row for each remote host that is not connected, with the time of its next try. Your local host keeps working.
+
+## Connection states in the Mobile App
+
+The Mobile App shows the connection state and route of each host in Hosts. The Mobile App only displays them. To fix a host, use the Desktop App. See [Home and your agent sessions](/docs/mobile-home).
