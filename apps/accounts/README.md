@@ -225,7 +225,7 @@ an EdDSA JWT, header `typ: "polaris-registration+jwt"`, valid 5 minutes, with `i
 
 #### Remote Agents
 
-What the Desktop App's Settings › Accounts lists and revokes, with the Bearer session token:
+What the Desktop App's Remote agents row (Settings › Hosts › a host › Remote access) lists and revokes, with the Bearer session token:
 
 | | Request | Response |
 |---|---|---|
