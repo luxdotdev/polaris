@@ -1,0 +1,69 @@
+{
+  "": {
+    "hash": "b460b230e81a6ad3",
+    "questions": [
+      "use polaris with smart glasses",
+      "approve agents hands free",
+      "heads up display for coding agents",
+      "even realities glasses app",
+      "check agents without taking out my phone"
+    ]
+  },
+  "try-it": {
+    "hash": "5fe595df594b83be",
+    "questions": [
+      "demo of the glasses app",
+      "what do the glasses show",
+      "preview the g2 display in the browser",
+      "simulate the glasses touchpad"
+    ]
+  },
+  "screens-and-gestures": {
+    "hash": "689597243c640ee3",
+    "questions": [
+      "how do i navigate on the glasses",
+      "double tap on glasses does what",
+      "interrupt an agent from my glasses",
+      "can i always allow an app from the glasses",
+      "quick replies like run the tests",
+      "continue after usage limit from glasses",
+      "order of sessions on the glasses"
+    ]
+  },
+  "reply-by-voice": {
+    "hash": "f465f4b7522db22f",
+    "questions": [
+      "talk to the agent through my glasses",
+      "voice reply not working",
+      "where do i put the deepgram key",
+      "does my voice get sent right away",
+      "glasses menu opens when i hold the touchpad",
+      "answer a question by speaking",
+      "is speech to text done on my server"
+    ]
+  },
+  "set-up-the-glasses-app": {
+    "hash": "92c1cfc156c827c2",
+    "questions": [
+      "how to install the polaris app on even g2",
+      "pair the glasses with my computer",
+      "do i need tailscale for the glasses",
+      "scan qr code on phone for glasses",
+      "pairing refused on the phone",
+      "unpair didn't stop the glasses from approving",
+      "add a second machine to the glasses",
+      "what permissions to give the glasses app"
+    ]
+  },
+  "fix-a-host-that-the-glasses-cannot-reach": {
+    "hash": "4f48a4ad3786c5ab",
+    "questions": [
+      "load failed on the glasses phone page",
+      "glasses can't connect to my machine",
+      "tailscale acl port 443",
+      "check tailscale status on the server",
+      "voice recording cut off",
+      "glasses stopped working after phone was in background"
+    ]
+  }
+}

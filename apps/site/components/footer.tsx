@@ -1,5 +1,6 @@
 import { links } from "./links";
 import { Lockup } from "./nav";
+import { sitePages } from "./site-pages";
 
 const columns = [
   {
@@ -44,7 +45,10 @@ export function Footer() {
               The north star for your agents.
             </p>
             <p className="text-site-kicker pt-2 text-[14px] leading-5 lg:pt-5">
-              An open source project by lux.dev
+              An open source project by{" "}
+              <a href={links.org} className="hover:text-text-strong transition-colors">
+                lux.dev
+              </a>
             </p>
           </div>
           <nav aria-label="Footer" className="flex gap-6 lg:gap-16">
@@ -78,7 +82,17 @@ export function Footer() {
           </nav>
         </div>
         <div className="border-site-rule text-site-kicker flex flex-col gap-1.5 border-t pt-5 text-[12px] leading-[18px] lg:flex-row lg:justify-between lg:pt-6 lg:text-[13px]">
-          <p>© 2026 lux.dev LLC · Released under Apache-2.0</p>
+          <p>
+            © 2026 lux.dev LLC · Released under Apache-2.0
+            {sitePages.map((page) => (
+              <span key={page.slug}>
+                {" · "}
+                <a href={`/${page.slug}`} className="hover:text-text-strong transition-colors">
+                  {page.label}
+                </a>
+              </span>
+            ))}
+          </p>
           <p>Product names and marks belong to their respective owners</p>
         </div>
       </div>

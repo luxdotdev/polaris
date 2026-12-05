@@ -278,6 +278,46 @@ describe("polarisToolView", () => {
     );
   });
 
+  test.each([
+    [
+      '{"task":"L1","action":{"_tag":"End","reason":"V21 needs a design change"}}',
+      "Ended L1",
+      "no new round starts",
+    ],
+    [
+      '{"task":"L1","action":{"_tag":"RaiseCap","cap":6}}',
+      "Raised the cap of L1 to 6 rounds",
+      "the next round starts",
+    ],
+    ['{"task":"L1","action":{"_tag":"Recheck"}}', "Rechecked L1", null],
+    [
+      '{"task":"L1","action":{"_tag":"HandUp","reason":"Raise or end?"}}',
+      "Handed up L1",
+      "you decide",
+    ],
+  ])("loop reads as what happened to the Loop (%s)", (input, expected, caption) => {
+    const view = call("mcp__polaris__loop", input);
+
+    expect(line(view)).toBe(expected);
+    expect(view.caption).toBe(caption);
+  });
+
+  test("a Loop in a plan carries its condition and cap", () => {
+    const view = call(
+      "mcp__polaris__plan",
+      `{"operations":[{"_tag":"Add","task":{"id":"L1","title":"Lint until clean",
+        "loop":{"until":{"_tag":"Command","command":"bun run lint"},"cap":4}}}]}`
+    );
+
+    const rows = view.well?.kind === "tasks" ? view.well.rows : [];
+
+    expect(rows[0]?.note).toEqual([
+      { text: "loop until" },
+      { text: "bun run lint", mono: true },
+      { text: "passes · cap 4" },
+    ]);
+  });
+
   test("an unknown or malformed call still reads, never as JSON", () => {
     expect(line(call("polaris.pin", '{"anything":1}'))).toBe("Ran pin");
     expect(line(call("polaris.dispatch", '"not an object"'))).toBe("Started ready Tasks");

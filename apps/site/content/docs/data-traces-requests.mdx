@@ -1,0 +1,112 @@
+An agent says that the migration worked. Before you accept the change, you want to see the rows. Data, Traces and Requests let you check what the code did, not only what the agent says that it did:
+
+- **Data** (<Kbd>⌘4</Kbd>) queries the databases that the code uses.
+- **Traces** (<Kbd>⌘5</Kbd>) follows one request through the app as a trace.
+- **Requests** (<Kbd>⌘6</Kbd>) sends HTTP requests to the app yourself.
+
+When something looks wrong, select it and press <Kbd>⌘L</Kbd>. Polaris adds the rows, the trace or the request to your next message to the agent, so you do not need to describe the problem in words.
+
+You and your agents use the same three tools, and Polaris records which turn did what. Each view works on the checkout of the selected agent session. The checkout is the agent session's worktree, or the workspace folder if the agent session has no worktree.
+
+## Data: query the databases of the checkout
+
+Data shows the databases that the checkout can reach. Polaris calls each database a data source. Data supports Postgres, MySQL and SQLite.
+
+### How Polaris finds data sources
+
+Polaris finds data sources by itself. It reads the configuration of the checkout, but it never runs the checkout's code. It reads these files:
+
+- `.env`, `.env.local`, `.env.development` and `.env.development.local`
+- Prisma and Drizzle configuration
+- Rails `config/database.yml` and Django `settings.py`
+- Docker Compose files, for databases with a published port
+
+In a monorepo, Polaris also reads the same files in each package. To add a database that Polaris did not find, add it manually in Data.
+
+### Read and change rows
+
+- To browse the rows of a table, open the table.
+- To open a new SQL tab, press <Kbd>⌘T</Kbd>.
+- To stage a change, edit a cell. Press <Kbd>⌘S</Kbd> to commit the staged changes to the database.
+- To add rows to the agent session, select the rows and press <Kbd>⌘L</Kbd>.
+
+The figure below shows Data for one checkout. The sidebar switches between the data sources and the query log. The **invoices** tab has one staged edit, and the **Query 1** tab has results that you can add to the agent session.
+
+<DataView />
+
+### What agents can do with a data source
+
+An agent names a data source but never sees its credentials. What an agent can do depends on where the database runs:
+
+| Data source | Agents can read | Agents can write |
+| --- | --- | --- |
+| Local: a database server on the host itself | Without asking | Writes are allowed. Each write asks you first. |
+| Remote: anywhere else | After you approve the data source | Writes are off until you allow them. Then each write asks you first. |
+
+When an agent wants to write, the agent session needs you. The approval shows the SQL, the result of a dry run that Polaris rolled back, and the rows before and after the change. To allow writes or to turn them off, click the connection bar above the tabs and set **Writes**. SQLite data sources are read-only: agents can read a local SQLite file, but nobody can change it from Data.
+
+Choose where a database runs and how its writes are set, and the figure shows what happens when an agent reads or writes:
+
+<DataAgentAccess />
+
+A data source counts as local only if Polaris sees that a database server process on the host owns its port. A tunnel counts as remote. On a Windows host, every data source counts as remote.
+
+Polaris remembers each approval per host. If a data source starts to point to a different database, Polaris asks again.
+
+### The query log and schema changes
+
+The query log records every query against the data sources of the checkout, with its agent session and its turn. You can run any query again. If an agent ran a database client such as `psql` itself, the query log still shows the query, marked as outside Polaris.
+
+If a turn changed tables, columns or indexes, Review shows the schema diff beside the code that caused it, such as a migration.
+
+## Traces: follow a request through your app
+
+Traces shows the traces that your running code sends to Polaris. A trace records one operation, such as an HTTP request or a test, as a tree of timed spans.
+
+Polaris sets the OpenTelemetry endpoint variables, such as `OTEL_EXPORTER_OTLP_ENDPOINT`, for the code that agents and terminals run in the checkout. If your code exports OpenTelemetry traces, the traces arrive without setup. Each endpoint has its own token, so each trace reaches the correct agent session.
+
+In Traces, you can do these things:
+
+- Read each trace as a waterfall of spans, with their attributes and logs.
+- See which turn produced each trace.
+- Find error spans.
+- Read CPU profiles as flame charts beside the spans that they overlap.
+- Add the selected trace to the agent session with <Kbd>⌘L</Kbd>.
+
+The figure below shows Traces for one checkout. The sidebar lists traces under the turn that produced them. Select a trace or a span to see its spans and its attributes. The test trace has an error span: a call to another service that timed out.
+
+<TracesView />
+
+To set where each workspace's traces go, open Settings → Traces.
+
+## Requests: send HTTP requests from the host
+
+Requests is an HTTP client inside the checkout. Polaris saves each request in a `.http` file in the checkout, with its method, URL, headers, body and variables. You can commit these files with the code.
+
+| Shortcut | Action |
+| --- | --- |
+| <Kbd>⌘N</Kbd> | Make a new request. |
+| <Kbd>⌘↵</Kbd> | Send the request. |
+| <Kbd>⌘S</Kbd> | Save the request. |
+
+Polaris sends each request from the host of the checkout, not from your Mac. Thus `localhost` means the host. For each send, Polaris records the response, the timing, who sent the request and the trace that the request started. The send log keeps every send, so you can examine a send or send it again.
+
+The figure below shows a saved request and its send. Choose the environment and who sends the request. The `dev` environment points to the host itself. The `staging` environment points to another server, so an agent's send waits for your approval.
+
+<RequestsView />
+
+### What agents can send
+
+What an agent can send depends on the origin (the scheme, host and port of the URL):
+
+| Origin | Agents can read (GET, HEAD, OPTIONS) | Agents can write (any other method) |
+| --- | --- | --- |
+| Local: on the host itself | Without asking | Without asking |
+| Remote: anywhere else | After you approve the origin | After you approve writes to the origin |
+
+A tunnel, such as `ssh -L` or `kubectl port-forward`, counts as remote. The requests that you send yourself never need an approval.
+
+## Next steps
+
+- [Browser, Simulator and Terminal](/docs/browser-simulator-terminal)
+- [Review](/docs/review)

@@ -33,6 +33,8 @@ import { Machines } from "../machines/service.ts";
 import type { PredictionBridge } from "../prediction/bridge.ts";
 import { browserOpeners } from "../browser/ipc.ts";
 import { simulatorOpeners } from "../simulator/ipc.ts";
+import { vulnerabilitiesOpeners } from "./vulnerabilities.ts";
+import { exposureOpeners } from "./exposure.ts";
 import type { Registry as Browsers } from "../browser/registry.ts";
 
 export type Feed<K extends SubscriptionKind> = Stream.Stream<
@@ -94,6 +96,8 @@ const openers: Openers = {
   ...sharingOpeners,
   ...gitOpeners,
   ...computerUseOpeners,
+  ...vulnerabilitiesOpeners,
+  ...exposureOpeners,
   ...simulatorOpeners,
   ...browserOpeners(undefined),
   hosts: () => Stream.unwrap(HostDirectory.useSync((dir) => SubscriptionRef.changes(dir.views))),

@@ -23,6 +23,13 @@ test("Lead and worker instructions share one version and use the report-derived 
   expect(worker).toContain("identical still-open questions");
 });
 
+test("the Lead is told to keep paired Sweeps' comparison from the pairs until the review settles", () => {
+  const lead = constellationInstructions(leadBinding);
+
+  expect(lead).toContain("never relay one pair's finds to another");
+  expect(lead).toContain("out of every note, message, answer and brief until the review settles");
+});
+
 test("both roles are told how to read and note on a Logbook, and the worker which Logbooks it may read", () => {
   const lead = constellationInstructions(leadBinding);
   const worker = constellationInstructions(workerBinding);

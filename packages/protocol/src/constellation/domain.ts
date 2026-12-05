@@ -10,6 +10,7 @@ import {
   ServiceTier,
 } from "../models.ts";
 import { WorkerLiveness } from "./liveness.ts";
+import { Severity } from "../review.ts";
 
 export const ConstellationId = Schema.String.pipe(Schema.brand("ConstellationId"));
 
@@ -122,6 +123,190 @@ export const TaskInspection = Schema.Struct({ accept: Schema.optionalKey(Schema.
 
 export type TaskInspection = typeof TaskInspection.Type;
 
+/** A Round's number in its Loop, from 1. */
+export const RoundNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+export type RoundNumber = typeof RoundNumber.Type;
+
+/** What a count exit condition counts. Open Vulnerabilities are the Workspace's (ADR 0123). */
+export const CountSource = Schema.TaggedUnion({
+  OpenVulnerabilities: { severity: Severity },
+});
+
+export type CountSource = typeof CountSource.Type;
+
+/**
+ * A Loop's exit condition (ADR 0122): a check the Daemon runs itself after each Round, never a
+ * judgement. `Command` must exit 0 in the Loop's checkout; `Count` must be at most `atMost`;
+ * `Checks` needs every check on the Round's Claims to pass, and at least one check.
+ */
+export const ExitCondition = Schema.TaggedUnion({
+  Command: { command: Schema.NonEmptyString },
+  Count: { of: CountSource, atMost: Revision },
+  Checks: {},
+});
+
+export type ExitCondition = typeof ExitCondition.Type;
+
+/** A Loop's exit condition and Round cap; the Lead or the user may raise the cap later. */
+export const LoopDefinition = Schema.Struct({
+  until: ExitCondition,
+  cap: RoundNumber,
+});
+
+export type LoopDefinition = typeof LoopDefinition.Type;
+
+/** What the Daemon read when it checked an exit condition; whether it held is `LoopRound.met`. */
+export const LoopReading = Schema.TaggedUnion({
+  /**
+   * `command` is the exact text the Daemon ran. `exitCode` null: it did not run or did not
+   * finish, and `summary` says why.
+   */
+  Command: {
+    command: Schema.String,
+    exitCode: Schema.NullOr(Schema.Int),
+    summary: Schema.String,
+    /** The count the output reported ("12 errors"), when it named one. */
+    count: optionalNullable(Revision),
+  },
+  /** `count` null: the Daemon could not count, and `summary` says why. */
+  Count: {
+    count: Schema.NullOr(Revision),
+    breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
+    summary: optionalNullable(Schema.String),
+  },
+  /** `failed` names each failed check as "Task: label". */
+  Checks: { claims: Revision, checks: Revision, failed: Schema.Array(Schema.String) },
+});
+
+export type LoopReading = typeof LoopReading.Type;
+
+/**
+ * What a reading is of: the Round's accepted Attempts and the checkout head when it was taken.
+ * A reading of anything else is stale and never decides the Loop.
+ */
+export const LoopBasis = Schema.Struct({
+  attempts: Schema.Array(AttemptId),
+  /** The Loop's checkout head a command ran at; null where no checkout is read. */
+  head: Schema.NullOr(Schema.String),
+});
+
+export type LoopBasis = typeof LoopBasis.Type;
+
+/**
+ * A command check's process as a restarted Daemon can find it again (ADR 0122). It is signalled
+ * only while `pid` still has this start time on this boot: any other process is someone else's.
+ */
+export const LoopCheckProcess = Schema.Struct({
+  pid: Schema.Int,
+  /** The process group the command leads; its pid on POSIX. */
+  pgid: Schema.Int,
+  /** The process's start time, which tells a reused pid apart. */
+  started: Schema.NonEmptyString,
+  /** The Host's boot the process started in: after another, its pid and group are not its own. */
+  boot: Schema.NonEmptyString,
+});
+
+export type LoopCheckProcess = typeof LoopCheckProcess.Type;
+
+/**
+ * A command check the Daemon runs (ADR 0122). The run is recorded first, with no process
+ * (`LoopCheckStarted`); its process is recorded before the command runs (`LoopCheckSpawned`).
+ */
+export const LoopCheckRun = Schema.Struct({
+  id: Schema.NonEmptyString,
+  basis: LoopBasis,
+  /** Null until the process is recorded: nothing of this run has run yet. */
+  process: Schema.NullOr(LoopCheckProcess),
+});
+
+export type LoopCheckRun = typeof LoopCheckRun.Type;
+
+/**
+ * How a run ended that nothing read: its process was found and killed (`ended`), was gone or
+ * no longer its own, so nothing was signalled (`orphaned`), or never existed (`unspawned`).
+ */
+export const LoopCheckSettlement = Schema.Literals(["ended", "orphaned", "unspawned"]);
+
+export type LoopCheckSettlement = typeof LoopCheckSettlement.Type;
+
+/** One Round of a Loop: when it ran and what the exit condition read after it. */
+export class LoopRound extends Schema.Class<LoopRound>("ConstellationLoopRound")({
+  round: RoundNumber,
+  startedAt: Timestamp,
+  /** Null until the Daemon has checked the exit condition after this Round. */
+  reading: Schema.NullOr(LoopReading),
+  met: Schema.NullOr(Schema.Boolean),
+  checkedAt: Schema.NullOr(Timestamp),
+  /** The Round's command run that nothing has read, replaced or settled (LoopCheckStarted). */
+  run: optionalNullable(LoopCheckRun),
+  /** The Task whose acceptance completed the Round, so the check ran after it. */
+  after: Schema.NullOr(TaskId),
+}) {}
+
+/**
+ * `capped`: stopped at its Round cap. `unchecked`: stopped because the Daemon could not run its
+ * check. Both wait on the Lead. `ended`: the Lead or the user ended it.
+ */
+export const LoopStatus = Schema.Literals(["running", "exited", "capped", "unchecked", "ended"]);
+
+export type LoopStatus = typeof LoopStatus.Type;
+
+/** Why a Loop stopped: it reached its Round cap, or the Daemon could not run its check. */
+export const LoopStop = Schema.Literals(["cap", "check"]);
+
+export type LoopStop = typeof LoopStop.Type;
+
+/** A Loop's folded state (ADR 0122). Its Task carries the definition; this follows its events. */
+export class Loop extends Schema.Class<Loop>("ConstellationLoop")({
+  taskId: TaskId,
+  until: ExitCondition,
+  cap: RoundNumber,
+  /** The current Round; the Loop keeps every Round in `rounds`. */
+  round: RoundNumber,
+  status: LoopStatus,
+  rounds: Schema.Array(LoopRound),
+  /** Who ended it early (LoopEnded) and why; null otherwise. */
+  endedBy: Schema.NullOr(Schema.Literals(["user", "lead"])),
+  endedReason: Schema.NullOr(Schema.String),
+  /** The Lead handed a stopped Loop up to the user (LoopHandedUp), and why. */
+  handedUpAt: Schema.NullOr(Timestamp),
+  handedUpReason: Schema.NullOr(Schema.String),
+}) {}
+
+/** A Sweep's scope as a Task names it; as long as one of `VULNERABILITY_LIMITS.line`. */
+const SweepScope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500));
+
+/** One side of paired Sweeps: the Harness and Model its worker runs on. */
+export const SweepPair = Schema.Struct({
+  harness: HarnessKind,
+  model: ModelId.check(Schema.isMinLength(1)),
+  effort: Schema.optionalKey(ReasoningEffort),
+  /** This pair's part of the scope, when the Task partitions it; absent for all of it. */
+  scope: Schema.optionalKey(SweepScope),
+});
+
+export type SweepPair = typeof SweepPair.Type;
+
+/**
+ * Paired Sweeps (ENG-1088): one review Task, several workers sweeping independently, each on
+ * its own Harness and Model, so what they found can be compared (`sweepAgreements`).
+ */
+export const TaskSweep = Schema.TaggedUnion({
+  /** The review Task the Lead declares; the Daemon declares one worker Task per pair under it. */
+  Paired: { scope: SweepScope, pairs: Schema.Array(SweepPair) },
+  /** One pair's worker Task under the review Task `of`. Only the Daemon declares it. */
+  Pair: {
+    of: TaskId,
+    scope: SweepScope,
+    harness: HarnessKind,
+    model: ModelId,
+    effort: Schema.NullOr(ReasoningEffort),
+  },
+});
+
+export type TaskSweep = typeof TaskSweep.Type;
+
 export class TaskDefinition extends Schema.Class<TaskDefinition>("TaskDefinition")({
   id: TaskId,
   title: Schema.NonEmptyString,
@@ -134,6 +319,10 @@ export class TaskDefinition extends Schema.Class<TaskDefinition>("TaskDefinition
   group: optionalNullable(Schema.String),
   parent: optionalNullable(TaskId),
   inspect: optionalNullable(TaskInspection),
+  /** Makes this Parent a Loop (ADR 0122): its children run Round after Round until `until` holds. */
+  loop: optionalNullable(LoopDefinition),
+  /** Set on a paired Sweeps review Task and on its workers' Tasks; an Edit never changes it. */
+  sweep: optionalNullable(TaskSweep),
 }) {}
 
 /**
@@ -152,6 +341,7 @@ export const TaskPatch = Schema.Struct({
   group: Schema.optionalKey(Schema.NullOr(Schema.String)),
   parent: Schema.optionalKey(Schema.NullOr(TaskId)),
   inspect: Schema.optionalKey(Schema.NullOr(TaskInspection)),
+  loop: Schema.optionalKey(Schema.NullOr(LoopDefinition)),
 });
 
 export type TaskPatch = typeof TaskPatch.Type;
@@ -161,6 +351,8 @@ export class Task extends Schema.Class<Task>("ConstellationTask")({
   ...TaskDefinition.fields,
   revision: Revision,
   canceled: Schema.Boolean,
+  /** A fix Task mapped inside a started Loop belongs to this one Round; null for fixed children. */
+  round: optionalNullable(RoundNumber),
 }) {}
 
 export const AttemptCause = Schema.TaggedUnion({
@@ -262,6 +454,8 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   worktree: Schema.NonEmptyString,
   branch: Schema.NonEmptyString,
   base: Schema.NonEmptyString,
+  /** The Round of its Task's Loop this Attempt runs in; null outside a Loop. */
+  round: optionalNullable(RoundNumber),
   /** Deferred setup policy, used before the durable first-Turn receipt. */
   startupSetup: optionalNullable(
     Schema.Struct({
@@ -276,6 +470,8 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   evidence: optionalNullable(EvidenceTier),
   /** What Accept recorded about its merge, e.g. notices it may have left stale (ENG-276). */
   acceptFindings: optionalArray(ConstellationFinding),
+  /** The labels of checks that failed on the accepted Claim (AttemptAccepted.failedChecks). */
+  failedChecks: optionalArray(Schema.String),
   /** When the worker claimed (AttemptClaimed); null before. */
   claimedAt: Schema.NullOr(Timestamp),
   /**
@@ -357,6 +553,16 @@ export const NotificationItem = Schema.TaggedUnion({
     text: Schema.String,
     actor: optionalNullable(Actor),
   },
+  /**
+   * A Loop's news for the Lead: `round` started the next Round (its Tasks are ready again),
+   * `exited` met the exit condition, `capped` stopped at the Round cap, `unchecked` stopped
+   * because the Daemon could not run the check.
+   */
+  Loop: {
+    taskId: TaskId,
+    round: RoundNumber,
+    outcome: Schema.Literals(["round", "exited", "capped", "unchecked"]),
+  },
 });
 
 export type NotificationItem = typeof NotificationItem.Type;
@@ -388,6 +594,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   pendingNotifications: Schema.Array(ConstellationNotification),
   /** Kept apart from the Lead's delivery queue, which each digest empties. */
   openQuestions: optionalArray(OpenQuestion),
+  /** Each Loop's Round counter, readings and status, folded from its events (ADR 0122). */
+  loops: optionalArray(Loop),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 }) {}

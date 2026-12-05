@@ -24,6 +24,7 @@ import {
 import { InputDot, TaskGlyph } from "./glyphs.tsx";
 import { IdLane, LaneSpacer } from "./lane.tsx";
 import { depthIndent, Rail } from "./rail.tsx";
+import { type LoopHandlers, LoopRowView } from "./loop.tsx";
 import { Checks, StripBar } from "./strip.tsx";
 
 export const TONE: Readonly<Record<Tone, string>> = {
@@ -167,7 +168,7 @@ const LineView = ({ line }: { readonly line: Line }) => {
   }
 };
 
-export interface RowHandlers {
+export interface RowHandlers extends LoopHandlers {
   /** Folds or opens a group (by name) or a parent (by its `fold` key). */
   readonly onToggleGroup: (group: string) => void;
   readonly onFocus: (row: TaskRow) => void;
@@ -195,6 +196,11 @@ const TaskTitle = ({ row }: { readonly row: TaskRow }) => (
       </span>
     )}
     <span className="truncate">{row.task.title}</span>
+    {row.task.round == null ? null : (
+      <span className="border-hairline text-micro text-text-subtle flex h-4 shrink-0 items-center rounded-[4px] border px-1 whitespace-nowrap">
+        round {row.task.round}
+      </span>
+    )}
     <Also deps={row.also} />
   </span>
 );
@@ -503,7 +509,16 @@ export const RowView = ({
     case "task":
       return <TaskView row={row} on={on} step={step} />;
     case "parent":
-      return <ParentView row={row} on={on} step={step} />;
+      return row.loop === null ? (
+        <ParentView row={row} on={on} step={step} />
+      ) : (
+        <LoopRowView
+          row={{ ...row, loop: row.loop }}
+          on={on}
+          step={step}
+          tally={<TallyText tally={row.tally} />}
+        />
+      );
     case "group":
       return <GroupView row={row} on={on} large={large} step={step} />;
     case "handover":

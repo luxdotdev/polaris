@@ -1,0 +1,78 @@
+{
+  "": {
+    "hash": "e0ac7e3854928485",
+    "questions": [
+      "how do I audit my code for security problems?",
+      "can agents fix and verify security bugs for me?",
+      "where does Polaris keep the results of security checks?",
+      "how do I know an AI security fix actually works?"
+    ]
+  },
+  "the-defensive-loop": {
+    "hash": "239bae676e698f65",
+    "questions": [
+      "what do I do after an agent finds a security hole?",
+      "why is a vulnerability still open after the fix?",
+      "can I keep fixing and checking until no serious flaws remain?",
+      "how do I check whether protected routes are really private?",
+      "can an agent dismiss a false positive by itself?",
+      "should a different model check the security patch?"
+    ]
+  },
+  "gated-security-models": {
+    "hash": "d6ca7b0f5ef6e83e",
+    "questions": [
+      "what access do I need to use Mythos?",
+      "does Polaris give me access to Daybreak Blue?",
+      "which agent programs can run the restricted security models?",
+      "can I use my existing ChatGPT security model access?"
+    ]
+  },
+  "the-security-filter": {
+    "hash": "f34c04744d1c8a7a",
+    "questions": [
+      "how do I show only models useful for security audits?",
+      "why does the model list have an All and Security switch?",
+      "does Polaris remember my model filter?",
+      "can I find Opus and Sonnet alongside security models?"
+    ]
+  },
+  "badges": {
+    "hash": "04519efa4710f861",
+    "questions": [
+      "what does CVP on the model chip mean?",
+      "how can I tell if my account has Daybreak access?",
+      "why is there no access badge beside my model?",
+      "where can I see my Claude defense access?"
+    ]
+  },
+  "when-access-is-denied": {
+    "hash": "cbafbc1438f8a107",
+    "questions": [
+      "why is Daybreak Blue disabled in the model list?",
+      "why can’t I find Mythos in Claude Code?",
+      "why did a new chat start with a different model than my default?",
+      "can I switch an existing Codex chat to Daybreak Blue?",
+      "why did switching models show Couldn’t switch?",
+      "what happens if my account cannot run the saved model?"
+    ]
+  },
+  "choose-the-security-view-preset": {
+    "hash": "0d0f09f46f70b6ea",
+    "questions": [
+      "how do I put the security tools in the title bar?",
+      "what keyboard shortcut opens the vulnerability list?",
+      "where do I enable the route audit view?",
+      "does hiding a security view stop agents using its tools?"
+    ]
+  },
+  "next-steps": {
+    "hash": "87fc451804fa2328",
+    "questions": [
+      "where can I read about tracking security flaws?",
+      "where is the guide to testing public routes?",
+      "how do I learn about repeated fix and verify rounds?",
+      "where do I go next after setting up security work?"
+    ]
+  }
+}

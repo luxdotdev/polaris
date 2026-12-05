@@ -1,0 +1,89 @@
+When an agent builds a page, the fastest review is to look at it. Open the dev server in the browser tab, pick the button that looks wrong, and send it to the agent with a few words about what to change. The agent works in the same tab, so you never explain where the problem is.
+
+The browser, the simulator and the terminal let you and your agents run the app that you build. You and your agents use the same browser tabs and the same simulators. The terminal gives you a shell on the host, where the agents run their own commands. All three run on the host of the agent session, so they work the same way on a remote host.
+
+Each tool is shared at a different level. Host addresses, simulators and the apps that you always allow for computer use belong to the host. Browser logins and the terminal drawer belong to the workspace. Browser tabs belong to the agent session. In the figure, choose a tool to see what each level holds, and what an agent can do with the tool.
+
+<WhoSharesWhat />
+
+## Browser: see the web app that the agent builds
+
+The browser is a tab in the output pane. Each agent session has its own browser tabs. You, the agent and its subagents all use the same tabs. All the agent sessions of a workspace share the logins and cookies of the browser.
+
+### Which addresses load from the host
+
+A loopback address always means the host of the agent session, not your Mac. These are loopback addresses:
+
+- `localhost`
+- any `*.localhost` name
+- a loopback IP address, such as `127.0.0.1`
+
+Thus `localhost:3000` opens the dev server that runs on the host, even if the host is a remote Linux machine. The address bar marks such an address with <Ui>Host address</Ui>. Every other address loads from the network of your Mac. This includes a name that only resolves to a loopback address, such as `localtest.me`: on your Mac, it reaches your Mac, not the host.
+
+In the figure, the agent session runs on a Linux host called devbox. Choose an address to see which machine loads it. Then choose **On this Mac** to see the same addresses when the host is your Mac.
+
+<HostAddresses />
+
+### Show the agent an element on the page
+
+<Steps>
+  <Step title="Start picking">In the browser toolbar, choose <Ui>Pick an element</Ui>.</Step>
+  <Step title="Click the element">Click the element on the page. Polaris attaches the element to your next message, with a screenshot, the page URL, its selector and its HTML.</Step>
+  <Step title="Send your message">Write what to change, then send the message.</Step>
+</Steps>
+
+## Simulator: run a mobile app on the host
+
+The simulator tab shows a live iOS Simulator or Android Emulator on the host. You and the agents see and control the same device.
+
+A host can run a simulator only if it has the tools for it:
+
+- **iOS:** a Mac with Xcode.
+- **Android:** a host with the Android SDK and its emulator. On Linux, Android also needs KVM and ffmpeg.
+
+Simulators belong to the host, and all agent sessions on the host share them. Each agent session remembers which simulator it shows.
+
+- To show a different device, choose <Ui>Pick a Simulator</Ui>.
+- To attach the current screen to your next message, choose <Ui>Attach a screenshot</Ui>.
+
+## Terminal: run commands in the workspace
+
+Press <Kbd>⌃`</Kbd> to show or hide the terminal drawer at the bottom of the output pane. Each workspace has one terminal drawer, and its shells run on the host, in the workspace. The code that you run there sends its traces to Traces, the same as the code that agents run. See [Data, Traces and Requests](/docs/data-traces-requests).
+
+### Open an agent session in its harness's own interface
+
+Sometimes you want the harness's own terminal interface, for example for a slash command that Polaris does not show.
+
+<Steps>
+  <Step title="Open it in the terminal">Right-click the agent session in the sidebar. Choose <Ui>Open in terminal</Ui>. The harness's own interface opens in a terminal tab.</Step>
+  <Step title="Work in the harness">Work in the terminal tab. Polaris keeps showing the conversation.</Step>
+  <Step title="Take it back">If the agent session is In Terminal, choose <Ui>Take back</Ui> to return it to Polaris. The terminal tab closes.</Step>
+</Steps>
+
+What happens to the agent session depends on the harness:
+
+| Harness | While the terminal tab is open |
+| --- | --- |
+| Claude Code | The agent session goes to the In Terminal state. Polaris does not send turns until you choose <Ui>Take back</Ui>. |
+| Codex | The terminal interface attaches to the same agent session. Polaris keeps working with it at the same time. |
+
+## Computer use: let an agent operate desktop apps
+
+With computer use, an agent operates the desktop apps of its host. The agent sees their windows, clicks and types. Computer use is off until you turn it on for a host.
+
+<Callout kind="caution" title="An agent with computer use acts as you">
+  An agent can do anything in an approved app that you can do. Approve only the apps that the task needs.
+</Callout>
+
+<Steps>
+  <Step title="Turn it on for the host">Open the page of the host in Settings → Hosts. Choose <Ui>Allow computer use</Ui>.</Step>
+  <Step title="Allow screen access on a Mac">If the host is a Mac, allow Screen Recording when macOS asks.</Step>
+  <Step title="Approve each app">The first time an agent wants to use an app, Polaris asks you. Choose <Ui>Allow once</Ui> to allow the app for this agent session only. Choose <Ui>Always allow on</Ui> with the host name to allow the app on this host.</Step>
+</Steps>
+
+Any agent session on a host can use the apps that you always allow on that host, without asking.
+
+## Next steps
+
+- [Data, Traces and Requests](/docs/data-traces-requests)
+- [Settings](/docs/settings)

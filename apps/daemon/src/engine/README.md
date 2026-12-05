@@ -32,6 +32,7 @@ The orchestration engine: `decider.ts` validates Client commands, the `Engine` s
 | `turnBudget.ts` | Keeps a session Snapshot's or a `session.turns` page's Turns under half a frame (8 MB), dropping the oldest; the Client pages them in (ENG-535). |
 | `review.ts` | The decider's Review commands: `SendFeedback` (with `commentIds`: one Turn whose Actor is the sender, the batch's comments then each carried Comment crediting its author, `commentsPrompt`; `Turn.commentIds` records them) and `AcceptTurns` through the session machine, the Review Checkout commands through the checkout machine, `LinkPullRequest`, `RecordVerdict`. |
 | `checkout.ts` | The Review Checkout lifecycle machine (below). |
+| `loop.ts` | The Loop lifecycle machine (ADR 0122): running, exited, capped, unchecked, ended. `../constellation/README.md` has its diagram; the Constellation decider and fold are its only callers. |
 | `session.settle.ts` | How the machine's transition functions answer: the folded session they read (`Context`, `need`), and `settle` (emit events and the state change they lead to), `reject` and `HANDLED`. |
 | `session.queue.ts` | Queued Turns in the machine (below): when a sent Turn waits, the head as the Turn it starts as, the pause on an Interrupt and the resume, the drop when a Turn does not end, and who may cancel or edit. |
 | `queueAccess.ts` | The check of a queued Turn's sender as the Turn would start: the Teammates and Extensions that lost `turn` since, from the Shares and the Pairings (`PairingBook`, bound by `../extensions/book.ts`). |

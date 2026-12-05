@@ -73,7 +73,7 @@ describe("createDeepLinkInbox", () => {
       { kind: "deep-link", link: { target: "session", hostId: "h1", sessionId: "s1" } },
     ]);
     expect(h.logged).toEqual([
-      'polaris: ignored a deep link (not a session or workspace link): "polaris://approve/h1/r1"',
+      'polaris: ignored a deep link (not a supported link): "polaris://approve/h1/r1"',
     ]);
   });
 

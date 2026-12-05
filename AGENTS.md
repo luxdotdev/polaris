@@ -6,6 +6,7 @@ Polaris is an IDE and agent orchestrator: a Bun Daemon per Host, an Electron Des
 - `CONTEXT.md`: the glossary. Use its terms exactly (Host, Daemon, Workspace, Agent Session, Turn, Session State…) in code, comments and UI copy.
 - `PRODUCT.md` and `DESIGN.md`: product truth, voice and the UI spec.
 - Any user-facing work (Paper mockups, the Desktop App, copy, brand): load the `product-design` skill (`.agents/skills/product-design/`) first.
+- Any MCP work (a tool of the Polaris MCP, the Docs MCP Server, a tool's description, schema or result text): load the `mcp-design` skill (`.agents/skills/mcp-design/`) first.
 - The decisions behind the architecture are on the Linear map ENG-167 (each closed ticket holds its resolution); research is under `docs/research/`.
 
 ## Layout
@@ -19,6 +20,7 @@ Polaris is an IDE and agent orchestrator: a Bun Daemon per Host, an Electron Des
 | `packages/predict` | The fill-in-the-middle predictor behind tab completion (`@polaris/predict`): runs in the Client main process and the Daemon, on TypeScript, Effect and web APIs only (see its README). |
 | `packages/syntax-diff` | The syntax-aware diff: token alignment (Myers over tokens), patches with token emphasis, and tokenizers behind a small interface (the TypeScript parser; the Desktop App adds the highlighter's tokens). |
 | `packages/visualization` | Visualizations (`@polaris/visualization`, ADR 0101): the `visualize` tool input, submit-time validation, the zero-egress frame document and the frame↔app messages; shared by the Daemon, the Desktop App and the Mobile App. |
+| `packages/docs` | The docs as data (`@polaris/docs`): the table of contents, the MDX→Markdown converter the site serves, sections and a BM25 index bundled into `docs-bundle.json` for the Docs MCP Server and the Daemon (see its README). |
 | `packages/bench` | Benchmarks: the real Daemon under scripted load, a process-tree memory/CPU sampler, baselines and comparisons. |
 | `packages/spec` | The Quint spec of commits, streams, Client feeds and approvals, and its checks (see Verification). |
 | `apps/daemon` | The Daemon (`polaris` binary): event store, Harness drivers, transport, files, git, terminals, user service. |

@@ -1,0 +1,84 @@
+{
+  "": {
+    "hash": "b7ed595f4e99c4d7",
+    "questions": [
+      "edit code myself in polaris",
+      "does polaris have a code editor",
+      "edit files on a remote machine",
+      "fix a line the agent got wrong",
+      "open the editor"
+    ]
+  },
+  "open-switch-and-save-files": {
+    "hash": "98d183e2f71d9370",
+    "questions": [
+      "open file by name",
+      "search text in whole project",
+      "autosave",
+      "switch editor tabs shortcut",
+      "file changed on disk conflict",
+      "close other tabs"
+    ]
+  },
+  "work-with-the-agent-from-the-editor": {
+    "hash": "855f87c33ab77052",
+    "questions": [
+      "send selected code to the agent",
+      "ask about the code at cursor",
+      "generate commit message",
+      "inline ai edit in editor",
+      "add lines to the chat"
+    ]
+  },
+  "language-tools": {
+    "hash": "afa236835dca3803",
+    "questions": [
+      "go to definition not working",
+      "add a custom language server",
+      "format on save",
+      "restart language server",
+      "why does it ask to trust the workspace",
+      "lsp download automatically"
+    ]
+  },
+  "tab-completion": {
+    "hash": "e86edb05344c872f",
+    "questions": [
+      "enable ai autocomplete",
+      "next edit suggestions",
+      "accept only one word of suggestion",
+      "which completion model to use memory",
+      "completions appear too often",
+      "use my own model server for completions",
+      "tab jumps to another line"
+    ]
+  },
+  "inline-blame": {
+    "hash": "f6dc9d0431eeb48e",
+    "questions": [
+      "see who wrote this line",
+      "turn off git blame annotations",
+      "which agent wrote this code in editor",
+      "line says not committed",
+      "open the commit for a line"
+    ]
+  },
+  "other-editor-settings": {
+    "hash": "a82c109c61291701",
+    "questions": [
+      "vim keybindings",
+      "show errors at end of line",
+      "block external images in markdown preview",
+      "open markdown preview"
+    ]
+  },
+  "next-steps": {
+    "hash": "247a4d858838257b",
+    "questions": [
+      "keyboard shortcuts list",
+      "review docs",
+      "what to read after the editor",
+      "where to go after learning the editor"
+    ]
+  }
+}

@@ -53,7 +53,20 @@ export const attentionOf = (record: ConstellationRecord): ReadonlyArray<Automati
       ),
     }));
 
-  return [...questions, ...claims];
+  const loops = graph.loops
+    .filter((l) => l.handedUpAt !== null && (l.status === "capped" || l.status === "unchecked"))
+    .map((l): AutomaticInput => ({
+      ...base,
+      about: [],
+      id: `attention:${graph.id}:loop:${l.taskId}:${l.handedUpAt}`,
+      title: cut(`${l.taskId}'s loop needs your decision`, 80),
+      body: cut(
+        l.handedUpReason ?? graph.tasks.find((t) => t.id === l.taskId)?.title ?? l.taskId,
+        400
+      ),
+    }));
+
+  return [...questions, ...claims, ...loops];
 };
 
 /**

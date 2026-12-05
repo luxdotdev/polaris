@@ -1,0 +1,75 @@
+{
+  "": {
+    "hash": "75bb33612da0fec4",
+    "questions": [
+      "use polaris from raycast",
+      "control agents from the launcher",
+      "approve without opening polaris",
+      "keyboard launcher integration",
+      "raycast plugin for polaris"
+    ]
+  },
+  "search-agent-sessions": {
+    "hash": "34e3c315afce828f",
+    "questions": [
+      "find a chat in raycast",
+      "raycast list order of sessions",
+      "filter raycast by machine",
+      "why don't archived sessions show in raycast",
+      "approve from the raycast list"
+    ]
+  },
+  "install-the-extension": {
+    "hash": "63da8e026d775191",
+    "questions": [
+      "install raycast extension",
+      "polaris not in raycast store",
+      "npm run dev raycast",
+      "where to download the raycast zip",
+      "commands gone after stopping npm run dev"
+    ]
+  },
+  "pair-it-with-your-hosts": {
+    "hash": "976db11d8f100f46",
+    "questions": [
+      "connect raycast to my mac",
+      "raycast pairing string",
+      "add a second machine to raycast",
+      "which permissions to give raycast",
+      "where does raycast store the pairing",
+      "add pairing to raycast"
+    ]
+  },
+  "commands": {
+    "hash": "4e2157724c431fea",
+    "questions": [
+      "what can the raycast extension do",
+      "start new agent from raycast",
+      "list pending approvals in raycast",
+      "search projects in raycast",
+      "manage pairings in raycast"
+    ]
+  },
+  "shortcuts": {
+    "hash": "b0b24f372b8c5e39",
+    "questions": [
+      "raycast keyboard shortcut to approve",
+      "send turn shortcut missing",
+      "interrupt agent from raycast",
+      "copy session id raycast",
+      "always approve shortcut not showing",
+      "does pinning in raycast pin in polaris"
+    ]
+  },
+  "fix-connection-and-grant-problems": {
+    "hash": "81c9c08a5734edc3",
+    "questions": [
+      "raycast can't reach host",
+      "this pairing can't send turns",
+      "pairing was revoked raycast",
+      "polaris is too old for raycast",
+      "remove pairing didn't revoke access",
+      "raycast extension too old error"
+    ]
+  }
+}

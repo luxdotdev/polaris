@@ -1,0 +1,152 @@
+{
+  "": {
+    "hash": "89e3c90687ec5dc2",
+    "questions": [
+      "how do I track security bugs across agent chats?",
+      "can I keep audit findings somewhere other than markdown?",
+      "where can I see which security flaws are still unfixed?",
+      "does a security record survive the agent session?"
+    ]
+  },
+  "what-a-sweep-is": {
+    "hash": "f56d8e07753835f9",
+    "questions": [
+      "what does an agent security audit record?",
+      "how do I tell tested security problems from code-only suspicions?",
+      "can I see which files the audit skipped?",
+      "will a new scan check already known security bugs?",
+      "how are security flaws rated from low to critical?"
+    ]
+  },
+  "start-a-sweep": {
+    "hash": "2f91fb9903cdc160",
+    "questions": [
+      "how do I ask an agent to audit just the upload routes?",
+      "how do I scan my whole repo for security bugs?",
+      "can I choose the AI model for a security scan?",
+      "why does the next audit suggest a different model?",
+      "does starting a security audit open a new chat?"
+    ]
+  },
+  "the-vulnerabilities-view": {
+    "hash": "b5b9ccc4fbaab103",
+    "questions": [
+      "where can I see security findings for my project?",
+      "why can’t I find the security bugs tab?",
+      "does the security list include other branches?",
+      "what shortcut opens my recorded security issues?"
+    ]
+  },
+  "the-list": {
+    "hash": "c006c3107e525493",
+    "questions": [
+      "how do I show only critical security bugs?",
+      "why are some vulnerabilities hidden from the list?",
+      "can I search security findings by file path?",
+      "what does S2 plus S5 mean beside a security bug?",
+      "where can I find fixes waiting for an independent check?",
+      "why are reproduced bugs listed before code-only reports?"
+    ]
+  },
+  "the-detail": {
+    "hash": "4ad73bb38c9901d0",
+    "questions": [
+      "where is the failing test for this security bug?",
+      "how do I jump to the code a vulnerability points to?",
+      "which chat and commit fixed this flaw?",
+      "why did two security audits give different severity ratings?",
+      "can I see the history of a dismissed vulnerability?"
+    ]
+  },
+  "the-sweeps-tab": {
+    "hash": "a657d4a8248091fc",
+    "questions": [
+      "where can I see past security audits?",
+      "how do I find code nobody has checked for security?",
+      "can I rerun a scan only on skipped folders?",
+      "how do I filter security scans by model or completion?",
+      "where can I open the chat that performed an audit?"
+    ]
+  },
+  "status-open-fixed-dismissed": {
+    "hash": "6c20f1b6ff17f3d0",
+    "questions": [
+      "why is my patched security bug still open?",
+      "who can mark a vulnerability as a false positive?",
+      "can I reopen a dismissed security issue?",
+      "why did a fixed vulnerability become open again?",
+      "why didn’t a later audit lower the severity?",
+      "can I manually reopen a bug marked fixed?"
+    ]
+  },
+  "when-a-re-check-counts": {
+    "hash": "1c950e057c9a4128",
+    "questions": [
+      "why didn’t another scan confirm my fix?",
+      "does auto count as a different verification model?",
+      "can Opus verify a fix made by a versioned Opus model?",
+      "does a dated Claude model count as a second opinion?",
+      "how should I verify a patch written by Claude Code?"
+    ]
+  },
+  "what-an-agents-work-looks-like-in-the-conversation": {
+    "hash": "eb05a883ef05eab0",
+    "questions": [
+      "what does recorded a fix open until confirmed mean in chat?",
+      "how do I open a security record from an agent message?",
+      "can I see the raw input and result of a security tool?",
+      "where does a finished audit card show unconfirmed fixes?",
+      "how do I tell if the agent recorded a new bug or an existing one?"
+    ]
+  },
+  "import-sarif-and-codex-security-results": {
+    "hash": "1c02921381840d5b",
+    "questions": [
+      "how do I bring Semgrep results into Polaris?",
+      "can I import CodeQL SARIF files?",
+      "how do I load a Codex Security scan folder?",
+      "why didn’t a clean scanner report mark the flaw fixed?",
+      "will importing the same security report create duplicates?",
+      "why can’t my agent import a symlinked report?",
+      "do scanner suppressions automatically dismiss bugs?"
+    ]
+  },
+  "import-limits": {
+    "hash": "be8c548142cb0f18",
+    "questions": [
+      "why was my security report rejected as too large?",
+      "how many scanner findings can I import at once?",
+      "does Polaris truncate an oversized SARIF report?",
+      "what are the size limits for imported security evidence?",
+      "why does the import error name a malformed field?"
+    ]
+  },
+  "paired-sweeps-in-a-constellation": {
+    "hash": "a815e95205bc7a7d",
+    "questions": [
+      "can two different models audit the same code independently?",
+      "how do I compare what different security agents found?",
+      "can security review workers see each other’s findings?",
+      "will two agents reporting the same flaw create duplicate records?",
+      "when are independent audit results revealed to the other workers?"
+    ]
+  },
+  "limits": {
+    "hash": "05c16853aa520b36",
+    "questions": [
+      "can I add a security bug manually?",
+      "where is the button to import a scanner report?",
+      "does changing a running audit’s model change its recorded model?",
+      "can independent audit workers read each other’s files on disk?"
+    ]
+  },
+  "related-pages": {
+    "hash": "ff77698c6bd8595a",
+    "questions": [
+      "where can I learn the overall security audit process?",
+      "how do I learn about coordinating security agents?",
+      "where is the guide to reviewing code changes?",
+      "where can I see what Polaris tools agents have?"
+    ]
+  }
+}

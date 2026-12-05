@@ -1,0 +1,95 @@
+{
+  "": {
+    "hash": "f63b4b1ecb8c0969",
+    "questions": [
+      "check what the agent changed before merging",
+      "code review view in polaris",
+      "see the riskiest changes first",
+      "review a github pull request in polaris",
+      "how do I look at the diff",
+      "shortcut to open review"
+    ]
+  },
+  "review-a-change-from-start-to-end": {
+    "hash": "c47a2525c0b0e53a",
+    "questions": [
+      "steps to review agent work",
+      "review workflow checklist",
+      "where to start reading a big diff",
+      "what order should I review in"
+    ]
+  },
+  "what-waits-in-the-review-queue": {
+    "hash": "a6b333e55fcabab5",
+    "questions": [
+      "list of prs waiting for my review",
+      "review a pr by url",
+      "where do workers' claims show up",
+      "reviewed group is collapsed",
+      "pr not showing in the queue",
+      "my own open pull requests"
+    ]
+  },
+  "the-tabs-of-a-review": {
+    "hash": "72dd0e695191f83d",
+    "questions": [
+      "overview tab vs files tab",
+      "group diff by turn",
+      "what is the walkthrough",
+      "sort files by path",
+      "keyboard shortcut to switch tabs in review"
+    ]
+  },
+  "how-risk-findings-work": {
+    "hash": "be933111939cd45f",
+    "questions": [
+      "what are the warnings in the diff",
+      "why is a finding dimmed",
+      "accept paused 1 critical",
+      "accept anyway despite critical",
+      "change the model that reviews code",
+      "confidence percentage on issues",
+      "dismissed critical still showing"
+    ]
+  },
+  "comment-on-a-change": {
+    "hash": "623fbfa0e4849924",
+    "questions": [
+      "leave a comment on a line",
+      "send my comments to the agent",
+      "request changes on a github pr",
+      "which github account posts my comments",
+      "submit review approve"
+    ]
+  },
+  "accept-the-work-of-an-agent-session": {
+    "hash": "5bff37da28a998f8",
+    "questions": [
+      "commit and push the agent's changes",
+      "open a pr from the agent's work",
+      "edit the commit message before accepting",
+      "accept only some turns",
+      "accept failed try again",
+      "accept after this turn meaning"
+    ]
+  },
+  "run-the-change-before-you-accept-it": {
+    "hash": "48a43083f6d37c13",
+    "questions": [
+      "test the change before merging",
+      "run the pr locally without touching my branch",
+      "open a terminal in the review checkout",
+      "why won't the checkout run my scripts",
+      "build the agent's change separately"
+    ]
+  },
+  "next-steps": {
+    "hash": "6de86d9d4d8c1c6d",
+    "questions": [
+      "what to read after review",
+      "constellations docs",
+      "editor docs",
+      "next page after review"
+    ]
+  }
+}

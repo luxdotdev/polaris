@@ -31,7 +31,8 @@ import { modelFromSnapshot } from "../../../store/hostModel.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { App } from "../../../app/App.tsx";
 import { createCommandRegistry } from "../../../routes/commands.ts";
-import { createNavigation } from "../../../routes/navigation.ts";
+import { createDocsLinkOpener } from "../../../routes/docsLink.ts";
+import { createNavigation, type Navigation } from "../../../routes/navigation.ts";
 import { type AppState, type Connection, initialState, sessionKey } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
@@ -78,6 +79,7 @@ import { visualizations, visualizations30 } from "./visualizationScene.ts";
 import { background, waitingSidebar } from "./background.ts";
 import { MODELS, PATCH } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
+import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
 import {
@@ -220,6 +222,8 @@ const SCENE_NAMES = [
   "traces-output",
   "shared",
   "new",
+  "new-docs",
+  "new-docs-kept",
   "setup",
   "none-ready",
   "usage-2",
@@ -230,6 +234,7 @@ const SCENE_NAMES = [
   ...WORST_SCENES,
   ...WORST_CONVERSATION_SCENES,
   ...SHARING_SCENES,
+  ...SECURITY_SCENES,
   ...SITE_SCENES,
 ] as const;
 
@@ -251,6 +256,13 @@ const SESSION_BUCKET = {
   },
   reportedCost: null,
   longContext: [],
+};
+
+/** The scene's Models, and for the security scenes the account's gated access. */
+const previewModels = (scene: Scene, harness: "claude" | "codex") => {
+  if (isSecurityScene(scene)) return securityModels(scene, harness);
+
+  return { models: scene.startsWith("worst-") ? worstModels(harness) : MODELS[harness] };
 };
 
 const harnessOf = (input: RequestInput<RequestMethod>) =>
@@ -420,7 +432,7 @@ const answerScene = (
       ok: true,
       value: {
         harness,
-        models: scene.startsWith("worst-") ? worstModels(harness) : MODELS[harness],
+        ...previewModels(scene, harness),
         switchesModel: true,
         backgroundsCommands: true,
         fetchedAt: "",
@@ -548,7 +560,11 @@ const bridgeFor = (scene: Scene): PolarisApi => ({
   onAppEvent: () => () => undefined,
 });
 
-const stateFor = (models: ReadonlyArray<SessionModel>, windows = false): AppState => {
+const stateFor = (
+  models: ReadonlyArray<SessionModel>,
+  windows = false,
+  folder = workspace
+): AppState => {
   return {
     ...initialState,
     hosts: [windows ? windowsHost() : host],
@@ -556,7 +572,7 @@ const stateFor = (models: ReadonlyArray<SessionModel>, windows = false): AppStat
       [HOST]: {
         ...modelFromSnapshot({
           sequence: Sequence.make(90),
-          workspaces: [windows ? windowsWorkspace : workspace],
+          workspaces: [windows ? windowsWorkspace : folder],
           worktrees: [windows ? windowsWorktree : worktree],
           sessions: models.flatMap((m) =>
             m.session === null
@@ -601,6 +617,8 @@ const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
 const modelScene = (scene: Scene): Scene => {
   if (scene === "windows") return "session";
 
+  if (scene === "security") return "markdown";
+
   if (isSharingScene(scene)) return "shared";
 
   return scene === "data-output" ? "data-write" : scene;
@@ -617,7 +635,20 @@ const sceneState = (
   noHost: boolean
 ): AppState => {
   if (noHost) return { ...initialState, hostsListed: true };
-  const base = stateFor(models, scene === "windows");
+
+  const folder = scene.startsWith("new-docs")
+    ? new Workspace({
+        id: workspaceId,
+        name: "home",
+        path: "/Users/lucas",
+        isGitRepo: false,
+        worktreeRoot: "/Users/lucas.worktrees",
+        hidden: false,
+        registeredAt: workspace.registeredAt,
+      })
+    : workspace;
+
+  const base = stateFor(scene.startsWith("new-docs") ? [] : models, scene === "windows", folder);
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   return scene === "shared-teammate" && shown !== undefined
@@ -631,6 +662,22 @@ const startSharing = (
   select: Parameters<typeof startSharingScene>[3]
 ) => {
   if (isSharingScene(scene)) startSharingScene(scene, HOST, sessionId, select);
+};
+
+const openDocsPreview = (navigation: Navigation, scene: Scene) => {
+  if (!scene.startsWith("new-docs")) return;
+
+  if (scene === "new-docs-kept") {
+    patchSessionUi(uiKey(HOST, `new:${workspaceId}`), () => ({
+      draft: "Review my changes before committing.",
+    }));
+  }
+
+  void createDocsLinkOpener(
+    navigation,
+    () => Promise.resolve({ ok: true, workspaceId }),
+    console.warn
+  )("install", HOST, () => true);
 };
 
 /**
@@ -665,7 +712,15 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   };
 
   const navigation = createNavigation({ app: store, storage: null });
-  const isNew = scene === "new" || scene === "setup" || scene === "none-ready";
+
+  const isNew =
+    scene === "new" ||
+    scene.startsWith("new-docs") ||
+    scene === "setup" ||
+    scene === "none-ready" ||
+    scene === "security-new" ||
+    scene === "security-denied";
+
   const shown = isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   standInBridge(bridgeFor(scene));
@@ -678,6 +733,8 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   } else {
     navigation.actions.selectSession({ hostKey: HOST, sessionId: shown.session.id });
   }
+
+  openDocsPreview(navigation, scene);
 
   if (scene === "steer" && shown?.session != null) {
     const key = uiKey(HOST, shown.session.id);

@@ -1,0 +1,113 @@
+import { LoopRun } from "../../components/docs/diagrams/loop-run";
+import { LoopStates } from "../../components/docs/diagrams/loop-states";
+
+Some work runs until a check passes: fix the lint errors until lint is clean, or fix vulnerabilities until none at High or above is open. In a [constellation](/docs/constellations), a loop runs a group of tasks again and again, one round after another, until its exit condition holds. The daemon checks the exit condition after each round. Nobody judges it, neither the lead nor a worker.
+
+A loop is a parent task with two extra settings: an exit condition and a cap, the most rounds it may run. Ask the lead for a loop when you describe the change, for example "sweep the API and fix what you find, until no open vulnerability is High or above, at most 4 rounds".
+
+## How a loop runs, round by round
+
+1. The lead maps the loop and the tasks under it. The first round starts, and the lead dispatches the tasks.
+2. While the round runs, the lead can map fix tasks under the loop. A fix task carries a round tag, for example "round 1", and belongs to that round only.
+3. When every task in the round is accepted, the round is complete. The daemon reads the exit condition at once.
+4. If the condition holds, the loop exits. Otherwise, if the cap allows, the next round starts: the tasks under the loop are ready again, and the lead dispatches them again. Fix tasks from earlier rounds stay accepted.
+5. If the condition does not hold after the last round the cap allows, the loop stops and waits on the lead.
+
+A round gives the same tasks new attempts. It never adds an edge to the graph, and nothing points backwards, so the constellation stays a graph without cycles. The arrow that the rail draws from a loop's last task back to its first is only a picture.
+
+<LoopRun />
+
+<Callout kind="tip" title="For leads: map fix tasks before the last acceptance">
+  The daemon checks as soon as every task in the round is accepted. Map the round's fix tasks before you accept the last claim of the round, or the round is complete without them.
+</Callout>
+
+## Loop terms
+
+<Terms>
+  <Term name="Loop">A parent task whose tasks run again, round after round, until its exit condition holds or its cap is reached.</Term>
+  <Term name="Round">One pass through a loop's tasks. The loop keeps every round's attempts.</Term>
+  <Term name="Exit condition">The check the daemon runs after each round: a command, a vulnerability count, or the checks on the round's claims.</Term>
+  <Term name="Cap">The most rounds a loop may run. The lead or you can raise it.</Term>
+  <Term name="Fix task">A task the lead maps inside a running loop. It belongs to the round it was mapped in, and it does not run again.</Term>
+  <Term name="Reading">What the daemon read when it checked the exit condition after a round.</Term>
+</Terms>
+
+## Exit conditions
+
+An exit condition is always a check that the daemon runs itself. It is one of three kinds:
+
+| Exit condition | The rail shows | It holds when |
+| --- | --- | --- |
+| A command | until `bun run lint` passes | The command exits with 0. |
+| A vulnerability count | until no open vulnerability ≥ High | The open [vulnerabilities](/docs/vulnerabilities) at that severity or above are at most the bound. The bound is often 0. |
+| The checks on the claims | until every check on the round's claims passes | Every check on the round's accepted claims passed, and there is at least one. |
+
+The reading line under the condition shows what the daemon read, and compares it with the round before:
+
+- For a command: its exit code and what its output reported, for example "exit 1 · 12 errors · was 31".
+- For a vulnerability count: the open vulnerabilities as severity badges, for example "open ▲ 1 High". A fix that a worker recorded but that no later sweep has confirmed still counts as open, so a vulnerability loop usually needs a sweep in each round.
+- For the checks on the claims: how many passed, or which ones failed.
+
+## Commands run only under trust and auto mode
+
+The daemon runs a command check itself, in the lead branch's checkout, with a limit of 10 minutes. It runs outside the lead's harness, so no sandbox and no command review apply to it. For this reason, the daemon runs the command only when both of these are true:
+
+- You trust the workspace on this host. See [Trust is per host](/docs/remote-hosts#trust-is-per-host).
+- The lead's permission mode is Auto or Full access. See [Approvals](/docs/approvals).
+
+If one is not true, the daemon does not run the command. The check reads as not run, with the reason, and the loop stops.
+
+<Callout kind="caution" title="Read the command before the loop starts">
+  The exit condition's command is shown in the chip, word for word. Check it in the lead's plan before the first round, as you would check any command that runs in your checkout.
+</Callout>
+
+## When a loop stops
+
+A loop stops in two cases, and then waits on the lead. A stop is not a failure, and it does not need you.
+
+| The rail shows | Why | Buttons |
+| --- | --- | --- |
+| cap reached · Stopped after round 4 · waiting on the lead | The condition did not hold after the last round the cap allows. | <Ui>Raise cap</Ui>, <Ui>End loop</Ui> |
+| check not run · The check didn't run after round 2 · waiting on the lead | The daemon could not read the condition. The reading line says why. | <Ui>Check again</Ui>, <Ui>End loop</Ui> |
+
+- <Ui>Raise cap</Ui> adds one round to the cap, and the next round starts at once.
+- <Ui>Check again</Ui> reads the condition of the same round again. Fix the cause first, for example trust the workspace or change the lead's permission mode.
+- <Ui>End loop</Ui> asks in place: "End Security fixes? Running attempts finish; no new round starts." After you end it, the loop reads as a plain parent.
+
+The lead can do the same with its `loop` tool. It can also hand a stopped loop up to you, with a reason. The loop then shows Needs You, and its row reads "the lead handed it to you", followed by the reason. You decide with the same buttons.
+
+A check reads as not run when, for example:
+
+- The workspace is not trusted on this host, or the lead's permission mode is not Auto or Full access.
+- The command did not finish within 10 minutes, or it could not start.
+- The checkout kept changing while the command ran.
+- For a vulnerability count, this host has no vulnerability store.
+
+<LoopStates />
+
+## Read the Round stepper
+
+In the [Constellation tab](/docs/constellations#read-the-constellation-tab), a loop is a group in the rail. A faint well holds its tasks, and a return line runs from its last task back to its first. Under the loop's title:
+
+- The Round stepper, for example "Round 3 of 5 ●●●○○". A filled pip is a round that ran, a hollow pip is a round left, and a dashed pip is a round the loop did not need because it exited.
+- The exit condition as a chip. When the condition holds, the chip shows a check mark.
+- The last reading, and the task whose acceptance completed the round, for example "checked after C1".
+
+To read an earlier round, select the loop or any task in it and press <Kbd>[</Kbd>, or use the stepper's arrows. The row then shows that round's time span and how many attempts it had, for example "Round 1 · 15:02 to 15:38 · 5 attempts". Press <Kbd>]</Kbd> to step forward, or choose <Ui>Back to round 3</Ui>.
+
+## How a reading is fenced to its round
+
+A reading is always of one state of the round: the round's accepted attempts, and for a command, the commit that the command ran at. The daemon records both with the reading.
+
+- If a task in the round is accepted while the command runs, the round changed. The reading counts for nothing, and the daemon runs the check again on the new state.
+- If the checkout's commit changes while the command runs, the exit code belongs to no single commit. The daemon runs the command again, up to two more times, and then records the check as not run.
+- A run that a restart of the daemon interrupted is not read. After the restart, the daemon reads the round again.
+
+So a loop never exits on a reading of code that is not in the round.
+
+## Related pages
+
+- [Constellations](/docs/constellations)
+- [Vulnerabilities](/docs/vulnerabilities)
+- [Approvals](/docs/approvals)
+- [MCP tool reference](/docs/mcp-reference)

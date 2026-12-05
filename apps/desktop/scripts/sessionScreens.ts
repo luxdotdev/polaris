@@ -317,7 +317,7 @@ try {
 
     await page.evaluate(`location.hash = "#preview/${base}"; location.reload()`);
     await page.waitForLoadState("domcontentloaded");
-    const isNew = ["new", "setup", "none-ready"].includes(base);
+    const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
     const ready = base.startsWith("usage-")
       ? "plan-meter"
@@ -328,6 +328,39 @@ try {
           : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
+
+    if (scene === "new-docs") {
+      await page.getByText("From Polaris docs · Install Polaris", { exact: true }).waitFor();
+
+      await page.getByTestId("composer-input").waitFor();
+
+      const atEnd = await page.evaluate<boolean>(`(() => {
+        const editor = document.querySelector('[contenteditable="true"]');
+        const selection = window.getSelection();
+
+        if (editor === null || selection?.focusNode == null) return false;
+        const range = document.createRange();
+
+        range.selectNodeContents(editor);
+        range.setEnd(selection.focusNode, selection.focusOffset);
+
+        return range.toString() === editor.textContent;
+      })()`);
+
+      if (!atEnd) throw new Error("docs prefill cursor is not at the end");
+      console.log("screens: docs prefill source visible, cursor at end");
+    }
+
+    if (scene === "new-docs-kept") {
+      await page
+        .getByText("Kept your draft. Clear it to ask about Install Polaris.", { exact: true })
+        .waitFor();
+      const text = await page.getByTestId("composer-input").textContent();
+
+      if (text !== "Review my changes before committing.")
+        throw new Error("docs link changed the existing draft");
+      console.log("screens: existing docs draft retained, conflict message visible");
+    }
 
     // The setup scene's Codex needs sign-in: choose it to show its setup line.
     if (scene === "setup") await page.getByTestId("harness-codex").click();

@@ -8,11 +8,23 @@ The marketing site at polaris.lux.dev: Next.js (App Router, Turbopack) on Vercel
 - **Routes:** `/` is static. `/download/mac`, `/download/windows` and the update feeds (`app/download`, `app/api`; Windows is in `app/api/update/README.md`) are built in ENG-259. `/api/daemon/<version>/<platform>` redirects a Host or Client to a Release's Daemon archive (`app/api/daemon/README.md`). Downloads also record a Vercel Analytics event (`lib/analytics`), after the response.
 - **Platform:** the page renders the macOS download; on the client, `components/platform.ts` reads the User-Agent and Client hints and switches Windows visitors to the experimental Windows installer (x64 unless an ARM64 UA or hint says arm64), with the other arch and macOS linked under it. Phones keep the email form.
 
+## Docs, and the site for agents and search
+
+- **Docs:** `/docs` and `/docs/<slug>`. The table of contents is `components/docs/pages.ts`; each page is `content/docs/<slug>.mdx`, rendered with the components in `mdx-components.tsx`.
+- **Markdown:** every docs page is also Markdown at `/docs/<slug>.md`, the docs home at `/docs.md` and the home page at `/index.md`. `/`, `/docs` and `/docs/<slug>` return the same Markdown when the request's `Accept` names `text/markdown`, and any missing page then gets a Markdown 404. `next.config.ts` rewrites these to the route handlers under `app/md/`.
+- **How it's generated:** `lib/agents/mdx.ts` parses the MDX source at build time (remark with MDX and GFM) and prints Markdown: imports and `{…}` expressions go, `Ui`, `Kbd`, `Callout`, `Steps`, `Terms` and `Figure` become their Markdown equivalents, and any other component (the interactive diagrams) becomes a one-line note, or its `Figure` caption. New components need no change unless they hold text that should survive; `lib/agents/content.test.ts` fails if any page leaks raw JSX.
+- **`/llms.txt` and `/llms-full.txt`** (llmstxt.org): what Polaris is, when to use it and every page's Markdown link; the full file is every page in reading order. Built from `pages.ts` and the MDX in `lib/agents/content.ts`.
+- **Search:** `app/sitemap.ts` (home, docs, every page; `lastmod` from git, left out in a shallow clone), `app/robots.ts` (everyone allowed, AI crawlers named; `/api/`, `/download/` and `/md/` disallowed), canonical URLs, OpenGraph and Twitter cards from `lib/agents/metadata.ts`, and JSON-LD from `lib/agents/json-ld.ts`: SoftwareApplication, Organization and WebSite on the home page, TechArticle and BreadcrumbList on each docs page.
+
+Check a deploy with `curl -H 'Accept: text/markdown' https://polaris.lux.dev/` (Markdown, `Vary: Accept`) and the same with `Accept: text/html` (HTML), then score it at is-agentic.com.
+
 ```sh
 bun run --cwd apps/site dev     # http://localhost:3000
 bun run --cwd apps/site build
 ```
 
-**Vercel:** root directory `apps/site`, framework Next.js, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
+`build` and `dev` first rebuild `@polaris/docs` through `prebuild` and `predev`, so the search bundle is generated from the current docs even on a clean checkout. Consumers import it as `@polaris/docs/bundle.json`.
+
+**Vercel:** root directory `apps/site`, framework Next.js, build command `bun run build`, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
 
 `next dev` writes the `AGENTS.md` here (Next's agent rules); keep it committed.

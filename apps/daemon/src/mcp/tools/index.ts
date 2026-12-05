@@ -14,11 +14,14 @@ import { historyTools } from "./history.ts";
 import { memoryVisualizations, visualizeTool } from "./visualize.ts";
 import type { VisualizationLog } from "../tokens.ts";
 import { unavailableSessions, type SessionTools } from "../sessions/index.ts";
+import { docsTool } from "./docs.ts";
 import { dataTools } from "./data.ts";
 import { profileTool } from "./profile.ts";
 import { traceTools } from "./traces.ts";
 import { requestTools } from "./requests.ts";
+import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
+import { vulnerabilityTools } from "./vulnerabilities.ts";
 import {
   toolFactory,
   rejection,
@@ -118,7 +121,7 @@ export const constellationTools = (
 
   const status = define(
     "status",
-    "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds the graph with each Task's latest Attempt and the one it follows. Do not poll; updates arrive as Lead Turns.",
+    "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds `tasks`, one entry per shown Task with its state, revision and latest Attempt (its revision for review, Claim head, branch, checks and notDone, Inspection verdict), then the graph with each Task's latest Attempt and the one it follows. Do not poll; updates arrive as Lead Turns.",
     Schema.Struct({
       json: Schema.optionalKey(Schema.Boolean),
       task: Schema.optionalKey(TaskId),
@@ -206,6 +209,7 @@ export const constellationTools = (
 
   return [
     ...catalog,
+    docsTool(),
     wait,
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions),
@@ -214,7 +218,9 @@ export const constellationTools = (
     settingsTool(binding.sessionId, sessions),
     ...traceTools(binding.sessionId, sessions),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
+    exposureTool(binding.sessionId, sessions),
     profileTool(binding.sessionId, sessions),
+    ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ...(options.visualize === false
       ? []
       : [visualizeTool(binding.sessionId, visualizationsFor(commands))]),

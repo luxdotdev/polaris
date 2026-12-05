@@ -16,9 +16,11 @@ import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
 import { inspect } from "../constellation/inspection/decide.ts";
 import { note } from "../constellation/logbook/note.ts";
 import { answer, message } from "../constellation/messages.ts";
-import { effectiveDeps } from "../constellation/parents.ts";
+import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { plan } from "../constellation/plan.ts";
-import { accepted, activeAttempt, latestAttempt } from "../constellation/projections.ts";
+import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
+import { promote } from "../constellation/promote.ts";
+import { sameSweep } from "../constellation/sweeps/index.ts";
 import {
   foldConstellation,
   questionKey,
@@ -118,24 +120,6 @@ const lifecycle = (d: GraphDecision, input: LifecycleInput) => {
     d.emit(ConstellationEvent.cases.ConstellationStateChanged.make({ ...d.fields(), state }));
 };
 
-const promote = (d: GraphDecision) => {
-  for (const task of d.record.graph.tasks) {
-    if (
-      task.kind === "gate" &&
-      !task.canceled &&
-      !d.record.promoted.has(task.id) &&
-      effectiveDeps(d.record.graph.tasks, task.id).every((id) => accepted(d.record.graph, id))
-    )
-      d.emit(
-        ConstellationEvent.cases.GatePromoted.make({
-          ...d.fields(),
-          taskId: task.id,
-          taskRevision: task.revision + 1,
-        })
-      );
-  }
-};
-
 const progress = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { _tag: "WorkerProgress" }>,
@@ -219,8 +203,15 @@ const worker = (
     d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
   } else if (Predicate.isTagged(command, "WorkerMessage")) {
     const to = latestAttempt(d.record.graph, command.to);
+    const review = sameSweep(d.record.graph, attempt.taskId, command.to);
 
-    if (to === undefined || !activeAttempt(to))
+    if (review !== null)
+      d.reject(
+        "E-SWEEP-INDEPENDENT",
+        `${attempt.taskId} and ${command.to} sweep independently for ${review}`,
+        "Record what you find with the Sweep tools; ask the Lead when you need a decision."
+      );
+    else if (to === undefined || !activeAttempt(to))
       d.reject(
         "E-TARGET",
         `Task ${command.to} has no active worker`,
@@ -440,9 +431,11 @@ export const decideConstellation = (
       WorkerMessage: (c) => worker(d, c),
       Note: (c) => note(d, c),
       Inspect: (c) => inspect(d, c),
+      Loop: (c) => loopAction(d, c),
     });
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
+  advanceLoops(d);
   promote(d);
 
   const resources = Predicate.isTagged(command, "Plan")

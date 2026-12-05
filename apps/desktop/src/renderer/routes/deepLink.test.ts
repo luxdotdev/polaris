@@ -31,12 +31,21 @@ const harness = (hosts: ReadonlyArray<HostView>) => {
   const app = createStore<AppState>(() => ({ ...initialState, hosts }));
   const opened: Array<unknown> = [];
 
+  const messages: string[] = [];
+
   const actions = {
+    docsHost: () => null,
+    openDocs: (slug: string, hostKey: string) => {
+      opened.push({ docs: { slug, hostKey } });
+    },
+    message: (text: string) => {
+      messages.push(text);
+    },
     selectSession: (target: SessionTarget) => opened.push({ session: target }),
     selectWorkspace: (target: WorkspaceTarget) => opened.push({ workspace: target }),
   };
 
-  return { app, opened, actions };
+  return { app, opened, actions, messages };
 };
 
 const session = (hostId: string, id: string): DeepLink => ({
@@ -79,6 +88,56 @@ describe("onDeepLinkEvent", () => {
     await nextTick();
     h.app.setState({ hosts: [connected("late", "h-gone")] });
     expect(h.opened).toEqual([]);
+    expect(h.messages).toEqual(["Connect the host to open this link"]);
+  });
+
+  test("docs prefer the current Host, then local regardless of list order", () => {
+    const h = harness([connected("local", "h-local"), connected("pi", "h-pi")]);
+    const link: DeepLink = { target: "docs", slug: "install" };
+
+    onDeepLinkEvent(link, h.app, { ...h.actions, docsHost: () => "pi" });
+    onDeepLinkEvent(link, h.app, { ...h.actions, docsHost: () => "gone" });
+    expect(h.opened).toEqual([
+      { docs: { slug: "install", hostKey: "pi" } },
+      { docs: { slug: "install", hostKey: "local" } },
+    ]);
+  });
+
+  test("docs without a selected or local Host choose the first connected Host", () => {
+    const h = harness([
+      hostView("local", "offline"),
+      connected("pi", "h-pi"),
+      connected("vm", "h-vm"),
+    ]);
+
+    onDeepLinkEvent({ target: "docs", slug: "install" }, h.app, h.actions);
+    expect(h.opened).toEqual([{ docs: { slug: "install", hostKey: "pi" } }]);
+  });
+
+  test("docs wait for startup and visibly explain when no Host connects", async () => {
+    const h = harness([]);
+    const link: DeepLink = { target: "docs", slug: "install" };
+
+    onDeepLinkEvent(link, h.app, h.actions, 1);
+    await nextTick();
+    expect(h.messages).toEqual(["Connect a host to ask about the docs"]);
+    h.app.setState({ hosts: [connected("local", "h-local")] });
+    expect(h.opened).toEqual([]);
+
+    h.app.setState({ hosts: [] });
+    onDeepLinkEvent(link, h.app, h.actions);
+    h.app.setState({ hosts: [connected("local", "h-local")] });
+    expect(h.opened).toEqual([{ docs: { slug: "install", hostKey: "local" } }]);
+  });
+
+  test("a cached Host identity while offline still waits", async () => {
+    const host = connected("pi", "h-pi");
+    const h = harness([{ ...host, status: { ...host.status, state: "offline" } }]);
+
+    onDeepLinkEvent(session("h-pi", "s1"), h.app, h.actions, 1);
+    await nextTick();
+    expect(h.opened).toEqual([]);
+    expect(h.messages).toEqual(["Connect the host to open this link"]);
   });
 
   test("a newer link replaces one still waiting", () => {

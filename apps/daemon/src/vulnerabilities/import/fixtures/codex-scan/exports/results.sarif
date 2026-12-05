@@ -1,0 +1,72 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Codex Security",
+          "version": "0.1.32",
+          "rules": [
+            {
+              "id": "codex-security/missing-authorization",
+              "name": "Invoice export skips the tenant check",
+              "shortDescription": { "text": "Invoice export skips the tenant check" },
+              "properties": {
+                "security-severity": "8.0",
+                "tags": ["security", "external/cwe/cwe-862"]
+              }
+            },
+            {
+              "id": "codex-security/unbounded-upload",
+              "name": "Avatar upload has no size limit",
+              "shortDescription": { "text": "Avatar upload has no size limit" },
+              "properties": {
+                "security-severity": "2.0",
+                "tags": ["security", "external/cwe/cwe-770"]
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": { "id": "codex-security/00000000-0000-4000-8000-000000000001" },
+      "results": [
+        {
+          "ruleId": "codex-security/missing-authorization",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": { "text": "Invoice export skips the tenant check" },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "src/routes/invoices.ts" },
+                "region": { "startLine": 31, "endLine": 38 }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "codexSecurity/v1": "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "properties": { "severity": "high", "findingId": "finding-0001" }
+        },
+        {
+          "ruleId": "codex-security/unbounded-upload",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": { "text": "Avatar upload has no size limit" },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "src/routes/avatar.ts" },
+                "region": { "startLine": 12, "endLine": 14 }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "codexSecurity/v1": "codex-security/v1:sha256:0000000000000000000000000000000000000000000000000000000000000002"
+          },
+          "properties": { "severity": "low", "findingId": "finding-0002" }
+        }
+      ]
+    }
+  ]
+}

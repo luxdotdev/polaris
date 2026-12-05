@@ -32,6 +32,7 @@ import {
   type ModelChoice,
   SetupNote,
   useAvailability,
+  useGrantedChoice,
   useSignIn,
 } from "../../harness/index.ts";
 import { hasCapability, useHost } from "../hooks.ts";
@@ -157,6 +158,41 @@ const branchLabel = (
   return base === null ? "new worktree" : `new worktree from ${base}`;
 };
 
+/** How many unarchived sessions already run in `dir`. */
+const sessionsIn = (hostModel: typeof emptyHostModel, dir: string | null) =>
+  dir === null
+    ? 0
+    : [...hostModel.sessions.values()].filter(
+        ({ session }) => session.cwd === dir && session.state !== "archived"
+      ).length;
+
+/** The mode a new session starts in: the pick, else the Harness's default, else the app's. */
+const startingModeOf = ({
+  picked,
+  chosen,
+  defaults,
+  capabilities,
+  offered,
+  harnessName,
+}: {
+  readonly picked: PermissionMode | null;
+  readonly chosen: Harness | null;
+  readonly defaults: ReturnType<typeof useHostSessionDefaults>;
+  readonly capabilities: Parameters<typeof permissionModeFor>[1];
+  readonly offered: ReturnType<typeof permissionModesOn>;
+  readonly harnessName: string | undefined;
+}) => {
+  const saved = chosen === null ? undefined : defaults[chosen]?.permissionMode;
+
+  // A Host without plan mode starts the session supervised instead; a Harness that
+  // can't keep the mode asked for starts on auto-edits, with a note (ENG-1052).
+  return startingMode({
+    wanted: permissionModeFor(picked ?? saved ?? DEFAULT_PERMISSION_MODE, capabilities),
+    offered,
+    harnessName: harnessName ?? chosen ?? "",
+  });
+};
+
 export const NewSessionPage = ({
   hostKey,
   workspaceId,
@@ -199,6 +235,12 @@ export const NewSessionPage = ({
 
   const chosen = harnessOf({ choice, fork });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const saved = withSavedModels(models, defaults);
+  // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
+  const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
+
+  const startModels: Models =
+    chosen === null || gated.note === null ? saved : { ...saved, [chosen]: gated.choice };
 
   const commandList = useComposerCommands({
     hostKey,
@@ -209,7 +251,7 @@ export const NewSessionPage = ({
     toggleFast: fastToggle(
       chosen === "codex" && hasCapability(host, "session.service-tier"),
       undefined,
-      withSavedModels(models, defaults).codex ?? { model: null, effort: null },
+      startModels.codex ?? { model: null, effort: null },
       (next) => setModels({ ...models, codex: next })
     ),
   });
@@ -233,29 +275,20 @@ export const NewSessionPage = ({
 
   const dir = placementDir(where, workspace.path);
 
-  const others =
-    dir === null
-      ? 0
-      : [...hostModel.sessions.values()].filter(
-          ({ session }) => session.cwd === dir && session.state !== "archived"
-        ).length;
+  const others = sessionsIn(hostModel, dir);
 
   const capabilities = host?.status.capabilities ?? [];
 
   const chosenOption = options.find((o) => o.kind === chosen);
   const offeredModes = permissionModesOn(capabilities, chosenOption?.permissionModes);
 
-  // A Host without plan mode starts the session supervised instead; a Harness that
-  // can't keep the mode asked for starts on auto-edits, with a note (ENG-1052).
-  const starting = startingMode({
-    wanted: permissionModeFor(
-      permissionPick ??
-        (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
-        DEFAULT_PERMISSION_MODE,
-      capabilities
-    ),
+  const starting = startingModeOf({
+    picked: permissionPick,
+    chosen,
+    defaults,
+    capabilities,
     offered: offeredModes,
-    harnessName: chosenOption?.name ?? chosen ?? "",
+    harnessName: chosenOption?.name,
   });
 
   const permissionMode = starting.mode;
@@ -263,7 +296,7 @@ export const NewSessionPage = ({
   const choices: Choices = {
     choice,
     startable: option?.startable ?? choice?.kind === "fork",
-    models: withSavedModels(models, defaults),
+    models: startModels,
     permissionMode,
     placement: where,
     branchPrefix: prefs.branchPrefix,
@@ -273,7 +306,11 @@ export const NewSessionPage = ({
   const harness = chosen;
   // No Harness chosen (none ready, or still checking): a neutral composer, never @claude.
   const hue: Harness | null = harness ?? option?.kind ?? null;
-  const canSubmit = !busy && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+
+  // A gated saved Model waits for the listing that says whether the account can run it.
+  const canSubmit =
+    !busy && !gated.waiting && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+
   const shown = resolvePlacement(where, ui.draft, sessionId, prefs.branchPrefix);
 
   const whereMenu = { host, hostKey, workspaceId, draft: ui.draft };
@@ -281,13 +318,18 @@ export const NewSessionPage = ({
   const submit = () => {
     const commands = commandsFor(sessionId, workspaceId, choices, sent);
 
-    if (busy || commands === null) return;
+    if (!canSubmit || commands === null) return;
     setBusy(true);
     void sendAll(hostKey, commands).then((started) => {
       setBusy(false);
 
       if (!started) return;
-      patchSessionUi(key, () => ({ draft: "", attachments: [] }));
+      patchSessionUi(key, () => ({
+        draft: "",
+        attachments: [],
+        docsPrefill: null,
+        docsNotice: null,
+      }));
       setSessionId(newSessionId());
       onStarted(sessionId);
     });
@@ -355,7 +397,12 @@ export const NewSessionPage = ({
             />
           }
           value={ui.draft}
-          onChange={(text) => patchSessionUi(key, () => ({ draft: text }))}
+          onChange={(text) =>
+            patchSessionUi(key, (current) => ({
+              draft: text,
+              docsNotice: text === current.draft ? current.docsNotice : null,
+            }))
+          }
           onSubmit={submit}
           canSubmit={canSubmit}
           placeholder="Describe the change"
@@ -371,9 +418,24 @@ export const NewSessionPage = ({
           commands={commandList}
           mentions={mentions}
         />
+        {ui.docsPrefill === null || !ui.draft.startsWith(ui.docsPrefill.prompt) ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3">
+            From Polaris docs · {ui.docsPrefill.title}
+          </p>
+        )}
+        {ui.docsNotice === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" role="status">
+            {ui.docsNotice}
+          </p>
+        )}
         {starting.note === null ? null : (
           <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
             {starting.note}, so this session starts on {permissionLabel(starting.mode)}.
+          </p>
+        )}
+        {gated.note === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="model-note">
+            {gated.note}
           </p>
         )}
         <HarnessChoiceRow

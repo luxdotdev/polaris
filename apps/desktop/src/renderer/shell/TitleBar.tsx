@@ -1,5 +1,15 @@
-import { Button, Kbd, PlusIcon, SearchIcon, SegmentedControl, Wordmark } from "@polaris/ui";
+import {
+  Button,
+  Kbd,
+  PlusIcon,
+  SearchIcon,
+  SegmentedControl,
+  type SegmentedOption,
+  Wordmark,
+} from "@polaris/ui";
 import type { Route } from "../../shared/api.ts";
+import { visibleViews } from "../../shared/views.ts";
+import { useSettings, VIEW_COPY } from "../features/settings/index.ts";
 import { isWindows } from "../../shared/platform.ts";
 import { useRequestedCount } from "../features/pulls/store.ts";
 import { NeedsYouPopover, useNeedsYouCount } from "../features/needs-you/index.ts";
@@ -21,7 +31,8 @@ const reachForModes = () => {
  * the lockup after the traffic lights; on Windows the lockup as the app menu, with the native
  * caption buttons over the right end. Then the mode pill tabs (⌘1–6), the offline indicator,
  * the jump pill (K) and, outside Review, New session (⌘N) in Starlight. While Settings is open
- * no mode is selected; picking one leaves Settings for it.
+ * no mode is selected; picking one leaves Settings for it. The switch holds the views Settings →
+ * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
  */
 export const TitleBar = () => {
   const windows = isWindows();
@@ -30,16 +41,12 @@ export const TitleBar = () => {
   const waiting = useNeedsYouCount();
   const requested = useRequestedCount();
   const tracesUnavailable = useTracesUnavailable(hostKey);
+  const views = useSettings((s) => s.views);
 
-  const modes: ReadonlyArray<{
-    readonly value: Route;
-    readonly label: React.ReactNode;
-    readonly badge?: React.ReactNode;
-    readonly disabled?: boolean;
-  }> = [
-    {
+  const all: Readonly<Record<Route, SegmentedOption<Route>>> = {
+    orchestrate: {
       value: "orchestrate",
-      label: "Orchestrate",
+      label: VIEW_COPY.orchestrate.label,
       badge:
         waiting > 0 ? (
           <NeedsYouPopover>
@@ -53,9 +60,9 @@ export const TitleBar = () => {
           </NeedsYouPopover>
         ) : undefined,
     },
-    {
+    review: {
       value: "review",
-      label: "Review",
+      label: VIEW_COPY.review.label,
       badge:
         requested > 0 ? (
           // Paper R3: a plain count, no wash; review requests aren't sessions that need you.
@@ -67,17 +74,25 @@ export const TitleBar = () => {
           </span>
         ) : undefined,
     },
-    { value: "edit", label: "Edit" },
-    { value: "data", label: "Data" },
-    {
+    edit: { value: "edit", label: VIEW_COPY.edit.label },
+    data: { value: "data", label: VIEW_COPY.data.label },
+    traces: {
       value: "traces",
       // A disabled segment still shows its title, so the reason is on hover.
       label: <span title={tracesUnavailable ?? undefined}>Traces</span>,
       disabled: tracesUnavailable !== null,
     },
-    // An older Daemon is explained inside the view, so ⌘6 always opens it.
-    { value: "requests", label: "Requests" },
-  ];
+    // An older Daemon is explained inside the view, so its ⌘n always opens it.
+    requests: { value: "requests", label: VIEW_COPY.requests.label },
+    vulnerabilities: { value: "vulnerabilities", label: VIEW_COPY.vulnerabilities.label },
+    exposure: { value: "exposure", label: VIEW_COPY.exposure.label },
+  };
+
+  const shown = visibleViews(views);
+  const visiting = settings === null && !shown.includes(mode);
+  const modes = shown.map((id) => all[id]);
+
+  if (visiting) modes.push({ ...all[mode], dashed: true });
 
   return (
     <header

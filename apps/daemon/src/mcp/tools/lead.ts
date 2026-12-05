@@ -33,7 +33,7 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate.",
+    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop { until, cap } is a Loop: each round gives its children new Attempts until the exit condition holds, checked by the Daemon after the round, or the cap stops it. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks you add under a started Loop are that round's fix Tasks.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
@@ -156,6 +156,20 @@ export const leadTools = (
       );
     }),
     { summary: "Message queued.", mutates: true }
+  ),
+  define(
+    "loop",
+    "Act on a Loop by its Task id: { _tag: End, reason? } stops it starting rounds, { _tag: RaiseCap, cap } lets a capped Loop run more rounds, { _tag: Recheck } reads the exit condition again after a check that did not run, { _tag: HandUp, reason } gives a stopped Loop to the user.",
+    Schema.Struct({ task: TaskId, action: C.Loop.fields.action }),
+    (input) =>
+      submit(
+        C.Loop.make({
+          constellationId: binding.constellationId,
+          taskId: input.task,
+          action: input.action,
+        })
+      ),
+    { summary: "Loop action recorded.", mutates: true }
   ),
   ...logbook,
   status,

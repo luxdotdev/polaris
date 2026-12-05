@@ -1,0 +1,70 @@
+import { VisualizationTour } from "../../components/docs/diagrams/visualization-tour";
+
+Some answers are hard to read as text: twelve benchmark numbers, a plan with steps that depend on each other, or a trade-off between three options. For these answers, the agent draws a visualization. You move a slider to see how a cost changes, or switch a tab to compare two designs, without asking another question.
+
+A visualization is an interactive page that the agent writes inside its reply, such as a chart, a diagram, or a calculator with sliders. It shows in the conversation, with the text that explains it.
+
+## Examples
+
+The figure below is a working copy of the Desktop App. Each example is an agent session: your question, the files the agent read, its answer in words, and the visualization under the answer. The six examples are:
+
+- **Chart**: the monthly cost of database writes, with and without batching. A slider sets the number of jobs per minute.
+- **Diagram**: the path of a checkout request through the services, before and after a change.
+- **Comparison**: three ways to migrate a table, with the recommended option highlighted. A slider sets the table size.
+- **Plan**: a rollout in six steps, with the steps that are done and the current step.
+- **Constellation**: the task graph of a [constellation](/docs/constellations) before it starts. A slider sets how many workers run at once, and each task shows its brief, its checks and what it waits on. Review the plan here, then tell the agent to start it.
+- **Traces**: an hour of OpenTelemetry [traces](/docs/data-traces-requests) for one route around a deploy. It shows p50, p95 and p99 latency per minute, a heatmap of how latency is spread, and the slowest trace as a waterfall of spans with their attributes.
+
+Choose an example above the window. On a wide screen, you can also select its session in the sidebar.
+
+<VisualizationTour />
+
+## When an agent draws a visualization
+
+The agent draws a visualization when a picture explains better than text. Common cases are:
+
+- A comparison of options, or a trade-off.
+- A process, a plan, or a timeline.
+- A chart of numbers that the agent calculated.
+- A model with a value that you might want to change, shown as a slider.
+
+You can also ask for one. For example, write "Show the test times as a chart."
+
+While the agent writes a visualization, the conversation shows "Drawing ‹title›…". When the visualization is ready, it shows as a card with its title.
+
+## Use a visualization in the conversation
+
+- Use its controls in place. Sliders, tabs and buttons work in the conversation.
+- To open the visualization over the whole window, press <Ui>Expand</Ui>. To return, press <Kbd>esc</Kbd> or <Ui>Close</Ui>. The controls keep their values when you expand and close.
+- When the agent revises a visualization, the old card reads "Revised below", and the new card follows.
+
+A visualization follows your light or dark theme.
+
+## What a visualization can and cannot reach
+
+A visualization runs in a closed frame. It cannot use the network, and it has no access to other sites, to your files, or to the rest of the app. It also cannot send messages to the agent.
+
+- A link in a visualization asks "Open this link?" first. Press <Ui>Open in browser</Ui> to open the link, or <Ui>Cancel</Ui>. Only `https` links can open.
+- If a visualization tries to load another page, Polaris stops it and shows "Stopped: it tried to open another page".
+
+## Choose how often the agent draws
+
+**Settings → Sessions → Visuals** has three choices:
+
+| Choice | What happens |
+| --- | --- |
+| Rich | The agent draws a visualization whenever a picture explains better than text. This is the default. |
+| Simple | The agent draws a visualization only when you ask, or when the answer is a chart or a table. |
+| Off | The agent answers in text. It cannot draw visualizations. |
+
+A change applies to new turns. Visualizations in earlier turns stay as they are.
+
+## Visualizations on the Mobile App
+
+On the Mobile App, a visualization shows as a card in the conversation. Tap the card to expand it to full screen. See [Start and steer agent sessions](/docs/mobile-sessions).
+
+## Related pages
+
+- [The composer](/docs/composer)
+- [Polaris on your phone](/docs/mobile)
+- [Settings](/docs/settings)

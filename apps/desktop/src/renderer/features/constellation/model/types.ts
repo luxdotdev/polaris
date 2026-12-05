@@ -14,6 +14,8 @@ import type {
   Claim,
   Constellation,
   ConstellationNotification,
+  Loop,
+  LoopRound,
   Task,
   TaskId,
   TaskProjection,
@@ -31,6 +33,10 @@ export type ClaimData = Plain<Claim>;
 export type ProjectionData = Plain<TaskProjection>;
 
 export type NotificationData = Plain<ConstellationNotification>;
+
+export type LoopData = Plain<Loop>;
+
+export type LoopRoundData = Plain<LoopRound>;
 
 /** What shellui and other features read: the graph and its Task projections. */
 export interface ConstellationView {

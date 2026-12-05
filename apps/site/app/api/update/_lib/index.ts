@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import { invalidVersion, releaseUnavailable } from "../../../../lib/api-error";
 import { trackAfter, type AnalyticsOptions } from "../../../../lib/analytics";
 import { errorInfo, withWideEvent, type ErrorInfo, type WideEvent } from "../../../../lib/log";
 import {
@@ -6,7 +7,7 @@ import {
   releaseAsset,
   releasesPage,
   requestChannel,
-  CHANNEL_ERROR,
+  invalidChannel,
   type Channel,
   type PublishedRelease,
 } from "./releases.ts";
@@ -26,14 +27,7 @@ interface Dependencies {
 
 const headers = { "Cache-Control": "no-store" };
 
-const unavailable = () =>
-  Response.json(
-    { error: "The latest release is unavailable. Try again shortly." },
-    {
-      status: 503,
-      headers: { ...headers, "Retry-After": "60" },
-    }
-  );
+const unavailable = releaseUnavailable;
 
 const UPDATE_ROUTE = "/api/update/darwin-arm64/[version]";
 
@@ -62,13 +56,13 @@ export function createReleaseRoutes(deps: Dependencies) {
     if (!caller) {
       event.rejection = "invalid_version";
 
-      return Response.json({ error: "Use a valid semantic version." }, { status: 400, headers });
+      return invalidVersion();
     }
 
     if (!channel) {
       event.rejection = "invalid_channel";
 
-      return Response.json({ error: CHANNEL_ERROR }, { status: 400, headers });
+      return invalidChannel();
     }
 
     try {
