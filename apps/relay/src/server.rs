@@ -107,7 +107,7 @@ impl Relay {
             idle: Idle::of(config.idle_timeout_seconds),
             hub: RwLock::new(Hub::default()),
             door: Mutex::new(Door {
-                gate: ConnectionGate::new(config.gate),
+                gate: ConnectionGate::new(config.gate.clone()),
                 open: HashMap::new(),
                 next: 0,
             }),

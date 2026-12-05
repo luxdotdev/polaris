@@ -4,6 +4,7 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
+use crate::addresses;
 use crate::limits::GateLimits;
 
 #[derive(Clone, Debug)]
@@ -52,6 +53,8 @@ impl Default for Config {
                 max_connections_per_ip: 32,
                 connects_per_second_per_ip: 1.0,
                 connect_burst_per_ip: 20.0,
+                gateways: Vec::new(),
+                max_connections_per_gateway: 1_024,
             },
             max_peers: 64,
             messages_per_second: 500,
@@ -137,6 +140,16 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                 connect_burst_per_ip: f64::from(
                     self.parsed::<u32>("POLARIS_RELAY_CONNECT_BURST_PER_IP", 20)?,
                 ),
+                gateways: self
+                    .get("POLARIS_RELAY_GATEWAY_ADDRESSES")
+                    .map(|list| addresses::parse_list(&list))
+                    .transpose()
+                    .map_err(|error| format!("POLARIS_RELAY_GATEWAY_ADDRESSES: {error}"))?
+                    .unwrap_or(d.gate.gateways),
+                max_connections_per_gateway: self.parsed(
+                    "POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY",
+                    d.gate.max_connections_per_gateway,
+                )?,
             },
             max_peers: self.parsed("POLARIS_RELAY_MAX_PEERS", d.max_peers)?,
             messages_per_second: self
@@ -182,6 +195,7 @@ mod tests {
 
         assert_eq!((c.port, c.hostname.as_str(), c.trust_proxy), (8080, "0.0.0.0", false));
         assert_eq!((c.gate.max_connections, c.gate.max_connections_per_ip), (10_000, 32));
+        assert_eq!((c.gate.gateways.len(), c.gate.max_connections_per_gateway), (0, 1_024));
         assert_eq!((c.max_peers, c.messages_per_second, c.bytes_per_second), (64, 500, 8_388_608));
         assert_eq!((c.auth_timeout_ms, c.idle_timeout_seconds), (10_000, 60));
         assert_eq!(c.backpressure_limit_bytes, 16 * 1024 * 1024);
@@ -209,6 +223,19 @@ mod tests {
         assert!(config(&[("POLARIS_RELAY_MAX_PEERS", "many")]).is_err());
         assert!(config(&[("POLARIS_RELAY_TRUST_PROXY", "maybe")]).is_err());
         assert!(config(&[("PORT", "70000")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_GATEWAY_ADDRESSES", "gateway.lux.dev")]).is_err());
+    }
+
+    #[test]
+    fn gateway_addresses_and_their_cap_come_from_the_environment() {
+        let c = config(&[
+            ("POLARIS_RELAY_GATEWAY_ADDRESSES", "203.0.113.7, 10.8.0.0/16"),
+            ("POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY", "4096"),
+        ])
+        .unwrap();
+
+        assert!(c.gate.gateways[1].contains("10.8.3.4".parse().unwrap()));
+        assert_eq!((c.gate.gateways.len(), c.gate.max_connections_per_gateway), (2, 4096));
     }
 
     #[test]

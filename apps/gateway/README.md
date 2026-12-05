@@ -512,6 +512,10 @@ TLS ends in front of the gateway (Railway's edge, or your proxy). Give the proxy
 timeout over 60 s for `session`'s `wait`. A self-hosted gateway's users give their Desktop App
 its URL; their Account Server must name its resource (apps/accounts, `MCP_RESOURCES`).
 
-The relay limits sockets per network address (32 by default,
-`POLARIS_RELAY_MAX_CONNECTIONS_PER_IP`) and the gateway holds one per active Host link, all
-from one address: the relay it dials must raise that limit for it.
+The gateway holds one relay socket per active Host link, all from one network address, and
+closes a link's socket after **5 minutes** without a call for that Host. The relay caps sockets
+per address at 32, so the relay it dials lists the gateway's address in
+`POLARIS_RELAY_GATEWAY_ADDRESSES`, which caps it at `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY`
+instead (1,024 by default): Host links active within the last 5 minutes. The relay's other limits
+still apply, among them new sockets per address (1/s, burst 20) ([apps/relay](../relay/README.md),
+Limits).
