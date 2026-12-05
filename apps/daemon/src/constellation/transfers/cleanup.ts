@@ -3,7 +3,7 @@ import { Effect, Predicate } from "effect";
 import { samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
-import { leadRef } from "../leadCheckout.ts";
+import { leadPathOf, leadRef } from "../leadCheckout.ts";
 import { TransferStorage } from "./storage.ts";
 
 export const cleanupEligible = (graph: Constellation) =>
@@ -69,7 +69,9 @@ export const cleanupCommittedWorktrees = Effect.fnUntraced(function* (
     const graph = model.constellations.get(id)?.graph;
 
     const path =
-      graph === undefined ? undefined : model.sessions.get(graph.leadSessionId)?.session.cwd;
+      graph === undefined
+        ? undefined
+        : leadPathOf(graph, model.sessions.get(graph.leadSessionId)?.session.cwd);
 
     if (graph !== undefined && path !== undefined)
       yield* cleanupConstellationWorktrees(graph, path);

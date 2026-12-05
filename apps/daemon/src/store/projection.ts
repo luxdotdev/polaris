@@ -323,6 +323,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   ConstellationStarted: () => () => Effect.void,
   ConstellationStateChanged: () => () => Effect.void,
   LeadChanged: () => () => Effect.void,
+  LeadTargetChanged: () => () => Effect.void,
   LeadHandoverRequested: () => () => Effect.void,
   LeadHandoverCancelled: () => () => Effect.void,
   AttemptInterrupted: () => () => Effect.void,

@@ -74,6 +74,16 @@ export const constellationEventFields = {
     summary: Schema.String,
     requestId: optionalNullable(Schema.String),
   },
+  /**
+   * The lead branch moved, and the Lead's checkout when `leadCheckout` names one (ADR 0099).
+   * `unmerged`: accepted Tasks whose heads the new branch does not contain.
+   */
+  LeadTargetChanged: {
+    ...graph,
+    branch: Schema.NonEmptyString,
+    leadCheckout: optionalNullable(Schema.NonEmptyString),
+    unmerged: Schema.Array(TaskId),
+  },
   TaskDeclared: { ...graph, task: Schema.suspend(() => Task) },
   TaskEdited: { ...graph, task: Schema.suspend(() => Task) },
   TaskCanceled: task,

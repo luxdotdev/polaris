@@ -247,6 +247,7 @@ const fold = (event: DomainEvent): Fold =>
       ConstellationStarted: () => unchanged,
       ConstellationStateChanged: () => unchanged,
       LeadChanged: () => unchanged,
+      LeadTargetChanged: () => unchanged,
       LeadHandoverRequested: () => unchanged,
       LeadHandoverCancelled: () => unchanged,
       AttemptInterrupted: () => unchanged,

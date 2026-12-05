@@ -20,6 +20,8 @@ export const Capability = Schema.Literals([
   "constellation.logbook",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
+  /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
+  "constellation.retarget",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",

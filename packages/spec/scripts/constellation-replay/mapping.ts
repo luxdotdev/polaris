@@ -236,6 +236,8 @@ export const mapGraphEvent = (
         record(
           `LeadChanged({ to: ${g.sessions.id(to)}, request: ${requestId === null ? -1 : g.handovers.id(requestId)} })`
         ),
+      // The spec leaves git out of Accept, so where it merges is not modelled (ADR 0099).
+      LeadTargetChanged: () => [],
       AttemptInterrupted: ({ attemptId, interruptionId, eligible }) =>
         record(
           `AttemptInterrupted({ attempt: ${g.attemptId(attemptId)}, interruption: ${g.interruptions.id(interruptionId)}, eligible: ${eligible} })`

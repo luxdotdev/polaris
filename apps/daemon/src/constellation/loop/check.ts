@@ -16,6 +16,7 @@ import {
 import { Context, Effect, Exit } from "effect";
 import { type LoopProcessHost, startLoopCommand } from "./process.ts";
 import { summarize } from "./summary.ts";
+import { leadPathOf } from "../leadCheckout.ts";
 
 export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
 
@@ -149,7 +150,7 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
   if (lead === undefined || early !== null)
     return read(notRun(command, early ?? "the lead's session is unavailable"));
 
-  const cwd = yield* checks.checkout(graph, lead.cwd).pipe(
+  const cwd = yield* checks.checkout(graph, leadPathOf(graph, lead.cwd) ?? lead.cwd).pipe(
     Effect.match({
       onFailure: (reason) => ({ path: null, reason }),
       onSuccess: (path) => ({ path, reason: "" }),

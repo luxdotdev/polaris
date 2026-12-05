@@ -22,7 +22,7 @@ import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
-import { leadRef } from "../leadCheckout.ts";
+import { leadPathOf, leadRef } from "../leadCheckout.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 
 export interface WorkerPreparation {
@@ -239,7 +239,7 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
     Predicate.isTagged(command.action, "SendBack") &&
     command.action.mergeConflictBase !== null;
 
-  const leadPath = model.sessions.get(graph.leadSessionId)?.session.cwd;
+  const leadPath = leadPathOf(graph, model.sessions.get(graph.leadSessionId)?.session.cwd);
 
   if (leadPath === undefined)
     return yield* refusal(record, [

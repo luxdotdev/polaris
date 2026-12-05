@@ -149,6 +149,15 @@ export const ConstellationCommand = Schema.TaggedUnion({
     authority: Schema.optionalKey(MessageAuthority),
   },
   SetState: { constellationId: ConstellationId, action: SetConstellationStateAction },
+  /**
+   * Move where later Accepts merge (ADR 0099): the lead branch, the Lead's checkout, or both.
+   * A checkout alone takes the branch it is on. The Lead's or the user's.
+   */
+  Retarget: {
+    constellationId: ConstellationId,
+    branch: optionalNullable(Schema.NonEmptyString),
+    checkout: optionalNullable(Schema.NonEmptyString),
+  },
   WorkerBlock: {
     constellationId: ConstellationId,
     attemptId: AttemptId,

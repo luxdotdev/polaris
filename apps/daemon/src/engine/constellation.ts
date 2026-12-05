@@ -303,6 +303,37 @@ const setState = (
   });
 };
 
+/** Records the lead target the runtime read from git; the same target again changes nothing. */
+const retarget = (d: GraphDecision) => {
+  const target = d.ctx.leadTarget;
+  const { leadBranch, leadCheckout } = d.record.graph;
+
+  if (target === undefined) {
+    d.reject(
+      "E-RETARGET",
+      "The lead target could not be read from git",
+      "Retarget from the Lead's Host, with a branch, a checkout, or both."
+    );
+
+    return;
+  }
+
+  if (
+    target.branch === leadBranch &&
+    (target.checkout === null || target.checkout === leadCheckout)
+  )
+    return;
+
+  d.emit(
+    ConstellationEvent.cases.LeadTargetChanged.make({
+      ...d.fields(),
+      branch: target.branch,
+      leadCheckout: target.checkout,
+      unmerged: target.unmerged,
+    })
+  );
+};
+
 const initial = (command: ConstellationCommand, ctx: ConstellationContext) => {
   if (!Predicate.isTagged(command, "Plan") || command.start === undefined) return undefined;
 
@@ -423,6 +454,7 @@ export const decideConstellation = (
       Answer: (c) => answer(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),
+      Retarget: () => retarget(d),
       WorkerBlock: (c) => worker(d, c),
       WorkerClaim: (c) => worker(d, c),
       WorkerAsk: (c) => worker(d, c),

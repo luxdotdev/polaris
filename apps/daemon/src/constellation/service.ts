@@ -426,6 +426,14 @@ const make = Effect.gen(function* () {
     return { commit, prepared };
   });
 
+  /** Accepted work a retarget's new branch lacks: said in its result, so the Lead carries it over. */
+  const unmergedNote = (target: import("./runtime.ts").ConstellationPreparation["leadTarget"]) =>
+    target === undefined || target.unmerged.length === 0
+      ? []
+      : [
+          `${target.branch} does not contain accepted ${target.unmerged.join(", ")}: merge their branches into it yourself, or the work stays on the old lead branch.`,
+        ];
+
   const decided = Effect.fn("Constellations.command")(function* (
     binding: ConstellationBinding,
     commandId: CommandId,
@@ -466,9 +474,12 @@ const make = Effect.gen(function* () {
       model.sessions
     );
 
-    const notes = Predicate.isTagged(commit, "Committed")
-      ? ignoredTierNotes(input, record, prepared.attempts, model.sessions)
-      : [];
+    const notes = [
+      ...(Predicate.isTagged(commit, "Committed")
+        ? ignoredTierNotes(input, record, prepared.attempts, model.sessions)
+        : []),
+      ...unmergedNote(prepared.leadTarget),
+    ];
 
     return notes.length === 0
       ? result

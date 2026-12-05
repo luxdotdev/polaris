@@ -1,0 +1,247 @@
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
+import { Effect, Layer, Struct } from "effect";
+import { decideConstellation } from "../../engine/constellation.ts";
+import {
+  AT,
+  C,
+  CID,
+  HOST,
+  LEAD,
+  WS,
+  ctx,
+  draft,
+  foldDecision,
+  report,
+} from "../../engine/constellation.testing.ts";
+import { gitText } from "../../git/git.ts";
+import { commitAll, makeRepo, removeTempDir, write } from "../../git/testing.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import { ConstellationEvent } from "@polaris/protocol";
+import { graphData } from "../data.ts";
+import { leadPathOf, leadWorktreePath } from "../leadCheckout.ts";
+import { ConstellationWorktrees } from "../worktrees.ts";
+import { leadTarget, type RetargetRequest } from "./retarget.ts";
+import { TransferStorage } from "./storage.ts";
+
+const GIT_WORK_MS = 20_000;
+
+/** A Lead repository on `main`, its lead branch, with a worker branch `polaris/A` in review. */
+const setup = async () => {
+  const root = await makeRepo({ "README.md": "hello\n" });
+  await gitText(root, ["checkout", "-q", "-b", "polaris/A"]);
+  write(root, "work.txt", "worker\n");
+  const head = await commitAll(root, "worker");
+  await gitText(root, ["checkout", "-q", "main"]);
+
+  const attempt = Attempt.make(
+    Struct.assign(draft(), { state: "review" as const, claim: report("polaris/A", head) })
+  );
+
+  const graph = Constellation.make({
+    id: CID,
+    hostId: HOST,
+    leadSessionId: LEAD,
+    leadBranch: "main",
+    workspaceId: WS,
+    name: "test",
+    state: "running",
+    revision: 1,
+    settings: ConstellationSettings.make({}),
+    tasks: [],
+    attempts: [attempt],
+    pendingNotifications: [],
+    createdAt: AT,
+    updatedAt: AT,
+  });
+
+  const record = foldDecision(undefined, [
+    ConstellationEvent.cases.ConstellationStarted.make({
+      constellationId: CID,
+      revision: 1,
+      constellation: graph,
+    }),
+  ]);
+
+  return { root, head, attempt, record };
+};
+
+type Fixture = Awaited<ReturnType<typeof setup>>;
+
+const withRepo = (body: (s: Fixture) => Promise<void>) => async () => {
+  const s = await setup();
+
+  try {
+    await body(s);
+  } finally {
+    removeTempDir(s.root);
+    removeTempDir(`${s.root}.worktrees`);
+    removeTempDir(`${s.root}-other`);
+    removeTempDir(`${s.root}-other.worktrees`);
+  }
+};
+
+const refusedWith = async (s: Fixture, request: RetargetRequest) => {
+  const target = await leadTarget(s.record.graph, s.root, request);
+
+  if (!(target instanceof Error)) throw new Error("the retarget was not refused");
+
+  return target;
+};
+
+/** The Lead's retarget as the Daemon decides it: git read first, then the decider and the fold. */
+const retarget = async (s: Fixture, record: ConstellationRecord, request: RetargetRequest) => {
+  const cwd = leadPathOf(record.graph, s.root) ?? s.root;
+  const target = await leadTarget(record.graph, cwd, request);
+
+  if (target instanceof Error) throw target;
+
+  const decision = decideConstellation(
+    record,
+    C.Retarget.make({ constellationId: CID, ...request }),
+    ctx({ binding: { kind: "session", sessionId: LEAD }, leadTarget: target })
+  );
+
+  if (decision.rejection !== null) throw new Error(JSON.stringify(decision.rejection.findings));
+
+  return { record: foldDecision(record, decision.events), events: decision.events, target };
+};
+
+/** Accept's merge of the claimed head, into wherever the graph's lead target points. */
+const accept = (s: Fixture, record: ConstellationRecord) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      return yield* (yield* ConstellationWorktrees).mergeClaim(
+        record.graph,
+        s.attempt,
+        leadPathOf(record.graph, s.root) ?? s.root,
+        s.head
+      );
+    }).pipe(
+      Effect.match({ onFailure: (error) => ({ error }), onSuccess: (ok) => ({ ok }) }),
+      Effect.provide(
+        ConstellationWorktrees.layer.pipe(Layer.provide(TransferStorage.layer(":memory:")))
+      )
+    )
+  );
+
+const rev = (root: string, ref: string) => gitText(root, ["rev-parse", ref]);
+
+test(
+  "after a retarget to another branch, Accept merges there and the old lead branch stays put",
+  withRepo(async (s) => {
+    const main = await rev(s.root, "refs/heads/main");
+    await gitText(s.root, ["branch", "feature"]);
+
+    const next = await retarget(s, s.record, { branch: "feature", checkout: null });
+
+    expect(next.record.graph.leadBranch).toBe("feature");
+    expect(await accept(s, next.record)).toMatchObject({ ok: { merged: true, leadHead: s.head } });
+    expect(await rev(s.root, "refs/heads/feature")).toBe(s.head);
+    expect(await rev(s.root, "refs/heads/main")).toBe(main);
+    expect(await gitText(s.root, ["branch", "--show-current"])).toBe("main");
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "a dirty lead checkout refuses Accept with its files and no stash; a retarget merges without touching them",
+  withRepo(async (s) => {
+    write(s.root, "README.md", "the owner's edit\n");
+    write(s.root, "lead.txt", "staged by the owner\n");
+    await gitText(s.root, ["add", "lead.txt"]);
+
+    const dirty = await accept(s, s.record);
+
+    expect(dirty).toMatchObject({ error: { code: "E-LEAD-DIRTY" } });
+    expect("error" in dirty && dirty.error.message).toContain("README.md, lead.txt");
+    expect("error" in dirty && dirty.error.fix).toContain("Never stash");
+    expect("error" in dirty && dirty.error.fix).toContain("call retarget");
+    expect("error" in dirty && dirty.error.fix).not.toMatch(/commit or stash/i);
+
+    await gitText(s.root, ["branch", "landing", "main"]);
+    const next = await retarget(s, s.record, { branch: "landing", checkout: null });
+
+    expect(await accept(s, next.record)).toMatchObject({ ok: { merged: true } });
+    expect(await rev(s.root, "refs/heads/landing")).toBe(s.head);
+    expect(readFileSync(join(s.root, "README.md"), "utf8")).toBe("the owner's edit\n");
+    expect(await gitText(s.root, ["diff", "--cached", "--name-only"])).toBe("lead.txt");
+    expect(await gitText(s.root, ["stash", "list"])).toBe("");
+    expect(existsSync(join(leadWorktreePath(s.root, CID), "work.txt"))).toBe(true);
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "a retarget to a checkout alone takes the branch it is on, and Accept merges in that checkout",
+  withRepo(async (s) => {
+    const other = `${s.root}-other`;
+    await gitText(s.root, ["worktree", "add", "-q", "-b", "integration", other, "main"]);
+
+    const busy = await refusedWith(s, { branch: "integration", checkout: null });
+
+    expect(busy.code).toBe("E-LEAD-BRANCH-BUSY");
+    expect(busy.fix).toContain(
+      `Retarget with checkout ${await gitText(other, ["rev-parse", "--show-toplevel"])}`
+    );
+
+    const next = await retarget(s, s.record, { branch: null, checkout: other });
+
+    expect(next.record.graph).toMatchObject({ leadBranch: "integration" });
+    expect(leadPathOf(next.record.graph, s.root)).toBe(next.target.checkout ?? "");
+    expect(await accept(s, next.record)).toMatchObject({ ok: { merged: true, leadHead: s.head } });
+    expect(readFileSync(join(other, "work.txt"), "utf8")).toBe("worker\n");
+    expect(existsSync(join(s.root, "work.txt"))).toBe(false);
+    expect(existsSync(leadWorktreePath(other, CID))).toBe(false);
+
+    // The same target again records nothing.
+    expect((await retarget(s, next.record, { branch: null, checkout: other })).events).toEqual([]);
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "a retarget names the accepted Tasks the new branch lacks",
+  withRepo(async (s) => {
+    await gitText(s.root, ["branch", "behind", "main"]);
+    await gitText(s.root, ["branch", "ahead", s.head]);
+
+    const accepted = new Constellation({
+      ...graphData(s.record.graph),
+      attempts: [Attempt.make(Struct.assign(s.attempt, { state: "accepted" as const }))],
+    });
+
+    const request = (branch: string) => ({ branch, checkout: null });
+
+    expect(await leadTarget(accepted, s.root, request("behind"))).toMatchObject({
+      unmerged: ["A"],
+    });
+    expect(await leadTarget(accepted, s.root, request("ahead"))).toMatchObject({ unmerged: [] });
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "a retarget git can't hold is refused with the way on",
+  withRepo(async (s) => {
+    const missing = await refusedWith(s, { branch: "nope", checkout: null });
+
+    expect(missing.code).toBe("E-RETARGET-BRANCH");
+    expect(missing.fix).toContain("git branch nope");
+
+    const stranger = await refusedWith(s, { branch: null, checkout: `${s.root}-other` });
+
+    expect(stranger.code).toBe("E-RETARGET-CHECKOUT");
+    expect(stranger.fix).toContain(await gitText(s.root, ["rev-parse", "--show-toplevel"]));
+
+    await gitText(s.root, ["checkout", "-q", "--detach"]);
+
+    expect((await refusedWith(s, { branch: null, checkout: s.root })).code).toBe(
+      "E-RETARGET-DETACHED"
+    );
+    expect((await refusedWith(s, { branch: null, checkout: null })).code).toBe("E-RETARGET");
+  }),
+  GIT_WORK_MS
+);

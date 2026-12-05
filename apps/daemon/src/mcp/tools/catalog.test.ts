@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  ConstellationCommand,
   ConstellationFinding,
   ConstellationRejected,
   ExitCondition,
@@ -233,6 +234,22 @@ test("answer resolves the short Task and handover resolves the requested model",
     action: { attemptId: "attempt-A1", questionId: "q", text: "Use main" },
   });
   expect(fake.calls[1]?.command).toMatchObject({ action: { selection: { model: "model-Sol" } } });
+});
+
+test("retarget sends the Lead's branch and checkout for its own Constellation and answers where Accepts merge", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(leadBinding, fake.commands);
+  const result = await invoke(tools, "retarget", { branch: "feature" });
+
+  expect(fake.calls[0]?.command).toEqual(
+    ConstellationCommand.cases.Retarget.make({
+      constellationId: leadBinding.constellationId,
+      branch: "feature",
+      checkout: null,
+    })
+  );
+  expect(result.content[0]?.text).toStartWith("Retargeted. Accepts now merge into ");
+  expect((await invoke(tools, "retarget", { branch: "feature", path: "/x" })).isError).toBe(true);
 });
 
 test("the Lead plans a Loop with plan and acts on it with loop, bound to its own Constellation", async () => {

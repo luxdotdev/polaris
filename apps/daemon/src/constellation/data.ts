@@ -86,6 +86,7 @@ export const graphData = (graph: Constellation) => ({
   hostId: graph.hostId,
   leadSessionId: graph.leadSessionId,
   leadBranch: graph.leadBranch,
+  leadCheckout: graph.leadCheckout,
   name: graph.name,
   state: graph.state,
   revision: graph.revision,

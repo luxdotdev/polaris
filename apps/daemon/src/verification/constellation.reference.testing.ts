@@ -188,6 +188,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       LeadChanged: (e) => {
         ref.lead = e.to;
       },
+      LeadTargetChanged: () => {},
       TaskDeclared: (e) => {
         ref.tasks.set(e.task.id, refTask(e.task));
         syncReferenceLoops(ref);

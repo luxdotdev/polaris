@@ -21,6 +21,10 @@ export const leadWorktreePath = (leadPath: string, constellationId: string) => {
 export const leadRef = (graph: Constellation) =>
   graph.leadBranch === undefined ? "HEAD" : `refs/heads/${graph.leadBranch}`;
 
+/** The Lead's checkout: the one a retarget recorded, else the Lead session's own directory. */
+export const leadPathOf = (graph: Constellation, sessionCwd: string | undefined) =>
+  graph.leadCheckout ?? sessionCwd;
+
 /** The branch the Lead's checkout is on, recorded when a graph starts; null when detached. */
 export const currentBranch = async (leadPath: string) => (await gitStatus(leadPath)).branch;
 

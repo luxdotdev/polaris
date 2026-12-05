@@ -4,12 +4,13 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationPreparation, ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
-import { currentBranch } from "../leadCheckout.ts";
+import { currentBranch, leadPathOf } from "../leadCheckout.ts";
+import { leadTarget } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
 import { finding, refusal } from "../decision.ts";
 import { RelayFacts } from "./outbox.ts";
 import { TransferStorage, decodeReceipt } from "./storage.ts";
-import { ConstellationOutboxPacket } from "@polaris/protocol";
+import { ConstellationOutboxPacket, ConstellationTransferError } from "@polaris/protocol";
 import { cleanupCommittedWorktrees } from "./cleanup.ts";
 import { Schema } from "effect";
 
@@ -51,12 +52,9 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
       const prepared = yield* runtime.prepare(binding, command, model, commandId);
       const record = model.constellations.get(command.constellationId);
 
-      if (
-        Predicate.isTagged(command, "Plan") &&
-        command.start !== undefined &&
-        record === undefined
-      )
-        return { ...prepared, leadBranch: yield* startBranch(model, command.start.leadSessionId) };
+      const target = yield* leadTargeted(prepared, record, model, command);
+
+      if (target !== null) return target;
 
       if (record === undefined || !("attemptId" in command)) return prepared;
       const attempt = record.graph.attempts.find((a) => a.id === command.attemptId);
@@ -144,6 +142,48 @@ const startBranch = Effect.fnUntraced(function* (
   return branch ?? undefined;
 });
 
+/** What a start or a retarget reads from git about the lead target; null for other commands. */
+const leadTargeted = Effect.fnUntraced(function* (
+  prepared: ConstellationPreparation,
+  record: import("../../store/constellation.ts").ConstellationRecord | undefined,
+  model: import("../../store/model.ts").ReadModel,
+  command: import("@polaris/protocol").ConstellationCommand
+) {
+  if (Predicate.isTagged(command, "Plan") && command.start !== undefined && record === undefined)
+    return { ...prepared, leadBranch: yield* startBranch(model, command.start.leadSessionId) };
+
+  if (record !== undefined && Predicate.isTagged(command, "Retarget"))
+    return { ...prepared, leadTarget: yield* retargeted(record, model, command) };
+
+  return null;
+});
+
+/** The lead target a retarget names, read from git; refused with git's reason and the way on. */
+const retargeted = Effect.fnUntraced(function* (
+  record: import("../../store/constellation.ts").ConstellationRecord,
+  model: import("../../store/model.ts").ReadModel,
+  command: Extract<import("@polaris/protocol").ConstellationCommand, { _tag: "Retarget" }>
+) {
+  const refuse = (e: import("@polaris/protocol").ConstellationTransferError) =>
+    refusal(record, [finding(e.code, e.message, e.fix ?? "Check the repository, then retry.")]);
+
+  const leadPath = leadPathOf(
+    record.graph,
+    model.sessions.get(record.graph.leadSessionId)?.session.cwd
+  );
+
+  if (leadPath === undefined)
+    return yield* refuse(transferError("E-LEAD", "The Lead checkout is unavailable"));
+
+  const target = yield* gitOperation(() => leadTarget(record.graph, leadPath, command)).pipe(
+    Effect.mapError(refuse)
+  );
+
+  if (target instanceof ConstellationTransferError) return yield* refuse(target);
+
+  return target;
+});
+
 const acceptedChecks = Effect.fnUntraced(function* (
   record: import("../../store/constellation.ts").ConstellationRecord,
   attempt: import("@polaris/protocol").Attempt,
@@ -153,7 +193,10 @@ const acceptedChecks = Effect.fnUntraced(function* (
   storage: TransferStorage["Service"],
   store: EventStore["Service"]
 ) {
-  const leadPath = model.sessions.get(record.graph.leadSessionId)?.session.cwd;
+  const leadPath = leadPathOf(
+    record.graph,
+    model.sessions.get(record.graph.leadSessionId)?.session.cwd
+  );
 
   if (leadPath === undefined)
     return yield* transferError("E-LEAD", "The Lead checkout is unavailable");

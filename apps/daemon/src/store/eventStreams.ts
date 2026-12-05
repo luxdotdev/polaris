@@ -21,6 +21,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     ConstellationStarted: hostEvent,
     ConstellationStateChanged: hostEvent,
     LeadChanged: hostEvent,
+    LeadTargetChanged: hostEvent,
     LeadHandoverRequested: hostEvent,
     LeadHandoverCancelled: hostEvent,
     AttemptInterrupted: hostEvent,

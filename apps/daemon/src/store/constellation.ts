@@ -267,6 +267,13 @@ export const foldConstellation = (
       graph = new Constellation({ ...graphData(graph), leadSessionId: e.to });
       next = { ...next, handovers: [...next.handovers, handoverOf(record, e, at)] };
     },
+    LeadTargetChanged: (e) => {
+      graph = new Constellation({
+        ...graphData(graph),
+        leadBranch: e.branch,
+        leadCheckout: e.leadCheckout ?? graph.leadCheckout,
+      });
+    },
     TaskDeclared: (e) => {
       graph = declared(graph, e.task, at);
     },
