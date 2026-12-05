@@ -164,10 +164,9 @@ These are not plugin options; the spike has a working version of each.
    metadata lists it. The SDK does not: it takes the scope from the 401's `WWW-Authenticate`,
    else from the gateway's `scopes_supported`. MCP 2026-07-28 says servers SHOULD NOT put
    `offline_access` in either. Following that, an SDK client gets no refresh token and signs in
-   again every 15 minutes. *Proposal: the gateway's challenge names `polaris:remote
-   offline_access`* (what the spike runs), accepting the departure from a SHOULD NOT. The
-   alternative, untested, is to publish no scopes on the gateway so each client falls back to its
-   own default.
+   again every 15 minutes. **Decided (Lead, 2026-12-05): the gateway's challenge names `polaris:remote
+   offline_access`** (what the spike runs). Signing in again every 15 minutes is worse than
+   departing from the SHOULD NOT; `apps/gateway`'s README records the deviation.
 
 5. **What a Remote Agent is, with CIMD.** ADR 0124 says each OAuth client is its own Remote Agent.
    With CIMD every person's Claude is the same client
