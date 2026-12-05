@@ -80,6 +80,8 @@ export const useComposerCommands = ({
     fast: toggleFast ?? openModels,
     diff: () => void registry.run("view.output"),
     usage: () => void registry.run("settings.usage"),
+    // No Daemon lists `/btw` until Asides ship (ENG-1201).
+    aside: () => undefined,
   };
 
   return {

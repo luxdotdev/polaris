@@ -1,6 +1,7 @@
 import { SessionStartRpcs } from "@polaris/protocol";
 import { ClientSettingsRpcs, ClientSettingsError } from "@polaris/protocol";
 import {
+  AsideRpcs,
   BrowserStackRpcs,
   ComputerUseRpcs,
   DataRpcs,
@@ -118,7 +119,7 @@ const computerUseDefaults = ComputerUseRpcs.toLayer({
   "computerUse.preview.latest": unsupported("computer-use"),
 });
 
-/** Languages, Prediction, the browser, Data, Traces, Developer Mode, the Simulator, computer use. */
+/** Languages, Prediction, the browser, Data, Traces, Developer Mode, the Simulator, computer use, Asides. */
 export const featureDefaults = Layer.mergeAll(
   LanguageRpcs.toLayer(languageDefaults),
   predictionDefaults,
@@ -148,5 +149,10 @@ export const featureDefaults = Layer.mergeAll(
     "inspection.respond": unsupported("developer-mode.inspection"),
   }),
   simulatorDefaults,
-  computerUseDefaults
+  computerUseDefaults,
+  AsideRpcs.toLayer({
+    "aside.ask": unsupported("session.asides"),
+    "aside.stop": unsupported("session.asides"),
+    "aside.clear": unsupported("session.asides"),
+  })
 );

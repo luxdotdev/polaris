@@ -8,6 +8,8 @@ export * from "./idleCompaction.ts";
 
 export * from "./suggestedReply.ts";
 
+export * from "./aside.ts";
+
 export * from "./visuals.ts";
 
 export * from "./developerMode.ts";
@@ -107,6 +109,8 @@ export * from "./review.ts";
 export * from "./reviewPaths.ts";
 
 export * from "./rpc.ts";
+
+export * from "./sessionTerminal.ts";
 
 export * from "./git.ts";
 

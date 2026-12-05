@@ -422,6 +422,11 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   SessionBackgroundTasksChanged: (event) => sessionRow(event.sessionId),
   SessionNotified: () => () => Effect.void,
   SessionBackgroundCommandFailed: () => () => Effect.void,
+  AsideAsked: () => () => Effect.void,
+  AsideAnswered: () => () => Effect.void,
+  AsideFailed: () => () => Effect.void,
+  AsideStopped: () => () => Effect.void,
+  AsideCleared: () => () => Effect.void,
   TurnStarted:
     ({ turn }) =>
     (target) =>
