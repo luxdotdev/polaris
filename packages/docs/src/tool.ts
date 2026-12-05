@@ -74,9 +74,11 @@ function capped(header: string, blocks: readonly string[], hint: string): string
   const full = `${header}\n\n${blocks.join("\n\n")}`;
 
   if (full.length <= limit) return full;
-  const notice = `\n\nCut: lower-ranked section text or page remainder omitted to fit 8,000 characters. ${hint}`;
+  const visible = full.slice(0, limit - 256 - hint.length).trimEnd();
+  const cut = full.length - visible.length;
+  const notice = `\n\nCut: ${cut} characters omitted from the end (lowest-ranked sections first, or the page remainder). ${hint}`;
 
-  return `${full.slice(0, limit - notice.length).trimEnd()}${notice}`;
+  return `${visible}${notice}`;
 }
 
 /** Answer from a caller-provided bundle without I/O, clocks, timers or transport dependencies. */

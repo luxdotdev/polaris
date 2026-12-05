@@ -87,6 +87,7 @@ import { AGENT_DESKTOP_VERSION } from "../apps/daemon/src/install/agentDesktop/p
 import { openRoutes, sealRuntime } from "../apps/daemon/src/service/sealedRuntime.ts";
 import { fetchBetterleaks } from "../apps/daemon/src/rules/secrets/fetch.ts";
 import { BETTERLEAKS_VERSION, betterleaksAsset } from "../apps/daemon/src/rules/secrets/pin.ts";
+import { buildBundle, siteOrigin } from "../packages/docs/src/build.ts";
 import { buildVersion } from "./buildVersion.ts";
 import { buildFromRoot, DAEMON_BUILD_OPTIONS } from "./daemonBundle.ts";
 import { instrumentationPlugin } from "../apps/daemon/src/traces/instrumentation/build.ts";
@@ -545,6 +546,17 @@ const main = async () => {
     },
     now: new Date(),
   });
+
+  const docs = await buildBundle({
+    contentDir: join(root, "apps/site/content/docs"),
+    glossaryPath: join(root, "CONTEXT.md"),
+    origin: siteOrigin,
+    version,
+    commit,
+  });
+
+  mkdirSync(join(root, "packages/docs/dist"), { recursive: true });
+  writeFileSync(join(root, "packages/docs/dist/docs-bundle.json"), JSON.stringify(docs));
 
   const fff = readVersion(fffBunPackage());
   const astGrep = readVersion(findPackage(daemonDir, "@ast-grep/napi")!);
