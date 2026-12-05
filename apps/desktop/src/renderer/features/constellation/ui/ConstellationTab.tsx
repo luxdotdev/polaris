@@ -37,6 +37,7 @@ import {
   patchLeadUi,
   showConstellation,
   useLeadUi,
+  useViewConstellation,
 } from "../state.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import { laneStyle } from "./lane.tsx";
@@ -260,6 +261,8 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const setDraft = (draft: MessageDraft | null) => patchLeadUi(draftKey, () => ({ draft }));
   const actions = useTabActions(props, setDraft);
   const ui = useLeadUi(actions.key);
+
+  useViewConstellation(actions.key, c.id);
   const facts = useFacts(record);
   const led = useLedConstellations(hostKey, c.leadSessionId);
   const scrollRef = useRef<HTMLDivElement>(null);
