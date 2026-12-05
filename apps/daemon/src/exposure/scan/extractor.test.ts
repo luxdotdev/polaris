@@ -289,6 +289,15 @@ test("a child already over its memory cap is killed before any job is written to
   expect(child.sent).toEqual([]);
 });
 
+test("a child whose memory can't be read is refused before any job is written to it", async () => {
+  const job = await apiJob();
+  const child = fakeChild({ kill: () => child.exit() });
+  const extractor = childExtractor({ spawn: () => child.handle, weigh: () => null });
+
+  expect((await extractor.extract(job)).cut).toBe("failed");
+  expect(child.sent).toEqual([]);
+});
+
 test("a child that crosses its memory cap on a later check is killed then", async () => {
   const job = await apiJob();
   const child = fakeChild({ kill: () => child.exit() });
