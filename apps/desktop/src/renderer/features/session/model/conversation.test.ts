@@ -14,6 +14,7 @@ import {
   groupRows,
   latestTurnOpen,
   noFolds,
+  type Row,
   summarize,
   turnReceipt,
   turnStartRow,
@@ -371,6 +372,79 @@ describe("conversation rows", () => {
     expect(
       conversationRows({ turns: [view(0, [asked("running")])], approvals: [] }).map((r) => r.kind)
     ).not.toContain("approval");
+  });
+
+  describe("a Secret Request's card sits after the call that asked (ENG-1141)", () => {
+    const at = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
+
+    const call = (status: "running" | "completed") =>
+      I.ToolCall.make({
+        id: "s1",
+        name: "mcp__polaris__request_secret",
+        input: { label: "Tailscale auth key", reason: "To join the tailnet" },
+        output: status === "running" ? null : "The user declined.",
+        status,
+        startedAt: at(2),
+      });
+
+    const request = new ApprovalRequest({
+      id: approval.id,
+      sessionId: approval.sessionId,
+      turnId: TurnId.make("t0"),
+      kind: "secret",
+      title: "Tailscale auth key",
+      detail: null,
+      options: [],
+      openedAt: approval.openedAt,
+    });
+
+    const before = I.AssistantMessage.make({ id: "m0", text: "I need a key", startedAt: at(1) });
+    const after = I.AssistantMessage.make({ id: "m1", text: "Carrying on", startedAt: at(3) });
+
+    const order = (rows: ReadonlyArray<Row>) =>
+      rows.map((r) => (r.kind === "item" && r.entry.kind === "item" ? r.entry.item.id : r.kind));
+
+    test.each<[string, () => ReadonlyArray<Row>]>([
+      [
+        "pending",
+        () =>
+          conversationRows({
+            turns: [
+              view(
+                0,
+                [before, after],
+                new Map([["s1", { item: call("running"), text: "", output: "" }]]),
+                "working"
+              ),
+            ],
+            approvals: [request],
+          }),
+      ],
+      [
+        "answered while shown",
+        () =>
+          conversationRows({
+            turns: [view(0, [before, call("completed"), after])],
+            approvals: [],
+            settledSecrets: [{ request, outcome: "declined" }],
+          }),
+      ],
+      [
+        "answered, after a reload",
+        () =>
+          conversationRows({ turns: [view(0, [before, call("completed"), after])], approvals: [] }),
+      ],
+    ])("%s", (_, rows) => {
+      const shown = order(rows());
+
+      expect(shown.slice(0, 4)).toEqual(["prompt", "m0", "s1", "approval"]);
+    });
+
+    test("its card follows a later message only when its call isn't shown", () => {
+      const rows = conversationRows({ turns: [view(0, [before, after])], approvals: [request] });
+
+      expect(order(rows)).toEqual(["prompt", "m0", "m1", "approval"]);
+    });
   });
 
   test("an approval for a Turn not loaded closes the list", () => {

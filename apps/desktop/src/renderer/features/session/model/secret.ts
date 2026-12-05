@@ -5,8 +5,13 @@
 import { ApprovalRequest, RequestId, SECRET_MAX_BYTES } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
-import type { SecretOutcome, SettledSecret, TurnView } from "../../../store/sessionModel.ts";
-import { secretEnding } from "./polarisTools/index.ts";
+import {
+  entriesInStartOrder,
+  type SecretOutcome,
+  type SettledSecret,
+  type TurnView,
+} from "../../../store/sessionModel.ts";
+import { secretEnding, secretLabel } from "./polarisTools/index.ts";
 
 export const isSecretRequest = (request: Pick<ApprovalRequest, "kind">) =>
   request.kind === "secret";
@@ -75,6 +80,9 @@ export const askingForSecret = (who: string) => `${who} is asking for a secret`;
 /** A session row's or inbox card's line for a Secret Request: the label only, never the reason. */
 export const secretLine = (label: string) => `Asking for a secret · ${label}`;
 
+/** A Secret Request known only from its call's reply: `tool:` and the call's id. */
+const TOOL_PREFIX = "tool:";
+
 /** The Secret Requests a Turn's finished `request_secret` calls settled, as their cards show them. */
 const toolSecrets = ({ turn, items }: TurnView): ReadonlyArray<SettledSecret> =>
   items.flatMap((item) => {
@@ -83,7 +91,7 @@ const toolSecrets = ({ turn, items }: TurnView): ReadonlyArray<SettledSecret> =>
     if (ending === null) return [];
 
     const request = new ApprovalRequest({
-      id: RequestId.make(`tool:${item.id}`),
+      id: RequestId.make(`${TOOL_PREFIX}${item.id}`),
       sessionId: turn.sessionId,
       turnId: turn.id,
       kind: "secret",
@@ -113,4 +121,47 @@ export const secretCards = (
       .flatMap(toolSecrets)
       .filter(({ request }) => !known.has(`${request.turnId}\u0000${request.title}`)),
   ];
+};
+
+/** A Turn's `request_secret` calls, running or finished, in the order they started. */
+const secretCalls = (view: TurnView) =>
+  entriesInStartOrder(view).flatMap((entry) => {
+    const item = entry.kind === "completed" ? entry.item : entry.live.item;
+    const label = item !== null && Predicate.isTagged(item, "ToolCall") ? secretLabel(item) : null;
+
+    return label === null ? [] : [{ id: entry.id, label }];
+  });
+
+/**
+ * The call each Secret Request's card follows, by request id (ENG-1141): the one its `tool:` id
+ * names, else its Turn's first call with its label not yet taken. Subagents' requests have none.
+ */
+export const secretAnchors = (
+  views: ReadonlyArray<TurnView>,
+  requests: ReadonlyArray<ApprovalRequest>
+): ReadonlyMap<string, string> => {
+  const calls = new Map(
+    views.map((view): [string, ReturnType<typeof secretCalls>] => [view.turn.id, secretCalls(view)])
+  );
+
+  const anchors = new Map<string, string>();
+
+  for (const { id } of requests)
+    if (id.startsWith(TOOL_PREFIX)) anchors.set(id, id.slice(TOOL_PREFIX.length));
+
+  const taken = new Set(anchors.values());
+
+  for (const request of requests) {
+    if (anchors.has(request.id) || request.subagentId != null) continue;
+
+    const call = calls
+      .get(request.turnId)
+      ?.find(({ id, label }) => label === request.title && !taken.has(id));
+
+    if (call === undefined) continue;
+    anchors.set(request.id, call.id);
+    taken.add(call.id);
+  }
+
+  return anchors;
 };
