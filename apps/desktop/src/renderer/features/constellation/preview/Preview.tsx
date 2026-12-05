@@ -38,6 +38,14 @@ import { largeRecord } from "./large.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
 import { statsFixture } from "./stats.ts";
+import {
+  SITE_LEAD,
+  SITE_RECEIPTS,
+  SITE_SIGNALS,
+  SITE_WORKSPACE,
+  siteRecord,
+  siteState,
+} from "./site.ts";
 import { formerRecords, gatewayRecord, PARITY } from "./several.ts";
 import {
   b1Model,
@@ -125,6 +133,7 @@ const SCENES = [
   "logbook-long",
   "several",
   "several-completed",
+  "site",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
@@ -136,6 +145,7 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   ...worstRecords,
   several: gatewayRecord,
   "several-completed": gatewayRecord,
+  site: siteRecord,
 };
 
 const recordFor = (scene: Scene): ConstellationRecord => {
@@ -264,6 +274,7 @@ const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
   "logbook-long": { tab: "logbook", selected: "task:B1", focus: { kind: "task", taskId: "B1" } },
   several: {},
   "several-completed": { shown: PARITY },
+  site: {},
 };
 
 const LEADS = new Map<Scene, () => SessionModel>([
@@ -272,6 +283,8 @@ const LEADS = new Map<Scene, () => SessionModel>([
 ]);
 
 const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
+  if (scene === "site") return siteState(record);
+
   const sessions = [
     leadSession,
     previousLead,
@@ -339,6 +352,12 @@ const bridge: PolarisApi = {
 };
 
 const setPreviewSignals = (scene: Scene) => {
+  if (scene === "site") {
+    setSignals({ workers: SITE_SIGNALS, receipts: SITE_RECEIPTS, leadContext: new Map() });
+
+    return;
+  }
+
   setSignals({
     workers: new Map<string, Partial<WorkerFacts>>([
       [
@@ -400,9 +419,11 @@ export const mountConstellationPreview = (root: HTMLElement, hash: string) => {
   if (scene === "logbook-long") addLongEntries();
   installConstellationClient(fakeClient(store, { unmerged: scene === "handed-unmerged" }));
   setPreviewSignals(scene);
-  patchLeadUi(leadKey(LOCAL, LEAD), () => UI[scene]);
-  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: LEAD });
-  showOutput({ hostKey: LOCAL, workspaceId: WORKSPACE }, LEAD);
+  const lead = scene === "site" ? SITE_LEAD : LEAD;
+
+  patchLeadUi(leadKey(LOCAL, lead), () => UI[scene]);
+  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: lead });
+  showOutput({ hostKey: LOCAL, workspaceId: scene === "site" ? SITE_WORKSPACE : WORKSPACE }, lead);
 
   const commands = createCommandRegistry({ platform: "mac" });
 
