@@ -356,40 +356,91 @@ test("a restart re-derives the window from the log and delivers the Lead Turn th
   }
 });
 
-test("the Lead's reply to a Navigator message wakes no one unless the graph changed during it", async () => {
+/** The Navigator asks the Lead something and the Lead answers in the Turn it started. */
+const exchange = Effect.fnUntraced(function* (
+  w: ReturnType<typeof world>,
+  question: string,
+  reply: string
+) {
+  const before = leadTurns(w).length;
+  yield* navigatorTells(question);
+  yield* wait(() => Effect.succeed(leadTurns(w).length === before + 1));
+  expect(leadTurns(w).at(-1)!.prompt).toContain(question);
+
+  return yield* leadEnds(reply);
+});
+
+/** Waits out the window; the Watch Turns it delivered, each ended so the next can start. */
+const settle = Effect.fnUntraced(function* (w: ReturnType<typeof world>) {
+  const delivery = yield* ConstellationDelivery;
+  const before = watchTurns(w).length;
+  yield* delivery.flush();
+  yield* TestClock.adjust(60000);
+  yield* delivery.flush();
+  const delivered = watchTurns(w).slice(before);
+
+  if (delivered.length > 0) yield* finish(NAV, "completed", yield* clock);
+
+  return delivered;
+});
+
+test("the Lead's reply to a Navigator question wakes the Navigator with the answer", async () => {
   const w = world();
   await w.run(
     Effect.gen(function* () {
-      const delivery = yield* caughtUp(w);
-      yield* navigatorTells("Use Postgres.");
-      yield* wait(() => Effect.succeed(leadTurns(w).length === 2));
-      expect(leadTurns(w)[1]!.prompt).toContain("Use Postgres.");
-      yield* leadEnds("Understood.");
-      yield* delivery.flush();
-      yield* TestClock.adjust(60000);
-      expect(watchTurns(w)).toHaveLength(1);
-      expect(yield* delivery.pendingTimers).toBe(0);
+      yield* caughtUp(w);
+      const reply = yield* exchange(w, "Which database did the brief pick?", "Postgres.");
+      const [watch] = yield* settle(w);
 
-      // The same exchange, but the Lead plans a Task during its Turn: the Navigator hears of it.
-      yield* navigatorTells("Add the migration.");
-      yield* wait(() => Effect.succeed(leadTurns(w).length === 3));
-      yield* (yield* Constellations).command(
-        { kind: "session", sessionId: LEAD },
-        commandId(),
-        C.Plan.make({
-          constellationId: CID,
-          operations: [PlanOperation.cases.Add.make({ task: task(B) })],
-        })
-      );
-      const changed = yield* leadEnds("Added B.");
-      yield* delivery.flush();
-      yield* TestClock.adjust(2000);
-      yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
-      expect(watchTurns(w)[1]!.trigger).toMatchObject({ leadTurnIds: [changed] });
-      expect(watchTurns(w)[1]!.prompt).toContain("Added B.");
+      expect(watch?.trigger).toMatchObject({ leadTurnIds: [reply] });
+      expect(watch?.prompt).toContain("The Lead's last message:\nPostgres.");
+      expect(watch?.prompt).toContain("tell the user only what needs them, with message_user.");
     })
   );
 });
+
+test.each([
+  ["the graph changes", "plan"],
+  ["the user speaks to the Lead", "user"],
+] as const)(
+  "the 4th Navigator-Lead exchange in a row that changes nothing wakes no one, until %s",
+  async (_, reset) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        const delivery = yield* caughtUp(w);
+
+        for (const n of [1, 2, 3]) {
+          const reply = yield* exchange(w, `Status ${n}?`, `Still going ${n}.`);
+          expect((yield* settle(w)).map((t) => t.trigger)).toMatchObject([
+            { leadTurnIds: [reply] },
+          ]);
+        }
+
+        yield* exchange(w, "Status 4?", "Still going 4.");
+        expect(yield* settle(w)).toHaveLength(0);
+        expect(yield* delivery.pendingTimers).toBe(0);
+
+        if (reset === "plan")
+          yield* (yield* Constellations).command(
+            { kind: "session", sessionId: LEAD },
+            commandId(),
+            C.Plan.make({
+              constellationId: CID,
+              operations: [PlanOperation.cases.Add.make({ task: task(B) })],
+            })
+          );
+        else {
+          yield* leadTurn("Noted.");
+          expect(yield* settle(w)).toHaveLength(1);
+        }
+
+        const reply = yield* exchange(w, "Status 5?", "Still going 5.");
+        expect((yield* settle(w)).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [reply] }]);
+      })
+    );
+  }
+);
 
 test("a Worker's question to the user wakes the Navigator with no Lead Turn, and never the Lead", async () => {
   const w = world();

@@ -7,13 +7,20 @@ export interface NavigatorWatch {
   readonly watched: ReadonlySet<TurnId>;
   /** The graph revision the Navigator last saw: its attach, then each watch. */
   readonly revision: number;
-  /**
-   * Lead Turns a Navigator message started, by the Turn's start time, with when the graph
-   * first changed after it (null while it has not).
-   */
-  readonly messaged: ReadonlyMap<string, string | null>;
+  /** Lead Turns a Navigator message started, by the Turn's start time. */
+  readonly messaged: ReadonlyMap<string, NavigatorExchange>;
+  /** Counts graph changes seen after a Navigator exchange: its epoch moves on with each. */
+  readonly epoch: number;
   /** Questions to the user asked since the last watch, as `userQuestionKey`. */
   readonly asked: ReadonlySet<string>;
+}
+
+/** A Navigator message that started a Lead Turn. */
+export interface NavigatorExchange {
+  /** Exchanges with the same epoch had no graph change between them. */
+  readonly epoch: number;
+  /** When the graph first changed after it; null while it has not. */
+  readonly changedAt: string | null;
 }
 
 /** How `asked` names a Worker's question. */
@@ -39,13 +46,16 @@ const changesGraph = (event: ConstellationEvent) =>
   !MARKERS.has(event._tag) &&
   !(Predicate.isTagged(event, "OperatorMessageSent") && event.by === "navigator");
 
-/** The first graph change after each Navigator-started Lead Turn closes its entry. */
+/** The first graph change after each Navigator-started Lead Turn closes its entry and its epoch. */
 const changed = (watch: NavigatorWatch, at: string): NavigatorWatch =>
-  [...watch.messaged.values()].every((first) => first !== null)
+  [...watch.messaged.values()].every((e) => e.changedAt !== null)
     ? watch
     : {
         ...watch,
-        messaged: new Map([...watch.messaged].map(([start, first]) => [start, first ?? at])),
+        epoch: watch.epoch + 1,
+        messaged: new Map(
+          [...watch.messaged].map(([start, e]) => [start, { ...e, changedAt: e.changedAt ?? at }])
+        ),
       };
 
 export const foldNavigatorWatch = (
@@ -56,7 +66,13 @@ export const foldNavigatorWatch = (
   before: { readonly sentMessages: ReadonlyMap<string, OperatorMessage> }
 ): NavigatorWatch | null => {
   if (Predicate.isTagged(event, "NavigatorAttached"))
-    return { watched: new Set(), revision: event.revision, messaged: new Map(), asked: new Set() };
+    return {
+      watched: new Set(),
+      revision: event.revision,
+      messaged: new Map(),
+      epoch: 0,
+      asked: new Set(),
+    };
 
   if (watch === null || Predicate.isTagged(event, "NavigatorReleased")) return null;
 
@@ -84,7 +100,10 @@ export const foldNavigatorWatch = (
     event.sessionId === leadSessionId &&
     before.sentMessages.get(event.id)?.by === "navigator"
   )
-    return { ...watch, messaged: new Map([...watch.messaged, [event.at, null]]) };
+    return {
+      ...watch,
+      messaged: new Map([...watch.messaged, [event.at, { epoch: watch.epoch, changedAt: null }]]),
+    };
 
   return changesGraph(event) ? changed(watch, at) : watch;
 };
