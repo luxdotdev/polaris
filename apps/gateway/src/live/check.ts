@@ -1,0 +1,209 @@
+#!/usr/bin/env bun
+/**
+ * The live check, as an MCP SDK client through the rig's public tunnel URLs: sign-in from the
+ * 401, hosts, delegate, session wait and reply, the refusal for a session the user started,
+ * and off. Needs a rig started with --fake-github, whose GitHub consents without a person.
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { ProviderState } from "@polaris/accounts/src/testing/remoteAgents.ts";
+import { personBrowser } from "@polaris/accounts/src/testing/remoteAgents.ts";
+import { Schema } from "effect";
+import { connectDesktop, startUserSession, turnOff } from "./desktop.ts";
+import { readState, rigClient } from "./rig.ts";
+
+const state = readState();
+
+if (state.fakeGitHub === null)
+  throw new Error("check.ts signs in by itself: start the rig with --fake-github.");
+
+const fakeGitHub = state.fakeGitHub;
+
+const resource = new URL(`${state.gateway}/mcp`);
+
+const document = rigClient(state.gateway);
+
+const provider = (saved: ProviderState): OAuthClientProvider => ({
+  redirectUrl: document.redirect_uris[0],
+  clientMetadataUrl: document.client_id,
+  clientMetadata: {
+    client_name: document.client_name,
+    redirect_uris: [...document.redirect_uris],
+    grant_types: [...document.grant_types],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  },
+  clientInformation: () => saved.client,
+  saveClientInformation: (client) => {
+    saved.client = client;
+  },
+  tokens: () => saved.tokens,
+  saveTokens: (tokens) => {
+    saved.tokens = tokens;
+  },
+  redirectToAuthorization: (url) => {
+    saved.authorizationUrl = url.toString();
+  },
+  saveCodeVerifier: (verifier) => {
+    saved.verifier = verifier;
+  },
+  codeVerifier: () => saved.verifier ?? "",
+});
+
+let failures = 0;
+
+const check = (label: string, ok: boolean, detail = "") => {
+  if (!ok) failures++;
+  console.log(ok ? `pass  ${label}` : `FAIL  ${label}\n${detail}\n`);
+};
+
+type Result = Awaited<ReturnType<Client["callTool"]>>;
+
+const text = (result: Result) =>
+  // SAFETY: the gateway answers every tool with text content only.
+  (result.content as Array<{ text: string }>).map((part) => part.text).join("\n");
+
+const signIn = async () => {
+  const saved: ProviderState = {};
+  const first = new StreamableHTTPClientTransport(resource, { authProvider: provider(saved) });
+
+  const refused = await new Client({ name: "live-check", version: "0.0.0" }).connect(first).then(
+    () => "connected",
+    (error: Error) => error.constructor.name
+  );
+
+  check("the gateway's 401 starts sign-in", refused === "UnauthorizedError", refused);
+
+  const back = await personBrowser(state.accounts, fakeGitHub).authorize(
+    saved.authorizationUrl ?? ""
+  );
+
+  const code = new URL(back.url).searchParams.get("code");
+  check("consent ends at the client's redirect with a code", code !== null, back.url);
+  await first.finishAuth(code ?? "");
+
+  const agent = new Client({ name: "live-check", version: "0.0.0" });
+  await agent.connect(
+    new StreamableHTTPClientTransport(resource, { authProvider: provider(saved) })
+  );
+
+  return agent;
+};
+
+const Delegated = Schema.Struct({ session: Schema.Struct({ name: Schema.String }) });
+
+const Listed = Schema.Struct({
+  hosts: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      online: Schema.Boolean,
+      summary: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            sessions: Schema.Array(Schema.Struct({ name: Schema.String, yours: Schema.Boolean })),
+          })
+        )
+      ),
+    })
+  ),
+});
+
+const sessionsOf = (result: Result) =>
+  Schema.decodeUnknownSync(Listed)(result.structuredContent).hosts.flatMap(
+    (host) => host.summary?.sessions ?? []
+  );
+
+const run = async () => {
+  const agent = await signIn();
+  const desktop = await connectDesktop(state.socketPath);
+
+  try {
+    const listed = await agent.callTool({ name: "hosts", arguments: {} });
+    const hosts = Schema.decodeUnknownSync(Listed)(listed.structuredContent).hosts;
+    check(
+      "hosts lists studio online",
+      hosts.some((h) => h.name === "studio" && h.online),
+      text(listed)
+    );
+
+    const delegated = await agent.callTool({
+      name: "delegate",
+      arguments: { workspace: "polaris", prompt: "Fix the redirect", worktree: false },
+    });
+
+    check("delegate starts a session", delegated.isError !== true, text(delegated));
+    const { name } = Schema.decodeUnknownSync(Delegated)(delegated.structuredContent).session;
+
+    const waited = await agent.callTool({
+      name: "session",
+      arguments: { session: name, wait: 30 },
+    });
+
+    check(
+      "session wait ends Idle with the prompt",
+      text(waited).includes("is Idle") && text(waited).includes("Fix the redirect"),
+      text(waited)
+    );
+
+    const replied = await agent.callTool({
+      name: "session",
+      arguments: { session: name, reply: "Also add a test", wait: 30 },
+    });
+
+    check(
+      "session reply sends a Turn",
+      replied.isError !== true && text(replied).includes("Also add a test"),
+      text(replied)
+    );
+
+    const users = (await startUserSession(desktop.client, state.workspaceId)).replace(
+      "session_",
+      ""
+    );
+
+    await Bun.sleep(1_000);
+
+    const relisted = sessionsOf(await agent.callTool({ name: "hosts", arguments: {} }));
+    const theirs = relisted.find((s) => !s.yours && users.startsWith(s.name));
+
+    check(
+      "hosts lists the user's session as not yours",
+      theirs !== undefined,
+      JSON.stringify(relisted)
+    );
+
+    const refused = await agent.callTool({
+      name: "session",
+      arguments: { session: theirs?.name ?? users.slice(0, 8), reply: "Do more" },
+    });
+
+    check(
+      "a reply to the user's session is refused",
+      refused.isError === true && text(refused).includes("was not started by you"),
+      text(refused)
+    );
+
+    await turnOff(desktop.client);
+
+    const cut = await agent.callTool({
+      name: "session",
+      arguments: { session: name, reply: "One more" },
+    });
+
+    check(
+      "route off cuts the agent with E-HOST-OFFLINE",
+      cut.isError === true && text(cut).includes("E-HOST-OFFLINE"),
+      text(cut)
+    );
+  } finally {
+    await agent.close();
+    await desktop.close();
+  }
+};
+
+await run();
+
+console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
+
+process.exit(failures === 0 ? 0 : 1);
