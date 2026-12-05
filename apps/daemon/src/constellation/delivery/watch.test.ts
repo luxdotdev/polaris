@@ -1,0 +1,478 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import {
+  AttemptId,
+  CommandId,
+  ConstellationEvent,
+  ConstellationQuestion,
+  ConstellationSettings,
+  DomainEvent,
+  MessageTarget,
+  PlanOperation,
+  SessionId,
+  SetConstellationStateAction,
+  TurnItem,
+  TurnTrigger,
+  WorkerPlacement,
+  Workspace,
+  watchTriggered,
+} from "@polaris/protocol";
+import { Clock, Effect, Predicate } from "effect";
+import { TestClock } from "effect/testing";
+import { A, AT, C, CID, B, WS, report, task } from "../../engine/constellation.testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { GraphDecision } from "../decision.ts";
+import { navigatorLeadId } from "../navigator/index.ts";
+import { Constellations } from "../service.ts";
+import { ConstellationDelivery } from "./index.ts";
+import { journalContext } from "./journal.ts";
+import { finish, send, session, setup, signal, wait, world, WORKER } from "./testing.ts";
+
+const NAV = SessionId.make("navigator");
+
+const LEAD = navigatorLeadId(CID);
+
+const user = { kind: "user" as const };
+
+const commandId = () => CommandId.make(crypto.randomUUID());
+
+/** The Clock's time, as the graph's commands read it. */
+const clock = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+
+/** A Constellation the Navigator started: its Lead is working on the brief. */
+const navigated = Effect.gen(function* () {
+  // Session commits read the wall clock; start the Clock the graph reads beside it.
+  yield* TestClock.setTime(Date.now());
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.WorkspaceRegistered.make({
+          workspace: new Workspace({
+            id: WS,
+            path: "/tmp",
+            name: "test",
+            isGitRepo: true,
+            worktreeRoot: "/tmp/trees",
+            hidden: false,
+            registeredAt: AT,
+          }),
+        }),
+        ...[NAV, WORKER].map((id) =>
+          DomainEvent.cases.SessionCreated.make({ session: session(id) })
+        ),
+      ]),
+  });
+  yield* (yield* Constellations).command(
+    { kind: "session", sessionId: NAV },
+    commandId(),
+    C.Plan.make({
+      constellationId: CID,
+      start: {
+        workspaceId: WS,
+        name: "Build",
+        leadSessionId: NAV,
+        settings: new ConstellationSettings({ navigator: true }),
+      },
+      operations: [],
+    })
+  );
+});
+
+/** The Lead's working Turn says `text` and ends. */
+const leadEnds = Effect.fnUntraced(function* (text: string) {
+  const store = yield* EventStore;
+  const turn = (yield* store.model).sessions.get(LEAD)!.turns.find((t) => t.status === "working")!;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: LEAD,
+          turnId: turn.id,
+          subagentId: null,
+          item: TurnItem.cases.AssistantMessage.make({ id: crypto.randomUUID(), text }),
+        }),
+      ]),
+  });
+  yield* finish(LEAD, "completed", yield* clock);
+
+  return turn.id;
+});
+
+const leadTurn = Effect.fnUntraced(function* (text: string) {
+  yield* send(LEAD, "Continue");
+
+  return yield* leadEnds(text);
+});
+
+/** The Navigator's message to the Lead, as its tool will commit it. */
+const navigatorTells = Effect.fnUntraced(function* (text: string) {
+  const store = yield* EventStore;
+  const at = yield* clock;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) => {
+      const d = new GraphDecision(
+        model.constellations.get(CID)!,
+        journalContext(model.constellations.get(CID)!, at)
+      );
+
+      const fields = d.fields();
+      d.emit(
+        ConstellationEvent.cases.OperatorMessageSent.make({
+          ...fields,
+          id: `${CID}:${fields.revision}:message`,
+          authority: "conversation",
+          target: MessageTarget.cases.Lead.make({}),
+          text,
+          questionId: null,
+          actor: null,
+          by: "navigator",
+        })
+      );
+
+      return Effect.succeed(d.events);
+    },
+  });
+});
+
+const watchTurns = (w: ReturnType<typeof world>) =>
+  w.turns.filter((t) => t.sessionId === NAV && watchTriggered(t.trigger));
+
+const leadTurns = (w: ReturnType<typeof world>) => w.turns.filter((t) => t.sessionId === LEAD);
+
+const record = Effect.gen(function* () {
+  return (yield* (yield* EventStore).model).constellations.get(CID)!;
+});
+
+/** The first watch, delivered and ended, so a test starts from a Navigator that has caught up. */
+const caughtUp = Effect.fnUntraced(function* (w: ReturnType<typeof world>) {
+  yield* navigated;
+  const delivery = yield* ConstellationDelivery;
+  yield* delivery.start();
+  yield* leadEnds("Planned.");
+  yield* delivery.flush();
+  yield* TestClock.adjust(2000);
+  yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
+  yield* finish(NAV, "completed", yield* clock);
+  yield* delivery.flush();
+
+  return delivery;
+});
+
+test("several Lead Turns that end inside the window reach the Navigator as one Watch Turn", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* navigated;
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      const attached = (yield* record).watch!.revision;
+      const first = yield* leadEnds("I planned three Tasks.");
+      yield* delivery.flush();
+      yield* TestClock.adjust(1500);
+      // A second Turn ending inside the window restarts the debounce.
+      const second = yield* leadTurn("Which database should the importer use?");
+      yield* delivery.flush();
+      yield* TestClock.adjust(1999);
+      expect(watchTurns(w)).toHaveLength(0);
+      yield* TestClock.adjust(1);
+      yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
+      const turn = watchTurns(w)[0]!;
+
+      expect(turn.trigger).toEqual(
+        TurnTrigger.cases.WatchTurn.make({
+          constellationId: CID,
+          leadTurnIds: [first, second],
+          sinceRevision: attached,
+        })
+      );
+      expect(turn.prompt).toContain("the Lead ended 2 Turns");
+      expect(turn.prompt).toContain(
+        "The Lead's last message:\nWhich database should the importer use?"
+      );
+      expect(turn.prompt).toContain(`changes since revision ${attached}`);
+      expect(turn.prompt).not.toContain("I planned three Tasks.");
+
+      const watched = (yield* (yield* EventStore).readConstellationEvents({
+        constellationId: CID,
+        after: 0,
+        upTo: Number.MAX_SAFE_INTEGER,
+      })).flatMap((e) => (Predicate.isTagged(e.event, "NavigatorWatched") ? [e.event] : []));
+
+      expect(watched).toHaveLength(1);
+      expect(watched[0]).toMatchObject({
+        navigatorSessionId: NAV,
+        turnId: turn.id,
+        leadTurnIds: [first, second],
+        steered: false,
+      });
+      yield* delivery.flush();
+      yield* TestClock.adjust(60000);
+      expect(watchTurns(w)).toHaveLength(1);
+      expect(yield* delivery.pendingTimers).toBe(0);
+    })
+  );
+});
+
+test("a working Navigator hears the Lead's Turn inside its own, recorded as steered", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* navigated;
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      yield* send(NAV, "What is the Lead doing?");
+      yield* signal(NAV, { type: "harness.opened" });
+      const working = (yield* (yield* EventStore).model).sessions.get(NAV)!.turns.at(-1)!;
+      const ended = yield* leadEnds("Dispatched A.");
+      yield* delivery.flush();
+      yield* TestClock.adjust(2000);
+      yield* wait(() => Effect.succeed(w.steers.length === 1));
+      expect(w.steers[0]).toContain("This update arrived during your Turn.");
+      expect(w.steers[0]).toContain("The Lead's last message:\nDispatched A.");
+      expect(watchTurns(w)).toHaveLength(0);
+      expect((yield* record).watch!.watched).toEqual(new Set([ended]));
+
+      const watched = (yield* (yield* EventStore).readConstellationEvents({
+        constellationId: CID,
+        after: 0,
+        upTo: Number.MAX_SAFE_INTEGER,
+      })).findLast((e) => Predicate.isTagged(e.event, "NavigatorWatched"))?.event;
+
+      expect(watched).toMatchObject({ turnId: working.id, steered: true });
+    })
+  );
+});
+
+const away = {
+  Dormant: signal(NAV, { type: "daemon.recover", cause: "restart", at: AT }),
+  "in Needs You": Effect.gen(function* () {
+    yield* send(NAV, "Hold on");
+    yield* signal(NAV, { type: "daemon.recover", cause: "restart", at: AT });
+  }),
+};
+
+for (const [state, leave] of Object.entries(away))
+  test(`a Navigator that is ${state} is not woken; it catches up with one Watch Turn when it returns`, async () => {
+    const w = world(":memory:", { canSteer: false });
+    await w.run(
+      Effect.gen(function* () {
+        yield* navigated;
+        const delivery = yield* ConstellationDelivery;
+        yield* delivery.start();
+        yield* leave;
+        const first = yield* leadEnds("Planned.");
+        yield* delivery.flush();
+        yield* TestClock.adjust(30000);
+        const second = yield* leadTurn("Dispatched.");
+        yield* delivery.flush();
+        yield* TestClock.adjust(30000);
+        expect(w.turns.filter((t) => t.sessionId === NAV)).toHaveLength(0);
+
+        // The user comes back: their Turn runs first, then the one coalesced wake.
+        yield* send(NAV, "Back");
+        yield* delivery.flush();
+        expect(watchTurns(w)).toHaveLength(0);
+        yield* finish(NAV, "completed", yield* clock);
+        yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
+        expect(watchTurns(w)[0]!.trigger).toMatchObject({ leadTurnIds: [first, second] });
+
+        // A later return with nothing pending wakes no one.
+        yield* finish(NAV, "completed", yield* clock);
+        yield* send(NAV, "Thanks");
+        yield* finish(NAV, "completed", yield* clock);
+        yield* delivery.flush();
+        yield* TestClock.adjust(60000);
+        expect(watchTurns(w)).toHaveLength(1);
+        expect(yield* delivery.pendingTimers).toBe(0);
+      })
+    );
+  });
+
+test("a released Navigator is never woken, even for a Lead Turn that ended before the release", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* navigated;
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      yield* leadEnds("Nothing left to do.");
+      yield* delivery.flush();
+
+      for (const action of [
+        SetConstellationStateAction.cases.Resume.make({}),
+        SetConstellationStateAction.cases.Complete.make({}),
+      ])
+        yield* (yield* Constellations).command(
+          user,
+          commandId(),
+          C.SetState.make({ constellationId: CID, action })
+        );
+      expect((yield* record).graph.navigatorSessionId).toBeNull();
+      yield* delivery.flush();
+      yield* leadTurn("One more thing.");
+      yield* delivery.flush();
+      yield* TestClock.adjust(60000);
+      expect(w.turns.filter((t) => t.sessionId === NAV)).toHaveLength(0);
+      expect(yield* delivery.pendingTimers).toBe(0);
+    })
+  );
+});
+
+test("a restart re-derives the window from the log and delivers the Lead Turn that ended before it", async () => {
+  const dir = newTempDir("watch-restart-");
+  const file = join(dir, "state.sqlite");
+
+  try {
+    let ended = "";
+    await world(file).run(
+      Effect.gen(function* () {
+        yield* navigated;
+        yield* (yield* ConstellationDelivery).start();
+        ended = yield* leadEnds("Planned before the restart.");
+        yield* (yield* ConstellationDelivery).flush();
+        yield* TestClock.adjust(1000);
+      })
+    );
+
+    const restarted = world(file);
+    await restarted.run(
+      Effect.gen(function* () {
+        const delivery = yield* ConstellationDelivery;
+        yield* delivery.start();
+        expect(watchTurns(restarted)).toHaveLength(0);
+        yield* TestClock.adjust(2000);
+        yield* wait(() => Effect.succeed(watchTurns(restarted).length === 1));
+        expect(watchTurns(restarted)[0]!.trigger).toMatchObject({ leadTurnIds: [ended] });
+        expect(watchTurns(restarted)[0]!.prompt).toContain("Planned before the restart.");
+      })
+    );
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test("the Lead's reply to a Navigator message wakes no one unless the graph changed during it", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      const delivery = yield* caughtUp(w);
+      yield* navigatorTells("Use Postgres.");
+      yield* wait(() => Effect.succeed(leadTurns(w).length === 2));
+      expect(leadTurns(w)[1]!.prompt).toContain("Use Postgres.");
+      yield* leadEnds("Understood.");
+      yield* delivery.flush();
+      yield* TestClock.adjust(60000);
+      expect(watchTurns(w)).toHaveLength(1);
+      expect(yield* delivery.pendingTimers).toBe(0);
+
+      // The same exchange, but the Lead plans a Task during its Turn: the Navigator hears of it.
+      yield* navigatorTells("Add the migration.");
+      yield* wait(() => Effect.succeed(leadTurns(w).length === 3));
+      yield* (yield* Constellations).command(
+        { kind: "session", sessionId: LEAD },
+        commandId(),
+        C.Plan.make({
+          constellationId: CID,
+          operations: [PlanOperation.cases.Add.make({ task: task(B) })],
+        })
+      );
+      const changed = yield* leadEnds("Added B.");
+      yield* delivery.flush();
+      yield* TestClock.adjust(2000);
+      yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
+      expect(watchTurns(w)[1]!.trigger).toMatchObject({ leadTurnIds: [changed] });
+      expect(watchTurns(w)[1]!.prompt).toContain("Added B.");
+    })
+  );
+});
+
+test("a Worker's question to the user wakes the Navigator with no Lead Turn, and never the Lead", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      const delivery = yield* caughtUp(w);
+      const graphs = yield* Constellations;
+      yield* graphs.command(
+        { kind: "session", sessionId: LEAD },
+        commandId(),
+        C.Plan.make({
+          constellationId: CID,
+          operations: [PlanOperation.cases.Add.make({ task: task(A) })],
+        })
+      );
+      yield* graphs.command(
+        { kind: "session", sessionId: LEAD },
+        commandId(),
+        C.Dispatch.make({
+          constellationId: CID,
+          tasks: [
+            { taskId: A, worker: WorkerPlacement.cases.Existing.make({ sessionId: WORKER }) },
+          ],
+        })
+      );
+      yield* delivery.flush();
+      yield* TestClock.adjust(60000);
+      // Graph changes alone arm nothing.
+      expect(watchTurns(w)).toHaveLength(1);
+      const leadBefore = leadTurns(w).length;
+      yield* graphs.command(
+        { kind: "session", sessionId: WORKER },
+        commandId(),
+        C.WorkerAsk.make({
+          constellationId: CID,
+          attemptId: AttemptId.make("a1"),
+          question: new ConstellationQuestion({
+            id: "base",
+            text: "Which base branch?",
+            to: "user",
+            blocking: true,
+          }),
+        })
+      );
+      // Blocking: no debounce.
+      yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
+      const turn = watchTurns(w)[1]!;
+      expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
+      expect(turn.prompt).toContain("Build · a question for the user");
+      expect(turn.prompt).toContain(
+        "Questions waiting on the user:\nA asks (questionId base, blocking): Which base branch?"
+      );
+      yield* finish(NAV, "completed", yield* clock);
+      yield* delivery.flush();
+      yield* TestClock.adjust(60000);
+      expect(watchTurns(w)).toHaveLength(2);
+      expect(leadTurns(w)).toHaveLength(leadBefore);
+    })
+  );
+});
+
+test("a Lead digest Turn carries the ConstellationDigest trigger", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      yield* (yield* Constellations).command(
+        { kind: "session", sessionId: WORKER },
+        commandId(),
+        C.WorkerClaim.make({
+          constellationId: CID,
+          attemptId: AttemptId.make("a1"),
+          claim: report(),
+        })
+      );
+      yield* delivery.flush();
+      yield* TestClock.adjust(2000);
+      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      expect(w.turns[0]!.trigger).toEqual(
+        TurnTrigger.cases.ConstellationDigest.make({ constellationId: CID })
+      );
+    })
+  );
+});
