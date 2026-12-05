@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { HostResource, ResourceLease } from "./constellation/domain.ts";
+import { NotGranted } from "./extensions.ts";
 import { CommandId, SessionId } from "./ids.ts";
 
 const positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -46,8 +47,20 @@ export const RemoveHostResource = Rpc.make("host.resources.remove", {
   payload: { commandId: CommandId, name: Schema.NonEmptyString },
 });
 
+/**
+ * What `polaris lease` calls. Any local process may, an Agent Session's too (ADR 0119); a
+ * refusal from another gate still decodes, so the CLI shows its reason (ENG-1079).
+ */
+export const PROCESS_LEASE_RPCS: ReadonlySet<string> = new Set([
+  "host.resources.acquire",
+  "host.resources.release",
+]);
+
+const leaseError = Schema.Union([ResourceError, NotGranted]);
+
 export const ReleaseHostResource = Rpc.make("host.resources.release", {
-  ...mutation,
+  success: HostResourcesSnapshot,
+  error: leaseError,
   payload: { commandId: CommandId, leaseId: Schema.NonEmptyString },
 });
 
@@ -58,7 +71,7 @@ export const SetHostWorkerCap = Rpc.make("host.workers.setCap", {
 
 export const AcquireHostResource = Rpc.make("host.resources.acquire", {
   success: ResourceLease,
-  error: ResourceError,
+  error: leaseError,
   payload: {
     requestId: Schema.NonEmptyString,
     name: Schema.NonEmptyString,
