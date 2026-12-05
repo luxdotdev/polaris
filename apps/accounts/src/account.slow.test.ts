@@ -318,3 +318,16 @@ describe("the device's sign-in handoff (RFC 8252)", () => {
     expect(skipped.headers.get("location")).toBeNull();
   });
 });
+
+test("without MCP_RESOURCES there is no MCP OAuth and no Remote Agents API", async () => {
+  const { token } = await accounts.signIn(alex);
+
+  const paths = [
+    "/.well-known/oauth-authorization-server",
+    "/oauth/consent",
+    "/remote-agents",
+    "/v1/remote-agents",
+  ];
+
+  for (const path of paths) expect((await accounts.call("GET", path, { token })).status).toBe(404);
+});

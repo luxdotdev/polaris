@@ -9,6 +9,7 @@ import {
   revokeShare,
 } from "../invites/index.ts";
 import { findByLogin, findPerson, me, setCommitEmail, toPerson } from "../people/index.ts";
+import { registrationToken, remoteAgents, revokeRemoteAgent } from "../remoteAgents/index.ts";
 import { Accounts, store } from "../server/services.ts";
 import { exchangeCode } from "../signIn/index.ts";
 import { signStatement } from "../statements/index.ts";
@@ -151,9 +152,27 @@ const SharesHandlers = HttpApiBuilder.group(AccountsApi, "shares", (handlers) =>
     )
 );
 
+const RemoteAgentsHandlers = HttpApiBuilder.group(AccountsApi, "remoteAgents", (handlers) =>
+  handlers
+    .handle("list", () =>
+      Effect.flatMap(CurrentPerson, (p) => remoteAgents(p.personId)).pipe(Effect.orDie)
+    )
+    .handle("revoke", ({ params }) =>
+      Effect.flatMap(CurrentPerson, (p) => revokeRemoteAgent(p.personId, params.agentId)).pipe(
+        Effect.catchTag("StoreError", Effect.die)
+      )
+    )
+    .handle("registration", ({ payload }) =>
+      Effect.flatMap(CurrentPerson, (p) => registrationToken(p.personId, payload.resource)).pipe(
+        Effect.catchTag("StoreError", Effect.die)
+      )
+    )
+);
+
 export const HandlersLive = Layer.mergeAll(
   SignInHandlers,
   AccountHandlers,
   InvitesHandlers,
-  SharesHandlers
+  SharesHandlers,
+  RemoteAgentsHandlers
 ).pipe(Layer.provide([SessionAuthLive, CapabilityAuthLive]));

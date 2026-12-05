@@ -54,6 +54,7 @@ import { ConnectionDevice, deviceOf } from "../linkedDevices/connection.ts";
 import {
   DeviceConnections,
   type LinkTiming,
+  GatewayPeer,
   type RelayGuests,
   RelayRoute,
 } from "../linkedDevices/route.ts";
@@ -64,6 +65,8 @@ import {
   teammateOf,
 } from "../shares/connection.ts";
 import { shareGateFor } from "../shares/gate.ts";
+import { RemoteAgentRoute } from "../remoteAgents/route.ts";
+import type { Fetch } from "../shares/jwks.ts";
 import { Shares, type SharesOptions } from "../shares/service.ts";
 import type { ShareNotifications } from "../shares/notifications.ts";
 import { lazyShares } from "./lazyShares.ts";
@@ -138,6 +141,8 @@ export interface ServeOptions<ROut, E, RIn> {
   readonly onPhase?: (phase: string) => void;
   /** Where the Host's relay keys live; defaults to `HostSecrets.layer` (tests use memory). */
   readonly secrets?: Layer.Layer<HostSecrets>;
+  /** For tests: the issuer's HTTP and the clock Remote Agents' tokens are checked with. */
+  readonly remoteAgents?: { readonly fetch?: Fetch; readonly now?: () => number } | undefined;
   /** For tests: link lifetime and a hold on link completion (`RelayRoute`). */
   readonly relayLinks?: LinkTiming | undefined;
   /** The relay a Host without one stored dials; Polaris Cloud's. Tests give a local relay. */
@@ -225,6 +230,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
       | HostPresence
       | Shares
       | RelayGuests
+      | GatewayPeer
+      | RemoteAgentRoute
       | Pairings
       | ShareNotifications
       | TeammateConnections
@@ -331,32 +338,39 @@ export const startServer = <ROut = never, E = never, RIn = never>(
       )
     );
 
-    const relayRoute = RelayRoute.layer({
-      root,
-      hostInfo,
-      links: options.relayLinks,
-      defaultUrl: options.relayDefaultUrl,
-    }).pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          shareServices,
-          LinkedDevices.layer(join(root, "linked-devices.sqlite")).pipe(
-            Layer.catchTag("LinkedDeviceStoreError", (error) =>
-              Layer.effect(
-                LinkedDevices,
-                Effect.fail(new ServiceError({ service: "transport", message: error.message }))
-              )
-            )
-          ),
-          hostSecrets,
-          Layer.succeed(HostPresence)(presence),
-          Layer.succeed(DeviceConnections)({
-            serve: (session, device) =>
-              serveDevice === null ? session.close : serveDevice(session, device),
+    const relayRoute = RemoteAgentRoute.layer({ root, hostInfo, ...options.remoteAgents })
+      .pipe(
+        Layer.provideMerge(
+          RelayRoute.layer({
+            root,
+            hostInfo,
+            links: options.relayLinks,
+            defaultUrl: options.relayDefaultUrl,
           })
-        )
+        ),
+        Layer.provideMerge(GatewayPeer.layer)
       )
-    );
+      .pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            shareServices,
+            LinkedDevices.layer(join(root, "linked-devices.sqlite")).pipe(
+              Layer.catchTag("LinkedDeviceStoreError", (error) =>
+                Layer.effect(
+                  LinkedDevices,
+                  Effect.fail(new ServiceError({ service: "transport", message: error.message }))
+                )
+              )
+            ),
+            hostSecrets,
+            Layer.succeed(HostPresence)(presence),
+            Layer.succeed(DeviceConnections)({
+              serve: (session, device) =>
+                serveDevice === null ? session.close : serveDevice(session, device),
+            })
+          )
+        )
+      );
 
     const pairingStore = Pairings.layer(join(root, "extensions.sqlite")).pipe(
       Layer.catchTag("PairingStoreError", (error) =>

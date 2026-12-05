@@ -2,11 +2,12 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { bearer } from "better-auth/plugins/bearer";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { jwt } from "better-auth/plugins/jwt";
+import { type JwtOptions, jwt } from "better-auth/plugins/jwt";
 import { Redacted } from "effect";
 import type { AccountsConfig } from "../config.ts";
-import type { Database } from "../db/index.ts";
-import * as schema from "../db/schema.ts";
+import { type Database, schema } from "../db/index.ts";
+import { mcpPlugins, remoteAgentAccounts } from "../remoteAgents/plugin.ts";
+import { type MetadataFetch, metadataTransport } from "../remoteAgents/transport.ts";
 import { githubHost, githubProvider } from "./github.ts";
 
 /** Where Better Auth's routes live; the JWKS is `{origin}${AUTH_BASE_PATH}/jwks`. */
@@ -17,7 +18,23 @@ export const STATEMENT_TTL = "15m";
 
 const DAY = 60 * 60 * 24;
 
-export const authFor = (config: AccountsConfig, db: Database) =>
+/** Statements and Remote Agents' tokens are signed with the same Ed25519 JWKS. */
+const jwtOptions = (config: AccountsConfig): JwtOptions => ({
+  disableSettingJwtHeader: true,
+  jwks: {
+    keyPairConfig: { alg: "EdDSA", crv: "Ed25519" },
+    rotationInterval: 30 * DAY,
+    gracePeriod: 7 * DAY,
+  },
+  jwt: { issuer: config.origin, audience: config.origin, expirationTime: STATEMENT_TTL },
+});
+
+export interface AuthOptions {
+  /** How client metadata documents are fetched; tests stand in for the internet here. */
+  readonly fetchClientMetadata?: MetadataFetch;
+}
+
+export const authFor = (config: AccountsConfig, db: Database, options: AuthOptions = {}) =>
   betterAuth({
     appName: "Polaris",
     baseURL: config.origin,
@@ -42,16 +59,10 @@ export const authFor = (config: AccountsConfig, db: Database) =>
     plugins: [
       githubHost(config.github, db),
       bearer(),
-      jwt({
-        disableSettingJwtHeader: true,
-        jwks: {
-          keyPairConfig: { alg: "EdDSA", crv: "Ed25519" },
-          rotationInterval: 30 * DAY,
-          gracePeriod: 7 * DAY,
-        },
-        jwt: { issuer: config.origin, audience: config.origin, expirationTime: STATEMENT_TTL },
-      }),
+      jwt(jwtOptions(config)),
       deviceAuthorization({ verificationUri: "/device", expiresIn: "15m", interval: "5s" }),
+      remoteAgentAccounts(db, jwtOptions(config)),
+      ...mcpPlugins(config, db, options.fetchClientMetadata ?? metadataTransport()),
     ],
   });
 

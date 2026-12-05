@@ -3,15 +3,21 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { AccountsApi } from "../api/definition.ts";
 import { HandlersLive } from "../api/handlers.ts";
-import { AUTH_BASE_PATH, authFor } from "../auth/index.ts";
+import { AUTH_BASE_PATH, type AuthOptions, authFor } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
+import { remoteAgentPages } from "../remoteAgents/pages.ts";
 import { pages } from "./pages.ts";
 import { Accounts, ShareChanges } from "./services.ts";
 
-/** One Account Server: Better Auth under `/api/auth`, the sign-in pages, and the `/v1` API. */
-export const accountServer = (config: AccountsConfig, db: Database) => {
-  const auth = authFor(config, db);
+const METADATA_PATH = "/.well-known/oauth-authorization-server";
+
+/** RFC 8414 metadata: Better Auth serves the root path; the path-inserted one answers the same. */
+const AUTHORIZATION_SERVER_METADATA = new Set([METADATA_PATH, `${METADATA_PATH}${AUTH_BASE_PATH}`]);
+
+/** One Account Server: Better Auth under `/api/auth`, the browser pages, and the `/v1` API. */
+export const accountServer = (config: AccountsConfig, db: Database, options: AuthOptions = {}) => {
+  const auth = authFor(config, db, options);
 
   const services = Context.make(Accounts, { config, db, auth }).pipe(
     Context.add(ShareChanges, ShareChanges.make())
@@ -24,6 +30,8 @@ export const accountServer = (config: AccountsConfig, db: Database) => {
 
   const api = HttpRouter.toWebHandler(routes);
   const page = pages(config, auth, db);
+  const remoteOn = config.mcpResources.length > 0;
+  const remotePage = remoteAgentPages(config, auth, db);
 
   const fetch = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -33,7 +41,15 @@ export const accountServer = (config: AccountsConfig, db: Database) => {
 
     if (path === "/healthz") return new Response("ok");
 
-    return (await page(request)) ?? api.handler(request, services);
+    if (remoteOn && AUTHORIZATION_SERVER_METADATA.has(path))
+      return auth.handler(new Request(new URL(METADATA_PATH, request.url).toString(), request));
+
+    if (!remoteOn && path.startsWith("/v1/remote-agents"))
+      return new Response("Not Found", { status: 404 });
+
+    const answered = (await page(request)) ?? (remoteOn ? await remotePage(request) : undefined);
+
+    return answered ?? api.handler(request, services);
   };
 
   return { fetch, auth, dispose: api.dispose };

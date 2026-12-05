@@ -104,10 +104,67 @@ export class RelayGuests extends Context.Service<
   }
 >()("polaris/daemon/linkedDevices/RelayGuests") {}
 
+/** The Polaris Gateway's end of its Host link: where it dials from and the key it proves. */
+export interface GatewayLink {
+  readonly relayAddress: RelayAddress;
+  readonly noiseKey: string;
+}
+
+/**
+ * The Polaris Gateway as a relay peer while Remote Agents are on (ADR 0124,
+ * `../remoteAgents/`): the route keeps its socket open for it even with the Relay route off.
+ */
+export class GatewayPeer extends Context.Service<
+  GatewayPeer,
+  {
+    /** The link to list and admit; null while Remote Agents are off. */
+    readonly current: () => GatewayLink | null;
+    readonly set: (link: GatewayLink | null) => void;
+    readonly serve: (session: DeviceSession) => void;
+    /** Who serves the gateway's sessions; until set, they are ended. */
+    readonly setServe: (serve: (session: DeviceSession) => void) => void;
+    /** Calls `listener` whenever `current` changes; returns the unsubscribe. */
+    readonly watch: (listener: () => void) => () => void;
+  }
+>()("polaris/daemon/linkedDevices/GatewayPeer") {
+  static readonly layer = Layer.sync(GatewayPeer, () => {
+    let current: GatewayLink | null = null;
+    let serve = (session: DeviceSession) => session.end();
+    const listeners = new Set<() => void>();
+
+    return GatewayPeer.of({
+      current: () => current,
+      set: (link) => {
+        current = link;
+        listeners.forEach((listener) => listener());
+      },
+      serve: (session) => serve(session),
+      setServe: (next) => {
+        serve = next;
+      },
+      watch: (listener) => {
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+      },
+    });
+  });
+}
+
+/** The Host's relay identity and socket, as Remote Agents' route reports them. */
+export interface RelayLinkInfo {
+  readonly address: RelayAddress;
+  readonly noiseKey: string;
+  readonly url: string;
+  readonly connected: boolean;
+}
+
 export class RelayRoute extends Context.Service<
   RelayRoute,
   {
     readonly status: Effect.Effect<RelayRouteStatus, RelayRouteError>;
+    /** The Host's relay keys, the relay it dials and whether its socket is up, either route on. */
+    readonly linkInfo: Effect.Effect<RelayLinkInfo, RelayRouteError>;
     /** Without `url`, the stored relay, or the default (Polaris Cloud's) when none is stored. */
     readonly enable: (url?: string) => Effect.Effect<RelayRouteStatus, RelayRouteError>;
     /** Stores `url`, or null for the default, without turning the route on. */
@@ -201,6 +258,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   const secrets = yield* HostSecrets;
   const connections = yield* DeviceConnections;
   const guests = Option.getOrNull(yield* Effect.serviceOption(RelayGuests));
+  const gateway = Option.getOrNull(yield* Effect.serviceOption(GatewayPeer));
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const links = new Map<string, OpenLink>();
@@ -331,13 +389,23 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       );
     });
 
-  const peers = (): ReadonlyArray<RelayAddress> => [
-    ...new Set([
-      ...store.linked().map((device) => device.relayAddress),
-      ...(guests?.peers() ?? []),
-      ...[...links.values()].flatMap((open) => (open.listed ? [open.address] : [])),
-    ]),
-  ];
+  // The socket runs while either route is on; each route lists and admits only its own peers.
+  const wanted = () => setting.enabled || gateway?.current() != null;
+
+  const routePeers = (): ReadonlyArray<RelayAddress> =>
+    setting.enabled
+      ? [
+          ...store.linked().map((device) => device.relayAddress),
+          ...(guests?.peers() ?? []),
+          ...[...links.values()].flatMap((open) => (open.listed ? [open.address] : [])),
+        ]
+      : [];
+
+  const peers = (): ReadonlyArray<RelayAddress> => {
+    const link = gateway?.current();
+
+    return [...new Set([...routePeers(), ...(link == null ? [] : [link.relayAddress])])];
+  };
 
   const log = (message: string) => runFork(Effect.logInfo(`relay route: ${message}`));
 
@@ -384,6 +452,17 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   };
 
   const admit = (source: RelayAddress, deviceKey: Uint8Array, payload: Uint8Array): Admission => {
+    const gatewayLink = gateway?.current();
+
+    // The gateway's link key, from the address stored with it (ADR 0124).
+    if (
+      gatewayLink != null &&
+      gatewayLink.relayAddress === source &&
+      gatewayLink.noiseKey === toBase64Url(deviceKey)
+    )
+      return { kind: "gateway" };
+
+    if (!setting.enabled) return null;
     const open = [...links.values()].find((candidate) => candidate.address === source);
 
     if (open !== undefined) return admitLink(open, deviceKey, payload);
@@ -432,7 +511,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
     link?.stop();
     link = null;
 
-    if (!setting.enabled) return;
+    if (!wanted()) return;
     const loaded = yield* keys;
     const { RelayLink } = yield* Effect.promise(() => import("./link.ts"));
 
@@ -444,6 +523,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       admit,
       serve,
       serveGuest: guests?.serve,
+      serveGateway: gateway?.serve,
       ended,
       onConnectedChange: (connected) => {
         log(connected ? "connected" : "disconnected");
@@ -462,7 +542,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
     return new RelayRouteStatus({
       state: setting.enabled ? "on" : "off",
       url: relayUrl(),
-      connected: link?.connected ?? false,
+      connected: setting.enabled && (link?.connected ?? false),
       hostAddress: loaded.address,
       hostNoiseKey: toBase64Url(loaded.noise.publicKey),
     });
@@ -475,10 +555,28 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
     }).pipe(Effect.tap(() => Effect.sync(() => (setting = next))));
 
   const unwatchGuests = guests?.watch(() => link?.peersChanged());
+  let gatewayAddress = gateway?.current()?.relayAddress ?? null;
+
+  // Remote Agents turned on or off: open or close the socket, or list the new peers and cut the old.
+  const unwatchGateway = gateway?.watch(() => {
+    const previous = gatewayAddress;
+    gatewayAddress = gateway.current()?.relayAddress ?? null;
+
+    if (wanted() !== (link !== null)) {
+      runFork(Effect.catch(start, (error) => Effect.sync(() => log(error.message))));
+
+      return;
+    }
+
+    link?.peersChanged();
+
+    if (previous !== null) link?.drop(previous);
+  });
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       unwatchGuests?.();
+      unwatchGateway?.();
       link?.stop();
       link = null;
       links.forEach((open) => clearTimeout(open.timer));
@@ -486,7 +584,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   );
 
   // The route stays off, and the keys unread, until the user turns it on.
-  if (setting.enabled) yield* Effect.catch(start, (error) => Effect.sync(() => log(error.message)));
+  if (wanted()) yield* Effect.catch(start, (error) => Effect.sync(() => log(error.message)));
 
   const closeLink = (id: string) =>
     Effect.gen(function* () {
@@ -501,6 +599,12 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
 
   return RelayRoute.of({
     status,
+    linkInfo: Effect.map(keys, (loaded) => ({
+      address: loaded.address,
+      noiseKey: toBase64Url(loaded.noise.publicKey),
+      url: relayUrl(),
+      connected: link?.connected ?? false,
+    })),
     enable: (url) =>
       url === undefined || isRelayUrl(url)
         ? save({ enabled: true, url: url === undefined ? setting.url : stored(url) }).pipe(

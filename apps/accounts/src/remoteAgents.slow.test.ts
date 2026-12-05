@@ -1,0 +1,406 @@
+import { expect } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  GatewayRegistrationClaims,
+  REMOTE_AGENT_SCOPE,
+  REMOTE_AGENT_TOKEN_LIFETIME_S,
+  REMOTE_AGENT_TOKEN_TYP,
+  GATEWAY_REGISTRATION_LIFETIME_S,
+  GATEWAY_REGISTRATION_SCOPE,
+  RemoteAgentTokenClaims,
+} from "@polaris/protocol";
+import { Schema } from "effect";
+import { decodeJwt, decodeProtectedHeader } from "jose";
+import { challengeOf } from "./signIn/index.ts";
+import type { FakeGitHubUser } from "./testing/fakeGitHub.ts";
+import { type Accounts, randomNoiseKey, readJson, startAccounts } from "./testing/harness.ts";
+import { postgresSuite } from "./testing/postgresTests.ts";
+import {
+  CLAUDE_CONNECTOR,
+  SDK_CLIENT,
+  fakeInternet,
+  memoryProvider,
+  personBrowser,
+  startFakeGateway,
+} from "./testing/remoteAgents.ts";
+
+const { afterAll, beforeAll, test } = postgresSuite();
+
+const ada: FakeGitHubUser = {
+  id: 501,
+  login: "ada",
+  name: "Ada",
+  emails: [{ email: "ada@example.com", primary: true, verified: true }],
+};
+
+const grace: FakeGitHubUser = {
+  id: 502,
+  login: "grace",
+  name: "Grace",
+  emails: [{ email: "grace@example.com", primary: true, verified: true }],
+};
+
+const OTHER_GATEWAY = "https://mcp.other.example/mcp";
+
+const TokenResponse = Schema.Struct({
+  access_token: Schema.String,
+  refresh_token: Schema.optionalKey(Schema.String),
+});
+
+const RemoteAgents = Schema.Array(
+  Schema.Struct({
+    agentId: Schema.String,
+    clientId: Schema.String,
+    name: Schema.String,
+    resource: Schema.String,
+    lastUsedAt: Schema.NullOr(Schema.String),
+  })
+);
+
+const gateway = startFakeGateway();
+
+const internet = fakeInternet();
+
+let accounts: Accounts;
+
+beforeAll(async () => {
+  accounts = await startAccounts({
+    mcpResources: [gateway.resource, OTHER_GATEWAY],
+    fetchClientMetadata: internet.fetchClientMetadata,
+  });
+  gateway.trust(accounts.origin, REMOTE_AGENT_SCOPE);
+}, 60_000);
+
+afterAll(async () => {
+  await accounts.stop();
+  await gateway.stop();
+});
+
+const verifier = () =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+const browserFor = (user: FakeGitHubUser) => {
+  accounts.github.signInAs(user);
+
+  return personBrowser(accounts.origin, accounts.github.url);
+};
+
+/** Claude's authorization request, built by hand as Anthropic documents it. */
+const claudeAuthorization = (codeVerifier: string, resource = gateway.resource) => {
+  const url = new URL(`${accounts.origin}/api/auth/oauth2/authorize`);
+
+  const query = {
+    response_type: "code",
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: CLAUDE_CONNECTOR.redirect_uris[0],
+    code_challenge: challengeOf(codeVerifier),
+    code_challenge_method: "S256",
+    state: "claude",
+    scope: `${REMOTE_AGENT_SCOPE} offline_access`,
+    resource,
+  };
+
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+
+  return url.toString();
+};
+
+const tokenRequest = (form: Record<string, string>) =>
+  fetch(`${accounts.origin}/api/auth/oauth2/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+  });
+
+const refresh = (refreshToken: string, clientId = CLAUDE_CONNECTOR.client_id) =>
+  tokenRequest({
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId,
+    resource: gateway.resource,
+  });
+
+/** Connects Claude for the person `browser` is signed in as; returns its tokens. */
+const connectClaude = async (browser: ReturnType<typeof personBrowser>, resource?: string) => {
+  const codeVerifier = verifier();
+  const back = await browser.authorize(claudeAuthorization(codeVerifier, resource));
+  const code = new URL(back.url).searchParams.get("code");
+
+  if (code === null) throw new Error(`authorization ended at ${back.url}`);
+
+  const tokens = await tokenRequest({
+    grant_type: "authorization_code",
+    code,
+    code_verifier: codeVerifier,
+    client_id: CLAUDE_CONNECTOR.client_id,
+    redirect_uri: CLAUDE_CONNECTOR.redirect_uris[0],
+    ...(resource === undefined ? { resource: gateway.resource } : { resource }),
+  });
+
+  return { ...(await readJson(tokens, TokenResponse)), consentPage: back.consentPage };
+};
+
+const whoami = async (accessToken: string) => {
+  const client = new Client({ name: "test", version: "0.0.0" });
+
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(gateway.resource), {
+      requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
+    })
+  );
+
+  const result = await client.callTool({ name: "whoami", arguments: {} });
+  await client.close();
+
+  return JSON.stringify(result.content);
+};
+
+const signedInToken = async (user: FakeGitHubUser) => (await accounts.signIn(user)).token;
+
+test("an MCP SDK client signs in from the gateway's challenge and gets a token for the gateway only", async () => {
+  const sdk = memoryProvider();
+  const browser = browserFor(ada);
+
+  const first = new StreamableHTTPClientTransport(new URL(gateway.resource), {
+    authProvider: sdk.provider,
+  });
+
+  const started = await new Client({ name: "sdk", version: "0.0.0" }).connect(first).then(
+    () => "connected",
+    (error: Error) => error.constructor.name
+  );
+
+  expect(started).toBe("UnauthorizedError");
+  const back = await browser.authorize(sdk.state.authorizationUrl ?? "");
+  expect(back.consentPage).toContain("Connect Example agent to Polaris?");
+  expect(back.consentPage).toContain("agent.example.dev");
+  await first.finishAuth(new URL(back.url).searchParams.get("code") ?? "");
+
+  const access = sdk.state.tokens?.access_token ?? "";
+  const claims = Schema.decodeUnknownSync(RemoteAgentTokenClaims)(decodeJwt(access));
+  expect(decodeProtectedHeader(access).typ).toBe(REMOTE_AGENT_TOKEN_TYP);
+  expect(claims).toMatchObject({
+    iss: accounts.origin,
+    aud: gateway.resource,
+    azp: SDK_CLIENT.client_id,
+    client_name: SDK_CLIENT.client_name,
+  });
+  expect(claims.scope.split(" ").toSorted()).toEqual(["agent", "offline_access"]);
+  expect(claims.exp - (claims.iat ?? 0)).toBe(REMOTE_AGENT_TOKEN_LIFETIME_S);
+  expect(sdk.state.tokens?.refresh_token).toBeString();
+
+  const connected = new Client({ name: "sdk", version: "0.0.0" });
+  await connected.connect(
+    new StreamableHTTPClientTransport(new URL(gateway.resource), { authProvider: sdk.provider })
+  );
+  const who = await connected.callTool({ name: "whoami", arguments: {} });
+  await connected.close();
+  expect(JSON.stringify(who.content)).toContain(SDK_CLIENT.client_id);
+});
+
+test("the Account Server publishes RFC 8414 metadata for CIMD clients, at both paths", async () => {
+  const root = await (
+    await fetch(`${accounts.origin}/.well-known/oauth-authorization-server`)
+  ).json();
+
+  const inserted = await (
+    await fetch(`${accounts.origin}/.well-known/oauth-authorization-server/api/auth`)
+  ).json();
+
+  expect(root).toMatchObject({
+    issuer: accounts.origin,
+    client_id_metadata_document_supported: true,
+    code_challenge_methods_supported: ["S256"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+  });
+
+  const listed = Schema.decodeUnknownSync(
+    Schema.Struct({
+      scopes_supported: Schema.Array(Schema.String),
+      registration_endpoint: Schema.optionalKey(Schema.String),
+    })
+  )(root);
+
+  expect(listed.scopes_supported).toContain(REMOTE_AGENT_SCOPE);
+  expect(listed.scopes_supported).toContain("offline_access");
+  expect(listed.registration_endpoint).toBeUndefined();
+  expect(inserted).toEqual(root);
+});
+
+test("a token is issued for a second configured gateway, and never for an unknown one", async () => {
+  const other = await connectClaude(browserFor(grace), OTHER_GATEWAY);
+  expect(decodeJwt(other.access_token).aud).toBe(OTHER_GATEWAY);
+
+  const back = await browserFor(grace).authorize(
+    claudeAuthorization(verifier(), "https://evil.example/mcp")
+  );
+
+  expect(new URL(back.url).searchParams.get("code")).toBeNull();
+});
+
+test("the consent page names the client's real host, the signed-in person and the gateway", async () => {
+  const browser = browserFor(grace);
+  const landed = await browser.follow(claudeAuthorization(verifier()));
+  const page = await landed.response.text();
+
+  expect(new URL(landed.url).pathname).toBe("/oauth/consent");
+  expect(page).toContain("Connect Claude to Polaris?");
+  expect(page).toContain("From <strong>claude.ai</strong>");
+  expect(page).toContain("Signed in as @grace.");
+  expect(page).toContain(`<strong>${new URL(gateway.resource).host}</strong> can read`);
+
+  const forged = await browser.submit(
+    `/oauth/consent${new URL(landed.url).search}`,
+    "action=accept",
+    "https://attacker.example"
+  );
+
+  expect(forged.response.status).toBe(403);
+});
+
+test("revoking a Remote Agent stops its refresh, and the list shows it by client name until then", async () => {
+  const user: FakeGitHubUser = { ...ada, id: 503, login: "revoker" };
+  const tokens = await connectClaude(browserFor(user));
+  const session = await signedInToken(user);
+
+  const listed = await readJson(
+    await accounts.call("GET", "/v1/remote-agents", { token: session }),
+    RemoteAgents
+  );
+
+  expect(listed).toEqual([
+    expect.objectContaining({
+      clientId: CLAUDE_CONNECTOR.client_id,
+      name: "Claude",
+      resource: gateway.resource,
+    }),
+  ]);
+  expect(listed[0]?.lastUsedAt).toBeString();
+
+  const [agent] = listed;
+  const someoneElse = await signedInToken({ ...grace, id: 504, login: "someone" });
+
+  const theirs = await accounts.call("DELETE", `/v1/remote-agents/${agent?.agentId}`, {
+    token: someoneElse,
+  });
+
+  expect(theirs.status).toBe(404);
+  expect((await refresh(tokens.refresh_token ?? "")).status).toBe(200);
+
+  const revoked = await accounts.call("DELETE", `/v1/remote-agents/${agent?.agentId}`, {
+    token: session,
+  });
+
+  expect(revoked.status).toBe(204);
+
+  const after = await refresh(tokens.refresh_token ?? "");
+  expect(after.status).toBe(400);
+  expect(await after.json()).toMatchObject({ error: "invalid_grant" });
+  expect(
+    await (await accounts.call("GET", "/v1/remote-agents", { token: session })).json()
+  ).toEqual([]);
+  expect(
+    (await accounts.call("DELETE", `/v1/remote-agents/${agent?.agentId}`, { token: session }))
+      .status
+  ).toBe(404);
+});
+
+test("connecting again after a revoke asks for consent again", async () => {
+  const user: FakeGitHubUser = { ...ada, id: 505, login: "returner" };
+  const browser = browserFor(user);
+  await connectClaude(browser);
+  const again = await connectClaude(browser);
+  expect(again.consentPage).toBeNull();
+
+  const session = await signedInToken(user);
+
+  const [agent] = await readJson(
+    await accounts.call("GET", "/v1/remote-agents", { token: session }),
+    RemoteAgents
+  );
+
+  await accounts.call("DELETE", `/v1/remote-agents/${agent?.agentId}`, { token: session });
+  expect((await connectClaude(browser)).consentPage).toContain("Connect Claude to Polaris?");
+});
+
+test("the remote agents page lists agents and disconnects one", async () => {
+  const user: FakeGitHubUser = { ...ada, id: 506, login: "pager" };
+  const browser = browserFor(user);
+  const tokens = await connectClaude(browser);
+
+  const page = await browser.follow(`${accounts.origin}/remote-agents`);
+  const text = await page.response.text();
+  expect(text).toContain("<strong>Claude</strong>");
+  const agentId = /name="agent" value="([^"]+)"/.exec(text)?.[1] ?? "";
+
+  expect(
+    (await browser.submit("/remote-agents", `agent=${agentId}`, "https://x.example")).response
+      .status
+  ).toBe(403);
+  const after = await browser.submit("/remote-agents", `agent=${agentId}`);
+  expect(await after.response.text()).toContain("No remote agents are connected.");
+  expect((await refresh(tokens.refresh_token ?? "")).status).toBe(400);
+});
+
+test("signing out everywhere removes the person's Remote Agents", async () => {
+  const user: FakeGitHubUser = { ...ada, id: 507, login: "leaver" };
+  const browser = browserFor(user);
+  const tokens = await connectClaude(browser);
+
+  const out = await fetch(`${accounts.origin}/api/auth/revoke-sessions`, {
+    method: "POST",
+    headers: {
+      cookie: browser.jar.header(),
+      origin: accounts.origin,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+
+  expect(out.status).toBe(200);
+  expect((await refresh(tokens.refresh_token ?? "")).status).toBe(400);
+});
+
+test("a registration token is for one configured gateway, and no gateway admits it", async () => {
+  const session = await signedInToken({ ...grace, id: 508, login: "registrar" });
+
+  const response = await accounts.call("POST", "/v1/remote-agents/registration", {
+    token: session,
+    body: { resource: gateway.resource },
+  });
+
+  const { jwt } = await readJson(response, Schema.Struct({ jwt: Schema.String }));
+  const claims = Schema.decodeUnknownSync(GatewayRegistrationClaims)(decodeJwt(jwt));
+
+  expect(decodeProtectedHeader(jwt).typ).toBe("polaris-registration+jwt");
+  expect(claims).toMatchObject({
+    iss: accounts.origin,
+    aud: gateway.resource,
+    scope: GATEWAY_REGISTRATION_SCOPE,
+  });
+  expect(claims.exp - (claims.iat ?? 0)).toBe(GATEWAY_REGISTRATION_LIFETIME_S);
+  expect(await whoami(jwt).catch(() => "refused")).toBe("refused");
+
+  const unknown = await accounts.call("POST", "/v1/remote-agents/registration", {
+    token: session,
+    body: { resource: "https://mcp.evil.example/mcp" },
+  });
+
+  expect(unknown.status).toBe(400);
+  expect(await unknown.text()).toContain('"_tag":"InvalidResource"');
+});
+
+test("a statement is never accepted as a gateway token", async () => {
+  const session = await signedInToken({ ...grace, id: 509, login: "stater" });
+
+  const { jwt } = await readJson(
+    await accounts.call("POST", "/v1/statements", {
+      token: session,
+      body: { noiseKey: randomNoiseKey() },
+    }),
+    Schema.Struct({ jwt: Schema.String })
+  );
+
+  expect(await whoami(jwt).catch(() => "refused")).toBe("refused");
+});

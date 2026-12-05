@@ -21,13 +21,15 @@
     ]
   },
   "how-clients-reach-hosts": {
-    "hash": "1139de91325b6548",
+    "hash": "7d351dc117e72047",
     "questions": [
-      "how does the app connect to a remote server",
-      "does it use my ssh config",
-      "how does the phone connect to my machines",
-      "do i need to open a port",
-      "connect over ssh keys"
+      "how does the desktop app connect to my remote server",
+      "does polaris use my ssh config",
+      "how does the phone app talk to my mac",
+      "is claude on the web a client",
+      "ways to connect to a machine from polaris",
+      "do i need a relay to use polaris on my laptop",
+      "how does a cloud agent get to my computer"
     ]
   },
   "why-no-message-is-lost-or-repeated": {

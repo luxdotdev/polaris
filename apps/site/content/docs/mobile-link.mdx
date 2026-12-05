@@ -91,6 +91,8 @@ The following table lists what the relay can and cannot see:
 
 Notifications and Live Activity updates are sealed in the same way. Each host seals a notification with a key that only your phone holds. The relay and Apple's push service carry the sealed payload, and only the phone can open it. See [Answer from anywhere](/docs/mobile-attention).
 
+Remote agents are different: they reach your hosts through the Polaris Gateway, which can read their traffic, and then through the relay, which still cannot. See [Remote agents](/docs/remote-agents).
+
 ## Add the hosts of another Mac
 
 If another Mac knows other hosts, you can add those hosts to the same phone.

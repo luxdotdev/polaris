@@ -61,14 +61,16 @@
     ]
   },
   "what-the-polaris-relay-can-and-cannot-see": {
-    "hash": "86bf2e3763214b53",
+    "hash": "6346f4c1dad086cd",
     "questions": [
-      "privacy of the relay",
-      "can polaris see my prompts",
-      "are notifications encrypted",
-      "what metadata does the relay store",
-      "does apple push service see my notification text",
-      "is my code sent through the cloud"
+      "can the relay read my prompts",
+      "is my phone traffic end to end encrypted",
+      "what data does the polaris server see",
+      "are push notifications private",
+      "does the relay know my machine names",
+      "what metadata is logged when i use the mobile app",
+      "can apple read my notification text",
+      "privacy of using polaris from my iphone"
     ]
   },
   "add-the-hosts-of-another-mac": {

@@ -9,8 +9,11 @@ import {
   Sequence,
   SessionId,
   SessionStreamItem,
+  Starter,
 } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
+import { session } from "../push/push.testing.ts";
+import { patchSession } from "../store/patch.ts";
 import { actorSessionItemsFor } from "./actorCompat.ts";
 
 const phone = Actor.cases.LinkedDevice.make({
@@ -68,5 +71,51 @@ test("a Client with actor.linked-device sees the device", () => {
 
   if (rewrite === null) throw new Error("expected a rewrite: Teammates are still unknown to it");
   expect(actorIn(rewrite(resolved))).toEqual(encodeActor(phone));
-  expect(actorSessionItemsFor(["actor.linked-device", "actor.teammate"])).toBeNull();
+  expect(
+    actorSessionItemsFor(["actor.linked-device", "actor.teammate", "actor.remote-agent"])
+  ).toBeNull();
+});
+
+const agent = { clientId: "https://claude.test/oauth/client.json", name: "Claude" };
+
+const created = SessionStreamItem.cases.Event.make({
+  envelope: new EventEnvelope({
+    sequence: Sequence.make(4),
+    occurredAt: "2026-12-05T00:00:00.000Z",
+    commandId: null,
+    event: DomainEvent.cases.SessionCreated.make({
+      session: patchSession(session, { starter: Starter.cases.RemoteAgent.make(agent) }),
+      actor: Actor.cases.RemoteAgent.make(agent),
+      starter: Starter.cases.RemoteAgent.make(agent),
+    }),
+  }),
+});
+
+const createdIn = (item: SessionStreamItem) => {
+  if (
+    !Predicate.isTagged(item, "Event") ||
+    !Predicate.isTagged(item.envelope.event, "SessionCreated")
+  )
+    throw new Error("expected the created event");
+  const event = item.envelope.event;
+
+  return { actor: event.actor?._tag, starter: event.starter._tag, of: event.session.starter._tag };
+};
+
+test("a Client without actor.remote-agent reads a Remote Agent's session as started by the user", () => {
+  const old = actorSessionItemsFor(["actor.linked-device", "actor.teammate"]);
+
+  if (old === null) throw new Error("expected a rewrite: Remote Agents are unknown to it");
+  expect(createdIn(old(created))).toEqual({ actor: "Client", starter: "User", of: "User" });
+});
+
+test("a Client with actor.remote-agent sees who started it", () => {
+  const rewrite = actorSessionItemsFor(["actor.linked-device", "actor.remote-agent"]);
+
+  if (rewrite === null) throw new Error("expected a rewrite: Teammates are unknown to it");
+  expect(createdIn(rewrite(created))).toEqual({
+    actor: "RemoteAgent",
+    starter: "RemoteAgent",
+    of: "RemoteAgent",
+  });
 });

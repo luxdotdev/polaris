@@ -85,6 +85,7 @@ export const sameActor = (a: Actor, b: Actor): boolean =>
     Extension: (x) => Predicate.isTagged(b, "Extension") && b.pairingId === x.pairingId,
     LinkedDevice: (x) => Predicate.isTagged(b, "LinkedDevice") && b.deviceId === x.deviceId,
     Teammate: (x) => Predicate.isTagged(b, "Teammate") && b.personId === x.personId,
+    RemoteAgent: (x) => Predicate.isTagged(b, "RemoteAgent") && b.clientId === x.clientId,
   });
 
 /**
@@ -114,6 +115,7 @@ export const commentAuthorName = (author: Actor): string =>
     Extension: (a) => a.name,
     LinkedDevice: () => "the owner",
     Teammate: (a) => a.name,
+    RemoteAgent: (a) => a.name,
   });
 
 const anchorQuote = (anchor: CommentAnchor): string =>

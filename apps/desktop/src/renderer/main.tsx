@@ -170,6 +170,9 @@ const exposurePreview = location.hash.startsWith("#exposure/");
 // `#computer-use/<scene>`: computer use's cards on fixtures (features/computer-use/preview).
 const computerUsePreview = location.hash.startsWith("#computer-use/");
 
+// `#remote-agents/states`: the Remote agents row in every state (features/machines/remoteAgents/preview).
+const remoteAgentsPreview = location.hash.startsWith("#remote-agents/");
+
 // `#settings/<scene>`: Settings on worst-case fixtures (features/settings/preview).
 const settingsPreview = location.hash.startsWith("#settings/");
 
@@ -336,6 +339,10 @@ if (root !== null && preview) {
 } else if (root !== null && computerUsePreview) {
   void import("./features/computer-use/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountComputerUsePreview(root, location.hash);
+  });
+} else if (root !== null && remoteAgentsPreview) {
+  void import("./features/machines/remoteAgents/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountRemoteAgentsPreview(root);
   });
 } else if (root !== null && tabCompletionPreview) {
   void import("./features/settings/editor/preview/Preview.tsx").then((m) => {

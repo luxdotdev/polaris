@@ -28,6 +28,8 @@ Each client reaches a host in one of three ways:
 - The Desktop App reaches a remote host over SSH. It uses the hosts and keys in your `~/.ssh/config`.
 - The Mobile App reaches hosts through the Polaris Relay. First, you [link the phone](/docs/mobile-link) in Settings → Devices.
 
+A remote agent, such as Claude on the web, is not a client: it reaches the hosts where you turned remote agents on through the Polaris Gateway, which reads what it sends and receives. See [Remote agents](/docs/remote-agents).
+
 ## Why no message is lost or repeated
 
 A client never stores your agent sessions. Each daemon keeps a log of every event on its host, and each event has a sequence number. A client reads events from that log and remembers the last sequence number that it saw. If the connection drops, the client asks for every event after that number when it reconnects. As a result, no event is lost, and no event arrives twice.

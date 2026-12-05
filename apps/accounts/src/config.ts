@@ -1,4 +1,4 @@
-import { Config, Effect, Redacted } from "effect";
+import { Config, Effect, Redacted, Schema } from "effect";
 
 /** What an Account Server needs to run; read from the environment by {@link readConfig}. */
 export interface AccountsConfig {
@@ -10,6 +10,11 @@ export interface AccountsConfig {
   readonly port: number;
   /** Origins allowed to start a sign-in and receive its redirect (the Desktop App's loopback, say). */
   readonly trustedOrigins: ReadonlyArray<string>;
+  /**
+   * The gateway resources (RFC 8707) Remote Agents' tokens may be issued for (`MCP_RESOURCES`);
+   * empty turns MCP OAuth and the Remote Agents API off.
+   */
+  readonly mcpResources: ReadonlyArray<string>;
 }
 
 export interface GitHubConfig {
@@ -22,6 +27,43 @@ export interface GitHubConfig {
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** A gateway resource as `mcp()` takes it: HTTPS (HTTP on loopback), no credentials, query or fragment. */
+export const isGatewayResource = (raw: string) => {
+  if (!URL.canParse(raw) || raw.includes("#") || raw.includes("?")) return false;
+  const url = new URL(raw);
+
+  if (url.username !== "" || url.password !== "") return false;
+
+  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname));
+};
+
+const listOf = (raw: string) =>
+  raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+/** `MCP_RESOURCES` names something `mcp()` can't bind tokens to. */
+export class InvalidMcpResource extends Schema.TaggedError<InvalidMcpResource>()(
+  "InvalidMcpResource",
+  { resource: Schema.String, message: Schema.String }
+) {}
+
+const mcpResources = Effect.gen(function* () {
+  const resources = listOf(yield* Config.String("MCP_RESOURCES").pipe(Config.withDefault("")));
+  const bad = resources.find((resource) => !isGatewayResource(resource));
+
+  if (bad !== undefined)
+    return yield* new InvalidMcpResource({
+      resource: bad,
+      message: `MCP_RESOURCES: ${bad} must be an https:// URL with no query or fragment.`,
+    });
+
+  return resources;
+});
 
 export const readConfig = Effect.gen(function* () {
   const origin = yield* Config.String("BETTER_AUTH_URL");
@@ -41,9 +83,7 @@ export const readConfig = Effect.gen(function* () {
       ),
     },
     port: yield* Config.Port("PORT").pipe(Config.withDefault(3000)),
-    trustedOrigins: (yield* Config.String("TRUSTED_ORIGINS").pipe(Config.withDefault("")))
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0),
+    trustedOrigins: listOf(yield* Config.String("TRUSTED_ORIGINS").pipe(Config.withDefault(""))),
+    mcpResources: yield* mcpResources,
   } satisfies AccountsConfig;
 });

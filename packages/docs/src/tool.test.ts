@@ -7,6 +7,9 @@ import { answerDocs, DocsInput } from "./tool";
 
 let bundle: DocsBundle;
 
+// Building the whole bundle takes over the 5 s hook default on a loaded CI runner.
+const BUILD_TIMEOUT_MS = 20_000;
+
 beforeAll(async () => {
   bundle = fromJson(
     await buildBundle({
@@ -17,7 +20,7 @@ beforeAll(async () => {
       commit: "test",
     })
   );
-});
+}, BUILD_TIMEOUT_MS);
 
 test("question answers contain the top five sections in rank order", () => {
   const question = "phone notifications";
