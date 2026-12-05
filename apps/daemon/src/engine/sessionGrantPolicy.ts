@@ -191,7 +191,7 @@ export const wakingBudgetRefusal = (
     record === undefined ||
     countsAsRunning(record.session.state) ||
     record.session.worker != null ||
-    navigatedLeads(model.constellations).has(record.session.id) ||
+    navigatedLeads(model.constellations, model.sessions).has(record.session.id) ||
     !Predicate.isTagged(record.session.starter, "AgentSession")
   )
     return null;
@@ -212,7 +212,7 @@ export const runningStartedBy = (
   waking?: SessionId
 ): number => {
   let count = 0;
-  const leads = navigatedLeads(model.constellations);
+  const leads = navigatedLeads(model.constellations, model.sessions);
 
   for (const { session } of model.sessions.values()) {
     if (
