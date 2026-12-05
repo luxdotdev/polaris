@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
@@ -103,6 +103,62 @@ test(
 
     expect(gate).toMatchObject({ ok: { worktree: lead, branch: "integration", base: s.head } });
   }),
+  GIT_WORK_MS
+);
+
+/** Polaris's lead worktree replaced by a symlink to another clone that has the claimed commit. */
+const swappedLeadWorktree = (detached: boolean) =>
+  withRepo(async (s) => {
+    const lead = leadWorktreePath(s.root, CID);
+    const clone = `${s.root}-clone`;
+    const moved = `${s.root}-moved`;
+
+    const worktrees = <T, E>(use: (w: ConstellationWorktrees["Service"]) => Effect.Effect<T, E>) =>
+      run(
+        Effect.gen(function* () {
+          return yield* use(yield* ConstellationWorktrees);
+        })
+      );
+
+    try {
+      expect(await worktrees((w) => w.gate(s.graph, s.root))).toMatchObject({
+        ok: { worktree: lead },
+      });
+
+      // Off the lead branch, Accept would switch the worktree back before merging.
+      if (detached) await gitText(lead, ["checkout", "-q", "--detach"]);
+
+      await gitText(s.root, ["clone", "-q", "--branch", "main", s.root, clone]);
+      await gitText(clone, ["fetch", "-q", "origin", "polaris/A", "integration:integration"]);
+      const before = await gitText(clone, ["rev-parse", "HEAD"]);
+      renameSync(lead, moved);
+      symlinkSync(clone, lead);
+
+      const accept = await worktrees((w) => w.mergeClaim(s.graph, s.attempt, s.root, s.head));
+
+      expect(accept).toMatchObject({ error: { code: "E-LEAD-CHECKOUT" } });
+      expect(await worktrees((w) => w.gate(s.graph, s.root))).toMatchObject({
+        error: { code: "E-LEAD-CHECKOUT" },
+      });
+      expect(await gitText(clone, ["rev-parse", "HEAD"])).toBe(before);
+      expect(await gitText(clone, ["branch", "--show-current"])).toBe("main");
+      expect(existsSync(join(clone, "work.txt"))).toBe(false);
+      expect(await gitText(s.root, ["rev-parse", "refs/heads/integration"])).not.toBe(s.head);
+    } finally {
+      removeTempDir(clone);
+      removeTempDir(moved);
+    }
+  });
+
+test(
+  "a lead worktree swapped for a symlink to another clone refuses Accept and a Gate; the clone is untouched",
+  swappedLeadWorktree(false),
+  GIT_WORK_MS
+);
+
+test(
+  "a swapped lead worktree that is off the lead branch is not switched back inside the other clone",
+  swappedLeadWorktree(true),
   GIT_WORK_MS
 );
 

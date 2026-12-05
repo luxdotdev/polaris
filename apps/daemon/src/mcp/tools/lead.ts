@@ -5,7 +5,7 @@ import {
   ReviewAction,
   SetConstellationStateAction,
   TaskId,
-  type ConstellationResult,
+  ConstellationResult,
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
@@ -42,6 +42,22 @@ const sendBackReason = (reason: string | undefined, feedback: string | undefined
 const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
+
+/** The retarget's answer in words: where Accepts merge now. */
+const retargeted = (result: ConstellationResult): ConstellationResult => {
+  const graph = result.constellation;
+  const where = graph?.leadCheckout === undefined ? "" : ` (lead checkout ${graph.leadCheckout})`;
+
+  return new ConstellationResult({
+    summary: `Retargeted. Accepts now merge into ${graph?.leadBranch ?? "the lead branch"}${where}.`,
+    next: result.next,
+    revision: result.revision,
+    sequence: result.sequence,
+    constellation: result.constellation,
+    projections: result.projections,
+    proposals: result.proposals,
+  });
+};
 
 export const leadTools = (
   binding: McpBinding,
@@ -197,6 +213,23 @@ export const leadTools = (
         })
       ),
     { summary: "Loop action recorded.", mutates: true }
+  ),
+  define(
+    "retarget",
+    "Change where later Accepts merge: branch (an existing branch; Polaris merges in its own worktree when no checkout of yours holds it), checkout (only the checkout you started in, as an absolute path; another checkout is the user's to name), or both; a checkout alone takes the branch it is on. Use it when the Constellation started on the wrong branch, or to get past E-LEAD-DIRTY or E-LEAD-BRANCH-BUSY without touching another's work. Work accepted before stays on the old branch; the result names any the new branch lacks. Never moves, stashes or commits anything itself.",
+    Schema.Struct({
+      branch: Schema.optionalKey(Schema.NonEmptyString),
+      checkout: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+    (input) =>
+      submit(
+        C.Retarget.make({
+          constellationId: binding.constellationId,
+          branch: input.branch ?? null,
+          checkout: input.checkout ?? null,
+        })
+      ).pipe(Effect.map(retargeted)),
+    { mutates: true }
   ),
   ...logbook,
   status,

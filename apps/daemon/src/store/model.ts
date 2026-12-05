@@ -398,6 +398,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   ConstellationStarted: () => keep,
   ConstellationStateChanged: () => keep,
   LeadChanged: () => keep,
+  LeadTargetChanged: () => keep,
   LeadHandoverRequested: () => keep,
   LeadHandoverCancelled: () => keep,
   AttemptInterrupted: () => keep,

@@ -72,6 +72,7 @@ export const LEAD_TOOL_NAMES = [
   "answer",
   "message",
   "loop",
+  "retarget",
   "logbook_read",
   "logbook_note",
   "status",

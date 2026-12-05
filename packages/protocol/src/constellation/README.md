@@ -45,14 +45,16 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   from the Claim's `claimRevision` up to the Attempt's revision: progress, approval and
   hand-up don't make it stale, an amended Claim does. Accept supplies the claimed head
   (`mergedHead`) and receipts; before deciding, the owner merges that head into the
-  Constellation's `leadBranch`, recorded at start from the Lead's checkout, in the checkout
+  Constellation's `leadBranch`, recorded at start from the Lead's checkout or by a retarget, in the checkout
   holding it or a Daemon-owned lead worktree (ADR 0099; graphs without one use the Lead's
   current branch), with safe git config and no repository hooks, unless it already contains it,
   and refuses with the exact fix on a conflict (`E-MERGE-CONFLICT`, merge aborted), a dirty,
-  detached or mid-merge lead checkout (`E-LEAD-DIRTY`, `E-LEAD-DETACHED`, `E-LEAD-MERGING`),
+  detached or mid-merge lead checkout (`E-LEAD-DIRTY`, which names the files and never asks for
+  a stash, `E-LEAD-DETACHED`, `E-LEAD-MERGING`),
   a deleted lead branch (`E-LEAD-BRANCH`), the lead branch checked out in another
   session's checkout (`E-LEAD-BRANCH-BUSY`), an unknown directory at the lead worktree's path
-  (`E-LEAD-WORKTREE`),
+  (`E-LEAD-WORKTREE`), a recorded lead checkout that is no longer a checkout of the Lead's
+  repository (`E-LEAD-CHECKOUT`),
   a merge commit `commit.gpgSign` asks to sign that can't be signed with the Host's own
   signing settings or whose signing failed (`E-MERGE-SIGN`, ADR 0068), or an unfetched head (`E-GIT`). The decider checks the head against the Claim and resolves
   every verified reference. SendBack
@@ -70,6 +72,13 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
 - `constellation.message`: a worker, the Lead or all workers, with optional
   authority (`conversation` by default). Only the user may confer decision authority.
 - `constellation.set_state`: Pause, Resume, Complete, Archive or HandOver.
+- `Retarget` (the Lead's `retarget` tool; no RPC yet): moves where later Accepts merge to a
+  `branch`, a `checkout` of the Lead's repository, or both, recorded as `LeadTargetChanged`
+  (capability `constellation.retarget`) with the accepted Tasks the new branch lacks. Refused
+  with the fix on a missing branch (`E-RETARGET-BRANCH`), a path that isn't a checkout of the
+  repository, is a Polaris-managed worktree, or, for the Lead, isn't the checkout its session
+  started in (`E-RETARGET-CHECKOUT`; any other checkout needs the user's binding), a detached checkout named alone (`E-RETARGET-DETACHED`)
+  or a branch another checkout holds (`E-LEAD-BRANCH-BUSY`). ADR 0099.
 - `constellation.worker.{claim,ask,progress,propose,message}`: the current Attempt
   ID and operation data. No revision is required; the binding must belong to its
   latest active Attempt. Peer messages name the recipient Task's short ID.

@@ -21,7 +21,7 @@ The role of the session decides which tools it gets.
 | Catalog | Who gets it | Role tools |
 | --- | --- | --- |
 | Plain session | Every agent session that is not part of a constellation | The lead tools. Until `plan` starts a constellation, the other lead tools fail with `E-START-FIRST`. |
-| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `loop`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
+| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `loop`, `retarget`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
 | Worker | The session that holds a task's attempt | `block`, `progress`, `waiting_on`, `ask`, `claim`, `propose`, `message`, `logbook_read`, `logbook_note`, `status` |
 | Inspector | A read-only session that checks one claim | `verdict` only |
 
@@ -81,6 +81,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`answer`](#answer) | Lead | Lead, plain | No | Yes |
 | [`message`](#message-lead) | Lead, worker | Lead, plain, worker | No | Yes |
 | [`loop`](#loop) | Lead | Lead, plain | No | Yes |
+| [`retarget`](#retarget) | Lead | Lead, plain | No | Yes |
 | [`set_state`](#set_state) | Lead | Lead, plain | No | Yes |
 | [`read_worker`](#read_worker) | Lead | Lead, plain | No | No |
 | [`status`](#status) | Lead, worker | Lead, plain, worker | No | No |
@@ -823,6 +824,24 @@ Steers one worker, or sends a note to all of them.
 | `requestId` | string | no | |
 
 A worker's `message` takes `to` as a peer's short task id only.
+
+### `retarget`
+
+Changes where later accepts merge. A constellation records its lead branch when it starts; use `retarget` when it started on the wrong branch, or to get past `E-LEAD-DIRTY` or `E-LEAD-BRANCH-BUSY` without touching someone else's work.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `branch` | string | no | An existing branch to merge into. |
+| `checkout` | string | no | The absolute path of the checkout the lead started in. Alone, it takes the branch it is on. Only the user may name another checkout. |
+| `requestId` | string | no | |
+
+Give `branch`, `checkout`, or both. `retarget` moves no commits and never stashes or commits anything. Work accepted earlier stays on the old branch, and the result names the accepted tasks the new branch lacks so you can merge them over.
+
+Errors: `E-RETARGET-BRANCH` (the branch does not exist), `E-RETARGET-CHECKOUT` (the path is not a checkout of the repository, is a worktree Polaris manages for a task or a constellation, or is not the checkout the lead started in; retarget the branch instead, or ask the user), `E-RETARGET-DETACHED` (the checkout is not on a branch; pass `branch` too), `E-LEAD-BRANCH-BUSY` (another checkout holds the branch; choose another branch, or ask the user).
+
+An accept refused with `E-LEAD-CHECKOUT` means the recorded checkout is no longer a checkout of the lead's repository; `retarget` back to the checkout you started in.
+
+When an accept is refused with `E-LEAD-DIRTY`, the lead checkout has uncommitted changes, and the error lists them. Don't stash or discard them: they may be the user's. Commit them if they are yours, ask the user, or create a branch from the lead branch and `retarget` to it, so the merge happens in a worktree Polaris owns.
 
 ### `set_state`
 

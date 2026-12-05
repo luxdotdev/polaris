@@ -35,6 +35,14 @@ export interface ConstellationContext {
   readonly newLeadSessionId: SessionId | null;
   /** The Lead checkout's branch, read when a Plan starts the graph. */
   readonly leadBranch?: string | undefined;
+  /** What a retarget read from git: the branch and checkout to record (ADR 0099). */
+  readonly leadTarget?:
+    | {
+        readonly branch: string;
+        readonly checkout: string | null;
+        readonly unmerged: ReadonlyArray<import("@polaris/protocol").TaskId>;
+      }
+    | undefined;
   readonly claimProbe: ClaimProbe | null;
   readonly recordedChecks: ReadonlyArray<RecordedCheck>;
   /** What Accept's merge found, recorded on the accepted Attempt (ENG-276). */

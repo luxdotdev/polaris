@@ -108,9 +108,7 @@ test(
 
     expect(dirty).toMatchObject({ error: { code: "E-LEAD-DIRTY" } });
     expect("error" in dirty && dirty.error.message).toContain("README.md");
-    expect("error" in dirty && dirty.error.fix).toContain(
-      "Commit or stash them, then accept again"
-    );
+    expect("error" in dirty && dirty.error.fix).toContain("Never stash, reset or discard them");
     expect(await leadHead(s.root)).toBe(before);
     expect(readFileSync(join(s.root, "README.md"), "utf8")).toBe("edited by the lead\n");
 

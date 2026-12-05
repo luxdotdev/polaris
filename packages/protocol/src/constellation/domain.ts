@@ -585,6 +585,11 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
    * Absent on graphs started before it was recorded.
    */
   leadBranch: Schema.optional(Schema.NonEmptyString),
+  /**
+   * The checkout that stands in for the Lead session's own once a retarget names one
+   * (ADR 0099). Absent until then.
+   */
+  leadCheckout: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   revision: Revision,

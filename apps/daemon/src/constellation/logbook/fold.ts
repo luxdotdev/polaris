@@ -312,6 +312,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     LeadHandoverRequested: () => none,
     LeadHandoverCancelled: () => none,
     LeadChanged: () => none,
+    LeadTargetChanged: () => none,
     TaskCanceled: () => none,
     TaskProposed: () => none,
     ProposalDeclined: () => none,

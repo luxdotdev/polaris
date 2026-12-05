@@ -349,6 +349,12 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     LeadHandoverRequested: (x) => `Handover requested by ${x.from}.`,
     LeadHandoverCancelled: (x) => `Handover cancelled: ${x.reason}.`,
     LeadChanged: (x) => `Lead changed to ${x.to}.`,
+    LeadTargetChanged: (x) =>
+      `Accepts now merge into ${x.branch}${x.leadCheckout === null ? "" : ` at ${x.leadCheckout}`}.${
+        x.unmerged.length === 0
+          ? ""
+          : ` ${x.branch} lacks accepted ${x.unmerged.join(", ")}: merge their branches into it.`
+      }`,
     TaskDeclared: (x) => `${x.task.id} declared · ${x.task.title}.`,
     TaskEdited: (x) => `${x.task.id} edited · deps ${x.task.deps.join(", ") || "none"}.`,
     TaskCanceled: (x) => `${x.taskId} canceled.`,
