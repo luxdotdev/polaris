@@ -111,7 +111,7 @@ const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
 const id = "held";
 
 /** A message to A's lost Attempt is held, routed as A's next Attempt starts, then delivered (ENG-1145). */
-const held = (deliveries: ReadonlyArray<SessionId>) =>
+const held = (deliveries: ReadonlyArray<SessionId>, routed = true) =>
   trace([
     batch(initial),
     batch([attempt(a1, first, AttemptCause.cases.Initial.make({}))]),
@@ -152,12 +152,16 @@ const held = (deliveries: ReadonlyArray<SessionId>) =>
     ]),
     batch([
       attempt(a2, second, AttemptCause.cases.Recover.make({ ref: a1 })),
-      E.OperatorMessageRouted.make({
-        ...graph,
-        id,
-        sessionId: second,
-        route: MessageRoute.cases.Attempt.make({ attemptId: a2 }),
-      }),
+      ...(routed
+        ? [
+            E.OperatorMessageRouted.make({
+              ...graph,
+              id,
+              sessionId: second,
+              route: MessageRoute.cases.Attempt.make({ attemptId: a2 }),
+            }),
+          ]
+        : []),
     ]),
     ...deliveries.map((sessionId) =>
       batch([E.WorkerInputDelivered.make({ ...graph, id, sessionId, at: time })])
@@ -166,10 +170,11 @@ const held = (deliveries: ReadonlyArray<SessionId>) =>
 
 setDefaultTimeout(600_000);
 
-test("a held message replays: routed once to the next Attempt, delivered to its recipient only, once", async () => {
+test("a held message replays: routed in the next Attempt's start, delivered to its recipient only, once", async () => {
   await expectVerdicts([
     ["held, routed and delivered to its recipient", held([second]), true],
     ["delivered to the settled Attempt's worker", held([first]), false],
     ["delivered twice", held([second, second]), false],
+    ["the next Attempt started without routing the hold", held([], false), false],
   ]);
 });

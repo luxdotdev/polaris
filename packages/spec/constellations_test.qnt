@@ -729,6 +729,15 @@ module constellations_property_test {
     .then(commit(OWNER, [WorkerInputDelivered({ id: 5, session: 2 })])).expect(not(heldMessagesRouted))
   run detectsHeldMessageRoutedOutsideAnAttemptStartTest = messageHeld
     .then(commit(OWNER, [MessageRouted({ id: 5, session: 1, attempt: 0 })])).expect(not(heldMessagesRouted))
+  run detectsNextAttemptStartedWithoutRoutingItsHoldTest = messageHeld
+    .then(commit(OWNER, [AttemptStarted({ task: 0, session: 2, ref: 0, mergeBase: "" })]))
+    .expect(not(heldMessagesRouted))
+  // The hold skips a2 and is routed when a3 starts: a2's start already broke the rule.
+  run detectsHoldRoutedPastTheNextAttemptTest = messageHeld
+    .then(commit(OWNER, [AttemptStarted({ task: 0, session: 2, ref: 0, mergeBase: "" })]))
+    .then(stop(1, 1)).then(commit(OWNER, [AttemptStarted({ task: 0, session: 3, ref: 1, mergeBase: "" }),
+      MessageRouted({ id: 5, session: 3, attempt: 2 })]))
+    .expect(not(heldMessagesRouted))
   run detectsMessageHeldForALiveAttemptTest = working
     .then(commit(OWNER, [MessageHeld({ id: 5, task: 0, after: 0 })])).expect(not(heldMessagesRouted))
   run blockedApprovalInterruptionDoesNotContinueTest = working

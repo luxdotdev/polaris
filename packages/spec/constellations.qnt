@@ -948,9 +948,22 @@ module constellations {
   })
   // A held message waits for its Task's next Attempt; it is routed once, in the commit that starts
   // that Attempt, and only its recipient's receipt delivers it, at most once (ENG-1145).
+  // What may sit between an Attempt's start and the routes in its batch: its Round stamp, other routes.
+  pure def inStartBatch(e: EventKind): bool = match e {
+    | RoundStamped(_) => true
+    | MessageRouted(_) => true
+    | _ => false
+  }
+  pure def routes(e: EventKind, id: int): bool = match e { | MessageRouted(p) => p.id == id | _ => false }
+  /** The start at index i is followed, within its batch, by the route of held message id. */
+  pure def routedInStartBatch(events: List[Event], i: int, id: int): bool = events.indices().exists(j => j > i
+    and routes(events[j].kind, id) and events.indices().forall(k => k <= i or k >= j or inStartBatch(events[k].kind)))
   val heldMessagesRouted = log.indices().forall(i => {
     val before = foldEvents(log.slice(0, i))
     match log[i].kind {
+      // Every hold still pending on the Task is routed in the batch that starts its next Attempt.
+      | AttemptStarted(p) => before.holds.keys().forall(id => before.holds.get(id).task != p.task
+          or before.holds.get(id).session >= 0 or routedInStartBatch(log, i, id))
       | MessageHeld(p) => not(before.holds.keys().contains(p.id)) and before.attempts.indices().contains(p.after)
           and before.attempts[p.after].task == p.task and latest(before, p.task) == p.after
           and not(active(before.attempts[p.after])) and before.attempts[p.after].status != "accepted"
@@ -959,9 +972,7 @@ module constellations {
           // Committed right after the Attempt it routes to starts (the replay stamps its Round between).
           and i > 0 and (match log[i - 1].kind {
             | AttemptStarted(_) => true
-            | RoundStamped(_) => true
-            | MessageRouted(_) => true
-            | _ => false
+            | _ => inStartBatch(log[i - 1].kind)
           })
           and p.attempt == before.attempts.length() - 1
           and latest(before, before.holds.get(p.id).task) == p.attempt and p.attempt > before.holds.get(p.id).after

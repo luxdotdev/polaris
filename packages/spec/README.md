@@ -401,8 +401,9 @@ Quint scenarios cover restart, cancellation, supersession and old-Lead delivery.
 A message to a Task whose latest Attempt settled, neither accepted nor canceled, is held
 (`MessageHeld`, from `OperatorMessageHeld`); the commit that starts the Task's next Attempt routes it
 (`MessageRouted`, from `OperatorMessageRouted`, right after `AttemptStarted`) to that Attempt's
-Session, and only a `WorkerInputDelivered` from that Session delivers it, at most once
-(`heldMessagesRouted`, ENG-1145; `heldStep` keeps `witnessHeldDelivered` covered). A route is never
+Session, and only a `WorkerInputDelivered` from that Session delivers it, at most once. Every hold
+still pending when the Task's next Attempt starts must be routed in that start's batch, so a hold
+can't skip an Attempt (`heldMessagesRouted`, ENG-1145; `heldStep` keeps `witnessHeldDelivered` covered). A route is never
 replaced, so a recipient whose Attempt settles still delivers it. `OperatorMessageSent` and
 `OperatorMessageResolved` stay unmapped: the model doesn't track a message's text or its closing,
 including the reason a canceled Task's holds close with.
