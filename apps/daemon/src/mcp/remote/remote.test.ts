@@ -224,6 +224,27 @@ test("a reply reaches a session the agent started, and never one it did not", as
   );
 });
 
+test("a long tail keeps the newest Turn whole and leaves older ones out", async () => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      const prompt = (n: number) => `${"x".repeat(1_790)} turn-${n}`;
+      const started = yield* call("delegate", { ...delegated, prompt: prompt(1) });
+      const name = started.session!.name;
+
+      for (const n of [2, 3, 4]) {
+        yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
+        yield* call("session", { session: name, reply: prompt(n) });
+      }
+
+      const read = yield* call("session", { session: name, wait: 5 });
+
+      expect(read.text).toContain(`re: ${prompt(4)}`);
+      expect(read.text).toContain("## Turn 1 and earlier: left out (too long).");
+      expect(read.text.length).toBeLessThanOrEqual(16_000);
+    })
+  );
+});
+
 test.each([
   ["approve", "approve is not available to remote agents on studio"],
   ["provide_secret", "provide_secret is not available to remote agents on studio"],

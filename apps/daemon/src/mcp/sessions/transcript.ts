@@ -64,7 +64,11 @@ const turnText = ({ turn, items }: TranscriptTurn) => {
 };
 
 /** Newest Turns win the budget; an older Turn that doesn't fit is named but left out. */
-export const transcriptText = (title: string, turns: ReadonlyArray<TranscriptTurn>) => {
+export const transcriptText = (
+  title: string,
+  turns: ReadonlyArray<TranscriptTurn>,
+  limit = TRANSCRIPT_LIMIT
+) => {
   if (turns.length === 0) return `# ${title}\nNo Turns yet.`;
 
   const kept: Array<string> = [];
@@ -73,12 +77,12 @@ export const transcriptText = (title: string, turns: ReadonlyArray<TranscriptTur
   for (const entry of [...turns].reverse()) {
     const text = turnText(entry);
 
-    if (used + text.length > TRANSCRIPT_LIMIT && kept.length > 0) {
+    if (used + text.length > limit && kept.length > 0) {
       kept.push(`## Turn ${entry.turn.index + 1} and earlier: left out (too long). Use since.`);
       break;
     }
 
-    kept.push(text.length > TRANSCRIPT_LIMIT ? clip(text, TRANSCRIPT_LIMIT) : text);
+    kept.push(text.length > limit ? clip(text, limit) : text);
     used += text.length;
   }
 

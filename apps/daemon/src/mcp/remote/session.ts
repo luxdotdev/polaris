@@ -23,7 +23,7 @@ import {
 } from "./ports.ts";
 import { fail, ok } from "./results.ts";
 
-/** Turns read for the tail; the newest is kept whole first, as `read_history` renders them. */
+/** Turns read for the tail; the newest is kept first, as `read_worker` renders them. */
 const TAIL_TURNS = 4;
 
 /** What the first line and the tail leave of the budget for the `Next:` line and margins. */
@@ -147,15 +147,15 @@ const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSess
 
   const text = transcriptText(
     `${session.title} · ${session.harness}`,
-    turns.map((turn) => ({ turn, items: items.get(turn.id) ?? [] }))
+    turns.map((turn) => ({ turn, items: items.get(turn.id) ?? [] })),
+    TAIL_BUDGET
   );
 
   const earlier = (turns[0]?.index ?? 0) > 0 ? turns[0]!.index : 0;
-  const cut = text.length > TAIL_BUDGET ? `${text.slice(0, TAIL_BUDGET)}\n… (cut)` : text;
 
   return earlier > 0
-    ? `${cut}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
-    : cut;
+    ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
+    : text;
 });
 
 const replyRefusal = (caller: RemoteCaller, session: AgentSession, label: string, host: string) => {
