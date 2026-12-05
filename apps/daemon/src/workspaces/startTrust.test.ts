@@ -1,15 +1,17 @@
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   Actor,
   Command,
+  type CommandId,
   HostId,
   LanguageCheckout,
   PairingId,
   PersonId,
   SessionId,
   ShareId,
+  type Workspace,
   type WorkspaceOrigin,
 } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
@@ -19,7 +21,7 @@ import { HostLanguageEnvironment } from "../languages/composition/environment.ts
 import { registeredCheckout } from "../languages/registeredCheckout.ts";
 import {
   createExecutionTrust,
-  createFileTrustRepository,
+  sharedFileTrustRepository,
   trustDirectory,
 } from "../languages/trust/index.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -28,62 +30,32 @@ import { WorkspaceStartTrust } from "./startTrust.ts";
 const hostId = HostId.make("host-start-trust");
 
 interface Registration {
-  readonly origin: WorkspaceOrigin | undefined;
+  readonly origin?: WorkspaceOrigin;
   readonly actor?: Actor;
   readonly agentSessionId?: SessionId;
+  readonly commandId?: CommandId;
 }
 
-/** Registers a fresh repository through the real Engine; the language services' own Trust check reads it. */
-const trustedAfter = (registration: Registration) => {
+/**
+ * A Host with the real Engine and the language services' Trust, as the Daemon composes them:
+ * one shared repository under the Daemon's private directory.
+ */
+const host = <A>(
+  body: (h: ReturnType<typeof helpers>) => Effect.Effect<A, unknown, Engine | EventStore>
+) => {
   const root = tempDir();
   const daemonRoot = join(root, "daemon");
   mkdirSync(daemonRoot);
-
-  const program = Effect.gen(function* () {
-    const engine = yield* Engine;
-    const store = yield* EventStore;
-    const path = fakeRepo(root);
-
-    const { origin, agentSessionId } = registration;
-
-    const command =
-      origin === undefined
-        ? Command.cases.RegisterWorkspace.make({ path, name: null })
-        : Command.cases.RegisterWorkspace.make({ path, name: null, origin });
-
-    yield* engine.dispatch({
-      commandId: cid("register"),
-      deviceLabel: "test",
-      command,
-      actor: registration.actor ?? Actor.cases.Client.make({}),
-      agentSessionId,
-      agentAuthorized: agentSessionId !== undefined,
-    });
-    const model = yield* store.model;
-    const workspace = [...model.workspaces.values()].find((w) => w.path === path);
-
-    expect(workspace).not.toBeUndefined();
-
-    const trust = createExecutionTrust({
-      hostId,
-      registry: async (checkout) =>
-        registeredCheckout(await Effect.runPromise(store.model), checkout),
-      repository: createFileTrustRepository(trustDirectory(daemonRoot)),
-      authorizeGrant: async () => {},
-    });
-
-    const inspected = yield* Effect.promise(() =>
-      trust.inspect(LanguageCheckout.cases.Workspace.make({ workspaceId: workspace!.id, path }))
-    );
-
-    return inspected.trust.trusted;
-  });
 
   const startTrust = WorkspaceStartTrust.layer.pipe(
     Layer.provide(
       Layer.succeed(HostLanguageEnvironment)({ hostId, root: daemonRoot, platform: null })
     )
   );
+
+  const program = Effect.gen(function* () {
+    return yield* body(helpers(root, daemonRoot, yield* Engine, yield* EventStore));
+  });
 
   return Effect.runPromise(
     Effect.scoped(program).pipe(
@@ -96,17 +68,78 @@ const trustedAfter = (registration: Registration) => {
   );
 };
 
+const helpers = (
+  root: string,
+  daemonRoot: string,
+  engine: Engine["Service"],
+  store: EventStore["Service"]
+) => {
+  // The Editor's Trust: the language services' own check over the Daemon's one repository.
+  const editor = () =>
+    createExecutionTrust({
+      hostId,
+      registry: async (checkout) =>
+        registeredCheckout(await Effect.runPromise(store.model), checkout),
+      repository: sharedFileTrustRepository(trustDirectory(realpathSync(daemonRoot))),
+      authorizeGrant: async () => {},
+    });
+
+  const checkout = (workspace: Workspace) =>
+    LanguageCheckout.cases.Workspace.make({ workspaceId: workspace.id, path: workspace.path });
+
+  const register = (path: string, registration: Registration = {}) =>
+    Effect.gen(function* () {
+      const { origin, agentSessionId } = registration;
+
+      const command =
+        origin === undefined
+          ? Command.cases.RegisterWorkspace.make({ path, name: null })
+          : Command.cases.RegisterWorkspace.make({ path, name: null, origin });
+
+      yield* engine.dispatch({
+        commandId: registration.commandId ?? cid("register"),
+        deviceLabel: "test",
+        command,
+        actor: registration.actor ?? Actor.cases.Client.make({}),
+        agentSessionId,
+        agentAuthorized: agentSessionId !== undefined,
+      });
+
+      return [...(yield* store.model).workspaces.values()].find((w) => w.path === path)!;
+    });
+
+  return {
+    repo: () => fakeRepo(root),
+    /** Trust writes fail while the private directory is read-only; reads still find nothing. */
+    writable: (on: boolean) => Effect.sync(() => chmodSync(daemonRoot, on ? 0o700 : 0o500)),
+    register,
+    decision: (workspace: Workspace) =>
+      Effect.promise(() => editor().inspect(checkout(workspace))).pipe(
+        Effect.map(({ trust }) => trust.decision ?? "undecided")
+      ),
+    decline: (workspace: Workspace) =>
+      Effect.tryPromise(() => editor().set(checkout(workspace), false, 0)),
+    remove: (workspace: Workspace) =>
+      engine.dispatch({
+        commandId: cid("remove"),
+        deviceLabel: "test",
+        command: Command.cases.RemoveWorkspace.make({ workspaceId: workspace.id }),
+      }),
+  };
+};
+
 test.each([
-  ["created", true],
-  ["cloned", true],
-  ["existing", false],
-  [undefined, false],
-] as const)(
-  "the user's Client registering a %s directory: trusted is %p",
-  async (origin, trusted) => {
-    expect(await trustedAfter({ origin })).toBe(trusted);
-  }
-);
+  ["created", "trusted"],
+  ["cloned", "trusted"],
+  ["existing", "undecided"],
+  [undefined, "undecided"],
+] as const)("the user's Client registering a %s directory: %s", async (origin, decision) => {
+  const found = await host((h) =>
+    Effect.flatMap(h.register(h.repo(), origin === undefined ? {} : { origin }), h.decision)
+  );
+
+  expect(found).toBe(decision);
+});
 
 test.each([
   ["an Agent Session", { agentSessionId: SessionId.make("agent-1") }],
@@ -125,5 +158,84 @@ test.each([
     },
   ],
 ] as const)("%s claiming cloned registers the directory untrusted", async (_, who) => {
-  expect(await trustedAfter({ origin: "cloned", ...who })).toBe(false);
+  const found = await host((h) =>
+    Effect.flatMap(h.register(h.repo(), { origin: "cloned", ...who }), h.decision)
+  );
+
+  expect(found).toBe("undecided");
+});
+
+test("a cloned alias of a declined directory grants nothing, and the decline stands", async () => {
+  const found = await host((h) =>
+    Effect.gen(function* () {
+      const path = h.repo();
+      const first = yield* h.register(path);
+      yield* h.decline(first);
+      const alias = yield* h.register(`${path}/.`, { origin: "cloned" });
+
+      return [yield* h.decision(first), yield* h.decision(alias)];
+    })
+  );
+
+  expect(found).toEqual(["declined", "undecided"]);
+});
+
+test("removing a declined Workspace and registering it again as cloned grants nothing", async () => {
+  const found = await host((h) =>
+    Effect.gen(function* () {
+      const path = h.repo();
+      const first = yield* h.register(path);
+      yield* h.decline(first);
+      yield* h.remove(first);
+
+      return yield* h.decision(yield* h.register(path, { origin: "created" }));
+    })
+  );
+
+  expect(found).toBe("undecided");
+});
+
+test("a retried registration repairs a Trust write that failed", async () => {
+  const found = await host((h) =>
+    Effect.gen(function* () {
+      const path = h.repo();
+      const commandId = cid("register");
+      yield* h.writable(false);
+      // The first write fails; the registration stands, undecided.
+      const failed = yield* h.decision(yield* h.register(path, { origin: "cloned", commandId }));
+      yield* h.writable(true);
+      const retried = yield* h.register(path, { origin: "cloned", commandId });
+
+      return [failed, yield* h.decision(retried)];
+    })
+  );
+
+  expect(found).toEqual(["undecided", "trusted"]);
+});
+
+test("a decline racing a retried registration's Trust is never overwritten", async () => {
+  for (let run = 0; run < 10; run++) {
+    const found = await host((h) =>
+      Effect.gen(function* () {
+        const path = h.repo();
+        const commandId = cid("register");
+        yield* h.writable(false);
+        const workspace = yield* h.register(path, { origin: "cloned", commandId });
+        yield* h.writable(true);
+
+        const [declined] = yield* Effect.all(
+          [Effect.result(h.decline(workspace)), h.register(path, { origin: "cloned", commandId })],
+          { concurrency: "unbounded" }
+        );
+
+        return [declined._tag, yield* h.decision(workspace)];
+      })
+    );
+
+    // Whichever write lands first holds; a successful decline is never followed by Trust.
+    expect([
+      ["Success", "declined"],
+      ["Failure", "trusted"],
+    ]).toContainEqual([...found]);
+  }
 });

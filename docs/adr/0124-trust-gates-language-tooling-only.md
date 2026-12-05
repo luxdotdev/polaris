@@ -53,8 +53,13 @@ protects nothing.
 - A directory the user registers as it is (`existing`) stays undecided, so the Editor asks.
 - The trade-off: a pull request's repository cloned with "Clone on…" may not be the user's, and
   the Editor runs its language tooling (plugins, formatters, project TypeScript) without asking.
-- The record is the one the Editor's Trust prompt writes, in the Daemon's private `language-trust`
-  directory. A Workspace that already has a record keeps it.
+- The record is the one the Editor's Trust prompt writes, through the language services' one
+  repository (one serialized writer), so an automatic grant never overwrites a concurrent decline.
+- Automatic Trust never overrides a decision: when any record already names the directory (by
+  its real path, under any Workspace id, as with an alias path or a removed and re-registered
+  Workspace), it stands and nothing is granted.
+- A retried registration (the same command id) runs the grant again, so a failed write is repaired;
+  until then the Workspace is undecided and the Editor asks.
 - Older Daemons drop the unknown key and register the directory untrusted, so no capability gates it.
 
 ## Consequences

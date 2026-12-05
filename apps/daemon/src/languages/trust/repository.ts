@@ -1,16 +1,39 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { LanguageTrustScope, LanguageError } from "@polaris/protocol";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { TrustRecord, trustScopeKey, type TrustRepository } from "./index.ts";
 import { readJson } from "../discovery/files.ts";
 
 /** Where a Daemon keeps its Trust records under its private directory `root`. */
 export const trustDirectory = (root: string) => join(root, "language-trust");
 
+/** A file repository that can also grant Trust to a directory nobody has decided on yet. */
+export interface FileTrustRepository extends TrustRepository {
+  /**
+   * Writes `record` (revision 1) only when no record, under any scope, names its canonical root;
+   * false when one does. Runs in the same queue as `compareAndSet`.
+   */
+  claimUndecidedRoot(record: TrustRecord): Promise<boolean>;
+}
+
+const shared = new Map<string, FileTrustRepository>();
+
+/** The one repository for `directory` in this process, so every Trust write shares one queue. */
+export const sharedFileTrustRepository = (directory: string): FileTrustRepository => {
+  const found = shared.get(directory);
+
+  if (found !== undefined) return found;
+  const created = createFileTrustRepository(directory);
+
+  shared.set(directory, created);
+
+  return created;
+};
+
 /** One repository instance per Daemon, in its private Host state directory. No implicit home. */
-export function createFileTrustRepository(directory: string): TrustRepository {
+export function createFileTrustRepository(directory: string): FileTrustRepository {
   let tail: Promise<unknown> = Promise.resolve();
   let pending = 0;
 
@@ -59,7 +82,44 @@ export function createFileTrustRepository(directory: string): TrustRepository {
     return true;
   }
 
+  /** Every record's canonical root; files that don't decode name no decision. */
+  async function roots() {
+    const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+
+    const decoded = await Promise.all(
+      files
+        .filter((file) => file.endsWith(".json"))
+        .map((file) =>
+          readJson(join(directory, file)).then(
+            (json) => Schema.decodeUnknownOption(TrustRecord)(json),
+            () => Option.none<TrustRecord>()
+          )
+        )
+    );
+
+    return new Set(
+      decoded.flatMap((record) => Option.toArray(Option.map(record, (r) => r.canonicalRoot)))
+    );
+  }
+
+  async function claim(record: TrustRecord) {
+    if ((await roots()).has(record.canonicalRoot)) return false;
+
+    return write(record, 0);
+  }
+
   function compareAndSet(record: TrustRecord, expectedRevision: number) {
+    return queued(() => write(Schema.decodeUnknownSync(TrustRecord)(record), expectedRevision));
+  }
+
+  function claimUndecidedRoot(record: TrustRecord) {
+    return queued(() => claim(Schema.decodeUnknownSync(TrustRecord)(record)));
+  }
+
+  function queued(run: () => Promise<boolean>) {
     if (pending >= 32)
       return Promise.reject(
         new LanguageError({
@@ -70,16 +130,14 @@ export function createFileTrustRepository(directory: string): TrustRepository {
       );
     pending++;
 
-    const operation = tail
-      .then(() => write(Schema.decodeUnknownSync(TrustRecord)(record), expectedRevision))
-      .finally(() => {
-        pending--;
-      });
+    const operation = tail.then(run).finally(() => {
+      pending--;
+    });
 
     tail = operation.catch(() => undefined);
 
     return operation;
   }
 
-  return { read, compareAndSet };
+  return { read, compareAndSet, claimUndecidedRoot };
 }

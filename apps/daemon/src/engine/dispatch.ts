@@ -99,29 +99,31 @@ const make = Effect.gen(function* () {
   const pairings = yield* Effect.serviceOption(PairingBook);
   const startTrust = yield* Effect.serviceOption(WorkspaceStartTrust);
 
-  /** A Workspace the user's Client created or cloned is trusted before its ack (ADR 0124). */
-  const trustAtStart = (
-    input: DispatchInput,
-    actor: Actor,
-    envelopes: ReadonlyArray<{ readonly event: DomainEvent }>
-  ) => {
-    const { command } = input;
+  /**
+   * A Workspace the user's Client created or cloned is trusted before its ack (ADR 0124). A
+   * retried command (Duplicate) runs it again, so a failed write is repaired; it is idempotent.
+   */
+  const trustAtStart = (input: DispatchInput, actor: Actor, result: CommitResult) =>
+    Effect.gen(function* () {
+      const { command } = input;
 
-    if (Option.isNone(startTrust) || !Predicate.isTagged(command, "RegisterWorkspace"))
-      return Effect.void;
+      if (Option.isNone(startTrust) || !Predicate.isTagged(command, "RegisterWorkspace")) return;
 
-    const registered = envelopes
-      .map((e) => e.event)
-      .find(DomainEvent.isAnyOf(["WorkspaceRegistered"]))?.workspace;
+      const earns = startsTrusted({
+        origin: command.origin,
+        actor,
+        agentSessionId: input.agentSessionId,
+      });
 
-    const earns = startsTrusted({
-      origin: command.origin,
-      actor,
-      agentSessionId: input.agentSessionId,
+      if (!earns) return;
+
+      const registered = CommitResult.$is("Committed")(result)
+        ? result.envelopes.map((e) => e.event).find(DomainEvent.isAnyOf(["WorkspaceRegistered"]))
+            ?.workspace
+        : [...(yield* store.model).workspaces.values()].find((w) => w.path === command.path);
+
+      if (registered !== undefined) yield* startTrust.value.record(registered);
     });
-
-    return registered === undefined || !earns ? Effect.void : startTrust.value.record(registered);
-  };
 
   const recalls = new RecallAnswers();
   /** Steers whose reaction hasn't handed them to the Harness yet, by their `commandId`. */
@@ -330,13 +332,13 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
+    yield* trustAtStart(input, ctx.actor, result);
+
     if (CommitResult.$is("Committed")(result)) {
       const sessionId = sessionOfCommand(command);
 
       if (sessionId !== null && result.envelopes.length > 0)
         yield* rt.touchIdle(sessionId) ?? Effect.void;
-
-      yield* trustAtStart(input, ctx.actor, result.envelopes);
 
       const reaction = react({
         commandId,
