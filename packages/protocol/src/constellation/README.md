@@ -205,6 +205,20 @@ its Turn and durable interruption ID. It does not create a second active Attempt
 Recovery consumes this marker so another restart cannot repeat that Continue;
 a second interrupted worker Turn becomes attention (ADR 0004 amendment).
 
+## The Navigator
+
+The Navigator (ADR 0122, capability `constellation.navigator`) is additive throughout, so logs
+written before it decode unchanged. `ConstellationSettings.navigator` asks for one;
+`Constellation.navigatorSessionId` (mirrored on `ConstellationSummary`) names it and is null
+without one. `Plan.start.brief` is the new Lead's first Turn.
+
+`NavigatorAttached` and `NavigatorReleased` (reason `completed`, `canceled` or `archived`) bind and
+free the session. `NavigatorWatched` records a Watch Turn and the Lead Turns it covers;
+`QuestionEscalated` records a question the Navigator passed up to the user. A message the
+Navigator sends is `OperatorMessageSent` with `by: "navigator"`. A Turn Polaris starts carries a
+`TurnTrigger` (`../turnTrigger.ts`): `ConstellationDigest` on the Lead, `WatchTurn` on the
+Navigator; `harnessTriggered` is true only for the Harness's own `BackgroundTasksReported`.
+
 ## Hosts and compatibility
 
 `ConstellationOutboxEntry` accepts only worker commands. Its stable `id` is the

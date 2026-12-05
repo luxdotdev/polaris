@@ -325,6 +325,8 @@ export class ConstellationSettings extends Schema.Class<ConstellationSettings>(
   inspector: optionalNullable(HarnessSelection),
   claimCoalescingMs: Schema.optionalKey(Revision),
   questionCoalescingMs: Schema.optionalKey(Revision),
+  /** Experimental: the session that starts the Constellation becomes its Navigator (ADR 0122). */
+  navigator: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 export const NotificationItem = Schema.TaggedUnion({
@@ -374,6 +376,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   workspaceId: WorkspaceId,
   hostId: HostId,
   leadSessionId: SessionId,
+  /** The Navigator watching the Lead (ADR 0122); null without one or once it is released. */
+  navigatorSessionId: optionalNullable(SessionId),
   /**
    * The branch Accept merges into, recorded at start from the Lead's checkout (ADR 0099).
    * Absent on graphs started before it was recorded.
@@ -428,6 +432,7 @@ export class ConstellationSummary extends Schema.Class<ConstellationSummary>(
   workspaceId: WorkspaceId,
   hostId: HostId,
   leadSessionId: SessionId,
+  navigatorSessionId: optionalNullable(SessionId),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   createdAt: Timestamp,
@@ -439,6 +444,7 @@ export const constellationSummaryOf = (c: Constellation): ConstellationSummary =
     workspaceId: c.workspaceId,
     hostId: c.hostId,
     leadSessionId: c.leadSessionId,
+    navigatorSessionId: c.navigatorSessionId,
     name: c.name,
     state: c.state,
     createdAt: c.createdAt,

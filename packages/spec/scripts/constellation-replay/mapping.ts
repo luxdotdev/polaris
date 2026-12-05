@@ -294,6 +294,10 @@ export const mapGraphEvent = (
       },
       OperatorMessageResolved: () => [],
       PeerMessage: () => [],
+      NavigatorAttached: () => [],
+      NavigatorReleased: () => [],
+      NavigatorWatched: () => [],
+      QuestionEscalated: () => [],
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {
         if (g.inspections.has(inspectionId))
           throw new Error(`InspectionStarted repeated ${inspectionId}`);

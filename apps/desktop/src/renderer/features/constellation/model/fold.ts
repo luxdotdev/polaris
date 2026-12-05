@@ -357,6 +357,10 @@ const stepFor = (event: Event, at: string): Step =>
           messages: r.messages.filter((m) => m.id !== id),
         }),
       PeerMessage: () => (r: ConstellationRecord) => r,
+      NavigatorAttached: () => (r: ConstellationRecord) => r,
+      NavigatorReleased: () => (r: ConstellationRecord) => r,
+      NavigatorWatched: () => (r: ConstellationRecord) => r,
+      QuestionEscalated: () => (r: ConstellationRecord) => r,
       LogbookNoted: () => (r: ConstellationRecord) => r,
       InspectionStarted: ({ attemptId, attemptRevision, inspectionId, sessionId, head, accept }) =>
         patchAttempt(attemptId, attemptRevision, () => ({
@@ -473,6 +477,7 @@ const listedFrom = (c: ConstellationData): SummaryData => ({
   workspaceId: c.workspaceId,
   hostId: c.hostId,
   leadSessionId: c.leadSessionId,
+  navigatorSessionId: c.navigatorSessionId,
   name: c.name,
   state: c.state,
   createdAt: c.createdAt,

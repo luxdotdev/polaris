@@ -110,6 +110,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
         workspaceId: WorkspaceId,
         leadSessionId: SessionId,
         settings: Schema.optionalKey(ConstellationSettings),
+        /** The new Lead's first Turn, when a Navigator starts the Constellation (ADR 0122). */
+        brief: Schema.optionalKey(Schema.NonEmptyString),
       })
     ),
     operations: Schema.Array(PlanOperation),

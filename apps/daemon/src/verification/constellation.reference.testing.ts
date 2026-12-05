@@ -253,6 +253,10 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       OperatorMessageSent: () => {},
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
+      NavigatorAttached: () => {},
+      NavigatorReleased: () => {},
+      NavigatorWatched: () => {},
+      QuestionEscalated: () => {},
       LogbookNoted: () => {},
       InspectionStarted: (e) =>
         patch(ref, e, {

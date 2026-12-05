@@ -194,7 +194,7 @@ export const constellationEventFields = {
     questionId: optionalNullable(Schema.String),
     actor: optionalNullable(Actor),
     /** Who sent it; null on events written before it was recorded. */
-    by: optionalNullable(Schema.Literals(["user", "lead"])),
+    by: optionalNullable(Schema.Literals(["user", "lead", "navigator"])),
   },
   WorkerInputDelivered: { ...graph, id: Schema.String, sessionId: SessionId, at: Timestamp },
   OperatorMessageResolved: { ...graph, id: Schema.String },
@@ -212,6 +212,24 @@ export const constellationEventFields = {
     text: Schema.NonEmptyString,
     actor: optionalNullable(Actor),
   },
+  /** A session became the Constellation's Navigator (ADR 0122). */
+  NavigatorAttached: { ...graph, sessionId: SessionId },
+  /** The Navigator became a plain session again. */
+  NavigatorReleased: {
+    ...graph,
+    sessionId: SessionId,
+    reason: Schema.Literals(["completed", "canceled", "archived"]),
+  },
+  /** A Watch Turn began on the Navigator for the Lead Turns that ended. */
+  NavigatorWatched: {
+    ...graph,
+    navigatorSessionId: SessionId,
+    turnId: TurnId,
+    leadTurnIds: Schema.Array(TurnId),
+    steered: Schema.Boolean,
+  },
+  /** The Navigator passed a question it would not answer up to the user. */
+  QuestionEscalated: { ...graph, attemptId: AttemptId, questionId: Schema.String },
   /** Journal the single automatic Continue; replay consumes its durable marker. */
   AttemptRecoveryContinued: {
     ...attempt,

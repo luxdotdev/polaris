@@ -613,6 +613,10 @@ export const foldConstellation = (
     },
     // A note lives only in the Logbook's fold (`constellation/logbook`).
     LogbookNoted: () => {},
+    NavigatorAttached: () => {},
+    NavigatorReleased: () => {},
+    NavigatorWatched: () => {},
+    QuestionEscalated: () => {},
     AttemptRecoveryContinued: (e) => {
       next = {
         ...next,

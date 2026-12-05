@@ -38,6 +38,10 @@ import {
 } from "./models.ts";
 import { WorktreeSetup, WorktreeSetupRun } from "./worktreeSetup.ts";
 import { SuggestedReply } from "./suggestedReply.ts";
+import { BackgroundTaskKind, TurnTrigger } from "./turnTrigger.ts";
+
+export * from "./turnTrigger.ts";
+
 import { FilePatch } from "./filePatch.ts";
 import { ConstellationId } from "./constellation/domain.ts";
 import { FeedbackBatch, PullRequestRef, ReviewSubject } from "./review.ts";
@@ -260,14 +264,6 @@ export const PermissionMode = Schema.Literals([
 
 export type PermissionMode = typeof PermissionMode.Type;
 
-export const BackgroundTaskKind = Schema.Literals(["subagent", "command"]);
-
-export type BackgroundTaskKind = typeof BackgroundTaskKind.Type;
-
-export const BackgroundTaskRef = Schema.Struct({ id: Schema.String, kind: BackgroundTaskKind });
-
-export type BackgroundTaskRef = typeof BackgroundTaskRef.Type;
-
 export class BackgroundTask extends Schema.Class<BackgroundTask>("BackgroundTask")({
   id: Schema.String,
   kind: BackgroundTaskKind,
@@ -407,13 +403,6 @@ export class Attachment extends Schema.Class<Attachment>("Attachment")({
   width: addedNullable(Schema.Int),
   height: addedNullable(Schema.Int),
 }) {}
-
-/** Why the Harness began a Turn without user input. */
-export const TurnTrigger = Schema.TaggedUnion({
-  BackgroundTasksReported: { tasks: Schema.Array(BackgroundTaskRef) },
-});
-
-export type TurnTrigger = typeof TurnTrigger.Type;
 
 export class Turn extends Schema.Class<Turn>("Turn")({
   id: TurnId,

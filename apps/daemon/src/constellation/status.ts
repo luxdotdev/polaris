@@ -351,6 +351,10 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     OperatorMessageResolved: () => null,
     PeerMessage: (x) => `${task(x.from)} → ${task(x.to)}: ${first(x.text)}.`,
     LogbookNoted: (x) => `${x.taskId}: note by ${x.author} · ${first(x.text)}.`,
+    NavigatorAttached: () => null,
+    NavigatorReleased: () => null,
+    NavigatorWatched: () => null,
+    QuestionEscalated: () => null,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
   });
 };
