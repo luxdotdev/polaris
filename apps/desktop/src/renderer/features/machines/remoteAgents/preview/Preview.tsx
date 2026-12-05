@@ -4,6 +4,7 @@
  * the three line up in screenshots. Nothing reaches a host.
  */
 import { DEFAULT_REMOTE_AGENT_GRANT } from "@polaris/protocol";
+import { RelayAddress } from "@polaris/protocol/relay";
 import { SettingsCard, SettingsWell } from "@polaris/ui";
 import { useState } from "react";
 import type { RelayRouteView } from "../../../../../shared/linkedDevicesContract.ts";
@@ -18,7 +19,7 @@ const RELAY: RelayRouteView = {
   state: "on",
   url: "wss://relay.polaris.lux.dev/v1",
   connected: true,
-  hostAddress: "studio-7f3a",
+  hostAddress: RelayAddress.make("A".repeat(22)),
   hostNoiseKey: "AAAA",
 };
 
