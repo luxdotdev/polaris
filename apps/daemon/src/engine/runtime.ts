@@ -48,6 +48,8 @@ export interface EngineSettings {
   readonly idleTimeout: Duration.Input;
   /** How long a Harness may take to open for a Turn before the session Fails; default 90 seconds. */
   readonly harnessStartTimeout?: Duration.Input;
+  /** The bound on a `RecallSteer`'s whole wait, after which it answers taken-in; default 3 seconds. */
+  readonly steerRecallTimeout?: Duration.Input;
   /** Maximum silence while an Idle session waits on background work; default two hours. */
   readonly backgroundIdleTimeout?: Duration.Input;
   /** Checkpoint pruning policy (`git/prune.ts`); `DEFAULT_CHECKPOINT_POLICY` when unset. */

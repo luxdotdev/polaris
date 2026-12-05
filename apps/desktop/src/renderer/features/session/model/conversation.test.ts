@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalRequest,
+  RequestId,
   SessionId,
   Subagent,
   SubagentId,
@@ -14,6 +15,7 @@ import {
   groupRows,
   latestTurnOpen,
   noFolds,
+  type Row,
   summarize,
   turnReceipt,
   turnStartRow,
@@ -358,6 +360,7 @@ describe("conversation rows", () => {
       title: "Tailscale auth key",
       detail: null,
       options: [],
+      callId: "s1",
       openedAt: approval.openedAt,
     });
 
@@ -371,6 +374,178 @@ describe("conversation rows", () => {
     expect(
       conversationRows({ turns: [view(0, [asked("running")])], approvals: [] }).map((r) => r.kind)
     ).not.toContain("approval");
+  });
+
+  describe("a Secret Request's card sits after the call it names (ENG-1141)", () => {
+    const at = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
+    const LABEL = "Tailscale auth key";
+
+    const asked = (id: string, second: number, output: string | null) =>
+      I.ToolCall.make({
+        id,
+        name: "mcp__polaris__request_secret",
+        input: { label: LABEL, reason: "To join the tailnet" },
+        output,
+        status: output === null ? "running" : "completed",
+        startedAt: at(second),
+      });
+
+    const running = (id: string, second: number) =>
+      new Map([[id, { item: asked(id, second, null), text: "", output: "" }]]);
+
+    const secret = (
+      id: string,
+      callId: string | null,
+      second = 1,
+      subagentId: SubagentId | null = null
+    ) =>
+      new ApprovalRequest({
+        id: RequestId.make(id),
+        sessionId: approval.sessionId,
+        turnId: TurnId.make("t0"),
+        kind: "secret",
+        title: LABEL,
+        detail: null,
+        options: [],
+        callId,
+        subagentId,
+        openedAt: at(second),
+      });
+
+    const before = I.AssistantMessage.make({ id: "m0", text: "I need a key", startedAt: at(1) });
+    const after = I.AssistantMessage.make({ id: "m1", text: "Carrying on", startedAt: at(3) });
+
+    /** Item ids, Subagents and approval keys, in row order. */
+    const keyed = (rows: ReadonlyArray<Row>) =>
+      rows.flatMap((r) => {
+        if (r.kind === "approval") return [r.key];
+
+        if (r.kind !== "item") return [];
+
+        return r.entry.kind === "subagent" ? [`subagent:${r.entry.card.id}`] : [entryId(r.entry)];
+      });
+
+    test.each<[string, () => ReadonlyArray<Row>]>([
+      [
+        "pending",
+        () =>
+          conversationRows({
+            turns: [view(0, [before, after], running("s1", 2), "working")],
+            approvals: [secret("r1", "s1")],
+          }),
+      ],
+      [
+        "answered while shown",
+        () =>
+          conversationRows({
+            turns: [view(0, [before, asked("s1", 2, "The user declined."), after])],
+            approvals: [],
+            settledSecrets: [{ request: secret("r1", "s1"), outcome: "declined" }],
+          }),
+      ],
+    ])("%s", (_, rows) => {
+      expect(keyed(rows())).toEqual(["m0", "s1", "approval:r1", "m1"]);
+    });
+
+    test("answered before a reload, its call's reply makes the card there", () => {
+      const rows = conversationRows({
+        turns: [view(0, [before, asked("s1", 2, "The user declined."), after])],
+        approvals: [],
+      });
+
+      expect(keyed(rows)).toEqual(["m0", "s1", "approval:tool:s1", "m1"]);
+    });
+
+    test("one answered before a reload, then the first declined: each card on its own call", () => {
+      const rows = conversationRows({
+        turns: [
+          view(0, [asked("sA", 2, "The user declined."), asked("sB", 4, "Saved. In /tmp/b.")]),
+        ],
+        approvals: [],
+        settledSecrets: [{ request: secret("rA", "sA", 2), outcome: "declined" }],
+      });
+
+      expect(keyed(rows)).toEqual(["sA", "approval:rA", "sB", "approval:tool:sB"]);
+      expect(rows.flatMap((r) => (r.kind === "approval" ? [r.settled] : []))).toEqual([
+        "declined",
+        "provided",
+      ]);
+    });
+
+    test("an approval before its call closes the Turn, not on an earlier call", () => {
+      const rows = conversationRows({
+        turns: [view(0, [after], running("sA", 2), "working")],
+        approvals: [secret("rB", "sB", 4), secret("rA", "sA", 2)],
+      });
+
+      expect(keyed(rows)).toEqual(["sA", "approval:rA", "m1", "approval:rB"]);
+    });
+
+    describe("a Subagent's request sits after its Subagent", () => {
+      const agent = I.ToolCall.make({
+        id: "toolu_agent",
+        name: "Agent",
+        input: { description: "Explore" },
+        output: null,
+        status: "completed",
+        startedAt: at(2),
+      });
+
+      const withSubagent = (items: ReadonlyArray<TurnItem>, live: Map<string, LiveItem>) => ({
+        ...view(0, [before, agent, after], new Map(), "working"),
+        subagents: [
+          {
+            subagent: new Subagent({
+              id: SubagentId.make("toolu_agent"),
+              sessionId: SessionId.make("s1"),
+              turnId: TurnId.make("t0"),
+              parentItemId: "toolu_agent",
+              title: "Explore",
+              agent: null,
+              model: null,
+              status: "working",
+              startedAt: at(2),
+              endedAt: null,
+            }),
+            items,
+            live,
+          },
+        ],
+      });
+
+      test("pending", () => {
+        const rows = conversationRows({
+          turns: [withSubagent([], running("toolu_inner", 3))],
+          approvals: [secret("r1", "toolu_inner", 3, SubagentId.make("toolu_agent"))],
+        });
+
+        expect(keyed(rows)).toEqual(["m0", "subagent:toolu_agent", "approval:r1", "m1"]);
+      });
+
+      test("answered, after a reload: its call's reply makes the card there", () => {
+        const rows = conversationRows({
+          turns: [withSubagent([asked("toolu_inner", 3, "Saved. In /tmp/a.")], new Map())],
+          approvals: [],
+        });
+
+        expect(keyed(rows)).toEqual([
+          "m0",
+          "subagent:toolu_agent",
+          "approval:tool:toolu_inner",
+          "m1",
+        ]);
+      });
+    });
+
+    test("from a Daemon before ENG-1141: its card closes the Turn, hiding nothing", () => {
+      const rows = conversationRows({
+        turns: [view(0, [before, asked("s1", 2, "The user declined."), after])],
+        approvals: [],
+        settledSecrets: [{ request: secret("r1", null), outcome: "declined" }],
+      });
+
+      expect(keyed(rows)).toEqual(["m0", "s1", "approval:tool:s1", "m1", "approval:r1"]);
+    });
   });
 
   test("an approval for a Turn not loaded closes the list", () => {

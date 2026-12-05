@@ -30,6 +30,7 @@ export const COMMAND_GRANTS = {
   RunShellCommand: "client",
   CompactSession: "client",
   Steer: "turn",
+  RecallSteer: "turn",
   CancelQueuedTurn: "turn",
   ResumeQueue: "turn",
   EditQueuedTurn: "turn",

@@ -2,7 +2,13 @@
  * A Secret Request (ADR 0089) as the Desktop App shows it: never approved, only answered with a
  * value on `secret.provide` or declined. Pure, so it is tested.
  */
-import { ApprovalRequest, RequestId, SECRET_MAX_BYTES } from "@polaris/protocol";
+import {
+  ApprovalRequest,
+  RequestId,
+  SECRET_MAX_BYTES,
+  type SubagentId,
+  type TurnItem,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
 import type { SecretOutcome, SettledSecret, TurnView } from "../../../store/sessionModel.ts";
@@ -75,42 +81,90 @@ export const askingForSecret = (who: string) => `${who} is asking for a secret`;
 /** A session row's or inbox card's line for a Secret Request: the label only, never the reason. */
 export const secretLine = (label: string) => `Asking for a secret · ${label}`;
 
-/** The Secret Requests a Turn's finished `request_secret` calls settled, as their cards show them. */
-const toolSecrets = ({ turn, items }: TurnView): ReadonlyArray<SettledSecret> =>
-  items.flatMap((item) => {
+/** A Secret Request known only from its call's reply: `tool:` and the call's id. */
+const TOOL_PREFIX = "tool:";
+
+/** A finished `request_secret` call, whose Subagent made it, and how Polaris's reply says it ended. */
+interface FinishedCall {
+  readonly id: string;
+  readonly subagentId: SubagentId | null;
+  readonly label: string;
+  readonly outcome: SecretOutcome;
+  readonly startedAt: string | null;
+}
+
+const finishedIn = (items: ReadonlyArray<TurnItem>, subagentId: SubagentId | null) =>
+  items.flatMap((item): Array<FinishedCall> => {
     const ending = Predicate.isTagged(item, "ToolCall") ? secretEnding(item) : null;
 
-    if (ending === null) return [];
-
-    const request = new ApprovalRequest({
-      id: RequestId.make(`tool:${item.id}`),
-      sessionId: turn.sessionId,
-      turnId: turn.id,
-      kind: "secret",
-      title: ending.label,
-      detail: null,
-      options: [],
-      questions: [],
-      openedAt: item.startedAt ?? turn.startedAt,
-    });
-
-    return [{ request, outcome: ending.outcome }];
+    return ending === null
+      ? []
+      : [{ id: item.id, subagentId, ...ending, startedAt: item.startedAt }];
   });
 
-/**
- * Settled Secret Requests: those this feed saw end, then those only the `request_secret` call's
- * reply still records (a reload, ENG-631), skipping a label the feed already settled in that Turn.
- */
-export const secretCards = (
-  views: ReadonlyArray<TurnView>,
-  seen: ReadonlyArray<SettledSecret>
-): ReadonlyArray<SettledSecret> => {
-  const known = new Set(seen.map(({ request }) => `${request.turnId}\u0000${request.title}`));
+const finished = new WeakMap<TurnView, ReadonlyArray<FinishedCall>>();
 
-  return [
-    ...seen,
-    ...views
-      .flatMap(toolSecrets)
-      .filter(({ request }) => !known.has(`${request.turnId}\u0000${request.title}`)),
+/** A Turn's finished calls that asked, its own then its Subagents'; cached per Turn view. */
+const finishedCalls = (view: TurnView): ReadonlyArray<FinishedCall> => {
+  const hit = finished.get(view);
+
+  if (hit !== undefined) return hit;
+
+  const calls = [
+    ...finishedIn(view.items, null),
+    ...view.subagents.flatMap(({ subagent, items }) => finishedIn(items, subagent.id)),
   ];
+
+  finished.set(view, calls);
+
+  return calls;
+};
+
+const toolCard = ({ turn }: TurnView, call: FinishedCall): SettledSecret => ({
+  request: new ApprovalRequest({
+    id: RequestId.make(`${TOOL_PREFIX}${call.id}`),
+    sessionId: turn.sessionId,
+    turnId: turn.id,
+    kind: "secret",
+    title: call.label,
+    detail: null,
+    options: [],
+    questions: [],
+    callId: call.id,
+    subagentId: call.subagentId,
+    openedAt: call.startedAt ?? turn.startedAt,
+  }),
+  outcome: call.outcome,
+});
+
+export interface SecretPlaces {
+  /** Settled cards: those this feed saw end, then those only a call's reply records (ENG-631). */
+  readonly settled: ReadonlyArray<SettledSecret>;
+  /** Where each card goes, by request id: its call's item, or its Subagent's card. */
+  readonly anchors: ReadonlyMap<string, string>;
+}
+
+/**
+ * Each Secret Request's place, from the call its Daemon names (ENG-1141): after that call, or a
+ * Subagent's after its card; one naming none closes its Turn. A finished call no request names
+ * makes the card of a request this feed never saw.
+ */
+export const secretPlaces = (
+  views: ReadonlyArray<TurnView>,
+  seen: ReadonlyArray<SettledSecret>,
+  pending: ReadonlyArray<ApprovalRequest>
+): SecretPlaces => {
+  const known = [...seen.map(({ request }) => request), ...pending];
+  const named = new Set(known.flatMap(({ callId }) => (callId == null ? [] : [callId])));
+
+  const replies = views.flatMap((view) =>
+    finishedCalls(view).flatMap((call) => (named.has(call.id) ? [] : [toolCard(view, call)]))
+  );
+
+  const anchors = new Map<string, string>();
+
+  for (const { id, callId, subagentId } of [...known, ...replies.map((r) => r.request)])
+    if (callId != null) anchors.set(id, subagentId ?? callId);
+
+  return { settled: [...seen, ...replies], anchors };
 };

@@ -259,14 +259,16 @@ Lists, starts, sends a turn to, or stops agent sessions on this host. The `verb`
 | `verb` | Fields | What it does |
 | --- | --- | --- |
 | `list` | `scope?`: `workspace` (default) or `host`. `query?`: text to match. `limit?`: 1–50, default 20. | Lists sessions, newest first. |
-| `start` | `prompt?`, `harness?`, `model?`, `effort?`, `serviceTier?`, `permissionMode?`, `placement?`, `cwd?`, `attachments?`, `workspaceId?` | Starts an agent session. It uses the caller's workspace and harness, and the host's session defaults, unless you override them. |
+| `start` | `prompt?`, `harness?`, `model?`, `effort?`, `serviceTier?`, `permissionMode?`, `placement?`, `cwd?`, `attachments?`, `workspaceId?` | Starts an agent session. It uses the caller's workspace and harness, and the host's session defaults, unless you override them. The result says the directory it runs in. |
 | `send` | `sessionId`, `prompt`, `attachments?` | Sends a turn to a session. |
 | `stop` | `sessionId` | Interrupts a session's current turn. |
 
-- `placement` is `InPlace`, `NewWorktree { branch, baseRef }`, `ExistingWorktree { path }` or `ReviewCheckout { checkoutId }`.
+- `placement` is `InPlace`, `NewWorktree { branch, baseRef }`, `ExistingWorktree { path }` or `ReviewCheckout { checkoutId }`. `ExistingWorktree` takes any git worktree of the workspace, including one made with `git worktree add` after the workspace was registered.
+- `cwd` is a directory in a workspace or one of its worktrees. Without `placement`, the session runs in the worktree that holds it, or in the workspace when no worktree does. With `placement`, `cwd` only picks the workspace.
+- `workspaceId` is a workspace's id or its name.
 - `permissionMode` is `plan`, `supervised`, `auto-edits`, `auto` or `full-access`. A default mode never goes above the starting session's own mode.
 - Grant approvals apply. A session that an agent starts counts against that agent's limit on running sessions.
-- Errors: `E-SESSION-ACTION` (the action was refused; the message says why), `E-UNAVAILABLE`.
+- Errors: `E-INPUT` (a field is wrong; the message names it and the fix gives the form it takes, such as the worktrees or workspaces this host has), `E-NOT-FOUND` (no such session or workspace), `E-NOT-GRANTED` (the action needs a grant the user hasn't given), `E-SESSION-ACTION` (the action was refused; the message says why), `E-UNAVAILABLE`.
 
 ### `search_history`
 

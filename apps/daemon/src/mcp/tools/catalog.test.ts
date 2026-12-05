@@ -2,6 +2,11 @@ import { expect, test } from "bun:test";
 import {
   ConstellationCommand,
   ConstellationFinding,
+  CheckReceipt,
+  HostId,
+  SessionId,
+  ToolCallReference,
+  TurnId,
   ConstellationRejected,
   ExitCondition,
   LoopAction,
@@ -12,7 +17,7 @@ import {
   TaskId,
 } from "@polaris/protocol";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import { constellationTools } from "./index.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, leadBinding, workerBinding } from "../testing.ts";
 
@@ -149,12 +154,65 @@ test("domain rejections retain every finding and current revision", async () => 
   expect(result.content[0]?.text).toMatch(/Next: .+$/);
 });
 
-test("tool JSON schemas include referenced Claim definitions", () => {
-  const tool = constellationTools(workerBinding, fakeCommands().commands).find(
-    (entry) => entry.name === "claim"
-  );
+const flatClaim = {
+  branch: "b",
+  head: "abc1234",
+  commits: ["abc1234"],
+  receipts: [
+    { label: "tests", hostId: "host", sessionId: "s", turnId: "t", itemId: "i" },
+    { label: "smoke", text: "skipped: no simulator" },
+  ],
+  notDone: [],
+  followups: [],
+  questions: [{ id: "q", to: "lead", text: "Which base?", blocking: false }],
+  outsideArea: [],
+  decisions: [],
+  summary: "Done.",
+};
 
-  expect(tool?.inputSchema).toHaveProperty("$defs.ConstellationClaimEncoded");
+test("claim takes its fields at the top level and flat receipts", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(workerBinding, fake.commands);
+  const result = await invoke(tools, "claim", flatClaim);
+
+  expect(result.isError).not.toBe(true);
+  const command = fake.calls[0]?.command;
+
+  if (!Predicate.isTagged(command, "WorkerClaim")) throw new Error("No claim submitted");
+  expect(command.claim.head).toBe("abc1234");
+  expect(command.claim.questions[0]?.text).toBe("Which base?");
+  expect(command.claim.receipts).toEqual([
+    CheckReceipt.cases.Verified.make({
+      label: "tests",
+      item: ToolCallReference.make({
+        hostId: HostId.make("host"),
+        sessionId: SessionId.make("s"),
+        turnId: TurnId.make("t"),
+        itemId: "i",
+      }),
+    }),
+    CheckReceipt.cases.Reported.make({
+      label: "smoke",
+      text: "skipped: no simulator",
+      command: null,
+      exitCode: null,
+    }),
+  ]);
+});
+
+test("the retired nested claim shape is refused with the flat shape as its fix", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(workerBinding, fake.commands);
+
+  const result = await invoke(tools, "claim", {
+    claim: { ...flatClaim, summary: "token sk-live-1234567890" },
+  });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]?.text).toContain("E-CLAIM-SHAPE");
+  expect(result.content[0]?.text).toContain("{ label, hostId, sessionId, turnId, itemId }");
+  expect(result.content[0]?.text).not.toContain("sk-live-1234567890");
+  expect(fake.calls).toEqual([]);
 });
 
 test("status emits JSON only when asked and every result ends in Next", async () => {

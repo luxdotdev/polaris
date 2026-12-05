@@ -51,6 +51,7 @@ import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
+import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
 
@@ -466,6 +467,8 @@ const make = (
         checkpoint: after,
         limit: yield* limitOf(sessionId, event, at),
         barred: yield* queueAccess(store, shares, pairings, sessionId),
+        errorRecorded:
+          event.status === "failed" && (yield* harnessRecordedError(store, event.turnId)),
         at,
       });
 
@@ -508,7 +511,13 @@ const make = (
       rt.dropProgress(sessionId);
       yield* rt.cancelIdle(sessionId);
       yield* Scope.close(entry.scope, Exit.void);
-      yield* rt.signal(sessionId, { type: "harness.exited", error, at });
+      const record = (yield* store.model).sessions.get(sessionId);
+      const working = record && workingTurn(record);
+
+      const errorRecorded =
+        error !== null && working !== undefined && (yield* harnessRecordedError(store, working.id));
+
+      yield* rt.signal(sessionId, { type: "harness.exited", error, errorRecorded, at });
     });
 
   const deliverTurn = (input: TurnToRun): Effect.Effect<boolean, ServiceError> =>

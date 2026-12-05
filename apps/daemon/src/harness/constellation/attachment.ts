@@ -59,7 +59,7 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
     return (await availableConstellationTools(current, commands, started, options)).map(
       (tool): BoundTool => ({
         ...tool,
-        call: async (input, signal) => {
+        call: async (input, signal, meta) => {
           const current = await Effect.runPromise(tokens.authenticate(token));
 
           const bound =
@@ -69,7 +69,7 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
                   (t) => t.name === tool.name
                 );
 
-          return bound === undefined ? revoked() : bound.call(input, signal);
+          return bound === undefined ? revoked() : bound.call(input, signal, meta);
         },
       })
     );

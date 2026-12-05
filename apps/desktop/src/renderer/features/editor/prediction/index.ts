@@ -115,8 +115,8 @@ class Requests {
       .then(
         (prediction) => {
           if (!current()) return;
-          const shown = this.view.state.field(ghost)?.text;
-          const text = shown && prediction.text.startsWith(shown) ? shown : prediction.text;
+          // Final replaces the provisional line with the whole suggestion, so Tab inserts what's shown.
+          const { text } = prediction;
           this.view.dispatch({
             effects: setGhost.of(
               text ? { ...prediction, text, provisional: false, at: input.cursor } : null

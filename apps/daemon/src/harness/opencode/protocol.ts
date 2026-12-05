@@ -88,6 +88,9 @@ export const InboxEnqueued = Schema.Struct({
   }),
 });
 
+/** An inbox item left the inbox: delivered to the agent, or cancelled before it was. */
+export const InboxSettled = Schema.Struct({ ...OfSession, inboxID: Schema.String });
+
 /** A user or synthetic inbox item's payload; a compaction's has neither field. */
 export const InboxPayload = Schema.Struct({
   text: OptionalString,
@@ -295,6 +298,10 @@ conforms<Conforms<Gen.session_created["data"], typeof SessionCreated>>();
 conforms<Conforms<Gen.session_renamed["data"], typeof SessionRenamed>>();
 
 conforms<Conforms<Gen.session_inbox_enqueued["data"], typeof InboxEnqueued>>();
+
+conforms<Conforms<Gen.session_inbox_delivered["data"], typeof InboxSettled>>();
+
+conforms<Conforms<Gen.session_inbox_cancelled["data"], typeof InboxSettled>>();
 
 conforms<Conforms<Gen.session_execution_started["data"], typeof SessionEvent>>();
 
