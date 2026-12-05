@@ -1,0 +1,88 @@
+{
+  "": {
+    "hash": "b55cac6cfa2585db",
+    "questions": [
+      "getting started with my first agent",
+      "how do i use polaris for the first time",
+      "quick tutorial run an agent on a task",
+      "what is an agent session",
+      "first steps after installing",
+      "good first task to try with an agent"
+    ]
+  },
+  "start-an-agent-session": {
+    "hash": "9aaaed9c64ba4a62",
+    "questions": [
+      "how to start a new chat with claude code",
+      "create a new session",
+      "pick which model the agent uses",
+      "add a project folder",
+      "can i switch from codex to claude in the same session",
+      "where are the other models in the picker",
+      "try the same work with a different agent"
+    ]
+  },
+  "watch-the-turn-and-steer-it": {
+    "hash": "b630e81735b8d950",
+    "questions": [
+      "send a message while the agent is working",
+      "queue a follow up for after the agent finishes",
+      "stop the agent mid task",
+      "how to interrupt or redirect the agent",
+      "where do i see which files the agent changed",
+      "keyboard shortcut to cancel a running prompt"
+    ]
+  },
+  "answer-the-first-approval": {
+    "hash": "826723b1855e33e1",
+    "questions": [
+      "agent is asking permission to run a command",
+      "approve or deny an agent action",
+      "what does always here do",
+      "keyboard shortcut to approve",
+      "session jumped to the top and sent a notification",
+      "what happens if i deny a command"
+    ]
+  },
+  "choose-how-often-the-agent-asks": {
+    "hash": "55225ae51028f49b",
+    "questions": [
+      "stop the agent asking me so much",
+      "make the agent ask before every edit",
+      "permission modes explained",
+      "let the agent run without approvals",
+      "why are some modes missing for my harness",
+      "plan only mode, no edits"
+    ]
+  },
+  "review-the-changes-and-accept-them": {
+    "hash": "f3e554c34a854b01",
+    "questions": [
+      "how do i commit what the agent did",
+      "see the diff of the agent's changes",
+      "open a pull request from agent work",
+      "accept turn and commit message",
+      "agent finished, what next",
+      "push branch to github after review"
+    ]
+  },
+  "choose-where-the-agent-works": {
+    "hash": "a251a154cff17d17",
+    "questions": [
+      "run agent on its own branch",
+      "use a git worktree for a session",
+      "can several agents work in the same folder",
+      "make new worktree the default",
+      "keep agents from stepping on each other's changes"
+    ]
+  },
+  "next-steps": {
+    "hash": "9da92ad0238b2033",
+    "questions": [
+      "what to read after the first session",
+      "learn more about the sidebar and output pane",
+      "what do the session states mean",
+      "slash commands and attachments in the message box"
+    ]
+  }
+}

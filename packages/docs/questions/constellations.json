@@ -1,0 +1,151 @@
+{
+  "": {
+    "hash": "8e6a401d4063bb84",
+    "questions": [
+      "what is a constellation",
+      "split a big change across multiple agents",
+      "parallel agents working on one feature",
+      "when should i use multiple agents instead of one",
+      "large migration with many agents"
+    ]
+  },
+  "how-a-constellation-runs-step-by-step": {
+    "hash": "8b5d8060a5b4be8e",
+    "questions": [
+      "how does multi agent work flow",
+      "what happens after a worker finishes",
+      "order tasks run when they depend on each other",
+      "example of lead dispatching tasks",
+      "what happens when a claim is rejected"
+    ]
+  },
+  "constellation-terms": {
+    "hash": "3d2c520a36911805",
+    "questions": [
+      "what is a claim vs accepted",
+      "difference between lead and worker",
+      "what is a gate task",
+      "what does attempt mean",
+      "what is the lead branch",
+      "parent task meaning"
+    ]
+  },
+  "start-a-constellation": {
+    "hash": "328ed23758f33931",
+    "questions": [
+      "new constellation button missing",
+      "how do i start a multi agent run",
+      "which branch does work merge into",
+      "change worker model for frontend tasks",
+      "can codex be the lead",
+      "review the plan before workers start"
+    ]
+  },
+  "read-the-constellation-tab": {
+    "hash": "173fb526a462602c",
+    "questions": [
+      "what do the task icons mean",
+      "talk to a worker directly",
+      "worker asks me a question where",
+      "task graph view status glyphs",
+      "how to message the lead again",
+      "where are the workers they're not in sidebar"
+    ]
+  },
+  "review-a-claim-yourself": {
+    "hash": "4619526683379031",
+    "questions": [
+      "approve a worker's work myself",
+      "reject worker's result with a reason",
+      "difference between approve and accept",
+      "merge a task manually",
+      "send work back to worker"
+    ]
+  },
+  "when-a-task-does-not-finish-attempt-states": {
+    "hash": "872edba6169d9fb8",
+    "questions": [
+      "task marked lost what do i do",
+      "worker failed capacity",
+      "task stuck blocked",
+      "blocked vs needs you",
+      "worker stopped responding",
+      "retry a failed task"
+    ]
+  },
+  "where-accepted-work-merges": {
+    "hash": "8a1e0063c53a26d9",
+    "questions": [
+      "where does accepted work get merged",
+      "merge refused uncommitted changes",
+      "merge conflict in constellation",
+      "lead is on a different branch where does it merge",
+      "polaris merging into wrong branch"
+    ]
+  },
+  "read-a-tasks-logbook": {
+    "hash": "9f1e3309801c1a72",
+    "questions": [
+      "see what a worker tried before",
+      "notes from previous attempts",
+      "task history log",
+      "how does a new attempt avoid old mistakes"
+    ]
+  },
+  "see-what-a-constellation-cost": {
+    "hash": "9682dcbb17500dab",
+    "questions": [
+      "how much did the multi agent run cost",
+      "token usage per task",
+      "most expensive tasks",
+      "worker idle time stats",
+      "why were claims sent back stats"
+    ]
+  },
+  "repeat-work-until-a-check-passes-loops": {
+    "hash": "01aeee00ab778d0a",
+    "questions": [
+      "can the team repeat fixes until lint is clean?",
+      "how do I stop repeated work after a few passes?",
+      "who checks whether repeated tasks can finish?",
+      "where can I see the latest result of a repeating task?"
+    ]
+  },
+  "compare-two-reviews-paired-sweeps": {
+    "hash": "0f114b691672fd9c",
+    "questions": [
+      "can two models independently review the same code?",
+      "how do I compare security bugs found by different agents?",
+      "can reviewers see each others results before they finish?",
+      "where do I see disagreements about bug severity?"
+    ]
+  },
+  "read-status-as-json": {
+    "hash": "0707a26799421319",
+    "questions": [
+      "can I get the task graph in a machine readable format?",
+      "how does an agent read task blockers without parsing text?",
+      "does JSON status include the latest report?",
+      "which status option returns task IDs and states as JSON?"
+    ]
+  },
+  "limits": {
+    "hash": "b93f44488c28e56d",
+    "questions": [
+      "how many workers at once",
+      "too many workers on one machine",
+      "continue after constellation is complete",
+      "worker silent how long before lost",
+      "tasks waiting for a slot"
+    ]
+  },
+  "related-pages": {
+    "hash": "530c878ce20dbe06",
+    "questions": [
+      "where can I learn about repeating tasks?",
+      "how do I supervise multiple agents?",
+      "where are agent state meanings explained?",
+      "where is the tool reference for managing a constellation?"
+    ]
+  }
+}

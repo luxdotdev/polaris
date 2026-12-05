@@ -63,6 +63,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "exposure",
           "vulnerabilities",
           // Its input is exactly VisualizeInput; a retry only shows the page again.
+          "docs",
           "visualize",
         ].includes(tool.name),
       ]);

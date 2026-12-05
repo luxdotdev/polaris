@@ -1,4 +1,4 @@
-Every agent session that Polaris starts gets a Polaris MCP server. This page lists each tool on that server: who has it, what it takes, what it returns, and how it fails. For what you can ask your agent to do with these tools, read [What your agent can do in Polaris](/docs/agent-tools). For the `polaris` command line, read the [CLI reference](/docs/cli).
+Every agent session that Polaris starts gets a Polaris MCP server. This page lists each tool on that server: who has it, what it takes, what it returns, and how it fails. For what you can ask your agent to do with these tools, read [What your agent can do in Polaris](/docs/agent-tools). For the `polaris` command line, read the [Polaris CLI reference](/docs/cli).
 
 The tool names, limits and error codes on this page come from the daemon's code. An agent sees the same descriptions and input schemas when it lists the server's tools.
 
@@ -27,7 +27,7 @@ The role of the session decides which tools it gets.
 
 After its role tools, every catalog except the inspector's has the same shared tools:
 
-- `wait_for_command`, `notify`, `request_secret`
+- `docs`, `wait_for_command`, `notify`, `request_secret`
 - History: `sessions`, `search_history`, `read_history`, `origins`
 - Data: `data_sources`, `describe`, `query`, `execute`
 - `settings`
@@ -44,6 +44,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 
 | Tool | Group | Who has it | Read-only | requestId |
 | --- | --- | --- | --- | --- |
+| [`docs`](#docs) | Docs | All | Yes | No |
 | [`sessions`](#sessions) | History | All | No | No |
 | [`search_history`](#search_history) | History | All | No | No |
 | [`read_history`](#read_history) | History | All | No | No |
@@ -106,6 +107,7 @@ A failed call sets `isError: true`. Its text lists each problem as `CODE: messag
 | Tools | `structuredContent` on error |
 | --- | --- |
 | Constellation tools, session and history tools, `notify`, `request_secret`, `settings`, `visualize`, `exposure`, the vulnerability tools, the Developer Mode tools | `{ findings: [{ code, message, fix }], graph, revision }`. `graph` is the relevant slice of the constellation graph, or `null`. `revision` is `0` when there is no graph. |
+| `docs` | `{ findings: [{ code, message, fix }] }` |
 | Data, traces, `send_request`, `profile` | `{ code, message, fix }` |
 
 Constellation refusals list every finding from the batch. When a refusal has no graph of its own, Polaris adds the current graph slice from `status`. `logbook_read`, `logbook_note` and `verdict` never add a graph, so a refusal does not show what the caller may not read.
@@ -126,6 +128,122 @@ Tools that change something take an optional `requestId`, 1 to 200 characters.
 - **Without a `requestId`**, an identical call from the same session within five minutes reuses the earlier call's id, unless the earlier call was rejected. The same input after five minutes, or after a rejection, acts again.
 
 Reuse a `requestId` only for a call whose result you did not see.
+
+## `docs`
+
+Searches the Polaris docs or reads one page. Plain sessions, leads and workers have this read-only tool. Inspectors do not.
+
+Supply exactly one of these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `question` | string, 1–2,000 characters | A question about Polaris, such as "How do I add a remote host?" |
+| `page` | string, 1–2,000 characters | A page slug, such as `remote-hosts` or `agent-tools`. |
+
+```json
+{ "question": "How do I add a remote host?" }
+```
+
+```json
+{ "page": "remote-hosts" }
+```
+
+A question returns up to five matching sections, ranked by relevance.
+Each result has the page title, section heading, source URL and Markdown text.
+A page request returns that page's Markdown and source URL.
+
+Successful replies start with `Polaris docs <version>` and contain at most 8,000 characters, including any cut notice.
+When a reply exceeds the limit, the tool cuts its end: lower-ranked sections or the remaining page text.
+Ask a narrower question to retrieve the section you need.
+
+The Polaris MCP reads the bundle embedded in the daemon's release. It needs no network connection.
+It does not take a `version` field. Use the Docs MCP Server below for another release's docs.
+
+| Error | Meaning and fix |
+| --- | --- |
+| `E-DOCS-INPUT` | Supply one non-empty `question` or `page`, not both. |
+| `E-DOCS-PAGE` | The page slug is unknown. Choose one of the suggested close slugs. |
+| `E-DOCS-NO-MATCH` | No section matches. Rephrase the question or read a page by slug. |
+| `E-DOCS-BUNDLE` | The daemon cannot load its embedded bundle. Reinstall that daemon release. |
+
+## Docs MCP Server
+
+Use the Docs MCP Server from a coding agent outside Polaris:
+
+```text
+https://polaris.lux.dev/docs/mcp
+```
+
+The server is public and read-only. It needs no account, authentication header or Polaris pairing.
+It reads only the docs, never a host. Your coding agent needs an internet connection to reach it.
+
+The server provides one tool, `docs`, with the same `question`, `page` and reply limits.
+It shares the `E-DOCS-INPUT`, `E-DOCS-PAGE` and `E-DOCS-NO-MATCH` errors.
+It uses Streamable HTTP with JSON responses and accepts POST requests. It does not open an SSE stream.
+
+### Choose a docs version
+
+The Docs MCP Server adds one optional tool input, `version`:
+
+| Value | Docs used |
+| --- | --- |
+| Omitted or `"latest"` | The site's own build. The reply names its version. |
+| The site's current minor line | The site's own build, as with `"latest"`. |
+| An older minor line, such as `"0.11"` | The highest stable patch in that line with a `docs-bundle.json` release asset. |
+
+```json
+{ "question": "How do approvals work?", "version": "0.11" }
+```
+
+Use a minor line, not a full patch version or release tag.
+An older line is available only when a release includes its docs bundle.
+`E-DOCS-VERSION` lists the available minor lines when the requested version is unknown.
+`E-DOCS-UNAVAILABLE` means the server cannot load the bundle. Retry, or omit `version` for the site's docs.
+The server caches downloaded bundles by release tag.
+
+### Add to Claude Code
+
+Run this command in your terminal:
+
+```sh
+claude mcp add --transport http polaris-docs https://polaris.lux.dev/docs/mcp
+```
+
+In Claude Code, open `/mcp` to check the connection.
+Ask: "Use polaris-docs to explain how Polaris approvals work."
+See [Claude Code's MCP setup](https://code.claude.com/docs/en/mcp) for configuration scopes.
+
+### Add to Cursor
+
+Add this entry to your project's `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "polaris-docs": {
+      "url": "https://polaris.lux.dev/docs/mcp"
+    }
+  }
+}
+```
+
+If that file already has servers, keep them and add `polaris-docs` under `mcpServers`.
+Ask Cursor to use `polaris-docs` for a Polaris question.
+See [Cursor's MCP setup](https://cursor.com/docs/mcp) for configuration options.
+
+### Add to VS Code
+
+<Steps>
+  <Step>From the Command Palette, run <Ui>MCP: Add Server</Ui>.</Step>
+  <Step>Choose <Ui>HTTP</Ui> as the connection type.</Step>
+  <Step>Enter `https://polaris.lux.dev/docs/mcp` as the server URL.</Step>
+  <Step>Enter `polaris-docs` as the server ID.</Step>
+  <Step>Choose the configuration destination for your agent when VS Code asks.</Step>
+</Steps>
+
+Ask your agent: "Use polaris-docs to explain how Polaris approvals work."
+Expand the tool call to check that the agent used `docs` from `polaris-docs`.
+See [VS Code's MCP setup](https://code.visualstudio.com/docs/agent-customization/mcp-servers) for configuration destinations and workspace trust.
 
 ## History
 
@@ -493,7 +611,7 @@ Sends one HTTP request and returns the status, headers, body and the `traceId` o
 - The send times out after 30 seconds.
 - Errors: `E-INPUT`, `E-ORIGIN-DENIED`, `E-SEND-REFUSED` (nothing listening), `E-SEND-TIMEOUT`, `E-SEND-FAILED`.
 
-## Exposure
+## Inspect service exposure
 
 ### `exposure`
 
@@ -512,7 +630,7 @@ Lists what anyone can reach without signing in, for each service of the caller's
 - A service whose scan stopped early says why its routes may be incomplete.
 - Errors: `E-INPUT` (`probe` without `service`), `E-NOT-FOUND` (no service by that id; the fix lists the ids), `E-NOT-READY`.
 
-## Vulnerabilities
+## Track vulnerabilities
 
 The vulnerability tools act on the caller's workspace, across all of its agent sessions and branches. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
 
@@ -950,7 +1068,7 @@ See [Browser, Simulator and Terminal](/docs/browser-simulator-terminal).
 ## Related pages
 
 - [What your agent can do in Polaris](/docs/agent-tools)
-- [CLI reference](/docs/cli)
+- [Polaris CLI reference](/docs/cli)
 - [Constellations](/docs/constellations)
 - [Data, Traces and Requests](/docs/data-traces-requests)
 - [Vulnerabilities and sweeps](/docs/vulnerabilities)

@@ -1,3 +1,4 @@
+import { slugify } from "@polaris/docs";
 import { Predicate } from "effect";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { Children, isValidElement } from "react";
@@ -13,14 +14,6 @@ function textOf(node: ReactNode): string {
           : ""
     )
     .join("");
-}
-
-export function slugify(text: string) {
-  return text
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9_\s-]/g, "")
-    .trim()
-    .replaceAll(/\s+/g, "-");
 }
 
 export function H2({ children }: { readonly children?: ReactNode }) {

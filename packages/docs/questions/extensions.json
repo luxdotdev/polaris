@@ -1,0 +1,78 @@
+{
+  "": {
+    "hash": "7531fde489d023e6",
+    "questions": [
+      "polaris plugins",
+      "approve agent requests from other apps",
+      "use polaris from outside the app",
+      "integrations with other tools",
+      "control my agents from raycast or glasses",
+      "what are add-ons in polaris"
+    ]
+  },
+  "extensions-that-ship-with-polaris": {
+    "hash": "71a3b60f6a4932fe",
+    "questions": [
+      "is there a raycast integration",
+      "smart glasses support",
+      "which integrations come built in",
+      "even realities g2 app",
+      "official add-ons for polaris"
+    ]
+  },
+  "how-an-extension-reaches-your-hosts": {
+    "hash": "472049a850df31be",
+    "questions": [
+      "does the plugin work when the app is closed",
+      "extension on my phone can't connect to my mac",
+      "use an extension from another device over the network",
+      "turn on tailscale for extensions",
+      "local socket vs network connection for integrations",
+      "what permissions does raycast need"
+    ]
+  },
+  "pairings-and-grants": {
+    "hash": "6e740cde083a3e41",
+    "questions": [
+      "limit what an integration can do",
+      "permissions for extensions",
+      "NotGranted error from my plugin",
+      "change an extension's permissions after setup",
+      "why does my extension need approve to send a prompt",
+      "extension can't answer secret request",
+      "read only access for an add-on"
+    ]
+  },
+  "pair-an-extension": {
+    "hash": "41e232a680cc59ed",
+    "questions": [
+      "connect raycast to polaris",
+      "set up an extension with a qr code",
+      "where do i get the pairing code",
+      "lost the pairing string",
+      "connect an integration to multiple machines",
+      "is the pairing code secret"
+    ]
+  },
+  "see-and-revoke-pairings": {
+    "hash": "b0b5d4db63174d53",
+    "questions": [
+      "remove access for an integration",
+      "disconnect a plugin from my mac",
+      "deleted the extension but it still has access",
+      "list connected extensions from the terminal",
+      "when was an extension last used",
+      "can an agent pair itself as an extension"
+    ]
+  },
+  "build-your-own": {
+    "hash": "2db6d590a4b4d168",
+    "questions": [
+      "write my own polaris integration",
+      "make a slack bot for my agents",
+      "stream deck button to approve requests",
+      "script that prints what needs me",
+      "npm package for polaris"
+    ]
+  }
+}

@@ -16,7 +16,10 @@ export type Ensured =
   | { readonly ok: true; readonly workspaceId: WorkspaceId }
   | { readonly ok: false; readonly reason: string };
 
-export type EnsureWorkspace = (hostKey: string) => Promise<Ensured>;
+export type EnsureWorkspace = (
+  hostKey: string,
+  options?: { readonly homeOnly?: boolean }
+) => Promise<Ensured>;
 
 export interface EnsureInput {
   readonly api: Pick<PolarisApi, "request">;
@@ -110,11 +113,6 @@ export const createEnsureWorkspace = (input: EnsureInput): EnsureWorkspace => {
   const ensure = async (hostKey: string): Promise<Ensured> => {
     const state = store.getState();
     const host = state.hosts.find((h) => h.key === hostKey);
-    const model = state.hostModels[hostKey];
-    const first = model === undefined ? undefined : shownWorkspaces(model)[0];
-
-    if (first !== undefined) return { ok: true, workspaceId: first.id };
-
     const home = host?.status.host?.homeDir ?? null;
 
     if (host === undefined || home === null)
@@ -123,7 +121,13 @@ export const createEnsureWorkspace = (input: EnsureInput): EnsureWorkspace => {
     return show(hostKey, home, HOME_WORKSPACE);
   };
 
-  return (hostKey) => {
+  return (hostKey, options) => {
+    const model = store.getState().hostModels[hostKey];
+    const first = model === undefined ? undefined : shownWorkspaces(model)[0];
+
+    if (!options?.homeOnly && first !== undefined)
+      return Promise.resolve({ ok: true, workspaceId: first.id });
+
     const running = pending.get(hostKey);
 
     if (running !== undefined) return running;

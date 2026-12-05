@@ -45,6 +45,7 @@
     "@pierre/words": "0.2.2",
     "@polaris/bench": "workspace:*",
     "@polaris/client": "workspace:*",
+    "@polaris/docs": "workspace:*",
     "@polaris/predict": "workspace:*",
     "@polaris/protocol": "workspace:*",
     "@polaris/syntax-diff": "workspace:*",

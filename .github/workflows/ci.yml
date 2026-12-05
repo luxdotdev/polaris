@@ -170,6 +170,9 @@ jobs:
         with:
           node-version: 24
       - uses: ./.github/actions/bun-install
+      # apps/site imports @polaris/docs/bundle.json, a build output.
+      - name: Build the docs bundle
+        run: bun run --cwd packages/docs build
       - name: Windows Client tests
         if: runner.os == 'Windows'
         # The runner's TEMP is an 8.3 short path; a Host profile never is.

@@ -158,6 +158,41 @@ const branchLabel = (
   return base === null ? "new worktree" : `new worktree from ${base}`;
 };
 
+/** How many unarchived sessions already run in `dir`. */
+const sessionsIn = (hostModel: typeof emptyHostModel, dir: string | null) =>
+  dir === null
+    ? 0
+    : [...hostModel.sessions.values()].filter(
+        ({ session }) => session.cwd === dir && session.state !== "archived"
+      ).length;
+
+/** The mode a new session starts in: the pick, else the Harness's default, else the app's. */
+const startingModeOf = ({
+  picked,
+  chosen,
+  defaults,
+  capabilities,
+  offered,
+  harnessName,
+}: {
+  readonly picked: PermissionMode | null;
+  readonly chosen: Harness | null;
+  readonly defaults: ReturnType<typeof useHostSessionDefaults>;
+  readonly capabilities: Parameters<typeof permissionModeFor>[1];
+  readonly offered: ReturnType<typeof permissionModesOn>;
+  readonly harnessName: string | undefined;
+}) => {
+  const saved = chosen === null ? undefined : defaults[chosen]?.permissionMode;
+
+  // A Host without plan mode starts the session supervised instead; a Harness that
+  // can't keep the mode asked for starts on auto-edits, with a note (ENG-1052).
+  return startingMode({
+    wanted: permissionModeFor(picked ?? saved ?? DEFAULT_PERMISSION_MODE, capabilities),
+    offered,
+    harnessName: harnessName ?? chosen ?? "",
+  });
+};
+
 export const NewSessionPage = ({
   hostKey,
   workspaceId,
@@ -240,29 +275,20 @@ export const NewSessionPage = ({
 
   const dir = placementDir(where, workspace.path);
 
-  const others =
-    dir === null
-      ? 0
-      : [...hostModel.sessions.values()].filter(
-          ({ session }) => session.cwd === dir && session.state !== "archived"
-        ).length;
+  const others = sessionsIn(hostModel, dir);
 
   const capabilities = host?.status.capabilities ?? [];
 
   const chosenOption = options.find((o) => o.kind === chosen);
   const offeredModes = permissionModesOn(capabilities, chosenOption?.permissionModes);
 
-  // A Host without plan mode starts the session supervised instead; a Harness that
-  // can't keep the mode asked for starts on auto-edits, with a note (ENG-1052).
-  const starting = startingMode({
-    wanted: permissionModeFor(
-      permissionPick ??
-        (chosen === null ? undefined : defaults[chosen]?.permissionMode) ??
-        DEFAULT_PERMISSION_MODE,
-      capabilities
-    ),
+  const starting = startingModeOf({
+    picked: permissionPick,
+    chosen,
+    defaults,
+    capabilities,
     offered: offeredModes,
-    harnessName: chosenOption?.name ?? chosen ?? "",
+    harnessName: chosenOption?.name,
   });
 
   const permissionMode = starting.mode;
@@ -298,7 +324,12 @@ export const NewSessionPage = ({
       setBusy(false);
 
       if (!started) return;
-      patchSessionUi(key, () => ({ draft: "", attachments: [] }));
+      patchSessionUi(key, () => ({
+        draft: "",
+        attachments: [],
+        docsPrefill: null,
+        docsNotice: null,
+      }));
       setSessionId(newSessionId());
       onStarted(sessionId);
     });
@@ -366,7 +397,12 @@ export const NewSessionPage = ({
             />
           }
           value={ui.draft}
-          onChange={(text) => patchSessionUi(key, () => ({ draft: text }))}
+          onChange={(text) =>
+            patchSessionUi(key, (current) => ({
+              draft: text,
+              docsNotice: text === current.draft ? current.docsNotice : null,
+            }))
+          }
           onSubmit={submit}
           canSubmit={canSubmit}
           placeholder="Describe the change"
@@ -382,6 +418,16 @@ export const NewSessionPage = ({
           commands={commandList}
           mentions={mentions}
         />
+        {ui.docsPrefill === null || !ui.draft.startsWith(ui.docsPrefill.prompt) ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3">
+            From Polaris docs · {ui.docsPrefill.title}
+          </p>
+        )}
+        {ui.docsNotice === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" role="status">
+            {ui.docsNotice}
+          </p>
+        )}
         {starting.note === null ? null : (
           <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
             {starting.note}, so this session starts on {permissionLabel(starting.mode)}.

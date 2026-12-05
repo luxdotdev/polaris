@@ -1,0 +1,74 @@
+{
+  "": {
+    "hash": "96c32e46d9b9a418",
+    "questions": [
+      "is my server online",
+      "what does the status next to my remote machine mean",
+      "do agents stop when my laptop loses connection",
+      "app catching up after laptop wakes",
+      "remote box shows dimmed"
+    ]
+  },
+  "the-four-connection-states": {
+    "hash": "92ef6d62b98f62d8",
+    "questions": [
+      "what does the ms number next to host mean",
+      "connected reconnecting offline meanings",
+      "retry now button missing",
+      "server status values explained",
+      "what should i do when host shows offline"
+    ]
+  },
+  "reconnecting-is-not-a-failure": {
+    "hash": "1e5668a9264611d7",
+    "questions": [
+      "host keeps saying reconnecting",
+      "lost wifi will my agents keep running",
+      "how often does it retry the connection",
+      "vpn dropped and server greyed out",
+      "do i lose agent progress when disconnected",
+      "why is everything dimmed after sleep"
+    ]
+  },
+  "needs-attention-problems-that-only-you-can-fix": {
+    "hash": "c2ed60eebba04d63",
+    "questions": [
+      "permission denied publickey on remote server",
+      "ssh host key changed warning",
+      "daemon not running on remote machine",
+      "protocol mismatch error after update",
+      "polaris won't ask for my ssh password",
+      "accept new ssh host key",
+      "red error card on my server"
+    ]
+  },
+  "offline-the-host-was-unreachable-for-10-minutes": {
+    "hash": "097fc55757371e55",
+    "questions": [
+      "server marked offline",
+      "how long before a host goes offline",
+      "machine turned off how to reconnect",
+      "last seen 2h ago on host",
+      "how often does it check offline machines"
+    ]
+  },
+  "the-crossed-out-wi-fi-icon-in-the-title-bar": {
+    "hash": "814e42cd01d3e880",
+    "questions": [
+      "wifi icon with a line through it",
+      "no network icon in title bar",
+      "all remote servers unreachable",
+      "when is the next reconnect attempt",
+      "does my local machine still work without internet"
+    ]
+  },
+  "connection-states-in-the-mobile-app": {
+    "hash": "56d989c9523bb374",
+    "questions": [
+      "check server status from my phone",
+      "fix a disconnected host from iphone app",
+      "mobile app shows host offline",
+      "why can't i retry the connection on mobile"
+    ]
+  }
+}

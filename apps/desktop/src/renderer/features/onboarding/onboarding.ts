@@ -24,6 +24,7 @@ export interface Onboarding {
   readonly getStarted: () => void;
   /** The Host's Workspace, or its home directory registered as one (see ensureWorkspace.ts). */
   readonly ensureWorkspace: EnsureWorkspace;
+  readonly ensureHomeWorkspace: EnsureWorkspace;
   /** The same, for the shell: a failure is toasted and resolves null. */
   readonly workspaceFor: (hostKey: string) => Promise<WorkspaceId | null>;
 }
@@ -58,6 +59,7 @@ export const createOnboarding = ({ api, store }: OnboardingInput): Onboarding =>
       void api.request("onboarding.welcomeSeen", {});
     },
     ensureWorkspace,
+    ensureHomeWorkspace: (hostKey) => ensureWorkspace(hostKey, { homeOnly: true }),
     workspaceFor: async (hostKey) => {
       const ensured = await ensureWorkspace(hostKey);
 
@@ -84,6 +86,7 @@ export const settledOnboarding = (): Onboarding => {
     store: createStore<OnboardingState>(() => ({ welcome: "seen", sshHosts: [], version: null })),
     getStarted: () => undefined,
     ensureWorkspace: unavailable,
+    ensureHomeWorkspace: unavailable,
     workspaceFor: () => Promise.resolve(null),
   };
 };

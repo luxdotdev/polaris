@@ -13,7 +13,7 @@ const wantsMarkdown = [{ type: "header" as const, key: "accept", value: ".*text/
 const config: NextConfig = {
   reactStrictMode: true,
   pageExtensions: ["ts", "tsx", "mdx"],
-  transpilePackages: ["@polaris/ui", "@polaris/protocol"],
+  transpilePackages: ["@polaris/ui", "@polaris/protocol", "@polaris/docs"],
   turbopack: { root },
   outputFileTracingRoot: root,
   images: { formats: ["image/avif", "image/webp"], qualities: [75, 85] },

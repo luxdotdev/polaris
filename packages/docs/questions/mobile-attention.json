@@ -1,0 +1,114 @@
+{
+  "": {
+    "hash": "cb7269e09841ed35",
+    "questions": [
+      "approve agent from my iphone lock screen",
+      "get alerts on my phone when claude needs me",
+      "answer the agent without opening the app",
+      "phone push notifications for agents",
+      "can I approve commands while away from my desk"
+    ]
+  },
+  "how-a-notification-reaches-your-phone": {
+    "hash": "c03fe3dc0e9058b3",
+    "questions": [
+      "are push notifications end to end encrypted",
+      "can apple or polaris read my notifications",
+      "how does my phone get alerts from my mac",
+      "does my approval go through a cloud server",
+      "privacy of mobile notifications"
+    ]
+  },
+  "what-sends-a-notification": {
+    "hash": "2bb806057617c795",
+    "questions": [
+      "which events send a push notification",
+      "notify me when a turn finishes",
+      "why did I get turn failed notification",
+      "secret request notification shows only the name",
+      "why no notifications from constellation workers",
+      "delay before the finished notification"
+    ]
+  },
+  "answer-from-a-notification": {
+    "hash": "aba168fd40dfc16c",
+    "questions": [
+      "long press notification to approve",
+      "your answer wasn't sent",
+      "why no approve button on a question notification",
+      "face id required to approve",
+      "always here action meaning",
+      "tapping a notification opens what"
+    ]
+  },
+  "quiet-phone-while-you-are-at-your-mac": {
+    "hash": "c706663c8d43acbd",
+    "questions": [
+      "stop phone buzzing while I'm at my computer",
+      "phone notifications not arriving when using the mac",
+      "how does polaris know I'm away",
+      "turn off quiet my phone",
+      "notifications held until I step away",
+      "duplicate alerts on mac and phone"
+    ]
+  },
+  "choose-what-reaches-the-phone": {
+    "hash": "3339a4e1c6137537",
+    "questions": [
+      "mute notifications from one machine",
+      "turn off constellation notifications",
+      "disable all polaris notifications on iphone",
+      "change notification sound or focus",
+      "stop alerts for a specific host"
+    ]
+  },
+  "the-needs-you-inbox": {
+    "hash": "5983107fd2354486",
+    "questions": [
+      "see everything waiting for me on the phone",
+      "where is the list of pending approvals in the app",
+      "answer when it's back meaning",
+      "badge in the header what does it do",
+      "approve a request on a disconnected host"
+    ]
+  },
+  "outside-the-app": {
+    "hash": "95dbff0415570d08",
+    "questions": [
+      "see agent progress on the lock screen",
+      "home screen and dynamic island support",
+      "watch agents without opening the app",
+      "lock screen status for running agents"
+    ]
+  },
+  "the-live-activity": {
+    "hash": "76cb51402ebf1ccc",
+    "questions": [
+      "dynamic island shows agent progress",
+      "live activity won't go away",
+      "approve from the dynamic island",
+      "open polaris to see every host message",
+      "how many hosts does the live activity show",
+      "answer in polaris instead of approve"
+    ]
+  },
+  "widgets": {
+    "hash": "6d43919666ed7025",
+    "questions": [
+      "add a polaris widget to home screen",
+      "lock screen widget showing how many need me",
+      "widget not updating",
+      "which widgets are available",
+      "dynamic island always black"
+    ]
+  },
+  "related-pages": {
+    "hash": "62a235cbd50e07fc",
+    "questions": [
+      "more about approvals on mobile",
+      "link my phone to polaris",
+      "mobile app home screen docs",
+      "where to read about constellations"
+    ]
+  }
+}

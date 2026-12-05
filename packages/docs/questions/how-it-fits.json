@@ -1,0 +1,75 @@
+{
+  "": {
+    "hash": "8fc3d38066f63aaa",
+    "questions": [
+      "does my agent keep running if i close my laptop",
+      "where do the agents actually run",
+      "what happens if i lose wifi mid task",
+      "is the app required for agents to keep working",
+      "architecture overview"
+    ]
+  },
+  "the-parts-of-polaris": {
+    "hash": "67d4db9af6f1afec",
+    "questions": [
+      "what is a host",
+      "what does the daemon do",
+      "difference between a workspace and a session",
+      "what counts as a turn",
+      "what is a harness",
+      "glossary of basic terms"
+    ]
+  },
+  "how-clients-reach-hosts": {
+    "hash": "1139de91325b6548",
+    "questions": [
+      "how does the app connect to a remote server",
+      "does it use my ssh config",
+      "how does the phone connect to my machines",
+      "do i need to open a port",
+      "connect over ssh keys"
+    ]
+  },
+  "why-no-message-is-lost-or-repeated": {
+    "hash": "dff5bb91776ae9f6",
+    "questions": [
+      "will i miss messages after reconnecting",
+      "how does sync work after a dropped connection",
+      "duplicate messages after reconnect",
+      "where is the chat history stored",
+      "what happens to my prompt when i hit send",
+      "event log sequence numbers"
+    ]
+  },
+  "what-keeps-running-when-you-close-the-app-or-the-laptop": {
+    "hash": "6eb9ff96c026a869",
+    "questions": [
+      "agent stopped when i closed the lid",
+      "does quitting the app stop my agents",
+      "agent interrupted after restart",
+      "why did my session go to needs you after restart",
+      "run an agent overnight",
+      "what does dormant mean",
+      "does sleep pause local agents"
+    ]
+  },
+  "how-one-app-shows-many-hosts": {
+    "hash": "6294e631269a6aa7",
+    "questions": [
+      "see all my machines in one window",
+      "top bar grouped by host",
+      "too many projects in the top bar",
+      "host shows reconnecting",
+      "is connection status the same as session status"
+    ]
+  },
+  "next-steps": {
+    "hash": "5e426877e0881316",
+    "questions": [
+      "where to go after the overview",
+      "add a server that stays on",
+      "what do the sidebar states mean",
+      "learn the orchestrate view"
+    ]
+  }
+}
