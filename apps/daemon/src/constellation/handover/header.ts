@@ -2,6 +2,7 @@ import type { SessionId } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { notificationLine } from "../delivery/format.ts";
+import { operatorRecipients } from "../heldMessages.ts";
 import { statusOutline } from "../status.ts";
 
 /** This structured header comes from the folded log even when the old Harness cannot summarize. */
@@ -34,7 +35,7 @@ export const handoverHeader = (
     ...record.graph.pendingNotifications.map((n) => `${n.id}: ${notificationLine(record, n)}`),
     "Every message in transit:",
     ...[...record.messages.values()].map((m) =>
-      JSON.stringify({ ...m, recipients: record.messageTargets.get(m.id) ?? [] })
+      JSON.stringify({ ...m, recipients: operatorRecipients(record, m) })
     ),
     ...[...record.peers].map(([id, m]) => JSON.stringify({ id, ...m })),
     `Settings: ${JSON.stringify(record.graph.settings)}`,

@@ -1,11 +1,44 @@
-import { ConstellationEvent, MessageTarget, NotificationItem, Task } from "@polaris/protocol";
+import {
+  type AttemptId,
+  ConstellationEvent,
+  MessageTarget,
+  NotificationItem,
+  Task,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { GraphCommand } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
+import { liveWorkers } from "./heldMessages.ts";
 import { fixRound } from "./loop/plan.ts";
 import { validateGraph, validateTaskId } from "./plan.ts";
+import { latestAttempt } from "./projections.ts";
+
+/**
+ * A worker message needs a Task that will hear it: its live Attempt, or the next one when the
+ * Task has settled without being accepted (held, `heldMessages.ts`).
+ */
+const targetFindings = (d: GraphDecision, attemptId: AttemptId) => {
+  const graph = d.record.graph;
+  const attempt = graph.attempts.find((a) => a.id === attemptId);
+  const task = graph.tasks.find((t) => t.id === attempt?.taskId);
+  const latest = attempt === undefined ? undefined : latestAttempt(graph, attempt.taskId);
+  const fix = `Message a live worker (${liveWorkers(d.record)}) or a Task that will start again.`;
+
+  if (attempt === undefined || task === undefined)
+    d.reject("E-TARGET", "The message target is not an Attempt of this Constellation", fix);
+  else if (latest?.id !== attempt.id)
+    d.reject(
+      "E-TARGET",
+      `Attempt ${attempt.id} is not Task ${task.id}'s latest Attempt`,
+      `Message ${task.id} by its Task id.`
+    );
+  else if (task.canceled)
+    d.reject("E-TARGET", `Task ${task.id} is canceled and will not start again`, fix);
+  else if (attempt.state === "accepted")
+    d.reject("E-TARGET", `Task ${task.id} is accepted and has no worker to hear it`, fix);
+};
 
 /** Who an operator message is from: the binding is the user's or the Lead's. */
 const sender = (d: GraphDecision) => (d.ctx.binding.kind === "user" ? "user" : "lead");
@@ -23,19 +56,7 @@ export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
     );
   const target = command.target;
 
-  if (
-    Predicate.isTagged(target, "Worker") &&
-    !d.record.graph.attempts.some(
-      (a) =>
-        a.id === target.attemptId &&
-        (a.state === "working" || a.state === "blocked" || a.state === "review")
-    )
-  )
-    d.reject(
-      "E-TARGET",
-      "The message target is not an active Attempt",
-      "Choose the latest active worker from status."
-    );
+  if (Predicate.isTagged(target, "Worker")) targetFindings(d, target.attemptId);
 
   if (d.findings.length > 0) return;
   const fields = d.fields();

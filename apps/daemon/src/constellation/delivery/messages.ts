@@ -1,7 +1,8 @@
 import type { SessionId } from "@polaris/protocol";
-import { Match, Predicate } from "effect";
+import { Match } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { acceptedBlockInput } from "../blocked.ts";
+import { operatorRecipients } from "../heldMessages.ts";
 import { inputDeliveryKey } from "../../store/constellation.ts";
 
 export interface PendingInput {
@@ -33,11 +34,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
   const inputs: Array<PendingInput> = [];
 
   for (const message of record.messages.values()) {
-    const sessions = Predicate.isTagged(message.target, "Lead")
-      ? [record.graph.leadSessionId]
-      : (record.messageTargets.get(message.id) ?? []);
-
-    for (const sessionId of sessions)
+    for (const sessionId of operatorRecipients(record, message))
       inputs.push({ id: message.id, sessionId, text: operatorText(message) });
   }
 
