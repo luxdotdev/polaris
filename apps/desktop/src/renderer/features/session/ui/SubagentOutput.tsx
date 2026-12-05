@@ -252,7 +252,10 @@ export const SubagentPane = ({
           </span>
           <span className="text-label text-text-strong truncate">{subagent.title}</span>
         </div>
-        <span className="text-caption text-text-subtle shrink-0" data-testid="subagent-status">
+        <span
+          className="text-caption text-text-subtle max-w-[45%] min-w-0 shrink truncate"
+          data-testid="subagent-status"
+        >
           {working ? (card.activity ?? STATUS.working) : STATUS[subagent.status]}
         </span>
         <SubagentElapsed
