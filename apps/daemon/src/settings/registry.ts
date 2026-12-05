@@ -51,7 +51,7 @@ export const groups = {
       claimCoalescingMs: "Milliseconds to collect claim notifications before notifying the lead.",
       questionCoalescingMs: "Milliseconds to collect questions before notifying the lead.",
       navigator:
-        "Experimental: the session that starts a constellation becomes its navigator and watches the lead.",
+        "Experimental: the session that starts a constellation becomes its navigator and watches the lead; read when a constellation starts.",
     },
   },
   attachments: {
