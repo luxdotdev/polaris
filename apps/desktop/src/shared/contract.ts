@@ -63,6 +63,7 @@ import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
+import { ExposureRequestInputs, ExposureSubscriptionInputs } from "./exposureContract.ts";
 import {
   VulnerabilitiesRequestInputs,
   VulnerabilitiesSubscriptionInputs,
@@ -671,6 +672,7 @@ export const RequestInputs = {
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
   ...VulnerabilitiesRequestInputs,
+  ...ExposureRequestInputs,
 } as const;
 
 export type RequestMethod = keyof typeof RequestInputs;
@@ -743,6 +745,7 @@ export const SubscriptionInputs = {
   ...RequestsSubscriptionInputs,
   ...ComputerUseSubscriptionInputs,
   ...VulnerabilitiesSubscriptionInputs,
+  ...ExposureSubscriptionInputs,
   /** One Constellation's stream (`constellation.subscribe`): Snapshot, Synchronized, then events. */
   constellation: Schema.Struct({
     hostKey: HostKey,
