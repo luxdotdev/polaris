@@ -15,7 +15,7 @@ lives in `packages/protocol`:
 | Import | What | Native code |
 |---|---|---|
 | `@polaris/protocol/relay` | Wire format: control messages, data frames, close codes, addresses, `verifyEd25519` | none (WebCrypto) |
-| `@polaris/protocol/relay/party` | A party's key proof (`generateRelayIdentity`, `proveRelayKey`) and the end-to-end channel (`RelayInitiator`, `acceptHandshake`, `RelaySession`) | libsodium (`sodium-universal`) |
+| `@polaris/protocol/relay/party` | A party's key proof (`generateRelayIdentity`, `proveRelayKey`, a gateway's `proveGatewayKey`) and the end-to-end channel (`RelayInitiator`, `acceptHandshake`, `RelaySession`) | libsodium (`sodium-universal`) |
 
 The relay has its own Rust copy of the first (`src/wire.rs`) and nothing of the second, so
 the end-to-end code and keys never enter it.
@@ -41,6 +41,7 @@ R2/R4. All the relay needs is that the Host lists the device's address (see `pee
 3. The party answers with `auth`, signing
    `"polaris-relay/1 auth\0" ‖ nonce ‖ role` (role byte: `1` host, `2` device) with its relay
    identity. A host also sends its linked devices in `peers`; a device must not send `peers`.
+   A gateway's socket may add a `gateway` proof (see Gateways).
 4. The relay checks the signature and replies `ready` with the party's address. Until then
    the party sends nothing else: a message while the proof is being checked closes the socket.
 5. The relay then sends `presence` for every linked peer already online.
@@ -62,7 +63,7 @@ Text WebSocket messages of JSON. Schemas: `ClientControl` and `RelayControl` in
 | Message | Direction | Meaning |
 |---|---|---|
 | `challenge {v, nonce, limits}` | relay → party | First message on every socket. |
-| `auth {role, key, sig, peers?}` | party → relay | The key proof. Exactly once. |
+| `auth {role, key, sig, peers?, gateway?}` | party → relay | The key proof, and a gateway's proof (see Gateways). Exactly once. |
 | `ready {address}` | relay → party | Proof accepted; data may flow. |
 | `peers {peers}` | host → relay | Replaces the host's linked devices. Devices may not send it. |
 | `presence {peer, online}` | relay → party | A linked peer came online, went offline, or was unlinked. |
@@ -226,6 +227,44 @@ alerted, never the token or the slices.
 
 Set both push variables or neither; one without the other stops the relay at start.
 
+## Gateways
+
+A Polaris Gateway ([apps/gateway](../gateway/README.md)) holds a socket per active Host link,
+each under the link's own relay identity, so a busy gateway needs far more than the 32 sockets
+an address may hold. Its addresses can't be listed: Polaris Cloud's outbound addresses change
+and are shared with other tenants. So a gateway proves a **gateway key** instead (ADR 0126).
+
+- **Key**: an Ed25519 key pair today, apart from every relay identity. The gateway holds the private
+  half (`POLARIS_GATEWAY_RELAY_KEY`); the relay lists the public half in
+  `POLARIS_RELAY_GATEWAY_KEYS`, comma-separated, default none. A key is written with its
+  algorithm, `ed25519:<base64url 32-byte public key>` (`gatewayKeyText`), so another algorithm
+  (ML-DSA) can join later under its own prefix. Anything else in the list stops the relay.
+- **Proof**: `auth` carries `gateway: {key, sig}`: the gateway key, written as in the list, and
+  its base64url signature, by that key's algorithm, over
+  `"polaris-relay/1 gateway\0" ‖ nonce ‖ address`, where `nonce` is this socket's challenge
+  nonce and `address` the 22 ASCII bytes of the relay address `auth` proves
+  (`proveGatewayKey` in `@polaris/protocol/relay/party`). The nonce is fresh per socket, so a
+  proof is good on one socket only, and only with the party key that socket proved. A Host or
+  device can't make one without the gateway's private key.
+- **Cap**: a socket counts against its network address from its upgrade until `auth`. If its
+  gateway proof is valid and the key is listed, it moves to that key's count, capped at
+  `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` (1,024) whatever addresses its sockets come from,
+  and frees its address slot.
+- **Anything else is an ordinary client**: no proof, a key not listed or of an algorithm the
+  relay doesn't know, a bad signature, a proof made for another socket's nonce or another
+  address, or a key already at its cap. The socket stays on its address's count, and `auth`
+  succeeds or fails on the party's own proof alone. A `gateway` field that isn't `{key, sig}`
+  strings is malformed (`4400`).
+- **Still per address**: new sockets per address (1/s, burst 20) are counted at the upgrade,
+  before any proof, so they bind a gateway too; so do the per-socket rates, backpressure and
+  sockets in all. While mid-handshake a gateway's sockets take address slots like anyone's.
+- **Unchanged**: the party's relay identity, its address, routing and the end-to-end channel.
+  The gateway key never touches Noise; the relay learns only that the socket belongs to a
+  gateway it trusts.
+
+`relay.connection` says `"gateway": true` for a socket counted under a gateway key. It never
+logs the key.
+
 ## Limits and close codes
 
 | Limit | Default | Env |
@@ -238,7 +277,7 @@ Set both push variables or neither; one without the other stops the relay at sta
 | Linked devices per host | 64 | `POLARIS_RELAY_MAX_PEERS` |
 | Bytes queued to a slow receiver before it is closed | 16 MiB | `POLARIS_RELAY_BACKPRESSURE_LIMIT_BYTES` |
 | Sockets per network address | 32 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` |
-| Sockets per gateway address, instead of the line above | 1,024 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` |
+| Sockets per gateway key, for sockets that proved it instead of the line above | 1,024 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` |
 | New sockets per network address | 1/s, burst 20 | `POLARIS_RELAY_CONNECTS_PER_SECOND_PER_IP`, `…_CONNECT_BURST_PER_IP` |
 | Sockets in all | 10,000 | `POLARIS_RELAY_MAX_CONNECTIONS` |
 
@@ -255,15 +294,6 @@ keepalive).
 | `4429` | Message or byte rate exceeded |
 | `1009` | Message over the size limit |
 | `1006` | Idle timeout, or the network dropped |
-
-**Gateway addresses.** `POLARIS_RELAY_GATEWAY_ADDRESSES` lists the network addresses of trusted
-gateways, comma-separated: addresses or CIDR ranges (`203.0.113.7, 10.8.0.0/16, 2001:db8::/48`);
-default none, and anything else in the list stops the relay at start. A Polaris Gateway holds a
-socket per active Host link, all from one address ([apps/gateway](../gateway/README.md)), so
-its sockets are capped at `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` instead of 32. The
-address matched is the one the other per-address limits use (`POLARIS_RELAY_TRUST_PROXY`), so
-behind a proxy list the gateway's own address, never the proxy's. Every other limit holds for a
-gateway as for anyone: new sockets per address, per-socket rates, backpressure, sockets in all.
 
 Refused upgrades get HTTP `429` (too many sockets, or too fast, from one address) or `503`
 (the relay is full).
@@ -305,9 +335,21 @@ in `relay.start`.
 | `POLARIS_RELAY_WORKERS` | Threads that serve sockets, each its own event loop. Default: the machine's cores, at most 8. `1` serves everything on the main thread. |
 
 TLS terminates in front of the relay: Railway's edge, or your own proxy. Behind a proxy, set
-`POLARIS_RELAY_TRUST_PROXY=true` so per-address limits use the first `X-Forwarded-For` hop.
-Without that, every client looks like the proxy. Without a proxy, leave it off: a client could
-then claim a gateway's address in that header. The relay is one process with in-memory
+`POLARIS_RELAY_TRUST_PROXY=true` so per-address limits use the client's address from
+`POLARIS_RELAY_CLIENT_IP_HEADER` (default `X-Real-IP`, which Railway's edge sets). Without that,
+every client looks like the proxy. Without a proxy, leave it off: a client could then choose
+its own address in that header.
+
+| Variable | Value |
+|---|---|
+| `POLARIS_RELAY_TRUST_PROXY` | Read the client's address from the proxy's header. Default off. |
+| `POLARIS_RELAY_CLIENT_IP_HEADER` | The header the proxy sets to the client's address. Default `x-real-ip`. |
+
+The relay reads the header's last line and that line's last comma-separated hop, the one the
+proxy wrote: name a header your proxy overwrites, or one it appends to (`X-Forwarded-For` behind
+a proxy that appends). Never name one the proxy passes through untouched, or the client chooses
+its own address. A missing header, or one whose last hop isn't an IP address, counts the
+socket's peer address instead. The relay is one process with in-memory
 state, so run a single replica; spreading parties across replicas needs shared routing (not
 built).
 
@@ -330,7 +372,7 @@ README (`@polaris/relay`).
 | `conn.rs` | One socket's write side: its queue, direct writes, backpressure. |
 | `session.rs` | One socket's read side: frames in, forwards out, control, timers, closing. |
 | `server.rs` | Listening, the worker threads, admission, wakes and Live Activity deliveries. |
-| `limits.rs`, `addresses.rs` | Token buckets, the gate, and the address ranges of exempt gateways. |
+| `limits.rs` | Token buckets, and the gate: sockets per address and per gateway key. |
 | `live.rs`, `push.rs`, `events.rs`, `config.rs` | Live Activities, the push client, log lines, environment. |
 
 ## Tests
@@ -352,7 +394,8 @@ cargo as well.
   signed, only with the device's ticket for that host and within the rate (across
   reconnects), and nothing they carry is logged.
 - `abuse.slow.test.ts`: key proof failures, auth and idle timeouts, malformed messages, size,
-  message and byte rates, per-address socket caps.
+  message and byte rates, per-address socket caps, and gateway proofs: a valid one lifts the
+  cap, a replayed, wrong-key or bad one doesn't, and each key has its own cap.
 - `process.slow.test.ts`: the process itself, including a clean `SIGTERM` exit.
 - `packages/protocol/src/relay`: the channel (tampering, replay, gaps, unlinked devices, wrong
   host key) and the wire format.

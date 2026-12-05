@@ -1,6 +1,8 @@
 //! The HTTP the relay speaks before a socket is a WebSocket: the upgrade request on `/v1`,
 //! the health check, and plain refusals.
 
+use std::net::IpAddr;
+
 use crate::ws;
 
 /// The longest request head the relay reads before it gives up on the request.
@@ -16,8 +18,9 @@ pub struct Head {
     pub path: String,
     /// The `Sec-WebSocket-Accept` value, when this is a WebSocket upgrade request.
     pub accept: Option<String>,
-    /// The first `X-Forwarded-For` hop, when the header names one.
-    pub forwarded_for: Option<String>,
+    /// The client's address from the trusted proxy's header, when one was asked for and it
+    /// holds an address: the last hop of the header's last line, the one the proxy wrote.
+    pub client_ip: Option<IpAddr>,
     /// Whether the connection may carry another request after this one's reply.
     pub keep_alive: bool,
 }
@@ -49,17 +52,22 @@ fn path_of(target: &str) -> &str {
 
 #[derive(Default)]
 struct Seen<'a> {
+    client_ip_header: Option<&'a str>,
     upgrade: bool,
     connection_upgrade: bool,
     close: bool,
     version_13: bool,
     key: Option<&'a [u8]>,
-    forwarded_for: Option<&'a [u8]>,
+    client_ip: Option<&'a [u8]>,
     body: bool,
 }
 
 impl<'a> Seen<'a> {
     fn header(&mut self, name: &str, value: &'a [u8]) {
+        if self.client_ip_header.is_some_and(|wanted| name.eq_ignore_ascii_case(wanted)) {
+            self.client_ip = Some(value);
+        }
+
         match name.to_ascii_lowercase().as_str() {
             "upgrade" => self.upgrade = has_token(value, "websocket"),
             "connection" => {
@@ -68,7 +76,6 @@ impl<'a> Seen<'a> {
             }
             "sec-websocket-version" => self.version_13 = value.trim_ascii() == b"13",
             "sec-websocket-key" => self.key = Some(value.trim_ascii()),
-            "x-forwarded-for" if self.forwarded_for.is_none() => self.forwarded_for = Some(value),
             "content-length" => self.body |= value.trim_ascii() != b"0",
             "transfer-encoding" => self.body = true,
             _ => {}
@@ -76,8 +83,17 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// Reads one request head from the start of `bytes`.
-pub fn parse(bytes: &[u8]) -> Parsed {
+/// The address in a proxy header's value: its last comma-separated hop, which a proxy that
+/// appends wrote, not the client. Anything but an address is none.
+fn last_hop(value: &[u8]) -> Option<IpAddr> {
+    let hop = value.rsplit(|byte| *byte == b',').next()?.trim_ascii();
+
+    std::str::from_utf8(hop).ok()?.parse().ok()
+}
+
+/// Reads one request head from the start of `bytes`, taking the client's address from
+/// `client_ip_header` when it is given.
+pub fn parse(bytes: &[u8], client_ip_header: Option<&str>) -> Parsed {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut request = httparse::Request::new(&mut headers);
 
@@ -87,7 +103,7 @@ pub fn parse(bytes: &[u8]) -> Parsed {
         Err(_) => return Parsed::Invalid,
     };
 
-    let mut seen = Seen::default();
+    let mut seen = Seen { client_ip_header, ..Seen::default() };
 
     for header in request.headers.iter() {
         seen.header(header.name, header.value);
@@ -98,17 +114,11 @@ pub fn parse(bytes: &[u8]) -> Parsed {
     let key = seen.key.filter(|key| !key.is_empty());
     let upgrade = get && current && seen.upgrade && seen.connection_upgrade && seen.version_13;
 
-    let first_hop = seen
-        .forwarded_for
-        .and_then(|value| value.split(|byte| *byte == b',').next())
-        .map(|hop| String::from_utf8_lossy(hop.trim_ascii()).into_owned())
-        .filter(|hop| !hop.is_empty());
-
     Parsed::Head(Head {
         len,
         path: path_of(request.path.unwrap_or("/")).to_owned(),
         accept: key.filter(|_| upgrade).map(ws::accept_key),
-        forwarded_for: first_hop,
+        client_ip: seen.client_ip.and_then(last_hop),
         // The relay reads no request bodies, so a request with one ends the connection.
         keep_alive: current && !seen.close && !seen.body,
     })
@@ -153,7 +163,11 @@ mod tests {
     const UPGRADE: &str = "GET /v1 HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
 
     fn head(text: &str) -> Head {
-        match parse(text.as_bytes()) {
+        head_reading(text, None)
+    }
+
+    fn head_reading(text: &str, client_ip_header: Option<&str>) -> Head {
+        match parse(text.as_bytes(), client_ip_header) {
             Parsed::Head(head) => head,
             other => panic!("expected a head, got {other:?}"),
         }
@@ -190,12 +204,38 @@ mod tests {
         assert_eq!(head("GET http://relay.example HTTP/1.1\r\n\r\n").path, "/");
     }
 
-    #[test]
-    fn the_first_forwarded_hop_is_the_client() {
-        let request = "GET /v1 HTTP/1.1\r\nX-Forwarded-For: 203.0.113.7 , 10.0.0.1\r\n\r\n";
+    fn client_ip(headers: &str, header: Option<&str>) -> Option<String> {
+        let request = format!("GET /v1 HTTP/1.1\r\n{headers}\r\n");
 
-        assert_eq!(head(request).forwarded_for.as_deref(), Some("203.0.113.7"));
-        assert_eq!(head("GET /v1 HTTP/1.1\r\nX-Forwarded-For:  \r\n\r\n").forwarded_for, None);
+        head_reading(&request, header).client_ip.map(|ip| ip.to_string())
+    }
+
+    #[test]
+    fn a_spoofed_leading_forwarded_hop_is_not_the_client() {
+        let spoofed = "X-Forwarded-For: 203.0.113.7, 198.51.100.4\r\n";
+
+        assert_eq!(client_ip(spoofed, Some("x-forwarded-for")).as_deref(), Some("198.51.100.4"));
+        // A second line the proxy appended wins over the client's own.
+        let appended = "X-Forwarded-For: 203.0.113.7\r\nX-Forwarded-For: 198.51.100.4\r\n";
+        assert_eq!(client_ip(appended, Some("x-forwarded-for")).as_deref(), Some("198.51.100.4"));
+    }
+
+    #[test]
+    fn the_configured_header_is_read_and_no_other() {
+        let both = "X-Forwarded-For: 203.0.113.7\r\nX-Real-IP: 2001:db8::5 \r\n";
+
+        assert_eq!(client_ip(both, Some("x-real-ip")).as_deref(), Some("2001:db8::5"));
+        assert_eq!(client_ip(both, None), None);
+        assert_eq!(client_ip("X-Forwarded-For: 203.0.113.7\r\n", Some("x-real-ip")), None);
+    }
+
+    #[test]
+    fn a_header_that_holds_no_address_gives_none() {
+        for value in ["", "unknown", "203.0.113.7, ", "203.0.113.7:443", "not an ip"] {
+            let headers = format!("X-Real-IP: {value}\r\n");
+
+            assert_eq!(client_ip(&headers, Some("x-real-ip")), None, "{value:?}");
+        }
     }
 
     #[test]
@@ -208,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_head_cut_short_waits_and_a_malformed_one_is_refused() {
-        assert_eq!(parse(&UPGRADE.as_bytes()[..40]), Parsed::Incomplete);
-        assert_eq!(parse(b"NOT HTTP\r\n\r\n"), Parsed::Invalid);
+        assert_eq!(parse(&UPGRADE.as_bytes()[..40], None), Parsed::Incomplete);
+        assert_eq!(parse(b"NOT HTTP\r\n\r\n", None), Parsed::Invalid);
     }
 }

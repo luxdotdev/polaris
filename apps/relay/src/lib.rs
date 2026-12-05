@@ -1,7 +1,6 @@
 //! The Polaris Relay: the wire contract of README.md, served by tokio.
 //! See docs/adr/0104 for why it is shaped as it is.
 
-pub mod addresses;
 pub mod config;
 pub mod conn;
 pub mod events;

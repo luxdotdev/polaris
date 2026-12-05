@@ -1,6 +1,8 @@
 import { GATEWAY_MCP_PATH } from "@polaris/protocol";
 import { secureRelayUrl } from "@polaris/protocol/relay";
-import { Config, Effect, Redacted, Schema } from "effect";
+import type { RelayIdentity } from "@polaris/protocol/relay/party";
+import { Config, Effect, Option, Redacted, Schema } from "effect";
+import { parseGatewayKey } from "./links/gatewayKey.ts";
 
 /** What a gateway needs to run (README: Running it); read from the environment by {@link readConfig}. */
 export interface GatewayConfig {
@@ -15,6 +17,8 @@ export interface GatewayConfig {
   readonly databaseUrl: Redacted.Redacted;
   /** A KMS key reference, or 32 random bytes as base64 for a self-hosted gateway. */
   readonly kmsKey: Redacted.Redacted;
+  /** The gateway key its link sockets prove to the relay; without one each is an ordinary client. */
+  readonly relayKey?: Redacted.Redacted<RelayIdentity> | undefined;
   readonly port: number;
 }
 
@@ -63,6 +67,20 @@ const relayUrls = Effect.gen(function* () {
   return urls;
 });
 
+const relayKey = Effect.gen(function* () {
+  const raw = yield* Config.option(Config.Redacted("POLARIS_GATEWAY_RELAY_KEY"));
+
+  if (Option.isNone(raw) || Redacted.value(raw.value).trim() === "") return undefined;
+  const key = parseGatewayKey(Redacted.value(raw.value));
+
+  if (Option.isNone(key))
+    return yield* new InvalidGatewayConfig({
+      message: "POLARIS_GATEWAY_RELAY_KEY: give ed25519:<base64url 32-byte seed>.",
+    });
+
+  return Redacted.make(key.value);
+});
+
 export const readConfig = Effect.gen(function* () {
   const gateway = yield* origin("POLARIS_GATEWAY_URL");
 
@@ -73,6 +91,7 @@ export const readConfig = Effect.gen(function* () {
     relayUrls: yield* relayUrls,
     databaseUrl: yield* Config.Redacted("DATABASE_URL"),
     kmsKey: yield* Config.Redacted("POLARIS_GATEWAY_KMS_KEY"),
+    relayKey: yield* relayKey,
     port: yield* Config.Port("PORT").pipe(Config.withDefault(8080)),
   } satisfies GatewayConfig;
 });

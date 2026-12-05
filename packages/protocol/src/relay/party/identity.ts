@@ -14,6 +14,9 @@ import {
 } from "sodium-universal";
 import {
   authMessage,
+  gatewayKeyText,
+  gatewayMessage,
+  type GatewayProof,
   liveTicketMessage,
   type PushEnvironment,
   type PushTicket,
@@ -60,6 +63,19 @@ export const proveRelayKey = (
   nonce: Uint8Array,
   role: RelayRole
 ): Uint8Array => signEd25519(identity, authMessage(nonce, role));
+
+/**
+ * A gateway's proof for one socket (apps/relay/README.md: Gateways): its gateway key signs the
+ * socket's challenge `nonce` and the relay `address` that socket's `auth` proves.
+ */
+export const proveGatewayKey = (
+  gateway: RelayIdentity,
+  nonce: Uint8Array,
+  address: RelayAddress
+): GatewayProof => ({
+  key: gatewayKeyText(gateway.publicKey),
+  sig: toBase64Url(signEd25519(gateway, gatewayMessage(nonce, address))),
+});
 
 export const addressOf = (identity: RelayIdentity): Promise<RelayAddress> =>
   relayAddress(identity.publicKey);

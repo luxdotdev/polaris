@@ -305,9 +305,20 @@ For each registered Host the gateway makes a **Host link**: its own relay identi
 so its own relay address) and Noise static key (X25519). The private halves are stored
 encrypted under a KMS key and never leave the gateway; one link's keys open no other Host.
 
+`KeyVault` (`src/keys/`) seals them. With AWS KMS it uses envelope encryption: each seal asks
+`GenerateDataKey` for an AES-256 data key, encrypts with AES-256-GCM in the gateway, and stores
+the KMS-encrypted data key beside the ciphertext. The link (issuer, person, Host) binds both
+layers: its SHA-256 digest is the KMS `EncryptionContext` (`polaris:link`; CloudTrail logs it in
+the clear) and the link itself is the AES associated data. Opening costs one `Decrypt`, and the
+gateway caches opened data keys in memory (1,024), so reopening a link costs none. The sealed
+blob's first byte says which vault sealed it: 1 a local key, 2 AWS KMS; a gateway given the other
+kind of key says so instead of failing to decrypt.
+
 - The gateway is a relay party with role `device` ([apps/relay](../relay/README.md)). The
   Daemon lists the link's relay address in `peers` while the route is on, beside its Linked
-  Devices and Teammates. The relay is unchanged and can't tell the gateway from a phone.
+  Devices and Teammates. To the relay's routing the gateway is a phone like any other; with a
+  gateway key its sockets also carry a gateway proof, which only changes their socket cap (see
+  Running it).
 - The gateway dials the relay the Host registered (`relayUrl`), proves the link's key, and
   starts `Noise_IK_25519_ChaChaPoly_BLAKE2b` as a Linked Device does, with the Host's Noise
   static key from the registry and an empty payload.
@@ -551,24 +562,64 @@ network addresses.
 | `POLARIS_GATEWAY_ISSUER` | yes | The one Account Server whose tokens it accepts, e.g. `https://auth.polaris.lux.dev`. |
 | `POLARIS_GATEWAY_RELAY_URLS` | yes | Comma-separated relays it may dial; the first is the default. Polaris Cloud: `wss://relay.polaris.lux.dev/v1`. |
 | `DATABASE_URL` | yes | Postgres for the registry. |
-| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that encrypts link keys: a KMS key reference, or for self-hosting 32 random bytes, base64 (`openssl rand -base64 32`). Only the second works today: the KMS adapter behind `KeyVault` (`src/keys/vault.ts`) is not built, and a reference stops the gateway at start. |
+| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that seals link keys. An AWS KMS key ARN or alias ARN (`arn:aws:kms:us-east-1:<account>:alias/polaris-gateway`): AWS KMS, in the ARN's region. Or, for self-hosting, 32 random bytes as base64 (`openssl rand -base64 32`): a local key. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with a KMS ARN | The access key of the IAM principal below (Polaris Cloud: the `polaris-gateway` IAM user). `AWS_SESSION_TOKEN` too for temporary credentials. `AWS_REGION` is not read: the region comes from the ARN. |
+| `AWS_ENDPOINT_URL_KMS` | no | Another KMS endpoint, e.g. a VPC endpoint; the tests point it at a fake KMS. |
+| `POLARIS_GATEWAY_RELAY_KEY` | no | The gateway key every link socket proves to the relay, `ed25519:<base64url 32-byte seed>`: a secret, like the AWS key. Without it each link socket is an ordinary client, 32 to an address. |
 | `PORT` | no | Default 8080. |
+
+With a KMS ARN the gateway checks the key before it serves: `DescribeKey` (enabled, symmetric,
+`ENCRYPT_DECRYPT`), then one `GenerateDataKey` and `Decrypt`. If any fails it stops with a
+`KeyVaultError` naming the key and the action AWS refused. Each KMS request gives up after 5 s
+(retried twice on a 5xx or 429), so a KMS that hangs fails startup, or a call that opens a
+link's keys, with a `KeyVaultError` naming the endpoint and the action. The principal needs this policy on
+that key and nothing else. This build calls three of the four; `kms:Encrypt` is unused today
+but stays in the policy Polaris Cloud's key was set up with:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+      "Resource": "arn:aws:kms:us-east-1:<account>:key/<key-id>"
+    }
+  ]
+}
+```
+
+The `Resource` is the key ARN, not the alias ARN: IAM matches the key. Link keys sealed under
+one key open only under it; changing `POLARIS_GATEWAY_KMS_KEY` to another key (or from a local
+key to KMS) leaves existing links unopenable. Automatic rotation
+of the KMS key is fine: KMS keeps the old key material for `Decrypt`.
 
 Migrations in `drizzle/` run on every start (`MIGRATIONS_DIR` in the image). Build the image
 from the repository root with `docker build -f apps/gateway/Dockerfile -t polaris-gateway .`;
-`railway.json` is Railway's config for it (one replica, health check `/healthz`).
+run one replica, health-checked at `/healthz`. Polaris Cloud's Railway service keeps those
+settings on the service, not in a file; [docs/deploy/gateway.md](../../docs/deploy/gateway.md)
+is its deploy runbook.
 
 TLS ends in front of the gateway (Railway's edge, or your proxy). Give the proxy an idle
 timeout over 60 s for `session`'s `wait`. A self-hosted gateway's users give their Desktop App
 its URL; their Account Server must name its resource (apps/accounts, `MCP_RESOURCES`).
 
-The gateway holds one relay socket per active Host link, all from one network address, and
-closes a link's socket after **5 minutes** without a call for that Host. The relay caps sockets
-per address at 32, so the relay it dials lists the gateway's address in
-`POLARIS_RELAY_GATEWAY_ADDRESSES`, which caps it at `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY`
-instead (1,024 by default): Host links active within the last 5 minutes. The relay's other limits
-still apply, among them new sockets per address (1/s, burst 20) ([apps/relay](../relay/README.md),
-Limits).
+The gateway holds one relay socket per active Host link and closes a link's socket after
+**5 minutes** without a call for that Host. The relay caps sockets per network address at 32,
+and a gateway's outbound addresses may be shared and may change (Polaris Cloud's do). So each
+link socket proves the **gateway key** in its `auth`: a signature over that socket's challenge
+nonce and the link's relay address ([apps/relay](../relay/README.md), Gateways; ADR 0126). The
+link's own relay identity and Noise key are untouched. A relay that lists the key's public half
+in `POLARIS_RELAY_GATEWAY_KEYS` counts those sockets against the key's cap,
+`POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` (1,024 by default), from any address: Host links
+active within the last 5 minutes. The relay's other limits still apply, among them new sockets
+per address (1/s, burst 20), so a burst of new links past 20 opens at about one a second.
+
+Make a key with `bun apps/gateway/src/links/gatewayKey.ts`: it prints the secret for
+`POLARIS_GATEWAY_RELAY_KEY` and the public key for the relay's `POLARIS_RELAY_GATEWAY_KEYS`. Both
+carry their algorithm (`ed25519:`), so another (ML-DSA) can be added later without another
+format change. To rotate, list the new public key beside the old on the relay, redeploy it, move
+the gateway to the new secret, then drop the old public key.
 
 ## Tests
 
@@ -581,6 +632,14 @@ real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_
 scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
 in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
 `remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.
+
+`src/links/socket.slow.test.ts` dials link sockets with and without a gateway key against the
+real relay binary, limited to one socket an address: with the key they all reach `ready` and the
+relay logs them as gateway sockets; without it the second is refused.
+
+`src/keys/vault.test.ts` runs the AWS KMS vault against a fake KMS at the HTTP boundary
+(`src/keys/fakeKms.ts`: it checks SigV4 signatures and binds data keys to their context); CI
+never calls AWS.
 
 For a live check with claude.ai, `src/live/` runs the whole stack on one Mac behind temporary
 cloudflared tunnels; the runbook is

@@ -16,7 +16,7 @@ import {
 import { Cause, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
 import type { RpcGroup } from "effect/rpc";
 import type { LinkKeys } from "../registry/keys.ts";
-import { LinkSocket, RelayDialError, type SocketEnd } from "./socket.ts";
+import { type DialOptions, LinkSocket, RelayDialError, type SocketEnd } from "./socket.ts";
 
 /** How long the Host has to answer the handshake (README: Timeouts). */
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
@@ -159,7 +159,7 @@ export const openHostLink = async (
   target: LinkTarget,
   dialDeadline: number,
   onEnd: (why: LinkEnd) => void,
-  backoff: ((attempt: number) => number) | undefined
+  dial: Pick<DialOptions, "backoff" | "gatewayKey">
 ): Promise<HostLink> => {
   const router: Router = { record: () => {}, unreachable: () => {}, ended: () => {} };
 
@@ -172,7 +172,7 @@ export const openHostLink = async (
         identity: target.keys.identity,
         host: target.hostAddress,
         deadline: dialDeadline,
-        backoff,
+        ...dial,
       },
       {
         record: (record) => router.record(record),

@@ -177,10 +177,20 @@ impl Relay {
         id
     }
 
-    pub fn leave(&self, id: u64, ip: &str) {
+    /// Counts one of `ip`'s sockets under gateway key `key` instead, when the key has room.
+    pub fn to_gateway(&self, ip: &str, key: usize) -> bool {
+        locked(&self.door).gate.to_gateway(ip, key)
+    }
+
+    /// Takes a socket out, releasing it from its gateway key's count or its address's.
+    pub fn leave(&self, id: u64, ip: &str, gateway: Option<usize>) {
         let mut door = locked(&self.door);
         door.open.remove(&id);
-        door.gate.release(ip);
+
+        match gateway {
+            Some(key) => door.gate.release_gateway(key),
+            None => door.gate.release(ip),
+        }
     }
 
     fn sweep(&self) {
@@ -520,8 +530,7 @@ fn answer(relay: &Relay, head: &http::Head, peer: IpAddr) -> Answer {
         return Answer::Reply { status: 404, body: "Not found" };
     }
 
-    let forwarded = head.forwarded_for.clone().filter(|_| relay.config.trust_proxy);
-    let ip = forwarded.unwrap_or_else(|| peer.to_string());
+    let ip = head.client_ip.unwrap_or(peer).to_string();
 
     if let Some(refusal) = relay.admit(&ip) {
         relay.events.emit(&Event::Refused { reason: refusal.as_str() });
@@ -540,9 +549,13 @@ fn answer(relay: &Relay, head: &http::Head, peer: IpAddr) -> Answer {
 }
 
 /// Reads one request head into `buf`, which may already hold the start of it.
-async fn read_head(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Result<http::Head, Option<u16>> {
+async fn read_head(
+    relay: &Relay,
+    stream: &mut TcpStream,
+    buf: &mut Vec<u8>,
+) -> Result<http::Head, Option<u16>> {
     loop {
-        match http::parse(buf) {
+        match http::parse(buf, relay.config.client_ip_header()) {
             http::Parsed::Head(head) => return Ok(head),
             http::Parsed::Invalid => return Err(Some(400)),
             http::Parsed::Incomplete if buf.len() > http::MAX_HEAD_BYTES => return Err(Some(431)),
@@ -562,15 +575,16 @@ async fn upgrade(relay: &'static Relay, stream: &mut TcpStream, peer: IpAddr) ->
     let mut answered = 0;
 
     loop {
-        let head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(stream, &mut buf)).await {
-            Ok(Ok(head)) => head,
-            Ok(Err(Some(status))) => {
-                let _ = stream.write_all(&http::response(status, "Bad request", false)).await;
+        let head =
+            match tokio::time::timeout(HEAD_TIMEOUT, read_head(relay, stream, &mut buf)).await {
+                Ok(Ok(head)) => head,
+                Ok(Err(Some(status))) => {
+                    let _ = stream.write_all(&http::response(status, "Bad request", false)).await;
 
-                return None;
-            }
-            Ok(Err(None)) | Err(_) => return None,
-        };
+                    return None;
+                }
+                Ok(Err(None)) | Err(_) => return None,
+            };
 
         match answer(relay, &head, peer) {
             Answer::Upgrade { ip, accept } => {

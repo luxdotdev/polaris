@@ -19,8 +19,8 @@ use crate::limits::TokenBucket;
 use crate::live::LivePut;
 use crate::server::{Relay, Upgrade};
 use crate::wire::{
-    self, Address, Auth, ClientControl, HEADER_BYTES, Live, MAX_RELAY_MESSAGE_BYTES, NONCE_BYTES,
-    Role, Wake, WakeOutcome, close,
+    self, Address, Auth, ClientControl, GatewayProof, HEADER_BYTES, Live, MAX_RELAY_MESSAGE_BYTES,
+    NONCE_BYTES, Role, Wake, WakeOutcome, close,
 };
 use crate::ws;
 
@@ -91,6 +91,8 @@ pub struct Session {
     bytes: TokenBucket,
     /// Set once the party proved its key.
     party: Option<Arc<Party>>,
+    /// The gateway key this socket is counted under, by index, once it proved one.
+    gateway: Option<usize>,
     /// An incomplete frame, kept between turns.
     partial: Option<Partial>,
     /// A fragmented message so far, and whether it is text.
@@ -149,6 +151,7 @@ impl Session {
             messages: TokenBucket::new(messages, messages * 2.0, now_ms),
             bytes: TokenBucket::new(bytes, bytes * 2.0, now_ms),
             party: None,
+            gateway: None,
             partial: Partial::of(&upgrade.early),
             fragments: None,
             last_heard: now,
@@ -549,6 +552,18 @@ impl Session {
         (allowed && wire::verify_ed25519(&key, &message, &signature)).then_some(key)
     }
 
+    /// The index of the listed gateway key whose `proof` holds for this socket and
+    /// `address`; none for no proof, a key not listed or a bad signature (README: Gateways).
+    fn gateway_key(&self, proof: Option<&GatewayProof>, address: &Address) -> Option<usize> {
+        let proof = proof?;
+        let key = wire::parse_gateway_key(&proof.key)?;
+        let index = self.relay.config.gate.gateway_keys.iter().position(|listed| *listed == key)?;
+        let signature = wire::from_base64url(&proof.sig)?;
+        let message = wire::gateway_message(&self.nonce, address);
+
+        wire::verify_ed25519(&key, &message, &signature).then_some(index)
+    }
+
     fn authenticate(&mut self, auth: Auth) -> Result<(), Ending> {
         if self.party.is_some() {
             return Err(Ending::bad("auth-twice"));
@@ -562,6 +577,9 @@ impl Session {
         }
 
         let address = Address::of_key(&key);
+        self.gateway = self
+            .gateway_key(auth.gateway.as_ref(), &address)
+            .filter(|index| self.relay.to_gateway(&self.ip, *index));
         let party = Arc::new(Party { address, role: auth.role, conn: Arc::clone(&self.conn) });
         self.conn.text(&wire::ready(&address));
         self.relay.hub_mut(|hub| hub.attach(Arc::clone(&party), &peers));
@@ -669,12 +687,13 @@ impl Session {
             }
         }
 
-        self.relay.leave(self.id, &self.ip);
+        self.relay.leave(self.id, &self.ip, self.gateway);
 
         self.relay.events.emit(&Event::Connection {
             conn: wire::to_base64url(&rand::random::<[u8; 9]>()),
             role: self.party.as_ref().map(|party| party.role.as_str()),
             authenticated: self.party.is_some(),
+            gateway: self.gateway.is_some(),
             duration_ms: self.opened.elapsed().as_millis() as u64,
             frames_in: self.counts.frames_in,
             bytes_in: self.counts.bytes_in,

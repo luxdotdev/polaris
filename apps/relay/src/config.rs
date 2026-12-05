@@ -4,8 +4,8 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
-use crate::addresses;
 use crate::limits::GateLimits;
+use crate::wire;
 
 #[derive(Clone, Debug)]
 pub struct PushConfig {
@@ -18,8 +18,10 @@ pub struct PushConfig {
 pub struct Config {
     pub port: u16,
     pub hostname: String,
-    /// Read the client's address from the first `X-Forwarded-For` hop.
+    /// Read the client's address from `client_ip_header`, which the proxy in front sets.
     pub trust_proxy: bool,
+    /// The header, lowercase, whose last hop is the client's address behind a trusted proxy.
+    pub client_ip_header: String,
     pub gate: GateLimits,
     pub max_peers: usize,
     pub messages_per_second: u32,
@@ -48,12 +50,13 @@ impl Default for Config {
             port: 8080,
             hostname: "0.0.0.0".into(),
             trust_proxy: false,
+            client_ip_header: "x-real-ip".into(),
             gate: GateLimits {
                 max_connections: 10_000,
                 max_connections_per_ip: 32,
                 connects_per_second_per_ip: 1.0,
                 connect_burst_per_ip: 20.0,
-                gateways: Vec::new(),
+                gateway_keys: Vec::new(),
                 max_connections_per_gateway: 1_024,
             },
             max_peers: 64,
@@ -71,6 +74,34 @@ impl Default for Config {
             workers: None,
         }
     }
+}
+
+impl Config {
+    /// The header the client's address is read from, or none when the proxy is not trusted.
+    pub fn client_ip_header(&self) -> Option<&str> {
+        self.trust_proxy.then_some(self.client_ip_header.as_str())
+    }
+}
+
+/// Whether `name` is an HTTP field name (RFC 9110's token).
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
+/// Parses comma-separated `ed25519:<base64url>` public keys; blanks between commas are skipped.
+fn gateway_keys(list: &str) -> Result<Vec<[u8; 32]>, String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            wire::parse_gateway_key(item)
+                .filter(|key| ed25519_dalek::VerifyingKey::from_bytes(key).is_ok())
+                .ok_or_else(|| format!("{item:?} is not an ed25519:<base64url> public key"))
+        })
+        .collect()
 }
 
 /// Reads variables; an empty value counts as unset, as it does for the TypeScript relay.
@@ -120,6 +151,16 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
         }
     }
 
+    fn client_ip_header(&self, fallback: String) -> Result<String, String> {
+        match self.get("POLARIS_RELAY_CLIENT_IP_HEADER") {
+            None => Ok(fallback),
+            Some(name) if is_header_name(name.trim()) => Ok(name.trim().to_ascii_lowercase()),
+            Some(other) => Err(format!(
+                "POLARIS_RELAY_CLIENT_IP_HEADER: expected a header name, got {other:?}"
+            )),
+        }
+    }
+
     pub fn config(&self) -> Result<Config, String> {
         let d = Config::default();
 
@@ -127,6 +168,7 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
             port: self.parsed("PORT", d.port)?,
             hostname: self.get("POLARIS_RELAY_HOSTNAME").unwrap_or(d.hostname),
             trust_proxy: self.boolean("POLARIS_RELAY_TRUST_PROXY", d.trust_proxy)?,
+            client_ip_header: self.client_ip_header(d.client_ip_header)?,
             gate: GateLimits {
                 max_connections: self
                     .parsed("POLARIS_RELAY_MAX_CONNECTIONS", d.gate.max_connections)?,
@@ -140,12 +182,12 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                 connect_burst_per_ip: f64::from(
                     self.parsed::<u32>("POLARIS_RELAY_CONNECT_BURST_PER_IP", 20)?,
                 ),
-                gateways: self
-                    .get("POLARIS_RELAY_GATEWAY_ADDRESSES")
-                    .map(|list| addresses::parse_list(&list))
+                gateway_keys: self
+                    .get("POLARIS_RELAY_GATEWAY_KEYS")
+                    .map(|list| gateway_keys(&list))
                     .transpose()
-                    .map_err(|error| format!("POLARIS_RELAY_GATEWAY_ADDRESSES: {error}"))?
-                    .unwrap_or(d.gate.gateways),
+                    .map_err(|error| format!("POLARIS_RELAY_GATEWAY_KEYS: {error}"))?
+                    .unwrap_or(d.gate.gateway_keys),
                 max_connections_per_gateway: self.parsed(
                     "POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY",
                     d.gate.max_connections_per_gateway,
@@ -195,11 +237,13 @@ mod tests {
 
         assert_eq!((c.port, c.hostname.as_str(), c.trust_proxy), (8080, "0.0.0.0", false));
         assert_eq!((c.gate.max_connections, c.gate.max_connections_per_ip), (10_000, 32));
-        assert_eq!((c.gate.gateways.len(), c.gate.max_connections_per_gateway), (0, 1_024));
+        assert_eq!((c.gate.gateway_keys.len(), c.gate.max_connections_per_gateway), (0, 1_024));
         assert_eq!((c.max_peers, c.messages_per_second, c.bytes_per_second), (64, 500, 8_388_608));
         assert_eq!((c.auth_timeout_ms, c.idle_timeout_seconds), (10_000, 60));
         assert_eq!(c.backpressure_limit_bytes, 16 * 1024 * 1024);
         assert!(c.push.is_none());
+        // Railway's edge sets X-Real-IP; it is only read once the proxy is trusted.
+        assert_eq!((c.client_ip_header.as_str(), c.client_ip_header()), ("x-real-ip", None));
     }
 
     #[test]
@@ -209,8 +253,11 @@ mod tests {
             ("POLARIS_RELAY_TRUST_PROXY", "yes"),
             ("POLARIS_RELAY_MAX_PEERS", "4"),
             ("POLARIS_RELAY_HOSTNAME", ""),
+            ("POLARIS_RELAY_CLIENT_IP_HEADER", " X-Forwarded-For "),
         ])
         .unwrap();
+
+        assert_eq!(c.client_ip_header(), Some("x-forwarded-for"));
 
         assert_eq!(
             (c.port, c.trust_proxy, c.max_peers, c.hostname.as_str()),
@@ -222,20 +269,36 @@ mod tests {
     fn a_value_that_is_not_what_its_variable_holds_stops_the_relay() {
         assert!(config(&[("POLARIS_RELAY_MAX_PEERS", "many")]).is_err());
         assert!(config(&[("POLARIS_RELAY_TRUST_PROXY", "maybe")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_CLIENT_IP_HEADER", "X-Real-IP: 1")]).is_err());
         assert!(config(&[("PORT", "70000")]).is_err());
-        assert!(config(&[("POLARIS_RELAY_GATEWAY_ADDRESSES", "gateway.lux.dev")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_GATEWAY_KEYS", "203.0.113.7")]).is_err());
+        // A key without its algorithm, or with one the relay doesn't know, stops it too.
+        let bare = wire::to_base64url(&[7; 32]);
+        assert!(config(&[("POLARIS_RELAY_GATEWAY_KEYS", &bare)]).is_err());
+        assert!(config(&[("POLARIS_RELAY_GATEWAY_KEYS", &format!("ml-dsa-65:{bare}"))]).is_err());
+        // 32 bytes, but not a point on the curve.
+        let mut not_a_point = [0u8; 32];
+        not_a_point[0] = 2;
+        let not_a_point = format!("ed25519:{}", wire::to_base64url(&not_a_point));
+        assert!(config(&[("POLARIS_RELAY_GATEWAY_KEYS", &not_a_point)]).is_err());
     }
 
     #[test]
-    fn gateway_addresses_and_their_cap_come_from_the_environment() {
+    fn gateway_keys_and_their_cap_come_from_the_environment() {
+        let key = |seed: u8| ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        let list = format!(
+            " ed25519:{}, ,ed25519:{}",
+            wire::to_base64url(key(1).as_bytes()),
+            wire::to_base64url(key(2).as_bytes())
+        );
         let c = config(&[
-            ("POLARIS_RELAY_GATEWAY_ADDRESSES", "203.0.113.7, 10.8.0.0/16"),
+            ("POLARIS_RELAY_GATEWAY_KEYS", &list),
             ("POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY", "4096"),
         ])
         .unwrap();
 
-        assert!(c.gate.gateways[1].contains("10.8.3.4".parse().unwrap()));
-        assert_eq!((c.gate.gateways.len(), c.gate.max_connections_per_gateway), (2, 4096));
+        assert_eq!(c.gate.gateway_keys, [*key(1).as_bytes(), *key(2).as_bytes()]);
+        assert_eq!(c.gate.max_connections_per_gateway, 4096);
     }
 
     #[test]
