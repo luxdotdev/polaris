@@ -18,7 +18,7 @@ function textOf(node: ReactNode): string {
 export function slugify(text: string) {
   return text
     .toLowerCase()
-    .replaceAll(/[^a-z0-9\s-]/g, "")
+    .replaceAll(/[^a-z0-9_\s-]/g, "")
     .trim()
     .replaceAll(/\s+/g, "-");
 }

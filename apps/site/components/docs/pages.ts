@@ -149,6 +149,24 @@ export const docGroups: readonly DocGroup[] = [
         keywords: ["lead", "worker", "task", "attempt", "claim", "gate", "dag", "logbook"],
       },
       {
+        slug: "agent-tools",
+        title: "What your agent can do in Polaris",
+        description:
+          "Features with no button that you reach by asking: search earlier agent sessions, find who wrote a line, start agent sessions, notifications, secrets and settings.",
+        keywords: [
+          "history",
+          "search history",
+          "memory",
+          "compaction",
+          "origins",
+          "notify",
+          "start session",
+          "mcp",
+          "tools",
+          "profile",
+        ],
+      },
+      {
         slug: "visualizations",
         title: "Visualizations",
         description: "Interactive diagrams and charts that an agent draws inside the conversation.",
@@ -280,6 +298,29 @@ export const docGroups: readonly DocGroup[] = [
         title: "Words that sound alike",
         description: "Pairs of Polaris words that people mix up, and the difference between them.",
         keywords: ["glossary", "terms", "update vs upgrade", "approve vs accept"],
+      },
+      {
+        slug: "cli",
+        title: "Command-line reference",
+        description:
+          "Every command of the polaris program on a host: its flags, its output, its exit codes, and who may run it.",
+        keywords: [
+          "cli",
+          "terminal",
+          "shell",
+          "polaris session start",
+          "polaris install",
+          "lease",
+          "exit codes",
+          "path",
+        ],
+      },
+      {
+        slug: "mcp-reference",
+        title: "MCP tool reference",
+        description:
+          "Every tool on the Polaris MCP server that agent sessions get: who has it, its inputs, its result, its limits and its errors.",
+        keywords: ["mcp", "tools", "model context protocol", "requestId", "isError", "findings"],
       },
     ],
   },
