@@ -217,6 +217,14 @@ const capped = (n: number, id: string) => [
 const exited = (id: string, run = `run-${id}-r1`) =>
   batch([checked(1, 0, id, run), E.LoopExited.make(round(1)), told("x", 1, "exited")]);
 
+/** The check of Attempt `id`'s Round did not run: the Loop stops for the Lead. */
+const unchecked = (id: string) =>
+  batch([
+    checked(1, null, id),
+    E.LoopStopped.make({ ...round(1), cause: "check" }),
+    told("u", 1, "unchecked"),
+  ]);
+
 const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
   version: 1,
   ownerHostId: host,
@@ -367,6 +375,29 @@ test("a command reading replays only as the recorded run of the Round as it stan
     [
       "an exit read by a run a restart settled",
       trace([...one, ...run(1, "a1"), batch([settled(1, "run-a1-r1", "orphaned")]), exited("a1")]),
+      false,
+    ],
+    [
+      "a check that did not run keeps the recorded run; settled, then rechecked and read",
+      trace([
+        ...one,
+        ...run(1, "a1"),
+        unchecked("a1"),
+        batch([settled(1, "run-a1-r1", "ended")]),
+        batch([E.LoopRecheckRequested.make({ ...round(1), by: "lead" })]),
+        ...run(1, "a1", "run-2"),
+        exited("a1", "run-2"),
+      ]),
+      true,
+    ],
+    [
+      "a recheck taken beside a recorded run nobody settled",
+      trace([
+        ...one,
+        ...run(1, "a1"),
+        unchecked("a1"),
+        batch([E.LoopRecheckRequested.make({ ...round(1), by: "lead" })]),
+      ]),
       false,
     ],
     [

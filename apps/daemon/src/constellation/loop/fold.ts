@@ -128,16 +128,21 @@ const patchRun = (
 const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
   Match.value(event).pipe(
     Match.tagsExhaustive({
-      LoopChecked: (e) => ({
-        rounds: patchRound(loop, e.round, {
-          reading: e.reading,
-          met: e.met,
-          checkedAt: e.at,
-          after: e.after,
-          // A run is read once: what read it is over, and a recheck starts another.
-          run: null,
-        }),
-      }),
+      LoopChecked: (e) => {
+        const run = loop.rounds.find((r) => r.round === e.round)?.run ?? null;
+
+        // A run is read once: the reading that names it is its end. Any other run stays
+        // recorded until it is settled, so a check that did not run forgets no process.
+        return {
+          rounds: patchRound(loop, e.round, {
+            reading: e.reading,
+            met: e.met,
+            checkedAt: e.at,
+            after: e.after,
+            run: run !== null && run.id === e.runId ? null : run,
+          }),
+        };
+      },
       LoopCheckStarted: (e) => ({ rounds: patchRound(loop, e.round, { run: e.run }) }),
       LoopCheckSpawned: (e) => ({ rounds: patchRun(loop, e, { process: e.process }) }),
       LoopCheckSettled: (e) => ({ rounds: patchRun(loop, e, null) }),

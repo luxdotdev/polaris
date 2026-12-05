@@ -202,8 +202,10 @@ module constellations {
         else { cap: p.cap, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
           command: p.command, runId: -1, runs: 0, runOn: Set(), runHead: -1, spawned: false }) }
     | LoopDropped(t) => { ...v, loops: v.loops.keys().exclude(Set(t)).mapBy(l => v.loops.get(l)) }
-    // A run is read once: the reading clears it, and a recheck starts another.
-    | LoopChecked(p) => setLoop(v, p.task, { ...v.loops.get(p.task), checked: true, runId: -1, runOn: Set(), runHead: -1, spawned: false })
+    // A run is read once: the reading that names it clears it. A reading that names no run (the
+    // check did not run) leaves a recorded run in place until it is settled.
+    | LoopChecked(p) => setLoop(v, p.task, if (p.runId < 0) { ...v.loops.get(p.task), checked: true }
+        else { ...v.loops.get(p.task), checked: true, runId: -1, runOn: Set(), runHead: -1, spawned: false })
     | LoopCheckStarted(p) => setLoop(v, p.task, { ...v.loops.get(p.task), runId: p.runId, runs: p.runId + 1, runOn: p.basis, runHead: p.tip, spawned: false })
     | LoopCheckSpawned(p) => setLoop(v, p.task, { ...v.loops.get(p.task), spawned: true })
     // A run nothing read is over: a restart settled it, in whatever status its Loop is.
@@ -445,8 +447,9 @@ module constellations {
   pure def endLoopEvents(v: View, l: int): List[EventKind] = if (not(open(v, l))) []
     else [LoopEnded({ task: l, round: v.loops.get(l).round })].concat(
       promote(apply(v, LoopEnded({ task: l, round: v.loops.get(l).round }))))
+  // A recheck would run beside a recorded run nobody confirmed ended: it waits for the settlement.
   pure def recheckEvents(v: View, l: int): List[EventKind] =
-    if (open(v, l) and v.loops.get(l).status == "unchecked")
+    if (open(v, l) and v.loops.get(l).status == "unchecked" and v.loops.get(l).runId < 0)
       [LoopRecheckRequested({ task: l, round: v.loops.get(l).round })] else []
   // Only the Lead hands a stopped Loop up; until then it waits on the Lead, never the user.
   pure def handUpLoopEvents(v: View, l: int, caller: int): List[EventKind] =
@@ -1187,6 +1190,8 @@ module constellations {
   // A run is recorded before its process: the process is recorded once, for the run that waits for
   // one, and only a run with a process is read as having run. A settlement ends the recorded run
   // in any Loop status, and says "unspawned" exactly when no process was recorded for it.
+  // A recorded run ends only by the reading that names it or by its settlement: a check that did
+  // not run keeps it, and no recheck is taken beside it (`loopActionsValid`).
   val loopRunsValid = log.indices().forall(i => {
     val before = foldEvents(log.slice(0, i))
     match log[i].kind {
@@ -1204,8 +1209,10 @@ module constellations {
     }
   }) and view.loops.keys().forall(l => {
     val loop = view.loops.get(l)
-    loop.runId < loop.runs and (loop.runId < 0 or loop.command and not(loop.checked))
+    loop.runId < loop.runs and (loop.runId < 0 or loop.command)
       and (loop.spawned implies loop.runId >= 0)
+      // A run outlives a reading only when the check did not run: the Loop stopped unchecked.
+      and ((loop.runId >= 0 and loop.checked) implies Set("unchecked", "ended").contains(loop.status))
   })
   // The Lead's and the user's actions reach only a Loop that can still take them.
   val loopActionsValid = log.indices().forall(i => {
@@ -1215,6 +1222,7 @@ module constellations {
       | LoopDropped(t) => isLoop(before, t) and not(loopStarted(before, t))
       | LoopCapRaised(p) => open(before, p.task) and p.cap > before.loops.get(p.task).cap
       | LoopRecheckRequested(p) => open(before, p.task) and before.loops.get(p.task).status == "unchecked"
+        and before.loops.get(p.task).runId < 0
       | LoopEnded(p) => open(before, p.task)
       | LoopHandedUp(p) => open(before, p.task) and before.loops.get(p.task).status != "running" and not(before.loops.get(p.task).handed)
       | RoundStamped(p) => before.attempts.indices().contains(p.attempt) and before.attempts[p.attempt].round == p.round
@@ -1283,6 +1291,9 @@ module constellations {
     | LoopCheckSettled(p) => foldEvents(log.slice(0, i)).loops.get(p.task).status == "ended"
     | _ => false
   })
+  // A check that did not run left a recorded run in place: the Loop stopped unchecked beside it.
+  val witnessLoopRunKeptUnchecked = view.loops.keys().exists(l => view.loops.get(l).status == "unchecked"
+    and view.loops.get(l).runId >= 0)
   val witnessLoopRunStale = view.loops.keys().exists(l => view.loops.get(l).runId >= 0
     and roundBasis(view, l) != view.loops.get(l).runOn)
   val witnessFixTask = TASKS.exists(t => view.tasks.get(t).round > 0)

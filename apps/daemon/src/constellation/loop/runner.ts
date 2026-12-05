@@ -16,7 +16,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { checkCommand, LoopChecks, readCount } from "./check.ts";
-import { basisCurrent, checkDue, currentRound, roundBasis } from "./model.ts";
+import { basisCurrent, checkDue, currentRound, loopOf, roundBasis } from "./model.ts";
 import { settleLoopRun } from "./process.ts";
 
 export interface LoopRunnerService {
@@ -99,6 +99,28 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.catchTag("ConstellationRejected", () => Effect.void));
       }
     }
+  });
+
+  /** Settles this Daemon's own run `runId`, whose process (if it had one) it has just ended. */
+  const ownRunOver = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    taskId: TaskId,
+    round: number,
+    runId: string
+  ) {
+    const graph = (yield* store.model).constellations.get(id)?.graph;
+    const loop = graph === undefined ? undefined : loopOf(graph, taskId);
+    const run = loop?.rounds.find((r) => r.round === round)?.run;
+
+    if (run == null || run.id !== runId) return;
+
+    yield* commitJournal(id, {
+      type: "loopCheckSettled",
+      taskId,
+      round,
+      runId,
+      outcome: run.process === null ? "unspawned" : "ended",
+    }).pipe(Effect.catchTag("ConstellationRejected", () => Effect.void));
   });
 
   // The decider refuses a reading the fold no longer waits for: ended, rechecked or moved on.
@@ -193,6 +215,9 @@ const make = Effect.gen(function* () {
 
     if (outcome.kind === "moved") return "moved" satisfies Step;
     const ran = Predicate.isTagged(outcome.reading, "Command") && outcome.reading.exitCode !== null;
+
+    // A run no reading will name is over here: its process was ended, or it never had one.
+    if (!ran) yield* ownRunOver(id, taskId, round, runId);
 
     return yield* commit(id, {
       taskId,

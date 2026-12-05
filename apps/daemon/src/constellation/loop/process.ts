@@ -32,8 +32,9 @@ export interface LoopCommandRun extends LoopCheckProcess {
   /**
    * Lets the command run. Until then the process waits and has run nothing, and it ends
    * without running anything if this Daemon dies first. Call it once the process is recorded.
+   * It rejects when the process is already over or could not be told to run: stop it then.
    */
-  readonly release: () => void;
+  readonly release: () => Promise<void>;
   readonly result: Promise<LoopCommandResult>;
   /** Ends the run now, as its deadline would. */
   readonly stop: () => Promise<void>;
@@ -50,6 +51,12 @@ export interface LoopProcessHost {
   readonly state: (pid: number) => ProcessState;
   /** This boot's identity, or null when it can't be read. */
   readonly boot: () => string | null;
+  /** Adds to `tracked` what descends from it now. It reads every process: it can take seconds. */
+  readonly scan: (tracked: Map<number, string | null>) => Promise<void>;
+  /** SIGKILL to one process. */
+  readonly kill: (pid: number) => void;
+  /** SIGKILL to `root`'s process group; its tree on Windows. */
+  readonly killGroup: (root: number) => Promise<void>;
 }
 
 const startOf = (pid: number): string | null => {
@@ -104,11 +111,6 @@ const readBoot = (): string | null => {
   }
 };
 
-export const liveLoopProcessHost: LoopProcessHost = {
-  state: stateOf,
-  boot: () => (knownBoot ??= readBoot()),
-};
-
 /** A process's start time, or null when no such process runs (or it can't be read). */
 export const startedOf = (pid: number): string | null => {
   const state = stateOf(pid);
@@ -159,16 +161,26 @@ const track = async (tracked: Map<number, string | null>) => {
   }
 };
 
+const killOne = (pid: number) => {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+};
+
+export const liveLoopProcessHost: LoopProcessHost = {
+  state: stateOf,
+  boot: () => (knownBoot ??= readBoot()),
+  scan: track,
+  kill: killOne,
+  killGroup: (root) => killTree(root, "SIGKILL"),
+};
+
 /** SIGKILL to each tracked process that is still the one seen: a reused pid is left alone. */
 const killTracked = (tracked: ReadonlyMap<number, string | null>, root: number) => {
   for (const [pid, started] of tracked) {
-    if (pid === root || started === null || startedOf(pid) !== started) continue;
-
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
+    if (pid !== root && started !== null && startedOf(pid) === started) killOne(pid);
   }
 };
 
@@ -310,40 +322,70 @@ export const startLoopCommand = (input: {
     pgid: root,
     started,
     boot,
-    release: () => {
-      if (deadline !== undefined || ended !== undefined) return;
+    release: async () => {
+      if (deadline !== undefined) return;
+
+      if (ended !== undefined) throw new Error("its process ended before it was let run");
       deadline = setTimeout(() => end("deadline"), input.timeoutMs);
 
       if (!held) return;
-      void gate.write("\n");
-      void gate.end();
+      await gate.write("\n");
+      await gate.end();
     },
     result,
     stop,
   };
 };
 
+/** Whether `run`'s recorded root is still that process now: alive, same boot, same start time. */
+const standing = (run: LoopCheckProcess, host: LoopProcessHost) => {
+  const boot = host.boot();
+
+  if (boot === null) return "unreadable" as const;
+
+  if (boot !== run.boot) return "orphaned" as const;
+  const now = host.state(run.pid);
+
+  if (now.kind === "unreadable") return "unreadable" as const;
+
+  return now.kind === "alive" && now.started === run.started
+    ? ("own" as const)
+    : ("orphaned" as const);
+};
+
 /**
  * Ends a run an earlier Daemon left, if it still lives. Its tree is killed only while its root
- * is the recorded process: the same pid, start time and boot. A root that is gone leaves its
- * group alone, which may be anyone's by now. `unreadable`: nothing was signalled or learned.
+ * is the recorded process: the same pid, start time and boot, read again after the scan and
+ * right before each signal. The root goes last; once it is gone, changed or unreadable no more
+ * is signalled, and its group, which may be anyone's by now, is left alone.
  */
 export const settleLoopRun = async (
   run: LoopCheckProcess | null,
   host: LoopProcessHost = liveLoopProcessHost
 ): Promise<LoopCheckSettlement | "unreadable"> => {
   if (run === null) return "unspawned";
-  const boot = host.boot();
+  const before = standing(run, host);
 
-  if (boot === null) return "unreadable";
+  if (before !== "own") return before;
+  const tracked = new Map<number, string | null>([[run.pid, run.started]]);
 
-  if (boot !== run.boot) return "orphaned";
-  const now = host.state(run.pid);
+  // The root can exit while every process is read, and its pid or group be someone else's.
+  await host.scan(tracked);
 
-  if (now.kind === "unreadable") return "unreadable";
+  for (const [pid, started] of tracked) {
+    if (pid === run.pid || started === null) continue;
+    const root = standing(run, host);
 
-  if (now.kind === "gone" || now.started !== run.started) return "orphaned";
-  await endTree(run.pid, new Map([[run.pid, now.started]]));
+    if (root !== "own") return root;
+    const now = host.state(pid);
+
+    if (now.kind === "alive" && now.started === started) host.kill(pid);
+  }
+
+  const last = standing(run, host);
+
+  if (last !== "own") return last;
+  await host.killGroup(run.pid);
 
   return "ended";
 };
