@@ -365,6 +365,8 @@ const stepFor = (event: Event, at: string): Step =>
           ...r,
           messages: r.messages.filter((m) => m.id !== id),
         }),
+      OperatorMessageHeld: () => (r: ConstellationRecord) => r,
+      OperatorMessageRouted: () => (r: ConstellationRecord) => r,
       PeerMessage: () => (r: ConstellationRecord) => r,
       LogbookNoted: () => (r: ConstellationRecord) => r,
       InspectionStarted: ({ attemptId, attemptRevision, inspectionId, sessionId, head, accept }) =>

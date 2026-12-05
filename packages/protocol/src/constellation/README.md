@@ -181,7 +181,11 @@ asserted; the decider assigns the acceptance's evidence tier.
 
 Questions are persisted in `NotificationQueued` items (including Claim questions).
 Their answers use `OperatorMessageSent.questionId` and a QuestionAnswered digest
-item; resolution is journaled with `OperatorMessageResolved`. The graph's
+item; resolution is journaled with `OperatorMessageResolved` (its `reason`, when set, says why a
+message closed undelivered). A message to a Task with no live worker is followed by
+`OperatorMessageHeld` (`MessageHold.NextAttempt`); the decision that starts the Task's next Attempt
+also commits `OperatorMessageRouted`, naming the recipient Session and `MessageRoute.Attempt`, so only
+that Session's acknowledgement resolves it (ENG-1145). The graph's
 additive `openQuestions` (absent decodes empty) folds the same events into the
 questions still waiting: unanswered, on an Attempt that is working, blocked or in
 review (`liveQuestions`). A digest empties `pendingNotifications`, never

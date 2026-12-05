@@ -9,6 +9,7 @@ import {
   ConstellationEvent,
   type LogbookAuthor,
   LogbookEntry,
+  MessageHold,
   MessageTarget,
   type Sequence,
   type Task,
@@ -291,6 +292,15 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
           resetsAt: e.resetsAt,
         })
       ),
+    // A held message closed undelivered says why on its Task's Logbook.
+    OperatorMessageResolved: (e) => {
+      const held = step.before.holds.get(e.id);
+
+      if (e.reason == null || held === undefined) return none;
+      const taskId = MessageHold.match(held.hold, { NextAttempt: (h) => h.taskId });
+
+      return [E.Note.make({ ...base(step, taskId, null, "polaris", e.reason), noteId: e.id })];
+    },
     LogbookNoted: (e) => [
       E.Note.make({
         ...base(step, e.taskId, e.attemptId, e.author, e.text, e.actor),
@@ -316,7 +326,8 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     GatePromoted: () => none,
     LeadNotified: () => none,
     WorkerInputDelivered: () => none,
-    OperatorMessageResolved: () => none,
+    OperatorMessageHeld: () => none,
+    OperatorMessageRouted: () => none,
     AttemptRecoveryContinued: () => none,
     // A Loop's Rounds are the Loop's own record, not an entry on any one Task's Logbook.
     LoopChecked: () => none,

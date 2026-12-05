@@ -6,6 +6,8 @@ import {
   AttemptWaiting,
   ConstellationCommand,
   MessageAuthority,
+  MessageHold,
+  MessageRoute,
   MessageTarget,
 } from "./commands.ts";
 import {
@@ -223,7 +225,17 @@ export const constellationEventFields = {
     by: optionalNullable(Schema.Literals(["user", "lead"])),
   },
   WorkerInputDelivered: { ...graph, id: Schema.String, sessionId: SessionId, at: Timestamp },
-  OperatorMessageResolved: { ...graph, id: Schema.String },
+  /** An operator message no live recipient can hear yet; `hold` says what releases it. */
+  OperatorMessageHeld: { ...graph, id: Schema.String, hold: Schema.suspend(() => MessageHold) },
+  /** A held message's recipient, chosen before anything is sent; only that Session's ack counts. */
+  OperatorMessageRouted: {
+    ...graph,
+    id: Schema.String,
+    sessionId: SessionId,
+    route: Schema.suspend(() => MessageRoute),
+  },
+  /** `reason` says why a message closed undelivered (a held message's Task was canceled). */
+  OperatorMessageResolved: { ...graph, id: Schema.String, reason: optionalNullable(Schema.String) },
   PeerMessage: { ...graph, from: AttemptId, to: AttemptId, text: Schema.String },
   /**
    * A note on a Task's Logbook (ADR 0119): record only, delivered to no one. `attemptId` is the

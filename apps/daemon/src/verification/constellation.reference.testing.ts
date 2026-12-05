@@ -291,6 +291,8 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }
       },
       OperatorMessageSent: () => {},
+      OperatorMessageHeld: () => {},
+      OperatorMessageRouted: () => {},
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
       LogbookNoted: () => {},

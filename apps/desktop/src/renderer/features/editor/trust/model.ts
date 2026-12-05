@@ -97,3 +97,7 @@ export const providerName = (providerId: string, status: TrustStatus | null) => 
     ? `TypeScript${version === null ? "" : ` ${version}`}`
     : "TypeScript · bundled";
 };
+
+/** The banner's one line when the Workspace is undecided: what Trust unlocks, and nothing more. */
+export const trustBannerText = (workspace: string, host: string) =>
+  `Trust ${workspace}? Language tooling would run its own code on ${host}: its TypeScript and plugins, formatters and build scripts. Nothing else needs trust.`;

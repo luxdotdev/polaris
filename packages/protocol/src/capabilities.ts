@@ -22,6 +22,8 @@ export const Capability = Schema.Literals([
   "constellation.loops",
   /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
   "constellation.retarget",
+  /** `OperatorMessageHeld` and `OperatorMessageRouted`: a message held for a Task's next Attempt. */
+  "constellation.held-messages",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",

@@ -281,6 +281,8 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
           (q) => q.attemptId === attempt.id && q.answer === null && q.question.blocking
         ) ||
         graph.graph.state !== "running" ||
+        // A queued input for the Session takes the Turn the nudge would.
+        pendingInputs(graph).some((i) => i.sessionId === sessionId) ||
         // Waiting on Background Work: its Harness wakes it, or its wait runs out first.
         heldWait(graph, attempt, record, now) !== null
       )

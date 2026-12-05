@@ -822,6 +822,14 @@ simulateWitnessed(
   "recoveryStep"
 );
 
+// A held message needs a settled Attempt, a message, a retry and a delivery in a row (ENG-1145).
+simulateWitnessed(
+  "current_constellations",
+  ["witnessHeldDelivered"],
+  "constellations.qnt",
+  "heldStep"
+);
+
 // Leases need a nudge, a Stopped notice and a quiet Host in a row (ENG-1015).
 simulateWitnessed(
   "current_constellations",

@@ -353,6 +353,14 @@ export const mapGraphEvent = (
 
         return [];
       },
+      OperatorMessageHeld: ({ id, hold }) =>
+        record(
+          `MessageHeld({ id: ${g.inputs.id(id)}, task: ${g.tasks.id(hold.taskId)}, after: ${g.attemptId(hold.after)} })`
+        ),
+      OperatorMessageRouted: ({ id, sessionId, route }) =>
+        record(
+          `MessageRouted({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)}, attempt: ${g.attemptId(route.attemptId)} })`
+        ),
       OperatorMessageResolved: () => [],
       PeerMessage: () => [],
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {

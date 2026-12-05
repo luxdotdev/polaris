@@ -31,7 +31,7 @@ import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
 import { type Capability, HARNESS_CATALOGUE } from "@polaris/protocol";
-import { selfTraceLoggers } from "@polaris/client/selfTraces/logger";
+import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
 import { AttachmentStoreLive } from "../attachments/AttachmentStore.ts";
@@ -83,6 +83,7 @@ import { ResourceRpcsLive } from "../resources/rpc.ts";
 import { HostStats, HostStatsRpcsLive } from "../hostStats/index.ts";
 import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
+import { daemonLogger, outputRotation } from "../service/outputLog.ts";
 import { startServer } from "./server.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
 import {
@@ -517,8 +518,17 @@ export const serveProgram = Effect.scoped(
 ).pipe(
   // Every Daemon Span goes through the Self-Trace Tracer, which is native while it is off.
   Effect.withTracer(selfTracer),
-  // Warnings and errors also land on Self-Traces while they are on (ENG-754).
-  Effect.provideService(Logger.CurrentLoggers, selfTraceLoggers(selfTracer.logs)),
+  // Dated lines in a log that rolls over (ENG-1151); warnings and errors also land on Self-Traces.
+  Effect.provideServiceEffect(
+    Logger.CurrentLoggers,
+    Effect.sync(
+      (): ReadonlySet<Logger.Logger<unknown, unknown>> =>
+        new Set([
+          daemonLogger(outputRotation({ dir: paths().logs })),
+          selfTraceLogger(selfTracer.logs),
+        ])
+    )
+  ),
   // A requested stop ends the scope gracefully; then nothing may keep the process alive.
   Effect.andThen(() => Effect.sync(() => process.exit(SERVE_EXIT_STOPPED))),
   Effect.catchTag("DaemonAlreadyRunning", (error) =>

@@ -11,6 +11,7 @@ import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
+import { transitState } from "./heldMessages.ts";
 import { loopEventLine, loopStatusLines } from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
 import { childTasks, isParent } from "./parents.ts";
@@ -304,7 +305,9 @@ export const statusOutline = (
     );
 
   for (const message of record.messages.values())
-    lines.push(`Message ${message.id} · ${message.authority} · in transit: ${message.text}`);
+    lines.push(
+      `Message ${message.id} · ${message.authority} · ${transitState(record, message.id)}: ${message.text}`
+    );
   lines.push(...areaWarnings(record).map((warning) => `Area: ${warning}`));
 
   const ready = graph.tasks
@@ -394,7 +397,9 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
         Match.exhaustive
       )} · ${first(x.text)}.`,
     WorkerInputDelivered: () => null,
-    OperatorMessageResolved: () => null,
+    OperatorMessageHeld: () => null,
+    OperatorMessageRouted: () => null,
+    OperatorMessageResolved: (x) => x.reason ?? null,
     PeerMessage: (x) => `${task(x.from)} → ${task(x.to)}: ${first(x.text)}.`,
     LogbookNoted: (x) => `${x.taskId}: note by ${x.author} · ${first(x.text)}.`,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,

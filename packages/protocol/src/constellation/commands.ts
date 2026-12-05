@@ -58,6 +58,23 @@ export const MessageTarget = Schema.TaggedUnion({
 
 export type MessageTarget = typeof MessageTarget.Type;
 
+/**
+ * What a held operator message waits for (ENG-1145): the Task's next Attempt after a settled one.
+ * A hold for an idle worker's next Turn (ENG-1156) is another case here.
+ */
+export const MessageHold = Schema.TaggedUnion({
+  NextAttempt: { taskId: TaskId, after: AttemptId },
+});
+
+export type MessageHold = typeof MessageHold.Type;
+
+/** What a held message was routed to, with its recipient Session: an Attempt, or a Turn later. */
+export const MessageRoute = Schema.TaggedUnion({
+  Attempt: { attemptId: AttemptId },
+});
+
+export type MessageRoute = typeof MessageRoute.Type;
+
 export const MessageAuthority = Schema.Literals([
   "conversation",
   "recommend_and_return",

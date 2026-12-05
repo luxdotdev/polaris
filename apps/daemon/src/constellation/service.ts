@@ -32,6 +32,7 @@ import { emptyResources } from "../resources/model.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
+import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
@@ -481,7 +482,10 @@ const make = Effect.gen(function* () {
 
     const notes = [
       ...(Predicate.isTagged(commit, "Committed")
-        ? ignoredTierNotes(input, record, prepared.attempts, model.sessions)
+        ? [
+            ...selfDispatchNotes(binding, prepared.attempts),
+            ...ignoredTierNotes(input, record, prepared.attempts, model.sessions),
+          ]
         : []),
       ...unmergedNote(prepared.leadTarget),
     ];
