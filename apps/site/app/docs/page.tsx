@@ -31,10 +31,10 @@ export default function DocsHome() {
       <main>
         <section className="flex flex-col items-center gap-5 bg-[radial-gradient(ellipse_50%_70%_at_50%_0%,var(--color-docs-glow)_0%,transparent_100%)] px-5 pt-16 pb-14 text-center md:pt-24 md:pb-[72px]">
           <Pixel art="star" size={32} />
-          <h1 className="text-text-strong text-[40px] leading-[46px] tracking-[-0.02em] md:text-[56px] md:leading-[62px]">
+          <h1 className="text-text-strong text-[40px] leading-[46px] tracking-[-0.02em] text-balance md:text-[56px] md:leading-[62px]">
             Learn Polaris
           </h1>
-          <p className="text-site-muted max-w-[620px] text-[17px] leading-[26px] md:text-[20px] md:leading-[30px]">
+          <p className="text-site-muted max-w-[620px] text-[17px] leading-[26px] text-pretty md:text-[20px] md:leading-[30px]">
             How to run agents on your machines, see what each one is doing, and review their work
             before it lands.
           </p>
@@ -70,10 +70,10 @@ export default function DocsHome() {
           <SectionHeader label="02 — One idea to learn first" />
           <div className="flex flex-col gap-2 lg:flex-row lg:gap-16">
             <div className="flex flex-col gap-4 lg:w-[400px] lg:shrink-0 lg:pt-8">
-              <h2 className="text-text-strong text-[28px] leading-[34px] tracking-[-0.02em] lg:text-[36px] lg:leading-[42px]">
+              <h2 className="text-text-strong text-[28px] leading-[34px] tracking-[-0.02em] text-balance lg:text-[36px] lg:leading-[42px]">
                 Every agent session is in one state.
               </h2>
-              <p className="text-site-muted text-[17px] leading-[27px]">
+              <p className="text-site-muted text-[17px] leading-[27px] text-pretty">
                 The sidebar shows the state of each agent session. Only Working moves. Only Needs
                 You has a colour, and it sorts to the top. Choose a state to see what it means and
                 what you can do.
