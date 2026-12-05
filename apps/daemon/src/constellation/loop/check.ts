@@ -1,6 +1,6 @@
 /**
- * Reads a Loop's exit condition after a Round (ADR 0122). A command is the Workspace's own code:
- * it runs only where the user trusts the Workspace and the Lead may run commands unasked.
+ * Reads a Loop's exit condition after a Round (ADR 0122). A command runs only while the Lead
+ * may run commands unasked; Trust never gates it (ADR 0124).
  */
 import {
   type Constellation,
@@ -53,8 +53,6 @@ export const countOpen = (
 };
 
 export interface LoopCheckService {
-  /** Whether the user trusts the Workspace on this Host; any doubt is no. */
-  readonly trusted: (graph: Constellation) => Effect.Effect<boolean>;
   /** The Loop's checkout: where the lead branch is checked out. A string failure says why not. */
   readonly checkout: (graph: Constellation, leadPath: string) => Effect.Effect<string, string>;
   /** The checkout's head commit, or null when it has none to read. */
@@ -73,7 +71,6 @@ export class LoopChecks extends Context.Reference<LoopCheckService>(
   "polaris/daemon/constellation/LoopChecks",
   {
     defaultValue: () => ({
-      trusted: () => Effect.succeed(false),
       checkout: () => Effect.fail("the Loop's checkout is unavailable"),
       head: () => Effect.succeed(null),
       count: () => Effect.succeed(null),
@@ -98,8 +95,6 @@ const modeRefusal = (lead: LeadSession | undefined) => {
     ? null
     : `the lead's permission mode is ${lead.permissionMode}; it runs in auto or full-access`;
 };
-
-const UNTRUSTED = "the workspace is not trusted on this host";
 
 /**
  * How a command check ended. `superseded`: the Round it was for moved on, so nothing is read.
@@ -134,8 +129,8 @@ const read = (reading: LoopReading, head: string | null = null): CommandCheck =>
 });
 
 /**
- * Runs a Loop's command. Who may run it is read twice: before the checkout is prepared, which
- * can wait, and again right before the run is recorded. The run is recorded before anything is
+ * Runs a Loop's command. The Lead's permission mode is read twice: before the checkout is
+ * prepared, which can wait, and again right before the run is recorded. The run is recorded before anything is
  * spawned, and its process before the command is let run (`startLoopCommand` holds it).
  */
 export const checkCommand = Effect.fnUntraced(function* <E, R>(
@@ -145,7 +140,7 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
   hooks: CommandHooks<E, R>
 ) {
   const checks = yield* LoopChecks;
-  const early = modeRefusal(lead) ?? ((yield* checks.trusted(graph)) ? null : UNTRUSTED);
+  const early = modeRefusal(lead);
 
   if (lead === undefined || early !== null)
     return read(notRun(command, early ?? "the lead's session is unavailable"));
@@ -159,11 +154,10 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
 
   if (cwd.path === null) return read(notRun(command, cwd.reason));
   const head = yield* checks.head(cwd.path);
-  const trusted = yield* checks.trusted(graph);
   const now = yield* hooks.lead;
 
   if (now === "superseded") return { kind: "superseded" } satisfies CommandCheck;
-  const late = modeRefusal(now) ?? (trusted ? null : UNTRUSTED);
+  const late = modeRefusal(now);
 
   if (late !== null) return read(notRun(command, late));
 

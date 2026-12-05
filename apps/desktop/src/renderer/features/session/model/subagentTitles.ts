@@ -80,10 +80,21 @@ export const subagentTitles = (turns: ReadonlyArray<TurnView>): SubagentTitles =
   return { byHandle: new Map(pairs), key: pairs.map((p) => p.join("=")).join("\n") };
 };
 
-/** A native row addressed to a Subagent, reading its title; any other item as it is. */
+const titled = new WeakMap<ItemView, { readonly key: string; readonly view: ItemView }>();
+
+/**
+ * A native row addressed to a Subagent, reading its title; any other item as it is. The same
+ * object for the same item and titles, so a streaming Turn keeps its settled calls.
+ */
 export const withSubagentTitle = (item: ItemView, titles: SubagentTitles): ItemView => {
   if (item.kind !== "tool" || item.native === null) return item;
-  const named = withRecipient(item.native, titles.byHandle);
+  const hit = titled.get(item);
 
-  return named === item.native ? item : withNativeCall(item, named);
+  if (hit?.key === titles.key) return hit.view;
+  const named = withRecipient(item.native, titles.byHandle);
+  const view = named === item.native ? item : withNativeCall(item, named);
+
+  titled.set(item, { key: titles.key, view });
+
+  return view;
 };
