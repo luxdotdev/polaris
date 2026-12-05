@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": ["bun"],
+    "types": ["bun", "mdx"],
     "jsx": "preserve",
     "allowJs": false,
     "incremental": false,
@@ -14,6 +14,8 @@
     "app",
     "emails",
     "components",
+    "content",
+    "mdx-components.tsx",
     "lib",
     "scripts",
     "next.config.ts",

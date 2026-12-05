@@ -1,0 +1,111 @@
+import { WordPairs } from "../../components/docs/diagrams/word-pairs";
+
+Some Polaris words sound alike but mean different things. For example, if you approve a claim when you meant to accept it, the work merges later than you expect. Each section on this page separates one group of words and links to the page that covers them.
+
+The figure puts four of these pairs side by side. Choose a pair to see where the Desktop App shows each word, in the app's own copy, and what each word means.
+
+<WordPairs />
+
+## Update vs daemon upgrade
+
+An update replaces the Desktop App with a newer release. A daemon upgrade replaces the daemon on a host with the build that the Desktop App carries. The Desktop App says "update" for itself and "upgrade" for daemons. See [updates and upgrades](/docs/updates).
+
+## Needs You vs blocked
+
+Needs You is the state of an agent session that waits for you: an approval, an answer or a secret. Blocked is the state of a constellation task that waits on other tasks or on the lead. A blocked task does not need you. See [session states](/docs/session-states) and [constellations](/docs/constellations).
+
+## Limited vs Failed
+
+Limited means that the harness stopped a turn at a usage limit of your plan. Limited is a wait, not an error. To continue, press <Ui>Continue</Ui> after the limit resets. If you turned on <Ui>Resume at reset</Ui>, Polaris continues for you.
+
+Failed means that the harness crashed or a turn ended in an error. Read the error, then retry. See [session states](/docs/session-states).
+
+## Approve vs Accept on a claim
+
+A claim is a worker's statement, in a constellation, that its task is done. <Ui>Approve</Ui> and <Ui>Accept</Ui> both act on a claim:
+
+- <Ui>Approve</Ui> records your verdict. The lead then merges the claim.
+- <Ui>Accept</Ui> merges the claim immediately.
+
+See [constellations](/docs/constellations).
+
+## Review vs reviewer vs inspector
+
+These three words name different things that read changes:
+
+<Terms>
+  <Term name="Review">The view where you judge a set of changes, with a risk summary. Open it with <Kbd>⌘2</Kbd>.</Term>
+  <Term name="Reviewer">The harness and model that you choose to write the risk findings in Review.</Term>
+  <Term name="Inspector">A second worker in a constellation that reads a claim before the lead sees it.</Term>
+</Terms>
+
+See [review](/docs/review) and [constellations](/docs/constellations).
+
+## Pairing vs linked device vs share vs user access
+
+Each of these four lets something other than this Desktop App reach your hosts:
+
+| Word | Who it is for | How it reaches the host |
+| --- | --- | --- |
+| Pairing | An extension, such as Raycast | Through its grants. An extension has one pairing per host. |
+| Linked device | Your iPhone | Through the Polaris Relay |
+| Share | A teammate, for one agent session or one constellation | Through a Polaris account, for a limited time |
+| User access | Your own Desktop Apps | The first Desktop App on a host gets it. Each later one asks, and a Desktop App that already has user access allows or denies it. |
+
+See [extensions](/docs/extensions), [link your phone](/docs/mobile-link) and [shared sessions](/docs/shared-sessions).
+
+## Grant vs permission mode
+
+A grant is what an extension, a teammate or an agent session can do on a host, such as read, approve or send turns.
+
+A permission mode is the harness's own setting for how freely an agent acts. The modes are:
+
+- plan
+- supervised
+- auto-edits
+- auto
+- full-access
+
+New agent sessions start in auto. See [approvals](/docs/approvals).
+
+## Trust vs data source approval vs origin approval
+
+Polaris remembers all three per host. Each one lets a different thing happen:
+
+| Word | What it allows |
+| --- | --- |
+| Trust | Polaris runs a workspace's own code, such as its formatters and its setup command. |
+| Data source approval | Agents read one remote database. Writes need a separate allow. |
+| Origin approval | Agents send requests to one non-local origin. Writes need a separate allow. |
+
+See [remote hosts](/docs/remote-hosts) and [data, traces and requests](/docs/data-traces-requests).
+
+## Command Palette vs jump menu
+
+The Command Palette (<Kbd>⇧⌘P</Kbd>) lists every command in the Desktop App. The jump menu (<Kbd>K</Kbd> or <Kbd>⌘K</Kbd>) takes you to a host, a workspace or an agent session. The jump menu has no commands. See [keyboard shortcuts](/docs/keyboard).
+
+## Suggested reply vs edit prediction
+
+Both show as grey text, and <Kbd>Tab</Kbd> accepts both:
+
+- A suggested reply is a message to an agent, in the composer.
+- An edit prediction is a change to code, in the editor.
+
+See [the composer](/docs/composer) and [the editor](/docs/edit).
+
+## Hidden workspace vs collapsed host
+
+Both make the top bar shorter, with different reach:
+
+- Hiding a workspace removes its chip from the top bar on every device connected to that host. Its agent sessions keep running.
+- Collapsing a host folds its workspace chips into the host's name, on this Mac only.
+
+Neither one deletes anything. See [orchestrate](/docs/orchestrate).
+
+## Archive vs Done
+
+Polaris has no Done state for an agent session. To put an agent session away, archive it. An <Ui>Undo</Ui> toast appears, and you can unarchive the agent session later. See [session states](/docs/session-states).
+
+## Closing the window vs quitting
+
+Closing the window hides Polaris. <Kbd>⌘Q</Kbd> quits Polaris. In both cases, your agent sessions keep running in the daemon. See [updates and upgrades](/docs/updates).

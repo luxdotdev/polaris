@@ -3,6 +3,7 @@
 
 @source "../app";
 @source "../components";
+@source "../content";
 
 /* S1 (dark) and S2 (light) colours as light-dark() pairs; @polaris/ui flips color-scheme. */
 @theme static {
@@ -29,6 +30,9 @@
   --color-site-secondary-border: light-dark(#00000024, #f4f5f733);
   --color-site-clearing: light-dark(oklab(98.8% 0.0004 -0.001), oklab(14.2% 0.001 -0.02));
   --color-site-dusk: light-dark(oklab(98.8% 0.0004 -0.001), oklab(16.3% 0.001 -0.028));
+  /* Docs diagrams (Paper "Polaris — Docs", D1–D4): Starlight marks the one node to look at. */
+  --color-docs-glow: light-dark(#4f82e81f, #bcd3ff1f);
+  --color-docs-tab: light-dark(#0000000d, #ffffff0f);
 }
 
 /* Images can't be light-dark() pairs, so each scheme sets them (as @polaris/ui's assets.css does). */
@@ -244,4 +248,21 @@
       top: var(--ly, var(--y, 0%));
     }
   }
+}
+
+/* A thin scrollbar in the page's colours, shown while the pointer is over the scroller. */
+@utility docs-scroll {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 150ms;
+
+  &:hover,
+  &:focus-within {
+    scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
+  }
+}
+
+html {
+  scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
 }
