@@ -4,10 +4,9 @@ export type { SettingsView } from "./settingsView.ts";
 
 import type { CommandInstallView } from "./commandInstall.ts";
 /**
- * The typed bridge between the main process and the renderer: channel names,
- * what every request returns, what every subscription delivers, and the API
- * the preload script exposes as `window.polaris`. Types plus plain constants
- * only, so the renderer and the sandboxed preload can import it.
+ * The typed bridge between main and the renderer: channel names, what every request returns, what
+ * every subscription delivers, and the API the preload exposes as `window.polaris`. Types plus
+ * plain constants only, so the renderer and the sandboxed preload can import it.
  */
 import type { DataRequestOutputs, DataSubscriptionItems } from "./dataContract.ts";
 import type { TracesRequestOutputs, TracesSubscriptionItems } from "./tracesContract.ts";
@@ -90,6 +89,7 @@ import type { PullRef } from "./github.ts";
 import type { ConstellationDefaultsMethod, ConstellationMethod } from "./constellationContract.ts";
 import type { ResourceRequestOutputs } from "./resourcesContract.ts";
 import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
+import type { DiagnosticsRequestOutputs } from "./diagnosticsContract.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "./restart.ts";
 import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
@@ -442,6 +442,7 @@ export interface RequestOutputs
     ConstellationRequestOutputs,
     ResourceRequestOutputs,
     RemoteAccessRequestOutputs,
+    DiagnosticsRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
     VulnerabilitiesRequestOutputs,

@@ -92,6 +92,7 @@ export const RPC_GRANTS = {
   "remoteAccess.enable": "client",
   "remoteAccess.disable": "client",
   "host.restartPreview": "client",
+  "host.diagnostics.export": "client",
   "host.prepareRestart": "client",
   "relayRoute.status": "client",
   "relayRoute.enable": "client",

@@ -120,6 +120,7 @@ try {
       await card(page, "harnesses-card", `harnesses-${theme}-${density}`);
       await card(page, "capacity-card", `capacity-${theme}-${density}`);
       await card(page, "remote-access-card", `remote-access-${theme}-${density}`);
+      await card(page, "daemon-card", `daemon-${theme}-${density}`);
     }
 
   // Every Harness name in full and clear of its neighbours, at the narrowest density.

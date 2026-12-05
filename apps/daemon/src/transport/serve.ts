@@ -48,6 +48,7 @@ import { DesktopInspection } from "../mcp/inspection/relay.ts";
 import { InspectionRpcHandlers } from "../mcp/inspection/rpc.ts";
 import { DeveloperModeLive, DeveloperModeRpcHandlers } from "../developerMode/index.ts";
 import { RestartRpcHandlers } from "../engine/restartRpc.ts";
+import { DiagnosticsRpcHandlers } from "../diagnostics/index.ts";
 import { Continuity, ContinuityRpcsLive } from "../continuity/index.ts";
 import { FileSearchLive } from "../files/FileSearch.ts";
 import { PredictionRpcsLive } from "../prediction/index.ts";
@@ -275,6 +276,7 @@ export const daemonHandlers = Layer.mergeAll(
   ClientSettingsRpcHandlers,
   lazyComputerUseHandlers,
   RestartRpcHandlers,
+  DiagnosticsRpcHandlers,
   ContinuityRpcsLive.pipe(Layer.provide(Continuity.layer)),
   HostStatsRpcsLive.pipe(Layer.provide(HostStats.layer())),
   TracingSkillRpcsLive,
@@ -351,6 +353,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "extensions",
   "remote-access",
   "host.restart",
+  "host.diagnostics",
   "linked-devices",
   "linked-devices.presence",
   "linked-devices.relay-url",

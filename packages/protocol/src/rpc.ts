@@ -1,4 +1,4 @@
-import { CommandRejected } from "./errors.ts";
+import { CommandRejected, NotFound, Unsupported } from "./errors.ts";
 import { SessionStartRpcs } from "./sessionStart.ts";
 import { SettingsRpcs } from "./settings.ts";
 /**
@@ -124,7 +124,7 @@ import {
 } from "./review.ts";
 import { HarnessCommands } from "./slashCommands.ts";
 import { UsageReport, UsageStreamItem } from "./usage.ts";
-import { NotFound, Unsupported } from "./errors.ts";
+import { DiagnosticsRpcs } from "./diagnostics.ts";
 import { SessionTurnRpcs, TurnDetail } from "./turns.ts";
 import { GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
 import { OriginRpcs } from "./origins.ts";
@@ -795,7 +795,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(GitWriteRpcs, GitWatchRpcs, GitLogRpcs, CommitMessageRpcs, OriginRpcs)
   .merge(ExtensionRpcs, RemoteAccessRpcs, LinkedDeviceRpcs, VoiceRpcs, RestartRpcs)
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
-  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs)
+  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs, DiagnosticsRpcs)
   .merge(BrowserStackRpcs, DeveloperModeRpcs, SelfTraceRpcs, SimulatorRpcs, RequestsRpcs)
   .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs, ExposureRpcs, VulnerabilityRpcs);
 
