@@ -69,7 +69,7 @@ export default async function DocPage({ params }: Params) {
       {jsonLd ? <JsonLd data={jsonLd} /> : null}
       <DocsMobileBar group={doc.group} title={doc.page.title} />
       <div className="mx-auto flex max-w-[1440px] gap-12 px-5 md:px-12 xl:gap-16">
-        <aside className="border-site-rule sticky top-[72px] hidden max-h-[calc(100dvh-72px)] w-60 shrink-0 overflow-y-auto border-r py-10 pr-6 lg:block">
+        <aside className="border-site-rule docs-scroll sticky top-[72px] hidden max-h-[calc(100dvh-72px)] w-60 shrink-0 overflow-y-auto border-r py-10 pr-6 lg:block">
           <DocsSidebar />
         </aside>
         <main className="max-w-[720px] min-w-0 grow pt-8 pb-24 lg:pt-12">

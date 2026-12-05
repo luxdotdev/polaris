@@ -51,7 +51,7 @@ export function DocsMobileBar({
       <div
         id={id}
         popover="auto"
-        className="border-site-rule bg-site-ground text-site-copy inset-x-0 top-[100px] m-0 max-h-[calc(100dvh-100px)] w-full overflow-y-auto border-b px-3 py-5 md:top-[116px]"
+        className="border-site-rule bg-site-ground text-site-copy docs-scroll inset-x-0 top-[100px] m-0 max-h-[calc(100dvh-100px)] w-full overflow-y-auto border-b px-3 py-5 md:top-[116px]"
       >
         <DocsSidebar onNavigate={() => document.getElementById(id)?.hidePopover()} />
       </div>
