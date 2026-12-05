@@ -1,6 +1,6 @@
 /** The Navigator's window (ADR 0122): which ended Lead Turns it has yet to be shown, and when. */
 import type { SessionId, Turn, TurnId } from "@polaris/protocol";
-import type { ConstellationRecord } from "../../store/constellation.ts";
+import { type ConstellationRecord, questionKey } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorExchange, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS, type DigestWindow } from "./format.ts";
@@ -140,6 +140,9 @@ export const watchPrompt = (
   const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
   const task = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
+  const escalated = (q: (typeof questions)[number]) =>
+    record.questions.get(questionKey(q.attemptId, q.question.id))?.escalated === true;
+
   return [
     ...(input.steered
       ? [
@@ -166,7 +169,7 @@ export const watchPrompt = (
           "Questions waiting on the user:",
           ...questions.map(
             (q) =>
-              `${task(q.attemptId)} asks (questionId ${q.question.id.replace(/\s+/g, " ").trim()}${q.question.blocking ? ", blocking" : ""}): ${q.question.text.replace(/\s+/g, " ").trim()}`
+              `${task(q.attemptId)} asks (questionId ${q.question.id.replace(/\s+/g, " ").trim()}${q.question.blocking ? ", blocking" : ""}${escalated(q) ? ", escalated: only the user answers" : ""}): ${q.question.text.replace(/\s+/g, " ").trim()}`
           ),
         ]),
     "",

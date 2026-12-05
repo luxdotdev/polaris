@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  AnswerAction,
+  AttemptId,
   ConstellationCommand,
   ConstellationId,
   ConstellationResult,
@@ -12,6 +14,7 @@ import { Effect, Schema } from "effect";
 import { McpBinding } from "../binding.ts";
 import { LEAD_TOOL_NAMES, fakeCommands } from "../testing.ts";
 import { attachNavigatorHooks, constellationTools } from "./index.ts";
+import { navigatorQuestionHooks } from "./navigatorQuestions.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
   sessionId: SessionId.make("navigator"),
@@ -124,6 +127,38 @@ test("an attached hook receives the decoded input and the Navigator's binding", 
   expect(escalated.isError).not.toBe(true);
   expect(seen).toEqual([[HOOK_INPUTS.escalate, navigatorBinding]]);
   expect(answered.structuredContent?.findings?.[0]?.code).toBe("E-NAVIGATOR-PENDING");
+});
+
+test("answer and escalate name the Task's Attempt and submit as the Navigator", async () => {
+  const fake = fakeCommands();
+  attachNavigatorHooks(fake.commands, navigatorQuestionHooks);
+  const tools = constellationTools(navigatorBinding, fake.commands);
+  const attemptId = AttemptId.make("attempt-A1");
+  const { constellationId } = navigatorBinding;
+
+  expect((await invoke(tools, "answer", HOOK_INPUTS.answer)).isError).not.toBe(true);
+  expect((await invoke(tools, "escalate", HOOK_INPUTS.escalate)).isError).not.toBe(true);
+  expect(fake.calls.map((c) => [c.binding, c.command])).toEqual([
+    [
+      { kind: "session", sessionId: navigatorBinding.sessionId },
+      ConstellationCommand.cases.Answer.make({
+        constellationId,
+        action: AnswerAction.cases.Question.make({
+          attemptId,
+          questionId: "base",
+          text: "Use main",
+        }),
+      }),
+    ],
+    [
+      { kind: "session", sessionId: navigatorBinding.sessionId },
+      ConstellationCommand.cases.Escalate.make({ constellationId, attemptId, questionId: "base" }),
+    ],
+  ]);
+  expect(
+    (await invoke(tools, "message_user", HOOK_INPUTS.message_user)).structuredContent?.findings?.[0]
+      ?.code
+  ).toBe("E-NAVIGATOR-PENDING");
 });
 
 test("request_handover submits the Lead handover as the Navigator, at the Lead's Turn boundary", async () => {

@@ -18,6 +18,7 @@ import {
   attachSessionTools,
   attachVisualizations,
   availableConstellationTools,
+  navigatorQuestionHooks,
 } from "./tools.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
@@ -259,6 +260,7 @@ export const mcpHttp = (
     const tokens = yield* McpTokens;
     const store = yield* Effect.serviceOption(EventStore);
     yield* inspectionToolsFromContext(commands);
+    attachNavigatorHooks(commands, navigatorQuestionHooks);
 
     const started: LeadStarted = yield* leadStarted;
 

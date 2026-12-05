@@ -214,7 +214,12 @@ without one. `Plan.start.brief` is the new Lead's first Turn.
 
 `NavigatorAttached` and `NavigatorReleased` (reason `completed`, `canceled` or `archived`) bind and
 free the session. `NavigatorWatched` records a Watch Turn and the Lead Turns it covers;
-`QuestionEscalated` records a question the Navigator passed up to the user. A message the
+`QuestionEscalated` records a question the Navigator passed up to the user, committed by the
+`Escalate` command. A question a worker addresses to the user goes to a live Navigator first: the
+Navigator may `Answer` it until it escalates it, and from then only the user may; a question to
+the Lead is never the Navigator's, and a refusal is `E-AUTHORITY` (`E-ESCALATED` for a second
+escalation). While the Navigator is Dormant, Failed or Limited, a question asked falls back to
+the user's attention. A message the
 Navigator sends is `OperatorMessageSent` with `by: "navigator"`. A Turn Polaris starts carries a
 `TurnTrigger` (`../turnTrigger.ts`): `ConstellationDigest` on the Lead, `WatchTurn` on the
 Navigator; `harnessTriggered` is true only for the Harness's own `BackgroundTasksReported`.

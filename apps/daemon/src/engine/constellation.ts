@@ -15,7 +15,7 @@ import { blockAttempt } from "../constellation/blocked.ts";
 import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
 import { inspect } from "../constellation/inspection/decide.ts";
 import { note } from "../constellation/logbook/note.ts";
-import { answer, message } from "../constellation/messages.ts";
+import { answer, escalate, message, navigatorHandlesQuestion } from "../constellation/messages.ts";
 import { effectiveDeps } from "../constellation/parents.ts";
 import { plan } from "../constellation/plan.ts";
 import { accepted, activeAttempt, latestAttempt } from "../constellation/projections.ts";
@@ -411,6 +411,7 @@ export const decideConstellation = (
   if (
     !isWorker &&
     !navigatorSteers(command, ctx, started.graph) &&
+    !navigatorHandlesQuestion(command, ctx, started.graph) &&
     !Predicate.isTagged(command, "Note") &&
     !Predicate.isTagged(command, "Inspect") &&
     ctx.binding.kind !== "user" &&
@@ -442,6 +443,7 @@ export const decideConstellation = (
       Dispatch: (c) => dispatch(d, c),
       Review: (c) => review(d, c),
       Answer: (c) => answer(d, c),
+      Escalate: (c) => escalate(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),
       WorkerBlock: (c) => worker(d, c),
