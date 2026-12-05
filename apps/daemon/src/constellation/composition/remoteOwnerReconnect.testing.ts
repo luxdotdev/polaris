@@ -146,7 +146,7 @@ export const startOwnerDelivery = Effect.fnUntraced(function* (owner: TestHost) 
         Layer.succeed(ConstellationSessionEffects)({
           canSteer: () => Effect.succeed(true),
           runTurn: () => Effect.void,
-          steer: () => Effect.void,
+          steer: () => Effect.succeed(true),
           interrupt: () => Effect.void,
           retire: () => Effect.void,
         })

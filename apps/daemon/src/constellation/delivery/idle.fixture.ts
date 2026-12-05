@@ -30,7 +30,7 @@ const at = "2026-10-01T00:00:00.000Z";
 const noop = Layer.succeed(ConstellationSessionEffects)({
   runTurn: () => Effect.void,
   canSteer: () => Effect.succeed(false),
-  steer: () => Effect.void,
+  steer: () => Effect.succeed(true),
   retire: () => Effect.void,
   interrupt: () => Effect.void,
 });

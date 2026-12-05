@@ -1,4 +1,10 @@
-import { NotificationItem, type ConstellationId, type TurnId } from "@polaris/protocol";
+import {
+  NotificationItem,
+  type ConstellationId,
+  type DomainEvent,
+  type HostId,
+  type TurnId,
+} from "@polaris/protocol";
 import { Clock, Effect, Predicate } from "effect";
 import { emptyResources } from "../../resources/model.ts";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
@@ -13,55 +19,85 @@ import { journalContext } from "./journal.ts";
 import { digestPrompt, steeredDigestPrompt } from "./format.ts";
 import { dueAudit } from "../stall.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import type { SessionRecord } from "../../store/model.ts";
+import type { ReadModel, SessionRecord } from "../../store/model.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
-import { newTurn, startedTurn, takesDelivery } from "./turns.ts";
+import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts";
 import { unblocksAttempt } from "../blocked.ts";
 import { heldWait } from "../waiting.ts";
 import { sessionRestartNote } from "../restartNote.ts";
 
+/**
+ * `steer` delivers only into a live Turn, `send` only as a new Turn, `any` either way. `busy`: the
+ * Harness refused the steer, or a Turn is in flight for `send`; the input stays queued.
+ */
+type DeliveryMode = "steer" | "send" | "any";
+
+type DeliveryResult = "delivered" | "busy" | "skipped";
+
+/** The graph, Session and any blocked Attempt `input` would go to now, or null to leave it queued. */
+const deliveryTarget = (
+  model: ReadModel,
+  id: ConstellationId,
+  input: PendingInput,
+  owner: HostId
+) => {
+  const graph = model.constellations.get(id);
+  const record = model.sessions.get(input.sessionId);
+
+  if (
+    graph === undefined ||
+    record === undefined ||
+    graph.graph.hostId !== owner ||
+    graph.graph.state === "archived" ||
+    !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId) ||
+    (graph.graph.leadSessionId === input.sessionId &&
+      (graph.graph.state === "paused" || graph.handoverRequest !== null))
+  )
+    return null;
+
+  const blocked = graph.graph.attempts.findLast(
+    (a) => a.sessionId === input.sessionId && a.state === "blocked"
+  );
+
+  if (
+    blocked !== undefined &&
+    (record.turns.some((t) => t.status === "working") || !unblocksAttempt(graph, blocked, input.id))
+  )
+    return null;
+
+  return { graph, record, blocked };
+};
+
 const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   id: ConstellationId,
   input: PendingInput,
-  steerOnly = false
+  mode: DeliveryMode
 ) {
   const store = yield* EventStore;
   const effects = yield* ConstellationSessionEffects;
   const owner = yield* ConstellationOwner;
   const canSteer = yield* effects.canSteer(input.sessionId);
+  let steering = false;
+  let busy = false;
 
   const result = yield* store.commit({
     commandId: null,
     decide: (model) =>
       Effect.gen(function* () {
-        const graph = model.constellations.get(id);
-        const record = model.sessions.get(input.sessionId);
+        const target = deliveryTarget(model, id, input, owner);
 
-        if (
-          graph === undefined ||
-          record === undefined ||
-          graph.graph.hostId !== owner ||
-          graph.graph.state === "archived" ||
-          !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId) ||
-          (graph.graph.leadSessionId === input.sessionId &&
-            (graph.graph.state === "paused" || graph.handoverRequest !== null))
-        )
-          return [];
-
-        const blocked = graph.graph.attempts.findLast(
-          (a) => a.sessionId === input.sessionId && a.state === "blocked"
-        );
-
-        if (
-          blocked !== undefined &&
-          (record.turns.some((t) => t.status === "working") ||
-            !unblocksAttempt(graph, blocked, input.id))
-        )
-          return [];
+        if (target === null) return [];
+        const { graph, record, blocked } = target;
         const turn = newTurn(record.session, input.text, new Date().toISOString());
         const working = record.turns.some((t) => t.status === "working");
 
-        if (steerOnly) {
+        if (mode === "send" && working) {
+          busy = true;
+
+          return [];
+        }
+
+        if (mode === "steer") {
           const attempt = graph.graph.attempts.findLast((a) => a.sessionId === input.sessionId);
 
           if (
@@ -93,30 +129,66 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
 
         if (session.rejection !== null) return [];
 
-        const decision = decideConstellationJournal(
-          graph,
-          {
-            type: "inputDelivered",
-            id: input.id,
-            sessionId: input.sessionId,
-            turnEvents: session.events,
-          },
-          journalContext(graph, turn.startedAt)
-        );
+        // A steer is marked delivered only once the Harness takes it (ENG-1156).
+        if (working) {
+          steering = true;
 
-        return yield* decision.rejection === null
-          ? Effect.succeed(decision.events)
-          : Effect.fail(decision.rejection);
+          return [];
+        }
+
+        return yield* delivered(graph, input, session.events, turn.startedAt);
       }),
   });
 
-  if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return false;
+  if (busy) return "busy" satisfies DeliveryResult;
+
+  if (steering) {
+    if (!(yield* effects.steer(input.sessionId, input.text))) return "busy";
+    yield* markSteered(id, input);
+
+    return "delivered";
+  }
+
+  if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return "skipped";
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-  if (turn === undefined) yield* effects.steer(input.sessionId, input.text);
-  else yield* effects.runTurn(turn, input.text);
+  if (turn !== undefined) yield* effects.runTurn(turn, input.text);
 
-  return true;
+  return "delivered";
+});
+
+const delivered = (
+  graph: ConstellationRecord,
+  input: PendingInput,
+  turnEvents: ReadonlyArray<DomainEvent>,
+  at: string
+) => {
+  const decision = decideConstellationJournal(
+    graph,
+    { type: "inputDelivered", id: input.id, sessionId: input.sessionId, turnEvents },
+    journalContext(graph, at)
+  );
+
+  return decision.rejection === null
+    ? Effect.succeed(decision.events)
+    : Effect.fail(decision.rejection);
+};
+
+/** Records a steer the Harness took; an input no longer pending was already marked. */
+const markSteered = Effect.fnUntraced(function* (id: ConstellationId, input: PendingInput) {
+  const store = yield* EventStore;
+
+  yield* store.commit({
+    commandId: null,
+    decide: (model) => {
+      const graph = model.constellations.get(id);
+
+      return graph === undefined ||
+        !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId)
+        ? Effect.succeed([])
+        : delivered(graph, input, [], new Date().toISOString());
+    },
+  });
 });
 
 const digest = Effect.fn("Constellation.deliverDigest")(function* (id: ConstellationId) {
@@ -352,20 +424,35 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput) =>
       record?.turns.some((t) => t.id === `${attempt.id}:start`) === true ||
       (working !== undefined && working.startedAt > attempt.startedAt);
 
-    if (canSteer && working !== undefined && afterStartup && (yield* deliverInput(id, input, true)))
-      return;
+    let mode: DeliveryMode = "any";
 
-    const delivered = yield* withWorkerAdmission(
-      store,
-      input.sessionId,
-      serialInput(input.sessionId, deliverInput(id, input))
-    );
+    if (canSteer && working !== undefined && afterStartup) {
+      const steered = yield* deliverInput(id, input, "steer");
 
-    if (delivered === undefined)
-      yield* Effect.logError("Local Constellation input remains queued: worker admission closed", {
-        sessionId: input.sessionId,
-        inputId: input.id,
-      });
+      if (steered === "delivered") return;
+
+      if (steered === "busy") mode = "send";
+    }
+
+    // A refused steer (no Turn for the Harness to take it) is held for the next Turn (ENG-1156).
+    while (true) {
+      if (mode === "send") yield* waitForBoundary(input.sessionId);
+
+      const result = yield* withWorkerAdmission(
+        store,
+        input.sessionId,
+        serialInput(input.sessionId, deliverInput(id, input, mode))
+      );
+
+      if (result === undefined)
+        return yield* Effect.logError(
+          "Local Constellation input remains queued: worker admission closed",
+          { sessionId: input.sessionId, inputId: input.id }
+        );
+
+      if (result !== "busy") return;
+      mode = "send";
+    }
   });
 
 /** True when a digest committed; a busy or paused Lead leaves the window due. */

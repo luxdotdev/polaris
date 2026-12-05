@@ -109,7 +109,7 @@ test("real delivery RPC queues a blocked Session while another Session proceeds 
                   Effect.orDie
                 );
               }),
-            steer: () => Effect.void,
+            steer: () => Effect.succeed(true),
             interrupt: () => Effect.void,
             retire: () => Effect.void,
           });

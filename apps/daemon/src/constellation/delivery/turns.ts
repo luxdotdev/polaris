@@ -7,7 +7,7 @@ import {
   Turn,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Predicate, Stream } from "effect";
+import { Effect, Match, Predicate, Stream } from "effect";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { decideSession } from "../../engine/session.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
@@ -139,9 +139,13 @@ const deliveryEvents = Effect.fnUntraced(function* (
   model: ReadModel,
   validate: ValidateDelivery,
   canSteer: boolean,
-  steerOnly: boolean
+  steerOnly: boolean,
+  steered: boolean
 ) {
   yield* validate(packet, model);
+
+  // The Harness already took this steer: only its receipt is left to record.
+  if (steered) return [];
   const record = model.sessions.get(packet.sessionId);
 
   if (record === undefined || record.session.state === "archived")
@@ -182,8 +186,14 @@ const deliveryEvents = Effect.fnUntraced(function* (
       reason: "Worker input is queued",
     });
 
+  if (working)
+    return yield* new CommandRejected({ commandId: CommandId.make(packet.id), reason: STEER });
+
   return decision.events;
 });
+
+/** Not a refusal: the decision is a steer, whose receipt waits until the Harness takes it. */
+const STEER = "Worker input steers the live Turn";
 
 /** Decide against committed Turn facts; a failed fast path cannot start a new Turn. */
 const commitDelivery = Effect.fnUntraced(function* (
@@ -195,25 +205,40 @@ const commitDelivery = Effect.fnUntraced(function* (
   const effects = yield* ConstellationSessionEffects;
   const canSteer = yield* effects.canSteer(packet.sessionId);
 
-  const result = yield* store
-    .commit({
-      recordRejection: false,
-      commandId: CommandId.make(packet.id),
-      decide: (model) => deliveryEvents(store, packet, model, validate, canSteer, steerOnly),
-    })
-    .pipe(
-      Effect.catchTag("CommandRejected", (error) =>
-        error.reason === "Worker input is queued" ? Effect.succeed(null) : Effect.fail(error)
-      )
-    );
+  const commit = (steered: boolean) =>
+    store
+      .commit({
+        recordRejection: false,
+        commandId: CommandId.make(packet.id),
+        decide: (model) =>
+          deliveryEvents(store, packet, model, validate, canSteer, steerOnly, steered),
+      })
+      .pipe(
+        Effect.catchTag("CommandRejected", (error) =>
+          Match.value(error.reason).pipe(
+            Match.when("Worker input is queued", () => Effect.succeed("queued" as const)),
+            Match.when(STEER, () => Effect.succeed("steer" as const)),
+            Match.orElse(() => Effect.fail(error))
+          )
+        )
+      );
 
-  if (result === null) return false;
+  const result = yield* commit(false);
+
+  if (result === "queued") return false;
+
+  // A steer the Harness refuses (its Turn already ended) stays queued for the next Turn (ENG-1156).
+  if (result === "steer") {
+    if (!(yield* effects.steer(packet.sessionId, packet.input.text))) return false;
+    yield* commit(true);
+
+    return true;
+  }
 
   if (!Predicate.isTagged(result, "Committed")) return true;
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
   if (turn !== undefined) yield* effects.runTurn(turn, packet.input.text);
-  else yield* effects.steer(packet.sessionId, packet.input.text);
 
   return true;
 });

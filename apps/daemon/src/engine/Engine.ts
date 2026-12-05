@@ -73,7 +73,8 @@ export class Engine extends Context.Service<
     /** Internal committed-Turn adapter for atomic Constellation journal batches. */
     readonly runCommittedTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
     readonly canSteerSession: (sessionId: SessionId) => Effect.Effect<boolean>;
-    readonly steerCommittedInput: (sessionId: SessionId, text: string) => Effect.Effect<void>;
+    /** True when the live Harness took the steer; false when it had no Turn to take it. */
+    readonly steerCommittedInput: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
@@ -245,9 +246,21 @@ const make = Effect.gen(function* () {
     steerCommittedInput: (sessionId, text) =>
       runtime
         .serially(sessionId)(
-          Effect.suspend(() => runtime.live.get(sessionId)?.session.steer(text) ?? Effect.void)
+          Effect.suspend(() => {
+            const live = runtime.live.get(sessionId);
+
+            return live === undefined
+              ? Effect.succeed(false)
+              : live.session.steer(text).pipe(Effect.as(true));
+          })
         )
-        .pipe(Effect.catchCause((c) => Effect.logError("Constellation steer failed", c))),
+        .pipe(
+          Effect.catchCause((c) =>
+            Effect.logWarning("Constellation steer refused; it waits for the next Turn", c).pipe(
+              Effect.as(false)
+            )
+          )
+        ),
     retireLead: (sessionId) =>
       Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)]).pipe(
         Effect.asVoid
