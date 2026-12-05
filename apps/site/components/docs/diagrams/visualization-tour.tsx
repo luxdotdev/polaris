@@ -1,6 +1,6 @@
 "use client";
 
-/** Five example agent sessions, each a prompt and a reply that draws a visualization in the app window. */
+/** Six example agent sessions, each a prompt and a reply that draws a visualization in the app window. */
 import { SegmentedControl } from "@polaris/ui";
 import { type ComponentType, useState } from "react";
 import {
@@ -17,8 +17,9 @@ import { CheckoutFlow } from "./viz-flow";
 import { type PvMode, SharedStateProvider } from "./viz-kit";
 import { ConstellationPlan } from "./viz-constellation";
 import { MigrationOptions, RolloutPlan } from "./viz-plans";
+import { CheckoutTraces } from "./viz-trace";
 
-type ExampleId = "chart" | "diagram" | "comparison" | "plan" | "constellation";
+type ExampleId = "chart" | "diagram" | "comparison" | "plan" | "constellation" | "traces";
 
 type Example = {
   readonly id: ExampleId;
@@ -141,6 +142,27 @@ const EXAMPLES: readonly Example[] = [
     title: "Billing settings: the planned task graph",
     Body: ConstellationPlan,
   },
+  {
+    id: "traces",
+    tab: "Traces",
+    session: "Why is checkout slow?",
+    age: "1m",
+    prompt: "Checkout got slow after the 14:30 deploy. Can you find out why from the traces?",
+    time: "15:02",
+    run: "Read 2,942 traces, read a file",
+    calls: [
+      ["Traces", "trace_stats POST /checkout 14:00–15:00"],
+      ["Traces", "trace_compare before and after e40c7f2"],
+      ["Traces", "trace 9a07…31d4"],
+      ["Read", "src/loyalty/points.ts"],
+    ],
+    answer: [
+      "The deploy made checkout's p95 jump from 177 ms to 976 ms. The new loyalty-points lookup runs one query per cart item, one after another, where the old code ran one query for the whole cart.",
+      "The slowest requests are the big carts: a 12-item cart waits for 12 queries of about 66 ms each. Batching them back into one query should bring p95 under 200 ms.",
+    ],
+    title: "POST /checkout around the 14:30 deploy",
+    Body: CheckoutTraces,
+  },
 ];
 
 const OTHER: WindowSession = {
@@ -247,7 +269,7 @@ export function VisualizationTour() {
               </ExpandedVisualization>
             ) : null
           }
-          caption="Move a slider, switch the tabs, or select a service or a task. Expand opens the visualization over the window, and esc closes it."
+          caption="Move a slider, switch the tabs, select a service or a task, or move along the latency chart. Expand opens the visualization over the window, and esc closes it."
         >
           <Conversation key={id} example={example} onExpand={() => setExpanded(true)} />
         </AppWindow>
