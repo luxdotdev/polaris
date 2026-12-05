@@ -17,6 +17,7 @@ import {
   Deferred,
   Duration,
   Effect,
+  Fiber,
   Layer,
   Match,
   Predicate,
@@ -28,6 +29,9 @@ import { type ProbeEnv, probeHarness } from "./probe.ts";
 
 /** A report this old may miss a sign-in or an install since, so the next ask probes again. */
 export const STALE_AFTER = Duration.minutes(1);
+
+/** Refusals of one Harness probe it at most this often; those in between change nothing more. */
+export const REFUSAL_PROBE_COOLDOWN = Duration.seconds(30);
 
 /**
  * `false`: the cached report, at once; a stale one also starts a probe, whose report reaches
@@ -58,12 +62,14 @@ export class HarnessSignIn extends Context.Service<
   {
     /**
      * A Turn's provider refused this Harness's sign-in: it shows `needs-sign-in` until a Turn
-     * completes or a Client refreshes after signing in, and sign-in is probed again now.
+     * completes or a Client refreshes after signing in. Only that Harness is probed again, and
+     * only when it wasn't already refused and none was probed for a refusal within
+     * `REFUSAL_PROBE_COOLDOWN`; no timer runs. Returns once that probe is done.
      */
     readonly signInRefused: (harness: HarnessKind) => Effect.Effect<void>;
     /**
-     * A Turn of this Harness completed: its sign-in works. Forgets a refusal, and probes again
-     * when the report still says it needs sign-in; otherwise does nothing.
+     * A Turn of this Harness completed: its sign-in works. Forgets a refusal, and probes that
+     * Harness again (and waits for it) when its own status command last said it needs sign-in.
      */
     readonly signInWorked: (harness: HarnessKind) => Effect.Effect<void>;
     /** A Client's refresh after a sign-in: forgets refused sign-ins, then probes. */
@@ -134,6 +140,37 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     probed === null ? Effect.void : SubscriptionRef.set(latest, withRefused(probed))
   );
 
+  const probingOne = new Set<HarnessKind>();
+  const refusalProbedAt = new Map<HarnessKind, number>();
+
+  // One Harness, into the last report; with none yet, the first full probe covers it.
+  const probeOne = (harness: HarnessKind) =>
+    Effect.suspend(() => {
+      const entry = HARNESS_CATALOGUE.find((candidate) => candidate.kind === harness);
+
+      if (entry === undefined || probingOne.has(harness) || probed === null) return Effect.void;
+
+      probingOne.add(harness);
+
+      const answer =
+        bench && isBenchKind(entry.kind) ? benchReady(entry) : probeHarness(entry, env);
+
+      return answer.pipe(
+        Effect.flatMap((one) =>
+          Effect.suspend(() => {
+            if (probed === null) return Effect.void;
+            probed = new HostHarnesses({
+              checkedAt: probed.checkedAt,
+              harnesses: probed.harnesses.map((e) => (e.harness === harness ? one : e)),
+            });
+
+            return publish;
+          })
+        ),
+        Effect.ensuring(Effect.sync(() => probingOne.delete(harness)))
+      );
+    });
+
   const probeAll = Effect.gen(function* () {
     const harnesses = yield* Effect.forEach(
       HARNESS_CATALOGUE,
@@ -179,6 +216,10 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     ).pipe(Effect.andThen(Deferred.await(done)));
   });
 
+  // Awaited, but run in the layer's scope: a caller that leaves never stops it.
+  const probeInScope = (harness: HarnessKind) =>
+    Effect.flatMap(Effect.forkIn(probeOne(harness), scope), Fiber.join);
+
   const isStale = (report: HostHarnesses) =>
     Effect.map(
       Clock.currentTimeMillis,
@@ -223,24 +264,28 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
 
   const signIn = HarnessSignIn.of({
     signInRefused: (harness) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        if (refused.has(harness)) return;
         refused.add(harness);
+        yield* publish;
+        const now = yield* Clock.currentTimeMillis;
+        const last = refusalProbedAt.get(harness);
 
-        return Effect.andThen(publish, Effect.forkIn(fresh, scope));
-      }).pipe(Effect.asVoid),
+        if (last !== undefined && now - last < Duration.toMillis(REFUSAL_PROBE_COOLDOWN)) return;
+        refusalProbedAt.set(harness, now);
+        yield* probeInScope(harness);
+      }),
     signInWorked: (harness) =>
-      Effect.suspend(() => {
-        const wasRefused = refused.delete(harness);
+      Effect.gen(function* () {
+        if (refused.delete(harness)) yield* publish;
 
         const probedSignedOut = probed?.harnesses.some(
           (entry) => entry.harness === harness && entry.status === "needs-sign-in"
         );
 
-        if (!wasRefused && probedSignedOut !== true) return Effect.void;
-
-        // Signed in again since the last probe: probe once more for the Harness's own word.
-        return Effect.andThen(publish, Effect.forkIn(fresh, scope));
-      }).pipe(Effect.asVoid),
+        // Its status command said signed out, yet a Turn just worked: ask it again.
+        if (probedSignedOut === true) yield* probeInScope(harness);
+      }),
     recheck: Effect.suspend(() => {
       refused.clear();
 

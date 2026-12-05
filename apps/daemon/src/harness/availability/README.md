@@ -23,8 +23,8 @@ Checked in this order, stopping at the first that applies:
 
 A status command only says whether credentials are on disk: `codex login status` says signed in with a token its provider no longer takes. So the Turns say too. A driver sets `signInRefused` on a failed `TurnEnded` when its provider refused the sign-in (Codex: `codexErrorInfo` `unauthorized` or any variant with `httpStatusCode` 401, `../codex/signIn.ts`; Claude Code: an assistant message with `error: "authentication_failed"`, `../claude/usageLimit.ts`). The registry taps every session's events (`../signIn.ts`) into `HarnessSignIn`:
 
-- **Refused:** sign-in is probed again at once, and the Harness shows `needs-sign-in` (detail `SIGN_IN_REFUSED`) even while its status command says ready.
-- **A Turn completed:** the refusal is forgotten; if the report still says `needs-sign-in`, it probes once more. A Turn that completes while all is well probes nothing.
+- **Refused:** the Harness shows `needs-sign-in` (detail `SIGN_IN_REFUSED`) even while its status command says ready, and that Harness alone is probed again. A refusal of a Harness already refused probes nothing, and refusals probe one Harness at most once per `REFUSAL_PROBE_COOLDOWN` (30 s), checked against the clock when a refusal arrives, so no timer runs: a burst of failing workers costs one probe.
+- **A Turn completed:** the refusal is forgotten; if the Harness's own status command last said `needs-sign-in`, that Harness is probed once more. A Turn that completes while all is well probes nothing.
 - **`harness.availability` with `refresh: true`** (a Client's refresh once a sign-in terminal exits) forgets every refusal, then probes.
 
 Polaris starts no process to recover: Claude Code reads its sign-in at each session's start, and Codex's shared app-server re-reads `auth.json` when a request gets a 401, so a `codex login` reaches it without restarting the Daemon or the app-server.

@@ -5,7 +5,13 @@ import { HARNESS_CATALOGUE } from "@polaris/protocol";
 import { Deferred, Duration, Effect, Fiber, type Scope, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { TestClock } from "effect/testing";
-import { Availability, HarnessSignIn, SIGN_IN_REFUSED, STALE_AFTER } from "./Availability.ts";
+import {
+  Availability,
+  HarnessSignIn,
+  REFUSAL_PROBE_COOLDOWN,
+  SIGN_IN_REFUSED,
+  STALE_AFTER,
+} from "./Availability.ts";
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 import { shellFake, shPath } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -120,6 +126,41 @@ describe("harness.availability", () => {
       detail: SIGN_IN_REFUSED,
     });
     expect(statuses(refreshed).codex).toBe("ready");
+  });
+
+  test("a burst of refusals probes once; another within the cooldown probes nothing (ENG-1153)", async () => {
+    const host = fakeHost();
+    host.signIn();
+
+    const counts = await run(
+      host.env,
+      Effect.gen(function* () {
+        const availability = yield* Availability;
+        const signIn = yield* HarnessSignIn;
+        // Each call returns once the probe it started, if any, is done.
+        const settled = Effect.promise(() => host.probes());
+        yield* availability.get(false);
+
+        yield* Effect.all(
+          Array.from({ length: 10 }, () => signIn.signInRefused("codex")),
+          { concurrency: "unbounded" }
+        );
+        const afterBurst = yield* settled;
+
+        yield* signIn.signInWorked("codex");
+        yield* signIn.signInRefused("codex");
+        const withinCooldown = yield* settled;
+
+        yield* signIn.signInWorked("codex");
+        yield* TestClock.adjust(REFUSAL_PROBE_COOLDOWN);
+        yield* signIn.signInRefused("codex");
+        const afterCooldown = yield* settled;
+
+        return [afterBurst, withinCooldown, afterCooldown];
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+
+    expect(counts).toEqual([2, 2, 3]);
   });
 
   test("concurrent asks share one probe", async () => {
