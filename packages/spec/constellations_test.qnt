@@ -603,6 +603,40 @@ module constellations_test {
     .then(readRun(0, 1, false))
     .expect(view.loops.get(0).round == 2 and view.loops.get(0).runId == -1 and safety)
 
+  // The run is recorded before anything is spawned: until its process is recorded it ran nothing.
+  run runRecordedBeforeItsProcessReadsNothingTest = dueLoop.then(recordRun(0, 7))
+    .expect(view.loops.get(0).runId == 0 and not(view.loops.get(0).spawned) and safety)
+    .then(checkLoop(0, true, true)).then(readRun(0, 0, true))
+    .expect(not(view.loops.get(0).checked) and view.loops.get(0).runId == 0 and safety)
+    .then(spawnRun(0)).expect(view.loops.get(0).spawned and safety)
+    // A process is recorded once for a run.
+    .then(spawnRun(0)).expect(loopRunsValid and safety)
+    .then(readRun(0, 0, true))
+    .expect(view.loops.get(0).status == "exited" and not(view.loops.get(0).spawned) and loopRunsValid and safety)
+
+  // The Daemon died between recording the run and spawning it: a restart has nothing to kill.
+  run restartSettlesARunWithNoProcessTest = dueLoop.then(recordRun(0, 7)).then(settleRun(0, true))
+    .expect(view.loops.get(0).runId == -1 and witnessLoopRunUnspawned and loopRunsValid and safety)
+    .then(readRun(0, 0, true)).then(spawnRun(0))
+    .expect(not(view.loops.get(0).checked) and not(view.loops.get(0).spawned) and safety)
+    .then(startCheck(0, 7)).expect(view.loops.get(0).runId == 1 and view.loops.get(0).spawned and safety)
+    .then(checkLoop(0, true, true)).expect(view.loops.get(0).status == "exited" and safety)
+
+  // A run recorded before its Loop ended is no check's to read or replace: a restart still settles it.
+  run restartSettlesTheRunOfAnEndedLoopTest = dueLoop.then(startCheck(0, 7)).then(endLoop(0))
+    .expect(view.loops.get(0).status == "ended" and view.loops.get(0).runId == 0 and safety)
+    .then(readRun(0, 0, true)).expect(view.loops.get(0).runId == 0 and safety)
+    .then(settleRun(0, true))
+    .expect(view.loops.get(0).runId == -1 and witnessLoopRunSettledAfterEnd and loopRunsValid and safety)
+    .then(settleRun(0, true)).then(spawnRun(0)).expect(view.loops.get(0).runId == -1 and safety)
+
+  // So is one whose Round gained a fix Task: no check is due, and the run is settled all the same.
+  run restartSettlesARunWhoseRoundIsNoLongerDueTest = dueLoop.then(startCheck(0, 7))
+    .then(plan([Add({ task: 2, deps: Set(), parent: 0, gate: false })]))
+    .expect(not(checkDue(view, 0)) and view.loops.get(0).runId == 0 and safety)
+    .then(settleRun(0, false))
+    .expect(view.loops.get(0).runId == -1 and view.loops.get(0).status == "running" and loopRunsValid and safety)
+
   run planRefusesEmptyNestedMovedAndClosedLoopsTest = init
     .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false, command: true })]))
     .expect(not(view.tasks.get(0).declared) and safety)
@@ -802,4 +836,23 @@ module constellations_property_test {
   run detectsARunThatReplacesNothingTest = loopDue.then(startCheck(0, 7))
     .then(commit(OWNER, [LoopCheckStarted({ task: 0, round: 1, runId: 1, basis: Set(0), tip: 7, replaces: -1 })]))
     .expect(not(loopRunsValid) and not(safety))
+  // An exit read from a run recorded with nothing spawned: no process ran to give an exit code.
+  run detectsAReadingOfARunWithNoProcessTest = loopDue.then(recordRun(0, 7))
+    .then(commit(OWNER, [LoopChecked({ task: 0, round: 1, met: true, ran: true, runId: 0, basis: Set(0), tip: 7 }),
+      LoopExited({ task: 0, round: 1 })]))
+    .expect(not(loopRunsValid) and not(loopExitsOnCurrentReading) and not(safety))
+  // A process recorded for no recorded run: spawned before the run was.
+  run detectsAProcessRecordedBeforeItsRunTest = loopDue
+    .then(commit(OWNER, [LoopCheckSpawned({ task: 0, round: 1, runId: 0 })]))
+    .expect(not(loopRunsValid) and not(safety))
+  run detectsAProcessRecordedTwiceTest = loopDue.then(startCheck(0, 7))
+    .then(commit(OWNER, [LoopCheckSpawned({ task: 0, round: 1, runId: 0 })]))
+    .expect(not(loopRunsValid))
+  // A settlement of no recorded run, and one that says nothing was spawned for a run with a process.
+  run detectsASettlementOfNoRunTest = loopDue
+    .then(commit(OWNER, [LoopCheckSettled({ task: 0, round: 1, runId: 0, outcome: "orphaned" })]))
+    .expect(not(loopRunsValid) and not(safety))
+  run detectsAnUnspawnedSettlementOfASpawnedRunTest = loopDue.then(startCheck(0, 7))
+    .then(commit(OWNER, [LoopCheckSettled({ task: 0, round: 1, runId: 0, outcome: "unspawned" })]))
+    .expect(not(loopRunsValid))
 }

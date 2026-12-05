@@ -261,29 +261,44 @@ const check = (
   };
 };
 
-/** The Daemon records a command run before anything reads it; the next one names it. */
-const start = (ref: Reference, kind: Kind, index: number, skew?: Skew): Step => {
+/**
+ * The Daemon records a command run before it spawns anything, naming the run it replaces; then
+ * (`spawn`) the run's process, before the command runs. Both commits are one step here.
+ */
+const start = (ref: Reference, kind: Kind, index: number, skew?: Skew, spawn = true): Step => {
   const loop = ref.loops.get(L)!;
+  const run = { taskId: L, round: loop.round, runId: `run-${index}` };
 
   return {
-    decide: (record) =>
-      decideConstellationJournal(
+    decide: (record) => {
+      const recorded = decideConstellationJournal(
         record,
         {
           type: "loopCheckStarted",
           taskId: L,
           round: loop.round,
-          run: {
-            id: `run-${index}`,
-            pid: 4000 + index,
-            pgid: 4000 + index,
-            started: `t${index}`,
-            basis: basis(ref, loop, HEAD, skew),
-          },
+          run: { id: run.runId, basis: basis(ref, loop, HEAD, skew) },
           replaces: skew === "run" ? "another-run" : (loop.runs.get(loop.round)?.id ?? null),
         },
         ctx()
-      ),
+      );
+
+      if (recorded.rejection !== null || !spawn) return recorded;
+
+      const spawned = decideConstellationJournal(
+        foldDecision(record, recorded.events),
+        {
+          type: "loopCheckSpawned",
+          ...run,
+          process: { pid: 4000 + index, pgid: 4000 + index, started: `t${index}`, boot: "b0" },
+        },
+        ctx()
+      );
+
+      return spawned.rejection === null
+        ? { events: [...recorded.events, ...spawned.events], rejection: null }
+        : spawned;
+    },
     expected:
       kind === "command" && due(ref, loop) && skew === undefined
         ? { code: null, status: "running", round: loop.round, heard: null }
@@ -383,6 +398,36 @@ const mapFix = (ref: Reference): Step => ({
 /** Starts a command run on the Round as it stands. */
 const START = 19;
 
+/** Records a run and stops there: nothing was spawned, as after a crash between the two. */
+const UNSPAWNED = 26;
+
+/** Settles the Round's recorded run unread, as a restart does, in whatever status the Loop is. */
+const SETTLE = 27;
+
+const settle = (ref: Reference): Step => {
+  const loop = ref.loops.get(L)!;
+  const run = loop.runs.get(loop.round);
+
+  return {
+    decide: (record) =>
+      decideConstellationJournal(
+        record,
+        {
+          type: "loopCheckSettled",
+          taskId: L,
+          round: loop.round,
+          runId: run?.id ?? "no-run",
+          outcome: run?.spawned === true ? "ended" : "unspawned",
+        },
+        ctx()
+      ),
+    expected:
+      run === undefined
+        ? { code: "E-LOOP-CHECK" }
+        : { code: null, status: loop.status, round: loop.round, heard: null },
+  };
+};
+
 /** A start or a met reading that is not of the Round as it stands: always refused. */
 const skewed = (ref: Reference, kind: Kind, index: number, op: number): Step => {
   const skew = (["attempts", "run", "head"] as const)[(op - START - 1) % 3]!;
@@ -402,6 +447,10 @@ const step = (ref: Reference, op: number, index: number, kind: Kind): Step => {
   if (op < 12) return check(ref, kind, (["met", "unmet", "unrun"] as const)[op - 9]!);
 
   if (op === START) return start(ref, kind, index);
+
+  if (op === UNSPAWNED) return start(ref, kind, index, undefined, false);
+
+  if (op === SETTLE) return settle(ref);
 
   if (op > START) return skewed(ref, kind, index, op);
 
@@ -565,7 +614,7 @@ test.each(["command", "checks"] as const)(
   (kind) => {
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 0, max: 25 }), { minLength: 30, maxLength: 120 }),
+        fc.array(fc.integer({ min: 0, max: 27 }), { minLength: 30, maxLength: 120 }),
         (operations) => {
           run(operations, kind);
         }
@@ -619,4 +668,18 @@ test("a reading with no recorded run, or of a Round that gained an accepted fix 
   expect([...run([...stale, 9], "command")].sort()).toEqual(["fix", "running"]);
   // The run started after the fix was accepted reads the Round as it stands.
   expect([...run([...stale, RUN, 9], "command")]).toContain("exited");
+});
+
+test("a run recorded with nothing spawned reads nothing, and a settled run is over", () => {
+  // Recorded, no process: an exit code naming it is refused, and the Loop keeps waiting.
+  expect([...run([...ROUND, UNSPAWNED, 9], "command")].sort()).toEqual(["running"]);
+  // The next run replaces it, is spawned, and reads the Round.
+  expect([...run([...ROUND, UNSPAWNED, RUN, 9], "command")]).toContain("exited");
+  // A settled run reads nothing either; an ended Loop's run is settled all the same.
+  expect([...run([...ROUND, RUN, SETTLE, 9], "command")].sort()).toEqual(["running"]);
+  expect([...run([...ROUND, RUN, 13, SETTLE, SETTLE], "command")].sort()).toEqual([
+    "ended",
+    "gate",
+    "running",
+  ]);
 });

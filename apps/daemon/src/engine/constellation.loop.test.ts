@@ -155,8 +155,13 @@ const HEAD = "lead-head";
 const exitedWith = (reading: typeof LoopReading.Type) =>
   Predicate.isTagged(reading, "Command") && reading.exitCode !== null;
 
-/** The Daemon's record of a started run on the Round as it stands, when the decider takes it. */
-const started = (record: ConstellationRecord, id = "run-1") => {
+const PROCESS = { pid: 4242, pgid: 4242, started: "t0", boot: "b0" };
+
+/**
+ * The Daemon's record of a run on the Round as it stands, when the decider takes it: the run
+ * before anything is spawned, then (`spawn`) its process.
+ */
+const started = (record: ConstellationRecord, id = "run-1", spawn = true) => {
   const loop = loopOf(record.graph, L)!;
 
   const decision = decideConstellationJournal(
@@ -165,19 +170,25 @@ const started = (record: ConstellationRecord, id = "run-1") => {
       type: "loopCheckStarted",
       taskId: L,
       round: loop.round,
-      run: {
-        id,
-        pid: 4242,
-        pgid: 4242,
-        started: "t0",
-        basis: { attempts: roundBasis(record.graph, loop), head: HEAD },
-      },
+      run: { id, basis: { attempts: roundBasis(record.graph, loop), head: HEAD } },
       replaces: currentRound(loop)?.run?.id ?? null,
     },
     ctx()
   );
 
-  return decision.rejection === null ? foldDecision(record, decision.events) : record;
+  if (decision.rejection !== null) return record;
+  const recorded = foldDecision(record, decision.events);
+
+  return spawn
+    ? foldDecision(
+        recorded,
+        decideConstellationJournal(
+          recorded,
+          { type: "loopCheckSpawned", taskId: L, round: loop.round, runId: id, process: PROCESS },
+          ctx()
+        ).events
+      )
+    : recorded;
 };
 
 /** A reading as the runner commits it: a command that ran is read by a recorded run. */
@@ -610,4 +621,83 @@ test("a plan cannot declare an empty or nested Loop, or redefine one whose Round
 
   const capped = check(round(looped(lint, 1)), ran(1, "", null));
   expect(planCodes(capped, [add(child(F1, L))])).toEqual(["E-LOOP-CLOSED"]);
+});
+
+test("a run is recorded before its process: until the process is, the run reads nothing", () => {
+  const complete = round(looped(lint));
+  const recorded = started(complete, "run-1", false);
+  const loop = loopOf(recorded.graph, L)!;
+  const basis = { attempts: roundBasis(recorded.graph, loop), head: HEAD };
+
+  const input = (type: "loopCheckSpawned" | "loopCheckSettled", runId: string) =>
+    type === "loopCheckSpawned"
+      ? ({ type, taskId: L, round: 1, runId, process: PROCESS } as const)
+      : ({ type, taskId: L, round: 1, runId, outcome: "orphaned" } as const);
+
+  const code = (record: ConstellationRecord, ...of: Parameters<typeof input>) =>
+    decideConstellationJournal(record, input(...of), ctx()).rejection?.findings[0]?.code ?? null;
+
+  const read = (record: ConstellationRecord) =>
+    decideConstellationJournal(
+      record,
+      { type: "loopChecked", taskId: L, round: 1, reading: ran(0, ""), basis, runId: "run-1" },
+      ctx()
+    );
+
+  // Recorded with nothing spawned: an exit code can't be this run's.
+  expect(currentRound(loop)?.run).toEqual({ id: "run-1", basis, process: null });
+  expect(read(recorded).rejection?.findings[0]?.message).toContain(
+    "the reading is not of the run recorded for it"
+  );
+  // A process is recorded for the run that waits for one, once.
+  expect(code(recorded, "loopCheckSpawned", "another-run")).toBe("E-LOOP-CHECK");
+  const spawned = started(complete);
+
+  expect(currentRound(loopOf(spawned.graph, L)!)?.run?.process).toEqual(PROCESS);
+  expect(code(spawned, "loopCheckSpawned", "run-1")).toBe("E-LOOP-CHECK");
+  expect(read(spawned).rejection).toBeNull();
+});
+
+test("a recorded run is settled in any Loop status, once, and then reads nothing", () => {
+  const spawned = started(round(looped(lint)));
+
+  const settle = (record: ConstellationRecord) =>
+    decideConstellationJournal(
+      record,
+      { type: "loopCheckSettled", taskId: L, round: 1, runId: "run-1", outcome: "ended" },
+      ctx()
+    );
+
+  // The Lead ends the Loop while its check runs: the run stays recorded, to be settled.
+  const ended = apply(
+    spawned,
+    C.Loop.make({
+      constellationId: CID,
+      taskId: L,
+      action: LoopAction.cases.End.make({ reason: "Not worth another round." }),
+    }),
+    ctx({ binding: { kind: "session", sessionId: LEAD } })
+  );
+
+  expect(loopOf(ended.graph, L)).toMatchObject({ status: "ended" });
+  expect(loopOf(ended.graph, L)?.rounds[0]?.run?.id).toBe("run-1");
+
+  // Nothing was signalled for a run with no process, and a run with one was never "unspawned".
+  const outcomes = (record: ConstellationRecord) =>
+    (["unspawned", "orphaned", "ended"] as const).filter(
+      (outcome) =>
+        decideConstellationJournal(
+          record,
+          { type: "loopCheckSettled", taskId: L, round: 1, runId: "run-1", outcome },
+          ctx()
+        ).rejection === null
+    );
+
+  expect(outcomes(ended)).toEqual(["orphaned", "ended"]);
+  expect(outcomes(started(round(looped(lint)), "run-1", false))).toEqual(["unspawned"]);
+
+  const settled = foldDecision(ended, settle(ended).events);
+
+  expect(loopOf(settled.graph, L)?.rounds[0]?.run).toBeNull();
+  expect(settle(settled).rejection?.findings[0]?.code).toBe("E-LOOP-CHECK");
 });

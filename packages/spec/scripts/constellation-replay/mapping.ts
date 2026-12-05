@@ -392,6 +392,14 @@ export const mapGraphEvent = (
           `LoopCheckStarted({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, runId: ${count}, ${basisOf(g, e.run.basis)}, replaces: ${e.replaces === null ? -1 : g.runNumber(e.replaces)} })`
         );
       },
+      LoopCheckSpawned: (e) =>
+        record(
+          `LoopCheckSpawned({ ${loopOf(g, e).slice(2, -2)}, runId: ${g.runNumber(e.runId)} })`
+        ),
+      LoopCheckSettled: (e) =>
+        record(
+          `LoopCheckSettled({ ${loopOf(g, e).slice(2, -2)}, runId: ${g.runNumber(e.runId)}, outcome: ${JSON.stringify(e.outcome)} })`
+        ),
       LoopRoundStarted: (e) => record(`LoopRoundStarted(${loopOf(g, e)})`),
       LoopExited: (e) => record(`LoopExited(${loopOf(g, e)})`),
       LoopStopped: (e) =>

@@ -434,6 +434,8 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   AttemptRecoveryContinued: () => keep,
   LoopChecked: () => keep,
   LoopCheckStarted: () => keep,
+  LoopCheckSpawned: () => keep,
+  LoopCheckSettled: () => keep,
   LoopRoundStarted: () => keep,
   LoopExited: () => keep,
   LoopStopped: () => keep,

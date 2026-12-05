@@ -96,11 +96,11 @@ export const referenceRoundIds = (ref: Reference, loop: RefLoop) =>
 const sameIds = (ref: Reference, loop: RefLoop, attempts: ReadonlyArray<string>) =>
   JSON.stringify(referenceRoundIds(ref, loop)) === JSON.stringify([...attempts].toSorted());
 
-/** The recorded, unread run of the Loop's Round, when it started on the Round as it stands. */
+/** The Round's recorded run whose process is recorded too, started on the Round as it stands. */
 export const referenceRun = (ref: Reference, loop: RefLoop) => {
   const run = loop.runs.get(loop.round);
 
-  return run !== undefined && sameIds(ref, loop, run.attempts) ? run.id : null;
+  return run !== undefined && run.spawned && sameIds(ref, loop, run.attempts) ? run.id : null;
 };
 
 const waiting = (ref: Reference, loop: RefLoop, round: number) => {
@@ -122,7 +122,32 @@ const checkStarted = (
 
   if ((loop.runs.get(e.round)?.id ?? null) !== e.replaces)
     fail("a check started without naming the run it replaces");
-  loop.runs.set(e.round, { id: e.run.id, ...e.run.basis });
+
+  if (e.run.process !== null) fail("a run was recorded with a process: none is spawned yet");
+  loop.runs.set(e.round, { id: e.run.id, ...e.run.basis, spawned: false });
+};
+
+type RunEvent = Extract<LoopEvent, { _tag: "LoopCheckSpawned" | "LoopCheckSettled" }>;
+
+/** The run a process or a settlement names: recorded for that Round and not yet over. */
+const recorded = (loop: RefLoop, e: RunEvent) => {
+  const run = loop.runs.get(e.round);
+
+  return run === undefined || run.id !== e.runId ? fail("a run record names no run") : run;
+};
+
+const checkSpawned = (loop: RefLoop, e: RunEvent) => {
+  const run = recorded(loop, e);
+
+  if (run.spawned) fail("a run's process was recorded twice");
+  run.spawned = true;
+};
+
+/** A settlement ends a run in any Loop status: an ended Loop's run is settled too. */
+const checkSettled = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopCheckSettled" }>) => {
+  if (recorded(loop, e).spawned === (e.outcome === "unspawned"))
+    fail("a settlement was not of the run as recorded");
+  loop.runs.delete(e.round);
 };
 
 const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopChecked" }>) => {
@@ -221,6 +246,8 @@ export const foldReferenceLoop = (ref: Reference, e: LoopEvent) => {
     Match.tagsExhaustive({
       LoopChecked: (event) => checked(ref, loop, event),
       LoopCheckStarted: (event) => checkStarted(ref, loop, event),
+      LoopCheckSpawned: (event) => checkSpawned(loop, event),
+      LoopCheckSettled: (event) => checkSettled(loop, event),
       LoopRoundStarted: (event) => roundStarted(loop, event),
       LoopExited: (event) => exited(loop, event),
       LoopStopped: (event) => stopped(loop, event),

@@ -2,6 +2,8 @@
  * Runs a Loop's command (ADR 0122) as worktree setup runs its own: allowlisted env, own group.
  * A check's processes never outlive it: at its end, its deadline or a restart its tree is killed.
  */
+import { readFileSync } from "node:fs";
+import type { LoopCheckProcess, LoopCheckSettlement } from "@polaris/protocol";
 import { liveProcessTable } from "../../harness/processTable.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { killTree, ownProcessGroup, shellCommand } from "../../platform/processes.ts";
@@ -26,32 +28,92 @@ export interface LoopCommandResult {
   readonly reason: string | null;
 }
 
-/** A process as a restart can find it again: `started` tells a reused pid apart. */
-export interface LoopProcess {
-  readonly pid: number;
-  readonly pgid: number;
-  readonly started: string;
-}
-
-export interface LoopCommandRun extends LoopProcess {
+export interface LoopCommandRun extends LoopCheckProcess {
+  /**
+   * Lets the command run. Until then the process waits and has run nothing, and it ends
+   * without running anything if this Daemon dies first. Call it once the process is recorded.
+   */
+  readonly release: () => void;
   readonly result: Promise<LoopCommandResult>;
   /** Ends the run now, as its deadline would. */
   readonly stop: () => Promise<void>;
 }
 
-/** A process's start time, or null when no such process runs (or it can't be read). */
-export const startedOf = (pid: number): string | null => {
+/** `gone`: no such process, or another user's. `unreadable`: it is there and can't be told apart. */
+export type ProcessState =
+  | { readonly kind: "alive"; readonly started: string }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unreadable" };
+
+/** How a Loop's runs read the Host's processes; tests pass a fake. */
+export interface LoopProcessHost {
+  readonly state: (pid: number) => ProcessState;
+  /** This boot's identity, or null when it can't be read. */
+  readonly boot: () => string | null;
+}
+
+const startOf = (pid: number): string | null => {
+  if (process.platform !== "win32") return liveProcessTable.identity(pid).started;
+  const created = processCreated(pid);
+
+  return created === null ? null : `filetime ${created}`;
+};
+
+const stateOf = (pid: number): ProcessState => {
   try {
-    if (process.platform === "win32") {
-      const created = processCreated(pid);
+    const started = startOf(pid);
 
-      return created === null ? null : `filetime ${created}`;
-    }
+    if (started !== null && started !== "") return { kind: "alive", started };
+  } catch {
+    // No start time: the probe below says whether the process is gone or only unreadable.
+  }
 
-    return liveProcessTable.identity(pid).started;
+  try {
+    process.kill(pid, 0);
+
+    return { kind: "unreadable" };
+  } catch (error) {
+    // SAFETY: Node and Bun throw a system error carrying `code` from `process.kill`.
+    const code = (error as NodeJS.ErrnoException).code;
+
+    // EPERM: the pid is another user's process now, never one this Daemon started.
+    return code === "ESRCH" || code === "EPERM" ? { kind: "gone" } : { kind: "unreadable" };
+  }
+};
+
+let knownBoot: string | null | undefined;
+
+/** Linux's boot id and macOS's boot session; Windows has none read here, where start times are absolute. */
+const readBoot = (): string | null => {
+  try {
+    if (process.platform === "linux")
+      return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || null;
+
+    if (process.platform !== "darwin") return process.platform;
+
+    const sysctl = Bun.spawnSync([executableOf("sysctl"), "-n", "kern.bootsessionuuid"], {
+      env: childEnv(),
+      stdin: "ignore",
+      stderr: "ignore",
+      timeout: 5000,
+    });
+
+    return sysctl.success ? sysctl.stdout.toString().trim() || null : null;
   } catch {
     return null;
   }
+};
+
+export const liveLoopProcessHost: LoopProcessHost = {
+  state: stateOf,
+  boot: () => (knownBoot ??= readBoot()),
+};
+
+/** A process's start time, or null when no such process runs (or it can't be read). */
+export const startedOf = (pid: number): string | null => {
+  const state = stateOf(pid);
+
+  return state.kind === "alive" ? state.started : null;
 };
 
 /** Every process's parent, from one `ps`; empty when `ps` is missing, fails or stalls. */
@@ -147,25 +209,31 @@ const minutes = (ms: number) => {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Runs its arguments as a command once a line arrives on stdin; on end of input it runs nothing. */
+const GATE = 'IFS= read -r _ || exit 125; exec "$@" </dev/null';
+
 /**
- * Starts `command` under the Host's shell in `cwd`. The result is in by `timeoutMs` whatever the
- * command's descendants do: reading stops at the deadline and the whole tree is killed.
+ * Spawns `command` under the Host's shell in `cwd`, held: it runs only after `release`. From
+ * then the result is in by `timeoutMs` whatever its descendants do: reading stops at the
+ * deadline and the whole tree is killed. Windows has no hold: the command starts at once.
  */
 export const startLoopCommand = (input: {
   readonly command: string;
   readonly cwd: string;
   readonly timeoutMs: number;
 }): LoopCommandRun | { readonly failed: string } => {
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  const held = process.platform !== "win32";
+  let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
 
   try {
     const shell = shellCommand(input.command);
-    const [program = "", ...args] = shell.argv;
+    const argv = held ? ["/bin/sh", "-c", GATE, "polaris-loop", ...shell.argv] : shell.argv;
+    const [program = "", ...args] = argv;
 
     child = Bun.spawn([executableOf(program), ...args], {
       cwd: input.cwd,
       env: setupEnv(),
-      stdin: "ignore",
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       detached: ownProcessGroup(),
@@ -175,10 +243,16 @@ export const startLoopCommand = (input: {
     return { failed: `it could not start: ${String(error)}` };
   }
 
+  // Nothing holds the command there: it reads no input from the start.
+  if (!held) void child.stdin.end();
+  const gate = child.stdin;
   const root = child.pid;
-  const tracked = new Map<number, string | null>([[root, startedOf(root)]]);
+  const started = startedOf(root);
+  const boot = liveLoopProcessHost.boot();
+  const tracked = new Map<number, string | null>([[root, started]]);
   const pipes = [tail(child.stdout), tail(child.stderr)];
   let ended: "exited" | "deadline" | "stopped" | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   let finish: () => void = () => {};
 
   const over = new Promise<void>((resolve) => {
@@ -192,7 +266,6 @@ export const startLoopCommand = (input: {
   };
 
   const sampler = setInterval(() => void track(tracked), SAMPLE_MS);
-  const deadline = setTimeout(() => end("deadline"), input.timeoutMs);
 
   void child.exited.then(() => end("exited"));
 
@@ -220,37 +293,57 @@ export const startLoopCommand = (input: {
     return { exitCode: await child.exited, output, reason: null };
   })();
 
+  const stop = async () => {
+    end("stopped");
+    await result;
+  };
+
+  // Without an identity a restart could not tell this process from another: it never runs.
+  if (started === null || boot === null) {
+    void stop();
+
+    return { failed: "it could not start: this host's processes could not be read" };
+  }
+
   return {
     pid: root,
     pgid: root,
-    started: tracked.get(root) ?? "",
-    result,
-    stop: async () => {
-      end("stopped");
-      await result;
+    started,
+    boot,
+    release: () => {
+      if (deadline !== undefined || ended !== undefined) return;
+      deadline = setTimeout(() => end("deadline"), input.timeoutMs);
+
+      if (!held) return;
+      void gate.write("\n");
+      void gate.end();
     },
+    result,
+    stop,
   };
 };
 
 /**
- * Ends a run an earlier Daemon started, if it still lives. A root that is still the recorded
- * process is killed with its tree; a gone root leaves at most its orphaned group, which is killed.
+ * Ends a run an earlier Daemon left, if it still lives. Its tree is killed only while its root
+ * is the recorded process: the same pid, start time and boot. A root that is gone leaves its
+ * group alone, which may be anyone's by now. `unreadable`: nothing was signalled or learned.
  */
-export const settleLoopRun = async (run: LoopProcess): Promise<void> => {
-  const now = startedOf(run.pid);
+export const settleLoopRun = async (
+  run: LoopCheckProcess | null,
+  host: LoopProcessHost = liveLoopProcessHost
+): Promise<LoopCheckSettlement | "unreadable"> => {
+  if (run === null) return "unspawned";
+  const boot = host.boot();
 
-  if (now !== null && run.started !== "" && now === run.started) {
-    await endTree(run.pid, new Map([[run.pid, now]]));
+  if (boot === null) return "unreadable";
 
-    return;
-  }
+  if (boot !== run.boot) return "orphaned";
+  const now = host.state(run.pid);
 
-  // Another process has the pid: the recorded group is gone, and this one is not ours to signal.
-  if (now !== null || process.platform === "win32") return;
+  if (now.kind === "unreadable") return "unreadable";
 
-  try {
-    process.kill(-run.pgid, "SIGKILL");
-  } catch {
-    // No such group: the run ended with its Daemon.
-  }
+  if (now.kind === "gone" || now.started !== run.started) return "orphaned";
+  await endTree(run.pid, new Map([[run.pid, now.started]]));
+
+  return "ended";
 };

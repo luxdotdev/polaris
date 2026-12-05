@@ -7,10 +7,11 @@ import {
   ExitCondition,
   HostId,
   type Loop,
+  LoopAction,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
-import { CID, HOST, LEAD, ctx, draft } from "../../engine/constellation.testing.ts";
+import { Effect, Layer, Predicate } from "effect";
+import { C, CID, HOST, LEAD, ctx, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
@@ -19,7 +20,7 @@ import { ConstellationOwner } from "../runtime.ts";
 import { LoopChecks } from "./check.ts";
 import { acceptOf, claimOf, dispatchOf, F, firstRound, L, mapFix } from "./loop.testing.ts";
 import { loopOf, roundBasis } from "./model.ts";
-import { startedOf } from "./process.ts";
+import { liveLoopProcessHost, type LoopProcessHost, startedOf } from "./process.ts";
 import { LoopRunner, loopRunnerLayer } from "./runner.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-run-")));
@@ -32,7 +33,7 @@ let asked = 0;
 /** What happens while the Loop's checkout is prepared: the wait a check can sit in. */
 let preparing: Effect.Effect<void> = Effect.void;
 
-const world = (owner = HOST) =>
+const world = (owner = HOST, processes: LoopProcessHost = liveLoopProcessHost) =>
   loopRunnerLayer.pipe(
     Layer.provide(
       Layer.succeed(LoopChecks)({
@@ -41,6 +42,7 @@ const world = (owner = HOST) =>
         head: () => Effect.succeed("head"),
         count: () => Effect.succeed(null),
         timeoutMs: 10_000,
+        processes,
       })
     ),
     Layer.provide(Layer.succeed(ConstellationOwner)(owner)),
@@ -241,36 +243,74 @@ test("the Lead leaves auto while the checkout is prepared: the command never run
   }
 });
 
-test("a run an earlier Daemon left behind is killed before the unread Round is checked again", async () => {
-  // The previous Daemon's check: still running, in its own group, recorded and never read.
-  const orphan = Bun.spawn(["sleep", "30"], {
+/** A process in its own group that lives until killed: an earlier Daemon's check, still running. */
+const leftBehind = () =>
+  Bun.spawn(["sleep", "30"], {
     detached: true,
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",
   });
 
+/** What the earlier Daemon recorded of its run: the run, then (`pid`) its process. */
+const recorded = Effect.fnUntraced(function* (pid: number | null) {
+  const graph = (yield* (yield* EventStore).model).constellations.get(CID)!.graph;
+  const run = { taskId: L, round: 1, runId: "left-behind" };
+
+  yield* commitJournal(CID, {
+    type: "loopCheckStarted",
+    taskId: L,
+    round: 1,
+    run: {
+      id: run.runId,
+      basis: { attempts: roundBasis(graph, loopOf(graph, L)!), head: "head" },
+    },
+    replaces: null,
+  }).pipe(Effect.provideService(ConstellationOwner, HOST));
+
+  if (pid !== null)
+    yield* commitJournal(CID, {
+      type: "loopCheckSpawned",
+      ...run,
+      process: {
+        pid,
+        pgid: pid,
+        started: startedOf(pid) ?? "unreadable",
+        boot: liveLoopProcessHost.boot() ?? "unreadable",
+      },
+    }).pipe(Effect.provideService(ConstellationOwner, HOST));
+});
+
+/** The settlements in the log, as `outcome`. */
+const settlements = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  const events = yield* store.readConstellationEvents({
+    constellationId: CID,
+    after: 0,
+    upTo: (yield* store.model).sequence,
+  });
+
+  return events.flatMap(({ event }) =>
+    Predicate.isTagged(event, "LoopCheckSettled") ? [event.outcome] : []
+  );
+});
+
+const killed = async (orphan: ReturnType<typeof leftBehind>) => {
+  const ended = await Promise.race([orphan.exited, Bun.sleep(2000).then(() => "alive")]);
+
+  return ended === "alive" ? "alive" : orphan.signalCode;
+};
+
+test("a run an earlier Daemon left behind is killed before the unread Round is checked again", async () => {
+  const orphan = leftBehind();
+
   try {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           yield* seed("exit 1", "auto");
-          const store = yield* EventStore;
-          const graph = (yield* store.model).constellations.get(CID)!.graph;
-
-          yield* commitJournal(CID, {
-            type: "loopCheckStarted",
-            taskId: L,
-            round: 1,
-            run: {
-              id: "left-behind",
-              pid: orphan.pid,
-              pgid: orphan.pid,
-              started: startedOf(orphan.pid) ?? "",
-              basis: { attempts: roundBasis(graph, loopOf(graph, L)!), head: "head" },
-            },
-            replaces: null,
-          }).pipe(Effect.provideService(ConstellationOwner, HOST));
+          yield* recorded(orphan.pid);
           expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
 
           // What a restart does: Delivery refreshes every Constellation it owns.
@@ -283,11 +323,140 @@ test("a run an earlier Daemon left behind is killed before the unread Round is c
       )
     );
 
-    const ended = await Promise.race([orphan.exited, Bun.sleep(2000).then(() => "alive")]);
-
-    expect(ended).not.toBe("alive");
-    expect(orphan.signalCode).toBe("SIGKILL");
+    expect(await killed(orphan)).toBe("SIGKILL");
   } finally {
     orphan.kill("SIGKILL");
   }
+});
+
+test.each([
+  ["its process", { ...liveLoopProcessHost, state: () => ({ kind: "unreadable" as const }) }],
+  ["this boot", { ...liveLoopProcessHost, boot: () => null }],
+])(
+  "a restart that can't read %s neither kills the earlier run nor runs beside it",
+  async (name, processes) => {
+    const marker = join(dir, `beside-${name.length}`);
+    const orphan = leftBehind();
+
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* seed(`touch ${marker}`, "auto");
+            yield* recorded(orphan.pid);
+
+            yield* (yield* LoopRunner).refresh(CID);
+            yield* settled((l) => l.status === "unchecked");
+
+            // The Lead is told why; no second run was recorded or spawned.
+            expect((yield* loop).rounds[0]?.reading).toMatchObject({
+              exitCode: null,
+              summary: "an earlier run of it could not be confirmed ended",
+            });
+            expect(yield* settlements).toEqual([]);
+            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
+          }).pipe(Effect.provide(world(HOST, processes)))
+        )
+      );
+
+      // Settling was over before the Loop stopped: the earlier run's process was left as it was.
+      expect(startedOf(orphan.pid)).not.toBeNull();
+    } finally {
+      orphan.kill("SIGKILL");
+    }
+  }
+);
+
+test("a run recorded with nothing spawned is replaced after a restart, and the Round is read", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed("exit 1", "auto");
+        // The earlier Daemon died between recording the run and spawning it.
+        yield* recorded(null);
+        expect((yield* loop).rounds[0]?.run).toMatchObject({ id: "left-behind", process: null });
+
+        yield* (yield* LoopRunner).refresh(CID);
+        yield* settled((l) => l.round === 2);
+
+        expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: 1 }, run: null });
+      }).pipe(Effect.provide(world()))
+    )
+  );
+});
+
+test.each([
+  [
+    "its Loop ended",
+    apply(
+      C.Loop.make({
+        constellationId: CID,
+        taskId: L,
+        action: LoopAction.cases.End.make({ reason: "Enough." }),
+      }),
+      ctx()
+    ),
+  ],
+  ["a fix Task was mapped into its Round", apply(mapFix, ctx())],
+])("a restart settles a run recorded before %s, though no check is due", async (_, then) => {
+  const marker = join(dir, `swept-${_.length}`);
+  const orphan = leftBehind();
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seed(`touch ${marker}`, "auto");
+          yield* recorded(orphan.pid);
+          yield* then;
+
+          yield* (yield* LoopRunner).refresh(CID);
+          yield* settled((l) => l.rounds[0]?.run === null);
+
+          expect(yield* settlements).toEqual(["ended"]);
+          // Nothing was due: the run was ended, not replaced, and the command did not run.
+          expect((yield* loop).rounds[0]?.reading).toBeNull();
+          expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
+        }).pipe(Effect.provide(world()))
+      )
+    );
+
+    expect(await killed(orphan)).toBe("SIGKILL");
+  } finally {
+    orphan.kill("SIGKILL");
+  }
+});
+
+test("a Loop ended while its check runs: the run finishes unread and is settled", async () => {
+  const log = join(dir, "ended-runs");
+  const go = join(dir, "ended-go");
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed(`echo run >> ${log}; while [ ! -f ${go} ]; do sleep 0.02; done`, "auto");
+        const runner = yield* LoopRunner;
+
+        yield* runner.refresh(CID);
+        yield* wait(() => Effect.promise(() => Bun.file(log).exists()));
+        yield* apply(
+          C.Loop.make({
+            constellationId: CID,
+            taskId: L,
+            action: LoopAction.cases.End.make({ reason: "Enough." }),
+          }),
+          ctx()
+        );
+        // This Daemon's own check still runs: its run is not swept from under it.
+        yield* runner.refresh(CID);
+        expect((yield* loop).rounds[0]?.run?.process).not.toBeNull();
+
+        yield* Effect.promise(() => Bun.write(go, ""));
+        yield* settled((l) => l.rounds[0]?.run === null);
+
+        expect(yield* loop).toMatchObject({ status: "ended", rounds: [{ reading: null }] });
+        expect(yield* settlements).toEqual(["orphaned"]);
+      }).pipe(Effect.provide(world()))
+    )
+  );
 });

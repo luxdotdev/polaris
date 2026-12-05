@@ -7,6 +7,7 @@ import {
   type CountSource,
   ExitCondition,
   type LoopBasis,
+  type LoopCheckRun,
   LoopReading,
   type TaskId,
 } from "@polaris/protocol";
@@ -38,6 +39,9 @@ const MOVES = 2;
 /** `idle`: no check is due. `again`: what was read is not the Round as it stands. */
 type Step = "read" | "idle" | "again" | "moved";
 
+const unread = (command: string, summary: string) =>
+  LoopReading.cases.Command.make({ command, exitCode: null, summary, count: null });
+
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
   const owner = yield* ConstellationOwner;
@@ -57,6 +61,44 @@ const make = Effect.gen(function* () {
     if (loop === undefined || !checkDue(graph, loop)) return null;
 
     return { graph, loop, lead: model.sessions.get(graph.leadSessionId)?.session };
+  });
+
+  /** Ends what an earlier Daemon left of a recorded run, if it is still that run's process. */
+  const settle = (run: LoopCheckRun) =>
+    Effect.promise(() => settleLoopRun(run.process, checks.processes));
+
+  /**
+   * Settles every recorded run no check will read or replace: an ended Loop's, an earlier
+   * Round's, one whose check is no longer due. Whatever the Constellation's state.
+   */
+  const sweep = Effect.fnUntraced(function* (id: ConstellationId) {
+    const graph = (yield* store.model).constellations.get(id)?.graph;
+
+    if (graph === undefined || graph.hostId !== owner) return;
+
+    for (const loop of graph.loops) {
+      // This Daemon's own check of the Loop is running: its run is not left behind.
+      if (reading.has(`${id}:${loop.taskId}`)) continue;
+      const replaced = graph.state === "running" && checkDue(graph, loop) ? loop.round : null;
+
+      for (const { round, run } of loop.rounds) {
+        if (run == null || round === replaced) continue;
+        const outcome = yield* settle(run);
+
+        if (outcome === "unreadable") {
+          yield* Effect.logWarning(`Loop ${loop.taskId}: run ${run.id} could not be settled`);
+          continue;
+        }
+
+        yield* commitJournal(id, {
+          type: "loopCheckSettled",
+          taskId: loop.taskId,
+          round,
+          runId: run.id,
+          outcome,
+        }).pipe(Effect.catchTag("ConstellationRejected", () => Effect.void));
+      }
+    }
   });
 
   // The decider refuses a reading the fold no longer waits for: ended, rechecked or moved on.
@@ -93,7 +135,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** One run of the command: an earlier run is settled first, and this one is recorded. */
+  /** One run of the command: an earlier run is settled first, and this one recorded before it. */
   const commanded = Effect.fnUntraced(function* (
     id: ConstellationId,
     taskId: TaskId,
@@ -105,9 +147,18 @@ const make = Effect.gen(function* () {
     const { graph, loop } = at;
     const attempts = roundBasis(graph, loop);
     const previous = currentRound(loop)?.run ?? null;
-    let runId: string | null = null;
+    const runId = crypto.randomUUID();
+    const round = loop.round;
 
-    if (previous !== null) yield* Effect.promise(() => settleLoopRun(previous));
+    // A run whose process can't be told apart is neither killed nor run beside: the Loop stops.
+    if (previous !== null && (yield* settle(previous)) === "unreadable")
+      return yield* commit(id, {
+        taskId,
+        round,
+        reading: unread(command, "an earlier run of it could not be confirmed ended"),
+        basis: { attempts, head: null },
+        runId: null,
+      });
 
     const outcome = yield* checkCommand(graph, command, at.lead, {
       lead: due(id, taskId).pipe(
@@ -120,30 +171,22 @@ const make = Effect.gen(function* () {
             : ("superseded" as const)
         )
       ),
-      started: (run, head) => {
-        const started = crypto.randomUUID();
-
-        return commitJournal(id, {
+      starting: (head) =>
+        commitJournal(id, {
           type: "loopCheckStarted",
           taskId,
-          round: loop.round,
-          run: {
-            id: started,
-            pid: run.pid,
-            pgid: run.pgid,
-            started: run.started,
-            basis: { attempts, head },
-          },
+          round,
+          run: { id: runId, basis: { attempts, head } },
           replaces: previous?.id ?? null,
         }).pipe(
-          Effect.map(() => {
-            runId = started;
-
-            return true;
-          }),
+          Effect.as(true),
           Effect.catchTag("ConstellationRejected", () => Effect.succeed(false))
-        );
-      },
+        ),
+      spawned: (process) =>
+        commitJournal(id, { type: "loopCheckSpawned", taskId, round, runId, process }).pipe(
+          Effect.as(true),
+          Effect.catchTag("ConstellationRejected", () => Effect.succeed(false))
+        ),
     });
 
     if (outcome.kind === "superseded") return "again" satisfies Step;
@@ -174,7 +217,7 @@ const make = Effect.gen(function* () {
     yield* commit(id, {
       taskId,
       round: at.loop.round,
-      reading: LoopReading.cases.Command.make({ command, exitCode: null, summary, count: null }),
+      reading: unread(command, summary),
       basis: { attempts: roundBasis(at.graph, at.loop), head: null },
       runId: null,
     });
@@ -203,6 +246,11 @@ const make = Effect.gen(function* () {
   const refresh: (id: ConstellationId) => Effect.Effect<void> = Effect.fn(
     "Constellation.refreshLoops"
   )(function* (id: ConstellationId) {
+    yield* sweep(id).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.provideService(ConstellationOwner, owner),
+      Effect.catchCause((cause) => Effect.logError("Loop run sweep failed", cause))
+    );
     const graph = (yield* store.model).constellations.get(id)?.graph;
 
     if (graph === undefined || graph.hostId !== owner || graph.state !== "running") return;

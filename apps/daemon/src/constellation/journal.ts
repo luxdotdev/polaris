@@ -4,7 +4,8 @@ import {
   type AttemptId,
   type FailureKind,
   type LoopBasis,
-  type LoopCheckRun,
+  type LoopCheckProcess,
+  type LoopCheckSettlement,
   type LoopReading,
   type SessionId,
   type StallAudit,
@@ -21,7 +22,13 @@ import { connectionObserved, inputDelivered, handoverCompleted } from "./journal
 import { currentAttempt } from "./attempts.ts";
 import { endInspection } from "./inspection/decide.ts";
 import { GraphDecision, refusal } from "./decision.ts";
-import { advanceLoops, loopChecked, loopCheckStarted } from "./loop/decide.ts";
+import {
+  advanceLoops,
+  loopChecked,
+  loopCheckSettled,
+  loopCheckSpawned,
+  loopCheckStarted,
+} from "./loop/decide.ts";
 import { promote } from "./promote.ts";
 import { auditIsNew } from "./stall.ts";
 
@@ -82,13 +89,29 @@ export type ConstellationJournalInput =
       readonly basis: LoopBasis;
       readonly runId: string | null;
     }
-  /** The Daemon started a Loop's command: its process, and the earlier run it settled first. */
+  /** The Daemon is about to run a Loop's command: the run, and the earlier one it settled first. */
   | {
       readonly type: "loopCheckStarted";
       readonly taskId: TaskId;
       readonly round: number;
-      readonly run: LoopCheckRun;
+      readonly run: { readonly id: string; readonly basis: LoopBasis };
       readonly replaces: string | null;
+    }
+  /** The run's process, spawned and held: the command runs once this is committed. */
+  | {
+      readonly type: "loopCheckSpawned";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly runId: string;
+      readonly process: LoopCheckProcess;
+    }
+  /** A run nothing read is over, in a Loop of any status. */
+  | {
+      readonly type: "loopCheckSettled";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly runId: string;
+      readonly outcome: LoopCheckSettlement;
     }
   | {
       readonly type: "recoveryContinued";
@@ -384,6 +407,12 @@ export const decideConstellationJournal = (
       break;
     case "loopCheckStarted":
       loopCheckStarted(d, input);
+      break;
+    case "loopCheckSpawned":
+      loopCheckSpawned(d, input);
+      break;
+    case "loopCheckSettled":
+      loopCheckSettled(d, input);
       break;
   }
 

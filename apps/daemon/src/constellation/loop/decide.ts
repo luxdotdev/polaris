@@ -8,7 +8,8 @@ import {
   type Loop,
   LoopAction,
   type LoopBasis,
-  type LoopCheckRun,
+  type LoopCheckProcess,
+  type LoopCheckSettlement,
   type LoopReading,
   NotificationItem,
   type TaskId,
@@ -149,7 +150,7 @@ const awaited = (
   return loop;
 };
 
-/** A command that ran is read by the run the fold recorded, on the very basis it started on. */
+/** A command that ran is read by the run the fold recorded with its process, on its own basis. */
 const ranBy = (loop: Loop, reading: LoopReading, basis: LoopBasis, runId: string | null) => {
   if (!Predicate.isTagged(reading, "Command") || reading.exitCode === null) return runId === null;
   const run = currentRound(loop)?.run;
@@ -157,6 +158,7 @@ const ranBy = (loop: Loop, reading: LoopReading, basis: LoopBasis, runId: string
   return (
     run != null &&
     run.id === runId &&
+    run.process !== null &&
     run.basis.head === basis.head &&
     run.basis.attempts.toSorted().join("\n") === basis.attempts.toSorted().join("\n")
   );
@@ -184,13 +186,13 @@ export const loopChecked = (
   else checked(d, loop, input.reading, input.basis, input.runId);
 };
 
-/** The Daemon started a command check: its process is recorded before anything reads it. */
+/** The Daemon is about to run a command check: the run is recorded before anything is spawned. */
 export const loopCheckStarted = (
   d: GraphDecision,
   input: {
     readonly taskId: TaskId;
     readonly round: number;
-    readonly run: LoopCheckRun;
+    readonly run: { readonly id: string; readonly basis: LoopBasis };
     readonly replaces: string | null;
   }
 ) => {
@@ -206,8 +208,68 @@ export const loopCheckStarted = (
     d.emit(
       ConstellationEvent.cases.LoopCheckStarted.make({
         ...fields(d, loop),
-        run: input.run,
+        run: { id: input.run.id, basis: input.run.basis, process: null },
         replaces: input.replaces,
+      })
+    );
+};
+
+type RunInput = { readonly taskId: TaskId; readonly round: number; readonly runId: string };
+
+/** The recorded run an input names, in whatever state its Loop is; undefined when it is over. */
+const recordedRun = (d: GraphDecision, input: RunInput) => {
+  const run = loopOf(d.record.graph, input.taskId)?.rounds.find(
+    (r) => r.round === input.round
+  )?.run;
+
+  return run != null && run.id === input.runId ? run : undefined;
+};
+
+const runFields = (d: GraphDecision, input: RunInput) => ({
+  ...d.fields(),
+  taskId: input.taskId,
+  round: input.round,
+  runId: input.runId,
+  at: d.ctx.now,
+});
+
+/**
+ * The run's process exists, held: once this is recorded the Daemon lets the command run. It is
+ * taken while the run is the Round's, whatever else changed, so no process goes unrecorded.
+ */
+export const loopCheckSpawned = (
+  d: GraphDecision,
+  input: RunInput & { readonly process: LoopCheckProcess }
+) => {
+  if (recordedRun(d, input)?.process !== null)
+    stale(d, input.taskId, input.round, "no run of that id waits for its process");
+  else
+    d.emit(
+      ConstellationEvent.cases.LoopCheckSpawned.make({
+        ...runFields(d, input),
+        process: input.process,
+      })
+    );
+};
+
+/**
+ * A run nothing read is over. Taken in any Loop status: an ended Loop's run is settled too.
+ * `unspawned` is for a run with no process recorded, and for no other.
+ */
+export const loopCheckSettled = (
+  d: GraphDecision,
+  input: RunInput & { readonly outcome: LoopCheckSettlement }
+) => {
+  const run = recordedRun(d, input);
+
+  if (run === undefined) stale(d, input.taskId, input.round, "no run of that id is recorded");
+  else if ((run.process === null) !== (input.outcome === "unspawned"))
+    stale(d, input.taskId, input.round, "the settlement is not of the run as it is recorded");
+  else
+    d.emit(
+      ConstellationEvent.cases.LoopCheckSettled.make({
+        ...runFields(d, input),
+        outcome: input.outcome,
       })
     );
 };

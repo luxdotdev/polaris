@@ -194,19 +194,41 @@ export const LoopBasis = Schema.Struct({
 export type LoopBasis = typeof LoopBasis.Type;
 
 /**
- * A command check the Daemon started (ADR 0122): its process, so a restarted Daemon can settle
- * it before checking again. `started` is the process's start time, which tells a reused pid apart.
+ * A command check's process as a restarted Daemon can find it again (ADR 0122). It is signalled
+ * only while `pid` still has this start time on this boot: any other process is someone else's.
  */
-export const LoopCheckRun = Schema.Struct({
-  id: Schema.NonEmptyString,
+export const LoopCheckProcess = Schema.Struct({
   pid: Schema.Int,
   /** The process group the command leads; its pid on POSIX. */
   pgid: Schema.Int,
-  started: Schema.String,
+  /** The process's start time, which tells a reused pid apart. */
+  started: Schema.NonEmptyString,
+  /** The Host's boot the process started in: after another, its pid and group are not its own. */
+  boot: Schema.NonEmptyString,
+});
+
+export type LoopCheckProcess = typeof LoopCheckProcess.Type;
+
+/**
+ * A command check the Daemon runs (ADR 0122). The run is recorded first, with no process
+ * (`LoopCheckStarted`); its process is recorded before the command runs (`LoopCheckSpawned`).
+ */
+export const LoopCheckRun = Schema.Struct({
+  id: Schema.NonEmptyString,
   basis: LoopBasis,
+  /** Null until the process is recorded: nothing of this run has run yet. */
+  process: Schema.NullOr(LoopCheckProcess),
 });
 
 export type LoopCheckRun = typeof LoopCheckRun.Type;
+
+/**
+ * How a run ended that nothing read: its process was found and killed (`ended`), was gone or
+ * no longer its own, so nothing was signalled (`orphaned`), or never existed (`unspawned`).
+ */
+export const LoopCheckSettlement = Schema.Literals(["ended", "orphaned", "unspawned"]);
+
+export type LoopCheckSettlement = typeof LoopCheckSettlement.Type;
 
 /** One Round of a Loop: when it ran and what the exit condition read after it. */
 export class LoopRound extends Schema.Class<LoopRound>("ConstellationLoopRound")({
@@ -216,7 +238,7 @@ export class LoopRound extends Schema.Class<LoopRound>("ConstellationLoopRound")
   reading: Schema.NullOr(LoopReading),
   met: Schema.NullOr(Schema.Boolean),
   checkedAt: Schema.NullOr(Timestamp),
-  /** The command check last started for this Round, read or not (LoopCheckStarted). */
+  /** The Round's command run that nothing has read, replaced or settled (LoopCheckStarted). */
   run: optionalNullable(LoopCheckRun),
   /** The Task whose acceptance completed the Round, so the check ran after it. */
   after: Schema.NullOr(TaskId),

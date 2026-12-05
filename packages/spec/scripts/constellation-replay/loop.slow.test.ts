@@ -151,13 +151,30 @@ const attempt = (id: string, stamp: number, previous: string | null) => {
 /** What a check of the Round reads: the Round's accepted Attempt and the head it merged. */
 const basis = (id: string) => ({ attempts: [AttemptId.make(id)], head: `head-${id}` });
 
-/** The Daemon's record of a command run on Attempt `id`'s Round, replacing run `replaces`. */
+/** The Daemon's record of a command run on Attempt `id`'s Round, before anything is spawned. */
 const ran = (n: number, id: string, run = `run-${id}-r${n}`, replaces: string | null = null) =>
   E.LoopCheckStarted.make({
     ...round(n),
-    run: { id: run, pid: 4242, pgid: 4242, started: time, basis: basis(id) },
+    run: { id: run, basis: basis(id), process: null },
     replaces,
   });
+
+/** Its record of the run's process, held until this commits. */
+const spawned = (n: number, runId: string) =>
+  E.LoopCheckSpawned.make({
+    ...round(n),
+    runId,
+    process: { pid: 4242, pgid: 4242, started: time, boot: "boot" },
+  });
+
+const settled = (n: number, runId: string, outcome: "ended" | "orphaned" | "unspawned") =>
+  E.LoopCheckSettled.make({ ...round(n), runId, outcome });
+
+/** A run as the Daemon commits one: the run, replacing `replaces`, then its process. */
+const run = (n: number, id: string, runId = `run-${id}-r${n}`, replaces: string | null = null) => [
+  batch([ran(n, id, runId, replaces)]),
+  batch([spawned(n, runId)]),
+];
 
 /** The reading of Attempt `id`'s Round by `run`; a check that did not run names no run. */
 const checked = (n: number, exitCode: number | null, id: string, run = `run-${id}-r${n}`) =>
@@ -184,12 +201,12 @@ const batch = (events: ReadonlyArray<DomainEvent>) => ({ hostId: host, events })
 
 /** A run of Attempt `id`'s Round whose check fails: the next Round starts. */
 const next = (n: number, id: string) => [
-  batch([ran(n, id)]),
+  ...run(n, id),
   batch([checked(n, 1, id), E.LoopRoundStarted.make(round(n + 1)), told(`r${n}`, n + 1, "round")]),
 ];
 
 const capped = (n: number, id: string) => [
-  batch([ran(n, id)]),
+  ...run(n, id),
   batch([
     checked(n, 1, id),
     E.LoopStopped.make({ ...round(n), cause: "cap" }),
@@ -214,7 +231,7 @@ test("Loops replay against complete Rounds, the cap and each Attempt's Round", a
 
   await expectVerdicts([
     ["an unmet check starts Round 2 with a new Attempt", trace(two), true],
-    ["a met check exits the Loop", trace([...one, batch([ran(1, "a1")]), exited("a1")]), true],
+    ["a met check exits the Loop", trace([...one, ...run(1, "a1"), exited("a1")]), true],
     [
       "a check before the Round's Task is accepted",
       trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), ...next(1, "a1")]),
@@ -229,7 +246,7 @@ test("Loops replay against complete Rounds, the cap and each Attempt's Round", a
       "an exit on a check that did not pass",
       trace([
         ...one,
-        batch([ran(1, "a1")]),
+        ...run(1, "a1"),
         batch([checked(1, 1, "a1"), E.LoopExited.make(round(1)), told("x", 1, "exited")]),
       ]),
       false,
@@ -272,7 +289,7 @@ test("Loops replay against complete Rounds, the cap and each Attempt's Round", a
 
 test("a command reading replays only as the recorded run of the Round as it stands", async () => {
   const one = [batch(started(2)), batch(attempt("a1", 1, null))];
-  const restarted = [...one, batch([ran(1, "a1")]), batch([ran(1, "a1", "run-2", "run-a1-r1")])];
+  const restarted = [...one, ...run(1, "a1"), ...run(1, "a1", "run-2", "run-a1-r1")];
 
   await expectVerdicts([
     ["an exit read by no recorded run", trace([...one, exited("a1")]), false],
@@ -288,14 +305,14 @@ test("a command reading replays only as the recorded run of the Round as it stan
     ],
     [
       "a second run that does not name the unread one",
-      trace([...one, batch([ran(1, "a1")]), batch([ran(1, "a1", "run-2", null)])]),
+      trace([...one, ...run(1, "a1"), ...run(1, "a1", "run-2", null)]),
       false,
     ],
     [
       "an exit read on another head than the run started on",
       trace([
         ...one,
-        batch([ran(1, "a1")]),
+        ...run(1, "a1"),
         batch([
           E.LoopChecked.make({
             ...round(1),
@@ -317,8 +334,44 @@ test("a command reading replays only as the recorded run of the Round as it stan
       false,
     ],
     [
+      "an exit read by a run recorded with nothing spawned",
+      trace([...one, batch([ran(1, "a1")]), exited("a1")]),
+      false,
+    ],
+    [
+      "a process recorded for no recorded run",
+      trace([...one, batch([spawned(1, "no-run")])]),
+      false,
+    ],
+    [
+      "a process recorded twice for one run",
+      trace([...one, ...run(1, "a1"), batch([spawned(1, "run-a1-r1")])]),
+      false,
+    ],
+    [
+      "a restart settles a run that had no process, and the run after it reads the Round",
+      trace([
+        ...one,
+        batch([ran(1, "a1")]),
+        batch([settled(1, "run-a1-r1", "unspawned")]),
+        ...run(1, "a1", "run-2"),
+        exited("a1", "run-2"),
+      ]),
+      true,
+    ],
+    [
+      "a run with a process settled as never spawned",
+      trace([...one, ...run(1, "a1"), batch([settled(1, "run-a1-r1", "unspawned")])]),
+      false,
+    ],
+    [
+      "an exit read by a run a restart settled",
+      trace([...one, ...run(1, "a1"), batch([settled(1, "run-a1-r1", "orphaned")]), exited("a1")]),
+      false,
+    ],
+    [
       "a run recorded before the Round's Task is accepted",
-      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), batch([ran(1, "a1")])]),
+      trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), ...run(1, "a1")]),
       false,
     ],
   ]);
