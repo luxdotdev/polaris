@@ -158,11 +158,19 @@ export const createWorktree = async (options: CreateWorktreeOptions): Promise<Wo
 };
 
 /**
+ * Deleted and pruned: gone from disk and from git's list. A listed worktree with the same
+ * leaf name may be this one reached through a symlinked ancestor since moved.
+ */
+const alreadyRemoved = (worktrees: ReadonlyArray<WorktreeInfo>, path: string): boolean =>
+  !existsSync(path) && !worktrees.some((w) => !w.isMain && basename(w.path) === basename(path));
+
+/**
  * Removes a worktree. Its branch is kept unless `deleteBranchIfMerged` and the
  * branch is merged into the main worktree's HEAD; an unmerged branch is never
  * deleted (`git branch -d`, never `-D`). A dirty worktree is not removed
  * (no `--force`): git's error is returned instead. A worktree whose directory is
- * already gone counts as removed, whether git still lists it or has pruned it.
+ * already gone counts as removed, whether git still lists it or has pruned it; not
+ * when git still lists one of the same name, which a retargeted symlink could hide.
  */
 export const removeWorktree = async (options: {
   readonly repoPath: string;
@@ -173,8 +181,8 @@ export const removeWorktree = async (options: {
   const worktrees = await listWorktrees(repoPath);
   const target = worktrees.find((w) => samePath(w.path, resolve(repoPath, path)));
 
-  // Deleted and pruned before Archive: already gone, which is what removal wants.
-  if (target === undefined && !existsSync(resolve(repoPath, path))) return { branchDeleted: false };
+  if (target === undefined && alreadyRemoved(worktrees, resolve(repoPath, path)))
+    return { branchDeleted: false };
 
   if (target === undefined) throw new Error(`not a worktree of ${repoPath}: ${path}`);
 

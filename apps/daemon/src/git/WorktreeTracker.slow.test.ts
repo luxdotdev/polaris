@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, symlinkSync, watch } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, watch } from "node:fs";
 import { join } from "node:path";
 import { Effect, Fiber, Stream } from "effect";
 import { type WorktreeInfo, WorktreeTracker } from "../services.ts";
@@ -180,6 +180,35 @@ describe("WorktreeTracker", () => {
     const list = await run(withTracker((t) => t.list(root)));
     expect(list.map((w) => w.branch)).toEqual(["main"]);
     expect(await branchExists(root, "prunable")).toBe(false);
+  });
+
+  test("remove refuses a worktree hidden by a retargeted symlink, and leaves it in place", async () => {
+    const root = await makeRepo();
+    const elsewhere = tempDir("polaris-wt-elsewhere-");
+    const links = tempDir("polaris-wt-link-");
+    cleanup.push(root, `${root}.worktrees`, elsewhere, links);
+    const alias = join(links, "alias");
+    mkdirSync(`${root}.worktrees`);
+    symlinkSync(`${root}.worktrees`, alias, "junction");
+    const path = join(alias, "polaris", "session");
+    await run(
+      withTracker((t) => t.create({ repoPath: root, path, branch: "session", baseRef: null }))
+    );
+    // The symlink now points at another tree, where the worktree's path does not exist.
+    unlinkSync(alias);
+    symlinkSync(elsewhere, alias, "junction");
+
+    const error = await run(
+      withTracker((t) =>
+        t.remove({ repoPath: root, path, deleteBranchIfMerged: true }).pipe(Effect.flip)
+      )
+    );
+
+    expect(error.message).toContain("not a worktree of");
+    const real = join(`${root}.worktrees`, "polaris", "session");
+    expect(existsSync(real)).toBe(true);
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.map((w) => w.branch)).toEqual(["main", "session"]);
   });
 
   test("remove still refuses a directory that is not a worktree of the repository", async () => {
