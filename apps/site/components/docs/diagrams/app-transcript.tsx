@@ -74,9 +74,9 @@ export function ToolRun({
         onClick={() => setOpen(!open)}
         className="text-caption text-text-subtle hover:text-text-default flex h-6 min-w-0 cursor-default items-center gap-2 self-start"
       >
-        <CheckIcon size={12} className="text-text-faint shrink-0" />
+        <CheckIcon size={12} className="text-text-subtle shrink-0" />
         <span className="truncate">{summary}</span>
-        <DisclosureChevron open={open} className="text-text-faint" />
+        <DisclosureChevron open={open} className="text-text-subtle" />
       </button>
       {open ? (
         <ul className="border-hairline mt-1 ml-1.5 flex flex-col gap-1.5 border-l pl-3.5">

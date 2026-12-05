@@ -141,7 +141,7 @@ function Link({ lit, label }: { readonly lit: boolean; readonly label: string })
       <span
         className={cn(
           "font-mono text-[11px] leading-4 transition-colors duration-200",
-          lit ? "text-text-strong" : "text-text-faint"
+          lit ? "text-text-strong" : "text-text-subtle"
         )}
       >
         {label}
@@ -276,7 +276,7 @@ function EventLog({ step }: { readonly step: Step }) {
     <div className="flex flex-col gap-1 p-2">
       <div className="flex items-center justify-between gap-2 px-2 pt-1">
         <Kicker parts={["event log", "devbox"]} />
-        <span className="text-caption text-text-faint">{`${FIRST_SEQ - 1 + earlier} earlier events`}</span>
+        <span className="text-caption text-text-subtle">{`${FIRST_SEQ - 1 + earlier} earlier events`}</span>
       </div>
       <ul className="flex min-h-[17rem] flex-col">
         {shown.map((row) => (
@@ -289,7 +289,7 @@ function EventLog({ step }: { readonly step: Step }) {
         ))}
         {step.delta ? (
           <li className="border-hairline mt-1 grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 rounded-[8px] border border-dashed px-2 py-1.5">
-            <span className="text-text-faint font-mono text-[12px] leading-[18px]">live</span>
+            <span className="text-text-subtle font-mono text-[12px] leading-[18px]">live</span>
             <span className="flex min-w-0 flex-col">
               <span className="text-text-default font-mono text-[12px] leading-[18px]">Delta</span>
               <span className="text-caption text-text-subtle">
@@ -338,7 +338,7 @@ export function TurnFlow() {
           <WellBody key="text">
             <div className="flex items-center justify-between gap-3">
               <Kicker parts={[`step ${index + 1} of ${steps.length}`, step.name]} />
-              <span className="text-caption text-text-faint hidden md:inline">← → to step</span>
+              <span className="text-caption text-text-subtle hidden md:inline">← → to step</span>
             </div>
             <TickMeter
               count={steps.length}

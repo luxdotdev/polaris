@@ -109,7 +109,7 @@ function Item({
           <span className="text-text-subtle hidden shrink-0 text-[12px] @[640px]:inline">
             {row.host}
           </span>
-          <span className="text-text-faint hidden w-7 shrink-0 text-right text-[12px] @[440px]:inline">
+          <span className="text-text-subtle hidden w-7 shrink-0 text-right text-[12px] @[440px]:inline">
             {row.ago}
           </span>
         </>
@@ -192,7 +192,7 @@ function Panel({
           ))}
         </div>
       ))}
-      <div className="border-hairline text-text-faint mt-1 border-t px-2 pt-2 pb-1 text-[12px]">
+      <div className="border-hairline text-text-subtle mt-1 border-t px-2 pt-2 pb-1 text-[12px]">
         Search for actions…
       </div>
     </div>
@@ -269,7 +269,7 @@ export function RaycastWindow() {
             onChange={(event) => setQuery(event.currentTarget.value)}
             placeholder="Search agent sessions"
             aria-label="Search agent sessions"
-            className="text-text-strong placeholder:text-text-faint min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+            className="text-text-strong placeholder:text-text-subtle min-w-0 flex-1 bg-transparent text-[15px] outline-none"
           />
           <span className="border-hairline text-text-default hidden h-7 shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] @[480px]:flex">
             All Hosts <span className="text-text-subtle">⌄</span>
@@ -290,7 +290,7 @@ export function RaycastWindow() {
               <div key={section.state} className="pb-1">
                 <p className="text-text-subtle px-2.5 pt-2 pb-1 text-[11.5px] font-medium">
                   {section.title}
-                  <span className="text-text-faint ml-1.5 font-normal">{section.rows.length}</span>
+                  <span className="text-text-subtle ml-1.5 font-normal">{section.rows.length}</span>
                 </p>
                 {section.rows.map((row) => (
                   <Item

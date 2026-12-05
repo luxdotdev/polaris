@@ -219,7 +219,7 @@ export function PvButton({
         "inline-flex h-7 cursor-pointer items-center rounded-[6px] px-3 text-[13px] leading-4 font-medium whitespace-nowrap disabled:cursor-default",
         primary
           ? "bg-text-strong text-panel disabled:opacity-40"
-          : "bg-well text-text-default hover:text-text-strong disabled:text-text-faint"
+          : "bg-well text-text-default hover:text-text-strong disabled:text-text-subtle"
       )}
     >
       {children}

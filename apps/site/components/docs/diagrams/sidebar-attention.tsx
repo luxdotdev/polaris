@@ -117,7 +117,7 @@ function Group({
   return (
     <div className="flex flex-col pt-2">
       <div className="h-tree-row text-caption flex items-center gap-1.5 px-2">
-        <DisclosureChevron open className="text-text-faint" />
+        <DisclosureChevron open className="text-text-subtle" />
         <span className="text-text-subtle flex-1 truncate font-medium">{name}</span>
         <span className="text-text-subtle tabular">{sessions.length}</span>
       </div>

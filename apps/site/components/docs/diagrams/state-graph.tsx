@@ -134,7 +134,7 @@ export function StateGraph({
               {sources.length > 0 ? (
                 sources.map((id) => neighbour(id, id))
               ) : (
-                <li className="text-caption text-text-faint">Nothing: it is where things begin</li>
+                <li className="text-caption text-text-subtle">Nothing: it is where things begin</li>
               )}
             </Column>
             <div
@@ -156,7 +156,7 @@ export function StateGraph({
               {outgoing.length > 0 ? (
                 outgoing.map((t) => neighbour(t.to, `${t.to}-${t.when}`, t.when))
               ) : (
-                <li className="text-caption text-text-faint">Nothing: it is the end</li>
+                <li className="text-caption text-text-subtle">Nothing: it is the end</li>
               )}
             </Column>
           </div>

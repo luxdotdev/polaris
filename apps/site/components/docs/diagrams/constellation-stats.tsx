@@ -263,12 +263,12 @@ function Headline({ measure }: { readonly measure: Measure }) {
             <span className="text-caption text-text-subtle flex items-center gap-1.5">
               <Swatch fill={r.fill} />
               {r.label}
-              <Mono className="text-text-faint">{Math.round(r.share * 100)}%</Mono>
+              <Mono className="text-text-subtle">{Math.round(r.share * 100)}%</Mono>
             </span>
             <span className="text-body text-text-strong tabular truncate">
               {measure === "cost" ? r.cost : r.tokens}
             </span>
-            <Mono className="text-text-faint truncate">
+            <Mono className="text-text-subtle truncate">
               {measure === "cost" ? r.tokens : r.cost}
             </Mono>
           </div>
