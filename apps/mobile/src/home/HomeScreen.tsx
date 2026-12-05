@@ -3,7 +3,15 @@
  * then working and recent rows as wells on the ground, over the horizon.
  */
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -83,6 +91,8 @@ const useStyles = themedStyles((c) => ({
   },
   sectionHead: { paddingTop: 16, paddingBottom: 8, paddingHorizontal: 8 },
   gap: { height: 6 },
+  navigated: { gap: 6 },
+  nested: { paddingLeft: 20 },
   hero: {
     paddingTop: 14,
     paddingBottom: 12,
@@ -345,6 +355,40 @@ const ConstellationRowWithProgress = ({
   />
 );
 
+/** A Navigator's row with its Lead's constellation one level under it (ADR 0122). */
+const NavigatedRow = ({
+  navigator,
+  now,
+  withHost,
+  actions,
+  onMenu,
+  children,
+}: {
+  readonly navigator: Row | null;
+  readonly now: number;
+  readonly withHost: boolean;
+  readonly actions: HomeActions;
+  readonly onMenu: (action: MenuAction) => void;
+  readonly children: ReactNode;
+}) => {
+  const styles = useStyles();
+
+  if (navigator === null) return children;
+
+  return (
+    <View style={styles.navigated}>
+      <SessionRow
+        row={navigator}
+        now={now}
+        withHost={withHost}
+        menu={{ menu: sessionMenu(navigator), onAction: onMenu }}
+        onOpen={() => actions.openSession(navigator.hostId, navigator.session.id)}
+      />
+      <View style={styles.nested}>{children}</View>
+    </View>
+  );
+};
+
 const ListRow = ({
   row,
   now,
@@ -361,13 +405,21 @@ const ListRow = ({
   readonly onMenu: (action: MenuAction) => void;
 }) =>
   row.kind === "constellation" ? (
-    <ConstellationRowWithProgress
-      row={row}
+    <NavigatedRow
+      navigator={row.navigator}
       now={now}
-      onScreen={onScreen}
-      onOpen={() => actions.openConstellation(row.hostId, row.constellation.id)}
+      withHost={withHost}
+      actions={actions}
       onMenu={onMenu}
-    />
+    >
+      <ConstellationRowWithProgress
+        row={row}
+        now={now}
+        onScreen={onScreen}
+        onOpen={() => actions.openConstellation(row.hostId, row.constellation.id)}
+        onMenu={onMenu}
+      />
+    </NavigatedRow>
   ) : (
     <SessionRow
       row={row}
