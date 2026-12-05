@@ -6,7 +6,7 @@
 import { inStartOrder, type Turn, type TurnId, type TurnItem } from "@polaris/protocol";
 import { finalReply } from "../engine/fork.ts";
 import { activityLine } from "./activity.ts";
-import { fitNewest, omittedNote, turnBlock } from "./builder.ts";
+import { clip, omittedNote, turnBlock } from "./builder.ts";
 
 /** Characters of session history an Aside's prompt carries, at most. */
 export const ASIDE_HISTORY_BUDGET = 48_000;
@@ -71,42 +71,82 @@ const splitAtMark = (
     : [{ turn, items: after, continued: true, isNew: true }, before];
 };
 
-/** Activity lines, the newest kept within `budget`, with a note for the ones left out. */
+/** Characters of one activity line, at most. */
+const LINE_LIMIT = 2_100;
+
+/** Transcript text can't open or close the history's own tags (or any other). */
+export const escapeTags = (text: string): string =>
+  text.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+const stepsNote = (omitted: number): string =>
+  `(${omitted} earlier step${omitted === 1 ? "" : "s"} omitted)`;
+
+/** Activity lines, the newest kept so the lines and their note fit in `budget`. */
 const recentActivity = (items: ReadonlyArray<TurnItem>, budget: number): ReadonlyArray<string> => {
-  const lines = inStartOrder(items).flatMap((item) => activityLine(item) ?? []);
+  const lines = inStartOrder(items)
+    .flatMap((item) => activityLine(item) ?? [])
+    .map((line) => clip(escapeTags(line), LINE_LIMIT));
 
-  const { kept, omitted } = fitNewest(
-    lines.length,
-    (i) => `${lines[lines.length - 1 - i]!}\n`,
-    budget
-  );
+  const room = budget - stepsNote(lines.length).length - 1;
+  let kept = 0;
+  let used = 0;
 
-  return [
-    ...(omitted > 0 ? [`(${omitted} earlier step${omitted === 1 ? "" : "s"} omitted)`] : []),
-    ...kept.toReversed().map((line) => line.slice(0, -1)),
-  ];
+  while (kept < lines.length && used + lines[lines.length - 1 - kept]!.length + 1 <= room) {
+    used += lines[lines.length - 1 - kept]!.length + 1;
+    kept++;
+  }
+
+  const omitted = lines.length - kept;
+
+  return [...(omitted > 0 ? [stepsNote(omitted)] : []), ...lines.slice(lines.length - kept)];
 };
 
 /** The Turn in flight and new Turns show their activity; earlier ones their prompt and reply. */
-const partBlock = (part: Part, activityBudget: number): string => {
+const partBlock = (part: Part, limit: number): string => {
   const working = part.turn.status === "working";
   const label = `Turn ${part.turn.index + 1}${working ? " (in progress)" : ""}${part.continued ? ", continued" : ""}`;
-  const prompt = part.continued ? null : part.turn.prompt;
+  const prompt = part.continued ? null : escapeTags(part.turn.prompt);
 
-  if (working || part.isNew) {
-    const activity = recentActivity(part.items, activityBudget);
+  if (!working && !part.isNew) {
+    const reply = finalReply(part.items);
 
-    return turnBlock({
-      label,
-      prompt,
-      activity: activity.length > 0 ? activity : ["(no activity yet)"],
-    });
+    return clip(
+      turnBlock({ label, prompt, reply: reply === null ? null : escapeTags(reply) }),
+      limit
+    );
   }
 
-  return turnBlock({ label, prompt, reply: finalReply(part.items) });
+  const head = turnBlock({ label, prompt });
+  const activity = recentActivity(part.items, limit - head.length - 1);
+
+  return clip(
+    turnBlock({ label, prompt, activity: activity.length > 0 ? activity : ["(no activity yet)"] }),
+    limit
+  );
 };
 
-/** The Aside's history of a session, for its runner's prompt (ADR 0125). */
+const section = (tag: string, blocks: ReadonlyArray<string>) =>
+  [`<${tag}>`, ...blocks, `</${tag}>`].join("\n\n");
+
+/** The history with the newest `kept` parts; the rest are counted as omitted. */
+const render = (
+  parts: ReadonlyArray<Part>,
+  blocks: ReadonlyArray<string>,
+  kept: number,
+  since: boolean
+): string => {
+  const fresh = parts.slice(0, kept).filter((part) => part.isNew).length;
+  const earlier = [...blocks.slice(fresh, kept), ...omittedNote(parts.length - kept)];
+
+  if (!since) return section("session-history", earlier);
+
+  return [
+    section("since-last-question", fresh > 0 ? blocks.slice(0, fresh) : ["(nothing new)"]),
+    section("before-last-question", earlier),
+  ].join("\n\n");
+};
+
+/** The Aside's history of a session, for its runner's prompt (ADR 0125); never over `budget`. */
 export const asideHistory = (options: AsideHistoryOptions): string => {
   const budget = options.budget ?? ASIDE_HISTORY_BUDGET;
   const since = options.since ?? null;
@@ -116,22 +156,19 @@ export const asideHistory = (options: AsideHistoryOptions): string => {
     .toSorted((a, b) => b.index - a.index)
     .flatMap((turn) => splitAtMark(turn, options.items.get(turn.id) ?? [], since));
 
-  const { kept, omitted } = fitNewest(
-    parts.length,
-    (i) => partBlock(parts[i]!, budget / 2),
-    budget
-  );
+  const blocks = parts.map((part) => partBlock(part, Math.floor(budget / 2)));
+  const draw = (kept: number) => render(parts, blocks, kept, since !== null);
+  let kept = 0;
+  let used = draw(0).length;
 
-  const fresh = parts.slice(0, kept.length).filter((part) => part.isNew).length;
-  const earlier = [...kept.slice(fresh), ...omittedNote(omitted)];
+  while (kept < blocks.length && used + blocks[kept]!.length + 2 <= budget) {
+    used += blocks[kept]!.length + 2;
+    kept++;
+  }
 
-  const section = (tag: string, blocks: ReadonlyArray<string>) =>
-    [`<${tag}>`, ...blocks, `</${tag}>`].join("\n\n");
+  let text = draw(kept);
 
-  if (since === null) return section("session-history", earlier);
+  while (text.length > budget && kept > 0) text = draw(--kept);
 
-  return [
-    section("since-last-question", fresh > 0 ? kept.slice(0, fresh) : ["(nothing new)"]),
-    section("before-last-question", earlier),
-  ].join("\n\n");
+  return text.slice(0, budget);
 };

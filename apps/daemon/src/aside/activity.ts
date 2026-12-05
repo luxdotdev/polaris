@@ -87,6 +87,16 @@ const planLine = (item: Extract<TurnItem, { _tag: "Plan" }>): string => {
   return `- Plan: ${done}/${item.steps.length} steps done${now === undefined ? "" : `; now: ${oneLine(now.text, DETAIL_LIMIT)}`}`;
 };
 
+/** Paths an edit names before the rest are counted. */
+const EDITED_PATHS = 5;
+
+const editedPaths = (item: Extract<TurnItem, { _tag: "FileChange" }>): string => {
+  const paths = item.changes.slice(0, EDITED_PATHS).map((c) => oneLine(c.path, DETAIL_LIMIT));
+  const more = item.changes.length - paths.length;
+
+  return `${paths.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
+};
+
 /** The item's line, or null for one an Aside doesn't need (reasoning, an empty message). */
 export const activityLine = (item: TurnItem): string | null =>
   Match.value(item).pipe(
@@ -96,8 +106,7 @@ export const activityLine = (item: TurnItem): string | null =>
       UserMessage: (message) => `User (while it worked): ${clip(message.text)}`,
       Reasoning: () => null,
       CommandExecution: commandLine,
-      FileChange: (change) =>
-        `- Edited ${change.changes.map((c) => c.path).join(", ")}${outcome(change.status, null)}`,
+      FileChange: (change) => `- Edited ${editedPaths(change)}${outcome(change.status, null)}`,
       ToolCall: toolLine,
       Plan: planLine,
       Error: (error) => `- Error: ${oneLine(error.message, DETAIL_LIMIT)}`,
