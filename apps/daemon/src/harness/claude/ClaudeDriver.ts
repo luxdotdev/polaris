@@ -72,7 +72,7 @@ import { Inbox } from "./inbox.ts";
 import { buildUserMessage, landedSteer, type SteerInput, type SteerSent } from "./input.ts";
 import { shellCommandMessage } from "./shellInput.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
-import { recallSteer } from "./recall.ts";
+import { type RecallOptions, recallSteer } from "./recall.ts";
 import { listClaudeCommands } from "./commands.ts";
 import { isEffortLevel, listClaudeModelAccess, listClaudeModels } from "./models.ts";
 import { claudeAccountKey, claudeConfigFile, switchModel, validateModel } from "./mythos.ts";
@@ -112,7 +112,7 @@ export type QueryFn = (params: {
   options?: Options;
 }) => Query;
 
-export interface ClaudeDriverOptions extends ToolServers {
+export interface ClaudeDriverOptions extends ToolServers, RecallOptions {
   /** The SDK's `query`; injectable so tests can script a fake Claude. */
   readonly query?: QueryFn;
   /** Absolute path to `claude`; default: resolved on PATH. */
@@ -809,7 +809,7 @@ const openSession = Effect.fnUntraced(function* (
     events: Stream.fromQueue(events),
     sendTurn,
     steer,
-    recallSteer: recallSteer({ query: q, steers, active: () => active, endTurn }),
+    recallSteer: recallSteer({ query: q, steers, active: () => active, endTurn }, driver),
     steerTurn,
     interrupt,
     ...backgroundControls(q),

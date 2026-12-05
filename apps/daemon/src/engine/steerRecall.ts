@@ -3,7 +3,7 @@
  * `dispatch` waits for this answer; a steer held behind a shell command is the Engine's to drop.
  */
 import type { CommandId, SessionId, SteerRecall } from "@polaris/protocol";
-import { Effect } from "effect";
+import { type Duration, Effect, Fiber } from "effect";
 import type { EngineRuntime } from "./runtime.ts";
 
 /** Recent answers, for a `RecallSteer` retried under the same `commandId`. */
@@ -25,7 +25,7 @@ export class RecallAnswers {
 }
 
 /** Run under the session's reactor lock, so the steer it names has reached the Harness. */
-export const recallSteer = (
+const recallSteer = (
   rt: EngineRuntime["Service"],
   sessionId: SessionId,
   steerId: CommandId
@@ -54,3 +54,32 @@ export const recallSteer = (
           )
         );
   });
+
+/** How long a recall may wait on the Steer, the session's lock and the Harness together. */
+const DEFAULT_RECALL_TIMEOUT: Duration.Input = "3 seconds";
+
+/**
+ * The recall, bounded: behind the Steer's own reaction (`steer`, while it still runs) and under
+ * the session's reactor lock. Out of time, it lets go of the lock and answers taken-in.
+ */
+export const recallWithin = (
+  rt: EngineRuntime["Service"],
+  steer: Fiber.Fiber<void> | undefined,
+  command: { readonly sessionId: SessionId; readonly steerId: CommandId }
+): Effect.Effect<SteerRecall> =>
+  Effect.gen(function* () {
+    // Only once its reaction ran does the Harness know the steer the recall names.
+    if (steer !== undefined) yield* Fiber.await(steer);
+
+    return yield* rt.serially(command.sessionId)(
+      recallSteer(rt, command.sessionId, command.steerId)
+    );
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: rt.config.steerRecallTimeout ?? DEFAULT_RECALL_TIMEOUT,
+      orElse: () =>
+        Effect.logWarning("recalling a steer took too long; it counts as taken in").pipe(
+          Effect.as<SteerRecall>("taken-in")
+        ),
+    })
+  );

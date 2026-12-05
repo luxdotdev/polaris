@@ -33,7 +33,7 @@ import { decide } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
-import { RecallAnswers, recallSteer } from "./steerRecall.ts";
+import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 
@@ -329,17 +329,8 @@ const make = Effect.gen(function* () {
 
     if (!Predicate.isTagged(command, "RecallSteer")) return { sequence: result.sequence };
 
-    if (CommitResult.$is("Committed")(result)) {
-      // Behind the Steer's own reaction: only then does the Harness know the steer it names.
-      const steer = steering.get(command.steerId);
-
-      if (steer !== undefined) yield* Fiber.await(steer);
-
-      recalls.set(
-        commandId,
-        yield* rt.serially(command.sessionId)(recallSteer(rt, command.sessionId, command.steerId))
-      );
-    }
+    if (CommitResult.$is("Committed")(result))
+      recalls.set(commandId, yield* recallWithin(rt, steering.get(command.steerId), command));
 
     const recall = recalls.get(commandId);
 

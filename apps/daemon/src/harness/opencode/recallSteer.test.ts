@@ -107,14 +107,22 @@ test("a steer already delivered is taken in without asking OpenCode", async () =
   expect(fake.sent(`DELETE ${BASE}/inbox/${result.inboxId}`)).toEqual([]);
 });
 
-test("a steer OpenCode never reports delivered still shows when its Turn ends", async () => {
+test("a steer OpenCode never reports delivered shows at Turn end, placed before the reply that followed it", async () => {
   const { events } = await withSession((h) =>
     Effect.gen(function* () {
       yield* steered(h);
+      yield* Effect.sleep("5 millis");
       h.emit(ev.text("msg_a1", "ok"), ev.succeeded());
       yield* h.waitFor("TurnEnded");
     })
   );
 
-  expect(steersShown(events)).toMatchObject([{ text: "use tabs" }]);
+  const items = ofTag(events, "ItemCompleted").map((e) => e.item);
+  const reply = items.find(TurnItem.guards.AssistantMessage);
+  const [steer] = steersShown(events);
+
+  expect(steer).toMatchObject({ text: "use tabs" });
+  // It arrives after the reply, yet its stamp is from when it was sent.
+  expect(items.map((item) => item._tag)).toEqual(["AssistantMessage", "UserMessage"]);
+  expect(Date.parse(steer!.startedAt!)).toBeLessThan(Date.parse(reply!.startedAt!));
 });

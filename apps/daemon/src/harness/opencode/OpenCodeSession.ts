@@ -179,7 +179,7 @@ export const openSession = (
     let turnEnded = false;
 
     const offer = (event: HarnessEvent) => Queue.offerUnsafe(events, clock.stamp(event));
-    const steers = new OpenCodeSteers(offer);
+    const steers = new OpenCodeSteers(offer, (event) => Queue.offerUnsafe(events, event));
 
     const emit = (event: HarnessEvent) => {
       if (isTurnEnd(event)) {
@@ -362,7 +362,7 @@ export const openSession = (
 
         if (active === null) return yield* opencodeError("No Turn is in progress to steer");
         const id = newInboxId();
-        steers.sent(id, { turnId: active.id, text, attachments, steerId });
+        steers.sent(id, { turnId: active.id, text, attachments, steerId, sentAt: clock.mark() });
         yield* prompt({ ...promptInput(text, attachments), delivery: "steer" }, id).pipe(
           Effect.tapError(() => Effect.sync(() => steers.unsent(id)))
         );

@@ -1,7 +1,7 @@
 /** Taking a steer back on Claude Code (ENG-1135): dropped from its queue, or already folded in. */
 import { expect, test } from "bun:test";
 import { SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { Effect, Scope, Stream } from "effect";
+import { type Duration, Effect, Scope, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { assistant, FakeClaude, result } from "./fakeClaude.ts";
@@ -18,12 +18,12 @@ const until = async (predicate: () => boolean) => {
 };
 
 /** A Turn in flight, steered once as `steer-1`; `prompt` and `steer` are what Claude Code got. */
-const steered = async () => {
+const steered = async (recallWithin: Duration.Input = "2 seconds") => {
   const fake = new FakeClaude();
   const scope = Effect.runSync(Scope.make());
 
   const session = await Effect.runPromise(
-    makeClaudeDriver({ query: fake.query, claudePath: () => "/opt/bin/claude" })
+    makeClaudeDriver({ query: fake.query, claudePath: () => "/opt/bin/claude", recallWithin })
       .open({
         sessionId: SessionId.make("s1"),
         cwd: "/work/repo",
@@ -47,7 +47,7 @@ const steered = async () => {
   const steer = await fake.nextInput(1);
   const recall = (steerId = "steer-1") => Effect.runPromise(session.recallSteer!(steerId));
 
-  return { fake, events, prompt, steer, recall };
+  return { fake, session, events, prompt, steer, recall };
 };
 
 const steersShown = (events: ReadonlyArray<HarnessEvent>) =>
@@ -126,4 +126,31 @@ test("a Claude Code that can't cancel a message fails the recall and keeps the s
   await until(() => steersShown(events).length === 1);
 
   expect(ends(events)).toEqual([]);
+});
+
+test("a cancel Claude Code never answers is given up on: taken in, and the session still interrupts", async () => {
+  const { fake, session, recall } = await steered("30 millis");
+  fake.cancelReply = new Promise<boolean>(() => {});
+
+  expect(await recall()).toBe(false);
+
+  await Effect.runPromise(session.interrupt);
+
+  expect(fake.interrupts).toBe(1);
+});
+
+test("a cancel answered after the recall gave up keeps its answer, and frees the Turn of a dropped steer", async () => {
+  const { fake, events, prompt, recall } = await steered("30 millis");
+  const late = Promise.withResolvers<boolean>();
+  fake.cancelReply = late.promise;
+
+  expect(await recall()).toBe(false);
+
+  late.resolve(true);
+  await late.promise;
+  fake.emit(result([prompt.uuid!]));
+  await until(() => ends(events).length === 1);
+
+  expect(ends(events)).toEqual(["completed"]);
+  expect(steersShown(events)).toEqual([]);
 });

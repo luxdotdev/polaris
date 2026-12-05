@@ -420,6 +420,7 @@ export const engineLayer = (options: {
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
+  readonly steerRecallTimeout?: Duration.Input;
   /** The auto-archive sweep is off unless a test sets this. */
   readonly autoArchiveSweepInterval?: Duration.Input;
   /** Default: `auto-archive-settings.json` next to `filename`. */
@@ -448,6 +449,7 @@ export const engineLayer = (options: {
     checkpointSweepInterval: options.checkpointSweepInterval ?? null,
     resumeAtResetGrace: options.resumeAtResetGrace ?? Duration.zero,
     harnessStartTimeout: options.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
+    steerRecallTimeout: options.steerRecallTimeout ?? "3 seconds",
     autoArchiveSweepInterval: options.autoArchiveSweepInterval ?? null,
     autoArchiveSettingsPath:
       options.autoArchiveSettingsPath ??

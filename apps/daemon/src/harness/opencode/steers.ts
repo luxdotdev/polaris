@@ -14,6 +14,8 @@ interface Waiting {
   readonly attachments: ReadonlyArray<Attachment>;
   /** The id `recallSteer` names it by, when the Engine gave one. */
   readonly steerId: string | undefined;
+  /** When it was sent: its place in the Turn if OpenCode never says it was delivered. */
+  readonly sentAt: string;
 }
 
 /** What OpenCode's inbox events tell the session about one of its items. */
@@ -28,7 +30,11 @@ export class OpenCodeSteers implements InboxWatcher {
   /** Recalls waiting to hear what became of an inbox item: true when it was cancelled. */
   private readonly watchers = new Map<string, (withdrawn: boolean) => void>();
 
-  constructor(private readonly emit: (event: HarnessEvent) => void) {}
+  /** `emit` stamps the item as starting now; `emitStamped` keeps the stamp it carries. */
+  constructor(
+    private readonly emit: (event: HarnessEvent) => void,
+    private readonly emitStamped: (event: HarnessEvent) => void
+  ) {}
 
   sent(inboxId: string, steer: Waiting) {
     this.waiting.set(inboxId, steer);
@@ -57,7 +63,7 @@ export class OpenCodeSteers implements InboxWatcher {
   readonly delivered = (inboxId: string) => {
     const steer = this.waiting.get(inboxId);
 
-    if (steer !== undefined) this.land(inboxId, steer);
+    if (steer !== undefined) this.emit(this.landed(inboxId, steer));
     this.settle(inboxId, false);
   };
 
@@ -66,19 +72,25 @@ export class OpenCodeSteers implements InboxWatcher {
     this.settle(inboxId, true);
   };
 
-  /** The Turn ended: a steer OpenCode never reported delivered was read last, and shows. */
+  /**
+   * The Turn ended: a steer OpenCode never reported delivered shows after all, placed where it
+   * was sent, so the reply that answered it doesn't sort before it.
+   */
   end() {
-    for (const [inboxId, steer] of this.waiting) this.land(inboxId, steer);
+    for (const [inboxId, steer] of this.waiting) {
+      const event = this.landed(inboxId, steer);
+
+      this.emitStamped({ ...event, item: { ...event.item, startedAt: steer.sentAt } });
+    }
   }
 
-  private land(inboxId: string, steer: Waiting) {
+  private landed(inboxId: string, steer: Waiting) {
     this.waiting.delete(inboxId);
-    this.emit(
-      HarnessEvent.ItemCompleted({
-        turnId: steer.turnId,
-        item: steerItem(`steer:${inboxId}`, steer.text, steer.attachments),
-      })
-    );
+
+    return HarnessEvent.ItemCompleted({
+      turnId: steer.turnId,
+      item: steerItem(`steer:${inboxId}`, steer.text, steer.attachments),
+    });
   }
 
   private settle(inboxId: string, withdrawn: boolean) {

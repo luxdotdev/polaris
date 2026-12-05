@@ -69,7 +69,7 @@ export class FakeClaude {
   backgroundReply: boolean | Error = true;
   /** `cancel_async_message` uuids, and what the fake answers (false: already dequeued). */
   readonly cancelledMessages: Array<string> = [];
-  cancelReply: boolean | Error = true;
+  cancelReply: boolean | Error | Promise<boolean> = true;
   closed = false;
   /** How often the driver asked `get_usage`, and what the fake answers (a reply or a failure). */
   usageCalls = 0;

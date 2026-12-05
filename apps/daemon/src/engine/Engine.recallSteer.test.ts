@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Command, type CommandId, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import { type Duration, Effect, Predicate } from "effect";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
@@ -29,7 +29,8 @@ const send = (command: Command, commandId: CommandId = cid()) =>
 const run = <A, E>(
   driver: FakeDriver,
   state: "idle" | "working",
-  program: (sessionId: SessionId, cwd: string) => Effect.Effect<A, E, Engine | EventStore>
+  program: (sessionId: SessionId, cwd: string) => Effect.Effect<A, E, Engine | EventStore>,
+  steerRecallTimeout: Duration.Input = "3 seconds"
 ) => {
   const sessionId = SessionId.make(`s-recall-${driver.driver.kind}`);
 
@@ -37,6 +38,7 @@ const run = <A, E>(
     filename: join(tempDir(), "state.sqlite"),
     fakes: makeFakes(),
     drivers: [driver],
+    steerRecallTimeout,
   });
 
   return Effect.runPromise(
@@ -166,4 +168,29 @@ test("a recall with no Turn in flight is refused", async () => {
   );
 
   expect(reason).toBe("there is no Turn in flight to recall a steer from");
+});
+
+test("a Harness that never answers a recall is given up on: taken in, and the session takes an Interrupt", async () => {
+  const driver = makeFakeDriver("claude", { steer: true, recallSteer: () => Effect.never });
+
+  await run(
+    driver,
+    "working",
+    (sessionId) =>
+      Effect.gen(function* () {
+        const steerId = cid("steer");
+
+        yield* send(Command.cases.Steer.make({ sessionId, text: "use tabs" }), steerId);
+        const answer = yield* send(Command.cases.RecallSteer.make({ sessionId, steerId }));
+        const harness = driver.latest(sessionId)!;
+
+        expect(answer.recall).toBe("taken-in");
+        expect(harness.recalls).toEqual([steerId]);
+
+        // The recall let go of the session's reactor lock.
+        yield* send(Command.cases.Interrupt.make({ sessionId }));
+        yield* waitUntil(() => harness.interrupts === 1, 2000, "the Interrupt");
+      }),
+    "40 millis"
+  );
 });
