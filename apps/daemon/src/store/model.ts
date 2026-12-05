@@ -554,6 +554,12 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
       // Only for the latest Turn: one that arrives after a newer Turn started is already stale.
       lastTurn(r)?.id === event.reply.turnId ? { session: { suggestedReply: event.reply } } : {}
     ),
+  // Asides don't change the session's record; the session snapshot folds them (`foldAsideEvent`).
+  AsideAsked: () => keep,
+  AsideAnswered: () => keep,
+  AsideFailed: () => keep,
+  AsideStopped: () => keep,
+  AsideCleared: () => keep,
   /** Only Clients act on these; the read model keeps nothing. */
   SessionBackgroundCommandFailed:
     () =>

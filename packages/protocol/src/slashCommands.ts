@@ -40,6 +40,8 @@ export const PolarisAction = Schema.Literals([
   "diff",
   /** Open Settings → Usage (`/usage`, `/cost`). */
   "usage",
+  /** Ask in the session's Aside (`/btw <question>`): `aside.ask` with what follows the name. */
+  "aside",
 ]);
 
 export type PolarisAction = typeof PolarisAction.Type;

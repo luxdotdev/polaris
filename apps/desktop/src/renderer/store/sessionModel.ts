@@ -416,6 +416,12 @@ const fold = (event: DomainEvent): Fold =>
       VulnerabilityFixed: () => same,
       VulnerabilitiesMerged: () => same,
       // Comments (ADR 0113) fold in `applyEnvelope` (`sessionComments.ts`).
+      // Asides are folded once the Desktop App announces `session.asides` (ENG-1201).
+      AsideAsked: () => same,
+      AsideAnswered: () => same,
+      AsideFailed: () => same,
+      AsideStopped: () => same,
+      AsideCleared: () => same,
       CommentAdded: () => same,
       CommentEdited: () => same,
       CommentResolved: () => same,
@@ -622,6 +628,7 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
         onHolder(model, turnId, subagentId, (view) =>
           withLive(view, progress.id, { ...liveOf(view, progress.id), item: progress })
         ),
+      AsideDelta: (): SessionModel => model,
       Synchronized: (): SessionModel => ({ ...model, synchronized: true }),
     })
   );

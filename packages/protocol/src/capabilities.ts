@@ -254,6 +254,11 @@ export const Capability = Schema.Literals([
    * `sessions.setSuggestedReplies`, `SessionReplySuggested` and `AgentSession.suggestedReply`.
    */
   "sessions.suggested-replies",
+  /**
+   * Asides (`aside.ts`): `aside.ask`, `aside.stop`, `aside.clear`, the `Aside*` events, the session
+   * snapshot's `asides` and `AsideDelta`. Needed on both sides: a Client without it is sent none.
+   */
+  "session.asides",
   /** `sessions.visuals` and `sessions.setVisuals`: the Visuals setting (`visuals.ts`). */
   "sessions.visuals",
   /** `continuity.watch`, `continuity.markRead`, `continuity.saveDraft`: read position and drafts. */

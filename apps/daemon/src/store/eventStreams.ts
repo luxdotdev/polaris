@@ -97,6 +97,11 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     SessionContextUsed: bySessionId,
     SessionCompacted: bySessionId,
     SessionReplySuggested: bySessionId,
+    AsideAsked: bySessionId,
+    AsideAnswered: bySessionId,
+    AsideFailed: bySessionId,
+    AsideStopped: bySessionId,
+    AsideCleared: bySessionId,
     SessionNotified: bySessionId,
     SessionBackgroundTasksChanged: bySessionId,
     SessionBackgroundCommandFailed: bySessionId,
@@ -151,6 +156,11 @@ export const sessionOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
   "CheckpointRecorded",
   "SessionContextUsed",
   "SessionCompacted",
+  "AsideAsked",
+  "AsideAnswered",
+  "AsideFailed",
+  "AsideStopped",
+  "AsideCleared",
 ];
 
 /**

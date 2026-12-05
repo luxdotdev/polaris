@@ -155,6 +155,7 @@ const markSession = (item: SessionStreamItem): SequenceMark =>
     Synchronized: (synced) => ({ kind: "synchronized", sequence: synced.sequence }),
     Delta: () => ({ kind: "ephemeral" }),
     ItemProgress: () => ({ kind: "ephemeral" }),
+    AsideDelta: () => ({ kind: "ephemeral" }),
   });
 
 type Snapshot = Extract<HostStreamItem | SessionStreamItem, { readonly _tag: "Snapshot" }>;

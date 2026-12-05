@@ -258,6 +258,8 @@ export const applySessionItem = (
           : appendText(turnId, itemId, text)(state),
       ItemProgress: ({ turnId, item, subagentId }) =>
         state === null || subagentId !== null ? state : progress(turnId, item)(state),
+      // Sent only to Clients that announced `session.asides`.
+      AsideDelta: () => state,
       Synchronized: ({ sequence }) =>
         state === null ? null : { ...state, sequence, synchronized: true },
     })

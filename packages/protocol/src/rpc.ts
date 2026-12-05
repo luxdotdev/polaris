@@ -76,6 +76,8 @@ import { ExtensionRpcs, GrantGate, NotGranted } from "./extensions.ts";
 import { gateUserRpcs, UserAccessGate } from "./userAccess.ts";
 import { UserAccessRpcs } from "./userAccessEnrolment.ts";
 import { RemoteAccessRpcs } from "./remoteAccess.ts";
+import { Aside, AsideRpcs } from "./aside.ts";
+import { SessionTerminalCommand } from "./sessionTerminal.ts";
 import { Comment } from "./comments.ts";
 import { QueuedTurn } from "./queuedTurns.ts";
 import { ShareRpcs } from "./shares.ts";
@@ -90,6 +92,8 @@ import { SimulatorRpcs } from "./simulator.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { Hello } from "./hello.ts";
 import {
+  AsideEntryId,
+  AsideId,
   AttachmentId,
   BlobId,
   CommandId,
@@ -203,6 +207,8 @@ export const SessionStreamItem = Schema.TaggedUnion({
     comments: optionalArray(Comment),
     /** The session's queue, in order (capability `session.queued-turns`). */
     queuedTurns: optionalArray(QueuedTurn),
+    /** The session's Asides, oldest first; at most the last is open (capability `session.asides`). */
+    asides: optionalArray(Aside),
   },
   Event: { envelope: EventEnvelope },
   /** Ephemeral live output for an item still in progress. Not persisted, not sequenced. */
@@ -224,6 +230,13 @@ export const SessionStreamItem = Schema.TaggedUnion({
    * mid-Turn sees them too.
    */
   ItemProgress: { turnId: TurnId, item: TurnItem, subagentId: addedNullable(SubagentId) },
+  /**
+   * Answer text for an Aside entry still `answering`, appended to `AsideEntry.answer`. Like
+   * `Delta`: live-only, not persisted, not sequenced; the entry's `AsideAnswered`, `AsideFailed`
+   * or `AsideStopped` carries the whole text. Right after `Synchronized` the Daemon sends the text
+   * so far of an entry still answering. Sent only to Clients that announced `session.asides`.
+   */
+  AsideDelta: { asideId: AsideId, entryId: AsideEntryId, text: Schema.String },
   Synchronized: { sequence: Sequence },
 });
 
@@ -240,27 +253,6 @@ export const SubscribeSession = Rpc.make("subscribeSession", {
   error: NotFound,
   stream: true,
 }).annotate(CommandAnnotation, CommandBindings.sessionCommands);
-
-/** How to launch a Harness's own terminal UI for a session that is In Terminal. */
-export class TerminalLaunch extends Schema.Class<TerminalLaunch>("TerminalLaunch")({
-  /** Pass to `terminal.open` as `argv`. */
-  argv: Schema.Array(Schema.String),
-  /** The session's working directory; pass to `terminal.open` as `cwd`. */
-  cwd: Schema.String,
-  /** Variables to set on top of the login environment; often empty. */
-  env: Schema.Record(Schema.String, Schema.String),
-}) {}
-
-/**
- * The terminal UI command for "Open in terminal". Null until the session is
- * In Terminal and the Harness has produced its command (shortly after the
- * `OpenInTerminal` ack), and again after `ReturnFromTerminal`.
- */
-export const SessionTerminalCommand = Rpc.make("session.terminalCommand", {
-  payload: { sessionId: SessionId },
-  success: Schema.NullOr(TerminalLaunch),
-  error: NotFound,
-});
 
 // ── Harnesses ───────────────────────────────────────────────────────────────
 
@@ -791,7 +783,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(ConstellationHostRpcs, ResourceRpcs, EditorFileRpcs, SessionStartRpcs)
   .merge(LanguageRpcs, PredictionRpcs, SessionTurnRpcs)
   .merge(AutoArchiveRpcs, IdleCompactionRpcs, ContinuityRpcs, PresenceRpcs, HostStatsRpcs)
-  .merge(VisualsRpcs, SuggestedReplyRpcs, InspectionRpcs, ClientSettingsRpcs)
+  .merge(VisualsRpcs, SuggestedReplyRpcs, InspectionRpcs, ClientSettingsRpcs, AsideRpcs)
   .merge(GitWriteRpcs, GitWatchRpcs, GitLogRpcs, CommitMessageRpcs, OriginRpcs)
   .merge(ExtensionRpcs, RemoteAccessRpcs, LinkedDeviceRpcs, VoiceRpcs, RestartRpcs)
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
