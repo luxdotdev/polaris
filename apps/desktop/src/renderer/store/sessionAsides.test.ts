@@ -107,6 +107,27 @@ describe("a session's Aside in the renderer", () => {
     expect(entryOf(model)?.answer).toBe("So far");
   });
 
+  test("a resubscribe drops the live text held before, so the Daemon's text so far never doubles", () => {
+    const open = Aside.make({
+      id: asideId,
+      sessionId,
+      openedAt: at,
+      clearedAt: null,
+      entries: [answering],
+    });
+
+    const before = applySessionItems(emptySessionModel, [snapshot([open]), delta("Because ")]);
+
+    const after = applySessionItems(before, [
+      snapshot([open]),
+      SessionStreamItem.cases.Synchronized.make({ sequence: seq(1) }),
+      delta("Because the socket"),
+      delta(" drops."),
+    ]);
+
+    expect(entryOf(after)?.answer).toBe("Because the socket drops.");
+  });
+
   test("a delta for an entry the model doesn't know changes nothing", () => {
     const model = applySessionItems(emptySessionModel, [snapshot([]), asked]);
 
