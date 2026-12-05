@@ -180,14 +180,6 @@ const SECRET_ENDINGS: ReadonlyArray<
 
 const endingOf = (summary: string) => SECRET_ENDINGS.find(([prefix]) => summary.startsWith(prefix));
 
-/** A `request_secret` call's label, running or finished; null for any other call or no label. */
-export const secretLabel = (item: ToolCallItem): string | null => {
-  if (polarisTool(item.name) !== "request_secret") return null;
-  const { label = "" } = decodeInput(RequestSecretInput, item);
-
-  return label === "" ? null : label;
-};
-
 /**
  * A finished `request_secret` call's label and how it ended, read from Polaris's reply, so a
  * Secret Request's answered state outlives the feed that saw it (ENG-631); null otherwise.

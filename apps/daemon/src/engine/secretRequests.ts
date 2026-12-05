@@ -29,6 +29,7 @@ import { type SessionSecretFiles, sessionSecretFiles } from "../secrets/sessionF
 import type { ServiceError } from "../services.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { secretCall } from "./secretCall.ts";
 import { SecretOutcome, type SecretRequestInput, TIMED_OUT } from "../secrets/requests.ts";
 
 export { SecretOutcome, type SecretRequestInput } from "../secrets/requests.ts";
@@ -94,6 +95,8 @@ const make = (
 ): SecretRequests["Service"] => {
   /** Open requests and the file each one's value goes to. */
   const open = new Map<RequestId, { readonly sessionId: SessionId; readonly path: string }>();
+  /** The call each open request names, so a second request with the same arguments takes another. */
+  const calls = new Map<RequestId, string>();
 
   const pending = (sessionId: SessionId, requestId: RequestId) =>
     Effect.map(
@@ -148,6 +151,14 @@ const make = (
     const turn = workingTurn(record);
 
     if (turn === undefined) return SecretOutcome.NoTurn();
+
+    const asking = yield* secretCall(
+      () => rt.progress.get(sessionId),
+      input.call,
+      () => new Set(calls.values())
+    );
+
+    if (asking.callId !== null) calls.set(requestId, asking.callId);
     const openedAt = yield* rt.now;
 
     const opened = yield* rt.signal(sessionId, {
@@ -163,6 +174,8 @@ const make = (
         questions: [],
         placeholder: input.placeholder,
         expiresAt: new Date(Date.parse(openedAt) + input.timeoutMs).toISOString(),
+        callId: asking.callId,
+        subagentId: asking.subagentId,
         openedAt,
       }),
     });
@@ -201,7 +214,12 @@ const make = (
           Effect.tap((outcome) =>
             Predicate.isTagged(outcome, "Saved") ? Effect.void : files.discard(path)
           ),
-          Effect.ensuring(Effect.sync(() => open.delete(requestId)))
+          Effect.ensuring(
+            Effect.sync(() => {
+              open.delete(requestId);
+              calls.delete(requestId);
+            })
+          )
         );
       }),
     provide: Effect.fn("SecretRequests.provide")(

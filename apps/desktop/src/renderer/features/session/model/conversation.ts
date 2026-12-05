@@ -344,24 +344,26 @@ const approvalRow = (
 
 type ApprovalRow = Extract<Row, { readonly kind: "approval" }>;
 
-const entryItemIds = (entry: Entry): ReadonlyArray<string> => {
+const entryAnchors = (entry: Entry): ReadonlyArray<string> => {
   switch (entry.kind) {
     case "item":
       return [entry.item.id];
     case "run":
     case "desktop":
       return entry.items.map((item) => item.id);
+    case "subagent":
+      return [entry.card.id];
     default:
       return [];
   }
 };
 
-/** Each item id's row, built once per Turn that has a card to place. */
+/** Each item's row, and each Subagent's, built once per Turn that has a card to place. */
 const itemRows = (rows: ReadonlyArray<Row>) => {
   const at = new Map<string, number>();
 
   rows.forEach((row, n) => {
-    if (row.kind === "item") for (const id of entryItemIds(row.entry)) at.set(id, n);
+    if (row.kind === "item") for (const id of entryAnchors(row.entry)) at.set(id, n);
   });
 
   return at;

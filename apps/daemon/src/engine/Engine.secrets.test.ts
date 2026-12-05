@@ -10,10 +10,21 @@ import {
   type RequestId,
   SessionId,
   SessionPlacement,
+  SubagentId,
   ShareId,
   TurnItem,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Option, Predicate, Redacted, type Scope, Stream } from "effect";
+import {
+  Effect,
+  Fiber,
+  type Layer,
+  Option,
+  Predicate,
+  Redacted,
+  type Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -72,24 +83,64 @@ const startWorking = (sessionId: SessionId) =>
     yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
   });
 
-/** Starts a Secret Request in the background; resolves with its id once it is pending. */
-const ask = (sessionId: SessionId, timeoutMs = 60_000) =>
+type Driver = ReturnType<typeof makeFakeDriver>;
+
+const ASKED = { label: "Tailscale key", reason: "For test VMs" };
+
+/** Reports a running `request_secret` call, as a Harness does before its MCP call arrives. */
+const running = (
+  driver: Driver,
+  sessionId: SessionId,
+  id: string,
+  input: Schema.Json = ASKED,
+  subagentId: SubagentId | null = null
+) => {
+  const harness = driver.latest(sessionId)!;
+
+  const item = TurnItem.cases.ToolCall.make({
+    id,
+    startedAt: null,
+    name: "polaris.request_secret",
+    input,
+    output: null,
+    status: "running",
+  });
+
+  const turnId = harness.turns[0]!.turnId;
+
+  harness.emit(
+    subagentId === null
+      ? HarnessEvent.ItemUpdated({ turnId, item })
+      : HarnessEvent.ItemUpdated({ turnId, item, subagentId })
+  );
+};
+
+/** Starts a Secret Request in the background; resolves with it once it is pending. */
+const askFor = (
+  sessionId: SessionId,
+  call: { readonly id: string | null; readonly arguments: Schema.Json },
+  timeoutMs = 60_000
+) =>
   Effect.gen(function* () {
     const engine = yield* Engine;
+    const before = (yield* waitFor(() => true)).sessions.get(sessionId)?.pending.size ?? 0;
 
     const fiber = yield* engine
-      .requestSecret(sessionId, {
-        label: "Tailscale key",
-        reason: "For test VMs",
-        placeholder: null,
-        timeoutMs,
-      })
+      .requestSecret(sessionId, { ...ASKED, placeholder: null, timeoutMs, call })
       .pipe(Effect.forkScoped);
 
-    const model = yield* waitFor((m) => (m.sessions.get(sessionId)?.pending.size ?? 0) > 0);
-    const request = [...model.sessions.get(sessionId)!.pending.values()][0]!;
+    const model = yield* waitFor((m) => (m.sessions.get(sessionId)?.pending.size ?? 0) > before);
+    const request = [...model.sessions.get(sessionId)!.pending.values()].at(-1)!;
 
     return { fiber, requestId: request.id, request };
+  });
+
+/** A Secret Request from its running call, found by its arguments. */
+const ask = (driver: Driver, sessionId: SessionId, timeoutMs = 60_000) =>
+  Effect.suspend(() => {
+    running(driver, sessionId, `call-${crypto.randomUUID()}`);
+
+    return askFor(sessionId, { id: null, arguments: ASKED }, timeoutMs);
   });
 
 const respond = (sessionId: SessionId, requestId: RequestId, decision: ApprovalDecision) =>
@@ -112,14 +163,14 @@ const loggedPayloads = (filename: string) => {
 
 describe("Secret Requests", () => {
   test("a provided secret lands in a file the agent is told about, and never in the log", async () => {
-    const { layer, filename } = setup();
+    const { layer, filename, driver } = setup();
     const S = SessionId.make("secret-saved");
 
     const outcome = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId, request } = yield* ask(S);
+        const { fiber, requestId, request } = yield* ask(driver, S);
         expect(request.kind).toBe("secret");
         expect((yield* waitFor(() => true)).sessions.get(S)?.session.state).toBe("needs-you");
 
@@ -135,14 +186,14 @@ describe("Secret Requests", () => {
   });
 
   test("a decline tells the agent", async () => {
-    const { layer } = setup();
+    const { layer, driver } = setup();
     const S = SessionId.make("secret-declined");
 
     const outcome = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S);
+        const { fiber, requestId } = yield* ask(driver, S);
         yield* respond(S, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
 
         return yield* Fiber.join(fiber);
@@ -153,14 +204,14 @@ describe("Secret Requests", () => {
   });
 
   test("a declined request stores nothing, even when a value arrives after", async () => {
-    const { layer, filename } = setup();
+    const { layer, filename, driver } = setup();
     const S = SessionId.make("secret-declined-empty");
 
     const late = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S);
+        const { fiber, requestId } = yield* ask(driver, S);
         yield* respond(S, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
         yield* Fiber.join(fiber);
 
@@ -177,14 +228,14 @@ describe("Secret Requests", () => {
   });
 
   test("an unanswered request times out, is withdrawn, and the session goes back to work", async () => {
-    const { layer } = setup();
+    const { layer, driver } = setup();
     const S = SessionId.make("secret-timeout");
 
     const [outcome, state, late] = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S, 50);
+        const { fiber, requestId } = yield* ask(driver, S, 50);
         const outcome = yield* Fiber.join(fiber);
         const model = yield* waitFor(() => true);
 
@@ -202,14 +253,14 @@ describe("Secret Requests", () => {
   });
 
   test("a Client can't answer a Secret Request with Allow, or claim Provided without a value", async () => {
-    const { layer } = setup();
+    const { layer, driver } = setup();
     const S = SessionId.make("secret-refused");
 
     const [allow, provided, stillPending] = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { requestId } = yield* ask(S);
+        const { requestId } = yield* ask(driver, S);
 
         const allow = yield* respond(
           S,
@@ -235,7 +286,7 @@ describe("Secret Requests", () => {
   });
 
   test("a Teammate can't answer a Secret Request, not even to decline it", async () => {
-    const { layer } = setup();
+    const { layer, driver } = setup();
     const S = SessionId.make("secret-teammate");
 
     const teammate = Actor.cases.Teammate.make({
@@ -248,7 +299,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { requestId } = yield* ask(S);
+        const { requestId } = yield* ask(driver, S);
 
         const declined = yield* Effect.flatMap(Engine, (engine) =>
           engine.dispatch({
@@ -281,7 +332,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S);
+        const { fiber, requestId } = yield* ask(driver, S);
         yield* respond(S, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
         yield* Fiber.join(fiber);
       })
@@ -298,7 +349,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S);
+        const { fiber, requestId } = yield* ask(driver, S);
         yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
         yield* Fiber.join(fiber);
         const harness = driver.latest(S)!;
@@ -327,14 +378,14 @@ describe("Secret Requests", () => {
   });
 
   test("a Client without approval.secret is never sent a Secret Request", async () => {
-    const { layer } = setup();
+    const { layer, driver } = setup();
     const S = SessionId.make("secret-gated");
 
     const [older, newer] = await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        yield* ask(S);
+        yield* ask(driver, S);
         const engine = yield* Engine;
 
         const snapshot = (capabilities: ReadonlyArray<"approval.secret">) =>
@@ -366,7 +417,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(S);
+        const { fiber, requestId } = yield* ask(driver, S);
         yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
         const outcome = yield* Fiber.join(fiber);
         const harness = driver.latest(S)!;
@@ -391,5 +442,50 @@ describe("Secret Requests", () => {
     );
 
     expect(existsSync(file)).toBe(false);
+  });
+
+  describe("a Secret Request names the call that asked (ENG-1141)", () => {
+    test("found by its arguments, in any key order; the same arguments twice name each call once", async () => {
+      const { layer, driver } = setup();
+      const S = SessionId.make("secret-call-arguments");
+
+      const named = await run(
+        layer,
+        Effect.gen(function* () {
+          yield* startWorking(S);
+          running(driver, S, "other", { label: "GitHub token", reason: "For gh" });
+          running(driver, S, "first", { reason: ASKED.reason, label: ASKED.label });
+          running(driver, S, "second", ASKED);
+          const one = yield* askFor(S, { id: null, arguments: ASKED });
+          const two = yield* askFor(S, { id: null, arguments: ASKED });
+
+          return [one.request.callId, two.request.callId];
+        })
+      );
+
+      expect(named).toEqual(["first", "second"]);
+    });
+
+    test("Claude Code's id names it, and a Subagent's call carries its Subagent", async () => {
+      const { layer, driver } = setup();
+      const S = SessionId.make("secret-call-id");
+      const subagent = SubagentId.make("toolu_agent");
+
+      const request = await run(
+        layer,
+        Effect.gen(function* () {
+          yield* startWorking(S);
+          running(driver, S, "toolu_a", ASKED);
+          running(driver, S, "toolu_b", ASKED, subagent);
+
+          return (yield* askFor(S, { id: "toolu_b", arguments: ASKED })).request;
+        })
+      );
+
+      expect({ callId: request.callId, subagentId: request.subagentId }).toEqual({
+        callId: "toolu_b",
+        subagentId: subagent,
+      });
+    });
   });
 });

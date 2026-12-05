@@ -74,13 +74,22 @@ export interface McpToolResult {
   readonly _meta?: { readonly [key: string]: typeof Schema.Json.Type };
 }
 
+/** A `tools/call`'s `_meta` as the Harness sent it (Claude Code's `claudecode/toolUseId`). */
+export const McpCallMeta = Schema.Record(Schema.String, Schema.Json);
+
+export type McpCallMeta = typeof McpCallMeta.Type;
+
 export interface BoundTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: ReturnType<typeof Schema.toJsonSchemaDocument>["schema"];
   /** Flat object projection for SDKs that cannot accept a top-level union. The handler validates each verb. */
   readonly sdkInputSchema?: ReturnType<typeof Schema.toJsonSchemaDocument>["schema"];
-  readonly call: (input: typeof Schema.Json.Type, signal?: AbortSignal) => Promise<McpToolResult>;
+  readonly call: (
+    input: typeof Schema.Json.Type,
+    signal?: AbortSignal,
+    meta?: McpCallMeta
+  ) => Promise<McpToolResult>;
   /** MCP tool annotations; `readOnlyHint` lets a Harness run the tool unasked, in plan mode too. */
   readonly annotations?: {
     readonly readOnlyHint?: boolean;
