@@ -153,7 +153,7 @@ test("a stable listener moves off a port another process holds, and keeps the ne
   const root = newTempDir("polaris-mcp-port-", { short: true });
 
   const listen = Effect.scoped(
-    Effect.map(mcpHttp(fakeCommands().commands, "stable"), (e) => e.origin)
+    Effect.map(mcpHttp(fakeCommands().commands, { patience: 0 }), (e) => e.origin)
   );
 
   const port = (origin: string) => Number(new URL(origin).port);
