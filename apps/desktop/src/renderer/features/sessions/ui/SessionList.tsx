@@ -7,6 +7,7 @@ import { SectionHeader } from "@polaris/ui";
 import { useMemo } from "react";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { SessionRow, WorktreeRows } from "../../../shell/sidebar/SessionRow.tsx";
+import { inboxKey, useQuietSessions } from "../../needs-you/index.ts";
 import type { HostModel, SessionEntry } from "../../../store/hostModel.ts";
 import {
   lookupIn,
@@ -16,7 +17,7 @@ import {
   type WorkerLookup,
 } from "../model/leadGroups.ts";
 import { sectionsOf } from "../model/sections.ts";
-import { byTier, groupTierOf, tierOf } from "../model/tiers.ts";
+import { byTier, groupTierOf, type Tier, tierOf } from "../model/tiers.ts";
 import { useConstellations } from "../source.ts";
 import { ArchivedGroup } from "./Archived.tsx";
 import { LeadGroup } from "./LeadGroup.tsx";
@@ -60,8 +61,13 @@ type Item = ReturnType<typeof sidebarItems>["items"][number];
 
 const entryOf = (item: Item) => (item.kind === "lead" ? item.group.lead : item.entry);
 
-const itemTier = (item: Item) =>
-  item.kind === "lead" ? groupTierOf(item.group) : tierOf(item.entry);
+/** Constellation items are never dismissed, so only a plain session reads `quiet`. */
+const itemTierIn =
+  (hostKey: string, quiet: ReadonlySet<string>) =>
+  (item: Item): Tier =>
+    item.kind === "lead"
+      ? groupTierOf(item.group)
+      : tierOf(item.entry, quiet.has(inboxKey(hostKey, item.entry.session.id)));
 
 const itemKey = (item: Item) =>
   item.kind === "lead" ? item.group.key : `${item.entry.session.id}`;
@@ -101,6 +107,8 @@ export const SessionList = ({
   const lookup = useWorkerLookup();
   const setups = useSetupLookup();
   const sort = useNav((s) => s.sessionSort);
+  const quiet = useQuietSessions();
+  const itemTier = useMemo(() => itemTierIn(hostKey, quiet), [hostKey, quiet]);
 
   const { pinned, sessions, reviews } = useMemo(
     () => sectionsOf(sidebarItems({ hostKey, entries, views, lookup, setups }).items, entryOf),

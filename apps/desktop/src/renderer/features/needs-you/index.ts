@@ -12,6 +12,6 @@ export { NeedsYouPublisher } from "./ui/Publisher.tsx";
 
 export { onNeedsYouEvent } from "./bridge.ts";
 
-export { buildInbox, type Inbox } from "./model/inbox.ts";
+export { buildInbox, type Inbox, inboxKey } from "./model/inbox.ts";
 
 export { useDismissAll, useNeedsYouCount, useQuietSessions } from "./hooks.ts";
