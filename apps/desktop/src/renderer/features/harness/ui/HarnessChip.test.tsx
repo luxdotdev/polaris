@@ -12,6 +12,7 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
+import type { HarnessOption } from "../model/options.ts";
 import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
@@ -61,10 +62,34 @@ interface Mount {
   readonly access: AccessData;
   readonly model: string | null;
   readonly fastAvailable?: boolean;
+  /** Mounts the Harness switch with these Harnesses ready on the Host. */
+  readonly switchable?: {
+    readonly ready: ReadonlyArray<HarnessKind>;
+    readonly can?: (option: HarnessOption) => boolean;
+  };
 }
 
+const ready = (harness: HarnessKind) => ({
+  harness,
+  status: "ready",
+  version: "1.5.21",
+  minVersion: "1.0.0",
+  signInKind: null,
+  olderThanTested: null,
+  detail: null,
+  signInArgv: null,
+  permissionModes: ["supervised"],
+});
+
 /** The picker on a fresh Host (the Models listing is cached per Host), its card open. */
-const mount = async ({ harness, models, access, model, fastAvailable = false }: Mount) => {
+const mount = async ({
+  harness,
+  models,
+  access,
+  model,
+  fastAvailable = false,
+  switchable,
+}: Mount) => {
   hosts += 1;
   const hostKey = `picker-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -81,7 +106,19 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
     fetchedAt: "2026-12-04T00:00:00.000Z",
   });
 
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: [hostView(hostKey)] }));
+  if (switchable !== undefined)
+    bridge.answerOk("harness.availability", {
+      harnesses: switchable.ready.map(ready),
+      checkedAt: "2026-12-04T00:00:00.000Z",
+    });
+
+  const view = hostView(hostKey);
+  const capabilities = switchable === undefined ? [] : ["harness.availability"];
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: [{ ...view, status: { ...view.status, capabilities } }],
+  }));
 
   const connection: Connection = {
     store,
@@ -106,6 +143,11 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
           effort={null}
           fastAvailable={fastAvailable}
           onModel={(choice) => picked.push(choice)}
+          harnesses={
+            switchable === undefined
+              ? undefined
+              : { onPick: () => undefined, verb: (o) => `Use ${o.name}`, can: switchable.can }
+          }
         />
       </TooltipProvider>
     </AppProvider>
@@ -301,4 +343,27 @@ test("a session on Daybreak Blue the catalog leaves out can't send it again thro
   expect(screen.queryByTestId("fast-mode-toggle")).toBeNull();
   open(screen);
   expect(picked).toEqual([]);
+});
+
+test("a surface that runs only some Harnesses lists only those in its switch (ENG-1159)", async () => {
+  const shownHarnesses = async (can?: (option: HarnessOption) => boolean) => {
+    const { screen } = await mount({
+      harness: "claude",
+      models: CLAUDE,
+      access: CVP_UNKNOWN,
+      model: "opus",
+      switchable: { ready: ["claude", "codex", "antigravity"], can },
+    });
+
+    open(screen);
+    // happy-dom lays nothing out, so all but the current one wait under More.
+    const more = screen.queryByLabelText(/^More harnesses: /)?.getAttribute("aria-label") ?? "";
+
+    cleanup();
+
+    return more;
+  };
+
+  expect(await shownHarnesses()).toBe("More harnesses: Codex, Antigravity CLI");
+  expect(await shownHarnesses((o) => o.kind !== "antigravity")).toBe("More harnesses: Codex");
 });

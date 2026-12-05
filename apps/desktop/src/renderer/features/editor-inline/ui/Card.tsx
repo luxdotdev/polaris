@@ -230,10 +230,8 @@ export const Card = (props: CardProps) => {
               if (isInlineHarness(kind))
                 patchCard(props.id, () => ({ harness: kind, model: null, effort: null }));
             },
-            verb: (option) =>
-              isInlineHarness(option.kind)
-                ? `Use ${option.name}`
-                : `${option.name} can't edit inline`,
+            verb: (option) => `Use ${option.name}`,
+            can: (option) => isInlineHarness(option.kind),
           }}
         />
         <input
