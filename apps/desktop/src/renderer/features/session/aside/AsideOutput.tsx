@@ -23,14 +23,7 @@ import type { SessionAside } from "../../../store/sessionAsides.ts";
 import { useHost, useSession } from "../hooks.ts";
 import { updateDraft, uiKey } from "../state.ts";
 import { Markdown } from "../ui/markdown/index.tsx";
-import {
-  answererNote,
-  type AsideEntryView,
-  asideView,
-  awayText,
-  harnessName,
-  historyTitle,
-} from "./model.ts";
+import { answererNote, type AsideEntryView, asideView, awayText, historyTitle } from "./model.ts";
 import { askAside, type AsideTarget, clearAside, stopAside } from "./requests.ts";
 import { patchAsideUi, useAsideUi } from "./state.ts";
 
@@ -251,11 +244,7 @@ export const AsideOutput = ({
     <div className="flex min-h-0 flex-1 flex-col" data-testid="aside-output">
       <div className="flex h-9 shrink-0 items-center gap-1 px-3">
         {past === null ? (
-          <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
-            {shown === null || sessionHarness === ""
-              ? null
-              : `${harnessName(sessionHarness)} doesn't see this aside`}
-          </span>
+          <span className="flex-1" />
         ) : (
           <>
             <Button variant="ghost" size="sm" onClick={() => patchAsideUi(key, { viewing: null })}>

@@ -28,7 +28,7 @@ export const asideView = (asides: ReadonlyArray<SessionAside>): AsideView => {
   };
 };
 
-export const harnessName = (harness: string) =>
+const harnessName = (harness: string) =>
   isKnownHarness(harness) ? harnessHue(harness).name : harness;
 
 /** "Answered by Codex · gpt-5": said only when the session's own Harness didn't answer. */
