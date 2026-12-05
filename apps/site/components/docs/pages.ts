@@ -15,6 +15,13 @@ export const docGroups: readonly DocGroup[] = [
     title: "Start here",
     pages: [
       {
+        slug: "tour",
+        title: "A day with Polaris",
+        description:
+          "What it is like to run several agents at once: from the morning's first prompt to the last review, at your desk and away from it.",
+        keywords: ["tour", "overview", "workflow", "what is polaris"],
+      },
+      {
         slug: "install",
         title: "Install Polaris",
         description:
@@ -141,7 +148,7 @@ export const docGroups: readonly DocGroup[] = [
     ],
   },
   {
-    title: "Hosts and devices",
+    title: "Hosts",
     pages: [
       {
         slug: "remote-hosts",
@@ -164,18 +171,89 @@ export const docGroups: readonly DocGroup[] = [
           "How the Desktop App updates itself, and how it keeps the daemon on each host up to date.",
         keywords: ["update", "upgrade", "nightly", "channel", "version"],
       },
+    ],
+  },
+  {
+    title: "Mobile App",
+    pages: [
       {
         slug: "mobile",
-        title: "The mobile app",
-        description: "Answer approvals, read agent sessions and start new ones from your iPhone.",
-        keywords: ["iphone", "ios", "link a device", "push", "widget", "live activity"],
+        title: "Polaris on your phone",
+        description:
+          "Your agents keep working while you are away from your desk. The Mobile App keeps you with them.",
+        keywords: ["iphone", "ios", "mobile app", "phone"],
       },
       {
-        slug: "extensions",
-        title: "Raycast, glasses and the SDK",
+        slug: "mobile-link",
+        title: "Link your phone",
+        description: "Pair the Mobile App with your hosts once, through the Polaris Relay.",
+        keywords: ["link a device", "pair", "relay", "qr"],
+      },
+      {
+        slug: "mobile-home",
+        title: "Home and your agent sessions",
+        description: "See every agent across every host at a glance, and read any conversation.",
+        keywords: ["home", "sessions", "inbox", "hosts"],
+      },
+      {
+        slug: "mobile-attention",
+        title: "Answer from anywhere",
         description:
-          "Reach your agent sessions from Raycast, Even Realities G2 glasses, the polaris command or your own code.",
-        keywords: ["raycast", "even g2", "sdk", "cli", "pairing", "tailscale"],
+          "Notifications, approvals, Live Activities and widgets: answer an agent in seconds and put the phone away.",
+        keywords: ["push", "notification", "approve", "widget", "live activity", "lock screen"],
+      },
+      {
+        slug: "mobile-sessions",
+        title: "Start and steer agent sessions",
+        description:
+          "Start new work from the phone, talk to an agent by voice, and send screenshots.",
+        keywords: ["new session", "voice", "dictation", "attachments", "composer"],
+      },
+      {
+        slug: "mobile-review",
+        title: "Review and constellations on the go",
+        description: "Read a diff, accept a claim and follow a constellation from your phone.",
+        keywords: ["review", "diff", "constellation", "accept", "send back"],
+      },
+    ],
+  },
+  {
+    title: "Extensions",
+    pages: [
+      {
+        slug: "extensions",
+        title: "Extensions",
+        description:
+          "Polaris is not only an app. Extensions bring your agents into the tools you already use, and you can build your own.",
+        keywords: ["extensions", "pairing", "grants", "integrations"],
+      },
+      {
+        slug: "raycast",
+        title: "Raycast",
+        description:
+          "Search agent sessions, answer approvals and start new work without leaving the keyboard.",
+        keywords: ["raycast", "launcher", "mac", "shortcuts"],
+      },
+      {
+        slug: "even-g2",
+        title: "Even Realities G2 glasses",
+        description:
+          "See what your agents are doing and answer them by voice, heads-up, with your hands free.",
+        keywords: ["even g2", "glasses", "smart glasses", "voice", "tailscale"],
+      },
+      {
+        slug: "sdk",
+        title: "Build an extension",
+        description:
+          "Write your own extension with @polaris/sdk: pair, follow agent sessions and send commands.",
+        keywords: ["sdk", "@polaris/sdk", "build", "typescript", "quickstart"],
+      },
+      {
+        slug: "sdk-reference",
+        title: "SDK reference",
+        description:
+          "The SDK's transports, feeds, commands, grants and errors, in the Promise and Effect APIs.",
+        keywords: ["sdk", "api", "effect", "promise", "feeds", "commands", "reference"],
       },
     ],
   },

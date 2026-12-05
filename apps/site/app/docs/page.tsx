@@ -14,9 +14,9 @@ export const metadata: Metadata = {
 };
 
 const start = [
+  { slug: "tour", time: "6 min read" },
   { slug: "install", time: "5 min" },
   { slug: "first-session", time: "10 min" },
-  { slug: "how-it-fits", time: "4 min read" },
 ] as const;
 
 /** The docs home (Paper D4): search, three pages to start with, one idea to learn first, and every page. */
