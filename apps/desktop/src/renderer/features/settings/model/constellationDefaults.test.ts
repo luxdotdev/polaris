@@ -73,3 +73,27 @@ test("where the defaults are", () => {
   ]);
   expect(syncLines([])).toEqual([]);
 });
+
+test("the navigator switch is written to the Host, and turning it off is written too", () => {
+  const host = { branchPrefix: "team", defaults: null, backend: null, ui: null, inspector: null };
+  const on = { ...user, navigator: true };
+  const written = withUserDefaults(host, on);
+
+  expect(written.navigator).toBe(true);
+  expect(inSync(written, on)).toBe(true);
+  expect(inSync(written, user)).toBe(false);
+  expect(withUserDefaults(written, user).navigator).toBe(false);
+  expect(inSync(withUserDefaults(written, user), user)).toBe(true);
+  // A Host that never heard of the navigator already matches a user who left it off.
+  expect(
+    inSync(
+      {
+        defaults: null,
+        backend: selectionOf(user.backend),
+        ui: selectionOf(user.ui),
+        inspector: null,
+      },
+      user
+    )
+  ).toBe(true);
+});

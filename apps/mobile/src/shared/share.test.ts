@@ -167,6 +167,10 @@ test.each([
     "A worker's session is shared through its constellation.",
   ],
   [
+    new ShareRefused({ reason: "navigated" }),
+    "A lead with a navigator is shared through its navigator.",
+  ],
+  [
     new ShareRefused({ reason: "issuer-unreachable" }),
     "Mac Studio couldn't reach your Polaris account's server. Try again.",
   ],

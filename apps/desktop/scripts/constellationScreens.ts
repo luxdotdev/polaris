@@ -33,9 +33,12 @@ if (args.includes("--build"))
 const SCENES = new Map([
   ["sidebar", "lead-group"],
   ["sidebar-tree", "lead-group"],
+  ["sidebar-navigator", "navigator-group"],
+  ["sidebar-navigator-decision", "navigator-group"],
   ["focus", "lead-group"],
   ["needs-you", "constellation-needs-you"],
   ["needs-you-setup", "constellation-needs-you"],
+  ["needs-you-navigator", "constellation-needs-you"],
   ["review", "worker-review-action"],
   ["defaults", "constellation-defaults"],
   ["hosts", "host-resources"],
@@ -92,7 +95,7 @@ const daemon = await startDaemon({ home, benchHarness: true });
 
 const app = await electron.launch({
   executablePath: electronBinary(),
-  args: [APP_DIR],
+  args: ["--use-mock-keychain", APP_DIR],
   env: {
     ...process.env,
     POLARIS_DESKTOP_LOCAL_SOCKET: daemon.socketPath,

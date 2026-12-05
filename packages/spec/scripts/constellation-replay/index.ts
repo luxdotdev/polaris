@@ -1,9 +1,12 @@
 import { Predicate, Schema } from "effect";
 import { DomainEvent } from "../../../protocol/src/events.ts";
 import { ConstellationEvent, ResourceEvent } from "../../../protocol/src/constellation/events.ts";
+import { watchTriggered } from "../../../protocol/src/turnTrigger.ts";
 import {
   mapFirstTurn,
   mapGraphEvent,
+  mapLeadTurnEnd,
+  watchTurnKey,
   mapResourceEvent,
   quintText,
   ReplayGroup,
@@ -130,6 +133,20 @@ const recordRemoteTurns = (
   }
 };
 
+/** A Watch Turn that began, in this batch or an earlier one, proves its `NavigatorWatched` started a Turn. */
+const recordWatchTurns = (
+  groups: Map<string, ReplayGroup>,
+  batch: ConstellationTrace["batches"][number]
+) => {
+  for (const event of batch.events) {
+    if (!Predicate.isTagged(event, "TurnStarted") || !watchTriggered(event.turn.trigger)) continue;
+
+    groups
+      .get(`graph:${event.turn.trigger.constellationId}`)
+      ?.watchTurns.add(watchTurnKey(event.turn.id, event.turn.sessionId));
+  }
+};
+
 const attachResource = (
   mapped: Map<ReplayGroup, Array<string>>,
   groups: Map<string, ReplayGroup>,
@@ -160,6 +177,19 @@ const attachFirstTurn = (
   }
 };
 
+const attachLeadTurn = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
+  turn: import("../../../protocol/src/domain.ts").Turn,
+  host: string
+) => {
+  for (const group of groups.values()) {
+    const ended = group.isGraph ? mapLeadTurnEnd(group, turn, host) : [];
+
+    if (ended.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...ended]);
+  }
+};
+
 const mapBatchEvents = (
   groups: Map<string, ReplayGroup>,
   batch: ConstellationTrace["batches"][number],
@@ -183,6 +213,8 @@ const mapBatchEvents = (
       mapped.set(group, items);
     } else if (DomainEvent.guards.TurnStarted(event)) {
       attachFirstTurn(mapped, groups, event.turn, batch.hostId);
+    } else if (DomainEvent.guards.TurnEnded(event)) {
+      attachLeadTurn(mapped, groups, event.turn, batch.hostId);
     } else if (resourceEvent(event)) {
       attachResource(mapped, groups, event, batch.hostId);
     } else if (removedResourceEvent(event)) {
@@ -213,6 +245,7 @@ export const constellationTraceToQuint = (
 
   for (const batch of trace.batches) {
     recordRemoteTurns(groups, batch);
+    recordWatchTurns(groups, batch);
     const mapped = mapBatchEvents(groups, batch, trace.ownerHostId);
 
     attachOutbox(mapped, groups, batch, trace.ownerHostId);

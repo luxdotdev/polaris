@@ -23,6 +23,22 @@ export const windowCover = (map: SceneMap): Cover => {
 };
 
 /**
+ * Where the art lands, in window coordinates, for a scene that places its own background
+ * (the site's skies): `--scene-place-w` wide, aligned by `-ax`/`-ay` and offset by `-ox`/`-oy` (assets.css).
+ */
+export const elementCover = (map: SceneMap, scene: HTMLElement): Cover => {
+  const style = getComputedStyle(scene);
+  const read = (name: string) => inset(style, `--scene-place-${name}`);
+  const width = read("w");
+  const scale = width / map.width;
+  const box = scene.getBoundingClientRect();
+  const x = (scene.clientWidth - width) * read("ax") + read("ox");
+  const y = (scene.clientHeight - map.height * scale) * read("ay") + read("oy");
+
+  return { scale, x: box.left + scene.clientLeft + x, y: box.top + scene.clientTop + y };
+};
+
+/**
  * The scene's art as background size and position for `target`, laid out as the scene's own
  * (pinned to the window). For an element that animates with transforms, which `bg-fixed` can't follow.
  */

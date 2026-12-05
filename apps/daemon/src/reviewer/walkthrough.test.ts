@@ -247,6 +247,7 @@ describe("walkthrough persistence and controls", () => {
         }),
       requestSecret: () => Effect.die("unused"),
       provideSecret: () => Effect.die("unused"),
+      askUser: () => Effect.die("unused"),
       subscribeHost: () => Stream.empty,
       subscribeSession: () => Stream.empty,
       readTurnPage: () => Effect.die("unused"),

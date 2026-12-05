@@ -11,6 +11,7 @@ import {
   type CommandId,
   DomainEvent,
   type EventEnvelope,
+  harnessTriggered,
   type NotFound,
   type SessionId,
   type Turn,
@@ -32,6 +33,7 @@ import { daemonOwned, isComputerUseApproval } from "./session.approvals.ts";
 import { ReviewCheckouts } from "./reviewCheckouts.ts";
 import { DEFAULT_INTERRUPT_GRACE, EngineRuntime, type LiveHarness } from "./runtime.ts";
 import { SecretRequests } from "./secretRequests.ts";
+import { isUserDecision } from "./userDecisions.ts";
 import { noHarness, recordRefusedSteer } from "./steerRefusal.ts";
 import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./backgroundFailure.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -278,7 +280,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       // Polaris opened it, not the Harness: its waiting `request_secret` reads the answer.
-      if (secrets.owns(requestId)) return;
+      if (secrets.owns(requestId) || isUserDecision(requestId)) return;
       const entry = live.get(sessionId);
 
       if (entry === undefined) {
@@ -358,7 +360,7 @@ const make = Effect.gen(function* () {
         const record = committed.before.sessions.get(command.sessionId);
 
         const autonomous = record?.turns.find(
-          (turn) => turn.status === "working" && turn.trigger !== null
+          (turn) => turn.status === "working" && harnessTriggered(turn.trigger)
         );
 
         return autonomous === undefined

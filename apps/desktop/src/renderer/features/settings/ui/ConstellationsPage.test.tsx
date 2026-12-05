@@ -7,12 +7,17 @@ import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { DEFAULT_SESSION_PREFS } from "../../../../shared/sessionPrefs.ts";
+import { settingsStore } from "../store.ts";
 import type { HostResourcesSnapshot, WorkerCap } from "../model/resources.ts";
 import { type ResourcesClient, setResourcesClient } from "../resources.ts";
 import { ConstellationsPage, INSPECTOR_HARNESSES } from "./ConstellationsPage.tsx";
 import { harnessOptions } from "./ReviewerChoice.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  settingsStore.setState({ sessions: DEFAULT_SESSION_PREFS });
+});
 
 const snapshot = (workerCap: WorkerCap): HostResourcesSnapshot => ({
   resources: [],
@@ -143,4 +148,27 @@ test("the inspector's harness choices are the ones that hold it read-only, and o
 
   expect(labels(null)).toEqual(["Automatic", "Claude Code", "Codex"]);
   expect(labels("antigravity")).toContain("Antigravity CLI");
+});
+
+test("the navigator is an experimental switch, off until chosen, saved with the defaults", async () => {
+  fake({});
+  await mount();
+  const card = within(screen.getByTestId("constellation-navigator"));
+
+  expect(card.getByText("Experimental")).not.toBeNull();
+  expect(
+    card.getByText(
+      "The session that starts a constellation watches its lead and brings you only what needs you. Applies when a constellation starts; running ones keep their mode."
+    )
+  ).not.toBeNull();
+
+  const toggle = card.getByRole("switch", { name: /Start constellations with a navigator/ });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+  fireEvent.click(toggle);
+  expect(settingsStore.getState().sessions.constellationDefaults).toMatchObject({
+    backend: DEFAULT_SESSION_PREFS.constellationDefaults.backend,
+    navigator: true,
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
 });

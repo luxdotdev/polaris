@@ -26,14 +26,15 @@ const same = (a: Selection | null | undefined, b: Selection) =>
 const inspectorOf = (user: ConstellationDefaults): Selection | null =>
   user.inspector == null ? null : selectionOf(user.inspector);
 
-/** The Host already holds the user's defaults for both roles and the Inspector. */
+/** The Host already holds the user's defaults for both roles, the Inspector and the Navigator. */
 export const inSync = (host: HostDefaults, user: ConstellationDefaults) => {
   const inspector = inspectorOf(user);
 
   return (
     same(host.backend, selectionOf(user.backend)) &&
     same(host.ui, selectionOf(user.ui)) &&
-    (inspector === null ? host.inspector == null : same(host.inspector, inspector))
+    (inspector === null ? host.inspector == null : same(host.inspector, inspector)) &&
+    (host.navigator === true) === (user.navigator === true)
   );
 };
 
@@ -46,6 +47,7 @@ export const withUserDefaults = (
   backend: selectionOf(user.backend),
   ui: selectionOf(user.ui),
   inspector: inspectorOf(user),
+  navigator: user.navigator === true,
 });
 
 /** What Settings says about one Host's copy. */

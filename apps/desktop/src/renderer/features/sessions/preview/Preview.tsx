@@ -1,7 +1,8 @@
 /**
  * The shell's Constellation parts on fixtures (C1-U2), for screenshots against Paper C1–C5:
  * `#constellations/<scene>` renders the real shell on a stand-in store. Scenes: `sidebar`
- * (C1, the Lead selected), `sidebar-tree` (C1's F tree in view), `focus` (C3, B1 focused), `needs-you` (C5), `review` (C4, B1's claim), and
+ * (C1, the Lead selected), `sidebar-navigator` and `sidebar-navigator-decision` (C1 under its
+ * Navigator, ADR 0124), `needs-you-navigator`, `sidebar-tree` (C1's F tree in view), `focus` (C3, B1 focused), `needs-you` (C5), `review` (C4, B1's claim), and
  * Settings' `defaults`, `hosts` (open a host row) and `usage` (By Constellation).
  */
 import { createRoot } from "react-dom/client";
@@ -32,6 +33,7 @@ import {
   WORKER_B1,
   withSetupFailure,
 } from "./fixtures.ts";
+import { withNavigator } from "./navigatorFixtures.ts";
 
 const UNSUPPORTED = { ok: false, error: { code: "Unsupported", message: "preview" } } as const;
 
@@ -69,7 +71,12 @@ const SETTINGS = new Map<string, SettingsSection>([
 export const mountConstellationsPreview = (root: HTMLElement, hash: string) => {
   const scene = hash.replace(/^#constellations\//, "");
 
-  const setup = scene === "needs-you-setup" ? withSetupFailure() : null;
+  const setup =
+    scene === "needs-you-setup"
+      ? withSetupFailure()
+      : scene.includes("navigator")
+        ? withNavigator(scene === "sidebar-navigator" ? "working" : "needs-you")
+        : null;
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -102,7 +109,7 @@ export const mountConstellationsPreview = (root: HTMLElement, hash: string) => {
       focusTask({ hostKey: "local", leadSessionId: LEAD_SESSION.sessionId, taskId: b1.id });
   }
 
-  if (scene === "needs-you" || scene === "needs-you-setup")
+  if (scene === "needs-you" || scene === "needs-you-setup" || scene === "needs-you-navigator")
     navigation.actions.showSidebar("needs-you");
 
   if (scene === "review") {

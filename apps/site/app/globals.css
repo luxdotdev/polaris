@@ -49,6 +49,16 @@
   --site-hero-shadow: 0 0 0 1px #ffffff1f, 0 40px 120px #000000b3, 0 0 0 10px #bcd3ff0a;
   --site-card-shadow: 0 40px 100px #00000080;
   --site-primary-shadow: 0 0 0 1px #ffffff, 0 10px 30px #00000066;
+  --site-dawn-fade: linear-gradient(
+    to bottom,
+    transparent calc(max(900px, 62.5vw) - 160px),
+    var(--color-site-ground) calc(max(900px, 62.5vw) + 10px)
+  );
+  --site-dawn-fade-mask: linear-gradient(
+    to bottom,
+    #000 calc(max(900px, 62.5vw) - 160px),
+    transparent calc(max(900px, 62.5vw) + 10px)
+  );
 }
 
 @media (prefers-color-scheme: light) {
@@ -87,30 +97,35 @@
   }
 }
 
-/* The hero sky: the night scene at 4/3 (S1), or the dawn scene at 1× fading into bg-light (S2). */
+/*
+ * The hero sky: the night scene at 4/3 (S1), or the dawn scene at 1× fading into bg-light (S2).
+ * Both skies place their art with --scene-place-* so the motion layer (SkyMotion) lands on it.
+ */
 @utility hero-sky {
   background-color: var(--color-site-ground);
   background-image: var(--scene);
   background-repeat: no-repeat;
-  background-size: max(1920px, 133.334vw) auto;
-  background-position: center -20px;
+  background-size: var(--scene-place-w) auto;
+  background-position: calc(var(--scene-place-ax) * 100% + var(--scene-place-ox))
+    calc(var(--scene-place-ay) * 100% + var(--scene-place-oy));
   image-rendering: pixelated;
+  --scene-place-w: max(1920px, 133.334vw);
+  --scene-place-ox: 0px;
+  --scene-place-oy: -20px;
 
   @media (width < 64rem) {
-    background-position: calc(50% - 295px) 20px;
+    --scene-place-ox: -295px;
+    --scene-place-oy: 20px;
   }
 
   @media (prefers-color-scheme: light) {
-    background-image:
-      linear-gradient(
-        to bottom,
-        transparent calc(max(900px, 62.5vw) - 160px),
-        var(--color-site-ground) calc(max(900px, 62.5vw) + 10px)
-      ),
-      var(--scene);
+    --scene-place-w: max(1440px, 100vw);
+    --scene-place-ox: 0px;
+    --scene-place-oy: 0px;
+    background-image: var(--site-dawn-fade), var(--scene);
     background-size:
       100% 100%,
-      max(1440px, 100vw) auto;
+      var(--scene-place-w) auto;
     background-position:
       0 0,
       center top;
@@ -120,32 +135,43 @@
 /* The closing sky: the scene's lower half under a fade from the page above. */
 @utility cta-sky {
   background-color: var(--color-site-ground);
+  --scene-place-w: max(1920px, 133.334vw);
+  --scene-place-ax: 0;
+  --scene-place-ox: 0px;
+  --scene-place-oy: -200px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
   background-image:
     linear-gradient(to bottom, var(--color-site-dusk) 0%, transparent 30%), var(--scene);
-  background-repeat: no-repeat;
   background-size:
     100% 100%,
-    max(1920px, 133.334vw) auto;
+    var(--scene-place-w) auto;
   background-position:
     0 0,
-    left -200px;
-  image-rendering: pixelated;
+    calc(var(--scene-place-ax) * 100% + var(--scene-place-ox))
+      calc(var(--scene-place-ay) * 100% + var(--scene-place-oy));
 
   @media (width < 64rem) {
-    background-position:
-      0 0,
-      calc(50% + 325px) -330px;
+    --scene-place-ax: 0.5;
+    --scene-place-ox: 325px;
+    --scene-place-oy: -330px;
   }
 
   @media (prefers-color-scheme: light) {
+    --scene-place-w: max(1440px, 100vw);
+    --scene-place-ax: 0.5;
+    --scene-place-ay: 1;
+    --scene-place-ox: 0px;
+    --scene-place-oy: 0px;
     background-image:
       linear-gradient(to bottom, var(--color-site-ground) 0%, transparent 30%), var(--scene);
-    background-size:
-      100% 100%,
-      max(1440px, 100vw) auto;
-    background-position:
-      0 0,
-      center bottom;
+  }
+}
+
+/* The motion layer on the faded dawn fades the same way, so nothing moves below the art. */
+@media (prefers-color-scheme: light) {
+  .hero-sky > [data-slot="scene-motion"] {
+    mask-image: var(--site-dawn-fade-mask);
   }
 }
 
@@ -199,6 +225,18 @@
 
 @utility wash-codex {
   background-image: var(--wash-codex);
+}
+
+@utility wash-opencode {
+  background-image: var(--wash-opencode);
+}
+
+@utility wash-antigravity {
+  background-image: var(--wash-antigravity);
+}
+
+@utility wash-cursor {
+  background-image: var(--wash-cursor);
 }
 
 @utility halo-starlight {

@@ -165,6 +165,13 @@ export const docGroups: readonly DocGroup[] = [
         keywords: ["lead", "worker", "task", "attempt", "claim", "gate", "dag", "logbook"],
       },
       {
+        slug: "loops",
+        title: "Loops",
+        description:
+          "A constellation task that repeats in rounds until a check passes, such as a clean lint, passing tests or no open High vulnerabilities, or until its cap.",
+        keywords: ["loop", "round", "until", "cap", "check", "fix until clean"],
+      },
+      {
         slug: "agent-tools",
         title: "What your agent can do in Polaris",
         description:
@@ -236,13 +243,6 @@ export const docGroups: readonly DocGroup[] = [
         description:
           "Every route a service serves, whether the code says it needs signing in, and what a live probe without signing in actually got back.",
         keywords: ["⌘8", "routes", "auth", "probe", "origin", "services", "attack surface"],
-      },
-      {
-        slug: "loops",
-        title: "Loops",
-        description:
-          "A constellation task that repeats in rounds until a check passes, such as no open High vulnerabilities or a clean lint, or until its cap.",
-        keywords: ["loop", "round", "until", "cap", "check", "fix until clean"],
       },
     ],
   },

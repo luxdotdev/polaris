@@ -9,6 +9,7 @@ import { Nav } from "../components/nav";
 import { JsonLd } from "../components/json-ld";
 import { site } from "../components/links";
 import { OpenSource } from "../components/open-source";
+import { SkyMotion } from "../components/sky-motion";
 import { homeJsonLd } from "../lib/agents";
 import { pageMetadata } from "../lib/agents/metadata";
 
@@ -22,8 +23,9 @@ export const metadata: Metadata = pageMetadata({
 
 export default function Home() {
   return (
-    <div className="hero-sky">
+    <div className="hero-sky relative isolate">
       <JsonLd data={homeJsonLd()} />
+      <SkyMotion keepOut="[data-sky-keep-out]" />
       <Nav />
       <main>
         <Hero />

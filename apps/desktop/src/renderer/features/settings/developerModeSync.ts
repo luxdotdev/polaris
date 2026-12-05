@@ -17,6 +17,10 @@ export const developerModes = createStore<Readonly<Record<string, HostDeveloperM
 
 export const useDeveloperModes = () => useStore(developerModes, (s) => s);
 
+/** Developer Mode as the user has it: the setting, or always on in Polaris Dev. */
+export const useDeveloperModeOn = (): boolean =>
+  useSettings((s) => s.developmentBuild || s.sessions.developerMode);
+
 const mark = (hostKey: string, state: HostDeveloperMode) =>
   developerModes.setState((s) => ({ ...s, [hostKey]: state }));
 

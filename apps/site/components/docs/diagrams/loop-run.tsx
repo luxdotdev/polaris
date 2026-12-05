@@ -4,7 +4,7 @@
  * A Loop stepped Round by Round, drawn as the Constellation rail draws it (DESIGN.md,
  * Constellation → Loops): the Round stepper, the exit condition, the reading and round tags.
  */
-import { cn, Kicker, type Severity, SEVERITY_LABELS, SeverityGlyph } from "@polaris/ui";
+import { cn, Kicker } from "@polaris/ui";
 import {
   InstrumentFigure,
   RAIL_LINE,
@@ -27,10 +27,7 @@ type Row = {
   readonly round?: number;
 };
 
-type Reading =
-  | { readonly kind: "none" }
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "open"; readonly counts: readonly (readonly [Severity, number])[] };
+type Reading = { readonly kind: "none" } | { readonly kind: "text"; readonly text: string };
 
 type Step = {
   readonly name: string;
@@ -47,9 +44,11 @@ type Step = {
 
 const CAP = 4;
 
-const sweep = (glyph: TaskGlyphKind, state: string): Row => ({
-  id: "S1",
-  title: "Sweep parcelbox/api",
+const COMMAND = "bun run lint";
+
+const clean = (glyph: TaskGlyphKind, state: string): Row => ({
+  id: "C1",
+  title: "Fix lint in apps/api",
   glyph,
   state,
 });
@@ -63,107 +62,93 @@ const fix = (id: string, title: string, round: number, glyph: TaskGlyphKind, sta
 });
 
 const doneFixes1 = [
-  fix("F1", "Check the token on /upload", 1, "accepted", "done"),
-  fix("F2", "Escape label names", 1, "accepted", "done"),
-  fix("F3", "Limit the import size", 1, "accepted", "done"),
+  fix("F1", "Fix lint in packages/ui", 1, "accepted", "done"),
+  fix("F2", "Fix lint in packages/sdk", 1, "accepted", "done"),
 ];
 
 const steps: readonly Step[] = [
   {
     name: "Round 1",
     title: "The loop starts its first round",
-    text: "The lead mapped L1 as a loop over S1, with a cap of 4 rounds. The exit condition is a count: no open vulnerability at High or above. A worker starts S1 and sweeps the API.",
+    text: "The lead mapped L1 as a loop over C1, with a cap of 4 rounds. The exit condition is a command: bun run lint exits with 0. A worker starts C1 and fixes the lint errors in the API.",
     round: 1,
     pips: ["shown", "left", "left", "left"],
     met: false,
     reading: { kind: "none" },
     aside: "",
     loopState: "1 working",
-    rows: [sweep("working", "working")],
+    rows: [clean("working", "working")],
   },
   {
     name: "Fix tasks",
     title: "The lead maps this round's fix tasks",
-    text: "S1 records three vulnerabilities and claims. Before it accepts the claim, the lead maps F1, F2 and F3 under the loop. A task mapped inside a running loop is a fix task: it carries a round tag and belongs to that round only.",
+    text: "C1 reports errors in two other packages and claims. Before it accepts the claim, the lead maps F1 and F2 under the loop. A task mapped inside a running loop is a fix task: it carries a round tag and belongs to that round only.",
     round: 1,
     pips: ["shown", "left", "left", "left"],
     met: false,
     reading: { kind: "none" },
     aside: "",
-    loopState: "3 working",
+    loopState: "2 working",
     rows: [
-      sweep("review", "in review"),
-      fix("F1", "Check the token on /upload", 1, "working", "working"),
-      fix("F2", "Escape label names", 1, "working", "working"),
-      fix("F3", "Limit the import size", 1, "working", "working"),
+      clean("review", "in review"),
+      fix("F1", "Fix lint in packages/ui", 1, "working", "working"),
+      fix("F2", "Fix lint in packages/sdk", 1, "working", "working"),
     ],
   },
   {
     name: "Reading",
     title: "The daemon reads the exit condition",
-    text: "When every task in the round is accepted, the round is complete. The daemon counts the open vulnerabilities itself. The fixes are merged, but no later sweep has confirmed them, so all three still count as open. The condition does not hold.",
+    text: "When every task in the round is accepted, the round is complete. The daemon runs bun run lint itself, in the lead branch's checkout. It exits with 1 and reports 12 errors, so the condition does not hold.",
     round: 1,
     pips: ["shown", "left", "left", "left"],
     met: false,
-    reading: {
-      kind: "open",
-      counts: [
-        ["critical", 1],
-        ["high", 2],
-      ],
-    },
-    aside: "checked after F3",
-    loopState: "4 of 4 done",
-    rows: [sweep("accepted", "done"), ...doneFixes1],
+    reading: { kind: "text", text: "exit 1 · 12 errors" },
+    aside: "checked after F2",
+    loopState: "3 of 3 done",
+    rows: [clean("accepted", "done"), ...doneFixes1],
   },
   {
     name: "Round 2",
     title: "The next round runs the same tasks again",
-    text: "The cap allows another round, so round 2 starts. S1 is ready again and gets a new attempt. F1 to F3 belonged to round 1, so their acceptance stands. The graph does not change: a round gives tasks new attempts, it never adds an edge.",
+    text: "The cap allows another round, so round 2 starts. C1 is ready again and gets a new attempt. F1 and F2 belonged to round 1, so their acceptance stands. The graph does not change: a round gives tasks new attempts, it never adds an edge.",
     round: 2,
     pips: ["run", "shown", "left", "left"],
     met: false,
-    reading: {
-      kind: "open",
-      counts: [
-        ["critical", 1],
-        ["high", 2],
-      ],
-    },
-    aside: "checked after F3",
+    reading: { kind: "text", text: "exit 1 · 12 errors" },
+    aside: "checked after F2",
     loopState: "1 working",
-    rows: [sweep("working", "working · attempt 2"), ...doneFixes1],
+    rows: [clean("working", "working · attempt 2"), ...doneFixes1],
   },
   {
     name: "Round 2 fix",
-    title: "One fix needs another try",
-    text: "The second sweep confirms F1 and F2, and finds that the import limit can still be bypassed. The lead maps F4 in round 2. After F4 is accepted, the daemon reads again: one High is still open, because no sweep has confirmed F4 yet.",
+    title: "One more fix in the second round",
+    text: "The second attempt clears the API, and finds unused imports in apps/web. The lead maps F3 in round 2. After F3 is accepted, the daemon runs the command again: 2 errors are left.",
     round: 2,
     pips: ["run", "shown", "left", "left"],
     met: false,
-    reading: { kind: "open", counts: [["high", 1]] },
-    aside: "checked after F4",
-    loopState: "5 of 5 done",
+    reading: { kind: "text", text: "exit 1 · 2 errors · was 12" },
+    aside: "checked after F3",
+    loopState: "4 of 4 done",
     rows: [
-      sweep("accepted", "done"),
+      clean("accepted", "done"),
       ...doneFixes1,
-      fix("F4", "Limit nested archives", 2, "accepted", "done"),
+      fix("F3", "Remove unused imports in apps/web", 2, "accepted", "done"),
     ],
   },
   {
     name: "Exit",
     title: "The exit condition holds",
-    text: "In round 3, S1 confirms F4 and finds nothing new at High or above. The count reaches its bound, so the loop exits after round 3. The chip shows a check mark, and round 4 is not needed. A gate behind the loop can open now.",
+    text: "In round 3, C1 fixes the last 2 errors. The command exits with 0, so the loop exits after round 3. The chip shows a check mark, and round 4 is not needed. A gate behind the loop can open now.",
     round: 3,
     pips: ["run", "run", "shown", "skipped"],
     met: true,
-    reading: { kind: "text", text: "none open" },
+    reading: { kind: "text", text: "exit 0 · was 2 errors" },
     aside: "round 4 not needed · 16:28",
     loopState: "done in round 3",
     rows: [
-      sweep("accepted", "done"),
+      clean("accepted", "done"),
       ...doneFixes1,
-      fix("F4", "Limit nested archives", 2, "accepted", "done"),
+      fix("F3", "Remove unused imports in apps/web", 2, "accepted", "done"),
     ],
   },
 ];
@@ -215,7 +200,10 @@ function Condition({ met }: { readonly met: boolean }) {
           ✓
         </span>
       ) : null}
-      <span>{met ? "" : "until "}no open vulnerability ≥ High</span>
+      <span>
+        {met ? "" : "until "}
+        <code className="font-mono text-[12px]">{COMMAND}</code> passes
+      </span>
     </span>
   );
 }
@@ -224,27 +212,7 @@ function ReadingLine({ reading }: { readonly reading: Reading }) {
   if (reading.kind === "none")
     return <span className="text-caption text-text-faint">checked after each round</span>;
 
-  if (reading.kind === "text")
-    return <span className="text-caption text-text-subtle">{reading.text}</span>;
-
-  return (
-    <span className="flex flex-wrap items-center gap-1.5">
-      <span className="text-caption text-text-subtle">open</span>
-      {reading.counts.map(([severity, count]) => (
-        <span
-          key={severity}
-          className="text-caption tabular inline-flex h-5 items-center gap-[5px] rounded-[6px] px-1.5 font-medium"
-          style={{
-            color: `var(--color-severity-${severity}-text)`,
-            backgroundColor: `var(--color-severity-${severity}-fill)`,
-          }}
-        >
-          <SeverityGlyph severity={severity} tone="text" />
-          {count} {SEVERITY_LABELS[severity]}
-        </span>
-      ))}
-    </span>
-  );
+  return <span className="text-caption text-text-subtle">{reading.text}</span>;
 }
 
 /** The Loop's header row, then its tasks in a faint well with the return line beside them. */
@@ -264,7 +232,7 @@ function LoopRail({ step }: { readonly step: Step }) {
         <span className="text-text-subtle w-6 font-mono text-[12px]">L1</span>
         <span className="text-body text-text-strong flex min-w-0 flex-1 items-center gap-1.5">
           <LoopGlyph />
-          Security fixes
+          Lint fixes
         </span>
         <Kicker className={cn("shrink-0", step.met && "text-accepted-text")}>
           {step.loopState}
@@ -330,7 +298,7 @@ export function LoopRun() {
         className="@container"
         header={{
           mark: <LoopGlyph />,
-          title: "Harden the upload API",
+          title: "Clean up lint",
           state: `round ${step.round} of ${CAP}`,
         }}
         wells={[

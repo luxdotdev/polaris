@@ -4,6 +4,7 @@ import {
   type DomainEvent,
   type HostId,
   type TurnId,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { Clock, Effect, Predicate } from "effect";
 import { emptyResources } from "../../resources/model.ts";
@@ -255,7 +256,13 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (id: Constella
           );
         }
 
-        const turn = newTurn(record.session, digestPrompt(graph, audit), now);
+        const turn = newTurn(
+          record.session,
+          digestPrompt(graph, audit),
+          now,
+          undefined,
+          TurnTrigger.cases.ConstellationDigest.make({ constellationId: id })
+        );
 
         if (!takesDelivery(record, turn)) return [];
         const session = decideSession(record, { type: "turn.send", turn });

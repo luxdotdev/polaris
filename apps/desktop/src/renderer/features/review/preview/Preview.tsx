@@ -80,6 +80,15 @@ import { isSchemaScene, schemaDiffAnswer, schemaHosts, schemaPatch } from "./sch
 import { openSchemaDiff } from "../schema/store.ts";
 import { isTracesScene, opensTraces, tracesCompareAnswer, tracesHosts } from "./tracesScenes.ts";
 import { openTracesCompare } from "../traces/store.ts";
+import {
+  isSite,
+  SITE_DETAIL,
+  SITE_FINDINGS,
+  SITE_PATCH,
+  SITE_PULL,
+  setUpSite,
+  siteSummary,
+} from "./siteScene.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -89,6 +98,8 @@ const patchFor = (scene: string, spec: GitDiffSpec) => {
   if (scene === "list-only") return manyFilesPatch(12_000);
 
   if (isWorst(scene)) return scene === "worst-empty" ? "" : worstPatch(200);
+
+  if (isSite(scene)) return SITE_PATCH;
 
   return Predicate.isTagged(spec, "Turn")
     ? schemaPatch(scene, spec.turnId, TURN_PATCHES.get(spec.turnId) ?? "")
@@ -111,6 +122,8 @@ const onQueue = (scene: string) =>
 
 const detailFor = (scene: string) => {
   if (onQueue(scene)) return QUEUE_DETAIL;
+
+  if (isSite(scene)) return SITE_DETAIL;
 
   if (scene === "stacked") return stackedDetail(PULL_DETAIL);
 
@@ -140,6 +153,15 @@ const sessionAnswer = (scene: string, method: string, input: PreviewInput) => {
     : null;
 };
 
+const summaryFor = (scene: string) => {
+  if (isSite(scene)) return siteSummary();
+
+  if (scene.startsWith("session")) return sessionSummary(SESSION_FINDINGS, SESSION.id);
+  const summary = pullSummary(xgOr(scene));
+
+  return isWorst(scene) ? worstSummary(summary, scene) : summary;
+};
+
 const request = (scene: string) => (method: string, input: PreviewInput) => {
   if (method === "git.diff" && input.spec !== undefined) {
     return ok({ bytes: encode(patchFor(scene, input.spec)), files: 0, fileIndex: [] });
@@ -153,12 +175,7 @@ const request = (scene: string) => (method: string, input: PreviewInput) => {
 
   if (method === "github.pull.compare") return ok(QUEUE_COMPARE);
 
-  if (method === "review.runRiskSummary") {
-    if (scene.startsWith("session")) return ok(sessionSummary(SESSION_FINDINGS, SESSION.id));
-    const summary = pullSummary(xgOr(scene));
-
-    return ok(isWorst(scene) ? worstSummary(summary, scene) : summary);
-  }
+  if (method === "review.runRiskSummary") return ok(summaryFor(scene));
 
   if (method === "review.verdicts") return ok([]);
 
@@ -193,6 +210,8 @@ const STACKED_PULL: OpenPull = { ...PULL, number: 632, pullId: "PR_632" };
 
 const pullOf = (scene: string) => {
   if (onQueue(scene)) return QUEUE_PULL;
+
+  if (isSite(scene)) return SITE_PULL;
 
   return scene === "stacked" ? STACKED_PULL : PULL;
 };
@@ -281,8 +300,16 @@ const findingsOf = (scene: string) => {
 
   if (isWorst(scene)) return worstFindings(scene);
 
+  if (isSite(scene)) return SITE_FINDINGS;
+
   return scene.startsWith("pull") || scene.startsWith("ov") ? PULL_FINDINGS : [];
 };
+
+/** The finding open in the risk column when the scene starts. */
+const selectedOf = (scene: string) =>
+  scene === "pull" || scene === "pull-verdict" || isSite(scene)
+    ? (findingsOf(scene)[0]?.id ?? null)
+    : null;
 
 export const mountReviewPreview = (root: HTMLElement, hash: string) => {
   const [scene = "", search = ""] = hash.replace(/^#review\//, "").split("?");
@@ -337,6 +364,7 @@ export const mountReviewPreview = (root: HTMLElement, hash: string) => {
     standInBridge(bridge(scene));
     pullsStore.setState({ list: LIST, accounts: ACCOUNTS });
     setUpQueue(scene);
+    setUpSite(scene, store);
   }
 
   setUpMerge(scene);
@@ -369,8 +397,7 @@ export const mountReviewPreview = (root: HTMLElement, hash: string) => {
     openPull(navigation.actions, pull);
     updateSurface(subjectKey({ kind: "pull", pull }), {
       findings: findingsOf(scene),
-      selectedFinding:
-        scene === "pull" || scene === "pull-verdict" ? (PULL_FINDINGS[0]?.id ?? null) : null,
+      selectedFinding: selectedOf(scene),
     });
   }
 

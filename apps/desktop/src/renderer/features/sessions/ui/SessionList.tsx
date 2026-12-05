@@ -1,9 +1,10 @@
 /**
  * The Workspace's session list in the sidebar (the shell's `SessionList` slot): Pinned, then
  * the sessions (Active or Newest, ENG-609), Reviews (Paper 12), then Archived (ENG-679); Leads nest
- * their workers (C1).
+ * their workers (C1), and a Navigator nests its Lead (ADR 0124).
  */
 import { SectionHeader } from "@polaris/ui";
+import { Match } from "effect";
 import { useMemo } from "react";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { SessionRow, WorktreeRows } from "../../../shell/sidebar/SessionRow.tsx";
@@ -17,10 +18,11 @@ import {
   type WorkerLookup,
 } from "../model/leadGroups.ts";
 import { sectionsOf } from "../model/sections.ts";
-import { byTier, groupTierOf, type Tier, tierOf } from "../model/tiers.ts";
+import { byTier, groupTierOf, navigatorTierOf, type Tier, tierOf } from "../model/tiers.ts";
 import { useConstellations } from "../source.ts";
 import { ArchivedGroup } from "./Archived.tsx";
 import { LeadGroup } from "./LeadGroup.tsx";
+import { NavigatorGroup } from "./NavigatorGroup.tsx";
 import { ReviewsGroup, reviewsKey } from "./Reviews.tsx";
 import { SortMenu, TieredItems } from "./SessionSort.tsx";
 
@@ -59,18 +61,32 @@ const worktreesBy = (model: HostModel, entry: SessionEntry) =>
 
 type Item = ReturnType<typeof sidebarItems>["items"][number];
 
-const entryOf = (item: Item) => (item.kind === "lead" ? item.group.lead : item.entry);
+const entryOf = Match.type<Item>().pipe(
+  Match.discriminatorsExhaustive("kind")({
+    session: (item) => item.entry,
+    lead: (item) => item.group.lead,
+    navigator: (item) => item.group.navigator,
+  })
+);
 
 /** Constellation items are never dismissed, so only a plain session reads `quiet`. */
-const itemTierIn =
-  (hostKey: string, dismissed: ReadonlySet<string>) =>
-  (item: Item): Tier =>
-    item.kind === "lead"
-      ? groupTierOf(item.group)
-      : tierOf(item.entry, dismissed.has(inboxKey(hostKey, item.entry.session.id)));
+const itemTierIn = (hostKey: string, dismissed: ReadonlySet<string>) =>
+  Match.type<Item>().pipe(
+    Match.discriminatorsExhaustive("kind")({
+      session: (item): Tier =>
+        tierOf(item.entry, dismissed.has(inboxKey(hostKey, item.entry.session.id))),
+      lead: (item): Tier => groupTierOf(item.group),
+      navigator: (item): Tier => navigatorTierOf(item.group),
+    })
+  );
 
-const itemKey = (item: Item) =>
-  item.kind === "lead" ? item.group.key : `${item.entry.session.id}`;
+const itemKey = Match.type<Item>().pipe(
+  Match.discriminatorsExhaustive("kind")({
+    session: (item) => `${item.entry.session.id}`,
+    lead: (item) => item.group.key,
+    navigator: (item) => item.group.key,
+  })
+);
 
 const Items = ({
   hostKey,
@@ -85,19 +101,27 @@ const Items = ({
   readonly now: number;
   readonly dismissed: ReadonlySet<string>;
 }) =>
-  items.map((item) =>
-    item.kind === "lead" ? (
-      <LeadGroup key={item.group.key} hostKey={hostKey} group={item.group} now={now} />
-    ) : (
-      <div key={item.entry.session.id} className="flex flex-col">
-        <SessionRow
-          hostKey={hostKey}
-          entry={item.entry}
-          now={now}
-          dismissed={dismissed.has(inboxKey(hostKey, item.entry.session.id))}
-        />
-        <WorktreeRows worktrees={worktreesBy(model, item.entry)} />
-      </div>
+  items.map(
+    Match.type<Item>().pipe(
+      Match.discriminatorsExhaustive("kind")({
+        navigator: (item) => (
+          <NavigatorGroup key={item.group.key} hostKey={hostKey} group={item.group} now={now} />
+        ),
+        lead: (item) => (
+          <LeadGroup key={item.group.key} hostKey={hostKey} group={item.group} now={now} />
+        ),
+        session: (item) => (
+          <div key={item.entry.session.id} className="flex flex-col">
+            <SessionRow
+              hostKey={hostKey}
+              entry={item.entry}
+              now={now}
+              dismissed={dismissed.has(inboxKey(hostKey, item.entry.session.id))}
+            />
+            <WorktreeRows worktrees={worktreesBy(model, item.entry)} />
+          </div>
+        ),
+      })
     )
   );
 

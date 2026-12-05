@@ -11,6 +11,8 @@ import {
   HarnessSelection,
   HostId,
   ModelId,
+  OpenQuestion,
+  type QuestionRoute,
   SessionId,
   Task,
   TaskDefinition,
@@ -111,7 +113,11 @@ const ask = new ConstellationQuestion({
 });
 
 /** Paper C2's graph: A finished, B1 working, B2 handed to the user, B3 waiting, G2 the gate. */
-const c2 = (b2: Partial<Attempt> = {}, parent: TaskId | null = null) => {
+const c2 = (
+  b2: Partial<Attempt> = {},
+  parent: TaskId | null = null,
+  openQuestions: ReadonlyArray<OpenQuestion> = []
+) => {
   const inB = { group: "B · Home on midnight", parent };
 
   const tasks = [
@@ -179,6 +185,7 @@ const c2 = (b2: Partial<Attempt> = {}, parent: TaskId | null = null) => {
     tasks,
     attempts,
     pendingNotifications: [],
+    openQuestions,
     createdAt: "2026-10-27T10:00:00Z",
     updatedAt: "2026-10-27T11:58:00Z",
   });
@@ -242,6 +249,30 @@ test("C2: a claim the lead handed up shows its checks and question, and needs yo
     question: ask.text,
     reason: null,
   });
+});
+
+/** C2 with B1 asking the user, routed as `routedTo` says. */
+const b1Asks = (routedTo: QuestionRoute | null) =>
+  c2({}, null, [
+    new OpenQuestion({
+      attemptId: AttemptId.make("B1-a1"),
+      question: ask,
+      askedAt: "2026-10-27T11:50:00Z",
+      routedTo,
+    }),
+  ]);
+
+test("a question the Navigator holds does not need you; once escalated or fallen back it does", () => {
+  const b1 = (routedTo: QuestionRoute | null) => {
+    const row = tasks(constellationView(b1Asks(routedTo), NOW).rows).get("B1");
+
+    return [row?.tone, row?.word];
+  };
+
+  expect(b1("navigator")).toEqual(["working", "working"]);
+  // Escalation and a fallback both fold to "user"; a Daemon older than the routing sends none.
+  expect(b1("user")).toEqual(["needs-you", "asks you"]);
+  expect(b1(null)).toEqual(["needs-you", "asks you"]);
 });
 
 test("once the user approved, the claim is the lead's again: in review, no actions", () => {

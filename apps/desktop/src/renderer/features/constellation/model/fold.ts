@@ -13,7 +13,7 @@ import {
 import { Match, Predicate } from "effect";
 import { foldLoop, type LoopEvent, syncLoops } from "./loop/index.ts";
 import { deriveProjections } from "./project.ts";
-import { openQuestionsOf } from "./questions.ts";
+import { type OpenQuestionData, openQuestionsOf } from "./questions.ts";
 import type {
   AttemptData,
   AttemptId,
@@ -141,6 +141,22 @@ const answered = (attemptId: string, questionId: string): Step => {
     openQuestions: (c.openQuestions ?? []).filter(other),
   }));
 };
+
+/** The Navigator lets go of the `held` questions it was routed: those wait on the user. */
+const releasedToUser = (held: (q: OpenQuestionData) => boolean): Step =>
+  graph((c) => ({
+    ...c,
+    openQuestions: (c.openQuestions ?? []).map((q) =>
+      q.routedTo === "navigator" && held(q)
+        ? {
+            attemptId: q.attemptId,
+            question: q.question,
+            askedAt: q.askedAt,
+            routedTo: "user" as const,
+          }
+        : q
+    ),
+  }));
 
 const compose =
   (...steps: ReadonlyArray<Step>): Step =>
@@ -315,6 +331,7 @@ const stepFor = (event: Event, at: string): Step =>
                     attemptId: notification.item.attemptId,
                     question: notification.item.question,
                     askedAt: notification.queuedAt,
+                    routedTo: notification.item.routedTo,
                   },
                 ]
               : c.openQuestions,
@@ -368,6 +385,11 @@ const stepFor = (event: Event, at: string): Step =>
       OperatorMessageHeld: () => (r: ConstellationRecord) => r,
       OperatorMessageRouted: () => (r: ConstellationRecord) => r,
       PeerMessage: () => (r: ConstellationRecord) => r,
+      NavigatorAttached: () => (r: ConstellationRecord) => r,
+      NavigatorReleased: () => releasedToUser(() => true),
+      NavigatorWatched: () => (r: ConstellationRecord) => r,
+      QuestionEscalated: ({ attemptId, questionId }) =>
+        releasedToUser((q) => q.attemptId === attemptId && q.question.id === questionId),
       LogbookNoted: () => (r: ConstellationRecord) => r,
       InspectionStarted: ({ attemptId, attemptRevision, inspectionId, sessionId, head, accept }) =>
         patchAttempt(attemptId, attemptRevision, () => ({
@@ -496,6 +518,7 @@ const listedFrom = (c: ConstellationData): SummaryData => ({
   workspaceId: c.workspaceId,
   hostId: c.hostId,
   leadSessionId: c.leadSessionId,
+  navigatorSessionId: c.navigatorSessionId,
   name: c.name,
   state: c.state,
   createdAt: c.createdAt,

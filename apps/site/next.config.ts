@@ -16,7 +16,12 @@ const config: NextConfig = {
   transpilePackages: ["@polaris/ui", "@polaris/protocol", "@polaris/docs"],
   turbopack: { root },
   outputFileTracingRoot: root,
-  images: { formats: ["image/avif", "image/webp"], qualities: [75, 85] },
+  // Up to 5760: feature shots are cropped ~2× and shown on Retina screens.
+  images: {
+    formats: ["image/avif", "image/webp"],
+    qualities: [75, 85],
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048, 3840, 5760],
+  },
   // Type checking runs in the monorepo's `typecheck` task (tsc -p .).
   typescript: { ignoreBuildErrors: true },
   rewrites: async () => ({

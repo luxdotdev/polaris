@@ -363,7 +363,9 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
             if (found === null)
               return Effect.fail(new NotFound({ what: "session", id: sessionId }));
 
-            return found.worker ? Effect.fail(refused("worker")) : Effect.void;
+            if (found.worker) return Effect.fail(refused("worker"));
+
+            return found.navigated === true ? Effect.fail(refused("navigated")) : Effect.void;
           }
         ),
       Constellation: ({ constellationId }) =>

@@ -8,12 +8,15 @@ import { SqlClient } from "effect/sql";
 import { replyPreview } from "./replyPreview.ts";
 import { userTurnAfter } from "./userTurns.ts";
 
+/** The one trigger the Harness itself sets, as `harnessTriggered` reads it (ADR 0124). */
+const HARNESS_TRIGGER = "BackgroundTasksReported";
+
 interface TurnRow {
   readonly kind: "TurnStarted" | "TurnEnded" | "TurnItemCompleted";
   readonly session_id: string;
   readonly turn_id: string;
-  /** `object` when the Turn has a trigger; `null` or SQL null without. */
-  readonly trigger_type: string | null;
+  /** The Turn's trigger tag (`TurnTrigger`); SQL null without one. */
+  readonly trigger_tag: string | null;
   readonly started_at: string | null;
   readonly text: string | null;
 }
@@ -40,7 +43,7 @@ const started = (session: SessionFold, row: TurnRow) => {
   }
 
   const id = TurnId.make(row.turn_id);
-  const harnessStarted = row.trigger_type === "object";
+  const harnessStarted = row.trigger_tag === HARNESS_TRIGGER;
   const startedAt = row.started_at ?? "";
   session.current = userTurnAfter(session.current, { id, startedAt, harnessStarted });
   session.turns.set(row.turn_id, { number: session.current.number, preview: null, working: true });
@@ -82,7 +85,7 @@ export const backfillUserTurns = Effect.gen(function* () {
     SELECT event_type AS kind,
       coalesce(json_extract(payload, '$.turn.sessionId'), session_id) AS session_id,
       coalesce(json_extract(payload, '$.turn.id'), json_extract(payload, '$.turnId')) AS turn_id,
-      json_type(payload, '$.turn.trigger') AS trigger_type,
+      json_extract(payload, '$.turn.trigger._tag') AS trigger_tag,
       json_extract(payload, '$.turn.startedAt') AS started_at,
       json_extract(payload, '$.item.text') AS text
     FROM events

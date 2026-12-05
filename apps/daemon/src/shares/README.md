@@ -73,7 +73,10 @@ The Relay route must be on for a Teammate to connect; a Share does not turn it o
 
 `decideTeammate` (`gate.ts`) applies the protocol's `decideShareAccess` to what the request
 touches, which `targets.ts` resolves from the payload: a session touches itself and the
-Constellation it leads or works for, so a Constellation's Share covers Workers added later.
+Constellation it leads, works for or navigates, so a Constellation's Share covers Workers added
+later. With a Navigator attached (ADR 0124) the Share goes through it: the Teammate reaches the
+Navigator's session with the Lead and Workers under it, and a Share of that Lead's session alone is
+refused (`navigated`), as a Worker's is (`worker`).
 Everything off the allowlist is the owner's: Share management, archiving, terminals, file
 reads and writes, every Host-wide call.
 

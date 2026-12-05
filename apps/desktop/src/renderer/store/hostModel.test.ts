@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ConstellationId,
   DomainEvent,
   HostStreamItem,
   ReviewCheckout,
@@ -190,6 +191,33 @@ describe("host model", () => {
       id: turn.id,
       startedAt: turn.startedAt,
       prompt: "count to three",
+    });
+  });
+
+  test("a Turn Polaris started for a Constellation is the session's user Turn, as the Daemon counts it", () => {
+    const digest = turnWith({
+      id: TurnId.make("t-digest"),
+      index: 1,
+      prompt: "A1 claimed",
+      trigger: TurnTrigger.cases.ConstellationDigest.make({
+        constellationId: ConstellationId.make("c1"),
+      }),
+      startedAt: "2026-10-19T09:40:00.000Z",
+    });
+
+    const model = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        event(4, E.TurnStarted.make({ turn })),
+        event(5, E.TurnStarted.make({ turn: digest })),
+      ])
+    );
+
+    expect(model.sessions.get(sessionId)?.userTurn).toEqual({
+      id: digest.id,
+      startedAt: digest.startedAt,
+      prompt: "A1 claimed",
     });
   });
 

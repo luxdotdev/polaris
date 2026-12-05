@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   AttemptId,
+  ConstellationNotification,
+  ConstellationQuestion,
   constellationSummaryOf,
   DomainEvent,
+  NotificationItem,
+  type QuestionRoute,
   SessionId,
   TurnId,
 } from "@polaris/protocol";
 import { attempt, constellationOf, LEAD } from "../preview/graph.ts";
 import { applyEnvelopes, startedRecord } from "./fold.ts";
+import { leadQuestions } from "./questions.ts";
 
 const E = DomainEvent.cases;
 
@@ -127,5 +132,77 @@ describe("fold: Inspection", () => {
 
     expect(inspection([started("i2"), ended])?.state).toBe("pending");
     expect(inspection([started(), ended])).toMatchObject({ state: "lost" });
+  });
+});
+
+describe("fold: a question to the user under a Navigator (ADR 0124)", () => {
+  const quiet = constellationOf({
+    attempts: [attempt({ taskId: "B1", state: "working", minutes: 9 })],
+    pendingNotifications: [],
+    openQuestions: [],
+  });
+
+  const B1 = AttemptId.make("att-B1-1");
+  const NAV = SessionId.make("navigator");
+
+  const asks = (id: string, routedTo: QuestionRoute | null) =>
+    E.NotificationQueued.make({
+      ...graph,
+      revision: 40,
+      notification: new ConstellationNotification({
+        id: `n-${id}`,
+        queuedAt: "2026-10-11T12:00:00Z",
+        item: NotificationItem.cases.Question.make({
+          attemptId: B1,
+          question: new ConstellationQuestion({
+            id,
+            to: "user",
+            text: "Which base?",
+            blocking: true,
+          }),
+          routedTo,
+        }),
+      }),
+    });
+
+  /** The question ids pinned above the Lead's composer after `events`. */
+  const pinned = (...events: ReadonlyArray<DomainEvent>) => {
+    const record = applyEnvelopes(
+      {
+        listed: new Map([[quiet.id, constellationSummaryOf(quiet)]]),
+        byId: new Map([[quiet.id, startedRecord(quiet, 1)]]),
+      },
+      events.map((event, i) => envelope(i + 2, event))
+    ).byId.get(quiet.id);
+
+    return leadQuestions(record!.constellation).map((q) => q.question.id);
+  };
+
+  test("one routed to the Navigator is hidden; one that fell back, or older than the routing, shows", () => {
+    expect(pinned(asks("held", "navigator"))).toEqual([]);
+    expect(pinned(asks("held", "navigator"), asks("fell", "user"), asks("old", null))).toEqual([
+      "fell",
+      "old",
+    ]);
+  });
+
+  test("the Navigator's escalation shows that question, and only that one", () => {
+    expect(
+      pinned(
+        asks("held", "navigator"),
+        asks("other", "navigator"),
+        E.QuestionEscalated.make({ ...graph, revision: 42, attemptId: B1, questionId: "held" })
+      )
+    ).toEqual(["held"]);
+  });
+
+  test("a released Navigator's questions all show", () => {
+    expect(
+      pinned(
+        asks("held", "navigator"),
+        asks("other", "navigator"),
+        E.NavigatorReleased.make({ ...graph, revision: 42, sessionId: NAV, reason: "archived" })
+      )
+    ).toEqual(["held", "other"]);
   });
 });

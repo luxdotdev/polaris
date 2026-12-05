@@ -8,6 +8,36 @@
  * A scene covers the stage's box (the window less the sidebar and the bars) from its foot, pinned to
  * the window (DESIGN.md, One landscape); scene/art.ts reads the same insets. Scenes are 16:10.
  */
+/*
+ * A scene that places its own art (SceneLayer placement="element"): registered, so scene/art.ts
+ * reads them as px. The element's background-size and -position use the same values.
+ */
+@property --scene-place-w {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scene-place-ox {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scene-place-oy {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scene-place-ax {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0.5;
+}
+@property --scene-place-ay {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 :root {
   --scene-inset-x: 296px;
   --scene-inset-y: 96px;

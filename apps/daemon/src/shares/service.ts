@@ -29,11 +29,15 @@ import type { Fetch } from "./statement.ts";
 
 /** What the Host knows of a Share's target: the Engine's sessions and Constellations. */
 export interface ShareTargets {
-  /** What a session touches, where it runs and whether it is a Worker's; null when unknown. */
+  /**
+   * What a session touches, where it runs, whether it is a Worker's and whether it is a Lead
+   * under a Navigator; null when unknown.
+   */
   readonly session: (id: SessionId) => Effect.Effect<{
     readonly touch: ShareTouch;
     readonly cwd: string;
     readonly worker: boolean;
+    readonly navigated?: boolean;
   } | null>;
   readonly hasConstellation: (id: ConstellationId) => Effect.Effect<boolean>;
   /** A Turn of that session, recent or old; null when the session has no such Turn. */

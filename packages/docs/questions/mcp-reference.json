@@ -20,24 +20,25 @@
     ]
   },
   "catalogs": {
-    "hash": "ec67c0c55713a563",
+    "hash": "628bb3ddecd3e6a7",
     "questions": [
-      "why does this agent have fewer tools than another one?",
-      "which tools can a worker use?",
-      "why does a lead tool say E-START-FIRST?",
-      "can an inspector search my session history?",
-      "why are the internal debugging tools missing?",
-      "why is visualize unavailable in this session?"
+      "which tools does a worker agent get",
+      "why does my agent say E-START-FIRST",
+      "what tools can the lead use",
+      "daemon_logs tool missing",
+      "can an inspector call other tools",
+      "tools every agent session has"
     ]
   },
   "all-tools": {
-    "hash": "dc8a95a0d4e157c3",
+    "hash": "d22d563967b489e7",
     "questions": [
-      "which Polaris tools run without asking in plan mode?",
-      "which agent tools accept requestId?",
-      "is executing SQL marked destructive?",
-      "can I see all available tools grouped by purpose?",
-      "are HTTP requests considered read only?"
+      "list of every polaris mcp tool",
+      "which tools run without asking in plan mode",
+      "which tools are read only",
+      "does this tool take a request id",
+      "who is allowed to call claim",
+      "tool table with groups and roles"
     ]
   },
   "results-and-errors": {
@@ -129,14 +130,15 @@
     ]
   },
   "sessions": {
-    "hash": "4680cd33ccac3a20",
+    "hash": "547e24d4d8f4c4c4",
     "questions": [
-      "can an agent start another agent",
-      "agent sends a message to another session",
-      "list running sessions from a tool",
-      "start a session on a new worktree from the agent",
-      "stop another session's turn",
-      "E-SESSION-ACTION refused"
+      "start another agent from inside an agent",
+      "send a message to a different session",
+      "stop a running agent session from a tool",
+      "start a session in a new worktree",
+      "list recent sessions on this machine",
+      "why did starting a session fail with E-NOT-GRANTED",
+      "pick the permission mode for a session my agent starts"
     ]
   },
   "search_history": {
@@ -566,6 +568,18 @@
       "send a note to all workers",
       "can workers message each other",
       "lead sends message to one worker"
+    ]
+  },
+  "retarget": {
+    "hash": "b67b7f3fb2a519a1",
+    "questions": [
+      "constellation started on the wrong branch",
+      "change which branch accepted work merges into",
+      "accept refused E-LEAD-DIRTY what do i do",
+      "E-LEAD-BRANCH-BUSY another checkout has the branch",
+      "move the lead to a different checkout",
+      "work accepted before switching branches is missing",
+      "merge into a branch other than main"
     ]
   },
   "set_state": {

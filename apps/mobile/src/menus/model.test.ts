@@ -52,6 +52,7 @@ const constellationRow = (
   hostName: "Mac Studio",
   constellation: constellation("c1", "lead", "w1", state),
   lead,
+  navigator: null,
   since: 0,
   stale: false,
 });

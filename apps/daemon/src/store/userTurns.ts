@@ -6,8 +6,8 @@ import type { CurrentUserTurn, DomainEvent, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
 
 /**
- * The user Turn after a new Turn starts: a Turn without a trigger opens the next one, and so
- * does a session's first Turn; a Turn the Harness started stays in the current one.
+ * The user Turn after a new Turn starts: a Turn the Harness started stays in the current one;
+ * any other opens the next (the user's, or Polaris's for a Constellation), as does the first.
  */
 export const userTurnAfter = (
   current: CurrentUserTurn | null,

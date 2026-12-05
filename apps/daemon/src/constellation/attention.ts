@@ -2,9 +2,10 @@
  * Polaris's own notifications when a Constellation needs the user (ENG-462): a question to the
  * user and a Claim the Lead hands up. Each is a `SessionNotified` on the Lead's session, sent
  * once per cause, so the Desktop App and every Linked Device get it without the agent's `notify`.
- * Approvals already reach both as Needs You, so they aren't repeated here.
+ * Approvals already reach both as Needs You, so they aren't repeated here. A question routed to
+ * the Navigator waits for it instead, until it escalates the question or is released (ADR 0124).
  */
-import { liveQuestions, type SessionId } from "@polaris/protocol";
+import { liveQuestions, type SessionId, waitsOnUser } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import type { AutomaticInput, Notifier } from "../mcp/sessions/index.ts";
 import { type ConstellationRecord, graphEvent } from "../store/constellation.ts";
@@ -15,7 +16,10 @@ const cut = (text: string, max: number) =>
 
 const LIVE = new Set(["planning", "running", "paused"]);
 
-/** What in `record` waits on the user now, as the notification each one sends. Pure. */
+/**
+ * What in `record` waits on the user now, as the notification each one sends. Pure: a question's
+ * routing is the fold's (`OpenQuestion.routedTo`), so a restart reads the same answer.
+ */
 export const attentionOf = (record: ConstellationRecord): ReadonlyArray<AutomaticInput> => {
   const { graph } = record;
 
@@ -27,7 +31,7 @@ export const attentionOf = (record: ConstellationRecord): ReadonlyArray<Automati
     sessionId === undefined || sessionId === graph.leadSessionId ? [] : [sessionId];
 
   const questions = liveQuestions(graph.openQuestions, graph.attempts)
-    .filter((q) => q.question.to === "user")
+    .filter(waitsOnUser)
     .map(({ attemptId, question }): AutomaticInput => {
       const asking = attempt(attemptId);
 
@@ -69,6 +73,18 @@ export const attentionOf = (record: ConstellationRecord): ReadonlyArray<Automati
   return [...questions, ...claims, ...loops];
 };
 
+/** Which causes were already sent: each notifies once. */
+export const attentionLedger = () => {
+  const known = new Set<string>();
+
+  return {
+    /** What in `record` newly waits on the user. */
+    due: (record: ConstellationRecord): ReadonlyArray<AutomaticInput> =>
+      attentionOf(record).filter((input) => !known.has(input.id)),
+    settle: (id: string) => void known.add(id),
+  };
+};
+
 /**
  * Follows graph events for as long as the scope lives. What waited on the user when it started
  * stays quiet; each later cause notifies once, even across a reopen after falling behind.
@@ -77,16 +93,13 @@ export const startAttention = Effect.fn("Constellation.startAttention")(function
   store: EventStore["Service"],
   notifications: Notifier
 ) {
-  const known = new Set<string>();
+  const ledger = attentionLedger();
 
   const scan = Effect.fnUntraced(function* (records: Iterable<ConstellationRecord>, send: boolean) {
     for (const record of records)
-      for (const input of attentionOf(record)) {
-        if (known.has(input.id)) continue;
-
-        // A limited cause stays unknown, so a later graph event sends it.
-        if (!send || (yield* notifications.automatic(input)) === "Done") known.add(input.id);
-      }
+      for (const input of ledger.due(record))
+        // A limited cause stays unsettled, so a later graph event sends it.
+        if (!send || (yield* notifications.automatic(input)) === "Done") ledger.settle(input.id);
   });
 
   const subscribe = store.subscribe({

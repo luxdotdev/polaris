@@ -53,8 +53,6 @@ const features: readonly Feature[] = [
       light: reviewLight,
       desktop: { w: 205.97, x: -39.3, y: -19.35 },
       mobile: { w: 272.43, x: -51.08, y: -28 },
-      lightDesktop: { w: 205.97, x: -37.81, y: -8.23 },
-      lightMobile: { w: 272.43, x: -50, y: -10.3 },
     },
     bleed: "left",
   },
@@ -66,7 +64,7 @@ const features: readonly Feature[] = [
     mobileBody:
       "Hand a large change to one agent. It splits the work into tasks, starts an agent on each and holds every merge for review. Steer any agent in the graph.",
     facts: [
-      "Claude Code and Codex in the same plan",
+      "Claude Code, Codex and others in the same plan",
       "Every task on its own worktree",
       "Nothing merges without a review",
     ],

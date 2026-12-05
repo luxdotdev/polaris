@@ -12,6 +12,7 @@ import {
   type CurrentUserTurn,
   type QueuedTurn,
   type DomainEvent,
+  harnessTriggered,
   RequestId,
   type SessionStreamItem,
   type Subagent,
@@ -137,7 +138,7 @@ const entryOf = (turn: Turn, items: ReadonlyArray<TurnItem> = []): TurnEntry => 
 const userTurnAfter = (state: SessionFold, turn: Turn): CurrentUserTurn | null => {
   const current = state.session.currentUserTurn ?? null;
   const known = state.turns.some((entry) => entry.turn.id === turn.id);
-  const harnessStarted = turn.trigger != null || turn.idleCompaction === true;
+  const harnessStarted = harnessTriggered(turn.trigger) || turn.idleCompaction === true;
 
   if (current === null || known || harnessStarted) return current;
 

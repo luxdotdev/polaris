@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   CommandId,
+  ConstellationEvent,
   DomainEvent,
   MessageTarget,
   SetConstellationStateAction,
@@ -9,6 +10,7 @@ import {
   AttemptCause,
   AttemptId,
   WorkerPlacement,
+  Starter,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { TestClock } from "effect/testing";
@@ -17,7 +19,16 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
-import { setup, world, WORKER, finish, send, signal, wait } from "../delivery/testing.ts";
+import {
+  setup,
+  world,
+  WORKER,
+  STANDALONE,
+  finish,
+  send,
+  signal,
+  wait,
+} from "../delivery/testing.ts";
 
 const handover = (summary = "Focus on the Gate", interrupt = false) =>
   C.SetState.make({
@@ -243,6 +254,56 @@ test("handover stops the active Gate atomically, preserves workers, and its next
       expect(next.cause).toEqual(
         AttemptCause.cases.Superseded.make({ ref: AttemptId.make("gate-1") })
       );
+    })
+  );
+});
+
+const attachNavigator = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        ConstellationEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          sessionId: STANDALONE,
+        }),
+      ]),
+  });
+});
+
+test("a Navigator-requested handover keeps the Navigator attached, and the new Lead is its", async () => {
+  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* attachNavigator();
+      const store = yield* EventStore;
+      const graphs = yield* Constellations;
+      yield* send(LEAD);
+      yield* (yield* ConstellationDelivery).start();
+
+      const asWorker = yield* Effect.flip(
+        graphs.command({ kind: "session", sessionId: WORKER }, cid(), handover())
+      );
+
+      expect(asWorker.findings.map((f) => f.code)).toContain("E-AUTHORITY");
+      yield* graphs.command({ kind: "session", sessionId: STANDALONE }, cid(), handover());
+      expect((yield* store.model).constellations.get(CID)!.handoverRequest!.from).toBe(LEAD);
+      yield* finish(LEAD);
+      yield* wait(() =>
+        Effect.map(store.model, (m) => m.constellations.get(CID)!.graph.leadSessionId !== LEAD)
+      );
+      const model = yield* store.model;
+      const graph = model.constellations.get(CID)!.graph;
+      expect(graph.navigatorSessionId).toBe(STANDALONE);
+      expect(model.sessions.get(LEAD)!.session.state).toBe("archived");
+      expect(model.sessions.get(graph.leadSessionId)!.session.starter).toEqual(
+        Starter.cases.AgentSession.make({ sessionId: STANDALONE })
+      );
+      expect(model.sessions.get(STANDALONE)!.session.state).not.toBe("archived");
+      expect(w.retired).toEqual([LEAD]);
     })
   );
 });

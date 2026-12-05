@@ -81,6 +81,8 @@ const line = (row: ThreadRow): string => {
       return `run: ${row.summary}${row.open ? " (open)" : ""}${row.last ? " |" : ""}`;
     case "visualization":
       return `visualization: ${row.visualization.title}`;
+    case "watch":
+      return `watch: ${row.summary}${row.open ? " (open)" : ""}`;
     default:
       return `${row.kind}: ${row.text}`;
   }

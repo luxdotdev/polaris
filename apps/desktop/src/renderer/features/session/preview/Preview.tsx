@@ -85,6 +85,7 @@ import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
+import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
   type WorstConversationScene,
@@ -253,6 +254,7 @@ const SCENE_NAMES = [
   ...SHARING_SCENES,
   ...SECURITY_SCENES,
   ...STEER_RECALL_SCENES,
+  ...SITE_SCENES,
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
@@ -423,12 +425,17 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
       UsageStreamItem.cases.PlanLimitChanged.make({ limit })
     );
 
+  if (scene.startsWith("site") && kind !== "plan-limits") return [];
+
   if (kind === "data.sources.watch" || kind === "data.queryLog.watch") return dataWriteFeed(kind);
 
   if (kind === "traces.watch") return [fixtureSnapshot("traces")];
 
   return kind === "plan-limits" ? LIMITS : [];
 };
+
+/** The scene's Turn patch: a site scene's own, else the planning session's. */
+const diffOf = (scene: Scene) => new TextEncoder().encode(sitePatch(scene) ?? PATCH);
 
 const answerScene = (
   scene: Scene,
@@ -465,8 +472,7 @@ const answerScene = (
     };
   }
 
-  if (method === "git.diff")
-    return { ok: true, value: { bytes: new TextEncoder().encode(PATCH), files: 3 } };
+  if (method === "git.diff") return { ok: true, value: { bytes: diffOf(scene), files: 3 } };
 
   if (method === "dispatch")
     // SAFETY: `method` is "dispatch", so `input` is that request's input.
@@ -730,6 +736,9 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
 
   if (conversation !== undefined)
     return mountWorst(root, worstConversationState(conversation, host), conversation);
+  const site = SITE_SCENES.find((name) => name === scene);
+
+  if (site !== undefined) return mountWorst(root, siteState(site), site);
   // Sidebar-only sessions follow the scenes, so a scene's index still finds its model.
   const models = [...Object.values(SCENES), ...waitingSidebar].map((make) => make());
 
@@ -824,7 +833,7 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
 const mountWorst = (
   root: HTMLElement,
   { state, hostKey, shown }: ReturnType<typeof worstState>,
-  scene: "session" | WorstConversationScene
+  scene: "session" | WorstConversationScene | SiteScene
 ) => {
   // Navigation follows the Host feed, so the bar's mode is decided once the state arrives.
   const store = createStore<AppState>(() => initialState);

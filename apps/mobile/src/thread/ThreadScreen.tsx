@@ -41,6 +41,7 @@ import { sheetContextOf } from "../composer/useModelSheet.ts";
 import { useVoiceInput } from "../composer/useVoiceInput.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
+import { useUnfoldWatch } from "./useUnfoldWatch.ts";
 import { composerMode } from "./composer.ts";
 import { Composer, Suggestions } from "./Composer.tsx";
 import { openThread, type ThreadController } from "./controller.ts";
@@ -332,6 +333,7 @@ export const ThreadScreen = ({
   rise: risen = false,
 }: ThreadScreenProps) => {
   const connection = useHost(hostId);
+  const unfoldWatch = useUnfoldWatch(connection);
   const rise = useRise(risen);
   const navigation = useNavigation();
   const styles = useStyles();
@@ -368,10 +370,10 @@ export const ThreadScreen = ({
     // The list is inverted: the newest row first, at the bottom of the screen.
     () =>
       [
-        ...threadRows(fold?.turns ?? [], expanded),
+        ...threadRows(fold?.turns ?? [], expanded, unfoldWatch),
         ...outgoingRows(steers ?? [], queued, sends),
       ].reverse(),
-    [fold?.turns, expanded, steers, queued, sends]
+    [fold?.turns, expanded, unfoldWatch, steers, queued, sends]
   );
 
   const revised = useMemo(() => revisedIds(fold?.turns ?? []), [fold?.turns]);

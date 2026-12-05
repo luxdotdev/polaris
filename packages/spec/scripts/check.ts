@@ -14,6 +14,7 @@
  */
 import { join } from "node:path";
 import {
+  CONSTELLATION_WITNESSES,
   FINDINGS,
   REMOVAL_WITNESSES,
   REVIEW_WITNESSES,
@@ -750,78 +751,8 @@ simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
-simulateWitnessed(
-  "current_constellations",
-  [
-    "witnessClaim",
-    "witnessAccepted",
-    "witnessGate",
-    "witnessHandover",
-    "witnessDelivery",
-    "witnessSteeredDelivery",
-    "witnessAudit",
-    "witnessSlotAudit",
-    "witnessRelay",
-    "witnessLease",
-    "witnessNote",
-  ],
-  "constellations.qnt"
-);
-
-// Inspection has its own step too: `step` did not reach a verdict in 3000 traces (ENG-1014).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessInspection", "witnessInspectorAccept", "witnessInspectorSendBack"],
-  "constellations.qnt",
-  "inspectionStep"
-);
-
-// `step` reached recovery in 1 of 3000 traces; its own step keeps it covered (ENG-352).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessRecovery"],
-  "constellations.qnt",
-  "recoveryStep"
-);
-
-// A held message needs a settled Attempt, a message, a retry and a delivery in a row (ENG-1145).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessHeldDelivered"],
-  "constellations.qnt",
-  "heldStep"
-);
-
-// Leases need a nudge, a Stopped notice and a quiet Host in a row (ENG-1015).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessLeaseLost"],
-  "constellations.qnt",
-  "leaseStep"
-);
-
-// A Loop needs a parent, a complete Round and a check in a row (ENG-1089).
-simulateWitnessed(
-  "current_constellations",
-  [
-    "witnessLoopRound",
-    "witnessLoopExited",
-    "witnessLoopChecksExit",
-    "witnessLoopCapped",
-    "witnessLoopUnchecked",
-    "witnessLoopEnded",
-    "witnessLoopRaised",
-    "witnessLoopHandedUp",
-    "witnessFixTask",
-    "witnessLoopRunReplaced",
-    "witnessLoopRunStale",
-    "witnessLoopRunUnspawned",
-    "witnessLoopRunSettledAfterEnd",
-    "witnessLoopRunKeptUnchecked",
-  ],
-  "constellations.qnt",
-  "loopStep"
-);
+for (const { step, witnesses } of CONSTELLATION_WITNESSES)
+  simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);
 
 simulateWitnessed(
   "constellation_delivery_relay",
