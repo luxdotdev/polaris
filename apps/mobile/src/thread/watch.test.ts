@@ -64,7 +64,7 @@ describe("Watch Turns (ADR 0122)", () => {
     expect(threadRows(turns(), new Set()).map(line)).toEqual([
       "prompt: Run the overhaul",
       "reply: Started.",
-      "watch: Watched the lead · 2 turns",
+      "watch: Checked the lead · 2 times",
       "reply: B2 merged.",
       "prompt: Thanks",
       "reply: Sure.",
@@ -72,13 +72,15 @@ describe("Watch Turns (ADR 0122)", () => {
   });
 
   test("while one works the line says so", () => {
-    expect(threadRows(turns("working"), new Set()).map(line)).toContain("watch: Watching the lead");
+    expect(threadRows(turns("working"), new Set()).map(line)).toContain(
+      "watch: Checking the lead · 2 times"
+    );
   });
 
   test("opening the line shows them in full, prompts and replies", () => {
     const rows = threadRows(turns(), new Set(["t-1:watch"])).map(line);
 
-    expect(rows).toContain("watch: Watched the lead · 2 turns (open)");
+    expect(rows).toContain("watch: Checked the lead · 2 times (open)");
     expect(rows).toContain("prompt: Lead turn t1 ended…");
     expect(rows).toContain("reply: Thinking aloud");
   });
@@ -106,7 +108,7 @@ describe("Watch Turns (ADR 0122)", () => {
     expect(threadRows(decided, new Set()).map(line)).toEqual([
       "prompt: Mine",
       "reply: Ok.",
-      "watch: Watched the lead",
+      "watch: Checked the lead",
       "reply: Ship B2 now or wait for B3?",
     ]);
   });

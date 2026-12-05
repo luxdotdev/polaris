@@ -20,11 +20,13 @@ export const messageText = (item: TurnItem): string | null => {
 
 export const isWatchTurn = (entry: TurnEntry) => watchTriggered(entry.turn.trigger);
 
-/** The disclosure's line: "Watching the lead" while one works, else how many it holds. */
+/** The disclosure's line, as the Desktop App's: "Checked the lead · 3 times", "Checking…" live. */
 export const watchSummary = (group: ReadonlyArray<TurnEntry>): string => {
-  if (group.some((entry) => entry.turn.status === "working")) return "Watching the lead";
+  const verb = group.some((entry) => entry.turn.status === "working")
+    ? "Checking the lead"
+    : "Checked the lead";
 
-  return group.length === 1 ? "Watched the lead" : `Watched the lead · ${group.length} turns`;
+  return group.length === 1 ? verb : `${verb} · ${group.length} times`;
 };
 
 const messageRows = (entry: TurnEntry): ReadonlyArray<ThreadRow> => {
