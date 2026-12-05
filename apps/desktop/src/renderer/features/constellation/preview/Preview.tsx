@@ -34,6 +34,13 @@ import {
 import { FAILURE_SIGNALS, failuresRecord } from "./failures.ts";
 import { STARTUP_SIGNALS, withStartupSetups } from "./startup.ts";
 import { chromeRecord } from "./chrome.ts";
+import {
+  loopCappedRecord,
+  loopExitedRecord,
+  loopLintRecord,
+  loopRunningRecord,
+  loopSessions,
+} from "./loops.ts";
 import { largeRecord } from "./large.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
@@ -125,6 +132,11 @@ const SCENES = [
   "logbook-long",
   "several",
   "several-completed",
+  "loop-running",
+  "loop-exited",
+  "loop-capped",
+  "loop-earlier",
+  "loop-lint",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
@@ -136,7 +148,18 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   ...worstRecords,
   several: gatewayRecord,
   "several-completed": gatewayRecord,
+  "loop-running": loopRunningRecord,
+  "loop-exited": loopExitedRecord,
+  "loop-capped": loopCappedRecord,
+  "loop-earlier": loopRunningRecord,
+  "loop-lint": loopLintRecord,
 };
+
+/** The Loop scenes fold group A, as Paper L1–L5 draw it. */
+const LOOP_FOLDS = new Map([
+  ["A · Map the attack surface", false],
+  ["A · Read the module and its tests", false],
+]);
 
 const recordFor = (scene: Scene): ConstellationRecord => {
   const fixed = FIXED[scene];
@@ -264,6 +287,11 @@ const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
   "logbook-long": { tab: "logbook", selected: "task:B1", focus: { kind: "task", taskId: "B1" } },
   several: {},
   "several-completed": { shown: PARITY },
+  "loop-running": { folds: LOOP_FOLDS },
+  "loop-exited": { folds: LOOP_FOLDS },
+  "loop-capped": { folds: LOOP_FOLDS },
+  "loop-earlier": { folds: LOOP_FOLDS, rounds: new Map([["L1", 1]]), selected: "parent:L1" },
+  "loop-lint": { folds: LOOP_FOLDS },
 };
 
 const LEADS = new Map<Scene, () => SessionModel>([
@@ -277,6 +305,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
     previousLead,
     ...(scene === "startup" ? workerSessions.map(withStartupSetups) : workerSessions),
     ...setupSessions,
+    ...(scene.startsWith("loop-") ? loopSessions : []),
   ];
 
   const lead = (LEADS.get(scene) ?? leadModel)();

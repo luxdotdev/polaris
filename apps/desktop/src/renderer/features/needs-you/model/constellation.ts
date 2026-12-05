@@ -65,7 +65,7 @@ export interface ConstellationGroup {
   readonly view: ConstellationView;
   readonly leadHostKey: string;
   readonly lead: SessionEntry | null;
-  /** The session watching the Lead (ADR 0122), when the Constellation has one on this Host. */
+  /** The session watching the Lead (ADR 0124), when the Constellation has one on this Host. */
   readonly navigator: SessionEntry | null;
   readonly items: ReadonlyArray<ConstellationItem>;
 }
@@ -189,7 +189,7 @@ const leadItems = (
 };
 
 /**
- * The Navigator's own approval, or its decision (ADR 0122): a Watch Turn that asked the user
+ * The Navigator's own approval, or its decision (ADR 0124): a Watch Turn that asked the user
  * leaves it Needs You with nothing pending, and the card opens it.
  */
 const navigatorItems = (

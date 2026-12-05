@@ -1,5 +1,5 @@
 /**
- * Whether the thread shows Watch Turns in full: the user turned Developer Mode on (ADR 0122).
+ * Whether the thread shows Watch Turns in full: the user turned Developer Mode on (ADR 0124).
  * Asked once per connection; the phone never sets it (ENG-709).
  */
 import { DEVELOPER_MODE_CAPABILITY } from "@polaris/protocol";

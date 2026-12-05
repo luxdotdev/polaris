@@ -207,7 +207,7 @@ a second interrupted worker Turn becomes attention (ADR 0004 amendment).
 
 ## The Navigator
 
-The Navigator (ADR 0122, capability `constellation.navigator`) is additive throughout, so logs
+The Navigator (ADR 0124, capability `constellation.navigator`) is additive throughout, so logs
 written before it decode unchanged. `ConstellationSettings.navigator` asks for one;
 `Constellation.navigatorSessionId` (mirrored on `ConstellationSummary`) names it and is null
 without one. `Plan.start.brief` is the new Lead's first Turn.

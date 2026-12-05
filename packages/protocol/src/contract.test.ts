@@ -11,7 +11,7 @@ import { ApprovalDecision, TurnItem } from "./domain.ts";
 import { DomainEvent } from "./events.ts";
 import { HARNESS_CATALOGUE, harnessEntry } from "./harnesses.ts";
 import { RequestId, Sequence, SessionId, TurnId } from "./ids.ts";
-import { SessionStreamItem, TurnDetail } from "./rpc.ts";
+import { HarnessModels, SessionStreamItem, TurnDetail } from "./rpc.ts";
 import { UsageBucket, UsageReport, UsageStreamItem } from "./usage.ts";
 
 /** Decodes a log row or wire message exactly as it was written, as JSON text. */
@@ -108,6 +108,21 @@ describe("contract compatibility", () => {
       effort: null,
       trigger: null,
     });
+  });
+
+  test("a model list from a Daemon before gated access reads as unknown access, no gate", () => {
+    const decode = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.toCodecJson(HarnessModels))
+    );
+
+    const older = decode(
+      '{"harness":"codex","switchesModel":true,"fetchedAt":"2026-01-01T00:00:00Z","models":' +
+        '[{"id":"gpt-daybreak-blue-latest","name":"Daybreak Blue","description":null,' +
+        '"efforts":[],"defaultEffort":null,"isDefault":false}]}'
+    );
+
+    expect(older.access).toEqual({ daybreak: "unknown", cvp: "unknown" });
+    expect(older.models[0]).toMatchObject({ security: false, gate: null });
   });
 
   test("a session of a Harness this build doesn't list still decodes", () => {

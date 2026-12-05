@@ -59,7 +59,7 @@ const turns = (lastWatch: "working" | "completed" = "completed") =>
     ])
   )?.turns ?? [];
 
-describe("Watch Turns (ADR 0122)", () => {
+describe("Watch Turns (ADR 0124)", () => {
   test("fold to one line, showing only what the navigator said with message_user", () => {
     expect(threadRows(turns(), new Set()).map(line)).toEqual([
       "prompt: Run the overhaul",

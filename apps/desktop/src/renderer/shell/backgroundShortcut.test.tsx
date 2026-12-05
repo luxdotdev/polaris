@@ -62,6 +62,7 @@ const mount = async ({ capabilities, backgroundsCommands, live }: Case) => {
     backgroundsCommands,
     runsShellCommands: false,
     steersAttachments: false,
+    access: { daybreak: "unknown", cvp: "unknown" },
     fetchedAt: "2026-11-09T00:00:00.000Z",
   });
 

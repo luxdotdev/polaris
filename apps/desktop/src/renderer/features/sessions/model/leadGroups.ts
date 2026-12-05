@@ -115,7 +115,7 @@ export interface LeadGroup {
 }
 
 /**
- * A Navigator (ADR 0122) in the sidebar: its session row carries its Constellation, and the
+ * A Navigator (ADR 0124) in the sidebar: its session row carries its Constellation, and the
  * Lead nests under it as workers nest under a Lead.
  */
 export interface NavigatorGroup {
@@ -454,7 +454,7 @@ export const sidebarItems = ({ hostKey, entries, views, lookup, setups }: GroupI
 
   const navigators = new Map<string, NavigatorGroup>();
 
-  // A Navigator outside this list leaves its Lead's row where it was (ADR 0122).
+  // A Navigator outside this list leaves its Lead's row where it was (ADR 0124).
   for (const [id, view] of byNavigatorOf(live)) {
     const navigator = byId.get(id);
 

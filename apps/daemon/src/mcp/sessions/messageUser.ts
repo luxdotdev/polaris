@@ -1,5 +1,5 @@
 /**
- * The Navigator's `message_user` (ADR 0122). `update` is shown by its own tool call item and
+ * The Navigator's `message_user` (ADR 0124). `update` is shown by its own tool call item and
  * notifies no one; `decision` opens a question in Needs You and returns the user's answer.
  */
 import {

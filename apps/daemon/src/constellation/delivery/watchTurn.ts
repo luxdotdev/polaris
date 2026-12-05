@@ -1,4 +1,4 @@
-/** Delivers the Navigator's window: one Watch Turn, or a steer into its live Turn (ADR 0122). */
+/** Delivers the Navigator's window: one Watch Turn, or a steer into its live Turn (ADR 0124). */
 import {
   ConstellationEvent,
   type ConstellationId,

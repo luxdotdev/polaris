@@ -75,7 +75,7 @@ const Run = ({
   );
 };
 
-/** Watch Turns folded to one quiet line with a chevron (ADR 0122); tapping shows them in full. */
+/** Watch Turns folded to one quiet line with a chevron (ADR 0124); tapping shows them in full. */
 const Watch = ({
   row,
   onToggle,

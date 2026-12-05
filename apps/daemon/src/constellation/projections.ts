@@ -7,6 +7,7 @@ import {
   type WorkerLiveness,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { loopOf, staleRound } from "./loop/model.ts";
 import { childTasks, effectiveDeps } from "./parents.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 
@@ -22,11 +23,36 @@ export const accepted = (graph: Constellation, taskId: Task["id"]): boolean => {
   if (task === undefined || task.canceled) return false;
   const children = childTasks(graph.tasks, taskId).filter((child) => !child.canceled);
 
-  return children.length > 0
-    ? effectiveDeps(graph.tasks, taskId).every((dep) => accepted(graph, dep)) &&
-        children.every((child) => accepted(graph, child.id))
-    : latestAttempt(graph, taskId)?.state === "accepted";
+  if (children.length === 0) {
+    const attempt = latestAttempt(graph, taskId);
+
+    return attempt?.state === "accepted" && !staleRound(graph, task, attempt);
+  }
+
+  // A Loop is accepted when its exit condition held; an ended one reads as a plain Parent.
+  const loop = loopOf(graph, taskId);
+
+  if (loop !== undefined && loop.status !== "ended") return loop.status === "exited";
+
+  return (
+    effectiveDeps(graph.tasks, taskId).every((dep) => accepted(graph, dep)) &&
+    children.every((child) => accepted(graph, child.id))
+  );
 };
+
+/** A Loop's own state: done once exited, blocked while stopped, else its Round's roll-up. */
+const loopState = (
+  status: NonNullable<ReturnType<typeof loopOf>>["status"],
+  rolled: TaskProjection["state"]
+): TaskProjection["state"] =>
+  Match.value(status).pipe(
+    Match.when("exited", () => "done" as const),
+    Match.whenOr("capped", "unchecked", () => "blocked" as const),
+    // A complete Round waits on the Daemon's check: the Loop is not done until it exits.
+    Match.when("running", () => (rolled === "done" ? ("working" as const) : rolled)),
+    Match.when("ended", () => rolled),
+    Match.exhaustive
+  );
 
 const parentState = (
   children: ReadonlyArray<TaskProjection>,
@@ -71,14 +97,21 @@ export const projectTask = (
   const children = childTasks(record.graph.tasks, task.id);
   const container = children.some((child) => !child.canceled);
 
+  const loop = container ? loopOf(record.graph, task.id) : undefined;
+
+  const rolled = () =>
+    parentState(
+      children.map((child) => projectTask(record, child, observations)),
+      blockedBy.length > 0
+    );
+
   const state = task.canceled
     ? "canceled"
     : container
-      ? parentState(
-          children.map((child) => projectTask(record, child, observations)),
-          blockedBy.length > 0
-        )
-      : attempt === undefined
+      ? loop === undefined
+        ? rolled()
+        : loopState(loop.status, rolled())
+      : attempt === undefined || staleRound(record.graph, task, attempt)
         ? available
         : Match.value(attempt.state).pipe(
             Match.when("accepted", () => "done" as const),

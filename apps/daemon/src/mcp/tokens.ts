@@ -265,7 +265,7 @@ export class McpTokens extends Context.Service<
 
 /**
  * What follows a `plan` start: the caller becomes the Navigator when the graph names it so
- * (ADR 0122), else its closed Lead binding advances onto the new id.
+ * (ADR 0124), else its closed Lead binding advances onto the new id.
  */
 export const leadStarted = Effect.gen(function* () {
   const tokens = yield* McpTokens;

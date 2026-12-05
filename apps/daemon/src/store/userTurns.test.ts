@@ -64,7 +64,7 @@ const turn = (id: string, index: number, harnessStarted = false) =>
     endedAt: null,
   });
 
-/** A Turn Polaris started for a Constellation (ADR 0122), as its Lead or Navigator logs it. */
+/** A Turn Polaris started for a Constellation (ADR 0124), as its Lead or Navigator logs it. */
 const polarisStarted = (id: string, index: number, trigger: TurnTrigger) =>
   patchTurn(turn(id, index), { trigger });
 

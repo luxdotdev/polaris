@@ -3,7 +3,7 @@
  * user and a Claim the Lead hands up. Each is a `SessionNotified` on the Lead's session, sent
  * once per cause, so the Desktop App and every Linked Device get it without the agent's `notify`.
  * Approvals already reach both as Needs You, so they aren't repeated here. A question routed to
- * the Navigator waits for it instead, until it escalates the question or is released (ADR 0122).
+ * the Navigator waits for it instead, until it escalates the question or is released (ADR 0124).
  */
 import { liveQuestions, type SessionId, waitsOnUser } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
@@ -57,7 +57,20 @@ export const attentionOf = (record: ConstellationRecord): ReadonlyArray<Automati
       ),
     }));
 
-  return [...questions, ...claims];
+  const loops = graph.loops
+    .filter((l) => l.handedUpAt !== null && (l.status === "capped" || l.status === "unchecked"))
+    .map((l): AutomaticInput => ({
+      ...base,
+      about: [],
+      id: `attention:${graph.id}:loop:${l.taskId}:${l.handedUpAt}`,
+      title: cut(`${l.taskId}'s loop needs your decision`, 80),
+      body: cut(
+        l.handedUpReason ?? graph.tasks.find((t) => t.id === l.taskId)?.title ?? l.taskId,
+        400
+      ),
+    }));
+
+  return [...questions, ...claims, ...loops];
 };
 
 /** Which causes were already sent: each notifies once. */

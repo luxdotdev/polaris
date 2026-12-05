@@ -135,7 +135,7 @@ describe("fold: Inspection", () => {
   });
 });
 
-describe("fold: a question to the user under a Navigator (ADR 0122)", () => {
+describe("fold: a question to the user under a Navigator (ADR 0124)", () => {
   const quiet = constellationOf({
     attempts: [attempt({ taskId: "B1", state: "working", minutes: 9 })],
     pendingNotifications: [],

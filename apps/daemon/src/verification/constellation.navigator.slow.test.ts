@@ -1,5 +1,5 @@
 /**
- * Model-based test of the Navigator (ADR 0122) through the store: its start, its Watch Turns as
+ * Model-based test of the Navigator (ADR 0124) through the store: its start, its Watch Turns as
  * `deliverWatch` commits them, and its release, against the reference fold and its own guards.
  */
 import { expect, test } from "bun:test";

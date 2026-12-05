@@ -1,0 +1,48 @@
+/** Paired Sweeps in a Constellation (ENG-1088, ADR 0123): see README.md. */
+export {
+  MAX_PAIRS,
+  pairedOf,
+  pairOf,
+  pairTasks,
+  validateSweepAdd,
+  validateSweeps,
+} from "./declare.ts";
+
+export {
+  dispatchable,
+  expandPaired,
+  pairWorkers,
+  sharedPlacements,
+  sharedWorktree,
+} from "./dispatch.ts";
+
+export { pairSelection, sameSweep, sweepPairingOf } from "./pairing.ts";
+
+export { agreementLines, constellationAgreements } from "./status.ts";
+
+export { hiddenSweeps, hidesVulnerability, seenBook, textHeld } from "./seenBook.ts";
+
+export { loopReadingsHeld, seenLoopEvent, seenLoops } from "./seenLoops.ts";
+
+export {
+  seenProjections,
+  seenRecord,
+  seenRejection,
+  withheldAttempts,
+  withheldEvent,
+  withheldTasks,
+} from "./seenRecord.ts";
+
+export {
+  type ConstellationRecords,
+  type HeldRefusal,
+  hostRecordsHeld,
+  NO_PAIRED_SWEEPS,
+  type PairedSide,
+  type PairedSweeps,
+  pairedSweeps,
+  type PairingVisibility,
+  pairingVisibility,
+  reviewRunning,
+  SEES_EVERYTHING,
+} from "./visibility.ts";

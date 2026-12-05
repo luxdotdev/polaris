@@ -1,5 +1,5 @@
 /**
- * Regression for a finding of the Navigator model test (ADR 0122): a Lead Turn past the
+ * Regression for a finding of the Navigator model test (ADR 0124): a Lead Turn past the
  * ping-pong cap was left out of every later Watch Turn, which the spec's window refuses.
  */
 import { expect, test } from "bun:test";

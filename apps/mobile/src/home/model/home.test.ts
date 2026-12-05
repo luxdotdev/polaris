@@ -257,7 +257,7 @@ describe("constellation workers", () => {
   });
 });
 
-describe("a navigator (ADR 0122)", () => {
+describe("a navigator (ADR 0124)", () => {
   const navigated = (state: "running" | "completed", navigatorState: "idle" | "needs-you") =>
     buildHome(
       [

@@ -8,6 +8,12 @@ import {
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { graphEvent } from "../store/constellation.ts";
 import { Predicate } from "effect";
+import {
+  foldReferenceLoop,
+  referenceLoop,
+  referenceStale,
+  syncReferenceLoops,
+} from "./constellation.loopReference.testing.ts";
 
 export interface RefTask {
   id: string;
@@ -16,12 +22,33 @@ export interface RefTask {
   kind: "task" | "gate";
   revision: number;
   canceled: boolean;
+  /** A Loop's Round cap; null for a Task that is not a Loop. */
+  cap: number | null;
+  /** The one Round a fix Task belongs to; null for a fixed child. */
+  round: number | null;
+}
+
+/** A Loop's Round counter (ADR 0122) and what each Round's check found. */
+export interface RefLoop {
+  taskId: string;
+  cap: number;
+  round: number;
+  status: "running" | "exited" | "capped" | "unchecked" | "ended";
+  verdicts: Map<number, "met" | "unmet" | "unrun">;
+  /** The command run recorded for each Round and not yet read. */
+  runs: Map<
+    number,
+    { id: string; attempts: ReadonlyArray<string>; head: string | null; spawned: boolean }
+  >;
+  handedUp: boolean;
 }
 
 export interface RefAttempt {
   id: string;
   taskId: string;
   sessionId: string;
+  /** The Round of its Task's Loop it runs in; null outside a Loop. */
+  round: number | null;
   state: AttemptState;
   revision: number;
   head: string | null;
@@ -48,7 +75,7 @@ export interface RefInspection {
   state: "pending" | "approved" | "accepted" | "sent_back" | "superseded" | "lost";
 }
 
-/** A worker's question, by who it is addressed to and what became of it (ADR 0122). */
+/** A worker's question, by who it is addressed to and what became of it (ADR 0124). */
 export interface RefQuestion {
   attemptId: string;
   id: string;
@@ -73,7 +100,7 @@ export interface Reference {
   delivered: Set<string>;
   /** Attempts an audit named as stalled slot holders; each is named once. */
   slotStalls: Set<string>;
-  /** The attached Navigator (ADR 0122); null without one or once it is released. */
+  /** The attached Navigator (ADR 0124); null without one or once it is released. */
   navigator: string | null;
   /** Whether a Navigator was ever attached: v1 has one per Constellation. */
   navigated: boolean;
@@ -83,6 +110,7 @@ export interface Reference {
   /** Questions to the user asked under a Navigator and not yet covered by a Watch Turn. */
   routed: Set<string>;
   questions: Map<string, RefQuestion>;
+  loops: Map<string, RefLoop>;
 }
 
 export const emptyReference = (): Reference => ({
@@ -101,6 +129,7 @@ export const emptyReference = (): Reference => ({
   watched: new Set(),
   routed: new Set(),
   questions: new Map(),
+  loops: new Map(),
 });
 
 const OPEN = new Set<ConstellationState>(["planning", "running", "paused"]);
@@ -243,12 +272,15 @@ const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
   kind: task.kind,
   revision: task.revision,
   canceled: task.canceled,
+  cap: task.loop?.cap ?? null,
+  round: task.round,
 });
 
 const refAttempt = (attempt: import("@polaris/protocol").Attempt): RefAttempt => ({
   id: attempt.id,
   taskId: attempt.taskId,
   sessionId: attempt.sessionId,
+  round: attempt.round,
   state: attempt.state,
   revision: attempt.revision,
   head: attempt.claim?.head ?? null,
@@ -325,9 +357,11 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       },
       TaskDeclared: (e) => {
         ref.tasks.set(e.task.id, refTask(e.task));
+        syncReferenceLoops(ref);
       },
       TaskEdited: (e) => {
         ref.tasks.set(e.task.id, refTask(e.task));
+        syncReferenceLoops(ref);
       },
       TaskCanceled: (e) => {
         const old = ref.tasks.get(e.taskId);
@@ -344,10 +378,15 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       },
       ProposalAccepted: (e) => {
         ref.tasks.set(e.task.id, refTask(e.task));
+        syncReferenceLoops(ref);
       },
       TaskProposed: () => {},
       ProposalDeclined: () => {},
       AttemptStarted: (e) => {
+        const loop = referenceLoop(ref, e.attempt.taskId);
+
+        if ((loop?.round ?? null) !== e.attempt.round)
+          throw new Error("reference: an Attempt started outside its Loop's current Round");
         ref.attempts.set(e.attempt.id, refAttempt(e.attempt));
       },
       AttemptProgressed: (e) => patch(ref, e, {}),
@@ -466,6 +505,17 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       AttemptFresh: () => {},
       WorkerInputDelivered: () => {},
       AttemptRecoveryContinued: (e) => patch(ref, e, {}),
+      LoopChecked: (e) => foldReferenceLoop(ref, e),
+      LoopCheckStarted: (e) => foldReferenceLoop(ref, e),
+      LoopCheckSpawned: (e) => foldReferenceLoop(ref, e),
+      LoopCheckSettled: (e) => foldReferenceLoop(ref, e),
+      LoopRoundStarted: (e) => foldReferenceLoop(ref, e),
+      LoopExited: (e) => foldReferenceLoop(ref, e),
+      LoopStopped: (e) => foldReferenceLoop(ref, e),
+      LoopCapRaised: (e) => foldReferenceLoop(ref, e),
+      LoopRecheckRequested: (e) => foldReferenceLoop(ref, e),
+      LoopEnded: (e) => foldReferenceLoop(ref, e),
+      LoopHandedUp: (e) => foldReferenceLoop(ref, e),
     });
   }
 
@@ -487,6 +537,13 @@ export const observeReference = (ref: Reference) => ({
   pending: [...ref.pending],
   delivered: [...ref.delivered],
   navigator: ref.navigator,
+  loops: [...ref.loops.values()].map((loop) => ({
+    taskId: loop.taskId,
+    cap: loop.cap,
+    round: loop.round,
+    status: loop.status,
+    handedUp: loop.handedUp,
+  })),
 });
 
 export const observeFold = (record: ConstellationRecord) => ({
@@ -500,6 +557,13 @@ export const observeFold = (record: ConstellationRecord) => ({
   delivered: [...record.delivered],
   navigator:
     record.graph.navigatorSessionId == null ? null : String(record.graph.navigatorSessionId),
+  loops: record.graph.loops.map((loop) => ({
+    taskId: String(loop.taskId),
+    cap: loop.cap,
+    round: loop.round,
+    status: loop.status,
+    handedUp: loop.handedUpAt !== null,
+  })),
 });
 
 export const referenceDone = (ref: Reference, taskId: string): boolean => {
@@ -511,10 +575,20 @@ export const referenceDone = (ref: Reference, taskId: string): boolean => {
     (child) => child.parent === taskId && !child.canceled
   );
 
-  return children.length > 0
-    ? referenceDeps(ref, taskId).every((dep) => referenceDone(ref, dep)) &&
-        children.every((child) => referenceDone(ref, child.id))
-    : latest(ref, taskId)?.state === "accepted";
+  if (children.length === 0) {
+    const attempt = latest(ref, taskId);
+
+    return attempt?.state === "accepted" && !referenceStale(ref, taskId, attempt.round);
+  }
+
+  const loop = ref.loops.get(taskId);
+
+  if (loop !== undefined && loop.status !== "ended") return loop.status === "exited";
+
+  return (
+    referenceDeps(ref, taskId).every((dep) => referenceDone(ref, dep)) &&
+    children.every((child) => referenceDone(ref, child.id))
+  );
 };
 
 export const referenceDeps = (ref: Reference, taskId: string): ReadonlyArray<string> => {
@@ -539,13 +613,26 @@ export const referenceState = (ref: Reference, taskId: string): TaskState => {
   if (children.length === 0) {
     const attempt = latest(ref, taskId);
 
-    if (attempt?.state === "accepted") return "done";
+    const stale = attempt !== undefined && referenceStale(ref, taskId, attempt.round);
 
-    if (attempt !== undefined && attempt.state !== "rejected") return attempt.state;
+    if (attempt === undefined || stale || attempt.state === "rejected")
+      return ready ? "ready" : "waiting";
 
-    return ready ? "ready" : "waiting";
+    return attempt.state === "accepted" ? "done" : attempt.state;
   }
 
+  const loop = ref.loops.get(taskId);
+
+  if (loop?.status === "exited") return "done";
+
+  if (loop?.status === "capped" || loop?.status === "unchecked") return "blocked";
+  const rolled = referenceRolled(ref, taskId, ready);
+
+  return loop?.status === "running" && rolled === "done" ? "working" : rolled;
+};
+
+const referenceRolled = (ref: Reference, taskId: string, ready: boolean): TaskState => {
+  const children = [...ref.tasks.values()].filter((t) => t.parent === taskId && !t.canceled);
   const states = children.map((child) => referenceState(ref, child.id));
 
   if (states.some((state) => ["working", "review", "blocked"].includes(state))) return "working";

@@ -119,7 +119,7 @@ export type ThreadRow = RowBase &
         readonly first: boolean;
         readonly last: boolean;
       }
-    /** A run of Watch Turns folded to one line (ADR 0122); its `message_user` replies follow. */
+    /** A run of Watch Turns folded to one line (ADR 0124); its `message_user` replies follow. */
     | { readonly kind: "watch"; readonly summary: string; readonly open: boolean }
     | { readonly kind: "error"; readonly text: string }
     /** A `visualize` call: its own card, never folded into a run (DESIGN.md, Visualizations). */

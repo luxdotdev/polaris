@@ -59,7 +59,7 @@ export interface ConstellationRow {
   readonly hostName: string;
   readonly constellation: ConstellationListing;
   readonly lead: Session | null;
-  /** The Navigator the Lead nests under (ADR 0122), while the Constellation runs; else null. */
+  /** The Navigator the Lead nests under (ADR 0124), while the Constellation runs; else null. */
   readonly navigator: SessionRow | null;
   readonly since: number;
   readonly stale: boolean;
@@ -286,7 +286,7 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
   const isNested = (p: Placed) => nested.has(`${p.host.hostId}/${p.entry.session.id}`);
 
   // A worker is reached through its Lead's row, and a Lead through its Navigator's (ENG-586,
-  // ADR 0122); only their Needs You is listed apart.
+  // ADR 0124); only their Needs You is listed apart.
   const needing = shown.filter(needsYou).map(sessionRow);
 
   const rest = shown.filter(

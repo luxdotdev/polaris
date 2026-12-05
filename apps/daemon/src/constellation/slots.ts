@@ -5,6 +5,7 @@ import {
   type HostId,
   type ResourceLease,
   type SessionId,
+  type SweepAgreement,
   type WorkerLiveness,
   type WorkerPhase,
   type WorkerPhaseInput,
@@ -29,6 +30,8 @@ export interface SlotSource {
 export interface HostSlots extends SlotSource {
   readonly constellations: ReadonlyMap<ConstellationId, ConstellationRecord>;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
+  /** What the Workspace's paired Sweeps agree on (`sweeps/status.ts`); absent when not read. */
+  readonly agreements?: ReadonlyArray<SweepAgreement>;
 }
 
 const workerLeases = (resources: ResourcesModel): ReadonlyArray<ResourceLease> =>

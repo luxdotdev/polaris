@@ -2,6 +2,7 @@ import { sourceKey } from "./approvalStore.ts";
 /** Shared agent and Client reads, attribution and bounded result streams. */
 import {
   DataError,
+  type DataSource,
   QueryLogEntry,
   QueryResult,
   SchemaTree,
@@ -12,6 +13,7 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Stream } from "effect";
+import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { DataSources, type DataQueries } from "./index.ts";
@@ -21,6 +23,7 @@ import { DataPools } from "./pools.ts";
 import { readEffect, knownCredentials } from "./execution.ts";
 import { readCatalog } from "./catalog.ts";
 import { resultChunks } from "./chunks.ts";
+import { isDaemonSource } from "./daemonSources.ts";
 import { resolveReadSource } from "./readSource.ts";
 import { writeQueries } from "./writeQueries.ts";
 import { type DataAgentContext } from "./approvalRequired.ts";
@@ -63,6 +66,22 @@ export const queries = Effect.gen(function* () {
     return { checkout: record.session.cwd, author };
   });
 
+  /** A pair's worker of running paired Sweeps reads no Daemon Source: it holds every pair's work. */
+  const alone = Effect.fnUntraced(function* (
+    input: { readonly sessionId: SessionId; readonly tool?: unknown },
+    source: DataSource
+  ) {
+    if (input.tool === undefined || !isDaemonSource(source)) return;
+
+    const held = hostRecordsHeld(
+      (yield* store.model).constellations,
+      input.sessionId,
+      "the Daemon's own databases"
+    );
+
+    if (held !== null) return yield* new DataError({ code: "E-DATA-DENIED", ...held });
+  });
+
   const writes = yield* writeQueries(sources, approvals, log, pools, context, store);
 
   const query = Effect.fnUntraced(function* (
@@ -88,6 +107,7 @@ export const queries = Effect.gen(function* () {
     const work = Effect.gen(function* () {
       const resolved = yield* resolveReadSource(sources, input);
       yield* annotateSource(resolved.source);
+      yield* alone(input, resolved.source);
       const known = knownCredentials(resolved.connection);
       entry = new QueryLogEntry({
         ...Schema.decodeUnknownSync(Schema.Struct(QueryLogEntry.fields))(entry),
@@ -191,6 +211,7 @@ export const queries = Effect.gen(function* () {
     const ctx = yield* context(input.sessionId, input);
     const resolved = yield* resolveReadSource(sources, input);
     yield* annotateSource(resolved.source, input.table);
+    yield* alone(input, resolved.source);
 
     if (input.tool !== undefined)
       yield* approvals.require(input.sessionId, resolved.source, input.turn, input.approvalId);

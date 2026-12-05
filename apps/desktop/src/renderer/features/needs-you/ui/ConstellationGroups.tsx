@@ -507,7 +507,7 @@ const WorkerContext = ({ group, item, now }: ItemProps) => {
   );
 };
 
-/** A Watch Turn's decision (ADR 0122): the Navigator asked in its transcript, so the card opens it. */
+/** A Watch Turn's decision (ADR 0124): the Navigator asked in its transcript, so the card opens it. */
 const NavigatorDecision = ({ group, item, now }: ItemProps) => {
   const open = useOpen(group, item);
 

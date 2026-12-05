@@ -1,4 +1,4 @@
-/** What the Navigator has been shown of its Lead, folded from the graph's own events (ADR 0122). */
+/** What the Navigator has been shown of its Lead, folded from the graph's own events (ADR 0124). */
 import type { ConstellationEvent, SessionId, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
 

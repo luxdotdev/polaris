@@ -355,7 +355,7 @@ const ConstellationRowWithProgress = ({
   />
 );
 
-/** A Navigator's row with its Lead's constellation one level under it (ADR 0122). */
+/** A Navigator's row with its Lead's constellation one level under it (ADR 0124). */
 const NavigatedRow = ({
   navigator,
   now,

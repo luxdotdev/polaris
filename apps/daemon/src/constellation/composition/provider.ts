@@ -42,7 +42,7 @@ const plainBinding = (model: ReadModel, sessionId: SessionId): ReadonlyArray<Mcp
       ];
 };
 
-/** The graph's Lead, and its Navigator (ADR 0122), each bound to it. */
+/** The graph's Lead, and its Navigator (ADR 0124), each bound to it. */
 const steeringBindings = (
   graph: import("@polaris/protocol").Constellation,
   sessionId: SessionId

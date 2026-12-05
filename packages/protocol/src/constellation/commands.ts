@@ -12,6 +12,7 @@ import {
   HarnessSelection,
   HostResource,
   Revision,
+  RoundNumber,
   TaskDefinition,
   TaskId,
   TaskPatch,
@@ -100,6 +101,20 @@ export const SetConstellationStateAction = Schema.TaggedUnion({
 
 export type SetConstellationStateAction = typeof SetConstellationStateAction.Type;
 
+/**
+ * What the Lead or the user does to a Loop (ADR 0122). `End` starts no new Round and lets
+ * running Attempts finish; `RaiseCap` restarts a Loop stopped at its cap; `Recheck` has the
+ * Daemon run a check it could not run; `HandUp` is the Lead's alone.
+ */
+export const LoopAction = Schema.TaggedUnion({
+  End: { reason: optionalNullable(Schema.String) },
+  RaiseCap: { cap: RoundNumber },
+  Recheck: {},
+  HandUp: { reason: optionalNullable(Schema.String) },
+});
+
+export type LoopAction = typeof LoopAction.Type;
+
 /** Role is derived from the authenticated session binding, never from command input. */
 export const ConstellationCommand = Schema.TaggedUnion({
   Plan: {
@@ -110,7 +125,7 @@ export const ConstellationCommand = Schema.TaggedUnion({
         workspaceId: WorkspaceId,
         leadSessionId: SessionId,
         settings: Schema.optionalKey(ConstellationSettings),
-        /** The new Lead's first Turn, when a Navigator starts the Constellation (ADR 0122). */
+        /** The new Lead's first Turn, when a Navigator starts the Constellation (ADR 0124). */
         brief: Schema.optionalKey(Schema.NonEmptyString),
       })
     ),
@@ -130,7 +145,7 @@ export const ConstellationCommand = Schema.TaggedUnion({
   },
   Answer: { constellationId: ConstellationId, action: AnswerAction },
   /**
-   * The Navigator passes a question addressed to the user up to the user (ADR 0122). The writer
+   * The Navigator passes a question addressed to the user up to the user (ADR 0124). The writer
    * is the binding: the attached Navigator. From then on only the user may answer it.
    */
   Escalate: {
@@ -177,6 +192,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
    * session holding the Task's current Attempt; any other is refused.
    */
   Note: { constellationId: ConstellationId, taskId: TaskId, text: Schema.NonEmptyString },
+  /** End a Loop, raise its Round cap, or hand a capped Loop up to the user. */
+  Loop: { constellationId: ConstellationId, taskId: TaskId, action: LoopAction },
   /**
    * An Inspector's verdict on the Claim it was started for. The writer is the binding: the
    * Inspection's own session. A verdict naming a superseded Inspection is refused.

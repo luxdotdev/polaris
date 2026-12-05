@@ -206,7 +206,7 @@ export const queueOrRefuse = (
 
 /**
  * A Turn sent while one works: a Turn the Harness began takes it as input (the reactor steers
- * it in); any other Turn, Polaris's own included (ADR 0122), queues it or refuses.
+ * it in); any other Turn, Polaris's own included (ADR 0124), queues it or refuses.
  */
 export const sendWhileWorking = (
   { context, event }: { context: Context; event: SendInput },

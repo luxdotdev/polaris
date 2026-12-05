@@ -1,5 +1,5 @@
 /**
- * A Navigator's Watch Turns (ADR 0122): each run of them folds into one disclosure, and only
+ * A Navigator's Watch Turns (ADR 0124): each run of them folds into one disclosure, and only
  * what it said through `message_user` shows inline. Developer Mode shows them in full.
  */
 import { type TurnItem, watchTriggered } from "@polaris/protocol";
@@ -91,7 +91,7 @@ export const messagesToUser = (group: TurnGroup): ReadonlyArray<MessageToUser> =
 
 /**
  * A session as its row shows it: Idle, not Working, during a Watch Turn. Only the view changes;
- * the Session State stays Working (ADR 0122).
+ * the Session State stays Working (ADR 0124).
  */
 export const rowEntry = (entry: SessionEntry): SessionEntry =>
   entry.watchTurn === true && entry.session.state === "working"

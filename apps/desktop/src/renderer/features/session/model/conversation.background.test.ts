@@ -155,7 +155,7 @@ describe("a Turn the Harness started folds into the Turn before it", () => {
   });
 });
 
-describe("a Turn Polaris started for a Constellation (ADR 0122)", () => {
+describe("a Turn Polaris started for a Constellation (ADR 0124)", () => {
   const constellationId = ConstellationId.make("c1");
 
   test.each([

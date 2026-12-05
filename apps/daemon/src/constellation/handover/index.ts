@@ -20,7 +20,7 @@ import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
 import { handoverHeader } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
 
-/** Under a Navigator the new Lead is the Navigator's, as the first one was (ADR 0122). */
+/** Under a Navigator the new Lead is the Navigator's, as the first one was (ADR 0124). */
 const leadStarter = (graph: Constellation) =>
   graph.navigatorSessionId == null
     ? {}

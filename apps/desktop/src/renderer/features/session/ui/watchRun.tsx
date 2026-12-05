@@ -1,5 +1,5 @@
 /**
- * A run of a Navigator's Watch Turns (ADR 0122): one quiet line on the agent's side that opens
+ * A run of a Navigator's Watch Turns (ADR 0124): one quiet line on the agent's side that opens
  * to the Turns themselves. No Working signal while one runs; the line only says it is checking.
  */
 import { DisclosureChevron } from "@polaris/ui";

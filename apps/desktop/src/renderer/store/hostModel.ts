@@ -63,7 +63,7 @@ export interface SessionEntry {
   readonly lastTurnId?: string | null;
   /** The latest Turn the Harness didn't start itself, seen live; snapshots don't carry it. */
   readonly userTurn?: UserTurn | undefined;
-  /** The latest Turn, seen live, is a Navigator's Watch Turn (ADR 0122); snapshots don't carry it. */
+  /** The latest Turn, seen live, is a Navigator's Watch Turn (ADR 0124); snapshots don't carry it. */
   readonly watchTurn?: boolean;
   /** The latest notification an agent sent from this session (`notify`), seen live. */
   readonly lastNotification?: SessionNotification;
@@ -289,6 +289,17 @@ const fold = (event: DomainEvent): Fold =>
       NavigatorWatched: () => unchanged,
       QuestionEscalated: () => unchanged,
       AttemptRecoveryContinued: () => unchanged,
+      LoopChecked: () => unchanged,
+      LoopCheckStarted: () => unchanged,
+      LoopCheckSpawned: () => unchanged,
+      LoopCheckSettled: () => unchanged,
+      LoopRoundStarted: () => unchanged,
+      LoopExited: () => unchanged,
+      LoopStopped: () => unchanged,
+      LoopCapRaised: () => unchanged,
+      LoopRecheckRequested: () => unchanged,
+      LoopEnded: () => unchanged,
+      LoopHandedUp: () => unchanged,
       ResourceDeclared: onResources,
       ResourceRemoved: onResources,
       ResourceLeaseCanceled: onResources,
@@ -407,9 +418,21 @@ const fold = (event: DomainEvent): Fold =>
       RiskSummaryStarted: () => unchanged,
       RiskSummaryLayerChanged: () => unchanged,
       RiskFindingsRecorded: () => unchanged,
+      RiskFindingLinked: () => unchanged,
       RiskFindingResolved: () => unchanged,
       RiskSummaryEnded: () => unchanged,
       VerdictRecorded: () => unchanged,
+      // Vulnerability events never reach the Host stream; `vulnerabilities.watch` serves them.
+      SweepStarted: () => unchanged,
+      SweepFinished: () => unchanged,
+      VulnerabilityRecorded: () => unchanged,
+      VulnerabilityFound: () => unchanged,
+      VulnerabilityUpdated: () => unchanged,
+      VulnerabilityDismissalProposed: () => unchanged,
+      VulnerabilityDismissed: () => unchanged,
+      VulnerabilityReopened: () => unchanged,
+      VulnerabilityFixed: () => unchanged,
+      VulnerabilitiesMerged: () => unchanged,
       // Comments (ADR 0113) are folded once the Desktop App announces `session.comments`.
       CommentAdded: () => unchanged,
       CommentEdited: () => unchanged,

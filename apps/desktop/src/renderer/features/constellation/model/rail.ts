@@ -8,6 +8,14 @@ import { areaOverlaps } from "./areas.ts";
 import { idRanges, span } from "./copy.ts";
 import type { Facts, SubagentFact } from "./facts.ts";
 import { arrange, flatten, type Placed } from "./forest.ts";
+import {
+  inRound,
+  type LoopView,
+  loopView,
+  roundRow,
+  type WellPart,
+  wellsOf,
+} from "./loop/index.ts";
 import { type Bucket, type TaskGlyphKind, type Tone, toneOf } from "./look.ts";
 import { type TaskContext, type TaskRow, taskRow, TRUNK, type TreeLane } from "./task.ts";
 import { childrenOf, isContainer, rootGroup } from "./tree.ts";
@@ -82,6 +90,8 @@ export interface ParentRow {
   readonly total: number;
   readonly glyph: TaskGlyphKind;
   readonly tree: TreeLane;
+  /** A Loop's header at the Round its stepper shows; null for a plain parent. */
+  readonly loop: LoopView | null;
 }
 
 /** A parent's key in `RailOptions.folds`, apart from group names. */
@@ -92,6 +102,8 @@ export interface RailOptions {
   readonly folds: ReadonlyMap<string, boolean>;
   readonly filter: Filter;
   readonly query: string;
+  /** The Round each Loop's stepper shows, by its Task id; absent shows the current Round. */
+  readonly rounds?: ReadonlyMap<string, number>;
 }
 
 export const DEFAULT_RAIL: RailOptions = { folds: new Map(), filter: "all", query: "" };
@@ -208,6 +220,8 @@ interface Node {
   readonly container: boolean;
   /** Its leaves' rows, itself when it is one. */
   readonly leaves: ReadonlyArray<TaskRow>;
+  /** A Loop's children in every Round; `children` are the current Round's. */
+  readonly rounds?: ReadonlyArray<Node>;
 }
 
 interface Group {
@@ -248,9 +262,10 @@ const gather = (record: ConstellationRecord, ctx: TaskContext, large: boolean) =
 
   for (const task of tasks) {
     if (task.parent != null && ctx.tasks.has(task.parent)) continue;
-    const node = nodeOf(task, rows, kids);
+    const built = nodeOf(task, rows, kids);
 
-    if (node === null) continue;
+    if (built === null) continue;
+    const node = currentRounds(built, record, ctx);
     const name = groupOf(task, large, rootGroup(ctx.tasks, task));
 
     for (const leaf of [node.row, ...node.leaves]) owner.set(leaf.task.id, name);
@@ -330,6 +345,7 @@ const withSubagents = (row: TaskRow, facts: Facts): ReadonlyArray<RailRow> => {
 };
 
 interface Emit {
+  readonly ctx: TaskContext;
   readonly facts: Facts;
   readonly record: ConstellationRecord;
   readonly options: RailOptions;
@@ -385,14 +401,77 @@ const leafEntry =
     ];
   };
 
+const withChildren = (node: Node, children: ReadonlyArray<Node>): Node => ({
+  ...node,
+  children,
+  leaves: node.container
+    ? children.flatMap((c) => c.leaves)
+    : [node.row, ...children.flatMap((c) => c.leaves)],
+});
+
+/**
+ * A Loop's Tasks as Round `round` has them, at any depth: fixed Tasks and that Round's fix
+ * Tasks. `past` rebuilds each leaf from that Round's Attempts; the current Round's are projected.
+ */
+const atRound = (node: Node, round: number, ctx: TaskContext, past: boolean): Node => {
+  const all = node.rounds ?? node.children;
+
+  const children = all
+    .filter((c) => inRound(c.row.task, round))
+    .map((c) => {
+      if (c.container) return atRound(c, round, ctx, past);
+
+      return past ? leafAt(c, round, ctx) : c;
+    });
+
+  return { ...withChildren(node, children), rounds: all };
+};
+
+const loopFor = (record: ConstellationRecord, taskId: string) =>
+  (record.constellation.loops ?? []).find((l) => l.taskId === taskId);
+
+/** Every Loop in the tree at its current Round, so tallies and counts read that Round. */
+const currentRounds = (node: Node, record: ConstellationRecord, ctx: TaskContext): Node => {
+  const loop = loopFor(record, node.row.task.id);
+
+  if (loop !== undefined) return atRound(node, loop.round, ctx, false);
+
+  if (node.children.length === 0) return node;
+
+  return withChildren(
+    node,
+    node.children.map((c) => currentRounds(c, record, ctx))
+  );
+};
+
+const leafAt = (node: Node, round: number, ctx: TaskContext): Node => {
+  const row = roundRow(node.row, round, ctx);
+
+  return { ...node, row, leaves: [row] };
+};
+
+/** A Loop parent as its stepper shows it, with its header; any other parent as it is. */
+const loopOf = (node: Node, emit: Emit) => {
+  const { task } = node.row;
+  const loop = loopFor(emit.record, task.id);
+
+  if (loop === undefined) return { node, view: null };
+  const ids = new Set((node.rounds ?? node.children).map((c) => c.row.task.id));
+  const attempts = emit.record.constellation.attempts.filter((a) => ids.has(a.taskId));
+  const view = loopView(loop, emit.options.rounds?.get(task.id), attempts);
+
+  return { node: view.earlier ? atRound(node, view.shown, emit.ctx, true) : node, view };
+};
+
 const parentEntry =
-  (node: Node, emit: Emit): Entry =>
+  (plain: Node, emit: Emit): Entry =>
   (lane) => {
+    const { node, view } = loopOf(plain, emit);
     const { task, projection } = node.row;
     const fold = parentFold(task.id);
     const tally = tallyOf(node.leaves);
     const open = emit.filtering || (emit.options.folds.get(fold) ?? defaultOpen(tally, emit.large));
-    const children = open ? childEntries(node.children, fold, emit) : [];
+    const children = open ? childEntries(node.children, fold, emit, view !== null) : [];
 
     const row: ParentRow = {
       kind: "parent",
@@ -403,8 +482,9 @@ const parentEntry =
       open,
       tally,
       total: node.leaves.length,
-      glyph: groupGlyph(task.id, tally, node.leaves.length),
+      glyph: view?.glyph ?? groupGlyph(task.id, tally, node.leaves.length),
       tree: { ...lane, down: children.length > 0 },
+      loop: view,
     };
 
     return [row, ...lay(children, lane.depth + 1, under(lane))];
@@ -430,14 +510,16 @@ const allWaiting = (p: Placed<Node>) =>
   flatten(p).every((n) => !n.container && n.row.look.bucket === "waiting");
 
 /** A container's children, with large Constellations' waiting subtrees folded into one line. */
+/** `flat`: a Loop's children, which lie side by side so its return line spans them. */
 const childEntries = (
   nodes: ReadonlyArray<Node>,
   fold: string,
-  emit: Emit
+  emit: Emit,
+  flat = false
 ): ReadonlyArray<Entry> => {
   const shown = nodes.filter((n) => !emit.filtering || shownOf(n, emit));
 
-  return placedEntries(forest(shown, emit.filtering), fold, emit);
+  return placedEntries(forest(shown, emit.filtering || flat), fold, emit);
 };
 
 /** Placed siblings as entries; in a large Constellation, waiting subtrees fold into one line. */
@@ -512,6 +594,8 @@ export interface Rail {
   readonly ids: ReadonlyArray<string>;
   /** The deepest row, for the rail's geometry. */
   readonly depth: number;
+  /** Rows inside an open Loop, keyed by row: its well and return line. */
+  readonly wells: ReadonlyMap<string, WellPart>;
 }
 
 /** The fold keys that hide a Task: its root's group and every parent above it. */
@@ -551,6 +635,7 @@ export const buildRail = (
   const tone = (id: TaskId) => toneOf(ctx.projections.get(id)?.state ?? "waiting");
 
   const emit: Emit = {
+    ctx,
     facts,
     record,
     options: { ...options, query: options.query.trim() },
@@ -603,5 +688,12 @@ export const buildRail = (
     tasks: all,
     ids: record.constellation.tasks.map((t) => t.id),
     depth: rows.reduce((deepest, row) => Math.max(deepest, depthOf(row)), 0),
+    wells: wellsOf(
+      rows.map((row) => ({
+        key: row.key,
+        depth: depthOf(row),
+        loop: row.kind === "parent" && row.loop !== null ? row.task.id : null,
+      }))
+    ),
   };
 };

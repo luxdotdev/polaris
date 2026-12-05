@@ -62,7 +62,7 @@ const polaris = {
   }),
 };
 
-/** What a Client built before ADR 0122 decodes: the one trigger it knew. */
+/** What a Client built before ADR 0124 decodes: the one trigger it knew. */
 const OldTrigger = Schema.NullOr(
   Schema.Struct({
     _tag: Schema.Literal("BackgroundTasksReported"),

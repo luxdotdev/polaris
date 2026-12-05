@@ -4,8 +4,8 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import appleIcon from "../../../design/assets/app-icon/polaris.iconset/icon_256x256.png";
 import icon from "../../../design/assets/app-icon/polaris.iconset/icon_32x32@2x.png";
-import shot from "../../../design/assets/site/shot-orchestrate.png";
 import { site } from "../components/links";
+import { socialImage } from "../lib/agents/metadata";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,11 +18,9 @@ export const metadata: Metadata = {
     siteName: site.name,
     title: site.tagline,
     description: site.description,
-    images: [
-      { url: shot.src, width: shot.width, height: shot.height, alt: "The Polaris Orchestrator" },
-    ],
+    images: [socialImage],
   },
-  twitter: { card: "summary_large_image" },
+  twitter: { card: "summary_large_image", images: [socialImage] },
 };
 
 export const viewport: Viewport = {

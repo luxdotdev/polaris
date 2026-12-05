@@ -1,4 +1,4 @@
-/** The Navigator, a session above the Lead (ADR 0122): its start, its release and its budget. */
+/** The Navigator, a session above the Lead (ADR 0124): its start, its release and its budget. */
 export { navigatedLeads } from "./budget.ts";
 
 export { defaultLeadBrief } from "./brief.ts";

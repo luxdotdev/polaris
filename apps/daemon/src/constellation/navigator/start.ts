@@ -27,7 +27,7 @@ type Plan = Extract<ConstellationCommand, { _tag: "Plan" }>;
 
 export type NavigatorStart = Plan & { readonly start: NonNullable<Plan["start"]> };
 
-/** A Plan start with the Navigator toggle on (ADR 0122); `on` is read as the start is prepared. */
+/** A Plan start with the Navigator toggle on (ADR 0124); `on` is read as the start is prepared. */
 export const navigatorStarts = (
   command: ConstellationCommand,
   on: boolean

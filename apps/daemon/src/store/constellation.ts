@@ -19,7 +19,8 @@ import {
   type TurnId,
   Task,
 } from "@polaris/protocol";
-import { attemptData, graphData, taskData } from "../constellation/data.ts";
+import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
+import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
@@ -35,7 +36,7 @@ export interface GraphQuestion {
   readonly attemptId: AttemptId;
   readonly question: ConstellationQuestion;
   readonly answer: string | null;
-  /** The Navigator passed it up: it waits on the user, who alone may answer it (ADR 0122). */
+  /** The Navigator passed it up: it waits on the user, who alone may answer it (ADR 0124). */
   readonly escalated: boolean;
 }
 
@@ -170,6 +171,10 @@ const replace = <A extends { readonly id: string }>(items: ReadonlyArray<A>, nex
     ? items.map((item) => (item.id === next.id ? next : item))
     : [...items, next];
 
+/** A declared or edited Task, and the Loop it declares (ADR 0122). */
+const declared = (graph: Constellation, task: Task, at: string) =>
+  syncLoops(new Constellation({ ...graphData(graph), tasks: replace(graph.tasks, task) }), at);
+
 const patchAttempt = (
   record: ConstellationRecord,
   event: { readonly attemptId: AttemptId; readonly attemptRevision: number },
@@ -285,17 +290,17 @@ export const foldConstellation = (
       next = { ...next, handovers: [...next.handovers, handoverOf(record, e, at)] };
     },
     TaskDeclared: (e) => {
-      graph = new Constellation({ ...graphData(graph), tasks: replace(graph.tasks, e.task) });
+      graph = declared(graph, e.task, at);
     },
     TaskEdited: (e) => {
-      graph = new Constellation({ ...graphData(graph), tasks: replace(graph.tasks, e.task) });
+      graph = declared(graph, e.task, at);
     },
     TaskCanceled: (e) => {
       graph = new Constellation({
         ...graphData(graph),
         tasks: graph.tasks.map((t) =>
           t.id === e.taskId
-            ? new Task({ ...taskData(t), canceled: true, revision: e.taskRevision })
+            ? new Task({ ...declaredTaskData(t), canceled: true, revision: e.taskRevision })
             : t
         ),
         attempts: graph.attempts.map((a) =>
@@ -319,7 +324,7 @@ export const foldConstellation = (
       const proposals = new Map(next.proposals);
       proposals.delete(e.proposalId);
       next = { ...next, proposals };
-      graph = new Constellation({ ...graphData(graph), tasks: replace(graph.tasks, e.task) });
+      graph = declared(graph, e.task, at);
     },
     ProposalDeclined: (e) => {
       const proposals = new Map(next.proposals);
@@ -426,6 +431,7 @@ export const foldConstellation = (
           receipts: e.receipts,
           evidence: e.evidence,
           acceptFindings: e.findings ?? [],
+          failedChecks: e.failedChecks ?? [],
           endedAt: at,
         }),
       });
@@ -508,7 +514,7 @@ export const foldConstellation = (
         ...graphData(graph),
         tasks: graph.tasks.map((t) =>
           t.id === e.taskId
-            ? new Task({ ...taskData(t), canceled: t.canceled, revision: e.taskRevision })
+            ? new Task({ ...declaredTaskData(t), canceled: t.canceled, revision: e.taskRevision })
             : t
         ),
       });
@@ -640,6 +646,39 @@ export const foldConstellation = (
         peers,
         inputDeliveries: new Set([...next.inputDeliveries, inputDeliveryKey(e.id, e.sessionId)]),
       };
+    },
+    LoopChecked: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopCheckStarted: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopCheckSpawned: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopCheckSettled: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopRoundStarted: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopExited: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopStopped: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopCapRaised: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopRecheckRequested: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopEnded: (e) => {
+      graph = foldLoop(graph, e);
+    },
+    LoopHandedUp: (e) => {
+      graph = foldLoop(graph, e);
     },
     // A note lives only in the Logbook's fold (`constellation/logbook`).
     LogbookNoted: () => {},

@@ -719,7 +719,7 @@ test("a released Navigator answers nothing: a completed Constellation takes no a
   expect(outcomes[5]?.codes.length).toBeGreaterThan(0);
 });
 
-describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their events into", () => {
+describe("the Navigator reference (ADR 0124) that D1, D3 and D4 fold their events into", () => {
   const graph = { constellationId: CID, revision: 1 };
   const E = ConstellationEvent.cases;
   const attached = E.NavigatorAttached.make({ ...graph, sessionId: NAVIGATOR });

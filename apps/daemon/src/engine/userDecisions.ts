@@ -1,5 +1,5 @@
 /**
- * A Navigator's `message_user` decision (ADR 0122): Polaris opens a `question` approval on the
+ * A Navigator's `message_user` decision (ADR 0124): Polaris opens a `question` approval on the
  * session's Turn in flight, so it shows in Needs You and notifies, and waits for the answer.
  */
 import {

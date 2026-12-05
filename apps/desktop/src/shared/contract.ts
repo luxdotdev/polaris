@@ -63,6 +63,11 @@ import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
+import { ExposureRequestInputs, ExposureSubscriptionInputs } from "./exposureContract.ts";
+import {
+  VulnerabilitiesRequestInputs,
+  VulnerabilitiesSubscriptionInputs,
+} from "./vulnerabilitiesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
 import { SecretRequestInputs } from "./secretContract.ts";
@@ -166,7 +171,7 @@ export type RoleDefault = typeof RoleDefault.Type;
 /**
  * Settings → Constellations: the workers' Harness/Model per role, backend and UI/design, and the
  * Inspector's (ADR 0119); null or absent, an Inspector starts on its Lead's. `navigator` is the
- * experimental Navigator (ADR 0122), absent meaning off.
+ * experimental Navigator (ADR 0124), absent meaning off.
  */
 export const ConstellationDefaults = Schema.Struct({
   backend: RoleDefault,
@@ -668,6 +673,8 @@ export const RequestInputs = {
   ...SimulatorRequestInputs,
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
+  ...VulnerabilitiesRequestInputs,
+  ...ExposureRequestInputs,
 } as const;
 
 export type RequestMethod = keyof typeof RequestInputs;
@@ -739,6 +746,8 @@ export const SubscriptionInputs = {
   ...SimulatorSubscriptionInputs,
   ...RequestsSubscriptionInputs,
   ...ComputerUseSubscriptionInputs,
+  ...VulnerabilitiesSubscriptionInputs,
+  ...ExposureSubscriptionInputs,
   /** One Constellation's stream (`constellation.subscribe`): Snapshot, Synchronized, then events. */
   constellation: Schema.Struct({
     hostKey: HostKey,

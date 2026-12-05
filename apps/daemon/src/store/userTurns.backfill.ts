@@ -8,7 +8,7 @@ import { SqlClient } from "effect/sql";
 import { replyPreview } from "./replyPreview.ts";
 import { userTurnAfter } from "./userTurns.ts";
 
-/** The one trigger the Harness itself sets, as `harnessTriggered` reads it (ADR 0122). */
+/** The one trigger the Harness itself sets, as `harnessTriggered` reads it (ADR 0124). */
 const HARNESS_TRIGGER = "BackgroundTasksReported";
 
 interface TurnRow {

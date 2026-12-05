@@ -163,7 +163,7 @@ const titles = (record: ConstellationRecord) => attentionOf(record).map((n) => n
 const routes = (record: ConstellationRecord) =>
   record.graph.openQuestions.map((q) => [q.question.id, q.routedTo]);
 
-describe("attention under a Navigator (ADR 0122)", () => {
+describe("attention under a Navigator (ADR 0124)", () => {
   const held = asked(attached(dispatched()), "idle");
   const noticeId = `attention:${CID}:question:a1:base`;
 

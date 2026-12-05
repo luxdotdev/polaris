@@ -9,7 +9,7 @@ export const McpBinding = Schema.TaggedUnion({
     constellationId: ConstellationId,
     next: Schema.optionalKey(ConstellationId),
   },
-  /** A Navigator (ADR 0122); `workspaceId` is where it returns to Plain once released. */
+  /** A Navigator (ADR 0124); `workspaceId` is where it returns to Plain once released. */
   Navigator: { sessionId: SessionId, constellationId: ConstellationId, workspaceId: WorkspaceId },
   Worker: { sessionId: SessionId, constellationId: ConstellationId, attemptId: AttemptId },
   /** An Inspector (ADR 0119): bound to one Inspection of one Attempt's Claim, and to nothing else. */

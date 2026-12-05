@@ -106,7 +106,7 @@ const toLead = ask(attached, "lead");
 
 const DENIED = ["E-AUTHORITY"];
 
-describe("who may answer a question under a Navigator (ADR 0122)", () => {
+describe("who may answer a question under a Navigator (ADR 0124)", () => {
   test.each([
     ["the user", user, toUser, ["answered by user"]],
     ["the Navigator", as(NAV), toUser, ["answered by navigator"]],

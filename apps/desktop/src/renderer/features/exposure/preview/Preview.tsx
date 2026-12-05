@@ -1,0 +1,90 @@
+/**
+ * Exposure on fixtures, for screenshots: `#exposure/<scene>` renders the whole app on the view
+ * with ledger selected, no Daemon involved. `e1` opens api's differing export route, `e4` holds a
+ * probe running, `none` has no Services, `worker` a Service with no routes, `offline` the Host
+ * away with the last scan, `unlinked` a differing route with no Vulnerability (Paper E1–E4).
+ */
+import { createRoot } from "react-dom/client";
+import { createStore } from "zustand/vanilla";
+import { App } from "../../../app/App.tsx";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import type { AppState, Connection } from "../../../store/store.ts";
+import { VulnerabilitiesLayer } from "../../vulnerabilities/data/hooks.tsx";
+import { fixtureVulnerabilitiesApi } from "../../vulnerabilities/preview/fixtureApi.ts";
+import { ExposureLayer } from "../data/hooks.tsx";
+import { type ExposureView, updateView } from "../model/store.ts";
+import { exposureAppState, HOST, SESSION } from "./appState.ts";
+import { fixtureExposureApi } from "./fixtureApi.ts";
+import { exportsVulnerability, LEDGER, snapshot } from "./fixtures.ts";
+
+const at = { hostKey: HOST, workspaceId: LEDGER, sessionId: SESSION };
+
+interface Scene {
+  readonly view: Partial<ExposureView>;
+  readonly empty?: boolean;
+  readonly hold?: boolean;
+  readonly offline?: boolean;
+}
+
+const SCENES = {
+  e1: { view: { route: "GET /admin/exports/:id" } },
+  e4: { view: { route: "GET /admin/exports/:id", probing: ["apps/api"] }, hold: true },
+  none: { view: {}, empty: true },
+  worker: { view: { service: "apps/worker" } },
+  offline: { view: { route: "GET /admin/exports/:id" }, offline: true },
+  unlinked: { view: { route: "GET /v1/fx-rates" } },
+} satisfies Readonly<Record<string, Scene>>;
+
+const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
+
+export const mountExposurePreview = (
+  root: HTMLElement,
+  hash: string,
+  shown: Pick<AppState, "density" | "theme">
+) => {
+  const name = hash.replace(/^#exposure\//, "");
+  const scene: Scene = isScene(name) ? SCENES[name] : SCENES.e1;
+  const now = Date.now();
+
+  const store = createStore<AppState>(() => ({
+    ...exposureAppState({ offline: scene.offline === true }),
+    ...shown,
+  }));
+
+  const scanned = scene.offline === true ? now - 2 * 3_600_000 : now;
+
+  const api = fixtureExposureApi(snapshot(now, scene.empty === true ? [] : undefined, scanned), {
+    hold: scene.hold === true,
+  });
+
+  const vulnerabilities = fixtureVulnerabilitiesApi({
+    vulnerabilities: [exportsVulnerability(now)],
+    sweeps: [],
+  });
+
+  const connection: Connection = {
+    store,
+    openSession: () => () => undefined,
+    setDensity: (density) => store.setState({ density }),
+    setAppearance: ({ density, theme }) => store.setState({ density, theme }),
+  };
+
+  const navigation = createNavigation({ app: store, storage: null });
+
+  navigation.actions.selectSession({ hostKey: HOST, sessionId: SESSION });
+  navigation.actions.setMode("exposure");
+  updateView(at, scene.view);
+
+  createRoot(root).render(
+    <VulnerabilitiesLayer api={vulnerabilities}>
+      <ExposureLayer api={api}>
+        <App
+          value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
+        />
+      </ExposureLayer>
+    </VulnerabilitiesLayer>
+  );
+
+  return connection.setDensity;
+};

@@ -28,7 +28,7 @@ export const questionsIn = (
 export const openQuestionsOf = (c: ConstellationData): ReadonlyArray<OpenQuestionData> =>
   liveQuestions(c.openQuestions ?? [], c.attempts);
 
-/** The open questions waiting on the user, oldest first: none a Navigator holds (ADR 0122). */
+/** The open questions waiting on the user, oldest first: none a Navigator holds (ADR 0124). */
 export const userQuestions = (c: ConstellationData): ReadonlyArray<OpenQuestionData> =>
   openQuestionsOf(c)
     .filter(waitsOnUser)

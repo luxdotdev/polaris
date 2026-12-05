@@ -7,6 +7,7 @@ import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Effect, Option, Schema } from "effect";
+import type { SessionId } from "@polaris/protocol";
 import type { McpBinding } from "./binding.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Notifier, notifier, type SessionTools, sessionTools } from "./sessions/index.ts";
@@ -29,11 +30,17 @@ import { sessionDataTools } from "./sessions/data.ts";
 import { sessionRequestTools } from "./sessions/requests.ts";
 import { sessionOriginTools } from "./sessions/origins.ts";
 import { Origins } from "../origins/service.ts";
+import { Exposure } from "../exposure/service.ts";
+import { sessionExposureTools } from "../exposure/agent.ts";
+import { sessionVulnerabilityTools } from "./sessions/vulnerabilities.ts";
+import { Vulnerabilities } from "../vulnerabilities/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
 import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
-import { attachInspectionTools } from "./inspection/catalog.ts";
+import type { HeldRefusal } from "../constellation/sweeps/index.ts";
+import { heldFromPairs } from "./sessions/pairs.ts";
+import { attachInspectionTools, type InspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
 import { paths } from "../paths.ts";
@@ -131,7 +138,10 @@ const responseFor = async (
 };
 
 /** The agent trace tools, when Traces runs here; Self-Traces read while Developer Mode is on. */
-const traceToolsFromContext = (sources: Parameters<typeof sessionTraceTools>[3]) =>
+const traceToolsFromContext = (
+  sources: Parameters<typeof sessionTraceTools>[3],
+  held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>
+) =>
   Effect.gen(function* () {
     const store = yield* Effect.serviceOption(TraceStore);
     const runtime = yield* Effect.serviceOption(TraceRuntime);
@@ -145,7 +155,9 @@ const traceToolsFromContext = (sources: Parameters<typeof sessionTraceTools>[3])
       runtime.value,
       sessions.value,
       sources,
-      Option.isSome(developerMode) ? developerMode.value.current : undefined
+      Option.isSome(developerMode) ? developerMode.value.current : undefined,
+      undefined,
+      (sessionId) => held(sessionId, "Polaris's own traces")
     );
   });
 
@@ -174,6 +186,27 @@ const originToolsFromContext = (store: EventStore["Service"]) =>
     })
   );
 
+/** `exposure`, when the Daemon runs Exposure and Origin Approvals (ENG-1091). */
+const exposureToolsFromContext = (store: EventStore["Service"]) =>
+  Effect.gen(function* () {
+    const exposure = yield* Effect.serviceOption(Exposure);
+    const approvals = yield* Effect.serviceOption(OriginApprovals);
+
+    return Option.isSome(exposure) && Option.isSome(approvals)
+      ? { exposure: sessionExposureTools(store, exposure.value, approvals.value) }
+      : {};
+  });
+
+/** The Vulnerability tools, when the Daemon runs `Vulnerabilities` (ADR 0123). */
+const vulnerabilityToolsFromContext = Effect.map(
+  Effect.serviceOption(Vulnerabilities),
+  (vulnerabilities) =>
+    Option.match(vulnerabilities, {
+      onNone: () => ({}),
+      onSome: (service) => ({ vulnerabilities: sessionVulnerabilityTools(service) }),
+    })
+);
+
 const attachControl = (
   sessions: SessionTools,
   store: EventStore["Service"],
@@ -188,7 +221,7 @@ const attachControl = (
       });
   });
 
-/** The Navigator's `message_user` asks through the Engine (ADR 0122). */
+/** The Navigator's `message_user` asks through the Engine (ADR 0124). */
 const attachMessageUser = (commands: ConstellationCommands) =>
   Effect.gen(function* () {
     const engine = yield* Effect.serviceOption(Engine);
@@ -199,7 +232,10 @@ const attachMessageUser = (commands: ConstellationCommands) =>
       });
   });
 
-const inspectionToolsFromContext = (commands: ConstellationCommands) =>
+const inspectionToolsFromContext = (
+  commands: ConstellationCommands,
+  held: InspectionTools["held"]
+) =>
   Effect.gen(function* () {
     const mode = yield* Effect.serviceOption(DeveloperModeState);
     const inspection = yield* Effect.serviceOption(DesktopInspection);
@@ -210,6 +246,7 @@ const inspectionToolsFromContext = (commands: ConstellationCommands) =>
         enabled: Effect.map(mode.value.current, (value) => value.effective),
         logs: (lines, stream) => recentDaemonLogs(directory, lines, stream),
         snapshot: inspection.value.snapshot,
+        held,
       });
     }
   });
@@ -259,7 +296,8 @@ export const mcpHttp = (
   Effect.gen(function* () {
     const tokens = yield* McpTokens;
     const store = yield* Effect.serviceOption(EventStore);
-    yield* inspectionToolsFromContext(commands);
+    const held = heldFromPairs(Option.getOrUndefined(store));
+    yield* inspectionToolsFromContext(commands, held);
     attachNavigatorHooks(commands, navigatorQuestionHooks);
 
     const started: LeadStarted = yield* leadStarted;
@@ -287,7 +325,7 @@ export const mcpHttp = (
           ? sessionDataTools(store.value, sources.value, queries.value)
           : undefined;
 
-      const traces = yield* traceToolsFromContext(Option.getOrUndefined(sources));
+      const traces = yield* traceToolsFromContext(Option.getOrUndefined(sources), held);
 
       if (traces !== undefined) Object.assign(sessions, { traces });
 
@@ -301,6 +339,8 @@ export const mcpHttp = (
       if (requests !== undefined) Object.assign(sessions, { requests });
 
       Object.assign(sessions, yield* originToolsFromContext(store.value));
+      Object.assign(sessions, yield* exposureToolsFromContext(store.value));
+      Object.assign(sessions, yield* vulnerabilityToolsFromContext);
 
       attachSessionTools(
         commands,

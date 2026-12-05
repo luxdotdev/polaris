@@ -1,5 +1,5 @@
 /**
- * A Navigator in the sidebar (ADR 0122): its own session row, carrying its Constellation's
+ * A Navigator in the sidebar (ADR 0124): its own session row, carrying its Constellation's
  * name, with the Lead's group nested under it on a hairline rail, one level deeper than workers.
  */
 import { DisclosureChevron, Row } from "@polaris/ui";

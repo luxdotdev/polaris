@@ -1,6 +1,6 @@
 /**
  * A Client that didn't announce `constellation.navigator` can't decode the triggers Polaris
- * sets (ADR 0122), so it reads a digest or Watch Turn as one without a trigger.
+ * sets (ADR 0124), so it reads a digest or Watch Turn as one without a trigger.
  */
 import {
   type Capability,

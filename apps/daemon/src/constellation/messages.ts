@@ -16,6 +16,7 @@ import type { ConstellationContext, GraphCommand } from "../engine/constellation
 import { type GraphQuestion, questionKey } from "../store/constellation.ts";
 import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
+import { fixRound } from "./loop/plan.ts";
 import { validateGraph, validateTaskId } from "./plan.ts";
 
 /** Who an operator message is from: the user, the attached Navigator, or the Lead. */
@@ -29,7 +30,7 @@ const isNavigator = (ctx: ConstellationContext, graph: Constellation) =>
   ctx.binding.kind === "session" && ctx.binding.sessionId === graph.navigatorSessionId;
 
 /**
- * The attached Navigator may answer or escalate a worker's question (ADR 0122); `answer` and
+ * The attached Navigator may answer or escalate a worker's question (ADR 0124); `answer` and
  * `escalate` then check the question itself. A proposal stays the Lead's.
  */
 export const navigatorHandlesQuestion = (
@@ -54,7 +55,7 @@ export const navigatorStateOf = (
     : sessions.get(graph.navigatorSessionId)?.session.state;
 
 /**
- * Where a question waits as it is asked (ADR 0122): one to the user goes to an attached, live
+ * Where a question waits as it is asked (ADR 0124): one to the user goes to an attached, live
  * Navigator, and to the user when it is away or its session unknown. Null without a Navigator.
  */
 export const routeOf = (
@@ -239,13 +240,27 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
       return;
     }
 
-    const task = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
+    const drafted = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
+
+    const task = new Task({
+      ...taskData(proposal.task),
+      round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
+      revision: 0,
+      canceled: false,
+    });
 
     validateTaskId(
       d,
       task.id,
       "Decline the proposal and propose a Task id of letters, digits, - and _."
     );
+
+    if (task.sweep !== null)
+      d.reject(
+        "E-SWEEP-PROPOSAL",
+        `Proposed Task ${task.id} declares paired Sweeps`,
+        "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
+      );
 
     if (d.record.graph.tasks.some((t) => t.id === task.id))
       d.reject(

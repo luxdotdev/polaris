@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The Navigator end to end (ADR 0122) on a real Daemon from source and the real Desktop App:
+ * The Navigator end to end (ADR 0124) on a real Daemon from source and the real Desktop App:
  * plan start from a bench session, a Worker's question held then escalated, Watch Turns folded,
  * and a `message_user` decision in Needs You. Exits non-zero when an assertion fails.
  *

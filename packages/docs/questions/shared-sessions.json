@@ -1,0 +1,91 @@
+{
+  "": {
+    "hash": "329ae04ee04be019",
+    "questions": [
+      "share an agent conversation with a coworker",
+      "let teammate watch my agent live",
+      "collaborate on a chat with someone",
+      "can a colleague steer my agent",
+      "pair with a teammate on an agent"
+    ]
+  },
+  "what-you-need-before-you-share": {
+    "hash": "f87469ed05eac883",
+    "questions": [
+      "do i need an account to share",
+      "sign in with github for sharing",
+      "use my own account server",
+      "worried about secrets when sharing",
+      "share button requires login"
+    ]
+  },
+  "share-an-agent-session": {
+    "hash": "675877a765507579",
+    "questions": [
+      "invite someone to my session",
+      "share by github username",
+      "how long does a share last",
+      "revoke a teammate's access",
+      "renew sharing",
+      "share expires"
+    ]
+  },
+  "roles-contributor-and-commenter": {
+    "hash": "745fc58b5b564d3e",
+    "questions": [
+      "read only sharing",
+      "let teammate send messages to agent",
+      "can a teammate approve commands",
+      "whose claude plan pays for teammate turns",
+      "can shared users edit files or use terminal",
+      "warning about personal plan when sharing"
+    ]
+  },
+  "work-together-in-a-shared-session": {
+    "hash": "a22efe9597a29c72",
+    "questions": [
+      "see who is watching the session",
+      "comment on a line of a shared session",
+      "comment marked outdated",
+      "cancel a teammate's queued message",
+      "commit email for teammate's work",
+      "does my teammate get approval prompts"
+    ]
+  },
+  "open-sessions-that-others-share-with-you": {
+    "hash": "b52244e822005356",
+    "questions": [
+      "where are sessions shared with me",
+      "shared session says host offline",
+      "can't send turn owner offline",
+      "find a chat a teammate shared"
+    ]
+  },
+  "read-the-share-log": {
+    "hash": "57e1604913099f94",
+    "questions": [
+      "who joined my shared session",
+      "audit who accessed my share",
+      "history of invites and revocations",
+      "new device joined share"
+    ]
+  },
+  "shared-sessions-on-the-mobile-app": {
+    "hash": "adcb97733516cb19",
+    "questions": [
+      "share session from iphone",
+      "comment on shared session on phone",
+      "approve teammate's session on mobile",
+      "watch shared chat on phone"
+    ]
+  },
+  "related-pages": {
+    "hash": "236a2df0a5f9df5d",
+    "questions": [
+      "approvals docs",
+      "review changes docs",
+      "polaris on phone docs",
+      "mobile app docs for shared sessions"
+    ]
+  }
+}

@@ -5,7 +5,7 @@ import type { NavigatorHooks } from "./navigator.ts";
 const C = ConstellationCommand.cases;
 
 /**
- * The Navigator's `answer` and `escalate` (ADR 0122): each names a question by its short Task
+ * The Navigator's `answer` and `escalate` (ADR 0124): each names a question by its short Task
  * id and submits as the bound session; the decider checks who may answer or escalate it.
  */
 export const navigatorQuestionHooks: Pick<NavigatorHooks, "answer" | "escalate"> = {

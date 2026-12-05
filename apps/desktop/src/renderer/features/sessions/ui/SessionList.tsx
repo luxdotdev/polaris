@@ -1,7 +1,7 @@
 /**
  * The Workspace's session list in the sidebar (the shell's `SessionList` slot): Pinned, then
  * the sessions (Active or Newest, ENG-609), Reviews (Paper 12), then Archived (ENG-679); Leads nest
- * their workers (C1), and a Navigator nests its Lead (ADR 0122).
+ * their workers (C1), and a Navigator nests its Lead (ADR 0124).
  */
 import { SectionHeader } from "@polaris/ui";
 import { Match } from "effect";

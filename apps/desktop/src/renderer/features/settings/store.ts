@@ -20,9 +20,12 @@ import type {
   SessionPrefsPatch,
 } from "../../../shared/api.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../shared/sessionPrefs.ts";
+import { DEFAULT_VIEWS, setViews, type ViewsSetting } from "../../../shared/views.ts";
 
 export interface SettingsState {
   readonly keybindings: KeybindingOverridesValue;
+  /** The title bar's views on this Client (Settings → Views). */
+  readonly views: ViewsSetting;
   readonly appearance: Appearance;
   readonly sessionDefaults: Readonly<Record<string, SessionDefaults>>;
   readonly sessions: SessionPrefs;
@@ -46,6 +49,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 
 export const settingsStore = createStore<SettingsState>(() => ({
   keybindings: {},
+  views: DEFAULT_VIEWS,
   appearance: DEFAULT_APPEARANCE,
   sessionDefaults: {},
   sessions: DEFAULT_SESSION_PREFS,
@@ -57,11 +61,19 @@ let bridge: PolarisApi | null = null;
 
 let keybindingsRevision = 0;
 
+let viewsRevision = 0;
+
+const showViews = (views: ViewsSetting) => {
+  setViews(views);
+  settingsStore.setState({ views });
+};
+
 /** Loads the settings from main and keeps them current; call once per window. */
 export const connectSettings = (api: PolarisApi) => {
   bridge = api;
 
   const initialKeybindingsRevision = keybindingsRevision;
+  const initialViewsRevision = viewsRevision;
 
   void api.request("settings.get", {}).then((result) => {
     if (!result.ok) return;
@@ -73,6 +85,8 @@ export const connectSettings = (api: PolarisApi) => {
         : settingsStore.getState().keybindings;
 
     setKeybindingOverrides(keybindings);
+
+    if (initialViewsRevision === viewsRevision) showViews(v.views);
     settingsStore.setState({
       keybindings,
       appearance: {
@@ -97,6 +111,11 @@ export const connectSettings = (api: PolarisApi) => {
       keybindingsRevision++;
       setKeybindingOverrides(event.keybindings);
       settingsStore.setState({ keybindings: event.keybindings });
+    }
+
+    if (event.kind === "views") {
+      viewsRevision++;
+      showViews(event.views);
     }
 
     if (event.kind === "appearance") settingsStore.setState({ appearance: event.appearance });
@@ -133,6 +152,17 @@ export const setKeybindings = async (value: KeybindingOverridesValue): Promise<s
   } catch (error) {
     return error instanceof Error ? error.message : "Couldn’t save shortcuts.";
   }
+};
+
+/** Shown at once, then saved as the `views` Client Setting; an error message, or null. */
+export const saveViews = async (views: ViewsSetting): Promise<string | null> => {
+  viewsRevision++;
+  showViews(views);
+
+  if (bridge === null) return "Settings are not connected.";
+  const result = await bridge.request("clientSettings.set", { key: "views", value: views });
+
+  return result.ok ? null : result.error.message;
 };
 
 export const setAppearance = (patch: AppearancePatch) => {

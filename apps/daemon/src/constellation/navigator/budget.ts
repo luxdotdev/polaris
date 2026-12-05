@@ -4,7 +4,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 
 /**
  * The Leads running under the Navigator that started them: each is its Constellation's cost, so
- * it takes no slot of the Navigator's start budget (ADR 0122).
+ * it takes no slot of the Navigator's start budget (ADR 0124).
  */
 export const navigatedLeads = (
   constellations: ReadonlyMap<ConstellationId, ConstellationRecord>,

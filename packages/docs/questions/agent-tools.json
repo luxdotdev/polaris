@@ -1,0 +1,193 @@
+{
+  "": {
+    "hash": "e3d2e1402d602490",
+    "questions": [
+      "what extra things can my agent do in Polaris?",
+      "can I use Polaris features by chatting?",
+      "where are the features that have no button?",
+      "do I need to know tool names to ask an agent for help?"
+    ]
+  },
+  "what-you-can-ask-for": {
+    "hash": "dde520ed90af50c2",
+    "questions": [
+      "examples of useful prompts for Polaris agents",
+      "can my coding assistant help me manage other agents?",
+      "which agents can inspect my data and send notifications?",
+      "what can I ask an agent besides writing code?"
+    ]
+  },
+  "ask-how-polaris-works": {
+    "hash": "b612dd57a807cab1",
+    "questions": [
+      "can my agent explain how to use Polaris offline?",
+      "which version of the docs is my agent reading?",
+      "why did the answer from the docs get cut off?",
+      "can an agent outside Polaris search its documentation?",
+      "how do I ask about a specific Polaris docs page?"
+    ]
+  },
+  "search-earlier-agent-sessions": {
+    "hash": "69b01cff874ab529",
+    "questions": [
+      "agent forgot what we did last week",
+      "find an old conversation with the agent",
+      "remember context after compaction",
+      "search past chats",
+      "how do i get the agent to recall a previous decision",
+      "agent lost memory after context filled up"
+    ]
+  },
+  "where-the-agent-searches": {
+    "hash": "992ba2aff11e44ea",
+    "questions": [
+      "search all chats in a project not just this one",
+      "does history search look across every machine",
+      "default search scope for past conversations",
+      "search every session on the server",
+      "limit search to current conversation"
+    ]
+  },
+  "what-the-agent-searches-and-gets-back": {
+    "hash": "0840a27b3de9cde6",
+    "questions": [
+      "does history search include command output",
+      "is the agent's thinking searchable",
+      "what does a past conversation search return",
+      "is search case sensitive",
+      "why doesn't search find words from the agent's reasoning",
+      "how are search results ordered"
+    ]
+  },
+  "limits": {
+    "hash": "98a38b6108b03ad9",
+    "questions": [
+      "max number of search results from history",
+      "history search stops before oldest messages",
+      "can my mac agent search chats on my linux vm",
+      "how many past messages can the agent read at once",
+      "search history too long truncated"
+    ]
+  },
+  "find-out-why-code-was-written": {
+    "hash": "eec64c50e16bf625",
+    "questions": [
+      "why was this line written",
+      "which chat wrote this code",
+      "find the prompt behind a commit",
+      "who wrote this function agent or human",
+      "trace code back to the conversation that made it",
+      "blame a line to an ai session"
+    ]
+  },
+  "ask-an-agent-to-start-another-agent-session": {
+    "hash": "09471edba31ebfac",
+    "questions": [
+      "can an agent launch Codex in a different project?",
+      "why was starting a session from my terminal refused?",
+      "does a new agent get its own git worktree?",
+      "why can my agent only start five other agents?",
+      "can my assistant message or stop an agent it launched?",
+      "which model and permissions does an agent it starts use?",
+      "why does starting another session need my approval?",
+      "should I use separate agents or a constellation for a large change?"
+    ]
+  },
+  "get-a-notification": {
+    "hash": "39278c81b228cc13",
+    "questions": [
+      "ping me when tests finish",
+      "agent push notification to my phone",
+      "why didn't i get the agent's notification on my phone",
+      "how often can an agent notify me",
+      "duplicate notifications from agent"
+    ]
+  },
+  "give-the-agent-a-secret": {
+    "hash": "ed95c38129eea64b",
+    "questions": [
+      "give the agent my api key safely",
+      "paste a password without it showing in chat",
+      "how long can the agent use my token",
+      "store stripe key for agent",
+      "agent asks for a key in a hidden field"
+    ]
+  },
+  "read-or-change-a-setting": {
+    "hash": "f17d7ebfae79f46c",
+    "questions": [
+      "ask the agent to change settings",
+      "can the agent edit my preferences",
+      "agent can't change default permission mode",
+      "change desktop setting via chat needs app open",
+      "undo a setting the agent changed"
+    ]
+  },
+  "profile-slow-code": {
+    "hash": "d58af939906e1e80",
+    "questions": [
+      "find what's slow in my tests",
+      "cpu profile node script",
+      "flame chart of slow function",
+      "attach profiler to running process",
+      "ask agent to profile performance"
+    ]
+  },
+  "data-traces-and-requests": {
+    "hash": "756b1a852004004f",
+    "questions": [
+      "agent check database rows",
+      "let the agent query my db",
+      "agent call an api endpoint",
+      "why is this request slow ask the agent",
+      "can the agent write to the database"
+    ]
+  },
+  "sweep-for-vulnerabilities": {
+    "hash": "60598f6936397b3e",
+    "questions": [
+      "can my agent check the API for security holes?",
+      "how do I import Semgrep results into Polaris?",
+      "why is a security flaw still open after the agent fixed it?",
+      "can an agent dismiss a false positive?",
+      "will repeated security checks create duplicate reports?"
+    ]
+  },
+  "check-what-anyone-can-reach": {
+    "hash": "e9515d2ed15c3f21",
+    "questions": [
+      "which API routes are accessible without logging in?",
+      "can my agent test public endpoints without changing data?",
+      "why does checking a remote service need approval?",
+      "can Polaris show the code behind an unprotected route?"
+    ]
+  },
+  "fix-until-a-check-passes": {
+    "hash": "21d59f50727c4d7a",
+    "questions": [
+      "can agents keep fixing code until lint is clean?",
+      "how do I limit automated fixes to five tries?",
+      "can I stop repeated repair rounds early?",
+      "can a lead keep working until all high security flaws are gone?"
+    ]
+  },
+  "run-a-constellation": {
+    "hash": "31976030ae44725e",
+    "questions": [
+      "have one agent manage several agents",
+      "split big change into parallel agents",
+      "make an agent the lead",
+      "multi agent planning with review",
+      "how to get workers to do tasks"
+    ]
+  },
+  "related-pages": {
+    "hash": "312a5ff9475889de",
+    "questions": [
+      "where can I learn more about managing several agents?",
+      "where are the exact inputs for Polaris tools documented?",
+      "where can I read about approvals and interactive charts?",
+      "what should I read after learning what agents can do?"
+    ]
+  }
+}

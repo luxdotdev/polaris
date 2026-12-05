@@ -252,7 +252,7 @@ const Inspector = () => {
   );
 };
 
-/** Experimental (ADR 0122): read when a constellation starts, so running ones keep their mode. */
+/** Experimental (ADR 0124): read when a constellation starts, so running ones keep their mode. */
 const Navigator = () => {
   const defaults = useSettings((s) => s.sessions.constellationDefaults);
 

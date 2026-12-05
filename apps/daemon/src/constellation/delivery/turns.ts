@@ -21,7 +21,7 @@ export const newTurn = (
   text: string,
   at: string,
   id: string = crypto.randomUUID(),
-  /** Why Polaris started it (ADR 0122); null for a Turn that stands in for the user's. */
+  /** Why Polaris started it (ADR 0124); null for a Turn that stands in for the user's. */
   trigger: TurnTrigger | null = null
 ) =>
   new Turn({

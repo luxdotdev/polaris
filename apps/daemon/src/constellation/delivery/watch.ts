@@ -1,4 +1,4 @@
-/** The Navigator's window (ADR 0122): which ended Lead Turns it has yet to be shown, and when. */
+/** The Navigator's window (ADR 0124): which ended Lead Turns it has yet to be shown, and when. */
 import type { SessionId, Turn, TurnId } from "@polaris/protocol";
 import { type ConstellationRecord, questionKey } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";

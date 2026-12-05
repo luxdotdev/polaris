@@ -94,7 +94,7 @@ export class Engine extends Context.Service<
     readonly requestSecret: SecretRequests["Service"]["request"];
     /** Saves a Secret Request's value and answers it `Provided`. */
     readonly provideSecret: SecretRequests["Service"]["provide"];
-    /** A Navigator's `message_user` decision, in Needs You until the user answers (ADR 0122). */
+    /** A Navigator's `message_user` decision, in Needs You until the user answers (ADR 0124). */
     readonly askUser: UserDecisions["Service"]["ask"];
     /** Computer use asks the user for an app, or headed input in it, on the Turn in flight (ADR 0107). */
     readonly authorizeSessionAction: SessionGrants["Service"]["authorize"];

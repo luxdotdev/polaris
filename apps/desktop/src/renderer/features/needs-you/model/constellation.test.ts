@@ -211,7 +211,7 @@ test("a blocked worker waits on work or the Lead, not on you: no item, even nudg
   expect(ids).toEqual(["B1", "B5"]);
 });
 
-describe("a Navigator's decision (ADR 0122)", () => {
+describe("a Navigator's decision (ADR 0124)", () => {
   const build = (state: Parameters<typeof withNavigator>[0]) => {
     const fixture = withNavigator(state);
 

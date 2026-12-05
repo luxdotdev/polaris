@@ -17,7 +17,7 @@ export const getDefaults = Effect.gen(function* () {
   return readGroup(path, "constellation");
 });
 
-/** Experimental (ADR 0122): whether a constellation starting now gets a navigator; absent is off. */
+/** Experimental (ADR 0124): whether a constellation starting now gets a navigator; absent is off. */
 export const navigatorOnStart = Effect.map(getDefaults, (settings) => settings.navigator === true);
 
 export const setDefaults = Effect.fn("Constellations.setDefaults")(function* (

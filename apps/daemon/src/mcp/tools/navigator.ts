@@ -115,7 +115,7 @@ export const navigatorHooksFor = (commands: ConstellationCommands): NavigatorHoo
 
 const C = ConstellationCommand.cases;
 
-/** The Navigator reads and steers; it never edits the graph, dispatches or reviews (ADR 0122). */
+/** The Navigator reads and steers; it never edits the graph, dispatches or reviews (ADR 0124). */
 export const navigatorTools = (
   binding: NavigatorBinding,
   define: ReturnType<typeof toolFactory>,

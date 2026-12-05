@@ -12,6 +12,7 @@ import {
   type TurnItem,
 } from "@polaris/protocol";
 import { Data, Effect, Predicate } from "effect";
+import { pairingVisibility, type PairingVisibility } from "../../constellation/sweeps/index.ts";
 import type { Blamed, Origins } from "../../origins/index.ts";
 import type { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
@@ -162,6 +163,23 @@ const nextHint = (sessions: ReadonlyArray<OriginSession>) => {
     : [`Next: read_history with turn (e.g. turn "${turnId}") opens the full Turn.`];
 };
 
+/** The sessions the caller may read, and a line for those a running paired review holds from it. */
+const readable = (visibility: PairingVisibility, sessions: ReadonlyArray<OriginSession>) => {
+  const shown = sessions.filter((origin) => !visibility.hidesSession(origin.sessionId));
+  const held = sessions.length - shown.length;
+  const reviews = visibility.sides.map((side) => side.review).join(", ");
+
+  return {
+    shown,
+    held:
+      held === 0
+        ? []
+        : [
+            `${held} other Agent Session${held === 1 ? "" : "s"} wrote them too; you work alone until ${reviews} settles, so their Turns are held from you.`,
+          ],
+  };
+};
+
 const sessionLines = (lines: ReadonlyArray<OriginLine>) => (sessionId: SessionId) => {
   const numbers = lines.flatMap((line) =>
     line.origins.some((origin) => origin.sessionId === sessionId) ? [line.line] : []
@@ -174,6 +192,7 @@ const forLines = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   origins: Origins["Service"],
   caller: AgentSession,
+  visibility: PairingVisibility,
   path: string,
   range: { readonly start: number; readonly end: number } | null
 ) {
@@ -205,13 +224,16 @@ const forLines = Effect.fnUntraced(function* (
   const first = blamed.lines[0]!.line;
   const last = blamed.lines.at(-1)!.line;
 
+  const { shown, held } = readable(visibility, matched.sessions);
+
   const body =
     matched.sessions.length === 0
       ? [NONE_HERE]
       : [
           `Origins: the Agent Sessions on this Host that wrote these lines, with their Turns:`,
-          ...(yield* describeSessions(store, matched.sessions, sessionLines(matched.lines))),
-          ...nextHint(matched.sessions),
+          ...(yield* describeSessions(store, shown, sessionLines(matched.lines))),
+          ...held,
+          ...nextHint(shown),
         ];
 
   return OriginsOutcome.Text({
@@ -225,17 +247,20 @@ const forCommit = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   origins: Origins["Service"],
   caller: AgentSession,
+  visibility: PairingVisibility,
   sha: string
 ) {
   const sessions = yield* origins.forCommit(caller.workspaceId, sha);
+  const { shown, held } = readable(visibility, sessions);
 
   const body =
     sessions.length === 0
       ? [NONE_HERE.replace("these lines", "the lines this commit added")]
       : [
           `Origins: the Agent Sessions on this Host that wrote lines this commit added, with their Turns:`,
-          ...(yield* describeSessions(store, sessions, () => null)),
-          ...nextHint(sessions),
+          ...(yield* describeSessions(store, shown, () => null)),
+          ...held,
+          ...nextHint(shown),
         ];
 
   return OriginsOutcome.Text({ text: [`Commit ${sha}`, ...body].join("\n") });
@@ -247,13 +272,17 @@ export const sessionOriginTools = (
 ): OriginSessionTools => ({
   lookup: (callerId, query) =>
     Effect.gen(function* () {
-      const caller = (yield* store.model).sessions.get(callerId)?.session;
+      const model = yield* store.model;
+      const caller = model.sessions.get(callerId)?.session;
 
       if (caller === undefined) return OriginsOutcome.NoCaller();
 
+      // A pair's worker of running paired Sweeps is shown its own pair's sessions only (ENG-1102).
+      const visibility = pairingVisibility(model.constellations, callerId);
+
       return yield* "commit" in query
-        ? forCommit(store, origins, caller, query.commit)
-        : forLines(store, origins, caller, query.path, query.lines);
+        ? forCommit(store, origins, caller, visibility, query.commit)
+        : forLines(store, origins, caller, visibility, query.path, query.lines);
     }).pipe(
       Effect.catchTags({
         NotFound: (error) =>

@@ -1,0 +1,167 @@
+import { WordPairs } from "../../components/docs/diagrams/word-pairs";
+
+Some Polaris words sound alike but mean different things. For example, if you approve a claim when you meant to accept it, the work merges later than you expect. Each section on this page separates one group of words and links to the page that covers them.
+
+The figure puts four of these pairs side by side. Choose a pair to see where the Desktop App shows each word, in the app's own copy, and what each word means.
+
+<WordPairs />
+
+## Update vs daemon upgrade
+
+An update replaces the Desktop App with a newer release. A daemon upgrade replaces the daemon on a host with the build that the Desktop App carries. The Desktop App says "update" for itself and "upgrade" for daemons. See [updates and upgrades](/docs/updates).
+
+## Needs You vs blocked
+
+Needs You is the state of an agent session that waits for you: an approval, an answer or a secret. Blocked is the state of a constellation task that waits on other tasks or on the lead. A blocked task does not need you. See [session states](/docs/session-states) and [constellations](/docs/constellations).
+
+## Limited vs Failed
+
+Limited means that the harness stopped a turn at a usage limit of your plan. Limited is a wait, not an error. To continue, press <Ui>Continue</Ui> after the limit resets. If you turned on <Ui>Resume at reset</Ui>, Polaris continues for you.
+
+Failed means that the harness crashed or a turn ended in an error. Read the error, then retry. See [session states](/docs/session-states).
+
+## Approve vs Accept on a claim
+
+A claim is a worker's statement, in a constellation, that its task is done. <Ui>Approve</Ui> and <Ui>Accept</Ui> both act on a claim:
+
+- <Ui>Approve</Ui> records your verdict. The lead then merges the claim.
+- <Ui>Accept</Ui> merges the claim immediately.
+
+See [constellations](/docs/constellations).
+
+## Review vs reviewer vs inspector
+
+These three words name different things that read changes:
+
+<Terms>
+  <Term name="Review">The view where you judge a set of changes, with a risk summary. Open it with <Kbd>⌘2</Kbd>.</Term>
+  <Term name="Reviewer">The harness and model that you choose to write the risk findings in Review.</Term>
+  <Term name="Inspector">A second worker in a constellation that reads a claim before the lead sees it.</Term>
+</Terms>
+
+See [review](/docs/review) and [constellations](/docs/constellations).
+
+## Pairing vs linked device vs share vs user access
+
+Each of these four lets something other than this Desktop App reach your hosts:
+
+| Word | Who it is for | How it reaches the host |
+| --- | --- | --- |
+| Pairing | An extension, such as Raycast | Through its grants. An extension has one pairing per host. |
+| Linked device | Your iPhone | Through the Polaris Relay |
+| Share | A teammate, for one agent session or one constellation | Through a Polaris account, for a limited time |
+| User access | Your own Desktop Apps | The first Desktop App on a host gets it. Each later one asks, and a Desktop App that already has user access allows or denies it. |
+
+See [extensions](/docs/extensions), [link your phone](/docs/mobile-link) and [shared sessions](/docs/shared-sessions).
+
+## Grant vs permission mode
+
+A grant is what an extension, a teammate or an agent session can do on a host, such as read, approve or send turns.
+
+A permission mode is the harness's own setting for how freely an agent acts. The modes are:
+
+- plan
+- supervised
+- auto-edits
+- auto
+- full-access
+
+New agent sessions start in auto. See [approvals](/docs/approvals).
+
+## Trust vs data source approval vs origin approval
+
+Polaris remembers all three per host. Each one lets a different thing happen:
+
+| Word | What it allows |
+| --- | --- |
+| Trust | Polaris runs a workspace's own code, such as its formatters and its setup command. |
+| Data source approval | Agents read one remote database. Writes need a separate allow. |
+| Origin approval | Agents send requests to one non-local origin. Writes need a separate allow. |
+
+See [remote hosts](/docs/remote-hosts) and [data, traces and requests](/docs/data-traces-requests).
+
+## Vulnerability vs risk finding
+
+Both name something wrong in code, at a severity. They differ in what they belong to:
+
+- A vulnerability is a suspected or confirmed security flaw in a workspace's code, with its evidence. An agent or you records it. It needs no change, and it outlives any one change. Its status is open, fixed or dismissed.
+- A risk finding is one flagged location in a change, in Review. It belongs to that change.
+
+A risk finding on the change that fixes a vulnerability links back to it, and takes its severity. See [vulnerabilities and sweeps](/docs/vulnerabilities) and [review](/docs/review).
+
+## Sweep vs paired sweeps vs scan
+
+<Terms>
+  <Term name="Sweep">One agent's security pass over a named part of a workspace. It records the vulnerabilities it found and its coverage: what it checked and found nothing in, and what it did not check.</Term>
+  <Term name="Paired sweeps">Sweeps of one scope by two or more agents, each on its own harness and model, and unaware of the others. They run as the workers of one review task in a constellation, so you can compare what each found: found by both, found by one, and where they gave different severities.</Term>
+  <Term name="Scan">A scanner's own run, such as Semgrep or CodeQL. When you import its report, it becomes a sweep.</Term>
+</Terms>
+
+A vulnerability is fixed only once a later sweep, on a different harness or model from the fix's, no longer finds it. See [vulnerabilities and sweeps](/docs/vulnerabilities).
+
+## Severity
+
+Severity is how bad a risk finding or a vulnerability would be if it were real: exactly one of critical, high, medium or low. For a vulnerability, severity weighs the impact by who can reach it. Critical means anyone, without signing in, takes control. Low means a hardening gap. Polaris does not use priorities such as P0 for this.
+
+## Exposure, service, probe and origin
+
+<Terms>
+  <Term name="Exposure">The view that shows, for each service of the selected workspace, what anyone can reach without signing in. Polaris works it out from the service's routes, and a probe confirms it.</Term>
+  <Term name="Service">One separately deployed part of a workspace, such as an API, a web front end or a background worker. A workspace can hold several. A service is not the Desktop App or the Mobile App.</Term>
+  <Term name="Probe">One request without signing in to each of a service's read routes, to see what actually comes back. A probe never sends a write. It sends to a remote origin only with an origin approval.</Term>
+</Terms>
+
+Origin has two meanings in Polaris:
+
+- **An origin of code** is the agent session that wrote some lines or a commit, with the turns that wrote them. The app says "session". See [agent tools](/docs/agent-tools#find-out-why-code-was-written).
+- **A request's origin** is the scheme, host and port that a request goes to, such as `http://localhost:4000`. An origin approval lets agents send to one non-local origin.
+
+See [exposure](/docs/exposure).
+
+## Loop vs round vs attempt
+
+<Terms>
+  <Term name="Loop">A parent task whose children run again, round after round, until its exit condition holds or it reaches its round cap. The exit condition is a check that the daemon runs itself, never a judgement: a command that exits 0, a count that reaches a bound (no open vulnerability at high or above), or the checks on the round's claims.</Term>
+  <Term name="Round">One pass through a loop's children. The loop keeps every round's attempts.</Term>
+  <Term name="Attempt">One try at one task. Each round gives a loop's children new attempts, so the constellation never loops back on itself.</Term>
+</Terms>
+
+The lead can end a loop early, and the lead or you can raise its cap. See [loops](/docs/loops).
+
+## View preset vs custom views
+
+A view preset is a named set of top-level views: Minimal, Full-stack, Security or All-in. Choosing one fills in your visible views once. When you change any view afterwards, your views become Custom. Hiding a view never takes its tools from agents. See [views](/docs/views).
+
+## Gated model
+
+A gated model is a security model that a harness account can run only after its provider grants access: Daybreak Blue on Codex, with Daybreak access, and Mythos on Claude Code, with CVP access. If your account lacks the access, Polaris refuses to start or switch to the model, and says why. It never swaps in another model. See [security work](/docs/security).
+
+## Command Palette vs jump menu
+
+The Command Palette (<Kbd>⇧⌘P</Kbd>) lists every command in the Desktop App. The jump menu (<Kbd>K</Kbd> or <Kbd>⌘K</Kbd>) takes you to a host, a workspace or an agent session. The jump menu has no commands. See [keyboard shortcuts](/docs/keyboard).
+
+## Suggested reply vs edit prediction
+
+Both show as grey text, and <Kbd>Tab</Kbd> accepts both:
+
+- A suggested reply is a message to an agent, in the composer.
+- An edit prediction is a change to code, in the editor.
+
+See [the composer](/docs/composer) and [the editor](/docs/edit).
+
+## Hidden workspace vs collapsed host
+
+Both make the top bar shorter, with different reach:
+
+- Hiding a workspace removes its chip from the top bar on every device connected to that host. Its agent sessions keep running.
+- Collapsing a host folds its workspace chips into the host's name, on this Mac only.
+
+Neither one deletes anything. See [orchestrate](/docs/orchestrate).
+
+## Archive vs Done
+
+Polaris has no Done state for an agent session. To put an agent session away, archive it. An <Ui>Undo</Ui> toast appears, and you can unarchive the agent session later. See [session states](/docs/session-states).
+
+## Closing the window vs quitting
+
+Closing the window hides Polaris. <Kbd>⌘Q</Kbd> quits Polaris. In both cases, your agent sessions keep running in the daemon. See [updates and upgrades](/docs/updates).

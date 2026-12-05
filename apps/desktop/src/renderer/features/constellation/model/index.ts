@@ -104,3 +104,15 @@ export { failedText, neutralFailure } from "./failure.ts";
 export * from "./copy.ts";
 
 export { isLive, isWorking, ledBy, type Led, shownOf } from "./leading.ts";
+
+export {
+  clampRound,
+  type ChipPart,
+  type LoopAction,
+  type LoopReadingView,
+  type LoopView,
+  loopView,
+  type Pip,
+  type ReturnPart,
+  type WellPart,
+} from "./loop/index.ts";

@@ -1,0 +1,209 @@
+{
+  "": {
+    "hash": "89d414133ab4f0d0",
+    "questions": [
+      "polaris terms that get confused",
+      "difference between similar words in polaris",
+      "glossary of words that mean different things",
+      "which word means what in the app",
+      "i mixed up two settings, what's the difference"
+    ]
+  },
+  "update-vs-daemon-upgrade": {
+    "hash": "1838e3fc2c601fe7",
+    "questions": [
+      "is updating the app the same as upgrading the daemon",
+      "why does polaris say upgrade for hosts but update for the app",
+      "app update vs host upgrade",
+      "does restarting to update also upgrade my remote machine",
+      "what gets replaced when i update"
+    ]
+  },
+  "needs-you-vs-blocked": {
+    "hash": "0439ad6f81eba8f0",
+    "questions": [
+      "task says blocked, do i need to do something",
+      "difference between waiting for me and a stuck task",
+      "is a blocked task waiting on me",
+      "agent waiting for approval vs task waiting on other tasks",
+      "why is my constellation task blocked but nothing asks me"
+    ]
+  },
+  "limited-vs-failed": {
+    "hash": "d29c784135104813",
+    "questions": [
+      "agent stopped at usage limit, is that an error",
+      "session hit my plan limit what do i do",
+      "rate limited vs crashed session",
+      "how to continue after the limit resets",
+      "auto resume when my quota comes back",
+      "session errored out vs paused for credits"
+    ]
+  },
+  "approve-vs-accept-on-a-claim": {
+    "hash": "e7e011167bd015bf",
+    "questions": [
+      "approve or accept on a worker's finished task",
+      "why didn't my approved work merge right away",
+      "merge a claim immediately",
+      "what does approve do on a claim",
+      "approve vs accept button constellation"
+    ]
+  },
+  "review-vs-reviewer-vs-inspector": {
+    "hash": "593922880c8c90a2",
+    "questions": [
+      "what's the difference between review and inspector",
+      "who writes the risk findings",
+      "is the reviewer an agent or a view",
+      "second agent that checks a worker's work before the lead",
+      "code review panel vs review bot"
+    ]
+  },
+  "pairing-vs-linked-device-vs-share-vs-user-access": {
+    "hash": "245ea37eda199109",
+    "questions": [
+      "how is pairing different from linking my phone",
+      "ways to give someone else access to my host",
+      "share a session with a teammate vs connect raycast",
+      "second mac asking for access to host",
+      "phone vs extension vs another desktop app access",
+      "who can reach my machines and how"
+    ]
+  },
+  "grant-vs-permission-mode": {
+    "hash": "7a2be61daa718b35",
+    "questions": [
+      "grant vs permission mode",
+      "what permission modes are there",
+      "what can an extension do on my host",
+      "what mode do new sessions start in",
+      "difference between scope and how freely the agent acts"
+    ]
+  },
+  "trust-vs-data-source-approval-vs-origin-approval": {
+    "hash": "db0245711d7a195d",
+    "questions": [
+      "trust workspace vs allow database access",
+      "let agent call an external api vs run project formatters",
+      "allowlist for databases and urls",
+      "does trusting a folder let agents write to my database",
+      "what approvals does polaris remember per host"
+    ]
+  },
+  "vulnerability-vs-risk-finding": {
+    "hash": "8aaede037fb03744",
+    "questions": [
+      "why is a security flaw separate from a review warning?",
+      "can I record a bug without making a change?",
+      "do security issues survive after a review ends?",
+      "why does a warning link to an existing vulnerability?"
+    ]
+  },
+  "sweep-vs-paired-sweeps-vs-scan": {
+    "hash": "84f011bf7192148f",
+    "questions": [
+      "what is the difference between an agent audit and a scanner run?",
+      "how do independent security reviews compare their results?",
+      "what does an imported CodeQL report become?",
+      "when does a fixed security bug stop counting as open?",
+      "does a security pass record what it did not inspect?"
+    ]
+  },
+  "severity": {
+    "hash": "1563093f9cc45b08",
+    "questions": [
+      "what does critical mean for a security bug?",
+      "does Polaris use P0 and P1 priorities?",
+      "how is the seriousness of a vulnerability judged?",
+      "what severity is a hardening gap?"
+    ]
+  },
+  "exposure-service-probe-and-origin": {
+    "hash": "6b4b025eaa9d9650",
+    "questions": [
+      "what can unauthenticated visitors reach in my app?",
+      "does checking public endpoints send any writes?",
+      "why does origin sometimes mean a chat and sometimes a URL?",
+      "what counts as a service in a project?",
+      "why does testing a remote endpoint need approval?"
+    ]
+  },
+  "loop-vs-round-vs-attempt": {
+    "hash": "1669ce1a68ac0e8a",
+    "questions": [
+      "how is one retry different from a whole repeated pass?",
+      "does each round create new attempts?",
+      "can the lead stop repeated work before its limit?",
+      "what checks can end a repeating group of tasks?"
+    ]
+  },
+  "view-preset-vs-custom-views": {
+    "hash": "0dd16eedbb2a33f3",
+    "questions": [
+      "why is my chosen layout now custom?",
+      "does hiding tabs restrict agents?",
+      "what happens when I choose a different set of views?",
+      "which named layouts can I choose?"
+    ]
+  },
+  "gated-model": {
+    "hash": "5f2585306874f8dd",
+    "questions": [
+      "why can I not start a session with Daybreak Blue?",
+      "does Mythos need special account access?",
+      "will Polaris silently use a different model if access is missing?",
+      "why was switching to a security model refused?"
+    ]
+  },
+  "command-palette-vs-jump-menu": {
+    "hash": "8791b80622cfdc25",
+    "questions": [
+      "cmd k vs cmd shift p",
+      "quickly switch to another session or host",
+      "why can't i run commands from cmd k",
+      "where do i find every command",
+      "command menu vs jump to workspace"
+    ]
+  },
+  "suggested-reply-vs-edit-prediction": {
+    "hash": "466e11212ed37ead",
+    "questions": [
+      "grey text in the message box vs in the editor",
+      "what does tab accept",
+      "autocomplete in chat vs code suggestions",
+      "ghost text suggestion difference",
+      "next edit suggestion vs prompt suggestion"
+    ]
+  },
+  "hidden-workspace-vs-collapsed-host": {
+    "hash": "5cca6aacf0bbe736",
+    "questions": [
+      "make the top bar shorter",
+      "hide a project from the top bar",
+      "collapse a host's chips",
+      "does hiding a workspace stop its sessions",
+      "hidden workspace disappeared on my other devices"
+    ]
+  },
+  "archive-vs-done": {
+    "hash": "070286418d000b75",
+    "questions": [
+      "mark a session as done",
+      "how do i close or finish a chat",
+      "is there a done state for agent sessions",
+      "undo archive session",
+      "put away a finished session"
+    ]
+  },
+  "closing-the-window-vs-quitting": {
+    "hash": "017f6dff29f3adfb",
+    "questions": [
+      "does closing the window stop my agents",
+      "agents still running after i quit",
+      "cmd q vs closing polaris",
+      "how to fully quit polaris",
+      "window closed but app still running"
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Watch Turns folded away (ADR 0122): a Navigator's Turns that Polaris started when the Lead's
+ * Watch Turns folded away (ADR 0124): a Navigator's Turns that Polaris started when the Lead's
  * Turns ended show only what the Navigator said with `message_user`, under one disclosure per
  * run of them; opening it, or Developer Mode, shows them in full.
  */

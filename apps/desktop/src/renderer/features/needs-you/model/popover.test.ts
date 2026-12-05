@@ -94,7 +94,7 @@ describe("a Data Source Approval reads one way everywhere (F13)", () => {
   });
 });
 
-describe("the Navigator's item in the popover (ADR 0122)", () => {
+describe("the Navigator's item in the popover (ADR 0124)", () => {
   const group = (state: Parameters<typeof withNavigator>[0], pending: Array<ApprovalRequest>) => {
     const fixture = withNavigator(state);
     const local = fixture.models.local;

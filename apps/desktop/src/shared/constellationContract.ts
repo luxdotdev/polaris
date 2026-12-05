@@ -8,6 +8,7 @@ import {
   ConstellationDefaultsSet,
   ConstellationDispatch,
   ConstellationLogbookNote,
+  ConstellationLoop,
   ConstellationMessage,
   ConstellationPlan,
   ConstellationReview,
@@ -35,6 +36,8 @@ export const ConstellationRequestInputs = {
   "constellation.worker.start": onHost(ConstellationWorkerStart.payloadSchema.fields),
   /** A note on a Task's Logbook (capability `constellation.logbook`). */
   "constellation.logbook.note": onHost(ConstellationLogbookNote.payloadSchema.fields),
+  /** End a Loop or raise its Round cap (capability `constellation.loops`). */
+  "constellation.loop": onHost(ConstellationLoop.payloadSchema.fields),
 } as const;
 
 export type ConstellationMethod = keyof typeof ConstellationRequestInputs;

@@ -3,6 +3,7 @@
  * state follows its latest Attempt. Stale and fetched flags come only from the Daemon.
  */
 import type { AttemptState, TaskId, TaskState } from "@polaris/protocol";
+import { type LoopLookup, loopLookup, loopState } from "./loop/project.ts";
 import { childrenOf, effectiveDeps, isContainer } from "./tree.ts";
 import type { AttemptData, ConstellationData, ProjectionData, TaskData } from "./types.ts";
 
@@ -42,7 +43,8 @@ const rollup = (children: ReadonlyArray<ProjectionData>, blocked: boolean): Task
 const acceptedTasks = (
   c: ConstellationData,
   latest: ReadonlyMap<TaskId, AttemptData>,
-  kids: ReadonlyMap<TaskId, ReadonlyArray<TaskData>>
+  kids: ReadonlyMap<TaskId, ReadonlyArray<TaskData>>,
+  loops: LoopLookup
 ) => {
   const byId = new Map(c.tasks.map((t) => [t.id, t]));
   const memo = new Map<TaskId, boolean>();
@@ -53,16 +55,19 @@ const acceptedTasks = (
     if (known !== undefined) return known;
     memo.set(task.id, false);
     const live = (kids.get(task.id) ?? []).filter((child) => !child.canceled);
+    const loop = live.length === 0 ? undefined : loops.counting(task.id);
 
     const result =
       !task.canceled &&
       (live.length === 0
-        ? latest.get(task.id)?.state === "accepted"
-        : effectiveDeps(byId, task).every((dep) => {
-            const t = byId.get(dep);
+        ? loops.settling(task, latest.get(task.id) ?? null)?.state === "accepted"
+        : loop !== undefined
+          ? loop.status === "exited"
+          : effectiveDeps(byId, task).every((dep) => {
+              const t = byId.get(dep);
 
-            return t !== undefined && accepted(t);
-          }) && live.every(accepted));
+              return t !== undefined && accepted(t);
+            }) && live.every(accepted));
 
     memo.set(task.id, result);
 
@@ -85,7 +90,8 @@ export const deriveProjections = (
 
   const kids = childrenOf(c.tasks);
   const byId = new Map(c.tasks.map((t) => [t.id, t]));
-  const done = acceptedTasks(c, latest, kids);
+  const loops = loopLookup(c, byId);
+  const done = acceptedTasks(c, latest, kids, loops);
   const projected = new Map<TaskId, ProjectionData>();
 
   const project = (task: TaskData): ProjectionData => {
@@ -108,14 +114,19 @@ export const deriveProjections = (
 
     const unstarted: TaskState = blockedBy.length > 0 ? "waiting" : "ready";
 
-    const leaf: TaskState =
-      attempt === null || attempt.state === "rejected" ? unstarted : FROM_ATTEMPT[attempt.state];
+    const settling = loops.settling(task, attempt);
 
-    const state: TaskState = task.canceled
-      ? "canceled"
-      : isContainer(children)
-        ? rollup(children.map(project), blockedBy.length > 0)
-        : leaf;
+    const leaf: TaskState =
+      settling === null || settling.state === "rejected" ? unstarted : FROM_ATTEMPT[settling.state];
+
+    const parent = () => {
+      const rolled = rollup(children.map(project), blockedBy.length > 0);
+      const loop = loops.counting(task.id);
+
+      return loop === undefined ? rolled : loopState(loop.status, rolled);
+    };
+
+    const state: TaskState = task.canceled ? "canceled" : isContainer(children) ? parent() : leaf;
 
     const projection: ProjectionData = {
       taskId: task.id,

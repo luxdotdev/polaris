@@ -18,7 +18,7 @@ export const constellationOf = (model: ReadModel, sessionId: SessionId) => {
   return null;
 };
 
-/** A Lead whose Constellation has a Navigator attached is shared only through it (ADR 0122). */
+/** A Lead whose Constellation has a Navigator attached is shared only through it (ADR 0124). */
 export const isNavigatedLead = (model: ReadModel, sessionId: SessionId) =>
   [...model.constellations.values()].some(
     ({ graph }) => graph.leadSessionId === sessionId && graph.navigatorSessionId != null

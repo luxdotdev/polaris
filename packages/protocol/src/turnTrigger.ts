@@ -1,6 +1,6 @@
 /**
  * Why a Turn began without user input: the Harness continued on its own, or Polaris started it
- * for a Constellation (ADR 0122).
+ * for a Constellation (ADR 0124).
  */
 import { Schema } from "effect";
 import { ConstellationId, Revision } from "./constellation/domain.ts";

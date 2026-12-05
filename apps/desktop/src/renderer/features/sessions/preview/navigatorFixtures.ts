@@ -1,5 +1,5 @@
 /**
- * C1 under a Navigator (ADR 0122): the session that started it watches its Lead. For the
+ * C1 under a Navigator (ADR 0124): the session that started it watches its Lead. For the
  * sidebar's model tests and the `#constellations/sidebar-navigator` scenes.
  */
 import { type AgentSession, SessionId } from "@polaris/protocol";

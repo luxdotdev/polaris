@@ -10,7 +10,10 @@ export const links = {
     arm64: "/download/windows?arch=arm64",
   },
   source: repo,
-  docs: `${repo}#readme`,
+  /** The lux.dev organization on GitHub. */
+  org: "https://github.com/luxdotdev",
+  docs: "/docs",
+  editDocs: `${repo}/edit/main/apps/site/content/docs`,
   changelog: `${repo}/releases`,
   license: `${repo}/blob/main/LICENSE`,
   attribution: `${repo}/blob/main/ATTRIBUTION.md`,
@@ -19,8 +22,8 @@ export const links = {
 } as const;
 
 export const navLinks = [
-  { label: "Features", href: "#features" },
-  { label: "Hosts", href: "#hosts" },
+  { label: "Features", href: "/#features" },
+  { label: "Hosts", href: "/#hosts" },
   { label: "Docs", href: links.docs },
   { label: "Changelog", href: links.changelog },
 ] as const;

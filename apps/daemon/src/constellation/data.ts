@@ -1,4 +1,4 @@
-import type { Attempt, Constellation, TaskDefinition, TaskPatch } from "@polaris/protocol";
+import type { Attempt, Constellation, Task, TaskDefinition, TaskPatch } from "@polaris/protocol";
 
 export const taskData = (task: TaskDefinition) => ({
   id: task.id,
@@ -12,11 +12,16 @@ export const taskData = (task: TaskDefinition) => ({
   group: task.group,
   parent: task.parent,
   inspect: task.inspect,
+  loop: task.loop,
+  sweep: task.sweep,
 });
 
+/** A declared Task's own fields: its definition and the Round a fix Task belongs to. */
+export const declaredTaskData = (task: Task) => ({ ...taskData(task), round: task.round });
+
 /** An Edit's patch over the current Task: omitted keeps, null or [] clears (ENG-412). */
-export const patchedTaskData = (task: TaskDefinition, patch: TaskPatch) => {
-  const current = taskData(task);
+export const patchedTaskData = (task: Task, patch: TaskPatch) => {
+  const current = declaredTaskData(task);
 
   return {
     ...current,
@@ -30,6 +35,7 @@ export const patchedTaskData = (task: TaskDefinition, patch: TaskPatch) => {
     group: patch.group === undefined ? current.group : patch.group,
     parent: patch.parent === undefined ? current.parent : patch.parent,
     inspect: patch.inspect === undefined ? current.inspect : patch.inspect,
+    loop: patch.loop === undefined ? current.loop : patch.loop,
   };
 };
 
@@ -44,12 +50,15 @@ export const attemptData = (attempt: Attempt) => ({
   worktree: attempt.worktree,
   branch: attempt.branch,
   base: attempt.base,
+  round: attempt.round,
   startupSetup: attempt.startupSetup,
   state: attempt.state,
   claim: attempt.claim,
   mergedHead: attempt.mergedHead,
   receipts: attempt.receipts,
   evidence: attempt.evidence,
+  acceptFindings: attempt.acceptFindings,
+  failedChecks: attempt.failedChecks,
   claimedAt: attempt.claimedAt,
   claimRevision: attempt.claimRevision,
   previousClaimHead: attempt.previousClaimHead,
@@ -86,6 +95,7 @@ export const graphData = (graph: Constellation) => ({
   attempts: graph.attempts,
   pendingNotifications: graph.pendingNotifications,
   openQuestions: graph.openQuestions,
+  loops: graph.loops,
   createdAt: graph.createdAt,
   updatedAt: graph.updatedAt,
 });

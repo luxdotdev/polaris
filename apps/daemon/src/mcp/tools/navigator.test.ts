@@ -61,7 +61,7 @@ test("the Navigator catalog has its own tools and no graph-editing tool", () => 
     expect(names).not.toContain(editing);
   // The shared session tools follow, as they do for a Lead.
   expect(names.slice(NAVIGATOR_TOOLS.length)).toEqual(
-    LEAD_TOOL_NAMES.slice(LEAD_TOOL_NAMES.indexOf("wait_for_command"))
+    LEAD_TOOL_NAMES.slice(LEAD_TOOL_NAMES.indexOf("docs"))
   );
 });
 

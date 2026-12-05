@@ -1,0 +1,56 @@
+{
+  "": {
+    "hash": "dd917cb048d0f7b3",
+    "questions": [
+      "what is polaris",
+      "quick overview of polaris",
+      "polaris summary for new users",
+      "what can polaris do",
+      "short intro getting started"
+    ]
+  },
+  "set-up-in-three-steps": {
+    "hash": "ffea95cac9e2be24",
+    "questions": [
+      "fastest way to get started",
+      "do I need an account to use polaris",
+      "add my project folder",
+      "first prompt to an agent",
+      "install and run my first agent",
+      "do I need a server"
+    ]
+  },
+  "ask-your-agent-many-features-have-no-button": {
+    "hash": "c06203e32491e3c2",
+    "questions": [
+      "what can I try in Polaris in the first few minutes?",
+      "how do I use features that have no button?",
+      "can my agent inspect a database and troubleshoot slow requests?",
+      "can Polaris notify my phone when tests finish?",
+      "can I ask for a chart of the work plan?",
+      "how do I ask an agent to remember an earlier decision?",
+      "can agents keep fixing security problems until none are high severity?"
+    ]
+  },
+  "use-a-constellation-for-large-changes": {
+    "hash": "0e6cc523bacd0461",
+    "questions": [
+      "run many agents in parallel on one big change",
+      "where is the new constellation button",
+      "split a migration across multiple agents",
+      "when to use multiple agents vs one",
+      "how do I start a constellation",
+      "see the plan before workers start"
+    ]
+  },
+  "keep-up-with-the-agents": {
+    "hash": "f9ee2e8b70bdf4fe",
+    "questions": [
+      "keep track of many agents at once",
+      "jump to any session quickly",
+      "run agents on another machine over ssh",
+      "do agents keep running when my mac sleeps",
+      "approve from my phone"
+    ]
+  }
+}

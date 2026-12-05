@@ -59,7 +59,7 @@ export const groupTierOf = (
     : own;
 };
 
-/** A Navigator's row rolls up its Lead's group, as a Lead's rolls up its workers (ADR 0122). */
+/** A Navigator's row rolls up its Lead's group, as a Lead's rolls up its workers (ADR 0124). */
 export const navigatorTierOf = (
   group: Pick<NavigatorGroup, "navigator" | "needsYou"> & {
     readonly lead: Parameters<typeof groupTierOf>[0] | null;

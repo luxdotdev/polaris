@@ -36,7 +36,7 @@ const sidebarRows = (items: ReadonlyArray<SidebarItem>) =>
     )
   );
 
-describe("a Navigator in the sidebar (ADR 0122)", () => {
+describe("a Navigator in the sidebar (ADR 0124)", () => {
   test("its row carries the Constellation and the Lead nests under it, leaving the list", () => {
     const items = itemsFor();
     const rows = sidebarRows(items);

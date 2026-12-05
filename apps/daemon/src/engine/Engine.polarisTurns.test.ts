@@ -1,4 +1,4 @@
-/** Turns Polaris starts for a Constellation (ADR 0122) are not the Harness's own Turns. */
+/** Turns Polaris starts for a Constellation (ADR 0124) are not the Harness's own Turns. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {

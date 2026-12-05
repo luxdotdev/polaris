@@ -1,0 +1,95 @@
+{
+  "": {
+    "hash": "ac06fec10c67f407",
+    "questions": [
+      "preview the app the agent is building",
+      "built in browser and terminal",
+      "are browser tabs shared between agents",
+      "does the preview work on a remote server",
+      "test my web app inside polaris"
+    ]
+  },
+  "browser-see-the-web-app-that-the-agent-builds": {
+    "hash": "7af6f86b36d7c37d",
+    "questions": [
+      "open a web page in the right panel",
+      "can the agent use the same browser tab as me",
+      "do sessions share browser cookies and logins",
+      "built in browser for dev server",
+      "where is the browser tab"
+    ]
+  },
+  "which-addresses-load-from-the-host": {
+    "hash": "2042ec3a4b8c1453",
+    "questions": [
+      "localhost opens the remote machine not my mac",
+      "view dev server running on remote server",
+      "localtest.me doesn't reach the server",
+      "what does host address mean in the url bar",
+      "127.0.0.1 in preview goes where",
+      "port 3000 not loading in browser tab"
+    ]
+  },
+  "show-the-agent-an-element-on-the-page": {
+    "hash": "57e80a9de3565ed5",
+    "questions": [
+      "point the agent at a broken button",
+      "select part of a web page to send to agent",
+      "attach html element to my prompt",
+      "screenshot a page element for the agent",
+      "pick element tool"
+    ]
+  },
+  "simulator-run-a-mobile-app-on-the-host": {
+    "hash": "c73d35f80b6774a3",
+    "questions": [
+      "run ios simulator in polaris",
+      "android emulator on linux server",
+      "simulator tab is empty",
+      "switch to a different simulator device",
+      "send a phone screenshot to the agent",
+      "requirements for running android emulator"
+    ]
+  },
+  "terminal-run-commands-in-the-workspace": {
+    "hash": "d43c2c64a30c89b1",
+    "questions": [
+      "open a terminal in my project",
+      "shortcut to show the terminal",
+      "where do terminal commands run on remote host",
+      "is there one terminal per project",
+      "traces from my own commands"
+    ]
+  },
+  "open-an-agent-session-in-its-harnesss-own-interface": {
+    "hash": "94735d4c8f040fd6",
+    "questions": [
+      "open chat in claude code cli",
+      "use a slash command polaris doesn't support",
+      "session stuck in terminal state",
+      "take back a session from the terminal",
+      "can codex cli and polaris use the same session",
+      "polaris won't send messages after opening terminal"
+    ]
+  },
+  "computer-use-let-an-agent-operate-desktop-apps": {
+    "hash": "23a44b29bbce74ec",
+    "questions": [
+      "let the agent click around desktop apps",
+      "turn on computer use",
+      "screen recording permission for agent",
+      "always allow an app for the agent",
+      "is computer use safe",
+      "agent controlling my mouse and keyboard"
+    ]
+  },
+  "next-steps": {
+    "hash": "c248f804822b9f14",
+    "questions": [
+      "database and traces view",
+      "settings documentation",
+      "what to read after browser and terminal",
+      "see app requests and traces"
+    ]
+  }
+}

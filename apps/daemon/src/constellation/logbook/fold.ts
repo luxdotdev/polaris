@@ -321,6 +321,18 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     NavigatorWatched: () => none,
     QuestionEscalated: () => none,
     AttemptRecoveryContinued: () => none,
+    // A Loop's Rounds are the Loop's own record, not an entry on any one Task's Logbook.
+    LoopChecked: () => none,
+    LoopCheckStarted: () => none,
+    LoopCheckSpawned: () => none,
+    LoopCheckSettled: () => none,
+    LoopRoundStarted: () => none,
+    LoopExited: () => none,
+    LoopStopped: () => none,
+    LoopCapRaised: () => none,
+    LoopRecheckRequested: () => none,
+    LoopEnded: () => none,
+    LoopHandedUp: () => none,
   });
 
 /** Number the Attempts this event brought into the graph, in the order the graph holds them. */
