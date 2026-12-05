@@ -28,6 +28,13 @@
       "os": ["linux"],
       "issue": "ENG-969",
       "added": "2026-12-01"
+    },
+    {
+      "file": "apps/desktop/src/main/pickApp.test.ts",
+      "test": "readBundle > reads the bundle id and prefers the display name",
+      "os": ["macos"],
+      "issue": "ENG-1217",
+      "added": "2026-12-05"
     }
   ]
 }
