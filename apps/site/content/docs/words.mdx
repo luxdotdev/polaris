@@ -1,0 +1,76 @@
+Some Polaris words sound alike but mean different things. Each section below separates one pair and links to the page that covers it.
+
+### Update vs Daemon Upgrade
+
+An update replaces the Desktop App. A daemon upgrade replaces a host's daemon with the build that the app carries. The app says "update" for itself and "upgrade" for daemons. See [updates and upgrades](/docs/updates).
+
+### Needs You vs Blocked
+
+Needs You is an agent session waiting for you: an approval, an answer or a secret. Blocked is a constellation task waiting on other tasks or on the lead. Blocked does not need you. See [session states](/docs/session-states) and [constellations](/docs/constellations).
+
+### Limited vs Failed
+
+Limited means the harness reached a usage limit of your plan. It is a wait, not an error: press <Ui>Continue</Ui>, or let it resume at the reset. Failed means the harness crashed or a turn ended in an error. Read the error, then retry. See [session states](/docs/session-states).
+
+### Approve vs Accept
+
+Both act on a constellation claim. <Ui>Approve</Ui> records your verdict, and the lead merges. <Ui>Accept</Ui> merges the claim now. See [constellations](/docs/constellations).
+
+### Review vs Reviewer vs Inspector
+
+<Terms>
+  <Term name="Review">Your own view of the changes, with a risk summary. You open it with <Kbd>⌘2</Kbd>.</Term>
+  <Term name="Reviewer">The harness and model you chose to write risk findings in Review.</Term>
+  <Term name="Inspector">A second worker in a constellation that reads a claim before the lead sees it.</Term>
+</Terms>
+
+See [review](/docs/review) and [constellations](/docs/constellations).
+
+### Pairing vs Linked Device vs Share vs User access
+
+Each one lets something else reach your hosts.
+
+| Word | Who it is for | How it reaches the host |
+| --- | --- | --- |
+| Pairing | An extension, such as Raycast | Through its grants, one pairing per host |
+| Linked device | Your iPhone | Through the Polaris Relay |
+| Share | A teammate, for one agent session or constellation | Through a Polaris account, for a limited time |
+| User access | Your own Desktop Apps | The first one gets it. Later ones ask, and an allowed app approves them. |
+
+See [extensions](/docs/extensions), [the Mobile App](/docs/mobile) and [shared sessions](/docs/shared-sessions).
+
+### Grant vs permission mode
+
+A grant is what an extension, a teammate or an agent session may do on a host, such as read, approve or send turns. A permission mode is the harness's own setting for how freely an agent acts: plan, supervised, auto-edits, auto or full-access. New agent sessions start in auto. See [approvals](/docs/approvals).
+
+### Trust vs Data Source Approval vs Origin Approval
+
+All three are remembered per host. Each lets a different thing happen.
+
+| Word | What it allows |
+| --- | --- |
+| Trust | Polaris runs a workspace's own code, such as its formatters and setup command. |
+| Data Source Approval | Agents read one remote database. Writes need a separate allow. |
+| Origin Approval | Agents send requests to one non-local origin. Writes need a separate allow. |
+
+See [remote hosts](/docs/remote-hosts) and [data, traces and requests](/docs/data-traces-requests).
+
+### Command Palette vs jump menu
+
+The Command Palette (<Kbd>⇧⌘P</Kbd>) lists every command in the Desktop App. The jump menu (<Kbd>K</Kbd> or <Kbd>⌘K</Kbd>) moves you to a host, workspace or agent session. See [keyboard shortcuts](/docs/keyboard).
+
+### Suggested Reply vs Edit Prediction
+
+Both appear as grey text, and <Kbd>Tab</Kbd> takes both. A suggested reply is a message for an agent, in the composer. An edit prediction is a change to code, in the editor. See [the composer](/docs/composer) and [the editor](/docs/edit).
+
+### hidden workspace vs collapsed host
+
+Hiding a workspace removes its chip from the top bar on every Mac connected to that host. Its agent sessions keep running. Collapsing a host folds its chips into its name, on this Mac only. Neither one deletes anything. See [orchestrate](/docs/orchestrate).
+
+### Archive vs Done
+
+Polaris has no Done state for an agent session. To put one away, archive it. An <Ui>Undo</Ui> toast appears, and you can unarchive it later. See [session states](/docs/session-states).
+
+### Closing the window vs quitting
+
+Closing the window hides Polaris. <Kbd>⌘Q</Kbd> quits. Either way, your agent sessions keep running in the daemon. See [updates and upgrades](/docs/updates).

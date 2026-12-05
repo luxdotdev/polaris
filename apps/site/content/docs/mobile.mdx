@@ -1,0 +1,76 @@
+The Mobile App puts your agent sessions on your iPhone. Answer approvals, reply to agents and start new agent sessions on any of your hosts, away from your desk. It has no editor.
+
+The Mobile App is on TestFlight, by invitation.
+
+## How the phone reaches your hosts
+
+The phone is a linked device. It reaches your hosts through the Polaris Relay, so it works on any network. The relay carries end-to-end encrypted traffic and cannot read it.
+
+Each host's relay route is off until you turn it on.
+
+## Link your iPhone
+
+<Steps>
+  <Step>On your Mac, open Settings → Devices.</Step>
+  <Step>Choose <Ui>Link a device</Ui>. Polaris shows a QR code.</Step>
+  <Step>Open the Mobile App on your iPhone and scan the QR code.</Step>
+</Steps>
+
+After linking, the phone sees every host that your Desktop App knows.
+
+## Home
+
+Home ranks your agent sessions in three groups: needs you, working and recent. Approvals appear inline, so you can answer most of them from Home.
+
+An approval whose command runs past four lines opens inside its agent session. Read the whole command there before you answer.
+
+Long-press a row for its menu.
+
+## Talk to an agent
+
+Open an agent session to read its thread and reply.
+
+- Attach a photo or a file, or paste an image.
+- Tap the mic to dictate. Voice needs a speech-to-text key (Deepgram) on the host.
+- While a turn runs, a text message steers the agent. A message with attachments waits as a follow-up until the turn ends.
+
+## Start an agent session
+
+Tap <Ui>New session</Ui>. It starts with your last workspace, harness and model. You can change them first.
+
+- Turn on <Ui>New worktree</Ui> to give the agent its own branch.
+- Turn on <Ui>Plan first</Ui> to have the agent propose a plan before it changes files.
+
+## Review and constellations
+
+Review shows the changes of each turn.
+
+The Constellation view shows a constellation's tasks. You can act on a claim that is in review:
+
+| Action | What it does |
+| --- | --- |
+| <Ui>Accept</Ui> | Approves the claim and then messages the lead. |
+| <Ui>Send back</Ui> | Messages the lead to send the claim back. |
+
+See [constellations](/docs/constellations).
+
+## Hosts
+
+Hosts shows each host's connection state and route. It is read-only. Fix a host from the Desktop App. See [connection states](/docs/connection-states).
+
+## Notifications
+
+The Mobile App notifies you when:
+
+- an agent session needs you
+- a turn finishes
+- an agent sends a notification
+- a constellation needs you
+
+Notifications are sealed end to end. The relay cannot read them.
+
+## Widgets and Live Activities
+
+- A lock-screen widget shows counts, for example "✦ 2 need you · 3 working".
+- A medium home-screen widget shows your top three agent sessions.
+- A Live Activity shows a running agent session on the lock screen and in the Dynamic Island.

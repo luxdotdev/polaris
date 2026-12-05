@@ -1,0 +1,83 @@
+import { ReviewFindings } from "../../components/docs/diagrams/review-findings";
+
+Review (<Kbd>⌘2</Kbd>) is where you judge a change before you accept it. The change can be an agent session's work or an open pull request on GitHub. A Risk Summary ranks the places that most need your eyes, so you read those first.
+
+## The queue
+
+The queue on the left lists what waits for your review, in groups:
+
+| Group | What it holds |
+| --- | --- |
+| Review requested | Pull requests where someone asked for your review. |
+| Workers' claims | Claims from constellation workers. See [Constellations](/docs/constellations). |
+| Agent sessions ready | Agent sessions with changes that you have not accepted yet. |
+| Mine | Your own open pull requests. |
+| Other open | The other open pull requests of the repository. |
+| Reviewed | Changes you already reviewed. This group is folded. |
+
+To review a pull request that is not in the list, choose <Ui>Review a PR by URL</Ui> at the foot of the queue.
+
+## The tabs of a review
+
+A review opens on its **Overview**. For a pull request, the Overview shows its description and the Walkthrough. For an agent session, it shows your prompts and the Walkthrough. The Walkthrough is Polaris's short account of the change: why it was made, the few things to note, and where to look.
+
+Press <Kbd>⇧⌘]</Kbd> and <Kbd>⇧⌘[</Kbd> to move between the tabs.
+
+The **Files** tab shows the diff. Group an agent session's diff **By turn** or **By intent**. Sort the file list by **Path** or by **Intent**.
+
+## Risk findings
+
+A Risk Finding is one flagged place in the change. Each finding has a source, a severity, a reason and a status.
+
+- **Source:** a rule, a classifier, or the agent that you chose as the Reviewer.
+- **Severity:** Critical, High, Medium or Low. The Risk Summary ranks by severity, then by confidence.
+- **Status:** Open, Dismissed or Resolved.
+
+Select a finding to read its reason and the file and lines it points to. A finding under 50% confidence looks dimmed, unless it is Critical. The file list marks each file with the shape of its highest severity.
+
+<ReviewFindings />
+
+<Callout kind="caution" title="A critical finding pauses Accept">
+  If a finding is Critical and open, the accept button reads <Ui>Accept paused</Ui> until the finding is fixed. To accept anyway, choose <Ui>Accept anyway, despite 1 critical</Ui> from the accept menu. A critical finding stays in the list even after you dismiss it.
+</Callout>
+
+To choose the harness and the model that write the agent's findings, open Settings → Reviewer. The Reviewer can differ from the harness that made the change.
+
+## Comment on a change
+
+<Steps>
+  <Step title="Select lines in the diff">Select one or more lines, then write your comment under them.</Step>
+  <Step title="Send the comments">For an agent session, choose <Ui>Send to session</Ui>. Polaris sends your comments to the agent as a new turn. For a pull request, choose <Ui>Submit review</Ui>, then Comment, Approve or Request changes.</Step>
+</Steps>
+
+A pull request's comments go to GitHub, with the GitHub account that you chose in Settings → GitHub accounts.
+
+## Accept an agent session's work
+
+The primary action of an agent session's review is <Ui>Accept and open PR</Ui>. It opens a panel with the commit message that Polaris drafted. You can edit the message before you accept.
+
+The panel offers three ends:
+
+| Choice | What Polaris does |
+| --- | --- |
+| Commit, push and open PR | Commits the turns, pushes the branch and opens a pull request. |
+| Commit and push | Commits the turns and pushes the branch. |
+| Commit | Commits the turns only. |
+
+Press <Kbd>⌘↵</Kbd> to run it. If a step fails, retry it from the step where it stopped.
+
+You can also accept a range of turns, such as turns 22–24, from the accept menu.
+
+## Run the change before you accept it
+
+A Review Checkout is a separate worktree on the host with the changes under review. Use it to build and run the change without touching your own working tree.
+
+- Choose <Ui>Open a terminal in the checkout</Ui> to run commands there.
+- Choose <Ui>Open in the editor</Ui> to read the code with language tools.
+
+A review checkout never inherits the trust of its workspace. Polaris does not run the repository's own tooling there until you trust it.
+
+## Next steps
+
+- [Constellations](/docs/constellations)
+- [Edit](/docs/edit)

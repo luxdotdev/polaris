@@ -1,0 +1,65 @@
+You can share an agent session with another person. They watch it live, comment on it, and, as a contributor, send turns. The agent session stays on your host, and its turns run on your harness login.
+
+## Before you share
+
+Sharing needs a Polaris account. You sign in with GitHub.
+
+- Settings → Polaris accounts shows your account.
+- Polaris Cloud is the default server. You can use your own server instead.
+
+<Callout kind="caution">
+  The person you share with sees everything in the agent session, including command output. Check the conversation for secrets before you share.
+</Callout>
+
+## Share an agent session
+
+<Steps>
+  <Step>Open the agent session.</Step>
+  <Step>Press <Ui>Share</Ui> in the session header. If you are signed out, press <Ui>Sign in with GitHub</Ui> first.</Step>
+  <Step>Type the person's GitHub handle.</Step>
+  <Step>Choose a role: <Ui>Contributor</Ui> or <Ui>Commenter</Ui>.</Step>
+  <Step>Press <Ui>Share</Ui>. The person gets an invite, and can open it or decline it.</Step>
+</Steps>
+
+A share lasts 7 days. You can renew it, up to 30 days.
+
+## Roles
+
+| Role | Watch | Comment | Send turns |
+| --- | --- | --- | --- |
+| Contributor | Yes | Yes | Yes |
+| Commenter | Yes | Yes | No |
+
+Contributor is the default role.
+
+<Callout kind="note">
+  A contributor's turns run on your Claude login. They count against your plan. The share sheet warns you when that login is a consumer plan.
+</Callout>
+
+## Work together
+
+- **Presence.** Avatars in the session header show who is watching now.
+- **Turn authors.** Each turn shows who sent it.
+- **Comments.** Select text in a message, or a line in the Changes lane, to comment on it. A comment can be "Sent with turn 4", "Outdated" after the code changes, or "Resolved".
+- **Queued turns.** You can cancel a turn that a teammate queued.
+- **Commits.** When a teammate accepts an invite, they choose the commit email that credits their work.
+
+## Sessions shared with you
+
+Agent sessions that others share with you appear in the sidebar under "Shared with you". They are grouped by owner, and each shows your role.
+
+When the owner's host is offline, the agent session shows "host offline". You can read what is there, but no turn can run until the host is back.
+
+## The share log
+
+The share sheet keeps a log of each share: who was invited, who joined, new devices, renewals and revocations, each with the person who did it.
+
+## On the Mobile App
+
+On the Mobile App you can watch a shared agent session, see who is present, share, comment and answer approvals.
+
+## Related pages
+
+- [Approvals and Needs You](/docs/approvals)
+- [Review changes](/docs/review)
+- [The Mobile App](/docs/mobile)

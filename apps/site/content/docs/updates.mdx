@@ -1,0 +1,65 @@
+import { UpdatePaths } from "../../components/docs/diagrams/update-paths";
+
+Polaris replaces two things over time. An update replaces the Desktop App. A daemon upgrade replaces a host's daemon with the build the app carries. Neither one interrupts you.
+
+<Terms>
+  <Term name="Update">The Desktop App replaces itself with a newer version.</Term>
+  <Term name="Daemon upgrade">A host's daemon is replaced by the daemon build that the Desktop App carries.</Term>
+</Terms>
+
+Step through both below. Switch between them at the top of the card.
+
+<UpdatePaths />
+
+## Update the Desktop App
+
+Polaris downloads updates in the background. It never shows a toast, a badge, a dialog or a Dock bounce for one. When an update is ready, three places offer <Ui>Restart to update</Ui>:
+
+- The app menu, under About Polaris. It reads, for example, "Restart to update to 0.5.0". With no update ready, it reads "Check for updates…".
+- Settings → About.
+- The jump menu (<Kbd>K</Kbd>).
+
+<Steps>
+  <Step>Choose <Ui>Restart to update</Ui> in any of the three places.</Step>
+  <Step>Wait for Polaris to restart. It does not ask you to confirm and does not count down.</Step>
+</Steps>
+
+Your agent sessions keep working through the restart. They run in the daemon, not in the app.
+
+You can also wait. When an update is ready, <Ui>Quit</Ui> becomes <Ui>Quit and update</Ui>. Closing the window does not quit: it only hides Polaris.
+
+## Choose a channel
+
+Settings → About sets the channel.
+
+| Channel | What you get |
+| --- | --- |
+| Stable | Tested releases. |
+| Nightly | A prerelease built from main each night. It may break. |
+
+Switching back to Stable never downgrades you. Your nightly build stays until a Stable release is newer.
+
+## Daemon upgrades
+
+When the app has a newer daemon build than a host, it upgrades that host. A first install needs your approval. An upgrade does not. See [remote hosts](/docs/remote-hosts).
+
+An upgrade stays quiet:
+
+- The machine bar shows "Upgraded to 0.5.0" for an hour. Its tooltip says where it came from, for example "From 0.4.0, to match this Mac. Agent sessions kept working."
+- Settings → Hosts shows "Upgraded to 0.5.0 · 3m ago" on the host's row for a day.
+
+There is no toast.
+
+## Control daemon upgrades
+
+<Ui>Keep daemons up to date</Ui> in Settings → Hosts is on by default. Each host can override it:
+
+| Option | What it does |
+| --- | --- |
+| Use the app setting | Follows <Ui>Keep daemons up to date</Ui>. |
+| Always keep up to date | Upgrades this host even if the app setting is off. |
+| Only when I ask | Upgrades this host only when you choose <Ui>Update now</Ui> or <Ui>Upgrade daemon</Ui>. |
+
+<Ui>Update now</Ui> upgrades a host even when automatic upgrades are off. It never does a first install.
+
+If a host shows "protocol mismatch", its daemon is too old for this app. Upgrade it from the host's <Ui>⋯</Ui> menu. See [connection states](/docs/connection-states).

@@ -1,0 +1,77 @@
+An agent session is one conversation with one harness, in one workspace. You send a prompt, the agent works through a turn, and you review what it changed.
+
+## Start an agent session
+
+<Steps>
+  <Step>Press <Kbd>⌘N</Kbd>, or click the new session button in the sidebar.</Step>
+  <Step>Choose the workspace. If you have no workspace yet, press <Kbd>⌘O</Kbd> to add a folder first.</Step>
+  <Step>Choose the harness, for example Claude Code or Codex.</Step>
+  <Step>Choose the model and the effort in the model picker. The picker shows the four newest models. The others are under <Ui>More models</Ui>.</Step>
+  <Step>Type your prompt and press <Kbd>↵</Kbd>.</Step>
+</Steps>
+
+The agent session appears in the sidebar. It goes from Starting to Working, and its dither moves in the harness colour while it works.
+
+<Callout kind="note">
+  An agent session keeps its harness for its whole life. To try the same work with another harness, fork the agent session from its menu.
+</Callout>
+
+## Watch the turn
+
+A turn is your message and everything the agent does in response. While the turn runs, you can:
+
+- Read the tool runs and the agent's messages as they arrive.
+- Send another message. Press <Kbd>↵</Kbd> to steer the running turn, or <Kbd>⌘↵</Kbd> to queue the message as a follow-up.
+- Press <Kbd>⌘.</Kbd> to stop the turn.
+
+When the agent edits a file for the first time, the output pane opens on the right. Its <Ui>Changes</Ui> tab lists every file the agent changed.
+
+## Answer the first approval
+
+New agent sessions start in the **Auto** permission mode. In Auto mode the agent runs freely, but it asks before risky actions.
+
+When the agent asks, the agent session goes to Needs You. It moves to the top of the sidebar, and macOS shows a notification.
+
+<Steps>
+  <Step>Open the agent session.</Step>
+  <Step>Read the request in the conversation. It shows the exact command or file change.</Step>
+  <Step>Click <Ui>Approve</Ui>, <Ui>Always here</Ui> or <Ui>Deny</Ui>.</Step>
+</Steps>
+
+<Ui>Always here</Ui> approves the request and allows the same kind of action without asking again. You can also press <Kbd>⇧⌘A</Kbd> to approve or <Kbd>⇧⌘D</Kbd> to deny the oldest request of the selected agent session. See [Approvals and Needs You](/docs/approvals) for the other kinds of request.
+
+## Choose how much the agent may do
+
+The permission mode chip in the composer's footer sets how often the agent asks. Click it to change the mode for this agent session.
+
+| Mode | What the agent does |
+| --- | --- |
+| Plan | Reads and plans, and asks before it edits. |
+| Supervised | Asks before edits and before commands. |
+| Auto-edits | Edits freely, and asks before commands. |
+| Auto | Runs freely, and asks before risky actions. |
+| Full access | Never asks. |
+
+Some harnesses do not offer every mode. The chip lists only the modes that the harness supports.
+
+## Review the changes
+
+When the turn ends, the agent session goes to Idle.
+
+<Steps>
+  <Step>Open the <Ui>Changes</Ui> tab in the output pane to read the diff.</Step>
+  <Step>Press <Kbd>⌘2</Kbd> to open the agent session in Review. Review puts the riskiest changes first.</Step>
+  <Step>If the work is good, click <Ui>Accept and open PR</Ui>, or send a follow-up prompt to change it.</Step>
+</Steps>
+
+See [Review](/docs/review) for risk findings and comments.
+
+## Where the agent works
+
+By default an agent session works in place, in the workspace folder itself. Several agent sessions can share one folder. If you want each agent session on its own branch, choose <Ui>On a new worktree</Ui> when you start it, or make that the default in Settings → Sessions.
+
+## Next steps
+
+- [Agent session states](/docs/session-states): what each state in the sidebar means.
+- [The composer](/docs/composer): slash commands, shell commands and attachments.
+- [Orchestrate](/docs/orchestrate): the sidebar, the conversation and the output pane.

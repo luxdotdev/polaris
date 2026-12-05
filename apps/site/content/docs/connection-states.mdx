@@ -1,0 +1,48 @@
+Every host has a connection state. It tells you whether the Desktop App can reach that host's daemon right now. The agents on the host do not depend on it: they keep working while the app reconnects.
+
+<ConnectionStates />
+
+## The four states
+
+| State | What you see | What to do |
+| --- | --- | --- |
+| Connected | "Connected · 47 ms" | Nothing. The number is the round trip. |
+| Reconnecting | The last known state, dimmed, and "Reconnecting · 12s" | Wait. Polaris retries by itself. |
+| Needs Attention | A reason card with at most one fix | Read the reason, then apply the fix. |
+| Offline | "Offline · last seen 2h ago" | Turn the host on, then choose <Ui>Retry now</Ui>. |
+
+<Ui>Retry now</Ui> appears in Reconnecting, Needs Attention and Offline. It is not shown while you are connected.
+
+## Reconnecting is not a failure
+
+A dropped link is normal. A laptop sleeps, Wi-Fi changes, or a VPN reconnects. While Polaris reconnects, it shows what it last knew about the host, dimmed. When the link returns, it catches up on everything that happened.
+
+The agent sessions on the host never stopped. Their turns finish, and approvals wait for you.
+
+## Needs Attention
+
+Needs Attention means Polaris cannot continue without you. The host shows a card with the reason and at most one fix.
+
+| Reason | What it means |
+| --- | --- |
+| Host key unknown or changed | SSH does not recognise the host's key. |
+| Authentication failed | SSH refused your key, for example "Permission denied (publickey)". |
+| Daemon not running | Polaris reached the host, but no daemon answered. |
+| Protocol mismatch | The daemon and the app speak different versions. Upgrade the daemon. |
+| First install awaiting approval | The host has no daemon yet. See [remote hosts](/docs/remote-hosts). |
+
+<Callout kind="warning" title="A changed host key has no one-click fix">
+  Confirm the new key with the host's owner before you change `known_hosts`. A changed key can mean someone is between you and the host, and Polaris cannot tell that apart from a rebuilt machine.
+</Callout>
+
+## Offline
+
+Offline means Polaris stopped retrying, for example after a host was off for a long time. It shows when it last saw the host. When the host is back, choose <Ui>Retry now</Ui>.
+
+## The crossed-out Wi-Fi icon
+
+A crossed-out Wi-Fi icon in the title bar means this Mac has no network, or every remote host is unreachable. Your local host keeps working.
+
+## On the phone
+
+The Mobile App shows each host's connection state and route in Hosts. It is read-only there. Fix a host from the Desktop App. See [the Mobile App](/docs/mobile).

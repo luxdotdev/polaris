@@ -1,0 +1,115 @@
+import { ConstellationStats } from "../../components/docs/diagrams/constellation-stats";
+
+Use a constellation when a change is too large for one agent session: a migration across many packages, a feature with a backend and a UI, or a batch of bugs. If one agent can finish the change in an hour, a single agent session is faster.
+
+## How a constellation runs
+
+Step through a small constellation below. Each card is a task. Lines show which task waits for which.
+
+<ConstellationRun />
+
+## The words you will see
+
+<Terms>
+  <Term name="Lead">The agent session that plans the tasks and reviews every claim. You talk to the lead.</Term>
+  <Term name="Worker">An agent session that does one task. Workers do not appear in your sidebar. You reach them through the lead.</Term>
+  <Term name="Task">One unit of work. A worker does it in its own worktree, on a branch made from the lead branch.</Term>
+  <Term name="Attempt">One try at a task. If a claim goes back, the next try is a new attempt.</Term>
+  <Term name="Claim">A worker's report that its attempt is done: its branch, the checks it ran, and what is not done.</Term>
+  <Term name="Gate">A task that does no work. It opens when every task it depends on is accepted.</Term>
+  <Term name="Lead branch">The branch the lead was on when the constellation started. Accepted work merges into it.</Term>
+</Terms>
+
+Tasks can also have a parent. A parent groups related tasks, for example "Fix round F" with F1, F2 and F3 under it. A parent does no work, and its state comes from its children.
+
+## Start a constellation
+
+There is no "New constellation" button. You ask an agent session to lead one.
+
+<Callout kind="caution" title="Choose the branch first">
+  Accepted work merges into the branch that the lead is on when the constellation starts. Switching branches later does not move the target.
+</Callout>
+
+<Steps>
+  <Step>Open an agent session in the workspace, on the branch that the work will merge into.</Step>
+  <Step>Ask the agent to lead a constellation, and describe the change.</Step>
+  <Step>Read the plan the lead proposes. Ask for changes before it dispatches the first task.</Step>
+  <Step>Open the <Ui>Constellation</Ui> tab in the lead's output to watch the graph fill in.</Step>
+</Steps>
+
+Claude Code, Codex and the other harnesses can all lead. Settings → Constellations sets the harness, model and effort that workers use, for backend work and for frontend work.
+
+## Read the Constellation tab
+
+The Constellation tab shows one row for each task, joined by a rail like `git log --graph`. Each row shows the task's ID, its title, the agent doing it, and its state.
+
+| Glyph | Task state | What it means |
+| --- | --- | --- |
+| Moving dither | Working | A worker is doing the task now. |
+| Ring with a dot | In review | The worker sent a claim. The lead reviews it. |
+| Raised hand | Needs You | A worker or the lead asks you something. |
+| Crossed ring | Blocked | The worker waits on other tasks or on the lead. |
+| Filled dot | Done | The claim was accepted and merged. |
+| Hollow dot | Waiting | The task waits for the tasks it depends on. |
+| Square | Gate | A gate that opens when its dependencies are done. |
+
+Select a row to see that worker's conversation in place of the lead's. You can steer the worker directly from its composer. The lead sees what you sent. Press <Kbd>M</Kbd> to message the lead instead.
+
+When a worker asks you a question, the question appears above the lead's composer as "B1 asks you", with an <Ui>Answer</Ui> button.
+
+## Review a claim yourself
+
+The lead reviews claims for you, but you can act on any claim that is in review. Open the row's menu, or open the claim in Review (<Kbd>⌘2</Kbd>).
+
+- <Ui>Approve</Ui> records that you agree. The lead then merges the claim.
+- <Ui>Accept</Ui> merges the claim now. Polaris merges the exact commit that the worker claimed, not a later one.
+- <Ui>Send back</Ui> rejects the claim with your reason. The task starts a new attempt.
+
+The lead can also hand a claim up to you when it wants your decision. The row then shows Approve, Accept and Send back as buttons.
+
+## When a task does not finish
+
+An attempt can end without a claim. The diagram shows every state an attempt can be in.
+
+<AttemptStates />
+
+- If an attempt is **lost**, the worker stopped reporting. Dispatch the task again.
+- If an attempt **failed**, read the reason on the row: capacity, transport, harness or the work itself. Fix the cause, then dispatch the task again.
+- If a worker is **blocked**, it waits on agents, not on you. It continues by itself when the tasks it named are accepted.
+
+<Callout kind="note">
+  Blocked is not the same as Needs You. A blocked task waits on other tasks. Needs You waits on you, and it is the only state with a colour.
+</Callout>
+
+## Where the work merges
+
+Polaris merges each accepted claim into the lead branch.
+
+- If the lead's checkout is on the lead branch, the merge happens there.
+- If the lead's checkout is on another branch, Polaris merges in a separate worktree that it owns, next to the lead's checkout.
+
+Polaris never merges into a branch that you did not choose. If a merge conflicts, or the checkout has uncommitted changes, Polaris refuses the merge and shows the fix.
+
+## The logbook
+
+Each task has a logbook: a running record of what every attempt tried, found and decided. A new attempt reads it, so it does not repeat the last attempt's mistakes. Open the <Ui>Logbook</Ui> tab next to the Constellation tab to read it.
+
+## See what a constellation cost
+
+Choose <Ui>Stats</Ui> in the Constellation tab's header. The card shows:
+
+- The total cost, split between the lead and the workers.
+- The five costliest tasks.
+- How the workers spent their time: working, idle, or waiting for a slot or a lease.
+- How many claims were accepted the first time, and why others were sent back.
+- The lead's update turns.
+
+<Ui>Cost</Ui> and <Ui>Tokens</Ui> switch the measure. A cost is what the harness reported, or an estimate at API prices. When a constellation completes, the same numbers appear at the top of its rail.
+
+<ConstellationStats />
+
+## Limits
+
+- Settings → Hosts → <Ui>Workers at once</Ui> sets how many workers run on a host at the same time. Tasks above the limit wait for a slot.
+- A worker that is silent for 10 minutes is marked lost.
+- A constellation that is complete cannot change. Ask the lead to start the next one.
