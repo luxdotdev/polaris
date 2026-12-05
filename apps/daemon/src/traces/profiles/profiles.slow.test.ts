@@ -128,9 +128,9 @@ test(
 );
 
 test(
-  "untrusted, plan, reviewer and policy-read-only sessions cannot execute or restart but can read retained profiles",
+  "plan, reviewer and policy-read-only sessions cannot execute or restart but can read retained profiles",
   () =>
-    withProfiles(async ({ runtime, trust, readonly, addSession }) => {
+    withProfiles(async ({ runtime, readonly, addSession }) => {
       const profiles = await runtime.runPromise(Profiles);
 
       const profile = await runtime.runPromise(
@@ -159,9 +159,6 @@ test(
       await check(reviewer, "read-only");
       readonly(true);
       await check(TEST_SESSION, "read-only");
-      readonly(false);
-      trust(false);
-      await check(TEST_SESSION, "not trusted");
     }),
   30000
 );

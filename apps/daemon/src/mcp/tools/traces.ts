@@ -8,7 +8,8 @@ import {
   type TraceFilter,
   type TraceSummary,
 } from "@polaris/protocol";
-import { Clock, Effect, Match, Option, Schema } from "effect";
+import { Clock, Effect, Match, Result, Schema } from "effect";
+import { decodeToolInput } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
 import { duration, inline, clipped, TRACE_CAP } from "./traceFormat.ts";
@@ -279,13 +280,13 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     call: (input, signal) =>
       Effect.runPromise(
         Effect.gen(function* () {
-          const decoded = Schema.decodeUnknownOption(schema)(input, { onExcessProperty: "error" });
+          const decoded = decodeToolInput(name, schema, input);
 
-          if (Option.isNone(decoded))
+          if (Result.isFailure(decoded))
             return failure(
               "E-INPUT",
-              `Invalid input for ${name}`,
-              "Use the fields in this tool's input schema. Trace ids are 8–32 lowercase hex characters; span ids are 8–16 lowercase hex characters."
+              decoded.failure.message,
+              `${decoded.failure.fix} Trace ids are 8–32 lowercase hex characters; span ids are 8–16 lowercase hex characters.`
             );
 
           if (sessions.traces === undefined)
@@ -295,7 +296,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
               "The user can check Traces (⌘5) and Set up tracing."
             );
 
-          return yield* run(decoded.value, sessions.traces);
+          return yield* run(decoded.success, sessions.traces);
         }).pipe(
           Effect.catchTag("TraceError", (error) =>
             Effect.succeed(failure(error.code, error.message, error.fix))

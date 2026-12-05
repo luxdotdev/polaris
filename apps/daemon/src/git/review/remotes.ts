@@ -145,7 +145,8 @@ export const pickFetchSource = async (repoPath: string, repo: RepoRef): Promise<
 
 /**
  * The ssh command git would use (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`)
- * with BatchMode appended; `repositoryOwn`: the repository's own `core.sshCommand` counts too.
+ * with BatchMode appended; `repositoryOwn` (git the user asked for, as sync): the repository's own
+ * `core.sshCommand` counts too. A Review fetch passes false (ADR 0124).
  */
 export const batchSshCommand = async (
   repoPath: string,
@@ -154,7 +155,7 @@ export const batchSshCommand = async (
   const fromEnv = process.env.GIT_SSH_COMMAND?.trim() ?? "";
 
   const configured = await runGitRaw(repoPath, ["config", "--get", "core.sshCommand"], {
-    config: repositoryOwn ? "trusted-fetch" : "safe",
+    config: repositoryOwn ? "host" : "safe",
   });
 
   const own = configured.code === 0 ? decoder.decode(configured.stdout).trim() : "";

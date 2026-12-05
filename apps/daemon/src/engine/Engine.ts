@@ -87,6 +87,8 @@ export class Engine extends Context.Service<
       { readonly sequence: Sequence | null },
       CommandRejected | NotFound | NotGranted
     >;
+    /** Records the git worktrees of a Workspace that Polaris hasn't seen yet (`WorktreeDetected`). */
+    readonly detectWorktrees: Worktrees["Service"]["detectExisting"];
     /** An agent's Secret Request on its Turn in flight, until answered or timed out (ADR 0089). */
     readonly requestSecret: SecretRequests["Service"]["request"];
     /** Saves a Secret Request's value and answers it `Provided`. */
@@ -193,6 +195,7 @@ const make = Effect.gen(function* () {
   const checkouts = yield* ReviewCheckouts;
   const autoArchive = yield* AutoArchive;
   const idleCompaction = yield* IdleCompaction;
+  const worktrees = yield* Worktrees;
   const secrets = yield* SecretRequests;
   const computerUse = yield* ComputerUseRequests;
   const apps = yield* AppApprovals;
@@ -257,6 +260,7 @@ const make = Effect.gen(function* () {
         Effect.asVoid
       ),
     dispatch,
+    detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,
     provideSecret: secrets.provide,
     requestAppApproval: apps.request,

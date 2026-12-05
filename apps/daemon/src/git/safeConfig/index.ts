@@ -29,7 +29,6 @@ import {
   parseListing,
   repositoryEnv,
   repositoryOverrides,
-  type SafeMode,
 } from "./settings.ts";
 
 export {
@@ -47,8 +46,6 @@ export {
 export { GitLazyFetchUnsupported, NO_LAZY_FETCH } from "./lazyFetch.ts";
 
 export { hostSigning, type Signing } from "./signing.ts";
-
-export type { SafeMode } from "./settings.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -240,16 +237,15 @@ export const configListing = (cwd: string, base: Env) => listingFor(cwd, [], bas
 export const safeConfigEnv = async (
   cwd: string,
   base: Env,
-  options: { readonly args?: ReadonlyArray<string>; readonly mode?: SafeMode } = {}
+  options: { readonly args?: ReadonlyArray<string> } = {}
 ) => {
   const listing = await listingFor(cwd, options.args ?? [], base);
-  const mode = options.mode ?? "safe";
-  const overrides = repositoryOverrides(listing, mode);
+  const overrides = repositoryOverrides(listing);
   await refuseLazyFetch(listing, base);
 
   return {
     ...configEnv([...FIXED, ...HOST_SETTINGS, ...overrides], base),
-    ...repositoryEnv(listing, mode, base),
+    ...repositoryEnv(listing, base),
     ...NO_LAZY_FETCH,
   };
 };
