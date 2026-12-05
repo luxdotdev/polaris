@@ -40,6 +40,9 @@ module constellations {
     | AttemptStale(int)
     | AttemptFresh(int)
     | WorkerInputDelivered({ id: int, session: int })
+    // An operator message held for Task `task`'s next Attempt after `after` (ENG-1145), and its route.
+    | MessageHeld({ id: int, task: int, after: int })
+    | MessageRouted({ id: int, session: int, attempt: int })
     | ConstellationStateChanged(str)
     | NotificationQueued({ id: int, kind: str })
     | LeadNotified({ ids: Set[int], lead: int, steered: bool, audit: Set[int], slots: Set[int] })
@@ -74,6 +77,8 @@ module constellations {
     | FixMapped({ task: int, round: int })
     | RoundStamped({ attempt: int, round: int })
   type Inspection = { attempt: int, sha: int, accept: bool, state: str }
+  // A held message: its Task, the settled Attempt it was sent to, and its route (-1: none yet).
+  type Hold = { task: int, after: int, session: int, attempt: int }
   type Event = { host: str, kind: EventKind }
   type View = {
     tasks: int -> Task, attempts: List[Attempt], lead: int, state: str,
@@ -88,6 +93,7 @@ module constellations {
     inspections: List[Inspection],
     leases: Set[int],
     loops: int -> Loop,
+    holds: int -> Hold,
   }
   type PlanOp = Add({ task: int, deps: Set[int], parent: int, gate: bool })
     | MakeLoop({ task: int, cap: int, auto: bool, command: bool })
@@ -106,7 +112,7 @@ module constellations {
     proofs: Set(),
     promotions: [], notes: Map(), deliveries: [], steers: 0, audited: Set(), slotAudited: Set(), applied: [], recoveries: [],
     waiters: [], holders: Set(), requests: [], grants: [], capacity: CAPACITY, canceled: Set(), leases: Set(),
-    inspections: [], loops: Map(),
+    inspections: [], loops: Map(), holds: Map(),
   }
 // The event log is durable; projections and pending notification IDs are always re-folded.
   pure def claimable(v: View, a: int, sha: int): bool = v.attempts.indices().contains(a) and
@@ -177,6 +183,9 @@ module constellations {
         earlyInputs: v.earlyInputs.union(v.attempts.indices().filter(a =>
           v.attempts[a].session == p.session and v.attempts[a].status == "working"
           and not(has(v.firstTurns, a)))) }
+    | MessageHeld(p) => { ...v, holds: v.holds.put(p.id, { task: p.task, after: p.after, session: -1, attempt: -1 }) }
+    | MessageRouted(p) => if (v.holds.keys().contains(p.id))
+        { ...v, holds: v.holds.set(p.id, { ...v.holds.get(p.id), session: p.session, attempt: p.attempt }) } else v
     | ConstellationStateChanged(s) => { ...v, state: s }
     | NotificationQueued(p) => { ...v, notes: v.notes.put(p.id, p.kind),
         leases: if (p.kind == "stopped") v.leases.union(Set(p.id - STOPPED)) else v.leases }
@@ -225,6 +234,10 @@ module constellations {
   pure def foldEvents(events: List[Event]): View = events.foldl(empty, (v, e) => apply(v, e.kind))
   // Set folds have no order: the latest Attempt is the greatest index on the Task, not the last visited.
   pure def latest(v: View, t: int): int = v.attempts.indices().fold(-1, (acc, i) => if (v.attempts[i].task == t and i > acc) i else acc)
+  // The Task's unrouted holds, routed to the Attempt `a` on Session `s` that starts with them.
+  pure def routedHolds(v: View, t: int, s: int, a: int): List[EventKind] =
+    v.holds.keys().filter(id => v.holds.get(id).task == t and v.holds.get(id).session < 0)
+      .fold([], (acc, id) => acc.append(MessageRouted({ id: id, session: s, attempt: a })))
   // Parent closure is bounded by TASKS; the wire supports arbitrary finite depth.
   pure def children(v: View, t: int): Set[int] = TASKS.filter(c =>
     v.tasks.get(c).declared and not(v.tasks.get(c).canceled) and v.tasks.get(c).parent == t)
@@ -578,8 +591,20 @@ module constellations {
       and (not(view.tasks.get(t).gate) or has(view.promotions, t))
       and not(view.attempts.indices().exists(i => active(view.attempts[i]) and view.attempts[i].session == s))
       and (latest(view, t) < 0 and ref == -1 or latest(view, t) >= 0 and ref == latest(view, t) and not(active(view.attempts[ref]))))
-    [AttemptStarted({ task: t, session: s, ref: ref, mergeBase: mergeBase })] else [])
+    [AttemptStarted({ task: t, session: s, ref: ref, mergeBase: mergeBase })]
+      .concat(routedHolds(view, t, s, view.attempts.length())) else [])
   action start(t: int, s: int, ref: int): bool = startWithMergeBase(t, s, ref, "")
+  // A message to Task t whose latest Attempt settled, neither accepted nor canceled, is held.
+  action holdMessage(id: int, t: int): bool = commit(OWNER,
+    if (latest(view, t) >= 0 and not(active(view.attempts[latest(view, t)]))
+      and view.attempts[latest(view, t)].status != "accepted" and not(view.tasks.get(t).canceled)
+      and not(view.holds.keys().contains(id)) and not(view.inputs.indices().exists(i => view.inputs[i].id == id)))
+      [MessageHeld({ id: id, task: t, after: latest(view, t) })] else [])
+  // A routed held message is delivered to its recipient while its Attempt is live, once.
+  action deliverHeld(id: int): bool = commit(OWNER,
+    if (view.holds.keys().contains(id) and view.holds.get(id).session >= 0 and active(view.attempts[view.holds.get(id).attempt])
+      and not(view.inputs.indices().exists(i => view.inputs[i].id == id)))
+      [WorkerInputDelivered({ id: id, session: view.holds.get(id).session })] else [])
   pure def retryBrief(v: View, a: int): { reason: str, sha: int, mergeBase: str } = {
     val ref = v.attempts[a].ref
     { reason: if (ref >= 0) v.attempts[ref].rejectionReason else "",
@@ -777,6 +802,7 @@ module constellations {
       all { TASKS.forall(task => accepted(view, task)), setState("completed") },
       setState("archived"), interrupt(a), recoverPending, restart, nudge(a), silentEnd(a), leaseExpire(a),
       availability(false, true, Set(s)), availability(true, false, Set()), availability(true, true, Set()),
+      holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
       note(t, s), note(t, USER),
       claimMarked(a, rev, 42, false, true, false, true, false), claimMarked(a, rev, 42, false, true, false, true, true),
@@ -874,6 +900,21 @@ module constellations {
     }
   }
 
+  // `quint run --step=heldStep`: a message held for a Task's next Attempt (ENG-1145), routed when
+  // it starts and delivered, so `witnessHeldDelivered` stays covered.
+  action heldStep = {
+    nondet t = TASKS.oneOf()
+    nondet s = SESSIONS.oneOf()
+    nondet id = IDS.oneOf()
+    nondet a = view.attempts.indices().union(Set(-1)).oneOf()
+    val rev = if (view.attempts.indices().contains(a)) view.attempts[a].revision else 1
+    any {
+      plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
+      start(t, s, latest(view, t)), stop(a, rev), holdMessage(id, t), deliverHeld(id),
+      plan([Cancel({ task: t, revision: view.tasks.get(t).revision })]), restart,
+    }
+  }
+
   val graphAcyclic = validGraph(view)
   val firstTurnValid = log.indices().forall(i => match log[i].kind {
     | FirstTurnStarted(a) => { val before = foldEvents(log.slice(0, i));
@@ -902,6 +943,31 @@ module constellations {
       | LeadHandoverRequested(p) => p.from == before.lead and Set("planning", "running", "paused").contains(before.state)
       | LeadChanged(p) => p.request < 0 or (before.handoverRequest == p.request and before.handoverFrom == before.lead
           and Set("planning", "running", "paused").contains(before.state))
+      | _ => true
+    }
+  })
+  // A held message waits for its Task's next Attempt; it is routed once, in the commit that starts
+  // that Attempt, and only its recipient's receipt delivers it, at most once (ENG-1145).
+  val heldMessagesRouted = log.indices().forall(i => {
+    val before = foldEvents(log.slice(0, i))
+    match log[i].kind {
+      | MessageHeld(p) => not(before.holds.keys().contains(p.id)) and before.attempts.indices().contains(p.after)
+          and before.attempts[p.after].task == p.task and latest(before, p.task) == p.after
+          and not(active(before.attempts[p.after])) and before.attempts[p.after].status != "accepted"
+          and not(before.tasks.get(p.task).canceled)
+      | MessageRouted(p) => before.holds.keys().contains(p.id) and before.holds.get(p.id).session < 0
+          // Committed right after the Attempt it routes to starts (the replay stamps its Round between).
+          and i > 0 and (match log[i - 1].kind {
+            | AttemptStarted(_) => true
+            | RoundStamped(_) => true
+            | MessageRouted(_) => true
+            | _ => false
+          })
+          and p.attempt == before.attempts.length() - 1
+          and latest(before, before.holds.get(p.id).task) == p.attempt and p.attempt > before.holds.get(p.id).after
+          and before.attempts[p.attempt].session == p.session
+      | WorkerInputDelivered(p) => not(before.holds.keys().contains(p.id)) or (before.holds.get(p.id).session == p.session
+          and not(before.inputs.indices().exists(j => before.inputs[j].id == p.id)))
       | _ => true
     }
   })
@@ -1251,13 +1317,14 @@ module constellations {
     graphAcyclic, causesPointBackward, taskFollowsLatestAttempt, gatePromotedOnlyAfterAccepted,
     oneLead, firstTurnValid, claimsValid, firstTurnAtMostOnce, oneActiveAttemptPerSession, exactlyOnceDelivery, settledAttemptImmutable,
     outboxAppliedExactlyOnce, onlyOwnerCommits, recoveryAtMostOnce, recoveryHasEligibleProof, settlementOutcomesValid, staleNeverSettlesWithoutCommand,
-    noOldLeadDelivery, handoverRequestOrdered, inputDeliveredAtMostOnce, blockTransitionsValid, lifecycleValid, reviewMetadataValid, resourceCapacity, resourceRemovalSafe, fifoGrantOrder, acceptanceMatchesClaim,
+    noOldLeadDelivery, handoverRequestOrdered, inputDeliveredAtMostOnce, heldMessagesRouted, blockTransitionsValid, lifecycleValid, reviewMetadataValid, resourceCapacity, resourceRemovalSafe, fifoGrantOrder, acceptanceMatchesClaim,
     failureKindValid, auditNamesStalledGates, slotAuditOncePerStall, leaseSettlesOnlySilent,
   }
   val witnessClaim = view.attempts.indices().exists(i => view.attempts[i].status == "review")
   val witnessAccepted = view.attempts.indices().exists(i => view.attempts[i].status == "accepted")
   val witnessGate = view.promotions.length() > 0
   val witnessHandover = view.lead != 0
+  val witnessHeldDelivered = view.holds.keys().exists(id => view.inputs.indices().exists(i => view.inputs[i].id == id))
   val witnessDelivery = view.deliveries.length() > 0
   val witnessSteeredDelivery = view.steers > 0
   val witnessAudit = view.audited != Set()

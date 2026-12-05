@@ -712,6 +712,25 @@ module constellations_property_test {
     .then(commit(OWNER, [AttemptFresh(0)])).expect(not(view.stale.contains(0)) and safety)
   run detectsRepeatedWorkerInputTest = working.then(commit(OWNER, [WorkerInputDelivered({ id: 1, session: 1 }), WorkerInputDelivered({ id: 1, session: 1 })]))
     .expect(not(inputDeliveredAtMostOnce))
+  // ENG-1145: a message held for Task 0's next Attempt is routed when it starts, then delivered once.
+  action messageHeld = working.then(stop(0, 1)).then(holdMessage(5, 0)).expect(view.holds.keys().contains(5) and safety)
+  run heldMessageRoutesToNextAttemptAndDeliversOnceTest = messageHeld.then(restart)
+    .then(deliverHeld(5)).expect(view.inputs == [] and safety)
+    .then(start(0, 2, 0)).expect(view.holds.get(5) == { task: 0, after: 0, session: 2, attempt: 1 } and safety)
+    .then(deliverHeld(5)).expect(view.inputs == [{ id: 5, session: 2 }] and safety)
+    .then(deliverHeld(5)).expect(view.inputs.length() == 1 and safety)
+  run heldMessageKeepsItsRouteWhenItsAttemptSettlesTest = messageHeld.then(start(0, 2, 0)).then(stop(1, 1))
+    .then(start(0, 3, 1)).expect(view.holds.get(5).attempt == 1 and safety)
+    .then(deliverHeld(5)).expect(view.inputs == [] and safety)
+    .then(commit(OWNER, [WorkerInputDelivered({ id: 5, session: 2 })])).expect(safety)
+  run detectsHeldMessageDeliveredToAnotherSessionTest = messageHeld.then(start(0, 2, 0))
+    .then(commit(OWNER, [WorkerInputDelivered({ id: 5, session: 3 })])).expect(not(heldMessagesRouted))
+  run detectsHeldMessageDeliveredTwiceTest = messageHeld.then(start(0, 2, 0)).then(deliverHeld(5))
+    .then(commit(OWNER, [WorkerInputDelivered({ id: 5, session: 2 })])).expect(not(heldMessagesRouted))
+  run detectsHeldMessageRoutedOutsideAnAttemptStartTest = messageHeld
+    .then(commit(OWNER, [MessageRouted({ id: 5, session: 1, attempt: 0 })])).expect(not(heldMessagesRouted))
+  run detectsMessageHeldForALiveAttemptTest = working
+    .then(commit(OWNER, [MessageHeld({ id: 5, task: 0, after: 0 })])).expect(not(heldMessagesRouted))
   run blockedApprovalInterruptionDoesNotContinueTest = working
     .then(replay([{ host: OWNER, kind: AttemptInterrupted({ attempt: 0, interruption: 1, eligible: false }) }]))
     .then(restart).then(recover(0)).expect(view.recoveries == [] and safety)
