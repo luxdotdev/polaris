@@ -1,0 +1,184 @@
+import {
+  AgentSession,
+  Constellation,
+  type ConstellationCommand,
+  ConstellationEvent,
+  type ConstellationId,
+  ConstellationSettings,
+  DomainEvent,
+  type EventEnvelope,
+  SessionId,
+  Starter,
+} from "@polaris/protocol";
+import { Effect, Option, Predicate, Schema } from "effect";
+import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
+import type { ConstellationDecision } from "../../engine/constellation.ts";
+import { decideSession } from "../../engine/session.ts";
+import { pickCelestial } from "../../store/celestial.ts";
+import { foldConstellation } from "../../store/constellation.ts";
+import { foldSession, type ReadModel } from "../../store/model.ts";
+import { finding, GraphDecision, refusal } from "../decision.ts";
+import type { DeliverySessionEffects } from "../delivery/inputs.ts";
+import { newTurn } from "../delivery/turns.ts";
+import { plan } from "../plan.ts";
+import { defaultLeadBrief } from "./brief.ts";
+
+type Plan = Extract<ConstellationCommand, { _tag: "Plan" }>;
+
+export type NavigatorStart = Plan & { readonly start: NonNullable<Plan["start"]> };
+
+/** A Plan start with the Navigator toggle on (ADR 0122); `on` is read as the start is prepared. */
+export const navigatorStarts = (
+  command: ConstellationCommand,
+  on: boolean
+): command is NavigatorStart =>
+  on && Predicate.isTagged(command, "Plan") && command.start !== undefined;
+
+/** The graph records the toggle it started under, whichever of the start or the Host set it. */
+const withNavigator = (settings: ConstellationSettings) =>
+  settings.navigator === true
+    ? settings
+    : Schema.decodeSync(ConstellationSettings)({
+        ...Schema.encodeSync(ConstellationSettings)(settings),
+        navigator: true,
+      });
+
+/** The Lead a Navigator's start creates: one per Constellation, so a replay names the same one. */
+export const navigatorLeadId = (id: ConstellationId) => SessionId.make(`${id}:lead`);
+
+/** The Navigator's Harness, model, effort and checkout on a fresh session it started. */
+const leadSession = (
+  model: ReadModel,
+  command: NavigatorStart,
+  navigator: AgentSession,
+  at: string
+) => {
+  const id = navigatorLeadId(command.constellationId);
+
+  return new AgentSession({
+    starter: Starter.cases.AgentSession.make({ sessionId: navigator.id }),
+    id,
+    workspaceId: navigator.workspaceId,
+    harness: navigator.harness,
+    model: navigator.model,
+    effort: navigator.effort,
+    serviceTier: navigator.serviceTier ?? null,
+    title: `${command.start.name} · Lead`,
+    cwd: navigator.cwd,
+    worktreeId: navigator.worktreeId,
+    state: "dormant",
+    permissionMode: navigator.permissionMode,
+    celestial: pickCelestial(model.sessions.values(), { id, workspaceId: navigator.workspaceId }),
+    parentSessionId: null,
+    forkedFromTurnId: null,
+    harnessCursor: null,
+    turnCount: 0,
+    contextUsage: null,
+    lastError: null,
+    createdAt: at,
+    updatedAt: at,
+  });
+};
+
+/**
+ * One atomic decision: the Constellation with a new Lead, the caller attached as its Navigator,
+ * the Lead's session and its first Turn. The caller is `start.leadSessionId`, already checked live.
+ */
+export const decideNavigatorStart = (
+  model: ReadModel,
+  command: NavigatorStart,
+  ctx: ConstellationContext
+): ConstellationDecision => {
+  const navigator = model.sessions.get(command.start.leadSessionId)?.session;
+  const leadId = navigatorLeadId(command.constellationId);
+
+  const started = ConstellationEvent.cases.ConstellationStarted.make({
+    constellationId: command.constellationId,
+    revision: 0,
+    constellation: new Constellation({
+      id: command.constellationId,
+      workspaceId: command.start.workspaceId,
+      hostId: ctx.hostId,
+      leadSessionId: leadId,
+      leadBranch: ctx.leadBranch,
+      name: command.start.name,
+      state: "planning",
+      revision: 0,
+      settings: withNavigator(command.start.settings ?? ctx.defaults),
+      tasks: [],
+      attempts: [],
+      pendingNotifications: [],
+      createdAt: ctx.now,
+      updatedAt: ctx.now,
+    }),
+  });
+
+  const record = foldConstellation(undefined, started, ctx.now);
+
+  if (record === undefined || navigator === undefined) return leadRefused();
+
+  const d = new GraphDecision(record, ctx);
+  d.events.push(started);
+  d.emit(
+    ConstellationEvent.cases.NavigatorAttached.make({ ...d.fields(), sessionId: navigator.id })
+  );
+  plan(d, command);
+
+  if (d.findings.length > 0) return { events: [], rejection: refusal(undefined, d.findings) };
+
+  const session = leadSession(model, command, navigator, ctx.now);
+  const fork = decideSession(undefined, { type: "session.fork", session });
+  const fresh = foldSession(leadId, undefined, fork.events, ctx.now);
+
+  if (model.sessions.has(leadId) || fork.rejection !== null || fresh === undefined)
+    return leadRefused();
+
+  const turn = newTurn(
+    fresh.session,
+    command.start.brief ?? defaultLeadBrief(command.start.name, navigator),
+    ctx.now,
+    `${leadId}:brief`
+  );
+
+  const first = decideSession(fresh, { type: "turn.send", turn });
+
+  if (first.rejection !== null) return leadRefused();
+
+  return {
+    events: [
+      ...fork.events,
+      ...first.events,
+      ...d.events,
+      ...command.resources.map((resource) => DomainEvent.cases.ResourceDeclared.make({ resource })),
+    ],
+    rejection: null,
+  };
+};
+
+const leadRefused = (): ConstellationDecision => ({
+  events: [],
+  rejection: refusal(undefined, [
+    finding(
+      "E-LEAD",
+      "The Navigator's Lead session could not be started",
+      "Start the Constellation again from a live session in this workspace."
+    ),
+  ]),
+});
+
+/** Run the new Lead's first Turn once its commit is durable; a replayed command starts nothing. */
+export const runLeadBrief = (
+  effects: Option.Option<DeliverySessionEffects>,
+  command: NavigatorStart,
+  envelopes: ReadonlyArray<EventEnvelope>
+) => {
+  const leadId = navigatorLeadId(command.constellationId);
+
+  const turn = envelopes
+    .map((e) => e.event)
+    .find((e) => Predicate.isTagged(e, "TurnStarted") && e.turn.sessionId === leadId);
+
+  return Option.isSome(effects) && turn !== undefined && Predicate.isTagged(turn, "TurnStarted")
+    ? effects.value.runTurn(turn.turn, turn.turn.prompt)
+    : Effect.void;
+};
