@@ -3,6 +3,7 @@
  * `/bin/sh`, and under `cmd.exe` on Windows, which has no hold and no process groups yet.
  */
 import { posixDescribe, posixTest } from "../../platform/testing.ts";
+import { childProcesses, processCommandLine } from "../../platform/windowsNative.ts";
 
 export const windows = process.platform === "win32";
 
@@ -39,21 +40,16 @@ export const endOf = (child: Bun.Subprocess): string =>
 /** What `endOf` reads for a child that was killed outright. */
 export const KILLED = windows ? "exit 1" : "SIGKILL";
 
-/** Counts every process but the probe's whose command line holds `$env:POLARIS_PROBE`. */
-const WINDOWS_COUNT =
-  "@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($env:POLARIS_PROBE) }).Count";
-
-/** How many processes on this Host carry `text` in their command line. */
+/**
+ * How many processes on this Host carry `text` in their command line. Windows reads only this
+ * process's children, from one kernel snapshot, as a Loop's shell is one (ENG-1089).
+ */
 export const spawnedWith = (text: string): number => {
   if (!windows)
     return Bun.spawnSync(["pgrep", "-f", text]).stdout.toString().split("\n").filter(Boolean)
       .length;
 
-  const probe = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", WINDOWS_COUNT], {
-    env: { ...process.env, POLARIS_PROBE: text },
-  });
-
-  if (!probe.success) throw new Error(`the process probe failed: ${probe.stderr.toString()}`);
-
-  return Number(probe.stdout.toString().trim());
+  return childProcesses(process.pid).filter((child) =>
+    processCommandLine(child.pid)?.includes(text)
+  ).length;
 };
