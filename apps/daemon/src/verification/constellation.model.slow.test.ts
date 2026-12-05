@@ -22,8 +22,7 @@ import {
 import { Predicate } from "effect";
 import fc from "fast-check";
 import { session } from "../constellation/delivery/testing.ts";
-import { withNavigatorRelease } from "../constellation/navigator/index.ts";
-import { decideNavigatorStart } from "../constellation/navigator/start.ts";
+import { decideNavigatorStart, withNavigatorRelease } from "../constellation/navigator/index.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import {
   A,

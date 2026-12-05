@@ -8,7 +8,6 @@ import {
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
-import type { AskUser } from "../sessions/messageUser.ts";
 import {
   type BoundTool,
   type ConstellationCommands,
@@ -113,31 +112,6 @@ export const attachNavigatorHooks = (
 
 export const navigatorHooksFor = (commands: ConstellationCommands): NavigatorHooks =>
   hooksByCommands.get(commands) ?? pendingNavigatorHooks;
-
-/** `answer`, `escalate` and `message_user`, loaded on their first call rather than at start. */
-export const deferredNavigatorHooks = (
-  commands: ConstellationCommands,
-  askUser?: AskUser
-): Partial<NavigatorHooks> => {
-  const questions = Effect.promise(() => import("./navigatorQuestions.ts"));
-
-  const hooks: Partial<NavigatorHooks> = {
-    answer: (input, context) =>
-      Effect.flatMap(questions, (m) => m.navigatorQuestionHooks.answer(input, context)),
-    escalate: (input, context) =>
-      Effect.flatMap(questions, (m) => m.navigatorQuestionHooks.escalate(input, context)),
-  };
-
-  if (askUser === undefined) return hooks;
-
-  const messages = Effect.promise(() => import("../sessions/messageUser.ts"));
-
-  return {
-    ...hooks,
-    messageUser: (input, context) =>
-      Effect.flatMap(messages, (m) => m.messageUserHook(commands, askUser)(input, context)),
-  };
-};
 
 const C = ConstellationCommand.cases;
 

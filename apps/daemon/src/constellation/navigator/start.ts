@@ -1,10 +1,13 @@
 import {
   AgentSession,
   Constellation,
+  type ConstellationCommand,
   ConstellationEvent,
+  type ConstellationId,
   ConstellationSettings,
   DomainEvent,
   type EventEnvelope,
+  SessionId,
   Starter,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
@@ -19,7 +22,17 @@ import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { plan } from "../plan.ts";
 import { defaultLeadBrief } from "./brief.ts";
-import { navigatorLeadId, type NavigatorStart } from "./index.ts";
+
+type Plan = Extract<ConstellationCommand, { _tag: "Plan" }>;
+
+export type NavigatorStart = Plan & { readonly start: NonNullable<Plan["start"]> };
+
+/** A Plan start with the Navigator toggle on (ADR 0124); `on` is read as the start is prepared. */
+export const navigatorStarts = (
+  command: ConstellationCommand,
+  on: boolean
+): command is NavigatorStart =>
+  on && Predicate.isTagged(command, "Plan") && command.start !== undefined;
 
 /** The graph records the toggle it started under, whichever of the start or the Host set it. */
 const withNavigator = (settings: ConstellationSettings) =>
@@ -29,6 +42,9 @@ const withNavigator = (settings: ConstellationSettings) =>
         ...Schema.encodeSync(ConstellationSettings)(settings),
         navigator: true,
       });
+
+/** The Lead a Navigator's start creates: one per Constellation, so a replay names the same one. */
+export const navigatorLeadId = (id: ConstellationId) => SessionId.make(`${id}:lead`);
 
 /** The Navigator's Harness, model, effort and checkout on a fresh session it started. */
 const leadSession = (

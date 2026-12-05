@@ -57,9 +57,10 @@ import { fenced, reviewStep } from "./inspection/fence.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
-  loadNavigatorStart,
+  decideNavigatorStart,
   navigatorLeadId,
   navigatorStarts,
+  runLeadBrief,
   withNavigatorRelease,
 } from "./navigator/index.ts";
 
@@ -363,10 +364,6 @@ const make = Effect.gen(function* () {
         ? (input.start.settings?.navigator ?? (yield* navigatorOnStart))
         : false;
 
-    const start = navigatorStarts(input, navigatorOn)
-      ? yield* Effect.promise(loadNavigatorStart)
-      : null;
-
     const commit = yield* store
       .commit({
         commandId,
@@ -429,8 +426,8 @@ const make = Effect.gen(function* () {
             };
 
             const decision =
-              record === undefined && start !== null && navigatorStarts(input, navigatorOn)
-                ? start.decideNavigatorStart(model, input, ctx)
+              record === undefined && navigatorStarts(input, navigatorOn)
+                ? decideNavigatorStart(model, input, ctx)
                 : withNavigatorRelease(record, decideConstellation(record, input, ctx));
 
             if (decision.rejection !== null) return yield* decision.rejection;
@@ -448,12 +445,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.fail(storeRefused(error))));
 
-    return {
-      commit,
-      prepared,
-      navigatorStart:
-        start !== null && navigatorStarts(input, navigatorOn) ? { start, command: input } : null,
-    };
+    return { commit, prepared, navigatorStart: navigatorStarts(input, navigatorOn) ? input : null };
   });
 
   const decided = Effect.fn("Constellations.command")(function* (
@@ -473,11 +465,7 @@ const make = Effect.gen(function* () {
       yield* runtime.afterCommit(binding, input, commit.envelopes);
 
       if (navigatorStart !== null)
-        yield* navigatorStart.start.runLeadBrief(
-          sessionEffects,
-          navigatorStart.command,
-          commit.envelopes
-        );
+        yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);
     }
 
     const model = Predicate.isTagged(commit, "Committed") ? commit.model : yield* store.model;
