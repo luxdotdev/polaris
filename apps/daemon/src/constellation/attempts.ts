@@ -82,6 +82,7 @@ const validateDraft = (d: GraphDecision, draft: Attempt) => {
     draft.revision !== 0 ||
     draft.claim !== null ||
     draft.claimRevision !== null ||
+    (draft.claimConstellationRevision ?? null) !== null ||
     draft.previousClaimHead !== null ||
     draft.endedAt !== null ||
     draft.mergedHead !== null ||
@@ -352,17 +353,57 @@ const seesClaim = (attempt: Attempt, revision: number) =>
     revision >= attempt.claimRevision &&
     revision <= attempt.revision);
 
+/**
+ * A revision past the Attempt's own is the Constellation revision a tool result reported: it saw
+ * the current Claim when it is at or after the revision that recorded that Claim.
+ */
+const sawClaimInGraph = (graph: Constellation, attempt: Attempt, revision: number) => {
+  const recorded = attempt.claimConstellationRevision ?? null;
+
+  return (
+    attempt.state === "review" &&
+    recorded !== null &&
+    revision > attempt.revision &&
+    revision >= recorded &&
+    revision <= graph.revision
+  );
+};
+
+/** A Constellation revision from before the current Claim was recorded. */
+const beforeClaimInGraph = (attempt: Attempt, revision: number) =>
+  revision > attempt.revision && revision < (attempt.claimConstellationRevision ?? 0);
+
+const staleReviewFix = (attempt: Attempt, revision: number) => {
+  const review = `Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`;
+
+  if ((attempt.previousClaimHead ?? null) !== null)
+    return `Its head moved from ${attempt.previousClaimHead}. ${review}`;
+
+  return beforeClaimInGraph(attempt, revision)
+    ? `Constellation revision ${revision} is from before this Claim (recorded at ${attempt.claimConstellationRevision}). ${review}`
+    : review;
+};
+
 /** The Attempt a review acts on, when it is current and the reviewer saw its latest Claim. */
 export const reviewedAttempt = (d: Checks, command: GraphCommand<"Review">) => {
   const attempt = currentAttempt(d, command.attemptId);
 
-  if (attempt === undefined || seesClaim(attempt, command.revision)) return attempt;
+  if (
+    attempt === undefined ||
+    seesClaim(attempt, command.revision) ||
+    sawClaimInGraph(d.record.graph, attempt, command.revision)
+  )
+    return attempt;
 
-  if (attempt.claimRevision !== null && command.revision < attempt.claimRevision)
+  if (
+    attempt.state === "review" &&
+    attempt.claimRevision !== null &&
+    (command.revision < attempt.claimRevision || beforeClaimInGraph(attempt, command.revision))
+  )
     d.reject(
       "E-REVISION",
       `Attempt ${attempt.id}'s Claim changed at revision ${attempt.claimRevision}; it now claims ${attempt.claim?.head}`,
-      `Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`
+      staleReviewFix(attempt, command.revision)
     );
   else
     d.reject(
