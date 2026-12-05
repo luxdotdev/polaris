@@ -14,6 +14,8 @@ export interface AskingCall {
   readonly arguments: Schema.Json;
   /** OpenCode's calling session: the Turn's own or a Subagent's (`ai.opencode/sessionID`). */
   readonly caller: string | null;
+  /** The session's own OpenCode session (its `harnessCursor`); any other caller is a Subagent. */
+  readonly own: string | null;
 }
 
 export interface SecretCall {
@@ -59,10 +61,10 @@ const byArguments = (
 
 /**
  * OpenCode calls MCP tools from code its `execute` call runs, so the card goes with the latest
- * running `execute` of the caller: a Subagent (its session id) or the Turn itself.
+ * running `execute` of the caller: the Turn itself, or the Subagent whose session id it is.
  */
-const byCaller = (items: ReadonlyArray<Progress>, caller: string) => {
-  const scope = items.some(({ subagentId }) => subagentId === caller) ? caller : null;
+const byCaller = (items: ReadonlyArray<Progress>, caller: string, own: string | null) => {
+  const scope = caller === own ? null : caller;
 
   return items.findLast(
     ({ item, subagentId }) =>
@@ -82,7 +84,7 @@ export const findSecretCall = (
 
   return call.caller === null
     ? byArguments(running, call.arguments, taken)
-    : byCaller(running, call.caller);
+    : byCaller(running, call.caller, call.own);
 };
 
 const STEP_MS = 50;

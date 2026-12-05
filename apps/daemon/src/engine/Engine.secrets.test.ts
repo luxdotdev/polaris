@@ -515,6 +515,14 @@ describe("Secret Requests", () => {
       expect(named).toEqual(["first", "second"]);
     });
 
+    /** An OpenCode session: its own session id recorded, as `CursorAssigned` does. */
+    const openCode = (driver: Driver, sessionId: SessionId) =>
+      Effect.gen(function* () {
+        yield* startWorking(sessionId);
+        driver.latest(sessionId)!.emit(HarnessEvent.CursorAssigned({ cursor: "ses_main" }));
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.harnessCursor === "ses_main");
+      });
+
     test.each<[string, string, { callId: string; subagentId: SubagentId | null }]>([
       ["the Turn's own", "ses_main", { callId: "exec-main", subagentId: null }],
       [
@@ -529,7 +537,7 @@ describe("Secret Requests", () => {
       const request = await run(
         layer,
         Effect.gen(function* () {
-          yield* startWorking(S);
+          yield* openCode(driver, S);
           running(driver, S, "exec-old", { code: "1" }, null, "execute");
           running(driver, S, "exec-main", { code: "2" }, null, "execute");
           running(driver, S, "exec-child", { code: "3" }, SubagentId.make("ses_child"), "execute");
@@ -539,6 +547,31 @@ describe("Secret Requests", () => {
       );
 
       expect({ callId: request.callId, subagentId: request.subagentId }).toEqual(expected);
+    });
+
+    test("OpenCode: a Subagent asking before its execute call is reported waits for it", async () => {
+      const { layer, driver } = setup();
+      const S = SessionId.make("secret-call-opencode-late");
+      const child = SubagentId.make("ses_child");
+
+      const request = await run(
+        layer,
+        Effect.gen(function* () {
+          yield* openCode(driver, S);
+          running(driver, S, "exec-main", { code: "1" }, null, "execute");
+
+          const asking = yield* Effect.forkScoped(askFor(S, { caller: child }));
+          yield* Effect.sleep(50);
+          running(driver, S, "exec-child", { code: "2" }, child, "execute");
+
+          return (yield* Fiber.join(asking)).request;
+        })
+      );
+
+      expect({ callId: request.callId, subagentId: request.subagentId }).toEqual({
+        callId: "exec-child",
+        subagentId: child,
+      });
     });
   });
 });

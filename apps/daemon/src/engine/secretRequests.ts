@@ -165,7 +165,7 @@ const make = (
 
     const asking = yield* secretCall(
       () => rt.progress.get(sessionId),
-      input.call,
+      { ...input.call, own: record.session.harnessCursor },
       () => taken(sessionId)
     );
 
