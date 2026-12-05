@@ -305,9 +305,21 @@ in `relay.start`.
 | `POLARIS_RELAY_WORKERS` | Threads that serve sockets, each its own event loop. Default: the machine's cores, at most 8. `1` serves everything on the main thread. |
 
 TLS terminates in front of the relay: Railway's edge, or your own proxy. Behind a proxy, set
-`POLARIS_RELAY_TRUST_PROXY=true` so per-address limits use the first `X-Forwarded-For` hop.
-Without that, every client looks like the proxy. Without a proxy, leave it off: a client could
-then claim a gateway's address in that header. The relay is one process with in-memory
+`POLARIS_RELAY_TRUST_PROXY=true` so per-address limits use the client's address from
+`POLARIS_RELAY_CLIENT_IP_HEADER` (default `X-Real-IP`, which Railway's edge sets). Without that,
+every client looks like the proxy. Without a proxy, leave it off: a client could then claim a
+gateway's address in that header.
+
+| Variable | Value |
+|---|---|
+| `POLARIS_RELAY_TRUST_PROXY` | Read the client's address from the proxy's header. Default off. |
+| `POLARIS_RELAY_CLIENT_IP_HEADER` | The header the proxy sets to the client's address. Default `x-real-ip`. |
+
+The relay reads the header's last line and that line's last comma-separated hop, the one the
+proxy wrote: name a header your proxy overwrites, or one it appends to (`X-Forwarded-For` behind
+a proxy that appends). Never name one the proxy passes through untouched, or the client chooses
+its own address. A missing header, or one whose last hop isn't an IP address, counts the
+socket's peer address instead. The relay is one process with in-memory
 state, so run a single replica; spreading parties across replicas needs shared routing (not
 built).
 

@@ -145,13 +145,13 @@ socket, and Hosts and devices reconnect by themselves; do it at a quiet time.
 `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` stays at its default, 1,024: the gateway's sockets
 are Host links with a call in the last 5 minutes.
 
-**Check the address the relay sees.** The relay takes a client's address from the first
-`X-Forwarded-For` hop when `POLARIS_RELAY_TRUST_PROXY` is on. Railway's docs list `X-Real-IP`
-as the client-IP header and don't document `X-Forwarded-For`. Before relying on the gateway
-exemption, confirm on production that Railway's edge sets `X-Forwarded-For` with the client's
-address as the first hop and doesn't keep a hop the client sent. If it keeps a client's hop,
-anyone can claim a gateway address and get the 1,024 cap, and the relay should read
-`X-Real-IP` instead (a relay change).
+**The address the relay sees.** With `POLARIS_RELAY_TRUST_PROXY` on, the relay reads the
+client's address from `POLARIS_RELAY_CLIENT_IP_HEADER`, default `x-real-ip`: the header
+Railway's docs list as the client's IP, set by its edge. Leave the variable unset on Railway.
+It never reads `X-Forwarded-For` unless that variable names it, so a hop a client sends can't
+claim a gateway address. A missing or malformed header counts the proxy's own address, so if
+Railway ever stops sending `X-Real-IP`, every client shares one address's limits: the gateway
+would be capped at 32 sockets, not given 1,024.
 
 ### The relay's egress question
 
