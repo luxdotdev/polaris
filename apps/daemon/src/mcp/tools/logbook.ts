@@ -10,6 +10,7 @@ import {
 import { Effect, Schema } from "effect";
 import { logbookLine } from "../../constellation/delivery/logbook.ts";
 import { type McpBinding, sessionBinding } from "../binding.ts";
+import { inputDecodeOptions } from "../inputIssues.ts";
 import {
   type BoundTool,
   type ConstellationCommands,
@@ -58,8 +59,8 @@ const readTool = (
     annotations: { readOnlyHint: true },
     call: (input) =>
       Effect.runPromise(
-        Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-          Effect.mapError(() => inputRejection("logbook_read")),
+        Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
+          Effect.mapError((error) => inputRejection("logbook_read", error, input)),
           Effect.flatMap((scope) =>
             commands.logbook.read(sessionBinding(binding), {
               constellationId: binding.constellationId,
