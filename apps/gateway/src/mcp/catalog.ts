@@ -85,6 +85,13 @@ const SESSION_SCHEMA = {
       description:
         "A new turn to send before reading. To a session you did not start, it waits for the user's approval.",
     },
+    file: {
+      type: "string",
+      minLength: 1,
+      maxLength: 1000,
+      description:
+        "A path from the session's Changes list: returns that file's whole diff instead of the transcript.",
+    },
     requestId: { ...requestId, description: `Only with reply. ${requestId.description}` },
   },
   required: ["session"],

@@ -338,6 +338,8 @@ export const SessionToolInput = Schema.Struct({
   ),
   /** A new Turn to send before reading. */
   reply: Schema.optionalKey(Prompt),
+  /** A path the session changed, as its result lists it: that file's whole diff instead of the transcript. */
+  file: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1_000))),
   /** Only with `reply`. */
   requestId: Schema.optionalKey(RemoteRequestId),
 });
@@ -358,7 +360,7 @@ export const REMOTE_CATALOG = {
   },
   session: {
     description:
-      "Read an agent session on one of the user's hosts: its state and the end of its transcript. With wait (up to 45 seconds) the call holds until the session stops working. With reply it first sends the session a new turn; you can reply only to sessions you started. You can never answer an approval yourself.",
+      "Read an agent session on one of the user's hosts: its state, what it changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call holds until the session stops working. With reply it first sends the session a new turn; you can reply only to sessions you started. You can never answer an approval yourself.",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
 } as const;
