@@ -22,6 +22,7 @@ import {
 } from "../../session/index.ts";
 import { browserKey, useBrowserUi } from "../../browser/index.ts";
 import { useDataOutputShown } from "../../data/output/index.ts";
+import { AsideOutputTab, useAsideOn } from "../../session/aside/index.ts";
 import { uiKey as sessionUiKey } from "../../session/state.ts";
 import { useFacts, useLeadConstellation, useWorkerAttempt, type WorkerAttempt } from "../hooks.ts";
 import {
@@ -178,7 +179,9 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
   const commands = useCommands();
   const subagent = useShownSubagent(hostKey, sessionId) !== null;
   const browser = useBrowserUi(browserKey(hostKey, sessionId)).shown && !subagent;
+  const aside = useAsideOn(sessionUiKey(hostKey, sessionId), !subagent && !browser);
   const data = useDataOutputShown(sessionUiKey(hostKey, sessionId)) && ui.tab === "changes";
+  const over = subagent || browser || aside;
 
   const workspaceId = useApp(
     (s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.workspaceId
@@ -196,16 +199,12 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
     <>
       <OutputTab
         id="constellation"
-        on={!subagent && !browser && ui.tab === "constellation"}
+        on={!over && ui.tab === "constellation"}
         onClick={() => pick("constellation")}
       >
         Constellation
       </OutputTab>
-      <OutputTab
-        id="logbook"
-        on={!subagent && !browser && ui.tab === "logbook"}
-        onClick={() => pick("logbook")}
-      >
+      <OutputTab id="logbook" on={!over && ui.tab === "logbook"} onClick={() => pick("logbook")}>
         Logbook
         {logbookTask === null ? null : (
           <span className="text-micro text-text-faint font-mono">{logbookTask}</span>
@@ -213,7 +212,7 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
       </OutputTab>
       <OutputTab
         id="changes"
-        on={!subagent && !browser && !data && ui.tab === "changes"}
+        on={!over && !data && ui.tab === "changes"}
         onClick={() => pick("changes")}
       >
         Changes
@@ -221,7 +220,7 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
     </>
   );
 
-  if (subagent || browser || ui.tab === "changes")
+  if (over || ui.tab === "changes")
     return <SessionOutput hostKey={hostKey} sessionId={sessionId} tabs={tabs} />;
 
   return (
@@ -233,6 +232,12 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
       <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b px-3">
         {tabs}
         <BrowserOutputTab hostKey={hostKey} sessionId={sessionId} on={false} harness={harness} />
+        <AsideOutputTab
+          hostKey={hostKey}
+          sessionId={sessionId}
+          on={false}
+          harness={harness ?? "starlight"}
+        />
         <span className="flex-1" />
         {ui.focus?.kind === "task" ? (
           <Button
