@@ -44,7 +44,6 @@ const graphWith = (until: ExitCondition) =>
   ]).graph;
 
 const host = (patch: Partial<LoopCheckService> = {}): LoopCheckService => ({
-  trusted: () => Effect.succeed(true),
   checkout: () => Effect.succeed(dir),
   head: () => Effect.succeed("head"),
   count: () => Effect.succeed(null),
@@ -106,20 +105,6 @@ test.each([
   const reading = await read(`touch ${marker}`, mode);
 
   expect(reading).toMatchObject({ exitCode: null, summary });
-  expect(await Bun.file(marker).exists()).toBe(false);
-});
-
-test("an untrusted Workspace's command never runs, whatever the Lead's permission mode", async () => {
-  const marker = join(dir, "ran-untrusted");
-
-  const reading = await read(`touch ${marker}`, "full-access", {
-    trusted: () => Effect.succeed(false),
-  });
-
-  expect(reading).toMatchObject({
-    exitCode: null,
-    summary: "the workspace is not trusted on this host",
-  });
   expect(await Bun.file(marker).exists()).toBe(false);
 });
 
@@ -199,46 +184,29 @@ test("a command's exit is read at once though a descendant still holds its pipe"
   expect(performance.now() - began).toBeLessThan(2000);
 });
 
-test.each([
-  [
-    "the Lead left auto",
-    "supervised",
-    true,
-    "the lead's permission mode is supervised; it runs in auto or full-access",
-  ],
-  ["Trust was withdrawn", "auto", false, "the workspace is not trusted on this host"],
-] as const)(
-  "while the checkout was prepared %s: the command does not run",
-  async (_, mode, trust, summary) => {
-    const marker = join(dir, `ran-late-${mode}`);
-    const graph = graphWith(ExitCondition.cases.Command.make({ command: `touch ${marker}` }));
-    let prepared = false;
+test("a Lead that left auto while the checkout was prepared: the command does not run", async () => {
+  const marker = join(dir, "ran-late");
+  const graph = graphWith(ExitCondition.cases.Command.make({ command: `touch ${marker}` }));
 
-    const check = await Effect.runPromise(
-      checkCommand(
-        graph,
-        `touch ${marker}`,
-        { cwd: dir, permissionMode: "auto" },
-        // What the fold says once the checkout is ready: the Lead as it is by then.
-        { ...unhooked(undefined), lead: Effect.succeed({ cwd: dir, permissionMode: mode }) }
-      ).pipe(
-        Effect.provideService(
-          LoopChecks,
-          host({
-            trusted: () => Effect.sync(() => !prepared || trust),
-            checkout: () => Effect.sync(() => ((prepared = true), dir)),
-          })
-        )
-      )
-    );
+  const check = await Effect.runPromise(
+    checkCommand(
+      graph,
+      `touch ${marker}`,
+      { cwd: dir, permissionMode: "auto" },
+      // What the fold says once the checkout is ready: the Lead as it is by then.
+      { ...unhooked(undefined), lead: Effect.succeed({ cwd: dir, permissionMode: "supervised" }) }
+    ).pipe(Effect.provideService(LoopChecks, host()))
+  );
 
-    expect(check).toMatchObject({
-      kind: "read",
-      reading: { exitCode: null, summary },
-    });
-    expect(await Bun.file(marker).exists()).toBe(false);
-  }
-);
+  expect(check).toMatchObject({
+    kind: "read",
+    reading: {
+      exitCode: null,
+      summary: "the lead's permission mode is supervised; it runs in auto or full-access",
+    },
+  });
+  expect(await Bun.file(marker).exists()).toBe(false);
+});
 
 test("a run whose checkout head moved under it reads nothing", async () => {
   const graph = graphWith(ExitCondition.cases.Command.make({ command: "true" }));

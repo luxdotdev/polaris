@@ -1,8 +1,7 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Layer, ManagedRuntime } from "effect";
-import { WorkspaceTrust } from "../../services.ts";
+import { Layer, ManagedRuntime } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { TraceRuntime } from "../runtime.ts";
 import { TraceSettings } from "../settings.ts";
@@ -21,7 +20,6 @@ export const withInstrumentation = async <A>(
   const home = join(root, "home");
   await mkdir(join(checkout, "package"), { recursive: true });
   await mkdir(home);
-  let trusted = true;
   const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
   const port = probe.port!;
   await probe.stop(true);
@@ -39,9 +37,6 @@ export const withInstrumentation = async <A>(
     Layer.provide(targets === undefined ? Layer.empty : Layer.succeed(InspectorTargets, targets)),
     Layer.provideMerge(settings),
     Layer.provideMerge(sessions),
-    Layer.provideMerge(
-      Layer.succeed(WorkspaceTrust)({ trusted: () => Effect.sync(() => trusted) })
-    ),
     Layer.provideMerge(events)
   );
 
@@ -56,9 +51,6 @@ export const withInstrumentation = async <A>(
       checkout,
       home,
       runtime,
-      trust: (value) => {
-        trusted = value;
-      },
     });
   } finally {
     await runtime.dispose();
@@ -70,8 +62,7 @@ export interface InstrumentationFixture {
   readonly checkout: string;
   readonly home: string;
   readonly runtime: ManagedRuntime.ManagedRuntime<
-    TraceRuntime | TraceSettings | TraceSessions | TraceStore | EventStore | WorkspaceTrust,
+    TraceRuntime | TraceSettings | TraceSessions | TraceStore | EventStore,
     never
   >;
-  readonly trust: (value: boolean) => void;
 }

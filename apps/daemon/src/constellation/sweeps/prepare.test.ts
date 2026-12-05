@@ -19,7 +19,6 @@ import { patchSession } from "../../store/model.ts";
 import { prepareSession } from "../composition/prepare.ts";
 import { session } from "../delivery/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 
 const SONNET = SessionId.make("sonnet-session");
 
@@ -100,10 +99,7 @@ test("a pair's worker is not placed on a Session running another Harness or Mode
       Effect.provide(
         Layer.mergeAll(
           registry,
-          WorktreeSetupService.layer.pipe(
-            Layer.provide(trustedSetup),
-            Layer.provideMerge(EventStore.layerSqlite(":memory:"))
-          )
+          WorktreeSetupService.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")))
         )
       )
     )
