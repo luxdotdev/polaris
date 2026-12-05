@@ -21,6 +21,11 @@ export interface RetargetRequest {
   readonly checkout: string | null;
 }
 
+/** Who retargets: the user, or the Lead with the checkout its session started in (ADR 0099). */
+export type RetargetCaller =
+  | { readonly kind: "user" }
+  | { readonly kind: "lead"; readonly checkout: string | undefined };
+
 const refused = (code: string, message: string, fix: string) =>
   new ConstellationTransferError({ code, message, retryable: false, fix });
 
@@ -29,6 +34,12 @@ const listed = (paths: ReadonlyArray<string>) =>
 
 /** A Task's or a Constellation's lead worktree: `<checkout>.worktrees/<Constellation>/<name>`. */
 const polarisOwned = (path: string) => dirname(dirname(path)).endsWith(".worktrees");
+
+/** The way past a branch another checkout holds: only the user, or its own Lead, may merge there. */
+const busyFix = (holder: string, branch: string, by: RetargetCaller) =>
+  by.kind === "user" || (by.checkout !== undefined && samePath(holder, by.checkout))
+    ? `Retarget with checkout ${holder} to merge there, or switch it off ${branch} first.`
+    : `Choose another branch, or ask the user: only the user may retarget to the checkout at ${holder}.`;
 
 /** Accepted Tasks whose claimed heads `branch` does not contain: work a retarget leaves behind. */
 const unmergedTasks = async (graph: Constellation, repo: string, branch: string) => {
@@ -44,14 +55,61 @@ const unmergedTasks = async (graph: Constellation, repo: string, branch: string)
   return [...new Set(tasks)];
 };
 
+type WorktreeInfo = Awaited<ReturnType<typeof listWorktrees>>[number];
+
+/** The checkout a retarget names, or why it can't be the target: unknown, Polaris's, or not the caller's. */
+const namedCheckout = (
+  worktrees: ReadonlyArray<WorktreeInfo>,
+  named: string,
+  by: RetargetCaller
+): WorktreeInfo | ConstellationTransferError => {
+  const known = listed(worktrees.map((w) => w.path));
+
+  if (!isAbsolute(named))
+    return refused(
+      "E-RETARGET-CHECKOUT",
+      `${named} is not an absolute path`,
+      `Pass the checkout's absolute path: ${known}.`
+    );
+
+  const checkout = worktrees.find((w) => samePath(w.path, named));
+
+  if (checkout === undefined)
+    return refused(
+      "E-RETARGET-CHECKOUT",
+      `${named} is not a checkout of the Lead's repository`,
+      `Choose one of its checkouts: ${known}; or add one with git worktree add.`
+    );
+
+  // A worker's worktree or a lead worktree is Polaris's to manage, never a merge target to name.
+  if (polarisOwned(checkout.path))
+    return refused(
+      "E-RETARGET-CHECKOUT",
+      `${checkout.path} is a worktree Polaris manages for a Task or a Constellation`,
+      "Name a checkout the user or the Lead works in; to merge into a branch no checkout holds, pass branch alone."
+    );
+
+  // Only the user points Accepts at a working copy the Lead didn't start in.
+  if (by.kind === "lead" && (by.checkout === undefined || !samePath(checkout.path, by.checkout)))
+    return refused(
+      "E-RETARGET-CHECKOUT",
+      `${checkout.path} is not the checkout the Lead started in; only the user may point Accepts at it`,
+      "Retarget the branch instead (Polaris merges in its own worktree), or ask the user to retarget the checkout."
+    );
+
+  return checkout;
+};
+
 /**
  * The lead target a retarget asks for, or why git can't hold it. `leadPath` is the Lead's
- * checkout now; a named checkout must be a worktree of the same repository.
+ * checkout now; a named checkout must be a worktree of the same repository, and the Lead may
+ * name only its own.
  */
 export const leadTarget = async (
   graph: Constellation,
   leadPath: string,
-  request: RetargetRequest
+  request: RetargetRequest,
+  by: RetargetCaller
 ): Promise<LeadTarget | ConstellationTransferError> => {
   if (request.branch === null && request.checkout === null)
     return refused(
@@ -62,30 +120,9 @@ export const leadTarget = async (
 
   const worktrees = await listWorktrees(leadPath);
   const named = request.checkout;
+  const checkout = named === null ? undefined : namedCheckout(worktrees, named, by);
 
-  if (named !== null && !isAbsolute(named))
-    return refused(
-      "E-RETARGET-CHECKOUT",
-      `${named} is not an absolute path`,
-      `Pass the checkout's absolute path: ${listed(worktrees.map((w) => w.path))}.`
-    );
-
-  const checkout = named === null ? undefined : worktrees.find((w) => samePath(w.path, named));
-
-  if (named !== null && checkout === undefined)
-    return refused(
-      "E-RETARGET-CHECKOUT",
-      `${named} is not a checkout of the Lead's repository`,
-      `Choose one of its checkouts: ${listed(worktrees.map((w) => w.path))}; or add one with git worktree add.`
-    );
-
-  // A worker's worktree or a lead worktree is Polaris's to manage, never a merge target to name.
-  if (checkout !== undefined && polarisOwned(checkout.path))
-    return refused(
-      "E-RETARGET-CHECKOUT",
-      `${checkout.path} is a worktree Polaris manages for a Task or a Constellation`,
-      "Name a checkout the user or the Lead works in; to merge into a branch no checkout holds, pass branch alone."
-    );
+  if (checkout instanceof ConstellationTransferError) return checkout;
 
   const branch = request.branch ?? checkout?.branch ?? null;
 
@@ -117,7 +154,7 @@ export const leadTarget = async (
       `The branch ${branch} is checked out at ${holder.path}`,
       polarisOwned(holder.path)
         ? `Polaris manages that worktree for other work: choose another branch.`
-        : `If that checkout is yours or the user has said to merge there, retarget with checkout ${holder.path}; otherwise ask the user, or switch it off ${branch} first.`
+        : busyFix(holder.path, branch, by)
     );
 
   return {

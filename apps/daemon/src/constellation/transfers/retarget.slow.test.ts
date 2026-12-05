@@ -23,7 +23,7 @@ import { ConstellationEvent } from "@polaris/protocol";
 import { graphData } from "../data.ts";
 import { leadPathOf, leadWorktreePath } from "../leadCheckout.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
-import { leadTarget, type RetargetRequest } from "./retarget.ts";
+import { leadTarget, type RetargetCaller, type RetargetRequest } from "./retarget.ts";
 import { TransferStorage } from "./storage.ts";
 
 const GIT_WORK_MS = 20_000;
@@ -83,8 +83,13 @@ const withRepo = (body: (s: Fixture) => Promise<void>) => async () => {
   }
 };
 
-const refusedWith = async (s: Fixture, request: RetargetRequest) => {
-  const target = await leadTarget(s.record.graph, s.root, request);
+const USER: RetargetCaller = { kind: "user" };
+
+/** The Lead, whose session started in the repository's root checkout. */
+const lead = (s: Fixture): RetargetCaller => ({ kind: "lead", checkout: s.root });
+
+const refusedWith = async (s: Fixture, request: RetargetRequest, by = lead(s)) => {
+  const target = await leadTarget(s.record.graph, s.root, request, by);
 
   if (!(target instanceof Error)) throw new Error("the retarget was not refused");
 
@@ -92,16 +97,24 @@ const refusedWith = async (s: Fixture, request: RetargetRequest) => {
 };
 
 /** The Lead's retarget as the Daemon decides it: git read first, then the decider and the fold. */
-const retarget = async (s: Fixture, record: ConstellationRecord, request: RetargetRequest) => {
+const retarget = async (
+  s: Fixture,
+  record: ConstellationRecord,
+  request: RetargetRequest,
+  by = lead(s)
+) => {
   const cwd = leadPathOf(record.graph, s.root) ?? s.root;
-  const target = await leadTarget(record.graph, cwd, request);
+  const target = await leadTarget(record.graph, cwd, request, by);
 
   if (target instanceof Error) throw target;
 
   const decision = decideConstellation(
     record,
     C.Retarget.make({ constellationId: CID, ...request }),
-    ctx({ binding: { kind: "session", sessionId: LEAD }, leadTarget: target })
+    ctx({
+      binding: by.kind === "user" ? { kind: "user" } : { kind: "session", sessionId: LEAD },
+      leadTarget: target,
+    })
   );
 
   if (decision.rejection !== null) throw new Error(JSON.stringify(decision.rejection.findings));
@@ -175,7 +188,7 @@ test(
 );
 
 test(
-  "a retarget to a checkout alone takes the branch it is on, and Accept merges in that checkout",
+  "the user's retarget to a checkout alone takes the branch it is on, and Accept merges in that checkout",
   withRepo(async (s) => {
     const other = `${s.root}-other`;
     await gitText(s.root, ["worktree", "add", "-q", "-b", "integration", other, "main"]);
@@ -183,11 +196,9 @@ test(
     const busy = await refusedWith(s, { branch: "integration", checkout: null });
 
     expect(busy.code).toBe("E-LEAD-BRANCH-BUSY");
-    expect(busy.fix).toContain(
-      `retarget with checkout ${await gitText(other, ["rev-parse", "--show-toplevel"])}`
-    );
+    expect(busy.fix).toContain("Choose another branch, or ask the user");
 
-    const next = await retarget(s, s.record, { branch: null, checkout: other });
+    const next = await retarget(s, s.record, { branch: null, checkout: other }, USER);
 
     expect(next.record.graph).toMatchObject({ leadBranch: "integration" });
     expect(leadPathOf(next.record.graph, s.root)).toBe(next.target.checkout ?? "");
@@ -197,7 +208,54 @@ test(
     expect(existsSync(leadWorktreePath(other, CID))).toBe(false);
 
     // The same target again records nothing.
-    expect((await retarget(s, next.record, { branch: null, checkout: other })).events).toEqual([]);
+    expect(
+      (await retarget(s, next.record, { branch: null, checkout: other }, USER)).events
+    ).toEqual([]);
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "the Lead may retarget the checkout only to the one it started in; another needs the user",
+  withRepo(async (s) => {
+    const other = `${s.root}-other`;
+    await gitText(s.root, ["worktree", "add", "-q", "-b", "integration", other, "main"]);
+
+    for (const request of [
+      { branch: null, checkout: other },
+      { branch: "integration", checkout: other },
+    ]) {
+      const foreign = await refusedWith(s, request);
+
+      expect(foreign.code).toBe("E-RETARGET-CHECKOUT");
+      expect(foreign.message).toContain("only the user may point Accepts at it");
+      expect(foreign.fix).toContain("Retarget the branch instead");
+      expect(foreign.fix).toContain("ask the user");
+    }
+
+    // A Lead whose session's checkout can't be read owns none.
+    expect(
+      (
+        await refusedWith(
+          s,
+          { branch: null, checkout: other },
+          { kind: "lead", checkout: undefined }
+        )
+      ).code
+    ).toBe("E-RETARGET-CHECKOUT");
+
+    const byUser = await retarget(s, s.record, { branch: null, checkout: other }, USER);
+
+    expect(byUser.record.graph).toMatchObject({ leadBranch: "integration" });
+    expect(leadPathOf(byUser.record.graph, s.root)).toBe(byUser.target.checkout ?? "");
+
+    // Back to its own checkout, the Lead needs no one.
+    const home = await retarget(s, byUser.record, { branch: null, checkout: s.root });
+
+    expect(home.record.graph.leadBranch).toBe("main");
+    expect(await accept(s, home.record)).toMatchObject({ ok: { merged: true } });
+    expect(readFileSync(join(s.root, "work.txt"), "utf8")).toBe("worker\n");
+    expect(existsSync(join(other, "work.txt"))).toBe(false);
   }),
   GIT_WORK_MS
 );
@@ -215,10 +273,12 @@ test(
 
     const request = (branch: string) => ({ branch, checkout: null });
 
-    expect(await leadTarget(accepted, s.root, request("behind"))).toMatchObject({
+    expect(await leadTarget(accepted, s.root, request("behind"), USER)).toMatchObject({
       unmerged: ["A"],
     });
-    expect(await leadTarget(accepted, s.root, request("ahead"))).toMatchObject({ unmerged: [] });
+    expect(await leadTarget(accepted, s.root, request("ahead"), USER)).toMatchObject({
+      unmerged: [],
+    });
   }),
   GIT_WORK_MS
 );
@@ -240,7 +300,7 @@ test(
     const owned = join(`${s.root}.worktrees`, "c2", "@lead");
     await gitText(s.root, ["worktree", "add", "-q", "-b", "theirs", owned, "main"]);
 
-    const managed = await refusedWith(s, { branch: null, checkout: owned });
+    const managed = await refusedWith(s, { branch: null, checkout: owned }, USER);
 
     expect(managed.code).toBe("E-RETARGET-CHECKOUT");
     expect(managed.message).toContain("a worktree Polaris manages");

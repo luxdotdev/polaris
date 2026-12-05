@@ -5,7 +5,7 @@ import type { ConstellationPreparation, ConstellationRuntimeService } from "../r
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
 import { currentBranch, leadPathOf } from "../leadCheckout.ts";
-import { leadTarget } from "./retarget.ts";
+import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
 import { finding, refusal } from "../decision.ts";
 import { RelayFacts } from "./outbox.ts";
@@ -52,7 +52,7 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
       const prepared = yield* runtime.prepare(binding, command, model, commandId);
       const record = model.constellations.get(command.constellationId);
 
-      const target = yield* leadTargeted(prepared, record, model, command);
+      const target = yield* leadTargeted(prepared, record, model, command, binding);
 
       if (target !== null) return target;
 
@@ -147,13 +147,14 @@ const leadTargeted = Effect.fnUntraced(function* (
   prepared: ConstellationPreparation,
   record: import("../../store/constellation.ts").ConstellationRecord | undefined,
   model: import("../../store/model.ts").ReadModel,
-  command: import("@polaris/protocol").ConstellationCommand
+  command: import("@polaris/protocol").ConstellationCommand,
+  binding: import("../../engine/constellation.inputs.ts").ConstellationBinding
 ) {
   if (Predicate.isTagged(command, "Plan") && command.start !== undefined && record === undefined)
     return { ...prepared, leadBranch: yield* startBranch(model, command.start.leadSessionId) };
 
   if (record !== undefined && Predicate.isTagged(command, "Retarget"))
-    return { ...prepared, leadTarget: yield* retargeted(record, model, command) };
+    return { ...prepared, leadTarget: yield* retargeted(record, model, command, binding) };
 
   return null;
 });
@@ -162,20 +163,23 @@ const leadTargeted = Effect.fnUntraced(function* (
 const retargeted = Effect.fnUntraced(function* (
   record: import("../../store/constellation.ts").ConstellationRecord,
   model: import("../../store/model.ts").ReadModel,
-  command: Extract<import("@polaris/protocol").ConstellationCommand, { _tag: "Retarget" }>
+  command: Extract<import("@polaris/protocol").ConstellationCommand, { _tag: "Retarget" }>,
+  binding: import("../../engine/constellation.inputs.ts").ConstellationBinding
 ) {
   const refuse = (e: import("@polaris/protocol").ConstellationTransferError) =>
     refusal(record, [finding(e.code, e.message, e.fix ?? "Check the repository, then retry.")]);
 
-  const leadPath = leadPathOf(
-    record.graph,
-    model.sessions.get(record.graph.leadSessionId)?.session.cwd
-  );
+  // The Lead's own checkout is the one its session started in, whatever was retargeted since.
+  const started = model.sessions.get(record.graph.leadSessionId)?.session.cwd;
+  const leadPath = leadPathOf(record.graph, started);
 
   if (leadPath === undefined)
     return yield* refuse(transferError("E-LEAD", "The Lead checkout is unavailable"));
 
-  const target = yield* gitOperation(() => leadTarget(record.graph, leadPath, command)).pipe(
+  const by: RetargetCaller =
+    binding.kind === "user" ? { kind: "user" } : { kind: "lead", checkout: started };
+
+  const target = yield* gitOperation(() => leadTarget(record.graph, leadPath, command, by)).pipe(
     Effect.mapError(refuse)
   );
 

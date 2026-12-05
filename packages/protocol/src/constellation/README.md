@@ -75,7 +75,8 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   `branch`, a `checkout` of the Lead's repository, or both, recorded as `LeadTargetChanged`
   (capability `constellation.retarget`) with the accepted Tasks the new branch lacks. Refused
   with the fix on a missing branch (`E-RETARGET-BRANCH`), a path that isn't a checkout of the
-  repository (`E-RETARGET-CHECKOUT`), a detached checkout named alone (`E-RETARGET-DETACHED`)
+  repository, is a Polaris-managed worktree, or, for the Lead, isn't the checkout its session
+  started in (`E-RETARGET-CHECKOUT`; any other checkout needs the user's binding), a detached checkout named alone (`E-RETARGET-DETACHED`)
   or a branch another checkout holds (`E-LEAD-BRANCH-BUSY`). ADR 0099.
 - `constellation.worker.{claim,ask,progress,propose,message}`: the current Attempt
   ID and operation data. No revision is required; the binding must belong to its

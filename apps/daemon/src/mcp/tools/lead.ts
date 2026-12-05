@@ -189,7 +189,7 @@ export const leadTools = (
   ),
   define(
     "retarget",
-    "Change where later Accepts merge: branch (an existing branch), checkout (the absolute path of a checkout of this repository), or both; a checkout alone takes the branch it is on. Use it when the Constellation started on the wrong branch, or to get past E-LEAD-DIRTY or E-LEAD-BRANCH-BUSY without touching another's work. Work accepted before stays on the old branch; the result names any the new branch lacks. Never moves, stashes or commits anything itself.",
+    "Change where later Accepts merge: branch (an existing branch; Polaris merges in its own worktree when no checkout of yours holds it), checkout (only the checkout you started in, as an absolute path; another checkout is the user's to name), or both; a checkout alone takes the branch it is on. Use it when the Constellation started on the wrong branch, or to get past E-LEAD-DIRTY or E-LEAD-BRANCH-BUSY without touching another's work. Work accepted before stays on the old branch; the result names any the new branch lacks. Never moves, stashes or commits anything itself.",
     Schema.Struct({
       branch: Schema.optionalKey(Schema.NonEmptyString),
       checkout: Schema.optionalKey(Schema.NonEmptyString),

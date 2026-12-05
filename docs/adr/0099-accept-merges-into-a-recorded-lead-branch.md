@@ -49,7 +49,7 @@ there; and when that checkout was dirty, `E-LEAD-DIRTY`'s fix said "commit or st
 Lead stashed the owner's edit.
 
 The Lead or the user can now retarget (`ConstellationCommand.Retarget`, the Lead's `retarget`
-tool): a `branch`, a `checkout`, or both.
+tool): a `branch`, a `checkout`, or both. No Desktop App control sends it for the user yet.
 
 - `branch` must exist. It becomes the lead branch; Accept finds its checkout as before.
 - `checkout` must be a worktree of the Lead's repository, given by absolute path. It is
@@ -58,10 +58,16 @@ tool): a `branch`, a `checkout`, or both.
   and worktree cleanup. Alone, it takes the branch it is on (`E-RETARGET-DETACHED` when none).
   A worktree Polaris manages (`<checkout>.worktrees/<Constellation>/…`: a Task's, or any
   Constellation's lead worktree) is refused as a checkout (`E-RETARGET-CHECKOUT`).
+- **Authority.** The Lead may retarget the branch freely: Polaris then merges in its own
+  worktree for that branch. The Lead may retarget the checkout only to its own session's, the
+  one it started in. Any other checkout needs the user's binding; the Lead is refused with
+  `E-RETARGET-CHECKOUT`, whose fix is to retarget the branch instead or ask the user. The
+  incident was a Lead merging into a working copy that wasn't its own, so a Lead alone never
+  points Accepts at one.
 - A branch held by a checkout other than the target is refused at the retarget
-  (`E-LEAD-BRANCH-BUSY`), so the refusal doesn't wait for the next Accept. Its fix names that
-  checkout only as the Lead's own or one the user said to merge into; a Polaris-managed holder
-  gets no such offer.
+  (`E-LEAD-BRANCH-BUSY`), so the refusal doesn't wait for the next Accept. Its fix offers that
+  checkout only to the user or to the Lead that started in it; a Polaris-managed holder gets
+  no such offer.
 
 The runtime's preparation reads git (`constellation/transfers/retarget.ts`) and the pure
 decider records `LeadTargetChanged` (capability `constellation.retarget`); the same target
