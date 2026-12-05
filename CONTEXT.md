@@ -37,6 +37,14 @@ _Avoid_: Admin, owner access, trusted device, pairing (that is an Extension's)
 A service that a Host's Daemon and the user's Linked Devices both reach out to, so a phone can reach a Host on another network; it carries their end-to-end encrypted traffic and wakes the phone for notifications, and can read neither.
 _Avoid_: Proxy, tunnel, server
 
+**Polaris Gateway**:
+A service that serves the Polaris MCP to Remote Agents over the internet and reaches the user's Hosts through the Polaris Relay; unlike the relay, it reads what passes through it. Polaris Cloud runs one, and anyone can run their own.
+_Avoid_: Remote MCP, MCP proxy, bridge
+
+**Remote Agent**:
+An agent running outside all of the user's Hosts, such as a cloud agent, that reaches them through the Polaris Gateway as the user's Account and acts only on Hosts where the user turned Remote Agents on, under the Grant chosen there.
+_Avoid_: Extension (that is a program on the SDK), cloud session, external agent
+
 **Extension**:
 A program outside Polaris, written by the user or a third party, that reads and drives Daemons through the published SDK, such as a Raycast extension or a smart-glasses app; it can do only what the user allowed it.
 _Avoid_: Plugin (that is a Harness's), add-on, integration
@@ -58,7 +66,7 @@ The settings one Client keeps for itself on its device, such as theme, density, 
 _Avoid_: Preferences, app settings (unqualified)
 
 **Remote Access**:
-A Host the user has made reachable from their other devices, over Tailscale (for Extensions) or the Polaris Relay (for Linked Devices); each route is off until the user turns it on.
+A Host the user has made reachable from their other devices, over Tailscale (for Extensions), the Polaris Relay (for Linked Devices) or the Polaris Gateway (for Remote Agents); each route is off until the user turns it on.
 _Avoid_: Port forwarding, tunnel
 
 **Connection State**:
@@ -130,7 +138,7 @@ One durable conversation with one Harness in one Workspace, as supervised by Pol
 _Avoid_: Thread, chat, run
 
 **Starter**:
-Who started an Agent Session: the user, another Agent Session, an Extension, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget.
+Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget.
 _Avoid_: Origin (that is the session that wrote code), parent (that is a Subagent's or a Task's), creator, requester
 
 **Worktree**:
@@ -149,7 +157,7 @@ One use of a tool by an Agent Session within a Turn: a built-in tool, an MCP ser
 _Avoid_: Activity, step, action
 
 **Polaris MCP**:
-The tools a Daemon gives every Agent Session it runs: history, Constellations, Data, Traces, Visualizations and the rest. Each Agent Session reaches its Host's Polaris MCP only.
+The tools a Daemon gives every Agent Session it runs: history, Constellations, Data, Traces, Visualizations and the rest. Each Agent Session reaches its Host's Polaris MCP only; Remote Agents reach a smaller catalog of it through the Polaris Gateway.
 _Avoid_: Polaris tools server, remote MCP
 
 **Docs MCP Server**:
@@ -302,7 +310,7 @@ The service an Account lives on, which vouches for its people's devices; Polaris
 _Avoid_: Backend, directory, auth server
 
 **Polaris Cloud**:
-The Account Server (`auth.polaris.lux.dev`) and Polaris Relay (`relay.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces either. Never the name of a plan.
+The Account Server (`auth.polaris.lux.dev`), Polaris Relay (`relay.polaris.lux.dev`) and Polaris Gateway (`mcp.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces any of them. Never the name of a plan.
 
 **Share**:
 One person's time-limited access to one Agent Session or one Constellation (shared through its Lead, never a single Worker) on someone else's Host, with its Grants; the owner can revoke it at any time.
