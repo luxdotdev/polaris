@@ -59,6 +59,8 @@ export interface SessionUi {
   readonly recall: Recallable | null;
   /** The open question card's progress, shared with the composer, which answers its question. */
   readonly question: { readonly requestId: string; readonly progress: QuestionProgress } | null;
+  /** The Turn whose fan-out suggestion the user closed (ENG-1138); null when none. */
+  readonly fanOutDismissed: string | null;
 }
 
 const EMPTY: SessionUi = {
@@ -77,6 +79,7 @@ const EMPTY: SessionUi = {
   outbox: [],
   recall: null,
   question: null,
+  fanOutDismissed: null,
 };
 
 type UiState = Readonly<Record<string, SessionUi>>;

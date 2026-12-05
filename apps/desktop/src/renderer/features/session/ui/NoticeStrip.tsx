@@ -18,6 +18,7 @@ import {
 } from "@polaris/ui";
 import { type ReactNode, useState } from "react";
 import { capacityReset } from "../../constellation/model/failure.ts";
+import { FanOutRow } from "../../constellation/ui/fanout.tsx";
 import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
 import { WELL } from "./marks.tsx";
@@ -41,6 +42,9 @@ export interface NoticeStripProps {
   readonly onCompact: (() => void) | null;
   readonly onDismissContext: (share: number) => void;
   readonly onSwitchModel: () => void;
+  /** The fan-out suggestion's "Plan constellation", and its close. */
+  readonly onPlanConstellation?: (() => void) | undefined;
+  readonly onDismissFanOut?: (() => void) | undefined;
 }
 
 const ROW = "gap-row-x pr-gap relative flex h-[42px] shrink-0 items-center pl-[18px]";
@@ -341,6 +345,16 @@ const NoticeRow = ({ notice, props, more }: RowProps) => {
       return <Context share={notice.share} props={props} more={more} />;
     case "limited":
       return <Limited resetsAt={notice.resetsAt} props={props} more={more} />;
+    case "fanout":
+      return (
+        <FanOutRow
+          subagents={notice.subagents}
+          className={ROW}
+          more={more}
+          onPlan={() => props.onPlanConstellation?.()}
+          onDismiss={() => props.onDismissFanOut?.()}
+        />
+      );
   }
 };
 

@@ -81,6 +81,10 @@ const SHOT_SCENES = new Map([
   ["subagent-stop", "subagents"],
   ["subagent-report", "subagents"],
   ["subagent-unable", "subagents-unstoppable"],
+  ["recall-steer", "steer-recall"],
+  ["recall-steer-gone", "steer-withdraw"],
+  ["fan-out-plan", "fan-out"],
+  ["constellation-menu", "fan-out"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -135,6 +139,19 @@ const subagentStop = (testId: string) => async (page: Page) => {
   await openCard(page, "working");
   await page.getByTestId("subagent-pane").getByTestId(testId).hover();
   await page.waitForTimeout(400);
+};
+
+/** ↑ on a steer still on its way (ENG-1136): taken in, labelled; withdrawn, its bubble gone. */
+const recallSteer = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  if (((await input.textContent()) ?? "").trim() === "") {
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+  }
+
+  await input.getByText("And drop the hover shadow").waitFor();
+  await page.waitForFunction(`!document.body.textContent.includes("Taking the steer back")`);
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -284,6 +301,24 @@ const openTranscriptShot = async (page: Page, scene: string) => {
   }
 };
 
+/** The fan-out suggestion's "Plan constellation": `/constellation` lands in the draft (ENG-1138). */
+const planFromFanOut = async (page: Page) => {
+  if ((await page.locator(".composer-chip").count()) === 0)
+    await page.getByTestId("fanout-plan").click();
+  await page.locator(".composer-chip").first().waitFor();
+};
+
+/** `/con` in the composer: the menu offers `/constellation` (ENG-1138). */
+const constellationMenu = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  await input.click();
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("/con");
+  await page.getByTestId("command-menu").waitFor();
+};
+
 /** Shots opened by one step. */
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["jump", scrollAway],
@@ -295,6 +330,10 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["subagent-stop", subagentStop("subagent-stop")],
   ["subagent-report", (page) => openCard(page, "completed")],
   ["subagent-unable", subagentStop("subagent-stop-unable")],
+  ["recall-steer", recallSteer],
+  ["recall-steer-gone", recallSteer],
+  ["fan-out-plan", planFromFanOut],
+  ["constellation-menu", constellationMenu],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */

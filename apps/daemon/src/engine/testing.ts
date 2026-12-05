@@ -38,6 +38,7 @@ import { tempDir as sharedTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT } from "./supervisor.start.ts";
+import { DEFAULT_INTERRUPT_GRACE } from "./runtime.ts";
 import { Engine, EngineConfig, type EngineSettings } from "./Engine.ts";
 
 // ── Harness ────────────────────────────────────────────────────────────────
@@ -70,6 +71,8 @@ export interface FakeDriver {
   readonly driver: HarnessDriver;
   readonly sessions: Array<FakeHarnessSession>;
   readonly latest: (sessionId: SessionId) => FakeHarnessSession | undefined;
+  /** With `sharedServer`: how often `restartServer` ran. */
+  readonly server: { restarts: number };
   /** With `follow`: what the terminal UI reports while the session is In Terminal. */
   readonly follow: {
     readonly emit: (sessionId: SessionId, ...events: ReadonlyArray<HarnessEvent>) => void;
@@ -117,6 +120,13 @@ export const makeFakeDriver = (
       session: FakeHarnessSession
     ) => ReadonlyArray<HarnessEvent>;
     readonly onInterrupt?: (session: FakeHarnessSession) => ReadonlyArray<HarnessEvent>;
+    /** How the interrupt call itself ends (default: at once); `Effect.never` is one that hangs. */
+    readonly interruptReply?: Effect.Effect<void, HarnessError>;
+    /**
+     * These sessions run on one server that closing a session doesn't stop, like Codex's
+     * app-server: `stopsOnClose` is false, and `restartServer` ends every open session.
+     */
+    readonly sharedServer?: (sessionId: SessionId) => boolean;
     /** Offer `terminalFollow`, like Claude's hooks. */
     readonly follow?: boolean;
     /** The Harness refuses each steer with this error, after recording it if `recorded`. */
@@ -128,7 +138,18 @@ export const makeFakeDriver = (
   } = {}
 ): FakeDriver => {
   const sessions: Array<FakeHarnessSession> = [];
-  const { recallSteer } = options;
+  const server = { restarts: 0 };
+  const serverQueues = new Set<Queue.Queue<HarnessEvent, Cause.Done>>();
+  const { recallSteer, sharedServer } = options;
+
+  /** The server goes away under every session on it: their event streams end. */
+  const restartServer = Effect.sync(() => {
+    server.restarts += 1;
+
+    for (const queue of serverQueues) Queue.endUnsafe(queue);
+    serverQueues.clear();
+  });
+
   const followQueues = new Map<SessionId, Queue.Queue<HarnessEvent, Cause.Done>>();
 
   const followQueue = (sessionId: SessionId) => {
@@ -154,7 +175,7 @@ export const makeFakeDriver = (
       }),
   };
 
-  const withoutFollow: HarnessDriver = {
+  const perSession: HarnessDriver = {
     kind,
     capabilities: {
       steer: options.steer ?? false,
@@ -176,6 +197,9 @@ export const makeFakeDriver = (
     open: (openOptions) =>
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
+        const shared = () => sharedServer?.(openOptions.sessionId) ?? false;
+
+        if (sharedServer !== undefined) serverQueues.add(queue);
 
         let activeTurn: TurnInput["turnId"] | null = null;
 
@@ -239,7 +263,8 @@ export const makeFakeDriver = (
           interrupt: Effect.sync(() => {
             session.interrupts++;
             session.emit(...(options.onInterrupt?.(session) ?? []));
-          }),
+          }).pipe(Effect.andThen(options.interruptReply ?? Effect.void)),
+          stopsOnClose: Effect.sync(() => !shared()),
           stopBackground: (taskIds) => Effect.sync(() => void session.stopped.push(...taskIds)),
           stopSubagent: (id) => Effect.sync(() => void session.stoppedSubagents.push(id)),
           backgroundCommand: (itemId) =>
@@ -254,6 +279,9 @@ export const makeFakeDriver = (
       }),
   };
 
+  const withoutFollow: HarnessDriver =
+    sharedServer === undefined ? perSession : { ...perSession, restartServer };
+
   const driver: HarnessDriver = options.follow
     ? { ...withoutFollow, terminalFollow }
     : withoutFollow;
@@ -261,6 +289,7 @@ export const makeFakeDriver = (
   return {
     driver,
     sessions,
+    server,
     latest: (sessionId) => sessions.filter((s) => s.options.sessionId === sessionId).at(-1),
     follow: {
       emit: (sessionId, ...events) => {
@@ -427,6 +456,8 @@ export const engineLayer = (options: {
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
+  /** Default: the Engine's own (5 seconds). */
+  readonly interruptGrace?: Duration.Input;
   readonly steerRecallTimeout?: Duration.Input;
   /** The auto-archive sweep is off unless a test sets this. */
   readonly autoArchiveSweepInterval?: Duration.Input;
@@ -456,6 +487,7 @@ export const engineLayer = (options: {
     checkpointSweepInterval: options.checkpointSweepInterval ?? null,
     resumeAtResetGrace: options.resumeAtResetGrace ?? Duration.zero,
     harnessStartTimeout: options.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
+    interruptGrace: options.interruptGrace ?? DEFAULT_INTERRUPT_GRACE,
     steerRecallTimeout: options.steerRecallTimeout ?? "3 seconds",
     autoArchiveSweepInterval: options.autoArchiveSweepInterval ?? null,
     autoArchiveSettingsPath:

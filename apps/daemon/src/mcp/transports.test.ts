@@ -5,12 +5,24 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Effect } from "effect";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Effect, Schema } from "effect";
 import { mcpHttp } from "./http.ts";
 import { McpTokens } from "./tokens.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, workerBinding } from "./testing.ts";
 import { attachConstellation } from "../harness/constellation/attachment.ts";
 import { claudeConstellationOptions } from "../harness/claude/constellation.ts";
+
+const Coded = Schema.Struct({
+  structuredContent: Schema.Struct({
+    findings: Schema.Array(Schema.Struct({ code: Schema.String })),
+  }),
+});
+
+const decodeCoded = Schema.decodeUnknownSync(Coded);
+
+/** The first finding's code on a tool result. */
+const codeOf = (result: typeof Coded.Type) => result.structuredContent.findings[0]?.code;
 
 const withServer = async (
   body: (origin: string, token: string, tokens: McpTokens["Service"]) => Promise<void>
@@ -60,10 +72,23 @@ test("Codex's stateless HTTP endpoint works with a real MCP client; revocation c
       });
 
       expect(denied.isError).toBe(true);
-      await Effect.runPromise(tokens.revokeAttempt(workerBinding.attemptId));
+      const missing = await client.callTool({ name: "dispatch", arguments: {} });
+
+      expect(missing.isError).toBe(true);
+      expect(codeOf(decodeCoded(missing))).toBe("E-NO-TOOL");
+      expect(JSON.stringify(missing.content)).toContain("claim");
+
+      await Effect.runPromise(tokens.revokeAttempt(workerBinding.attemptId, "sent-back"));
+      // A closed binding keeps its transport and says why, rather than a bare 401.
+      expect((await client.listTools()).tools).toEqual([]);
+
+      const late = await client.callTool({ name: "claim", arguments: {} });
+
+      expect(late.isError).toBe(true);
+      expect(codeOf(decodeCoded(late))).toBe("E-SENT-BACK");
       expect(
         (
-          await fetch(`${origin}/mcp/${token}`, {
+          await fetch(`${origin}/mcp/${"1".repeat(64)}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: "{}",
@@ -133,10 +158,21 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
             expect(
               (await client.callTool({ name: "progress", arguments: { note: "Ready" } })).isError
             ).not.toBe(true);
-            await Effect.runPromise(tokens.revokeAttempt(workerBinding.attemptId));
-            expect(
-              (await client.callTool({ name: "progress", arguments: { note: "Late" } })).isError
-            ).toBe(true);
+            const missing = await client.callTool({ name: "dispatch", arguments: {} });
+            expect(codeOf(decodeCoded(missing))).toBe("E-NO-TOOL");
+
+            let changed = 0;
+            client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+              changed += 1;
+            });
+            await Effect.runPromise(tokens.revokeAttempt(workerBinding.attemptId, "accepted"));
+
+            const late = await client.callTool({ name: "progress", arguments: { note: "Late" } });
+            expect(late.isError).toBe(true);
+            expect(codeOf(decodeCoded(late))).toBe("E-ACCEPTED");
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(changed).toBe(1);
+            expect((await client.listTools()).tools).toEqual([]);
           } finally {
             await client.close();
             await server.instance.close();

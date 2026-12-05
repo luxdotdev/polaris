@@ -69,11 +69,14 @@ for (const binding of bindings) {
 
                 if (McpBinding.isAnyOf(["Inspector"])(binding)) {
                   expect(listed).toBeUndefined();
-                  await Promise.resolve(
-                    expect(
-                      client.callTool({ name: "docs", arguments: { page: "agent-tools" } })
-                    ).rejects.toThrow("no such tool")
-                  );
+
+                  const refused = await client.callTool({
+                    name: "docs",
+                    arguments: { page: "agent-tools" },
+                  });
+
+                  expect(refused.isError).toBe(true);
+                  expect(JSON.stringify(refused.content)).toContain("E-NO-TOOL");
 
                   return;
                 }

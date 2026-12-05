@@ -11,7 +11,8 @@ import { Commands } from "../../../commands.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useUploads } from "../../attachments/index.ts";
-import { useLeadConstellation } from "../../constellation/hooks.ts";
+import { useLeadConstellation, useWorkerAttempt } from "../../constellation/hooks.ts";
+import { fanOut } from "../../constellation/model/fanout.ts";
 import { send } from "../dispatch.ts";
 import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
@@ -34,9 +35,11 @@ import type { OutboxActions } from "../outbox.ts";
 import {
   offeredReply,
   promptFor,
+  planDraft,
   sentMessages,
   shellDraft,
   useMentionSearch,
+  withConstellationEntry,
 } from "../../composer/index.ts";
 import { RotatingVerb, useWorkingVerbs } from "../verbs/index.ts";
 import { type ComposerCommands, DraftComposer } from "./DraftComposer.tsx";
@@ -113,11 +116,20 @@ const contextShare = (session: SessionData): number | null => {
     : usage.usedTokens / usage.windowTokens;
 };
 
+/** The latest Turn and how many Subagents it started, for the fan-out suggestion. */
+const latestFanOut = (turns: SessionModel["turns"]) => {
+  const latest = turns.at(-1);
+
+  return latest === undefined ? null : { id: latest.turn.id, subagents: latest.subagents.length };
+};
+
 export const SessionComposer = (props: SessionComposerProps) => {
   const { hostKey, uiKey, harness, session, model } = props;
   const host = useHost(hostKey);
   const ui = useSessionUi(uiKey);
   const lead = useLeadConstellation(hostKey, session.id) !== null;
+  const worker = useWorkerAttempt(hostKey, session.id) !== null;
+  const [planFocus, setPlanFocus] = useState(0);
   const lastTurn = model.turns.at(-1)?.turn ?? null;
   const isWorking = lastTurn?.status === "working";
   const elapsed = useElapsed(lastTurn?.startedAt ?? null, isWorking);
@@ -150,17 +162,24 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const shared = useSharedQueue(hostKey, session.id, model);
 
   const recall = useRecall(
-    { hostKey, uiKey, sessionId: session.id, model, viewer: shared.viewer },
+    {
+      hostKey,
+      uiKey,
+      sessionId: session.id,
+      model,
+      viewer: shared.viewer,
+      steers: hasCapability(host, "session.recall-steer"),
+    },
     ui.recall,
     ui.outbox
   );
 
   // Scans every Turn, so it runs on ↑/↓ against the latest render's Turns, not on each frame.
-  // While ↑ holds a queued message, ↑/↓ only move the caret.
+  // While ↑ holds a message, ↑/↓ only move the caret.
   const history = () => (ui.recall === null ? sentHistory(model.turns, chrome) : []);
   const fastAvailable = session.harness === "codex" && hasCapability(host, "session.service-tier");
 
-  const commands: ComposerCommands = useComposerCommands({
+  const listed: ComposerCommands = useComposerCommands({
     hostKey,
     workspaceId: session.workspaceId,
     harness: session.harness,
@@ -168,6 +187,14 @@ export const SessionComposer = (props: SessionComposerProps) => {
     openModels: () => setPickerOpen(true),
     toggleFast: change.fast(fastAvailable),
   });
+
+  // Trust never gates a Constellation: the Host running them is enough (ENG-1138).
+  const constellations = hasCapability(host, "constellation") && !worker;
+
+  const commands: ComposerCommands = {
+    ...listed,
+    options: withConstellationEntry(listed.options, constellations),
+  };
 
   const shownCwd = tildePath(session.cwd, host?.status.host?.homeDir ?? null);
   const mentions = useMentionSearch(hostKey, session.cwd, hasCapability(host, "files.search"));
@@ -298,6 +325,19 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const roster = subagentRoster(model.turns);
   const picker = useSubagentPicker(uiKey, roster, harness);
 
+  const fanned = fanOut({
+    turn: latestFanOut(model.turns),
+    inConstellation: lead || worker,
+    available: constellations,
+    dismissedTurn: ui.fanOutDismissed,
+    planning: ui.draft.trimStart().startsWith("/constellation"),
+  });
+
+  const planConstellation = () => {
+    patchSessionUi(uiKey, (u) => ({ draft: planDraft(u.draft) }));
+    setPlanFocus((n) => n + 1);
+  };
+
   const strip = (
     <>
       <NoticeStrip
@@ -312,12 +352,17 @@ export const SessionComposer = (props: SessionComposerProps) => {
           limited: session.state === "limited",
           resetsAt: session.limitResetsAt ?? null,
           subagents: roster.rows,
+          fanOut: fanned?.subagents ?? null,
         })}
         working={working}
         onUnqueue={props.outbox.edit}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
         onSwitchModel={() => setPickerOpen(true)}
+        onPlanConstellation={planConstellation}
+        onDismissFanOut={() =>
+          patchSessionUi(uiKey, () => ({ fanOutDismissed: fanned?.turnId ?? null }))
+        }
       />
       {shared.view}
     </>
@@ -328,7 +373,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       className="px-panel pb-panel"
       harness={harness}
       typeToFocus
-      focusKey={picker.focusKey}
+      focusKey={planFocus === 0 ? picker.focusKey : (picker.focusKey ?? 0) + planFocus}
       notice={picker.view}
       picker={
         <>

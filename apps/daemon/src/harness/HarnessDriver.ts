@@ -259,6 +259,12 @@ export interface HarnessSession {
    */
   readonly recallSteer?: ((steerId: string) => Effect.Effect<boolean, HarnessError>) | undefined;
   readonly interrupt: Effect.Effect<void, HarnessError>;
+  /**
+   * Whether closing this session ends its work. Absent: yes, the Harness is its own process.
+   * False on a shared server that would keep running the Turn: the Engine then keeps the Turn
+   * working (`InterruptUnconfirmed`) instead of reporting a stop it can't make.
+   */
+  readonly stopsOnClose?: Effect.Effect<boolean>;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */
   readonly stopBackground?: (taskIds: ReadonlyArray<string>) => Effect.Effect<void, HarnessError>;
   /**
@@ -351,6 +357,12 @@ export interface HarnessDriver {
    * effects; absent when it offers none Polaris can run.
    */
   readonly listCommands?: (cwd: string) => Effect.Effect<ReadonlyArray<SlashCommand>, HarnessError>;
+  /**
+   * Restart the server this driver's sessions share (`Interrupt { force }`): the only way to stop
+   * a Turn the server won't interrupt. Every session on it loses its Harness and resumes from
+   * its cursor on its next Turn. Absent where each session is its own process.
+   */
+  readonly restartServer?: Effect.Effect<void, HarnessError>;
   /** Starts or resumes a Harness session. Closing the scope stops it (the session goes Dormant). */
   readonly open: (options: OpenOptions) => Effect.Effect<HarnessSession, HarnessError, Scope.Scope>;
 }

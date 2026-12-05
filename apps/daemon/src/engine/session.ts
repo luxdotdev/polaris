@@ -36,6 +36,7 @@ import {
   type SessionInput,
 } from "./session.inputs.ts";
 import { interruptedSetup, setupChanged } from "./session.setup.ts";
+import { interruptExpired, interruptRequested, interruptUnattended } from "./session.interrupt.ts";
 import { acceptTurns, lastIsAccepted } from "./session.accept.ts";
 import { endBackgroundWork, subagentEnded, subagentStarted } from "./session.subagents.ts";
 import {
@@ -47,7 +48,7 @@ import {
   resolvedApproval,
   canRequestDataApproval,
 } from "./session.approvals.ts";
-import { endTurn, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
+import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem, turnEndState } from "./session.failure.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
@@ -82,7 +83,12 @@ const continueTurn = ({ context }: { context: Context }, enq: Enqueue) => {
   }
 
   // The same Turn resumes: back to working, keeping its before-checkpoint.
-  const turn = patchTurn(last, { status: "working", endedAt: null });
+  const turn = patchTurn(last, {
+    status: "working",
+    endedAt: null,
+    interruptRequestedAt: null,
+    interruptUnconfirmedAt: null,
+  });
 
   return settle(enq, record, [DomainEvent.cases.TurnStarted.make({ turn })], {
     state: record.session.state === "idle" ? "working" : "starting",
@@ -222,35 +228,12 @@ const recover = (record: SessionRecord, event: RecoverInput, enq: Enqueue) => {
 
   return settle(enq, record, events, {
     state: "dormant",
-    reason: stoppedFor === "restart" ? "daemon-restart" : "daemon-upgrade",
+    reason: RECOVERY_DORMANT[stoppedFor],
   });
 };
 
 /** Taken, with no change: a state that returns it stops the event from bubbling to the defaults. */
 const ignore = () => HANDLED;
-
-/** Interrupt with no Harness running the Turn: end it here (and go Dormant, `withState`). */
-const interruptUnattended = (
-  record: SessionRecord,
-  at: string,
-  enq: Enqueue,
-  withState: boolean
-) => {
-  const turn = workingTurn(record);
-
-  if (turn === undefined) return undefined;
-
-  return settle(
-    enq,
-    record,
-    [
-      ...endBackgroundWork(record, at),
-      ...withdrawPending(record, "daemon", "Interrupted"),
-      endTurn(turn, "interrupted", at),
-    ],
-    withState ? { state: "dormant" } : undefined
-  );
-};
 
 /**
  * Archive, in every state but Archived: refused while a Turn is in flight
@@ -373,9 +356,7 @@ export const sessionMachine = createMachine({
       reject(enq, subagentStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
       reject(enq, commandBackgroundRefusal(need(context), event)),
-    "turn.interrupt": ({ context }, enq) => {
-      if (workingTurn(need(context)) === undefined) reject(enq, "there is no Turn in flight");
-    },
+    "turn.interrupt": ({ context, event }, enq) => interruptRequested(need(context), event, enq),
     "approval.respond": ({ context, event }, enq) => {
       const record = need(context);
 
@@ -512,6 +493,8 @@ export const sessionMachine = createMachine({
     },
     "turn.interruptUnattended": ({ context, event }, enq) =>
       interruptUnattended(need(context), event.at, enq, true),
+    "turn.interruptExpired": ({ context, event }, enq) =>
+      interruptExpired(need(context), event, enq, true),
     "daemon.recover": ({ context, event }, enq) => recover(need(context), event, enq),
   },
   states: {
@@ -753,6 +736,8 @@ export const sessionMachine = createMachine({
         // Only Unarchive leaves Archived.
         "turn.interruptUnattended": ({ context, event }, enq) =>
           interruptUnattended(need(context), event.at, enq, false),
+        "turn.interruptExpired": ({ context, event }, enq) =>
+          interruptExpired(need(context), event, enq, false),
         // Nothing to recover, except in logs from before Archive refused a Turn in flight:
         // close what such a session left open, and keep it Archived.
         "daemon.recover": ({ context, event }, enq) => {

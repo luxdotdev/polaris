@@ -33,6 +33,13 @@ export interface OpenCodeServer {
   readonly passwordFile: string;
   /** Whether a server is running now (for tests and the bench). */
   readonly running: Effect.Effect<boolean>;
+  /** Whether one lease holds the server: releasing it stops the server and all its work. */
+  readonly sole: Effect.Effect<boolean>;
+  /**
+   * Stops the running server under its leases, with every session on it; the next lease starts
+   * a new one. The only way to stop a Turn the server won't interrupt.
+   */
+  readonly restart: Effect.Effect<void, HarnessError>;
 }
 
 export interface ServerOptions {
@@ -248,5 +255,7 @@ export const acquireServer = (
       lease: Effect.acquireRelease(acquire, release).pipe(Effect.map((entry) => entry.handle)),
       passwordFile,
       running: Effect.sync(() => running !== null),
+      sole: Effect.sync(() => running !== null && running.leases === 1),
+      restart: lock.withPermits(1)(stop),
     } satisfies OpenCodeServer;
   });

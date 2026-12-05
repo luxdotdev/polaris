@@ -8,6 +8,7 @@ import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Duration, Effect, Option, Predicate, Schedule, Schema } from "effect";
 import type { SessionId } from "@polaris/protocol";
 import type { McpBinding } from "./binding.ts";
+import { closedResult, missingToolFinding, type Revocation, revokedFinding } from "./revocation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Notifier, notifier, type SessionTools, sessionTools } from "./sessions/index.ts";
 import {
@@ -74,8 +75,21 @@ const protocolVersion = "2025-11-25";
 const rpcError = (id: string | number | null, code: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 
+/** A live binding, or the reason a known token's binding closed (ENG-1149). */
+type Caller = McpBinding | Revocation;
+
+const catalogFor = (
+  caller: Caller,
+  commands: ConstellationCommands,
+  started: LeadStarted,
+  options: CatalogOptions
+) =>
+  Predicate.isString(caller)
+    ? Promise.resolve([])
+    : availableConstellationTools(caller, commands, started, options);
+
 const responseFor = async (
-  binding: McpBinding,
+  caller: Caller,
   message: typeof Message.Type,
   commands: ConstellationCommands,
   started: LeadStarted,
@@ -111,7 +125,7 @@ const responseFor = async (
       return result({});
     case "tools/list":
       return result({
-        tools: (await availableConstellationTools(binding, commands, started, options)).map(
+        tools: (await catalogFor(caller, commands, started, options)).map(
           ({ name, description, inputSchema, annotations }) => ({
             name,
             description,
@@ -125,11 +139,20 @@ const responseFor = async (
 
       if (Option.isNone(params)) return rpcError(id, -32602, "Invalid tool call parameters");
 
-      const tool = (await availableConstellationTools(binding, commands, started, options)).find(
-        (item) => item.name === params.value.name
-      );
+      const tools = await catalogFor(caller, commands, started, options);
+      const tool = tools.find((item) => item.name === params.value.name);
 
-      if (tool === undefined) return rpcError(id, -32602, "This binding has no such tool");
+      if (tool === undefined)
+        return result(
+          closedResult(
+            Predicate.isString(caller)
+              ? revokedFinding(caller)
+              : missingToolFinding(
+                  params.value.name,
+                  tools.map((item) => item.name)
+                )
+          )
+        );
 
       return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
     }
@@ -388,7 +411,16 @@ export const mcpHttp = (
           const binding =
             token === undefined ? null : await Effect.runPromise(tokens.authenticate(token));
 
-          if (binding === null) return new Response(null, { status: 401 });
+          // A closed binding still answers, with why, so its Harness keeps the transport.
+          const caller: Caller | null =
+            binding ??
+            (token === undefined
+              ? null
+              : await Effect.runPromise(
+                  tokens.revocation(token).pipe(Effect.orElseSucceed(() => null))
+                ));
+
+          if (caller === null) return new Response(null, { status: 401 });
 
           if (request.method !== "POST")
             return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -426,7 +458,7 @@ export const mcpHttp = (
           return answer(
             () =>
               responseFor(
-                binding,
+                caller,
                 message.value,
                 commands,
                 started,

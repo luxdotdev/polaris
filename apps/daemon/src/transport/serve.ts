@@ -387,6 +387,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.queued-turns",
   "session.background-command-failed",
   "session.stop-subagent",
+  "session.interrupt-requested",
   "session.compaction",
   "session.notify",
   "session.grants",

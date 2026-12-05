@@ -3,7 +3,7 @@
  * Daemon's reason ("interrupt the Turn in flight before archiving"), which is
  * what the user reads; it's shown as a Polaris toast unless the caller shows it.
  */
-import type { Command, SessionId, SubagentId } from "@polaris/protocol";
+import type { Command, CommandId, SessionId, SteerRecall, SubagentId } from "@polaris/protocol";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import type { IpcError } from "../../../shared/api.ts";
@@ -15,13 +15,20 @@ import { actionTraces, selfTraces } from "../selfTraces/index.ts";
 import { userAccess } from "../userAccess/store.ts";
 import { BACKGROUND_FAILED_TITLE } from "./model/backgroundFailures.ts";
 
-export type Sent = { readonly ok: true } | { readonly ok: false; readonly error: IpcError };
+export type Sent =
+  /** `recall`: a `RecallSteer`'s answer, absent for other commands or when it's gone. */
+  | { readonly ok: true; readonly recall?: SteerRecall }
+  | { readonly ok: false; readonly error: IpcError };
 
 /**
  * While Self-Traces are on, a command (a Turn from the composer) has a Span, in its action's Trace.
  * A command carrying a Model the account can't run is refused here, unsent (`harness/sendGate.ts`).
  */
-export const dispatch = async (hostKey: string, command: Command): Promise<Sent> => {
+export const dispatch = async (
+  hostKey: string,
+  command: Command,
+  commandId: CommandId = newCommandId()
+): Promise<Sent> => {
   const checking = modelRefusal(hostKey, command);
   const denied = checking === null ? null : await checking;
 
@@ -36,14 +43,18 @@ export const dispatch = async (hostKey: string, command: Command): Promise<Sent>
 
   const result = await polaris().request(
     "dispatch",
-    { hostKey, commandId: newCommandId(), command },
+    { hostKey, commandId, command },
     span === null || span === undefined ? undefined : { trace: span.trace }
   );
 
   span?.end(result.ok ? undefined : result.error.message);
   action?.settle();
 
-  return result.ok ? { ok: true } : { ok: false, error: result.error };
+  if (!result.ok) return { ok: false, error: result.error };
+
+  const recall = result.value?.recall;
+
+  return recall === undefined ? { ok: true } : { ok: true, recall };
 };
 
 /** The user gate's refusal (ADR 0114): whether this desktop app is waiting, and who allows it. */

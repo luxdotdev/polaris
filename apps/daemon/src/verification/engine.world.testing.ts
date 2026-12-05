@@ -28,6 +28,7 @@ import {
 import {
   Cause,
   Deferred,
+  type Duration,
   Effect,
   Exit,
   Fiber,
@@ -40,6 +41,7 @@ import {
   Stream,
 } from "effect";
 import { Engine } from "../engine/Engine.ts";
+import { DEFAULT_INTERRUPT_GRACE } from "../engine/runtime.ts";
 import {
   engineLayer,
   type FakeDriver,
@@ -64,7 +66,11 @@ import {
 /** What the runs reached, printed with POLARIS_PBT_STATS=1. */
 
 /** The Clients here are current: they decode every event, Review's included. */
-const ANNOUNCED: ReadonlyArray<Capability> = ["session.accept", "review.checkouts"];
+const ANNOUNCED: ReadonlyArray<Capability> = [
+  "session.accept",
+  "review.checkouts",
+  "session.interrupt-requested",
+];
 
 export const reached = {
   commands: 0,
@@ -83,6 +89,11 @@ export const reached = {
   crashes: 0,
   crashesMidBurst: 0,
   interruptedByRestart: 0,
+  stopsRequested: 0,
+  stopsConfirmed: 0,
+  stopsExpired: 0,
+  stopsStuck: 0,
+  stopsForced: 0,
   feedSnapshots: 0,
   feedDrops: 0,
   feedDefects: 0,
@@ -260,6 +271,8 @@ const answerOf = (
 export interface WorldFakes {
   readonly fakes: Fakes;
   readonly newDriver: () => FakeDriver;
+  /** Default: the Engine's own. Short where a fake Harness leaves a Stop unanswered. */
+  readonly interruptGrace?: Duration.Input;
 }
 
 export class World {
@@ -315,6 +328,7 @@ export class World {
         fakes: this.fakes,
         drivers: [this.driver],
         subscriberCapacity: this.capacity,
+        interruptGrace: this.deps.interruptGrace ?? DEFAULT_INTERRUPT_GRACE,
       })
     );
     // Building the layer runs recovery before anything else can happen.

@@ -18,7 +18,7 @@ const turn = (status: Turn["status"], endedAt: string | null) =>
     endedAt,
   });
 
-const cells = (csv: string) => csv.trim().split("\r\n")[1];
+const cells = (csv: string) => csv.trim().split("\r\n")[1] ?? "";
 
 test("an interrupted Turn with a recorded request has its time to stop", () => {
   // ENG-1131's `interruptRequestedAt`, as a Turn will carry it once that lands.

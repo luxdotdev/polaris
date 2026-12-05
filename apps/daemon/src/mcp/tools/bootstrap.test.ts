@@ -157,7 +157,7 @@ for (const kind of ["codex", "claude"] as const) {
             expect(yield* tokens.authenticate(token)).toBeNull();
             expect(
               (yield* Effect.promise(() => status.call({}))).structuredContent?.findings?.[0]?.code
-            ).toBe("E-REVOKED");
+            ).toBe("E-SESSION-ARCHIVED");
 
             const rows = yield* store.readConstellationEvents({
               constellationId: CID,

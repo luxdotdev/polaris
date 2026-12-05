@@ -119,6 +119,10 @@ export interface View {
   readonly pending: Set<string>;
   /** The index of the last accepted Turn (its position in `order`). */
   accepted: number | null;
+  /** A Stop was recorded for the latest Turn's current run (`Turn.interruptRequestedAt`). */
+  stopAsked: boolean;
+  /** That Stop's grace ran out with the Turn still in flight (`Turn.interruptUnconfirmedAt`). */
+  stuck: boolean;
 }
 
 const applyToView = (v: View, e: AEvent) => {
@@ -126,8 +130,16 @@ const applyToView = (v: View, e: AEvent) => {
     case "SessionStateChanged":
       v.state = e.state!;
       break;
+    case "InterruptRequested":
+      v.stopAsked = true;
+      break;
+    case "InterruptUnconfirmed":
+      v.stuck = true;
+      break;
     case "TurnStarted":
       v.autonomous = e.autonomous === true;
+      v.stopAsked = false;
+      v.stuck = false;
     case "TurnEnded":
       if (!v.turns.has(e.turnId!)) v.order.push(e.turnId!);
       v.turns.set(e.turnId!, e.status!);
@@ -161,6 +173,8 @@ export const fold = (log: ReadonlyArray<AEvent>, upTo = log.length): Map<string,
         order: [],
         pending: new Set(),
         accepted: null,
+        stopAsked: false,
+        stuck: false,
       });
       continue;
     }
@@ -229,6 +243,18 @@ const decideArchive = (v: View): Reference => {
   return [...[...v.pending].map((r) => `withdrawn:${r}:daemon`), "state:archived"];
 };
 
+/**
+ * Stop is recorded once for the Turn in flight; again while it is pending, nothing. A forced
+ * Stop records nothing either, and is only for a Turn that didn't stop.
+ */
+const decideInterrupt = (v: View, force: boolean): Reference => {
+  if (workingTurnOf(v) === undefined) return "reject";
+
+  if (force) return v.stuck ? [] : "reject";
+
+  return v.stopAsked ? [] : ["InterruptRequested"];
+};
+
 export const referenceDecide = (v: View, command: Command, device: string): Reference =>
   Command.matchOrElse<Reference>(
     command,
@@ -238,7 +264,7 @@ export const referenceDecide = (v: View, command: Command, device: string): Refe
       Continue: () => decideAfter(v, "interrupted"),
       Retry: () => decideAfter(v, "failed"),
       RespondToApproval: (c) => decideRespond(v, c.requestId, device),
-      Interrupt: () => (workingTurnOf(v) === undefined ? "reject" : []),
+      Interrupt: (c) => decideInterrupt(v, c.force === true),
       // It commits nothing: the answer rides the ack. Refused where no steer can be waiting.
       RecallSteer: () =>
         workingTurnOf(v) === undefined || v.state === "in-terminal" ? "reject" : [],

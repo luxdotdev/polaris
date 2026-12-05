@@ -871,6 +871,8 @@ export const openSession = (
               } satisfies P.ClientParams["turn/interrupt"])
               .pipe(Effect.asVoid)
       ),
+      // Closing only unsubscribes: app-server has no request that ends one thread (README.md).
+      stopsOnClose: Effect.succeed(false),
       respond: (requestId, decision) =>
         Effect.gen(function* () {
           const request = pending.get(requestId);

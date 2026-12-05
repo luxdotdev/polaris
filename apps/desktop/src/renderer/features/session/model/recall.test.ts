@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Actor, PersonId, QueuedTurn, ShareId, TurnId } from "@polaris/protocol";
+import { Actor, CommandId, PersonId, QueuedTurn, ShareId, TurnId } from "@polaris/protocol";
 import { at, sessionId } from "../../../store/fixtures.testing.ts";
 import { nextQueued, type Outgoing, queuedOutgoing, steerOutgoing } from "./outbox.ts";
 import type { QueueViewer } from "./queue.ts";
@@ -30,8 +30,9 @@ const OWNER: QueueViewer = { kind: "owner" };
 const texts = (
   outbox: ReadonlyArray<Outgoing>,
   viewer: QueueViewer = OWNER,
-  turns: Array<QueuedTurn> = []
-) => recallables({ outbox, queued: turns, viewer }).map((r) => `${r.kind}:${r.text}`);
+  turns: Array<QueuedTurn> = [],
+  steers = false
+) => recallables({ outbox, queued: turns, viewer, steers }).map((r) => `${r.kind}:${r.text}`);
 
 describe("what ↑ in an empty composer takes back (ENG-1134)", () => {
   test("waiting follow-ups, newest first; not ones sending, failed, steers or shell commands", () => {
@@ -83,7 +84,13 @@ describe("the held message", () => {
 
   test("it lets go once it left the queue (started, or cancelled elsewhere)", () => {
     const turn = { kind: "queued-turn", id: TurnId.make("q1"), text: "x" } as const;
-    const list = recallables({ outbox: [], queued: [queued("q1", owner)], viewer: OWNER });
+
+    const list = recallables({
+      outbox: [],
+      queued: [queued("q1", owner)],
+      viewer: OWNER,
+      steers: false,
+    });
 
     expect(stillWaiting(turn, list)).toMatchObject({ id: "q1", text: "prompt q1" });
     expect(stillWaiting(turn, [])).toBeNull();
@@ -95,5 +102,32 @@ describe("the held message", () => {
 
     expect(nextQueued([first, second], first.id)).toBe(second);
     expect(nextQueued([second], second.id)).toBeNull();
+  });
+});
+
+describe("↑ takes back a steer too, where the Host can (ENG-1136)", () => {
+  const sentSteer = (text: string): Outgoing => ({
+    ...steerOutgoing([], "t0", text),
+    status: "sent",
+    commandId: CommandId.make(`cmd-${text}`),
+  });
+
+  test("a steer the Daemon took comes back in the outbox's order, with the commandId it sent", () => {
+    const outbox = [queuedOutgoing("follow-up", []), sentSteer("use tabs")];
+
+    expect(texts(outbox, OWNER, [], true)).toEqual(["steer:use tabs", "outbox:follow-up"]);
+    expect(recallables({ outbox, queued: [], viewer: OWNER, steers: true })[0]).toMatchObject({
+      kind: "steer",
+      commandId: "cmd-use tabs",
+      answer: "asking",
+    });
+  });
+
+  test("not on a Host without RecallSteer, nor a steer still sending or failed", () => {
+    const sending: Outgoing = { ...sentSteer("sending"), status: "sending" };
+    const failed: Outgoing = { ...sentSteer("failed"), status: "failed" };
+
+    expect(texts([sentSteer("use tabs")])).toEqual([]);
+    expect(texts([sending, failed], OWNER, [], true)).toEqual([]);
   });
 });

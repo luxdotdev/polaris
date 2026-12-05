@@ -55,6 +55,9 @@ type StepVariant =
   | { readonly type: "continue" }
   | { readonly type: "retry" }
   | { readonly type: "interrupt" }
+  /** Interrupt a Turn whose Harness never ends it: the grace runs out and the Engine closes it. */
+  | { readonly type: "interruptUnconfirmed" }
+  | { readonly type: "interruptForced" }
   /** Stop every background task; the fake Harness answers by reporting none left. */
   | { readonly type: "stopBackground" }
   | { readonly type: "approve" }
@@ -158,7 +161,7 @@ const newSession = (harness: HarnessKind, state: SessionState): AgentSession =>
     updatedAt: AT,
   });
 
-const newTurn = (id: string, index: number): Turn =>
+export const newTurn = (id: string, index: number): Turn =>
   new Turn({
     id: TurnId.make(id),
     sessionId: SESSION,
@@ -300,7 +303,15 @@ const INPUTS = {
   send: (c) => [{ type: "turn.send", turn: newTurn(`t${c.n}`, c.turnCount) }],
   continue: () => [{ type: "turn.continue" }],
   retry: (c) => [{ type: "turn.retry", turn: newTurn(`t${c.n}`, c.turnCount) }],
-  interrupt: () => [{ type: "turn.interrupt" }],
+  interrupt: () => [{ type: "turn.interrupt", force: false, at: AT }],
+  interruptUnconfirmed: (c) =>
+    c.snapshot.live && c.working !== undefined
+      ? [{ type: "turn.interrupt", force: false, at: AT }]
+      : [],
+  interruptForced: (c) =>
+    c.snapshot.live && c.working !== undefined
+      ? [{ type: "turn.interrupt", force: false, at: AT }]
+      : [],
   stopBackground: () => [{ type: "background.stop", taskIds: null, canStop: true }],
   approve: (c) => {
     const first = firstPending(c.record);
@@ -468,6 +479,21 @@ export const stepModel = (
       }
 
       break;
+    case "interruptUnconfirmed":
+      // The fake Harness says nothing: the grace runs out, the Turn ends and it is closed.
+      run(expiry(workingTurn(record())!, true));
+      live = false;
+      break;
+    case "interruptForced": {
+      // A shared server that closing wouldn't stop: the Turn keeps working until Stop is forced.
+      const turn = workingTurn(record())!;
+      run(expiry(turn, false));
+      run({ type: "turn.interrupt", force: true, at: AT });
+      run(expiry(turn, true));
+      live = false;
+      break;
+    }
+
     case "stopBackground":
       // The fake Harness stops them and reports none left.
       if (live) run({ type: "harness.backgroundTasksChanged", tasks: [] });
@@ -493,10 +519,21 @@ export const stepModel = (
   return { next: { ...snapshot, machine, live, counter: snapshot.counter + 1 }, rejection: null };
 };
 
+/** The expiry of the Stop the model asked of `turn` at `AT`. */
+const expiry = (turn: Turn, stopped: boolean): SessionInput => ({
+  type: "turn.interruptExpired",
+  turnId: turn.id,
+  requestedAt: turn.interruptRequestedAt ?? AT,
+  stopped,
+  at: AT,
+});
+
 export const ALL_STEPS: ReadonlyArray<Step> = [
   { type: "start" },
   { type: "fork" },
   ...COMMAND_STEPS.map((type) => ({ type })),
+  { type: "interruptUnconfirmed" },
+  { type: "interruptForced" },
   { type: "requestApproval" },
   { type: "requestAttach" },
   { type: "requestGrant" },

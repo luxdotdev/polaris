@@ -74,6 +74,8 @@ const turnFields = {
   shellCommand: null,
   idleCompaction: null,
   checkpointAfterCommit: null,
+  interruptRequestedAt: null,
+  interruptUnconfirmedAt: null,
   actor: null,
 } satisfies Turn;
 
