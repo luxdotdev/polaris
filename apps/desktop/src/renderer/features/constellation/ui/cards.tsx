@@ -196,6 +196,14 @@ const BlockedBody = ({
   );
 };
 
+/** What a Loop did after a Round, as the digest says it. */
+const LOOP_LINE = {
+  round: (round: number) => `round ${round} started`,
+  exited: (round: number) => `exit condition met after round ${round}`,
+  capped: (round: number) => `stopped at its round cap after round ${round}`,
+  unchecked: (round: number) => `stopped: round ${round}'s check did not run`,
+};
+
 const lineOf = (r: ConstellationRecord, n: NotificationData, facts: Facts): DigestLine => {
   const task = (id: string | null) =>
     r.constellation.tasks.find((t) => t.id === (id === null ? null : attemptOf(r, id)?.taskId)) ??
@@ -256,6 +264,14 @@ const lineOf = (r: ConstellationRecord, n: NotificationData, facts: Facts): Dige
         glyph: "waiting",
         tone: "text-text-subtle",
         body: <span className="max-w-full min-w-0 truncate">{text}</span>,
+      }),
+      // A Loop's Round is not accepted work (rule/constellation-colour): neutral.
+      Loop: ({ taskId, round, outcome }): DigestLine => ({
+        key: n.id,
+        task: r.constellation.tasks.find((t) => t.id === taskId) ?? null,
+        glyph: outcome === "capped" || outcome === "unchecked" ? "stopped" : "waiting",
+        tone: "text-text-subtle",
+        body: LOOP_LINE[outcome](round),
       }),
       // An answer isn't accepted work (rule/constellation-colour): a neutral glyph.
       QuestionAnswered: ({ attemptId, text }): DigestLine => ({

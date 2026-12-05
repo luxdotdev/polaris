@@ -1,0 +1,78 @@
+import { DefensiveLoop } from "../../components/docs/diagrams/defensive-loop";
+
+Polaris helps you audit your own code, fix what you find, and prove that each fix works. Agents do the sweeps and the fixes. Polaris keeps the record, and it never takes an agent's word that a fix works: a different harness or model has to confirm it.
+
+## The defensive loop
+
+Security work in Polaris follows one loop:
+
+1. **Sweep.** An agent session sweeps the workspace, or a part of it, and records each vulnerability it finds with its severity and its evidence. You start a sweep from Vulnerabilities.
+2. **Read the vulnerabilities.** [Vulnerabilities](/docs/vulnerabilities) lists what every sweep found, ranked by severity and then by evidence. Proved evidence is a reproduction or a failing test. Reasoned evidence is what the code shows.
+3. **Fix.** An agent session fixes a vulnerability and records the fix. The fix is stamped with the session's harness and model. Recording a fix doesn't change the status: the vulnerability stays open.
+4. **Verify.** A later sweep on a different harness or model checks the fix. If that sweep no longer finds the vulnerability, it becomes Fixed. A sweep on the same harness and model as the fix doesn't count.
+5. **Check exposure.** [Exposure](/docs/exposure) lists the routes of each service, whether the code says each one needs signing in, and what a live probe without signing in got back. A route that answers when the code says it shouldn't is worth a fix.
+6. **Loop until clean.** A [loop](/docs/loops) in a constellation repeats fix and verify in rounds until a check passes, for example "no open vulnerability at High or above", or until its cap.
+
+Only you can dismiss a vulnerability. An agent can propose a dismissal, and you decide.
+
+The figure follows one workspace through the loop. Step through it with the buttons, or click the figure and press <Kbd>←</Kbd> and <Kbd>→</Kbd>.
+
+<DefensiveLoop />
+
+<Callout kind="note" title="Use a different model to verify">
+  When you start a sweep, Polaris suggests a runner other than the last sweep's. For a verifying sweep, choose a harness or model other than the one that wrote the fix. For example, if Claude Code wrote the fix, verify with Codex.
+</Callout>
+
+## Gated security models
+
+Some models are for security work, and two of them need access from their provider:
+
+| Model | Harness | Access it needs |
+| --- | --- | --- |
+| Claude Mythos | Claude Code | The Cyber Verification Program (CVP) on your Claude account |
+| Daybreak Blue | Codex | Daybreak access on your ChatGPT account |
+
+Polaris doesn't grant this access. Each harness reports what your own account has, and Polaris shows it.
+
+### The Security filter
+
+When a harness lists a security model, its model picker opens with an <Ui>All</Ui> / <Ui>Security</Ui> switch. Security keeps only the security models: Claude Mythos, Daybreak Blue, and the recent Opus and Sonnet models. Polaris remembers your choice on this Mac, for every harness.
+
+### Badges
+
+A badge appears only when your account has the access:
+
+- <Ui>CVP: Defense Access</Ui> on Claude Code's security models, when your Claude account is in the CVP.
+- <Ui>Daybreak access</Ui> on Daybreak Blue, when your ChatGPT account has Daybreak.
+- <Ui>CVP</Ui> after the model's name on the composer's chip, while a CVP model is selected.
+
+When the harness doesn't say whether you have access, no badge appears.
+
+### When access is denied
+
+Polaris never runs a gated model that your account can't use, and it never swaps in another model without telling you.
+
+- **Daybreak Blue without Daybreak access.** The model stays in the list, but you can't choose it. Under its name: "Daybreak access isn't granted for this ChatGPT account".
+- **Claude Mythos without the CVP.** Claude Code lists Mythos only for accounts that have it, so it doesn't appear in the picker.
+- **A switch that is refused.** If you try to switch a session to a gated model anyway, for example with `/model`, nothing is sent. A toast says "Couldn't switch" over the reason.
+- **A saved default that is refused.** If the default model in Settings → Harnesses is one your account can't use, a new session starts on the harness's default instead. A note under the composer says so, for example: "Daybreak access isn't granted for this ChatGPT account, so this session starts on GPT-6.1-Sol."
+- **A session that fails to start.** If the harness refuses the model when the session starts, the session fails with the reason, for example "Mythos access isn't granted for this Claude account".
+
+Daybreak Blue needs its own agent session. To use it, start a new session on Daybreak Blue. An existing Codex session can't switch to it.
+
+## Choose the Security view preset
+
+The Security view preset puts the views for this work in the title bar: Orchestrate, Review, Edit, Vulnerabilities and Exposure. To choose it:
+
+<Steps>
+  <Step>Open Settings (<Kbd>⌘,</Kbd>) → Views.</Step>
+  <Step>Choose <Ui>Security</Ui>.</Step>
+</Steps>
+
+Vulnerabilities is then <Kbd>⌘4</Kbd> and Exposure is <Kbd>⌘5</Kbd>. Hiding a view doesn't take any tools from agents. See [Views and view presets](/docs/views).
+
+## Next steps
+
+- [Vulnerabilities and sweeps](/docs/vulnerabilities)
+- [Exposure](/docs/exposure)
+- [Loops](/docs/loops)

@@ -265,6 +265,10 @@ describe("requests", () => {
         codeFontSize: 13,
         wordWrap: false,
         keybindings: {},
+        views: {
+          preset: "full-stack",
+          visible: ["orchestrate", "review", "edit", "data", "traces", "requests"],
+        },
         sessionDefaults: {},
         sessions: DEFAULT_SESSION_PREFS,
         version: "0.1.0",

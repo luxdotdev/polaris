@@ -2,6 +2,7 @@ import {
   Constellation,
   ConstellationResult,
   type ConstellationEvent,
+  type Loop,
   type TaskId,
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -14,6 +15,18 @@ export interface StatusView {
   readonly since?: number;
   readonly task?: TaskId;
   readonly openOnly?: boolean;
+  /** Set by the service for a pair's worker of running paired Sweeps, never by the caller. */
+  readonly held?: StatusHeld;
+}
+
+/** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */
+export interface StatusHeld {
+  /** Its sibling pairs' worker Tasks: listed with their state, nothing of their work. */
+  readonly tasks: ReadonlySet<TaskId>;
+  /** A review Task it is a pair of: what the pairs agree on is not its to read. */
+  readonly agreement: (review: TaskId) => boolean;
+  /** Its readings are held too (ENG-1089); absent when the read holds no Loop's. */
+  readonly readings?: (loop: Pick<Loop, "until">) => boolean;
 }
 
 export interface StatusScope {
