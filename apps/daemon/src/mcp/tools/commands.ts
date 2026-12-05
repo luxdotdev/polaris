@@ -5,7 +5,7 @@ import {
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
-import { inputDecodeOptions } from "../inputIssues.ts";
+import { redactedKind, inputDecodeOptions } from "../inputIssues.ts";
 import { inputRejection, rejection, type BoundTool, type McpToolResult } from "./shared.ts";
 import { sessionTool } from "./session.ts";
 
@@ -28,7 +28,7 @@ export const commandTool = (
 
         return yield* rejection(
           "E-INPUT",
-          `Invalid input for ${name}: verb got ${JSON.stringify(input.verb) ?? "nothing"}; expected one of ${verbs}.`,
+          `Invalid input for ${name}: verb got ${redactedKind(input.verb, ["verb"])}; expected one of ${verbs}.`,
           `Set verb to one of ${verbs}.`
         );
       }

@@ -26,27 +26,64 @@ const MAX_DEPTH = 2;
 
 type Path = ReadonlyArray<PropertyKey>;
 
-const formatPath = (path: Path) =>
-  path.length === 0
-    ? "input"
-    : path
-        .map((key, index) =>
-          Predicate.isNumber(key) ? `[${key}]` : index === 0 ? String(key) : `.${String(key)}`
-        )
-        .join("");
+/** A key that reads as a field name; any other key (an unknown key, a record key) may be a secret. */
+const FIELD_NAME = /^[A-Za-z_][A-Za-z_]{0,31}$/;
+
+const segment = (key: PropertyKey, index: number) => {
+  if (Predicate.isNumber(key)) return `[${key}]`;
+  const name = String(key);
+
+  if (!FIELD_NAME.test(name)) return `[a key of ${name.length} characters]`;
+
+  return index === 0 ? name : `.${name}`;
+};
+
+const formatPath = (path: Path) => (path.length === 0 ? "input" : path.map(segment).join(""));
 
 type Value = Schema.Json | undefined;
 
-const preview = (value: Value) => {
-  if (value === undefined) return "nothing";
-  const text = JSON.stringify(value);
+/** Path segments whose values or keys a refusal never echoes (credentials, headers, bodies, settings values). */
+const SENSITIVE =
+  /header|auth|token|passw|secret|key|credential|cookie|session|connection|dsn|url|uri|body|value|env|private/i;
 
-  return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-};
+const isSensitive = (path: Path) => path.some((key) => SENSITIVE.test(String(key)));
 
 const isJsonArray = Schema.is(Schema.Array(Schema.Json));
 
 const isJsonObject = Schema.is(Schema.JsonObject);
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+const keysOf = (value: Schema.JsonObject, path: Path) => {
+  const keys = Object.keys(value);
+
+  if (keys.length === 0) return "an empty object";
+
+  if (isSensitive(path) || keys.some((key) => key.length > 40))
+    return `an object with ${plural(keys.length, "key")}`;
+
+  return `an object with keys ${keys.slice(0, MAX_FIELDS).join(", ")}${keys.length > MAX_FIELDS ? ", …" : ""}`;
+};
+
+/**
+ * What a refusal says it got: the value's kind and size, never its content, tags included, so a
+ * credential at any path never reaches a transcript. Object keys only off sensitive paths.
+ */
+export const redactedKind = (value: Value, path: Path): string => {
+  if (value === undefined) return "nothing";
+
+  if (value === null) return "null";
+
+  if (Predicate.isBoolean(value)) return "a boolean";
+
+  if (Predicate.isNumber(value)) return "a number";
+
+  if (Predicate.isString(value)) return `a string of ${plural(value.length, "character")}`;
+
+  if (isJsonArray(value)) return `an array of ${plural(value.length, "item")}`;
+
+  return isJsonObject(value) ? keysOf(value, path) : "a value";
+};
 
 const at = (value: Value, key: PropertyKey): Value => {
   if (Predicate.isNumber(key)) return isJsonArray(value) ? value[key] : undefined;
@@ -198,7 +235,12 @@ const wrongType = (walk: Walk, ast: SchemaAST.AST) => {
   const expected = describe(ast);
   const path = formatPath(walk.path);
 
-  return issueAt(walk, `got ${preview(walk.value)}`, expected, `Send ${path} as ${expected}.`);
+  return issueAt(
+    walk,
+    `got ${redactedKind(walk.value, walk.path)}`,
+    expected,
+    `Send ${path} as ${expected}.`
+  );
 };
 
 const unknownField = (walk: Walk, owner: SchemaAST.AST | undefined) => {
@@ -232,9 +274,22 @@ const noMember = (walk: Walk, ast: SchemaAST.Union): InputIssue => {
 
     return issueAt(
       keyed,
-      `got ${preview(tag)}`,
+      `got ${redactedKind(tag, keyed.path)}`,
       expected,
       `Set ${formatPath(keyed.path)} to ${expected}.`
+    );
+  }
+
+  const types = ast.types.map(SchemaAST.toEncoded);
+
+  if (types.length > 0 && types.every(SchemaAST.isLiteral)) {
+    const expected = describe(ast);
+
+    return issueAt(
+      walk,
+      `got ${redactedKind(walk.value, walk.path)}`,
+      expected,
+      `Send ${formatPath(walk.path)} as ${expected}.`
     );
   }
 
@@ -248,26 +303,30 @@ const filterIssue = (walk: Walk, issue: SchemaIssue.Filter) => {
     walk.declared === undefined
       ? Predicate.isString(filter)
         ? filter
-        : SchemaIssue.makeFormatterDefault()(issue).replace(/^Expected /, "")
+        : "a value that passes the field's check"
       : describe(walk.declared);
 
   return issueAt(
     walk,
-    `got ${preview(walk.value)}`,
+    `got ${redactedKind(walk.value, walk.path)}`,
     expected,
     `Send ${formatPath(walk.path)} as ${expected}.`
   );
 };
 
-const otherIssue = (walk: Walk, issue: SchemaIssue.Issue) => {
-  const text = SchemaIssue.makeFormatterDefault()(issue).split("\n")[0] ?? "Invalid value";
-
-  return issueAt(
-    walk,
-    text,
-    walk.declared === undefined ? "a valid value" : describe(walk.declared),
-    `Fix ${formatPath(walk.path)}: ${text}.`
+/** Never Effect's own formatter here: it can quote the input. */
+const otherText = (issue: SchemaIssue.Issue) =>
+  Match.value(issue).pipe(
+    Match.tag("Forbidden", () => "is not allowed here"),
+    Match.tag("OneOf", () => "matches more than one accepted form"),
+    Match.orElse(() => "is not a valid value")
   );
+
+const otherIssue = (walk: Walk, issue: SchemaIssue.Issue) => {
+  const text = otherText(issue);
+  const expected = walk.declared === undefined ? "a valid value" : describe(walk.declared);
+
+  return issueAt(walk, text, expected, `Send ${formatPath(walk.path)} as ${expected}.`);
 };
 
 /** Of a union's failed members, the one the input came closest to: the fewest issues. */

@@ -45,7 +45,7 @@ test.each([
     tool: "review",
     // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- A tag no case has, to test its refusal.
     input: { ...sendBack, action: { _tag: "Reject", reason: "x" } },
-    says: ['action._tag got "Reject"', '"Accept", "SendBack", "Stop", "HandUp"'],
+    says: ["action._tag got a string of 6 characters", '"Accept", "SendBack", "Stop", "HandUp"'],
   },
   {
     case: "a wrong type deep in a placement names its path and type",
@@ -53,7 +53,7 @@ test.each([
     tool: "review",
     // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- A malformed placement, to test its refusal.
     input: { ...sendBack, action: { _tag: "SendBack", reason: "x", worker: { host: 4 } } },
-    says: ["action.worker.host got 4", "a string with a length of at least 1"],
+    says: ["action.worker.host got a number", "a string with a length of at least 1"],
   },
   {
     case: "a missing field names the field and its shape",
@@ -82,7 +82,7 @@ test.each([
     binding: workerBinding,
     tool: "progress",
     input: { note: "x", requestId: 7 },
-    says: ["requestId got 7"],
+    says: ["requestId got a number"],
   },
 ])("E-INPUT: $case", async ({ binding, tool, input, says }) => {
   const text = await refusal(binding, tool, input);
