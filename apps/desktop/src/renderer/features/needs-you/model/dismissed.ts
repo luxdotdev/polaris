@@ -25,6 +25,8 @@ export interface DismissedInbox<I extends Inbox> {
   readonly current: Dismissed;
   /** Keys of sessions that need you but are hidden here, so chips don't count them either. */
   readonly quiet: ReadonlySet<string>;
+  /** Every session dismissed here at its current activity, Failed ones too: rows show them calm. */
+  readonly dismissedHere: ReadonlySet<string>;
 }
 
 export type Dismissible = WaitingSession | AlsoWaiting;
@@ -70,5 +72,6 @@ export const applyDismissed = <I extends Inbox>(
     hidden: hidden.size,
     current,
     quiet: counted,
+    dismissedHere: hidden,
   };
 };

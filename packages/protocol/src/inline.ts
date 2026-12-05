@@ -45,7 +45,10 @@ export class InlineError extends Schema.TaggedError<InlineError>()("InlineError"
 }) {}
 
 /** Preserve the selection and proposal as sources when starting a normal Agent Session. */
-export const inlineSessionPrompt = (request: InlineRequest, patch: InlinePatch | null): string =>
+export const inlineSessionPrompt = (
+  request: Omit<InlineRequest, "harness">,
+  patch: InlinePatch | null
+): string =>
   [
     request.prompt,
     "Source: editor selection (may contain unsaved edits)",

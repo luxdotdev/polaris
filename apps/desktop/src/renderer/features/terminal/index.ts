@@ -39,4 +39,10 @@ export {
 
 export { HarnessTerminal, type HarnessTerminalProps } from "./ui/HarnessTerminal.tsx";
 
-export { isTerminalShown, terminalHoldsOutput, useTerminalHoldsOutput } from "./store.ts";
+export {
+  isTerminalShown,
+  releaseKeptOutput,
+  terminalHoldsOutput,
+  useTerminalHoldsOutput,
+  useTerminalKeepsOutput,
+} from "./store.ts";

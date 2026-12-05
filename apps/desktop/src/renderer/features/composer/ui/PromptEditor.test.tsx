@@ -49,10 +49,12 @@ const Composer = ({
   search,
   sent,
   history,
+  mono,
 }: {
   search: MentionSearch;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
+  mono?: boolean | undefined;
 }) => {
   const [value, setValue] = useState("");
   const draft = useRef("");
@@ -82,6 +84,7 @@ const Composer = ({
         onPicked={() => undefined}
         mentions={search}
         history={history}
+        mono={mono}
       />
     </div>
   );
@@ -127,11 +130,12 @@ const press = async (key: string) => {
 
 const mount = async (
   search: MentionSearch = fakeIndex(),
-  history?: () => ReadonlyArray<string>
+  history?: () => ReadonlyArray<string>,
+  mono?: boolean
 ) => {
   const sent: Array<string> = [];
 
-  render(<Composer search={search} sent={sent} history={history} />);
+  render(<Composer search={search} sent={sent} history={history} mono={mono} />);
   await act(async () => undefined);
 
   return sent;
@@ -268,5 +272,16 @@ describe("↑/↓ through what was sent (ENG-903)", () => {
     expect(input().textContent).toBe("now the docs");
     await press("ArrowUp");
     expect(input().textContent).toBe("fix the flaky test");
+  });
+});
+
+describe("spellcheck (ENG-898, ENG-1159)", () => {
+  test("a prompt is spellchecked; a shell command isn't", async () => {
+    await mount();
+    expect(input().getAttribute("spellcheck")).toBe("true");
+    cleanup();
+
+    await mount(fakeIndex(), undefined, true);
+    expect(input().getAttribute("spellcheck")).toBe("false");
   });
 });

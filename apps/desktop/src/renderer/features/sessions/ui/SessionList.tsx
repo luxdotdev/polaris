@@ -7,6 +7,7 @@ import { SectionHeader } from "@polaris/ui";
 import { useMemo } from "react";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { SessionRow, WorktreeRows } from "../../../shell/sidebar/SessionRow.tsx";
+import { inboxKey, useDismissedSessions } from "../../needs-you/index.ts";
 import type { HostModel, SessionEntry } from "../../../store/hostModel.ts";
 import {
   lookupIn,
@@ -16,7 +17,7 @@ import {
   type WorkerLookup,
 } from "../model/leadGroups.ts";
 import { sectionsOf } from "../model/sections.ts";
-import { byTier, groupTierOf, tierOf } from "../model/tiers.ts";
+import { byTier, groupTierOf, type Tier, tierOf } from "../model/tiers.ts";
 import { useConstellations } from "../source.ts";
 import { ArchivedGroup } from "./Archived.tsx";
 import { LeadGroup } from "./LeadGroup.tsx";
@@ -60,8 +61,13 @@ type Item = ReturnType<typeof sidebarItems>["items"][number];
 
 const entryOf = (item: Item) => (item.kind === "lead" ? item.group.lead : item.entry);
 
-const itemTier = (item: Item) =>
-  item.kind === "lead" ? groupTierOf(item.group) : tierOf(item.entry);
+/** Constellation items are never dismissed, so only a plain session reads `quiet`. */
+const itemTierIn =
+  (hostKey: string, dismissed: ReadonlySet<string>) =>
+  (item: Item): Tier =>
+    item.kind === "lead"
+      ? groupTierOf(item.group)
+      : tierOf(item.entry, dismissed.has(inboxKey(hostKey, item.entry.session.id)));
 
 const itemKey = (item: Item) =>
   item.kind === "lead" ? item.group.key : `${item.entry.session.id}`;
@@ -71,18 +77,25 @@ const Items = ({
   model,
   items,
   now,
+  dismissed,
 }: {
   readonly hostKey: string;
   readonly model: HostModel;
   readonly items: ReadonlyArray<Item>;
   readonly now: number;
+  readonly dismissed: ReadonlySet<string>;
 }) =>
   items.map((item) =>
     item.kind === "lead" ? (
       <LeadGroup key={item.group.key} hostKey={hostKey} group={item.group} now={now} />
     ) : (
       <div key={item.entry.session.id} className="flex flex-col">
-        <SessionRow hostKey={hostKey} entry={item.entry} now={now} />
+        <SessionRow
+          hostKey={hostKey}
+          entry={item.entry}
+          now={now}
+          dismissed={dismissed.has(inboxKey(hostKey, item.entry.session.id))}
+        />
         <WorktreeRows worktrees={worktreesBy(model, item.entry)} />
       </div>
     )
@@ -101,6 +114,8 @@ export const SessionList = ({
   const lookup = useWorkerLookup();
   const setups = useSetupLookup();
   const sort = useNav((s) => s.sessionSort);
+  const dismissed = useDismissedSessions();
+  const itemTier = useMemo(() => itemTierIn(hostKey, dismissed), [hostKey, dismissed]);
 
   const { pinned, sessions, reviews } = useMemo(
     () => sectionsOf(sidebarItems({ hostKey, entries, views, lookup, setups }).items, entryOf),
@@ -112,7 +127,7 @@ export const SessionList = ({
       {pinned.length === 0 ? null : (
         <>
           <SectionHeader>Pinned</SectionHeader>
-          <Items hostKey={hostKey} model={model} items={pinned} now={now} />
+          <Items hostKey={hostKey} model={model} items={pinned} now={now} dismissed={dismissed} />
         </>
       )}
       <SectionHeader
@@ -123,17 +138,19 @@ export const SessionList = ({
         Sessions
       </SectionHeader>
       {sort === "newest" ? (
-        <Items hostKey={hostKey} model={model} items={sessions} now={now} />
+        <Items hostKey={hostKey} model={model} items={sessions} now={now} dismissed={dismissed} />
       ) : (
         <TieredItems
           items={byTier(sessions, itemTier)}
           keyOf={itemKey}
           tierOf={itemTier}
-          render={(items) => <Items hostKey={hostKey} model={model} items={items} now={now} />}
+          render={(items) => (
+            <Items hostKey={hostKey} model={model} items={items} now={now} dismissed={dismissed} />
+          )}
         />
       )}
       <ReviewsGroup foldKey={reviewsKey(scope)} entries={reviews.map(entryOf)}>
-        <Items hostKey={hostKey} model={model} items={reviews} now={now} />
+        <Items hostKey={hostKey} model={model} items={reviews} now={now} dismissed={dismissed} />
       </ReviewsGroup>
       {workspaceId === undefined ? null : (
         <ArchivedGroup

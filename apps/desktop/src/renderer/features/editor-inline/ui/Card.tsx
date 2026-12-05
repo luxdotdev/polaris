@@ -4,6 +4,7 @@
  * Thought for 4s" with Open as agent session, Reject (esc) and Accept (⌘↵, the one primary).
  */
 import type { EditorView } from "@codemirror/view";
+import { harnessEntry } from "@polaris/protocol";
 import { CheckIcon, cn } from "@polaris/ui";
 import type { KeyboardEvent, ReactNode } from "react";
 import { acceptCardProposal, closeInlineCard, stopCard, submitCard } from "../actions.ts";
@@ -166,7 +167,7 @@ const Footer = (props: CardProps & { readonly session: CardSession }) => {
 
   switch (phase.kind) {
     case "draft":
-      return null;
+      return isInlineHarness(props.session.harness) ? null : <Elsewhere {...props} />;
     case "running":
       return <Running id={props.id} session={props.session} />;
     case "proposed":
@@ -178,6 +179,30 @@ const Footer = (props: CardProps & { readonly session: CardSession }) => {
   }
 };
 
+/** A draft in a Harness that can't edit inline: ↵ opens it as an agent session instead. */
+const elsewhere = (props: CardProps, session: CardSession) =>
+  session.phase.kind === "draft" && props.unsupported === null && !isInlineHarness(session.harness);
+
+/** "agy can't edit inline · Open as agy session": the closest it gets (ENG-1159). */
+const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
+  const name = harnessEntry(props.session.harness)?.name ?? props.session.harness;
+
+  return (
+    <FooterRow>
+      <span className="text-caption text-text-subtle min-w-0 flex-1" data-testid="inline-notice">
+        {name} can't edit inline. Open the selection and your prompt as an agent session instead.
+      </span>
+      <Button
+        onClick={() => props.onOpenAsSession(props.session)}
+        tone="secondary"
+        testId="inline-open-session"
+      >
+        Open as agent session
+      </Button>
+    </FooterRow>
+  );
+};
+
 /** esc rejects, stops or closes; ⌘↵ accepts; ↵ in the prompt asks. Never reaches the editor. */
 const onKeys = (props: CardProps, session: CardSession) => (event: KeyboardEvent) => {
   const { phase } = session;
@@ -187,6 +212,8 @@ const onKeys = (props: CardProps, session: CardSession) => (event: KeyboardEvent
     else closeInlineCard(props.view, props.id);
   } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && phase.kind === "proposed")
     acceptCardProposal(props.view, props.id);
+  else if (event.key === "Enter" && !event.shiftKey && elsewhere(props, session))
+    props.onOpenAsSession(session);
   else if (
     event.key === "Enter" &&
     !event.shiftKey &&
@@ -226,14 +253,9 @@ export const Card = (props: CardProps) => {
             patchCard(props.id, () => ({ model: choice.model, effort: choice.effort }))
           }
           harnesses={{
-            onPick: ({ kind }) => {
-              if (isInlineHarness(kind))
-                patchCard(props.id, () => ({ harness: kind, model: null, effort: null }));
-            },
-            verb: (option) =>
-              isInlineHarness(option.kind)
-                ? `Use ${option.name}`
-                : `${option.name} can't edit inline`,
+            onPick: ({ kind }) =>
+              patchCard(props.id, () => ({ harness: kind, model: null, effort: null })),
+            verb: (option) => `Use ${option.name}`,
           }}
         />
         <input
