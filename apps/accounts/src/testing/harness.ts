@@ -2,6 +2,7 @@ import { Redacted, Schema } from "effect";
 import { MAX_WAIT_S } from "../api/longPoll.ts";
 import type { AccountsConfig } from "../config.ts";
 import { migrateDatabase, openDatabase } from "../db/index.ts";
+import type { MetadataFetch } from "../remoteAgents/transport.ts";
 import { accountServer } from "../server/index.ts";
 import { challengeOf } from "../signIn/index.ts";
 import { type FakeGitHubUser, startFakeGitHub } from "./fakeGitHub.ts";
@@ -40,8 +41,15 @@ const Token = Schema.Struct({ token: Schema.String });
 const randomToken = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
+export interface StartOptions {
+  /** `MCP_RESOURCES`; empty (the default) leaves MCP OAuth off. */
+  readonly mcpResources?: ReadonlyArray<string>;
+  /** The internet as the server sees it when it fetches a client's metadata document. */
+  readonly fetchClientMetadata?: MetadataFetch;
+}
+
 /** A whole Account Server on a local port, signing people in through a fake GitHub. */
-export const startAccounts = async () => {
+export const startAccounts = async (options: StartOptions = {}) => {
   const github = startFakeGitHub();
   const database = await freshDatabase();
   const { db, close } = openDatabase(database.url);
@@ -72,9 +80,17 @@ export const startAccounts = async () => {
     },
     port: http.port ?? 0,
     trustedOrigins: [],
+    mcpResources: options.mcpResources ?? [],
   };
 
-  const server = accountServer(config, db);
+  const server = accountServer(
+    config,
+    db,
+    options.fetchClientMetadata === undefined
+      ? {}
+      : { fetchClientMetadata: options.fetchClientMetadata }
+  );
+
   handle = server.fetch;
 
   /** Follows redirects by hand, carrying `jar`'s cookies to this server only. */
