@@ -1,0 +1,174 @@
+/**
+ * The Remote binding (apps/gateway/README.md, "The Remote binding"): the Polaris MCP's Remote
+ * catalog as a Remote Agent reaches it through `remoteAgent.call`. Built per request from the
+ * verified token; `delegate` and `session` only, and nothing user-only is reachable.
+ */
+import {
+  DelegateInput,
+  REMOTE_SUMMARY_MAX_MODELS,
+  REMOTE_SUMMARY_MAX_SESSIONS,
+  REMOTE_SUMMARY_MAX_WORKSPACES,
+  RemoteHostSummary,
+  RemoteHostTool,
+  type RemoteToolResult,
+  SessionToolInput,
+} from "@polaris/protocol";
+import { Effect, Match, Option, Result, Schema } from "effect";
+import { delegate } from "./delegate.ts";
+import { type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
+import { fail, outdated, USER_ONLY } from "./results.ts";
+import { sessionTool } from "./session.ts";
+
+export type { RemoteCaller, RemoteHarness, RemotePorts } from "./ports.ts";
+
+/** The tools this Host serves a Remote Agent, as `hosts` reports them. */
+export const REMOTE_TOOLS: ReadonlyArray<RemoteHostTool> = RemoteHostTool.literals;
+
+/** Polaris MCP tools a Remote Agent may name but never reach: only the user may (ADR 0100). */
+const USER_ONLY_TOOLS = new Set([
+  "approve",
+  "approvals",
+  "answer_approval",
+  "secret",
+  "secrets",
+  "provide_secret",
+  "request_secret",
+  "settings",
+  "host_settings",
+  "set_permission_mode",
+]);
+
+/** Fields no binding takes from its caller: who it is comes from the token (ADR 0119). */
+const IDENTITY_FIELDS = ["role", "actor", "starter", "agent", "sessionId", "permissionMode"];
+
+const Input = Schema.Record(Schema.String, Schema.Json);
+
+const decodeInput = Schema.decodeUnknownOption(Input);
+
+const inputError = (message: string) =>
+  fail("E-INPUT", message, "Correct that field and call again.");
+
+const decodeDelegate = Schema.decodeUnknownResult(DelegateInput);
+
+const decodeSession = Schema.decodeUnknownResult(SessionToolInput);
+
+const parsed = <T>(
+  decode: (input: typeof Input.Type) => Result.Result<T, Schema.SchemaError>,
+  input: typeof Schema.Json.Type
+) => {
+  const object = Option.getOrNull(decodeInput(input));
+
+  if (object === null) return { error: inputError("input must be an object") } as const;
+  const identity = IDENTITY_FIELDS.find((field) => field in object);
+
+  if (identity !== undefined)
+    return { error: inputError(`${identity} is not an input: the Host decides it`) } as const;
+  // The gateway resolved `host`; this Host ignores it.
+  const { host: _host, ...rest } = object;
+  const decoded = decode(rest);
+
+  if (Result.isFailure(decoded))
+    return {
+      error: inputError(decoded.failure.message.split("\n")[0] ?? "invalid input"),
+    } as const;
+
+  return { value: decoded.success } as const;
+};
+
+/** Runs one Remote catalog tool as `caller`. An unknown tool or a bad input is a result, never a failure. */
+export const remoteCall = (
+  ports: RemotePorts,
+  caller: RemoteCaller,
+  tool: string,
+  input: typeof Schema.Json.Type
+): Effect.Effect<RemoteToolResult> =>
+  Effect.suspend(() => {
+    if (USER_ONLY_TOOLS.has(tool))
+      return Effect.succeed(
+        fail(
+          "E-NOT-GRANTED",
+          `${tool} is not available to remote agents on ${caller.config.hostName}`,
+          `${USER_ONLY} Ask the user to do it in Polaris.`
+        )
+      );
+
+    return Match.value(tool).pipe(
+      Match.when("delegate", () => {
+        const decoded = parsed(decodeDelegate, input);
+
+        return "error" in decoded
+          ? Effect.succeed(decoded.error)
+          : delegate(ports, caller, decoded.value, input);
+      }),
+      Match.when("session", () => {
+        const decoded = parsed(decodeSession, input);
+
+        if ("error" in decoded) return Effect.succeed(decoded.error);
+
+        if (decoded.value.requestId !== undefined && decoded.value.reply === undefined)
+          return Effect.succeed(inputError("requestId is only taken with reply"));
+
+        return sessionTool(ports, caller, decoded.value, input);
+      }),
+      Match.orElse(() => Effect.succeed(outdated(caller.config.hostName, ports.version, tool)))
+    );
+  }).pipe(Effect.orDie);
+
+/** What `hosts` shows of this Host (`remoteAgent.summary`). */
+export const remoteSummary = Effect.fn("remote.summary")(function* (
+  ports: RemotePorts,
+  caller: RemoteCaller
+) {
+  const model = yield* ports.store.model;
+  const sessions = [...model.sessions.values()].map((record) => record.session);
+
+  const lastUsed = new Map<string, string>();
+
+  for (const session of sessions) {
+    const seen = lastUsed.get(session.workspaceId);
+
+    if (seen === undefined || seen < session.updatedAt)
+      lastUsed.set(session.workspaceId, session.updatedAt);
+  }
+
+  const workspaces = [...model.workspaces.values()]
+    .filter((workspace) => !workspace.hidden)
+    .sort((a, b) =>
+      (lastUsed.get(b.id) ?? b.registeredAt).localeCompare(lastUsed.get(a.id) ?? a.registeredAt)
+    );
+
+  const listed = sessions
+    .filter((session) => session.state !== "archived" && session.worker == null)
+    .sort(
+      (a, b) =>
+        Number(startedBy(b.starter, caller.agent)) - Number(startedBy(a.starter, caller.agent)) ||
+        b.updatedAt.localeCompare(a.updatedAt)
+    );
+
+  const harnesses = (yield* ports.harnesses()).filter((harness) => harness.ready);
+
+  const withModels = yield* Effect.forEach(harnesses, (harness, index) =>
+    Effect.map(ports.models(harness.kind, false), (models) => ({
+      kind: harness.kind,
+      isDefault: index === 0,
+      models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),
+    }))
+  );
+
+  return new RemoteHostSummary({
+    version: ports.version,
+    tools: [...REMOTE_TOOLS],
+    grant: caller.config.grant,
+    workspaces: workspaces
+      .slice(0, REMOTE_SUMMARY_MAX_WORKSPACES)
+      .map((workspace) => ({ name: workspace.name })),
+    workspacesOmitted: Math.max(0, workspaces.length - REMOTE_SUMMARY_MAX_WORKSPACES),
+    harnesses: withModels,
+    sessions: listed
+      .slice(0, REMOTE_SUMMARY_MAX_SESSIONS)
+      .map((session) =>
+        sessionRef(session, model.workspaces.get(session.workspaceId)?.name ?? "", caller.agent)
+      ),
+    sessionsOmitted: Math.max(0, listed.length - REMOTE_SUMMARY_MAX_SESSIONS),
+  });
+});

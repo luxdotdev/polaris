@@ -64,7 +64,8 @@ export const idempotency = (now: () => number = Date.now) => {
 
   /** The id for one call, and a callback that forgets it when the call was rejected. */
   const begin = (
-    sessionId: SessionId,
+    /** Who calls: a session id, or a Remote Agent's key (`../remote/`). */
+    sessionId: SessionId | `remote:${string}`,
     tool: string,
     requestId: string | undefined,
     input: typeof Schema.Json.Type

@@ -65,6 +65,7 @@ const withNotifier = (
 
         const route = RelayRoute.of({
           status: unused,
+          linkInfo: unused,
           enable: () => unused,
           setUrl: () => unused,
           disable: unused,

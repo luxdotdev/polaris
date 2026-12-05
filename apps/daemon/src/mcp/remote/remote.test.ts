@@ -1,0 +1,323 @@
+/**
+ * The Remote binding on a real Engine and store with a fake Harness: what a Remote Agent can
+ * start, read and reply to, what it is refused and with which fix, and the Starter it leaves.
+ */
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import {
+  Actor,
+  Command,
+  PersonId,
+  RemoteAgentIdentity,
+  type RemoteAgentGrant,
+  type RemoteToolResult,
+  SessionId,
+  SessionPlacement,
+  Starter,
+} from "@polaris/protocol";
+import { RelayAddress } from "@polaris/protocol/relay";
+import { Effect, type Schema } from "effect";
+import { Engine } from "../../engine/Engine.ts";
+import {
+  cid,
+  completesTurns,
+  engineLayer,
+  fakeRepo,
+  makeFakeDriver,
+  makeFakes,
+  tempDir,
+  waitFor,
+} from "../../engine/testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { safeSessionDefaults } from "../sessions/control.ts";
+import { idempotency } from "../tools/idempotency.ts";
+import { remoteCall, remoteSummary } from "./index.ts";
+import type { RemoteCaller, RemotePorts } from "./ports.ts";
+
+const claude = new RemoteAgentIdentity({
+  clientId: "https://claude.test/oauth/client.json",
+  name: "Claude",
+});
+
+const callerWith = (
+  grant: RemoteAgentGrant = ["read", "start", "turn"],
+  agent = claude
+): RemoteCaller => ({
+  agent,
+  config: {
+    gatewayUrl: "https://mcp.example.test",
+    resource: "https://mcp.example.test/mcp",
+    account: {
+      issuer: "https://auth.example.test",
+      personId: PersonId.make("p1"),
+      login: "octocat",
+      name: "The Octocat",
+    },
+    grant,
+    link: { relayAddress: RelayAddress.make("a".repeat(22)), noiseKey: "b".repeat(43) },
+    hostName: "studio",
+    permissionMode: "supervised",
+  },
+});
+
+const run = <A>(
+  body: (tools: {
+    readonly call: (
+      tool: string,
+      input: typeof Schema.Json.Type,
+      caller?: RemoteCaller
+    ) => Effect.Effect<RemoteToolResult>;
+    readonly ports: RemotePorts;
+  }) => Effect.Effect<A, unknown, Engine | EventStore>
+) => {
+  const driver = makeFakeDriver("codex", { onTurn: completesTurns() });
+
+  const layer = engineLayer({
+    filename: join(tempDir(), "events.sqlite"),
+    fakes: makeFakes(),
+    drivers: [driver],
+  });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const store = yield* EventStore;
+        yield* engine.dispatch({
+          commandId: cid(),
+          deviceLabel: "test",
+          command: Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: "Polaris" }),
+        });
+
+        const ports: RemotePorts = {
+          store,
+          dispatch: engine.dispatch,
+          harnesses: () =>
+            Effect.succeed([
+              { kind: "codex", ready: true, status: "ready" },
+              { kind: "claude", ready: false, status: "needs-sign-in" },
+            ]),
+          models: () => Effect.succeed(["gpt-5.5"]),
+          defaults: safeSessionDefaults,
+          idempotency: idempotency(),
+          version: "0.9.2",
+        };
+
+        return yield* body({
+          ports,
+          call: (tool, input, caller = callerWith()) => remoteCall(ports, caller, tool, input),
+        });
+      }).pipe(Effect.provide(layer))
+    )
+  );
+};
+
+const delegated = { workspace: "polaris", prompt: "Fix the login redirect", worktree: false };
+
+test("a Remote Agent delegates a session, reads its transcript, and is its Starter", async () => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      const started = yield* call("delegate", delegated);
+
+      expect(started.isError).toBe(false);
+      expect(started.session?.yours).toBe(true);
+      expect(started.text).toEndWith(
+        `Next: session {host: "studio", session: "${started.session?.name}", wait: 45} holds until it finishes or needs the user.`
+      );
+
+      const model = yield* waitFor(
+        (m) => [...m.sessions.values()].some((r) => r.session.state === "idle"),
+        2000,
+        "the delegated session to finish its Turn"
+      );
+
+      const session = [...model.sessions.values()][0]!.session;
+
+      expect(session.starter).toEqual(
+        Starter.cases.RemoteAgent.make({ clientId: claude.clientId, name: "Claude" })
+      );
+      expect(session.permissionMode).toBe("supervised");
+
+      const read = yield* call("session", { session: started.session!.name, wait: 5 });
+
+      expect(read.isError).toBe(false);
+      expect(read.text).toStartWith(`${started.session!.name} on studio is Idle`);
+      expect(read.text).toContain("re: Fix the login redirect");
+    })
+  );
+});
+
+test("a retried delegate with the same requestId starts one session", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const first = yield* call("delegate", { ...delegated, requestId: "r-1" });
+      const again = yield* call("delegate", { ...delegated, requestId: "r-1" });
+
+      expect(again.session?.name).toBe(first.session?.name);
+      expect((yield* ports.store.model).sessions.size).toBe(1);
+    })
+  );
+});
+
+test("a Remote Agent may start past the Starter budget: its sessions are not capped", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      yield* engine.setSessionStartLimit(null, 1);
+
+      for (const n of [1, 2, 3])
+        expect((yield* call("delegate", { ...delegated, prompt: `Task ${n}` })).isError).toBe(
+          false
+        );
+      expect((yield* ports.store.model).sessions.size).toBe(3);
+    })
+  );
+});
+
+test("a reply reaches a session the agent started, and never one it did not", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const started = yield* call("delegate", delegated);
+      const name = started.session!.name;
+      yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
+
+      const replied = yield* call("session", { session: name, reply: "Add a test", wait: 5 });
+
+      expect(replied.isError).toBe(false);
+      expect(replied.text).toContain("re: Add a test");
+
+      const workspace = [...(yield* ports.store.model).workspaces.values()][0]!;
+      const users = SessionId.make("session_user0000-1111");
+      yield* engine.dispatch({
+        commandId: cid(),
+        deviceLabel: "desktop",
+        command: Command.cases.StartSession.make({
+          sessionId: users,
+          workspaceId: workspace.id,
+          harness: "codex",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt: "Mine",
+          attachments: [],
+        }),
+      });
+      yield* waitFor((m) => m.sessions.get(users)?.session.state === "idle");
+      const turns = (yield* ports.store.model).sessions.get(users)!.session.turnCount;
+
+      const refused = yield* call("session", { session: "user0000", reply: "Do more" });
+
+      expect(refused.findings).toEqual([
+        {
+          code: "E-NOT-GRANTED",
+          message: "user0000 was not started by you; only the user can send it a turn",
+          fix: "Delegate a new session, or ask the user to send it.",
+        },
+      ]);
+      expect((yield* ports.store.model).sessions.get(users)!.session.turnCount).toBe(turns);
+
+      // Reading it is allowed: `read` covers every session.
+      expect((yield* call("session", { session: "user0000" })).isError).toBe(false);
+    })
+  );
+});
+
+test.each([
+  ["approve", "approve is not available to remote agents on studio"],
+  ["provide_secret", "provide_secret is not available to remote agents on studio"],
+  ["settings", "settings is not available to remote agents on studio"],
+])("%s is refused with a fix", async (tool, message) => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      const result = yield* call(tool, {});
+
+      expect(result.isError).toBe(true);
+      expect(result.findings).toEqual([
+        {
+          code: "E-NOT-GRANTED",
+          message,
+          fix: "Answering approvals, secrets, settings and Host Settings stay with the user; no Remote Agent tool reaches them. Ask the user to do it in Polaris.",
+        },
+      ]);
+    })
+  );
+});
+
+test("what the input or the Grant can't ask for is a finding with a fix, and nothing starts", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const codes = [
+        yield* call("delegate", delegated, callerWith(["read"])),
+        yield* call("delegate", { ...delegated, permissionMode: "full-access" }),
+        yield* call("delegate", { ...delegated, workspace: "polars" }),
+        yield* call("delegate", { ...delegated, harness: "claude" }),
+        yield* call("delegate", { ...delegated, model: "opus-9" }),
+        yield* call("session", { session: "nothing-here" }),
+        yield* call("terminal", {}),
+      ].map((result) => [result.findings[0]?.code, result.findings[0]?.message]);
+
+      expect(codes).toEqual([
+        ["E-NOT-GRANTED", "Remote agents may not start sessions on studio"],
+        ["E-INPUT", "permissionMode is not an input: the Host decides it"],
+        ["E-WORKSPACE-UNKNOWN", 'studio has no workspace "polars". Close: Polaris'],
+        ["E-HARNESS-UNAVAILABLE", "claude is needs-sign-in on studio"],
+        ["E-MODEL-UNKNOWN", 'codex on studio has no model "opus-9". It has: gpt-5.5'],
+        ["E-SESSION-UNKNOWN", 'No session matches "nothing-here" on studio'],
+        ["E-HOST-OUTDATED", "studio runs Polaris 0.9.2, which has no terminal tool"],
+      ]);
+      expect((yield* ports.store.model).sessions.size).toBe(0);
+    })
+  );
+});
+
+test("the Engine refuses a Remote Agent anything but starting as itself and replying to its own", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const started = yield* call("delegate", delegated);
+      const sessionId = [...(yield* ports.store.model).sessions.keys()][0]!;
+      const actor = Actor.cases.RemoteAgent.make({ clientId: claude.clientId, name: claude.name });
+
+      const other = Actor.cases.RemoteAgent.make({
+        clientId: "https://other.test/c.json",
+        name: "Other",
+      });
+
+      const refused = (command: Command, as = actor) =>
+        engine.dispatch({ commandId: cid(), deviceLabel: "Claude", actor: as, command }).pipe(
+          Effect.flip,
+          Effect.map((error) => error._tag)
+        );
+
+      expect(started.isError).toBe(false);
+      expect(yield* refused(Command.cases.Interrupt.make({ sessionId }))).toBe("NotGranted");
+      expect(
+        yield* refused(
+          Command.cases.SetPermissionMode.make({ sessionId, permissionMode: "full-access" })
+        )
+      ).toBe("NotGranted");
+      expect(
+        yield* refused(
+          Command.cases.SendTurn.make({ sessionId, prompt: "hi", attachments: [] }),
+          other
+        )
+      ).toBe("NotGranted");
+    })
+  );
+});
+
+test("the summary lists the agent's own sessions first, with the Host's harnesses and models", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      yield* call("delegate", { ...delegated, prompt: "Mine" });
+      const summary = yield* remoteSummary(ports, callerWith());
+
+      expect(summary.tools).toEqual(["delegate", "session"]);
+      expect(summary.workspaces).toEqual([{ name: "Polaris" }]);
+      expect(summary.harnesses).toEqual([{ kind: "codex", isDefault: true, models: ["gpt-5.5"] }]);
+      expect(summary.sessions.map((s) => s.yours)).toEqual([true]);
+    })
+  );
+});
