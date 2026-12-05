@@ -168,7 +168,9 @@ const checked = (ref: Reference, loop: RefLoop, e: Extract<LoopEvent, { _tag: "L
     fail("a command reading was of another head than its run started on");
 
   if (e.met && !ran) fail("a check that did not run met its condition");
-  loop.runs.delete(e.round);
+
+  // The reading that names a run is its end; a run no reading named waits for its settlement.
+  if (e.runId !== null) loop.runs.delete(e.round);
   loop.verdicts.set(e.round, e.met ? "met" : ran ? "unmet" : "unrun");
 };
 
@@ -220,6 +222,8 @@ const exited = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopExited" }>) =>
 
 const rechecked = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopRecheckRequested" }>) => {
   if (loop.status !== "unchecked") fail("a recheck was asked of a Loop whose check ran");
+
+  if (loop.runs.has(e.round)) fail("a recheck was taken beside a run nobody settled");
   loop.status = "running";
   loop.handedUp = false;
   loop.verdicts.delete(e.round);

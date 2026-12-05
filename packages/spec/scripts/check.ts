@@ -847,6 +847,7 @@ simulateWitnessed(
     "witnessLoopRunStale",
     "witnessLoopRunUnspawned",
     "witnessLoopRunSettledAfterEnd",
+    "witnessLoopRunKeptUnchecked",
   ],
   "constellations.qnt",
   "loopStep"

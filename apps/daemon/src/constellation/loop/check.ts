@@ -63,6 +63,8 @@ export interface LoopCheckService {
   readonly timeoutMs: number;
   /** How a restart reads this Host's processes and boot; this Host's own when absent. */
   readonly processes?: LoopProcessHost;
+  /** How a command is spawned, held; this Host's own way when absent. */
+  readonly start?: typeof startLoopCommand;
 }
 
 /** What a check reads the Host through; without the composed layer no command ever runs. */
@@ -166,7 +168,8 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
 
   // A refused, failed or interrupted record ends here: nothing has been spawned.
   if (!(yield* hooks.starting(head))) return { kind: "superseded" } satisfies CommandCheck;
-  const run = startLoopCommand({ command, cwd: cwd.path, timeoutMs: checks.timeoutMs });
+  const start = checks.start ?? startLoopCommand;
+  const run = start({ command, cwd: cwd.path, timeoutMs: checks.timeoutMs });
 
   if ("failed" in run) return read(notRun(command, run.failed));
   const stop = Effect.promise(() => run.stop());
@@ -178,9 +181,19 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
     .pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) && exit.value ? Effect.void : stop)));
 
   if (!recorded) return { kind: "superseded" } satisfies CommandCheck;
-  run.release();
 
-  const ran = yield* Effect.promise(() => run.result).pipe(Effect.onInterrupt(() => stop));
+  // Letting it run and reading it share one boundary: an interrupt or a failed release ends it.
+  const ran = yield* Effect.tryPromise({
+    try: () => run.release().then(() => run.result),
+    catch: (error) =>
+      `it could not be let run: ${error instanceof Error ? error.message : String(error)}`,
+  }).pipe(
+    Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : stop)),
+    Effect.match({
+      onFailure: (reason) => ({ exitCode: null, output: "", reason }),
+      onSuccess: (result) => result,
+    })
+  );
 
   if (ran.exitCode === null) return read(notRun(command, ran.reason ?? "it did not finish"));
 

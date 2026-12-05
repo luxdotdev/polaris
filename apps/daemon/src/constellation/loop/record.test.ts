@@ -34,7 +34,11 @@ const graph = planned([
 ]).graph;
 
 /** Runs `command` as a check would, with `hooks` standing for the event log. */
-const check = <E>(command: string, hooks: Partial<CommandHooks<E>>) =>
+const check = <E>(
+  command: string,
+  hooks: Partial<CommandHooks<E>>,
+  start: typeof startLoopCommand = startLoopCommand
+) =>
   checkCommand(graph, command, LEAD, { ...unhooked(LEAD), ...hooks }).pipe(
     Effect.provideService(LoopChecks, {
       trusted: () => Effect.succeed(true),
@@ -42,6 +46,7 @@ const check = <E>(command: string, hooks: Partial<CommandHooks<E>>) =>
       head: () => Effect.succeed("head"),
       count: () => Effect.succeed(null),
       timeoutMs: 10_000,
+      start,
     })
   );
 
@@ -291,6 +296,101 @@ describe("what a restart may signal of a recorded run", () => {
   );
 });
 
+describe("a restart signals only while the recorded root is still that process", () => {
+  const ROOT = 100;
+
+  const RUN: LoopCheckProcess = { pid: ROOT, pgid: ROOT, started: "t100", boot: "boot" };
+
+  /** What the recorded root reads as now. */
+  interface Root {
+    now: ReturnType<LoopProcessHost["state"]>;
+  }
+
+  /** A Host with `ROOT` and two descendants the scan finds; `root` is what the root reads as. */
+  const host = (root: Root, signalled: Array<string>) =>
+    ({
+      boot: () => "boot",
+      state: (pid) => (pid === ROOT ? root.now : { kind: "alive", started: `t${pid}` }),
+      scan: (tracked) => {
+        tracked.set(101, "t101").set(102, "t102");
+
+        return Promise.resolve();
+      },
+      kill: (pid) => void signalled.push(`pid ${pid}`),
+      killGroup: (pid) => Promise.resolve(void signalled.push(`group ${pid}`)),
+    }) satisfies LoopProcessHost;
+
+  const OWN = { kind: "alive", started: "t100" } as const;
+
+  test("still itself: what left its group is killed, then its group", async () => {
+    const signalled: Array<string> = [];
+
+    expect(await settleLoopRun(RUN, host({ now: OWN }, signalled))).toBe("ended");
+    expect(signalled).toEqual(["pid 101", "pid 102", "group 100"]);
+  });
+
+  test.each([
+    ["gone", { kind: "gone" }, "orphaned"],
+    ["another process", { kind: "alive", started: "later" }, "orphaned"],
+    ["unreadable", { kind: "unreadable" }, "unreadable"],
+  ] as const)(
+    "a root that is %s once the Host's processes were scanned gets no signal",
+    async (_, after, outcome) => {
+      const signalled: Array<string> = [];
+      const root: Root = { now: OWN };
+      const scanned = host(root, signalled);
+
+      const during: LoopProcessHost = {
+        ...scanned,
+        // The scan takes seconds on a busy Host: the root changes while it runs.
+        scan: async (tracked) => {
+          await scanned.scan(tracked);
+          root.now = after;
+        },
+      };
+
+      expect(await settleLoopRun(RUN, during)).toBe(outcome);
+      expect(signalled).toEqual([]);
+    }
+  );
+
+  test("a root that goes between two signals stops them: its group is left alone", async () => {
+    const signalled: Array<string> = [];
+    const root: Root = { now: OWN };
+    const scanned = host(root, signalled);
+
+    const outcome = await settleLoopRun(RUN, {
+      ...scanned,
+      kill: (pid) => {
+        scanned.kill(pid);
+        root.now = { kind: "gone" };
+      },
+    });
+
+    expect(outcome).toBe("orphaned");
+    expect(signalled).toEqual(["pid 101"]);
+  });
+
+  test("a real root that exits during the scan: no signal reaches its pid or its group", async () => {
+    const child = sleeper();
+    const signalled: Array<string> = [];
+
+    const outcome = await settleLoopRun(recordOf(child.pid), {
+      ...liveLoopProcessHost,
+      scan: async (tracked) => {
+        await liveLoopProcessHost.scan(tracked);
+        child.kill("SIGKILL");
+        await child.exited;
+      },
+      kill: (pid) => void signalled.push(`pid ${pid}`),
+      killGroup: (pid) => Promise.resolve(void signalled.push(`group ${pid}`)),
+    });
+
+    expect(outcome).toBe("orphaned");
+    expect(signalled).toEqual([]);
+  });
+});
+
 test("a held process that is never let run is ended by its stop", async () => {
   const marker = join(dir, "stopped");
   const run = startLoopCommand({ command: `touch ${marker}`, cwd: dir, timeoutMs: 10_000 });
@@ -301,4 +401,80 @@ test("a held process that is never let run is ended by its stop", async () => {
 
   expect(await run.result).toMatchObject({ exitCode: null, reason: "it was stopped" });
   expect(existsSync(marker)).toBe(false);
+});
+
+describe("letting a held command run can fail", () => {
+  test("a process that could not be told to run is ended, and the check reads as not run", async () => {
+    const marker = join(dir, "unreleased");
+    let pid = 0;
+
+    // The write to the held process fails, as on a pipe whose reader is gone.
+    const start: typeof startLoopCommand = (input) => {
+      const run = startLoopCommand(input);
+
+      if ("failed" in run) return run;
+      pid = run.pid;
+
+      return { ...run, release: () => Promise.reject(new Error("write EPIPE")) };
+    };
+
+    const outcome = await Effect.runPromise(check(`touch ${marker}; sleep 30`, {}, start));
+
+    expect(outcome).toMatchObject({
+      kind: "read",
+      reading: { exitCode: null, summary: "it could not be let run: write EPIPE" },
+    });
+    expect(pid).toBeGreaterThan(1);
+    expect(await gone(pid)).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a held process that is already over is not let run: its release fails", async () => {
+    const marker = join(dir, "dead-gate");
+    const run = startLoopCommand({ command: `touch ${marker}`, cwd: dir, timeoutMs: 10_000 });
+
+    if ("failed" in run) throw new Error(run.failed);
+    process.kill(run.pid, "SIGKILL");
+    expect(await gone(run.pid)).toBe(true);
+    await settle();
+
+    await Promise.resolve(
+      expect(run.release()).rejects.toThrow("its process ended before it was let run")
+    );
+    await run.stop();
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a check interrupted while its command is let run ends the process", async () => {
+    const marker = join(dir, "interrupted-release");
+    let pid = 0;
+
+    // The release never returns: the interrupt lands inside it.
+    const start: typeof startLoopCommand = (input) => {
+      const run = startLoopCommand(input);
+
+      if ("failed" in run) return run;
+      pid = run.pid;
+
+      return { ...run, release: () => new Promise<void>(() => {}) };
+    };
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          check(`touch ${marker}; sleep 30`, {}, start).pipe(Effect.exit)
+        );
+
+        yield* Effect.promise(async () => {
+          for (let tries = 0; tries < 200 && pid === 0; tries += 1) await Bun.sleep(10);
+        });
+        yield* Effect.promise(settle);
+        yield* Fiber.interrupt(running);
+      })
+    );
+
+    expect(pid).toBeGreaterThan(1);
+    expect(await gone(pid)).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  });
 });

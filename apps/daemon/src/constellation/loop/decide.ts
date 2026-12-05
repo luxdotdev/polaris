@@ -281,6 +281,14 @@ const refuse = (d: GraphDecision, loop: Loop, input: LoopInput) =>
     "Read status: end or raise the cap of a running or stopped Loop, recheck one whose check did not run, hand up a stopped one."
   );
 
+/** A recheck would run beside a run nobody confirmed ended: it waits for the settlement. */
+const unsettled = (d: GraphDecision, loop: Loop) =>
+  d.reject(
+    "E-LOOP-RUN",
+    `Loop ${loop.taskId}: an earlier run of its check is still recorded and could not be confirmed ended, so a recheck would run beside it`,
+    "Polaris settles the run once this Host's processes can be read; recheck after that, or end the Loop."
+  );
+
 const by = (d: GraphDecision) => ({
   by: d.ctx.binding.kind === "user" ? ("user" as const) : ("lead" as const),
   actor: d.actor(),
@@ -350,6 +358,7 @@ export const loopAction = (d: GraphDecision, command: GraphCommand<"Loop">) => {
     Recheck: () => {
       if (loopTransition(loop.status, { type: "Recheck" }) === null)
         refuse(d, loop, { type: "Recheck" });
+      else if (currentRound(loop)?.run != null) unsettled(d, loop);
       else
         d.emit(
           ConstellationEvent.cases.LoopRecheckRequested.make({ ...fields(d, loop), ...by(d) })

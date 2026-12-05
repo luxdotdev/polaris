@@ -33,7 +33,11 @@ let asked = 0;
 /** What happens while the Loop's checkout is prepared: the wait a check can sit in. */
 let preparing: Effect.Effect<void> = Effect.void;
 
-const world = (owner = HOST, processes: LoopProcessHost = liveLoopProcessHost) =>
+const world = (
+  owner = HOST,
+  processes: LoopProcessHost = liveLoopProcessHost,
+  timeoutMs = 10_000
+) =>
   loopRunnerLayer.pipe(
     Layer.provide(
       Layer.succeed(LoopChecks)({
@@ -41,7 +45,7 @@ const world = (owner = HOST, processes: LoopProcessHost = liveLoopProcessHost) =
         checkout: () => Effect.suspend(() => preparing).pipe(Effect.as(dir)),
         head: () => Effect.succeed("head"),
         count: () => Effect.succeed(null),
-        timeoutMs: 10_000,
+        timeoutMs,
         processes,
       })
     ),
@@ -366,6 +370,93 @@ test.each([
     }
   }
 );
+
+/** Why the Lead's Recheck is refused as the Loop stands, or null. */
+const recheckRefusal = Effect.gen(function* () {
+  const record = (yield* (yield* EventStore).model).constellations.get(CID);
+
+  return (
+    decideConstellation(
+      record,
+      C.Loop.make({ constellationId: CID, taskId: L, action: LoopAction.cases.Recheck.make({}) }),
+      ctx()
+    ).rejection?.findings[0]?.code ?? null
+  );
+});
+
+test("an earlier run that can't be read stays recorded: a recheck waits, and a later refresh settles it", async () => {
+  const log = join(dir, "kept-runs");
+  const orphan = leftBehind();
+  let readable = false;
+
+  const processes: LoopProcessHost = {
+    ...liveLoopProcessHost,
+    state: (pid) => (readable ? liveLoopProcessHost.state(pid) : { kind: "unreadable" }),
+  };
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seed(`echo run >> ${log}`, "auto");
+          yield* recorded(orphan.pid);
+          const runner = yield* LoopRunner;
+
+          yield* runner.refresh(CID);
+          yield* settled((l) => l.status === "unchecked");
+
+          // Nothing was killed, so the run is not forgotten: no second command may start.
+          expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
+          expect(yield* recheckRefusal).toBe("E-LOOP-RUN");
+          yield* runner.refresh(CID);
+          expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
+          expect(yield* settlements).toEqual([]);
+
+          // The Host's processes read again: the next refresh ends the run and settles it.
+          readable = true;
+          yield* runner.refresh(CID);
+          yield* settled((l) => l.rounds[0]?.run === null);
+          expect(yield* settlements).toEqual(["ended"]);
+          expect(yield* recheckRefusal).toBeNull();
+
+          yield* apply(
+            C.Loop.make({
+              constellationId: CID,
+              taskId: L,
+              action: LoopAction.cases.Recheck.make({}),
+            }),
+            ctx()
+          );
+          yield* runner.refresh(CID);
+          yield* settled((l) => l.status === "exited");
+        }).pipe(Effect.provide(world(HOST, processes)))
+      )
+    );
+
+    expect(await killed(orphan)).toBe("SIGKILL");
+    // The command ran once, after the earlier run was confirmed ended.
+    expect((await Bun.file(log).text()).trim().split("\n")).toEqual(["run"]);
+  } finally {
+    orphan.kill("SIGKILL");
+  }
+});
+
+test("a check that timed out leaves no run recorded: its process was ended, and a recheck may run", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed("sleep 30", "auto");
+
+        yield* (yield* LoopRunner).refresh(CID);
+        yield* settled((l) => l.status === "unchecked");
+
+        expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: null }, run: null });
+        expect(yield* settlements).toEqual(["ended"]);
+        expect(yield* recheckRefusal).toBeNull();
+      }).pipe(Effect.provide(world(HOST, liveLoopProcessHost, 150)))
+    )
+  );
+});
 
 test("a run recorded with nothing spawned is replaced after a restart, and the Round is read", async () => {
   await Effect.runPromise(

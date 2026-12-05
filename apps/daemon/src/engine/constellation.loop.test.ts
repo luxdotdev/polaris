@@ -658,6 +658,49 @@ test("a run is recorded before its process: until the process is, the run reads 
   expect(read(spawned).rejection).toBeNull();
 });
 
+test("a check that did not run keeps the recorded run, and a recheck waits until it is settled", () => {
+  // A run is recorded with its process; the check then reads as not run and names no run.
+  const stopped = check(
+    started(round(looped(lint))),
+    ran(null, "an earlier run of it could not be confirmed ended")
+  );
+
+  expect(loopOf(stopped.graph, L)).toMatchObject({ status: "unchecked" });
+  expect(currentRound(loopOf(stopped.graph, L)!)?.run).toMatchObject({
+    id: "run-1",
+    process: PROCESS,
+  });
+
+  // A recheck would start a second command beside it: refused, and it says why.
+  const beside = decideConstellation(
+    stopped,
+    C.Loop.make({ constellationId: CID, taskId: L, action: LoopAction.cases.Recheck.make({}) }),
+    ctx()
+  ).rejection?.findings[0];
+
+  expect(beside).toMatchObject({
+    code: "E-LOOP-RUN",
+    message:
+      "Loop L: an earlier run of its check is still recorded and could not be confirmed ended, so a recheck would run beside it",
+  });
+
+  const settled = foldDecision(
+    stopped,
+    decideConstellationJournal(
+      stopped,
+      { type: "loopCheckSettled", taskId: L, round: 1, runId: "run-1", outcome: "ended" },
+      ctx()
+    ).events
+  );
+
+  expect(currentRound(loopOf(settled.graph, L)!)?.run).toBeNull();
+  expect(loopOf(act(settled, LoopAction.cases.Recheck.make({})).graph, L)).toMatchObject({
+    status: "running",
+  });
+  // The reading that names a run is still that run's end.
+  expect(currentRound(loopOf(check(round(looped(lint)), ran(1, "")).graph, L)!)?.run).toBeNull();
+});
+
 test("a recorded run is settled in any Loop status, once, and then reads nothing", () => {
   const spawned = started(round(looped(lint)));
 

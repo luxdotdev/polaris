@@ -331,6 +331,14 @@ const raiseCap = (loop: RefLoop): Step => {
   );
 };
 
+const recheckOf = (loop: RefLoop): Expected => {
+  if (loop.status !== "unchecked") return closed;
+
+  return loop.runs.has(loop.round)
+    ? { code: "E-LOOP-RUN" }
+    : { code: null, status: "running", round: loop.round, heard: null };
+};
+
 /** The Lead's and the user's Loop actions, by operation number. */
 const ACTIONS = new Map<number, (loop: RefLoop) => Step>([
   [12, raiseCap],
@@ -349,9 +357,8 @@ const ACTIONS = new Map<number, (loop: RefLoop) => Step>([
     (loop) =>
       act(
         LoopAction.cases.Recheck.make({}),
-        loop.status === "unchecked"
-          ? { code: null, status: "running", round: loop.round, heard: null }
-          : closed
+        // A run nobody settled is still recorded: a recheck would run beside it.
+        recheckOf(loop)
       ),
   ],
   [
@@ -682,4 +689,13 @@ test("a run recorded with nothing spawned reads nothing, and a settled run is ov
     "gate",
     "running",
   ]);
+});
+
+test("a check that did not run keeps the run nobody settled, and a recheck waits for its settlement", () => {
+  // A run is recorded; the check reads as not run. The recheck (14) is refused beside the run,
+  // the settlement (27) finds it still recorded, and the recheck after it runs the Round again.
+  const kept = [...ROUND, RUN, 11, 14, SETTLE, 14];
+
+  expect([...run(kept, "command")].sort()).toEqual(["running", "unchecked"]);
+  expect([...run([...kept, RUN, 9], "command")]).toContain("exited");
 });
