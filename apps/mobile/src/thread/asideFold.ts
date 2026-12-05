@@ -1,10 +1,11 @@
 /**
  * An Agent Session's Asides (ADR 0125) as the thread folds them: the Snapshot's list, each Aside
- * event through the shared `foldAsideEvent`, and the live `AsideDelta` text of an entry answering.
+ * event through the shared `foldAsideEvent`, and the live `AsideDelta` text of an entry answering, at its offset.
  */
 import {
   Aside,
   AsideEntry,
+  applyAsideDelta,
   type DomainEvent,
   foldAsideEvent,
   type SessionStreamItem,
@@ -28,11 +29,11 @@ export const foldAsides = (asides: Asides, event: DomainEvent): Asides =>
     Match.orElse(() => asides)
   );
 
-const appended = (entry: AsideEntry, text: string): AsideEntry =>
+const appended = (entry: AsideEntry, delta: AsideDelta): AsideEntry =>
   AsideEntry.make({
     id: entry.id,
     question: entry.question,
-    answer: entry.answer + text,
+    answer: applyAsideDelta(entry.answer, delta.offset, delta.text),
     answeredBy: entry.answeredBy,
     status: entry.status,
     error: entry.error,
@@ -40,7 +41,7 @@ const appended = (entry: AsideEntry, text: string): AsideEntry =>
     endedAt: entry.endedAt,
   });
 
-/** The delta's text after its entry's answer so far; an entry that has ended keeps its own. */
+/** The delta's text at its offset in its entry's answer; an unknown or ended entry is left. */
 export const appendAsideDelta = (asides: Asides, delta: AsideDelta): Asides =>
   asides.map((aside) =>
     aside.id !== delta.asideId
@@ -52,7 +53,7 @@ export const appendAsideDelta = (asides: Asides, delta: AsideDelta): Asides =>
           clearedAt: aside.clearedAt,
           entries: aside.entries.map((entry) =>
             entry.id === delta.entryId && entry.status === "answering"
-              ? appended(entry, delta.text)
+              ? appended(entry, delta)
               : entry
           ),
         })

@@ -132,6 +132,7 @@ export const fakeAsides = (feed: Feed) => {
       const delta = SessionStreamItem.cases.AsideDelta.make({
         asideId: ids.asideId,
         entryId: ids.entryId,
+        offset: held.entry.answer.length,
         text,
       });
 

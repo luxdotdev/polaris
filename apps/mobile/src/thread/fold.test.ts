@@ -231,10 +231,11 @@ describe("asides", () => {
     ],
   });
 
-  const delta = (text: string) =>
+  const delta = (offset: number, text: string) =>
     SessionStreamItem.cases.AsideDelta.make({
       asideId: answering.id,
       entryId: AsideEntryId.make("e-1"),
+      offset,
       text,
     });
 
@@ -249,9 +250,19 @@ describe("asides", () => {
   const answerOf = (state: SessionFold | null) => state?.asides[0]?.entries[0]?.answer;
 
   test("after a reconnect's Snapshot, the text so far streams on", () =>
-    expect(answerOf(fold(opened, delta("Because "), delta("the cache.")))).toBe(
+    expect(answerOf(fold(opened, delta(0, "Because "), delta(8, "the cache.")))).toBe(
       "Because the cache."
     ));
+
+  test("a resume without a Snapshot resends the text so far at 0: it replaces, never doubles", () =>
+    expect(
+      answerOf(
+        fold(opened, delta(0, "Because the "), delta(0, "Because the ca"), delta(14, "che."))
+      )
+    ).toBe("Because the cache."));
+
+  test("a delta past the end of the answer is dropped", () =>
+    expect(answerOf(fold(opened, delta(0, "Bec"), delta(10, "lost")))).toBe("Bec"));
 
   test("a resubscribe drops the live text it held: the text so far arrives once, not doubled", () => {
     const reopened = SessionStreamItem.cases.Snapshot.make({
@@ -260,7 +271,9 @@ describe("asides", () => {
     });
 
     expect(
-      answerOf(fold(opened, delta("Because "), reopened, delta("Because the "), delta("cache.")))
+      answerOf(
+        fold(opened, delta(0, "Because "), reopened, delta(0, "Because the "), delta(12, "cache."))
+      )
     ).toBe("Because the cache.");
   });
 
@@ -268,6 +281,7 @@ describe("asides", () => {
     const stray = SessionStreamItem.cases.AsideDelta.make({
       asideId: answering.id,
       entryId: AsideEntryId.make("e-unknown"),
+      offset: 0,
       text: "stray",
     });
 
@@ -288,7 +302,7 @@ describe("asides", () => {
       })
     );
 
-    expect(answerOf(fold(opened, delta("Becau"), answered, delta("se")))).toBe(
+    expect(answerOf(fold(opened, delta(0, "Becau"), answered, delta(5, "se")))).toBe(
       "Because the cache was cold."
     );
   });
