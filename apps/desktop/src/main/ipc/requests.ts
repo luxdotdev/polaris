@@ -52,6 +52,7 @@ import { userAccessHandlers } from "./userAccess.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
+import { asideHandlers } from "./aside.ts";
 import { browserHandlers } from "../browser/ipc.ts";
 import { simulatorHandlers } from "../simulator/ipc.ts";
 import type { Registry as Browsers } from "../browser/registry.ts";
@@ -318,6 +319,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...vulnerabilitiesHandlers,
   ...exposureHandlers,
   ...voiceHandlers,
+  ...asideHandlers,
   ...browserHandlers(ctx.browser),
   ...secretHandlers,
   ...dataHandlers,

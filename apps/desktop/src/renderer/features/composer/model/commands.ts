@@ -3,7 +3,7 @@
  * the `/` menu offers for a typed word, which typed-through words become a
  * chip, and the text a Turn sends for a draft with chips in it.
  */
-import type { SlashCommand } from "@polaris/protocol";
+import { ASIDE_SLASH_COMMAND, type SlashCommand } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 import { type FrecencyTable, frecencyScore, topFrecent } from "./frecency.ts";
 import { tokenStarts } from "./trigger.ts";
@@ -160,8 +160,24 @@ export const matchMenu = (
   };
 };
 
-/** Whether picking it inserts a chip: a `polaris` command runs in the Client instead. */
-export const insertsChip = (option: CommandOption) => option.run !== "polaris";
+/**
+ * Whether picking it inserts a chip: a `polaris` command runs in the Client instead, except
+ * `/btw`, whose question follows it (`asideQuestion`).
+ */
+export const insertsChip = (option: CommandOption) =>
+  option.run !== "polaris" || option.action === "aside";
+
+const ASIDE_LEAD = new RegExp(`^\\s*/${ASIDE_SLASH_COMMAND}(?:\\s([\\s\\S]*))?$`);
+
+/**
+ * The question of a draft that leads with `/btw`, trimmed (empty when none follows); null for
+ * any other draft. `/btw` is reserved whether or not the menu lists it: it never becomes a Turn.
+ */
+export const asideQuestion = (text: string): string | null => {
+  const lead = ASIDE_LEAD.exec(text);
+
+  return lead === null ? null : (lead[1] ?? "").trim();
+};
 
 export interface CompleteToken {
   readonly option: CommandOption;
