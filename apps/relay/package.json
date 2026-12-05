@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    "./testing/binary": "./contract/testing/binary.ts"
+    "./testing/binary": "./contract/testing/binary.ts",
+    "./testing/process": "./contract/testing/processRelay.ts"
   },
   "scripts": {
     "start": "cargo run --release --locked -p polaris-relay",

@@ -181,6 +181,23 @@
         "vite": "8.3.1",
       },
     },
+    "apps/gateway": {
+      "name": "@polaris/gateway",
+      "version": "0.0.0",
+      "dependencies": {
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "@polaris/client": "workspace:*",
+        "@polaris/protocol": "workspace:*",
+        "drizzle-orm": "0.45.4",
+        "effect": "4.0.0-rc.118",
+        "jose": "6.2.12",
+      },
+      "devDependencies": {
+        "@polaris/accounts": "workspace:*",
+        "@polaris/relay": "workspace:*",
+        "drizzle-kit": "0.31.11",
+      },
+    },
     "apps/mobile": {
       "name": "@polaris/mobile",
       "version": "0.0.0",
@@ -1473,6 +1490,8 @@
     "@polaris/docs": ["@polaris/docs@workspace:packages/docs"],
 
     "@polaris/even-g2": ["@polaris/even-g2@workspace:extensions/even-g2"],
+
+    "@polaris/gateway": ["@polaris/gateway@workspace:apps/gateway"],
 
     "@polaris/lint-config": ["@polaris/lint-config@workspace:packages/lint-config"],
 

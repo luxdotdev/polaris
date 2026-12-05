@@ -1,0 +1,16 @@
+# Manifests, the lockfile and patches for the install; then only the gateway's sources and the packages it bundles.
+*
+!package.json
+!bun.lock
+!patches
+!apps/*/package.json
+!packages/*/package.json
+!extensions/*/package.json
+!tooling/package.json
+!apps/gateway
+!packages/protocol
+!packages/client
+apps/gateway/node_modules
+apps/gateway/.turbo
+packages/*/node_modules
+packages/*/.turbo

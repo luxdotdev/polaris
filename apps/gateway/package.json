@@ -1,0 +1,25 @@
+{
+  "name": "@polaris/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@polaris/client": "workspace:*",
+    "@polaris/protocol": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "effect": "4.0.0-rc.118",
+    "jose": "6.2.12"
+  },
+  "devDependencies": {
+    "@polaris/accounts": "workspace:*",
+    "@polaris/relay": "workspace:*",
+    "drizzle-kit": "0.31.11"
+  }
+}

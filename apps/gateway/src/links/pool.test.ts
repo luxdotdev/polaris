@@ -1,0 +1,85 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { fromBase64Url } from "@polaris/protocol/relay";
+import {
+  addressOf,
+  generateRelayIdentity,
+  generateStaticKeyPair,
+} from "@polaris/protocol/relay/party";
+import { Effect, Option, Redacted } from "effect";
+import { memoryLog } from "../log.ts";
+import { type FakeHost, startFakeHost } from "../testing/host.ts";
+import { defaultHandlers } from "../testing/hosts.ts";
+import { type FakeRelay, startFakeRelay } from "../testing/relay.ts";
+import { rejection } from "../testing/until.ts";
+import { LinkError, type LinkTarget } from "./link.ts";
+import { linkPool } from "./pool.ts";
+
+let relay: FakeRelay;
+
+beforeAll(() => {
+  relay = startFakeRelay();
+});
+
+afterAll(() => relay.stop());
+
+/** A registered link to `host`, its route on. */
+const linkTo = async (host: FakeHost) => {
+  const keys = { identity: generateRelayIdentity(), noise: generateStaticKeyPair() };
+  const linkAddress = await addressOf(keys.identity);
+  host.allow(linkAddress, Buffer.from(keys.noise.publicKey).toString("base64url"));
+
+  const target: LinkTarget = {
+    relayUrl: relay.url,
+    keys,
+    // SAFETY: a fake Host's address is one the relay gave it.
+    hostAddress: host.address,
+    hostNoiseKey: Option.getOrThrow(fromBase64Url(host.noiseKey)),
+  };
+
+  return { owner: { personId: "p", hostId: crypto.randomUUID(), linkAddress }, target };
+};
+
+const summarise = (pool: ReturnType<typeof linkPool>, link: Awaited<ReturnType<typeof linkTo>>) =>
+  pool.use(
+    link.owner,
+    async () => link.target,
+    Date.now() + 2_000,
+    (open) =>
+      Effect.runPromise(open.rpc.client["remoteAgent.summary"]({ token: Redacted.make("t") }))
+  );
+
+test("calls arriving together share one link and one handshake", async () => {
+  const host = await startFakeHost(relay.url, defaultHandlers);
+  const pool = linkPool({ log: memoryLog().log, seen: () => {} });
+  const link = await linkTo(host);
+
+  await Promise.all([summarise(pool, link), summarise(pool, link), summarise(pool, link)]);
+
+  expect(host.handshakes).toBe(1);
+  expect(host.received).toHaveLength(3);
+  pool.closeAll();
+  host.stop();
+});
+
+test("a Host that goes offline ends the link at once, and the next call fails offline without waiting", async () => {
+  const host = await startFakeHost(relay.url, defaultHandlers);
+  const { log, lines } = memoryLog();
+  const pool = linkPool({ log, seen: () => {} });
+  const link = await linkTo(host);
+  await summarise(pool, link);
+
+  host.stop();
+  await Bun.sleep(50);
+  expect(lines).toContainEqual({
+    event: "gateway.link",
+    host: link.owner.hostId,
+    change: "closed",
+    why: "presence",
+  });
+
+  const started = Date.now();
+  const failed = await rejection(summarise(pool, link));
+  expect(failed).toBeInstanceOf(LinkError);
+  expect(failed).toMatchObject({ reason: "offline" });
+  expect(Date.now() - started).toBeLessThan(500);
+});

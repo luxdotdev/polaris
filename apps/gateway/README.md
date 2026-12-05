@@ -13,7 +13,7 @@ It is a Bun + Effect service shipped as a container. Polaris Cloud's runs on Rai
 **This README is the contract.** The gateway, the Daemon, the Account Server and the Desktop
 App code against it; change it here first. The shared schemas are in
 [`packages/protocol/src/remoteAgents.ts`](../../packages/protocol/src/remoteAgents.ts), named
-below in `code`. Nothing here is built yet: this file comes before the code.
+below in `code`. The code is in `src/` (start at `server.ts`).
 
 ```
 Remote Agent ──HTTPS, OAuth bearer──▶ Gateway ──WSS──▶ Relay ◀──WSS── Daemon (Host)
@@ -58,9 +58,14 @@ The **resource identifier** is `{gateway}/mcp` (`GATEWAY_MCP_PATH`), e.g.
   ```
 
 - **No or bad token**: `401` with
-  `WWW-Authenticate: Bearer resource_metadata="{gateway}/.well-known/oauth-protected-resource/mcp"`
-  (plus `error="invalid_token"` when one was sent). A token without the `agent` scope is `403`
-  with `error="insufficient_scope", scope="agent"`.
+  `WWW-Authenticate: Bearer scope="agent offline_access", resource_metadata="{gateway}/.well-known/oauth-protected-resource/mcp"`
+  (plus `error="invalid_token"` first when one was sent). A token without the `agent` scope is
+  `403` with `error="insufficient_scope"` and the same `scope`. If the issuer's keys can't be
+  fetched at all, `503` with `Retry-After: 60`.
+- **`offline_access` in the challenge** departs on purpose from MCP's authorization spec, which
+  says a challenge SHOULD NOT ask for it. MCP SDK clients request exactly the challenge's scopes,
+  so without it they get no refresh token and must sign in again every 15 minutes. Metadata's
+  `scopes_supported` lists only `agent`, the scope a token must hold.
 - **`initialize`** answers the server name `polaris`, the tools capability and these
   instructions: `Polaris runs coding agents on the user's own machines (hosts). Call hosts
   first; delegate starts work on one; session follows it. Only the user can approve what a
@@ -243,7 +248,13 @@ Every error is `{code, message, fix}`. Messages below are shown with example nam
 
 An offline Host fails at once: the relay answers the gateway's first frame with `unreachable`,
 and the gateway returns `E-HOST-OFFLINE` without waiting. Nothing is queued or retried, on the
-gateway or the relay.
+gateway or the relay. The one retry is the relay socket itself: an upgrade the relay refuses as
+too many or too fast (`429`) or full (`503`) is dialled again with backoff (250 ms doubling to
+4 s, full jitter) for up to 15 s, or 5 s for `hosts`, before the call fails `E-GATEWAY`.
+
+`session` without `host` when the person has several: the gateway asks every Host for its
+summary (5 s) and forwards to the one that lists a matching session; a session beyond a Host's
+20 listed needs `host`.
 
 ### Idempotency
 
@@ -471,6 +482,7 @@ Errors are JSON with a `_tag` and a `message` that says what to do:
 | `HostNameTaken` | 409 | Another of the person's Hosts has that name. |
 | `RelayNotAllowed` | 400 | `relayUrl` is not one this gateway dials; `message` lists them. |
 | `HostLimit` | 409 | The person already has 16 Hosts (`GATEWAY_MAX_HOSTS`). |
+| `Unavailable` | 503 | The issuer's keys could not be fetched; try again in a minute. |
 
 `GET /healthz` answers `ok`.
 
@@ -505,8 +517,12 @@ network addresses.
 | `POLARIS_GATEWAY_ISSUER` | yes | The one Account Server whose tokens it accepts, e.g. `https://auth.polaris.lux.dev`. |
 | `POLARIS_GATEWAY_RELAY_URLS` | yes | Comma-separated relays it may dial; the first is the default. Polaris Cloud: `wss://relay.polaris.lux.dev/v1`. |
 | `DATABASE_URL` | yes | Postgres for the registry. |
-| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that encrypts link keys: a KMS key reference, or for self-hosting 32 random bytes, base64. |
+| `POLARIS_GATEWAY_KMS_KEY` | yes | The key that encrypts link keys: a KMS key reference, or for self-hosting 32 random bytes, base64 (`openssl rand -base64 32`). Only the second works today: the KMS adapter behind `KeyVault` (`src/keys/vault.ts`) is not built, and a reference stops the gateway at start. |
 | `PORT` | no | Default 8080. |
+
+Migrations in `drizzle/` run on every start (`MIGRATIONS_DIR` in the image). Build the image
+from the repository root with `docker build -f apps/gateway/Dockerfile -t polaris-gateway .`;
+`railway.json` is Railway's config for it (one replica, health check `/healthz`).
 
 TLS ends in front of the gateway (Railway's edge, or your proxy). Give the proxy an idle
 timeout over 60 s for `session`'s `wait`. A self-hosted gateway's users give their Desktop App
@@ -519,3 +535,11 @@ per address at 32, so the relay it dials lists the gateway's address in
 instead (1,024 by default): Host links active within the last 5 minutes. The relay's other limits
 still apply, among them new sockets per address (1/s, burst 20) ([apps/relay](../relay/README.md),
 Limits).
+
+## Tests
+
+`bun run --cwd apps/gateway test`. The slow files need Postgres: Docker, or
+`ACCOUNTS_TEST_DATABASE_URL` naming an admin URL (as apps/accounts). `gateway.slow.test.ts`
+drives the gateway with the MCP SDK client over HTTP against a fake issuer, an in-process relay
+and fake Hosts (`src/testing/`); `realStack.slow.test.ts` puts the real Account Server and the
+real relay binary (built with cargo) in their place.
