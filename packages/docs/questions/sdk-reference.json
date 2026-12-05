@@ -1,0 +1,205 @@
+{
+  "": {
+    "hash": "933d1d85135b70ad",
+    "questions": [
+      "polaris sdk api reference",
+      "what can the polaris npm package do",
+      "difference between promise api and effect api",
+      "install polaris sdk for my extension",
+      "list of all sdk functions",
+      "does the sdk work without effect"
+    ]
+  },
+  "create-a-client": {
+    "hash": "fa4a484737f6cf1a",
+    "questions": [
+      "how do i connect my extension to polaris in code",
+      "createPolaris vs openPolaris",
+      "use my own transport when creating the client",
+      "how to close sdk connections when done",
+      "invalid pairing error on startup",
+      "first call to make with the sdk"
+    ]
+  },
+  "polarisoptions": {
+    "hash": "9b848e49b5c1e461",
+    "questions": [
+      "options for creating the sdk client",
+      "turn off auto reconnect in sdk",
+      "how long does it wait between reconnect attempts",
+      "set my extension name and version",
+      "get computer use approvals in my extension",
+      "can i pass several pairing strings for one machine"
+    ]
+  },
+  "the-client": {
+    "hash": "c157274f2ad1a100",
+    "questions": [
+      "send a prompt to an agent from my extension",
+      "stop a running agent from code",
+      "list hosts my extension is paired with",
+      "resume a turn after the daemon restarted",
+      "do i need to call connect before subscribing",
+      "what happens if a command's connection drops",
+      "which methods does the client have"
+    ]
+  },
+  "feeds": {
+    "hash": "ba62d31367eb1e7f",
+    "questions": [
+      "watch for live session updates in my extension",
+      "how do i stop listening to updates",
+      "what happens to my subscription when the network drops",
+      "subscribeHosts never errors why",
+      "feed fails immediately with wrong pairing",
+      "do subscriptions resume after reconnect"
+    ]
+  },
+  "hostview": {
+    "hash": "aa7da89007e56dc5",
+    "questions": [
+      "get list of workspaces and sessions on a machine",
+      "show all pending approvals across sessions",
+      "why are constellation workers missing from the session list",
+      "where do archived sessions show up in the sdk",
+      "preview of last prompt for each session",
+      "check what features the daemon supports"
+    ]
+  },
+  "sessionview": {
+    "hash": "6b1b8760581aa6c4",
+    "questions": [
+      "read the transcript of an agent session from the sdk",
+      "load more than 20 turns",
+      "get streaming text while the agent is typing",
+      "pending approvals for one session",
+      "how do i know the feed is disconnected"
+    ]
+  },
+  "the-fields-you-use-most": {
+    "hash": "02b924749b5f8e93",
+    "questions": [
+      "what fields does an agent session have",
+      "possible session state values in sdk",
+      "types of approval requests",
+      "turn status values working completed failed",
+      "what kinds of items are in a turn",
+      "timestamp format in sdk objects"
+    ]
+  },
+  "commands": {
+    "hash": "36cd3f2bb454f575",
+    "questions": [
+      "sdk commands to control agents",
+      "what actions can my extension take",
+      "send commands from an extension",
+      "how do i make the agent do something from my app"
+    ]
+  },
+  "respondtoapproval": {
+    "hash": "15027719c05da0ba",
+    "questions": [
+      "approve a command from my extension",
+      "deny a request and tell the agent why",
+      "answer the agent's question programmatically",
+      "always allow this kind of action from sdk",
+      "remember true rejected why",
+      "approval response format"
+    ]
+  },
+  "startsession": {
+    "hash": "b34c470164c238b3",
+    "questions": [
+      "start a new agent from my extension",
+      "run the agent in a separate git branch",
+      "pick which model the new session uses",
+      "which coding agents can i start claude codex cursor",
+      "why does plan mode become supervised",
+      "start session needs approve permission"
+    ]
+  },
+  "transcribe": {
+    "hash": "4e22b4ce4137bf20",
+    "questions": [
+      "voice input from my extension",
+      "speech to text audio format",
+      "send what the user said as a prompt",
+      "no-key error when transcribing",
+      "interim vs final text in transcription",
+      "where is the speech api key stored"
+    ]
+  },
+  "errors": {
+    "hash": "a3eeb92d4b0ef092",
+    "questions": [
+      "HostUnreachable error what does it mean",
+      "token rejected revoked error",
+      "protocol mismatch which side to update",
+      "NotGranted error my extension cant do this",
+      "how to catch sdk errors",
+      "session not found error from sdk"
+    ]
+  },
+  "grants": {
+    "hash": "85c75a3054b54164",
+    "questions": [
+      "what permissions can an extension have",
+      "why does sendTurn need approve",
+      "change what my extension is allowed to do",
+      "which grant lets me start sessions",
+      "read only extension access",
+      "grant needed for voice"
+    ]
+  },
+  "transports": {
+    "hash": "d6af70ace442681a",
+    "questions": [
+      "connect to the daemon over websocket",
+      "use the sdk in a browser",
+      "where is the daemon socket file",
+      "sdk over tailscale url",
+      "log all traffic between sdk and daemon",
+      "socket pairing fails in browser"
+    ]
+  },
+  "pairing-strings": {
+    "hash": "ce16fc7050c8896f",
+    "questions": [
+      "what's inside a polaris-pair string",
+      "parse a pairing code in code",
+      "make my own pairing string for tests",
+      "group pairings by host",
+      "pairing token format pol_ext"
+    ]
+  },
+  "other-exports": {
+    "hash": "ca1fa33987d839ce",
+    "questions": [
+      "check if always allow is allowed for a request",
+      "list supported coding agents in sdk",
+      "what sample rate does voice need",
+      "get the sdk version constant",
+      "which protocol versions does the sdk support",
+      "helper for plan mode fallback"
+    ]
+  },
+  "types": {
+    "hash": "dfdb6a6b8be25b6d",
+    "questions": [
+      "typescript types exported by the sdk",
+      "import AgentSession type",
+      "which protocol types are re-exported",
+      "type for host view",
+      "error union types in effect api"
+    ]
+  },
+  "related-pages": {
+    "hash": "2eda774f42fe70ce",
+    "questions": [
+      "how do I build an extension for Polaris?",
+      "where is the extension development guide?",
+      "where can I look up tools available inside agent sessions?",
+      "docs for building an external integration"
+    ]
+  }
+}

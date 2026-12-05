@@ -1,0 +1,114 @@
+{
+  "": {
+    "hash": "e31c3b222b22a331",
+    "questions": [
+      "what do the icons next to each chat mean",
+      "status labels in the sidebar",
+      "why is one session highlighted in color",
+      "how do I tell which agent needs me",
+      "list of all session statuses",
+      "animated dots next to the title"
+    ]
+  },
+  "running-states-the-harness-is-busy": {
+    "hash": "9ad169512a61f2f2",
+    "questions": [
+      "stuck on starting",
+      "can't send a message while it's starting",
+      "stop the agent while it's running",
+      "agent is waiting for me what do I do",
+      "how long before a start times out"
+    ]
+  },
+  "resting-states-no-turn-runs": {
+    "hash": "0e392cc5f84b55d9",
+    "questions": [
+      "what does dormant mean",
+      "difference between idle and dormant",
+      "where did my archived chat go",
+      "unarchive a session",
+      "in terminal status meaning",
+      "is anything lost when a session goes to sleep"
+    ]
+  },
+  "idle-with-background-work-waiting-on-2-subagents": {
+    "hash": "b7268c08287c1658",
+    "questions": [
+      "says waiting on subagents instead of idle",
+      "agent finished but subagents still running",
+      "why didn't I get the finished notification",
+      "background tasks after turn ends"
+    ]
+  },
+  "archive-a-session-when-you-finish-there-is-no-done-state": {
+    "hash": "38bfa000e8f7e22a",
+    "questions": [
+      "mark a chat as done",
+      "close a finished session",
+      "how to clean up old sessions",
+      "undo archive",
+      "why is there no completed status"
+    ]
+  },
+  "states-that-stop-a-turn-failed-and-limited": {
+    "hash": "64faff7b1d5ecc43",
+    "questions": [
+      "agent crashed what now",
+      "session shows failed",
+      "usage limit resets at",
+      "retry after an error",
+      "out of credits status"
+    ]
+  },
+  "limited-is-a-wait-not-an-error": {
+    "hash": "6be4ed460860da4d",
+    "questions": [
+      "hit my claude plan limit",
+      "automatically continue when rate limit resets",
+      "resume at reset option",
+      "overloaded error vs usage limit",
+      "continue anyway after hitting the limit",
+      "why isn't the limit shown in red"
+    ]
+  },
+  "how-a-session-moves-between-states": {
+    "hash": "79d8804239cdf728",
+    "questions": [
+      "what makes a session go dormant",
+      "state transitions table",
+      "why did my session go back to starting",
+      "what happens when I answer an approval",
+      "when does a session go idle",
+      "harness exited mid turn"
+    ]
+  },
+  "what-happens-to-sessions-when-the-daemon-restarts": {
+    "hash": "cfda4bd34b815ed7",
+    "questions": [
+      "do I lose my agents if polaris restarts",
+      "turn interrupted after upgrade",
+      "session went to needs you after restart",
+      "restart daemon effects on running work",
+      "agent stopped after update"
+    ]
+  },
+  "continue-a-session-in-the-harnesss-own-terminal": {
+    "hash": "4157e676dfadad53",
+    "questions": [
+      "open the claude code cli for this session",
+      "use claude in my terminal then come back",
+      "take back a session from the terminal",
+      "need a feature only the cli has",
+      "right click open in terminal"
+    ]
+  },
+  "related-pages": {
+    "hash": "39bd27f8972aee0b",
+    "questions": [
+      "approvals docs",
+      "connection status vs session status",
+      "composer help",
+      "host disconnected states"
+    ]
+  }
+}

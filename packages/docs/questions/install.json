@@ -1,0 +1,75 @@
+{
+  "": {
+    "hash": "1db5a9855c9e2f7b",
+    "questions": [
+      "how do i get started with polaris",
+      "do i need an account or a server to use polaris",
+      "does polaris come with its own ai agent",
+      "how long does setup take",
+      "can i use polaris on windows",
+      "what happens when i first install it"
+    ]
+  },
+  "what-you-need": {
+    "hash": "5b61c85b24a067a9",
+    "questions": [
+      "system requirements",
+      "does it work on an intel mac",
+      "which coding agents are supported",
+      "do i need claude code installed first",
+      "will polaris install codex for me",
+      "can i use cursor cli or copilot with it"
+    ]
+  },
+  "install-the-desktop-app-on-a-mac": {
+    "hash": "731150ab0219921b",
+    "questions": [
+      "download polaris for mac",
+      "how to install the app from the dmg",
+      "where do i get the installer",
+      "how does the app update itself",
+      "drag to applications folder"
+    ]
+  },
+  "set-up-polaris-on-the-first-run": {
+    "hash": "ab15df1c1587173f",
+    "questions": [
+      "welcome screen what do i do",
+      "add my project folder",
+      "do i have to pick a repo before starting",
+      "where does the agent work if i don't choose a folder",
+      "let agents control apps on my mac",
+      "skipped the setup screen how to redo it",
+      "it found my ssh hosts on first launch"
+    ]
+  },
+  "check-that-each-harness-is-signed-in": {
+    "hash": "af02c61d304e0ae0",
+    "questions": [
+      "claude code not logged in",
+      "how to log in to codex from polaris",
+      "agent says it needs a sign-in",
+      "check if my coding agent is ready",
+      "where do i authenticate the agent cli"
+    ]
+  },
+  "install-on-windows-experimental": {
+    "hash": "21705747e01e0db6",
+    "questions": [
+      "windows download",
+      "smartscreen warning when installing",
+      "can i run agents on my windows pc",
+      "use wsl with polaris",
+      "is there an arm64 windows build"
+    ]
+  },
+  "next-steps": {
+    "hash": "6e19fe48a6097c3b",
+    "questions": [
+      "what to do after installing",
+      "run my first agent",
+      "set up a remote server after install",
+      "learn the basic concepts"
+    ]
+  }
+}

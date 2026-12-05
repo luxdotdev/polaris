@@ -327,13 +327,46 @@ The SDK depends on Effect 4 (`effect@4.0.0-rc.118`). Use the same `effect` versi
 
 ## Open an agent session in the Desktop App
 
-To show the user an agent session in the Desktop App, open this link:
+The Desktop App accepts these links:
+
+| Link | What opens |
+| --- | --- |
+| `polaris://session/<hostId>/<sessionId>` | An existing agent session. |
+| `polaris://workspace/<hostId>/<workspaceId>` | An existing workspace. |
+| `polaris://docs/<slug>` | A new-session draft about a known docs page, in the host's home workspace. |
+
+Encode each ID or slug with `encodeURIComponent`.
+The Raycast extension's <Ui>Open in Polaris</Ui> action uses the session link.
+Links never send a turn, approve a request or change a permission mode.
+
+### Ask Polaris about a docs page
+
+Open the <Ui>Copy page</Ui> menu on any docs page.
+Choose <Ui>Ask Polaris</Ui>.
+The Desktop App opens a draft with the page's title and Markdown URL:
 
 ```text
-polaris://session/<hostId>/<sessionId>
+I have a question about the Polaris docs page '<title>' (https://polaris.lux.dev/docs/<slug>.md):
 ```
 
-Encode each ID with `encodeURIComponent`. The Raycast extension's <Ui>Open in Polaris</Ui> action uses this link.
+Add your question at the cursor, then press Send when you are ready.
+A quiet line identifies the docs source while the draft still starts with that prefill.
+The app uses the usual default harness and your default permission mode.
+It preserves any harness, permission or placement choice you already made in that composer.
+
+The draft uses the current connected host, then the local connected host, then the first connected host.
+It always uses the host's home folder, which Polaris registers as `home` on first use.
+It does not use the workspace you have open.
+If a draft already contains your work, Polaris keeps the text and attachments and shows a message instead of replacing it.
+Another docs link can replace an untouched earlier prefill.
+
+Only slugs in the app's bundled page list work. Unknown slugs, extra path segments, query strings and fragments are ignored.
+If no host connects within 15 seconds, Polaris shows "Connect a host to ask about the docs".
+
+If the website keeps focus for about 1.5 seconds, it shows <Ui>Don't have Polaris? Download it</Ui> below the button.
+The next click clears that line. If the page loses focus or changes visibility, the line does not appear.
+The menu also has <Ui>Add the docs MCP server</Ui>, which copies `https://polaris.lux.dev/docs/mcp`.
+See the [Docs MCP Server setup](/docs/mcp-reference#docs-mcp-server) to use the docs from another coding agent.
 
 ## Pairing strings in your extension
 

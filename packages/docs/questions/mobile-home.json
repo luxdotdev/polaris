@@ -1,0 +1,112 @@
+{
+  "": {
+    "hash": "87d32fe5fcc8a255",
+    "questions": [
+      "what is the first screen of the iphone app",
+      "see all my agents on my phone",
+      "check on agents from my phone on the go",
+      "phone app main list of chats",
+      "answer agent requests on mobile without opening them"
+    ]
+  },
+  "how-home-is-ordered": {
+    "hash": "2c28405fd3c4d84f",
+    "questions": [
+      "how is the list sorted on the phone app",
+      "why are some sessions at the top of the mobile list",
+      "only see one card at a time, how do i get to the next request",
+      "older sessions missing on phone",
+      "filter phone list by project",
+      "what does the summary line at the top mean",
+      "where are my constellation workers on mobile"
+    ]
+  },
+  "what-each-row-shows": {
+    "hash": "c97dcc7f2b79d298",
+    "questions": [
+      "what does the grey text under each session mean on phone",
+      "dormant resumes on reply meaning",
+      "row says ready to review",
+      "why are some rows dimmed on mobile",
+      "row says at its usage limit",
+      "phone shows wants to run a command",
+      "what does in the terminal mean on my phone"
+    ]
+  },
+  "answer-a-request-from-home": {
+    "hash": "7e3fb283f976308d",
+    "questions": [
+      "approve a command from the phone home screen",
+      "what does always here do",
+      "why can't i approve a long command from the card",
+      "enter an api key from my phone",
+      "reply to an agent's question with my own answer on mobile",
+      "deny a file change on iphone"
+    ]
+  },
+  "the-long-press-menu": {
+    "hash": "21198ede6917bb3b",
+    "questions": [
+      "rename a session on my phone",
+      "archive a session from mobile",
+      "press and hold menu options",
+      "retry a failed agent on phone",
+      "pause a constellation from my iphone",
+      "copy session id on mobile",
+      "start a new session on a specific machine from phone"
+    ]
+  },
+  "read-a-conversation": {
+    "hash": "79dcc175133d48a1",
+    "questions": [
+      "read what the agent did on my phone",
+      "copy text of a reply on mobile",
+      "can i fork from the phone",
+      "my draft message showed up on my phone",
+      "open the review from the conversation on mobile",
+      "fix critical finding button"
+    ]
+  },
+  "when-a-host-disconnects": {
+    "hash": "457b13dad457585e",
+    "questions": [
+      "can i send a message when the machine is offline",
+      "phone says can't reach your hosts",
+      "message stuck as queued on phone",
+      "reconnecting banner in the chat",
+      "header says as of a certain time",
+      "lost connection while reading on mobile"
+    ]
+  },
+  "hosts": {
+    "hash": "91877335b3b27e23",
+    "questions": [
+      "see which machines are connected from my phone",
+      "turn off notifications from one machine",
+      "unlink my iphone from a computer",
+      "check latency to my server on mobile",
+      "fix a broken connection from the phone",
+      "connected via relay meaning"
+    ]
+  },
+  "agent-sessions-that-teammates-share-with-you": {
+    "hash": "a53d128446b21322",
+    "questions": [
+      "see a session a coworker shared with me on my phone",
+      "accept or decline an invite on mobile",
+      "sign in to receive shared sessions",
+      "use my company's own server for accounts",
+      "shared with you section",
+      "log in with github on the phone app"
+    ]
+  },
+  "related-pages": {
+    "hash": "570bf5f3b9f533f2",
+    "questions": [
+      "more about mobile notifications",
+      "start a new agent from my phone",
+      "list of session states explained",
+      "other iphone app docs"
+    ]
+  }
+}

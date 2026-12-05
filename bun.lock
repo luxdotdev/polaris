@@ -62,6 +62,7 @@
         "@opentelemetry/sdk-node": "0.300.0",
         "@opentelemetry/sdk-trace": "3.0.0",
         "@polaris/client": "workspace:*",
+        "@polaris/docs": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/visualization": "workspace:*",
@@ -125,6 +126,7 @@
         "@pierre/words": "0.2.2",
         "@polaris/bench": "workspace:*",
         "@polaris/client": "workspace:*",
+        "@polaris/docs": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/syntax-diff": "workspace:*",
@@ -234,7 +236,9 @@
         "@aws-sdk/client-sesv2": "3.1146.0",
         "@mdx-js/loader": "3.1.1",
         "@mdx-js/react": "3.1.1",
+        "@modelcontextprotocol/sdk": "1.30.1",
         "@next/mdx": "16.3.8",
+        "@polaris/docs": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/ui": "workspace:*",
         "@vercel/analytics": "2.0.1",
@@ -248,15 +252,10 @@
         "react-dom": "19.3.0",
         "react-email": "6.11.0",
         "remark-gfm": "4.0.1",
-        "remark-mdx": "3.1.1",
-        "remark-parse": "11.0.0",
-        "remark-stringify": "11.0.0",
-        "unified": "11.0.5",
       },
       "devDependencies": {
         "@react-email/ui": "6.11.0",
         "@tailwindcss/postcss": "4.3.3",
-        "@types/mdast": "4.0.4",
         "@types/mdx": "2.0.14",
         "@types/node": "26.6.3",
         "@types/react": "19.3.0",
@@ -315,6 +314,21 @@
       },
       "devDependencies": {
         "@polaris/accounts": "workspace:*",
+      },
+    },
+    "packages/docs": {
+      "name": "@polaris/docs",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.0.0-rc.118",
+        "remark-gfm": "4.0.1",
+        "remark-mdx": "3.1.1",
+        "remark-parse": "11.0.0",
+        "remark-stringify": "11.0.0",
+        "unified": "11.0.5",
+      },
+      "devDependencies": {
+        "@types/mdast": "4.0.4",
       },
     },
     "packages/lint-config": {
@@ -1444,6 +1458,8 @@
     "@polaris/daemon": ["@polaris/daemon@workspace:apps/daemon"],
 
     "@polaris/desktop": ["@polaris/desktop@workspace:apps/desktop"],
+
+    "@polaris/docs": ["@polaris/docs@workspace:packages/docs"],
 
     "@polaris/even-g2": ["@polaris/even-g2@workspace:extensions/even-g2"],
 

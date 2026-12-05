@@ -1,0 +1,110 @@
+{
+  "": {
+    "hash": "31ae2209a0d6c7b9",
+    "questions": [
+      "how do I find endpoints people can use without logging in?",
+      "can I compare route auth code with the running server?",
+      "how do I check whether my dashboard really requires login?",
+      "could an old deployed build still expose a protected route?"
+    ]
+  },
+  "open-exposure": {
+    "hash": "7d361bff1b808e2b",
+    "questions": [
+      "where do I open the public endpoint map?",
+      "what shortcut shows the route security view?",
+      "which branch does the route audit display?",
+      "what checkout is scanned when no chat is selected?"
+    ]
+  },
+  "services-frameworks-and-origins": {
+    "hash": "1428cb42c084a07e",
+    "questions": [
+      "which web frameworks can Polaris find routes for?",
+      "how do I point route probes at staging instead of localhost?",
+      "why is my Fastify service listed without endpoints?",
+      "where does Polaris get my server port?",
+      "does mapping my routes run my application code?",
+      "how do I set api.origin for a probe environment?"
+    ]
+  },
+  "read-the-routes": {
+    "hash": "1962e56c61e388a8",
+    "questions": [
+      "how do I find routes whose live response disagrees with auth code?",
+      "can I filter endpoints by HTTP method or file?",
+      "how do I jump from an exposed route to its handler?",
+      "where can I see how old a route’s probe result is?",
+      "why are protected routes collapsed in the map?"
+    ]
+  },
+  "code-says-vs-probe-says": {
+    "hash": "3577bcf2f07f0e74",
+    "questions": [
+      "why does a route look public even though it calls requireAuth?",
+      "does reading a session prove a handler requires login?",
+      "which matters more the auth code or the live response?",
+      "does a session cookie mean a route is protected?",
+      "is every mismatch between code and probe a security bug?"
+    ]
+  },
+  "what-a-probe-sends": {
+    "hash": "173069f3105db2ba",
+    "questions": [
+      "does checking endpoints send requests automatically?",
+      "can a route probe change data through POST or DELETE?",
+      "do endpoint checks send my cookies or authorization token?",
+      "what does localhost mean when probing a remote machine?",
+      "why do some routes say not sent or not probed?",
+      "what values are used for dynamic route parameters?",
+      "does a 404 prove a route is private?",
+      "how long can an endpoint probe take?"
+    ]
+  },
+  "each-probe-is-a-send-in-requests": {
+    "hash": "e3b2a8da342a9b4f",
+    "questions": [
+      "where can I inspect the full response from a route check?",
+      "why is an agent waiting for permission to probe staging?",
+      "do probes show up in my HTTP request history?",
+      "can a route probe be linked to a trace?",
+      "do my own endpoint checks need approval?"
+    ]
+  },
+  "linked-vulnerabilities": {
+    "hash": "9429d1fb3a38b225",
+    "questions": [
+      "how do I connect a security flaw to an endpoint?",
+      "why does a severity label appear beside this route?",
+      "how do I open the security report linked to a handler?",
+      "which vulnerability is shown when several affect one route?"
+    ]
+  },
+  "when-the-host-is-offline": {
+    "hash": "b19c5e19187b86a4",
+    "questions": [
+      "why are my routes dimmed and out of date?",
+      "can I check endpoints while the remote server is disconnected?",
+      "how do I reconnect to refresh my endpoint audit?",
+      "does Polaris keep the last route map when the host goes offline?"
+    ]
+  },
+  "when-routes-may-be-missing": {
+    "hash": "67205305c59e8818",
+    "questions": [
+      "why are some endpoints missing from the route map?",
+      "what does reading its code took too long mean?",
+      "can Polaris find routes imported from another workspace package?",
+      "why does the route audit say no services were found?"
+    ]
+  },
+  "next-steps": {
+    "hash": "91fc5b9fa27755a5",
+    "questions": [
+      "where can I track security bugs found on public endpoints?",
+      "where is the guide to inspecting HTTP responses and traces?",
+      "how do I learn the rest of the security audit workflow?",
+      "what docs should I read after checking route access?"
+    ]
+  }
+}

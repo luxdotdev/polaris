@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { PixelFailedIcon, showToast } from "@polaris/ui";
+import { createDocsLinkOpener } from "./routes/docsLink.ts";
 import {
   connectClientSettingNotices,
   reportClientSettingsActivity,
@@ -59,6 +62,20 @@ const navigation = createNavigation({
   storage,
   ensureWorkspace: onboarding.workspaceFor,
 });
+
+const linkMessage = (message: string) =>
+  showToast({
+    source: "starlight",
+    icon: createElement(PixelFailedIcon, { size: 16 }),
+    title: message,
+  });
+
+const deepLinkActions = {
+  ...navigation.actions,
+  docsHost: () => navigation.store.getState().hostKey ?? navigation.current().hostKey,
+  openDocs: createDocsLinkOpener(navigation, onboarding.ensureHomeWorkspace, linkMessage),
+  message: linkMessage,
+};
 
 const commands = createCommandRegistry();
 
@@ -195,7 +212,7 @@ window.polaris.onAppEvent((event) => {
   else if (event.kind === "open-pull") onOpenPullEvent(event.pull, navigation.actions);
   else if (event.kind === "open-review") onOpenReviewEvent(event.target, navigation.actions);
   else if (event.kind === "deep-link")
-    onDeepLinkEvent(event.link, connection.store, navigation.actions);
+    onDeepLinkEvent(event.link, connection.store, deepLinkActions);
   else if (event.kind === "agent-banner") recordBanner(bannerEntry(event));
   else if (event.kind === "proof") {
     void startProofSession({ api, store: connection.store, hostKey: event.hostKey })

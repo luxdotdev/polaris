@@ -1,0 +1,113 @@
+{
+  "": {
+    "hash": "72db578a5169721b",
+    "questions": [
+      "where are the preferences",
+      "open settings shortcut",
+      "how to change defaults",
+      "do i need to configure anything"
+    ]
+  },
+  "defaults-that-people-change-most": {
+    "hash": "fad33d1d240eb6df",
+    "questions": [
+      "how do I put each agent on its own branch?",
+      "stop phone notifications while I am on my Mac",
+      "how can I stop the output pane opening on edits?",
+      "limit how many workers run on a small server",
+      "how do I reduce diagrams in replies?",
+      "notify me only when a long response finishes"
+    ]
+  },
+  "where-settings-are-stored": {
+    "hash": "412c8d1deda2f6dc",
+    "questions": [
+      "are settings synced between machines",
+      "which settings are saved on the server",
+      "where is the config file",
+      "settings sections overview",
+      "do my settings follow me to another mac"
+    ]
+  },
+  "general-settings": {
+    "hash": "6de67b6571751d0c",
+    "questions": [
+      "where do I change the code font?",
+      "how do I turn on vim keys?",
+      "can I change where my project sends traces?",
+      "where do I configure accounts for sharing chats?",
+      "where are branch prefixes configured?"
+    ]
+  },
+  "views": {
+    "hash": "31a3dc04929fd1f3",
+    "questions": [
+      "how do I restore my original set of tabs?",
+      "why did changing one tab select custom?",
+      "where can I see the shortcut for each view?",
+      "can I hide the orchestration view?",
+      "does turning a view off remove the agents tools?"
+    ]
+  },
+  "when-polaris-sends-notifications": {
+    "hash": "de626a4b18b5d6ec",
+    "questions": [
+      "get notified when an agent needs input",
+      "notify me when a review is requested",
+      "phone buzzing while i'm using my mac",
+      "turn off notifications for finished turns",
+      "only alert on long running tasks"
+    ]
+  },
+  "agents-settings": {
+    "hash": "b2c22bcb428abf1d",
+    "questions": [
+      "set the default model for claude code",
+      "how much have i spent on tokens",
+      "default permissions for agents",
+      "does polaris read my api keys",
+      "configure workers for multi agent runs",
+      "token usage cost estimate"
+    ]
+  },
+  "machines-settings": {
+    "hash": "f5efd3bd01bdf673",
+    "questions": [
+      "manage my ssh servers",
+      "when are pasted files deleted",
+      "revoke raycast access",
+      "link my phone where",
+      "deepgram key for voice",
+      "lost my phone what do i do",
+      "turn on computer use for a host"
+    ]
+  },
+  "review-settings": {
+    "hash": "ba39338f0dfe57d8",
+    "questions": [
+      "change the review bot model",
+      "connect my github account",
+      "where are github tokens stored",
+      "different reviewer per project",
+      "does the reviewer edit my code"
+    ]
+  },
+  "about": {
+    "hash": "35ad94aceabf124a",
+    "questions": [
+      "what version am i running",
+      "check for updates",
+      "where to see the app version",
+      "about polaris page"
+    ]
+  },
+  "next-steps": {
+    "hash": "8d674bcea0d399f9",
+    "questions": [
+      "keyboard shortcut list",
+      "add a remote server",
+      "more about settings related pages",
+      "where to configure hosts after settings"
+    ]
+  }
+}

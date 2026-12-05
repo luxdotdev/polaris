@@ -600,13 +600,51 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  docs:
+    name: Build the release docs bundle (no credentials)
+    needs: metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      assets: ${{ steps.handoff.outputs.assets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - name: Build docs at the release version and commit
+        env:
+          POLARIS_VERSION: ${{ needs.metadata.outputs.version }}
+          GITHUB_SHA: ${{ inputs.sha || github.sha }}
+        run: bun run --cwd packages/docs build
+      - name: Hand off the docs bundle with its digest
+        id: handoff
+        run: |
+          mkdir assets
+          cp packages/docs/dist/docs-bundle.json assets/
+          (cd assets && sha256sum docs-bundle.json > assets.sha256)
+          echo "assets=$(sha256sum assets/assets.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets-docs
+          path: assets/
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
     name: Create the GitHub Release with the exact assets (a draft; a nightly is published)
-    needs: [metadata, sign, sign-dmg, windows, raycast]
+    needs: [metadata, sign, sign-dmg, windows, raycast, docs]
     # A failed Windows or Raycast job still drafts the macOS assets and leaves the run red;
     # a nightly is published at once, so it needs Windows too.
     if: >-
       always() && needs.sign.result == 'success' && needs.sign-dmg.result == 'success'
+      && needs.docs.result == 'success'
       && (inputs.channel != 'nightly' || needs.windows.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -616,6 +654,10 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets-docs
+          path: handoff/docs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-assets-macos-signed
@@ -647,6 +689,7 @@ jobs:
           DMG_SHA256: ${{ needs.sign-dmg.outputs.assets }}
           WINDOWS_SHA256: ${{ needs.windows.result == 'success' && needs.windows.outputs.assets || '' }}
           RAYCAST_SHA256: ${{ needs.raycast.result == 'success' && needs.raycast.outputs.assets || '' }}
+          DOCS_SHA256: ${{ needs.docs.outputs.assets }}
         run: |
           set -euo pipefail
           assets=()
@@ -664,6 +707,8 @@ jobs:
             exit 1
           fi
           take macos "$MACOS_SHA256"
+          take docs "$DOCS_SHA256"
+          test -s handoff/docs/docs-bundle.json
           take dmg "$DMG_SHA256"
           if [[ -n "$WINDOWS_SHA256" ]]; then take windows "$WINDOWS_SHA256"; fi
           if [[ -n "$RAYCAST_SHA256" ]]; then

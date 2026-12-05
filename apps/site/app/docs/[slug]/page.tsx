@@ -70,7 +70,10 @@ export default async function DocPage({ params }: Params) {
       {jsonLd ? <JsonLd data={jsonLd} /> : null}
       <DocsMobileBar group={doc.group} title={doc.page.title} />
       <div className="mx-auto flex max-w-[1440px] gap-12 px-5 md:px-12 xl:gap-16">
-        <aside className="border-site-rule docs-scroll sticky top-[72px] hidden max-h-[calc(100dvh-72px)] w-60 shrink-0 overflow-y-auto border-r py-10 pr-6 lg:block">
+        <aside
+          aria-label="Docs pages"
+          className="border-site-rule docs-scroll sticky top-[72px] hidden max-h-[calc(100dvh-72px)] w-60 shrink-0 overflow-y-auto border-r py-10 pr-6 lg:block"
+        >
           <DocsSidebar />
         </aside>
         <main className="max-w-[720px] min-w-0 grow pt-8 pb-24 lg:pt-12">
@@ -98,7 +101,10 @@ export default async function DocPage({ params }: Params) {
             <PagerLink label="Next" page={doc.next} align="end" />
           </nav>
         </main>
-        <aside className="sticky top-[72px] hidden h-fit w-52 shrink-0 py-14 xl:block">
+        <aside
+          aria-label="On this page"
+          className="sticky top-[72px] hidden h-fit w-52 shrink-0 py-14 xl:block"
+        >
           <OnThisPage
             editHref={`${links.editDocs}/${slug}.mdx`}
             markdownHref={`/docs/${slug}.md`}

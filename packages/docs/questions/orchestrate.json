@@ -1,0 +1,130 @@
+{
+  "": {
+    "hash": "2c9bdba17d4a9198",
+    "questions": [
+      "main screen of the app",
+      "how do i keep track of several agents at once",
+      "agent dashboard overview",
+      "what are the three panels in the window",
+      "where do i see all my chats with agents",
+      "layout of the polaris window"
+    ]
+  },
+  "work-through-the-agent-sessions-that-need-you": {
+    "hash": "50f0ca9a1edb1cd9",
+    "questions": [
+      "which agents are waiting for me",
+      "go to the next agent that needs an answer",
+      "workflow for handling lots of agents",
+      "how do i know when an agent is done",
+      "shortcut to jump to next waiting agent",
+      "triage pending approvals quickly"
+    ]
+  },
+  "what-the-sidebar-lists": {
+    "hash": "a5f798b15cc8c5c4",
+    "questions": [
+      "inbox of agents waiting on me",
+      "where are my pinned and archived chats",
+      "why is only one row colored",
+      "shared with you section in sidebar",
+      "switch between sessions list and inbox",
+      "what does the row animation mean"
+    ]
+  },
+  "how-the-sidebar-groups-agent-sessions": {
+    "hash": "410fb9a232848ed3",
+    "questions": [
+      "sessions grouped by project",
+      "too many projects sidebar changed to host tabs",
+      "top bar disappeared",
+      "why does sidebar show sessions from only one folder",
+      "chips vs tabs in the top bar"
+    ]
+  },
+  "sort-the-agent-sessions": {
+    "hash": "14471c3cb345b1c2",
+    "questions": [
+      "sort chats by newest",
+      "change order of sessions in sidebar",
+      "rows keep jumping around while i click",
+      "why are waiting agents at the top",
+      "sidebar order active vs newest"
+    ]
+  },
+  "the-menu-of-an-agent-session": {
+    "hash": "524411de2b2824ef",
+    "questions": [
+      "rename a chat",
+      "delete a session",
+      "mark an agent session as done",
+      "copy the session id for a bug report",
+      "branch off a conversation with a different agent",
+      "right click options on a session",
+      "open session in claude code terminal"
+    ]
+  },
+  "dismiss-a-card-in-the-needs-you-view": {
+    "hash": "a2132a6ad556e2b0",
+    "questions": [
+      "hide a notification card from inbox",
+      "clear item from needs attention list",
+      "dismissed card came back",
+      "remove a waiting agent from inbox on all devices",
+      "x button on inbox card"
+    ]
+  },
+  "switch-workspaces-from-the-top-bar": {
+    "hash": "15d958ffcbacbdf7",
+    "questions": [
+      "switch between projects quickly",
+      "keyboard shortcut to change project",
+      "collapse a host's projects in the top bar",
+      "numbers on the project chips",
+      "change server from top bar"
+    ]
+  },
+  "read-the-conversation": {
+    "hash": "439d4e3377584ac6",
+    "questions": [
+      "search text in the chat",
+      "scroll to latest message shortcut",
+      "where do file edits show in the chat",
+      "focus the message box",
+      "what is a turn in the conversation",
+      "see subagents and tool calls in chat"
+    ]
+  },
+  "what-the-output-pane-shows": {
+    "hash": "244ed7fb6bbcd174",
+    "questions": [
+      "right panel opens by itself every edit",
+      "stop output pane from opening automatically",
+      "see files the agent changed",
+      "hide the right side panel",
+      "where is the terminal",
+      "view the agent's browser preview",
+      "what are the tabs on the right"
+    ]
+  },
+  "move-around-with-the-keyboard": {
+    "hash": "0fc7ca6b52a86cec",
+    "questions": [
+      "keyboard shortcuts for navigation",
+      "open command palette",
+      "quick jump to a session or project",
+      "go back to previous chat",
+      "new chat shortcut"
+    ]
+  },
+  "what-happens-when-you-close-the-window": {
+    "hash": "f885e829d1f50cde",
+    "questions": [
+      "do agents stop when i quit the app",
+      "closing the window doesn't quit",
+      "star icon in menu bar",
+      "how do i fully quit polaris",
+      "agents keep running after closing app"
+    ]
+  }
+}

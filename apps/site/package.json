@@ -8,15 +8,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "bun check -p .",
-    "test": "bun ../../tooling/test/watchdog.ts",
-    "email:dev": "email dev --dir emails --port 3200"
+    "typecheck": "bun run --cwd ../../packages/docs build && bun check -p .",
+    "test": "bun run --cwd ../../packages/docs build && bun ../../tooling/test/watchdog.ts",
+    "email:dev": "email dev --dir emails --port 3200",
+    "predev": "bun run --cwd ../../packages/docs build",
+    "prebuild": "bun run --cwd ../../packages/docs build"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "3.1146.0",
     "@mdx-js/loader": "3.1.1",
     "@mdx-js/react": "3.1.1",
+    "@modelcontextprotocol/sdk": "1.30.1",
     "@next/mdx": "16.3.8",
+    "@polaris/docs": "workspace:*",
     "@polaris/protocol": "workspace:*",
     "@polaris/ui": "workspace:*",
     "@vercel/analytics": "2.0.1",
@@ -29,16 +33,11 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-email": "6.11.0",
-    "remark-gfm": "4.0.1",
-    "remark-mdx": "3.1.1",
-    "remark-parse": "11.0.0",
-    "remark-stringify": "11.0.0",
-    "unified": "11.0.5"
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@react-email/ui": "6.11.0",
     "@tailwindcss/postcss": "4.3.3",
-    "@types/mdast": "4.0.4",
     "@types/mdx": "2.0.14",
     "@types/node": "26.6.3",
     "@types/react": "19.3.0",

@@ -14,6 +14,7 @@ import { historyTools } from "./history.ts";
 import { memoryVisualizations, visualizeTool } from "./visualize.ts";
 import type { VisualizationLog } from "../tokens.ts";
 import { unavailableSessions, type SessionTools } from "../sessions/index.ts";
+import { docsTool } from "./docs.ts";
 import { dataTools } from "./data.ts";
 import { profileTool } from "./profile.ts";
 import { traceTools } from "./traces.ts";
@@ -208,6 +209,7 @@ export const constellationTools = (
 
   return [
     ...catalog,
+    docsTool(),
     wait,
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions),

@@ -31,7 +31,8 @@ import { modelFromSnapshot } from "../../../store/hostModel.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { App } from "../../../app/App.tsx";
 import { createCommandRegistry } from "../../../routes/commands.ts";
-import { createNavigation } from "../../../routes/navigation.ts";
+import { createDocsLinkOpener } from "../../../routes/docsLink.ts";
+import { createNavigation, type Navigation } from "../../../routes/navigation.ts";
 import { type AppState, type Connection, initialState, sessionKey } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
@@ -220,6 +221,8 @@ const SCENE_NAMES = [
   "traces-output",
   "shared",
   "new",
+  "new-docs",
+  "new-docs-kept",
   "setup",
   "none-ready",
   "usage-2",
@@ -551,7 +554,11 @@ const bridgeFor = (scene: Scene): PolarisApi => ({
   onAppEvent: () => () => undefined,
 });
 
-const stateFor = (models: ReadonlyArray<SessionModel>, windows = false): AppState => {
+const stateFor = (
+  models: ReadonlyArray<SessionModel>,
+  windows = false,
+  folder = workspace
+): AppState => {
   return {
     ...initialState,
     hosts: [windows ? windowsHost() : host],
@@ -559,7 +566,7 @@ const stateFor = (models: ReadonlyArray<SessionModel>, windows = false): AppStat
       [HOST]: {
         ...modelFromSnapshot({
           sequence: Sequence.make(90),
-          workspaces: [windows ? windowsWorkspace : workspace],
+          workspaces: [windows ? windowsWorkspace : folder],
           worktrees: [windows ? windowsWorktree : worktree],
           sessions: models.flatMap((m) =>
             m.session === null
@@ -622,7 +629,20 @@ const sceneState = (
   noHost: boolean
 ): AppState => {
   if (noHost) return { ...initialState, hostsListed: true };
-  const base = stateFor(models, scene === "windows");
+
+  const folder = scene.startsWith("new-docs")
+    ? new Workspace({
+        id: workspaceId,
+        name: "home",
+        path: "/Users/lucas",
+        isGitRepo: false,
+        worktreeRoot: "/Users/lucas.worktrees",
+        hidden: false,
+        registeredAt: workspace.registeredAt,
+      })
+    : workspace;
+
+  const base = stateFor(scene.startsWith("new-docs") ? [] : models, scene === "windows", folder);
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   return scene === "shared-teammate" && shown !== undefined
@@ -636,6 +656,22 @@ const startSharing = (
   select: Parameters<typeof startSharingScene>[3]
 ) => {
   if (isSharingScene(scene)) startSharingScene(scene, HOST, sessionId, select);
+};
+
+const openDocsPreview = (navigation: Navigation, scene: Scene) => {
+  if (!scene.startsWith("new-docs")) return;
+
+  if (scene === "new-docs-kept") {
+    patchSessionUi(uiKey(HOST, `new:${workspaceId}`), () => ({
+      draft: "Review my changes before committing.",
+    }));
+  }
+
+  void createDocsLinkOpener(
+    navigation,
+    () => Promise.resolve({ ok: true, workspaceId }),
+    console.warn
+  )("install", HOST, () => true);
 };
 
 /**
@@ -670,6 +706,7 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
 
   const isNew =
     scene === "new" ||
+    scene.startsWith("new-docs") ||
     scene === "setup" ||
     scene === "none-ready" ||
     scene === "security-new" ||
@@ -687,6 +724,8 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   } else {
     navigation.actions.selectSession({ hostKey: HOST, sessionId: shown.session.id });
   }
+
+  openDocsPreview(navigation, scene);
 
   if (scene === "steer" && shown?.session != null) {
     const key = uiKey(HOST, shown.session.id);
