@@ -1,6 +1,6 @@
 "use client";
 
-/** Four example agent sessions, each a prompt and a reply that draws a visualization in the app window. */
+/** Five example agent sessions, each a prompt and a reply that draws a visualization in the app window. */
 import { SegmentedControl } from "@polaris/ui";
 import { type ComponentType, useState } from "react";
 import {
@@ -15,9 +15,10 @@ import { AppWindow, type WindowSession } from "./app-window";
 import { BatchingSavings } from "./viz-chart";
 import { CheckoutFlow } from "./viz-flow";
 import { type PvMode, SharedStateProvider } from "./viz-kit";
+import { ConstellationPlan } from "./viz-constellation";
 import { MigrationOptions, RolloutPlan } from "./viz-plans";
 
-type ExampleId = "chart" | "diagram" | "comparison" | "plan";
+type ExampleId = "chart" | "diagram" | "comparison" | "plan" | "constellation";
 
 type Example = {
   readonly id: ExampleId;
@@ -115,6 +116,30 @@ const EXAMPLES: readonly Example[] = [
     ],
     title: "Queue batching rollout",
     Body: RolloutPlan,
+  },
+  {
+    id: "constellation",
+    tab: "Constellation",
+    session: "Add billing settings",
+    age: "5m",
+    prompt:
+      "Plan billing settings as a constellation. Show me the task graph before you start anything.",
+    time: "10:51",
+    run: "Read 6 files",
+    calls: [
+      ["Read", "db/schema/accounts.ts"],
+      ["Read", "api/src/routes/index.ts"],
+      ["Read", "web/src/settings/SettingsTabs.tsx"],
+      ["Read", "api/src/stripe/client.ts"],
+      ["Read", "e2e/README.md"],
+      ["Read", "package.json"],
+    ],
+    answer: [
+      "Six tasks and a gate. The schema and the fixtures start first. The API, the settings page and the webhooks all wait on the schema, so they run side by side.",
+      "Nothing runs yet. Select a task to read its brief, then tell me what to change, or say go and I'll start the constellation.",
+    ],
+    title: "Billing settings: the planned task graph",
+    Body: ConstellationPlan,
   },
 ];
 
@@ -222,7 +247,7 @@ export function VisualizationTour() {
               </ExpandedVisualization>
             ) : null
           }
-          caption="Move the slider, switch the tabs or select a service. Expand opens the visualization over the window, and esc closes it."
+          caption="Move a slider, switch the tabs, or select a service or a task. Expand opens the visualization over the window, and esc closes it."
         >
           <Conversation key={id} example={example} onExpand={() => setExpanded(true)} />
         </AppWindow>
