@@ -809,7 +809,7 @@ const openSession = Effect.fnUntraced(function* (
     events: Stream.fromQueue(events),
     sendTurn,
     steer,
-    recallSteer: recallSteer({ query: q, steers, active: () => active, endTurn }, driver),
+    recallSteer: recallSteer({ query: q, steers, active: () => active, emit, endTurn }, driver),
     steerTurn,
     interrupt,
     ...backgroundControls(q),

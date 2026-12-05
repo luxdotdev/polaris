@@ -1,7 +1,7 @@
 /** Taking a steer back on Claude Code (ENG-1135): dropped from its queue, or already folded in. */
 import { expect, test } from "bun:test";
 import { SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { type Duration, Effect, Scope, Stream } from "effect";
+import { type Duration, Effect, Fiber, Scope, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { assistant, FakeClaude, result } from "./fakeClaude.ts";
@@ -53,6 +53,11 @@ const steered = async (recallWithin: Duration.Input = "2 seconds") => {
 const steersShown = (events: ReadonlyArray<HarnessEvent>) =>
   events.flatMap((e) =>
     HarnessEvent.$is("ItemCompleted")(e) && TurnItem.guards.UserMessage(e.item) ? [e.item] : []
+  );
+
+const errorsShown = (events: ReadonlyArray<HarnessEvent>) =>
+  events.flatMap((e) =>
+    HarnessEvent.$is("ItemCompleted")(e) && TurnItem.guards.Error(e.item) ? [e.item.message] : []
   );
 
 const ends = (events: ReadonlyArray<HarnessEvent>) =>
@@ -139,8 +144,8 @@ test("a cancel Claude Code never answers is given up on: taken in, and the sessi
   expect(fake.interrupts).toBe(1);
 });
 
-test("a cancel answered after the recall gave up keeps its answer, and frees the Turn of a dropped steer", async () => {
-  const { fake, events, prompt, recall } = await steered("30 millis");
+test("a steer Claude Code drops after the recall gave up stays in the Turn with what happened, and the Turn ends", async () => {
+  const { fake, events, prompt, steer, recall } = await steered("30 millis");
   const late = Promise.withResolvers<boolean>();
   fake.cancelReply = late.promise;
 
@@ -152,5 +157,23 @@ test("a cancel answered after the recall gave up keeps its answer, and frees the
   await until(() => ends(events).length === 1);
 
   expect(ends(events)).toEqual(["completed"]);
-  expect(steersShown(events)).toEqual([]);
+  expect(steersShown(events)).toMatchObject([{ id: `dropped:${steer.uuid}`, text: "use tabs" }]);
+  expect(errorsShown(events)).toEqual([
+    "Claude Code dropped this steer after Polaris stopped waiting for its answer. It never reached the model.",
+  ]);
+});
+
+test("a steer dropped after the recall was interrupted is recorded too", async () => {
+  const { fake, session, events, steer } = await steered();
+  const late = Promise.withResolvers<boolean>();
+  fake.cancelReply = late.promise;
+
+  const recalling = Effect.runFork(session.recallSteer!("steer-1"));
+  await until(() => fake.cancelledMessages.length === 1);
+  await Effect.runPromise(Fiber.interrupt(recalling));
+
+  late.resolve(true);
+  await until(() => errorsShown(events).length === 1);
+
+  expect(steersShown(events)).toMatchObject([{ id: `dropped:${steer.uuid}`, text: "use tabs" }]);
 });
