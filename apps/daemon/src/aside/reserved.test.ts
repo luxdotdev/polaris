@@ -1,13 +1,22 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command, CommandRejected, SessionId, SessionPlacement, TurnId } from "@polaris/protocol";
-import { Effect } from "effect";
+import {
+  Actor,
+  Command,
+  CommandRejected,
+  DomainEvent,
+  QueuedTurn,
+  SessionId,
+  SessionPlacement,
+  TurnId,
+} from "@polaris/protocol";
+import { Effect, Predicate, Stream } from "effect";
 import { Engine } from "../engine/Engine.ts";
-import { cid, makeFakeDriver, tempDir, waitUntil } from "../engine/testing.ts";
+import { cid, completesTurns, makeFakeDriver, tempDir, waitUntil } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { sessionId, workspace } from "../suggestedReply/testing.ts";
 import { ASIDE_NOT_A_TURN, isAsideCommand } from "./reserved.ts";
-import { run, scripted, seed } from "./testing.ts";
+import { commitAll, run, scripted, seed } from "./testing.ts";
 
 const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
@@ -21,6 +30,14 @@ const reserved: ReadonlyArray<readonly [string, Command]> = [
   [
     "a Turn with leading space",
     Command.cases.SendTurn.make({ sessionId, prompt: `\n ${QUESTION}`, attachments: [] }),
+  ],
+  [
+    "an upper-case /BTW",
+    Command.cases.SendTurn.make({ sessionId, prompt: "/BTW why?", attachments: [] }),
+  ],
+  [
+    "a mixed-case /Btw on its own line",
+    Command.cases.SendTurn.make({ sessionId, prompt: "/Btw\nwhy?", attachments: [] }),
   ],
   ["a bare /btw", Command.cases.SendTurn.make({ sessionId, prompt: "/btw", attachments: [] })],
   ["a Steer", Command.cases.Steer.make({ sessionId, text: QUESTION })],
@@ -74,7 +91,9 @@ test.each(reserved)(
 test("a prompt that only mentions /btw, or names another command, is still a Turn", async () => {
   const driver = makeFakeDriver("codex");
 
-  expect(["/btwx now", "see /btw", "/bt", "btw, fix it"].filter(isAsideCommand)).toEqual([]);
+  expect(
+    ["/btwx now", "/BTWX now", "see /btw", "/bt", "btw, fix it"].filter(isAsideCommand)
+  ).toEqual([]);
 
   await run(
     { runner: scripted().runner, filename: join(tempDir(), "state.sqlite"), driver },
@@ -89,4 +108,89 @@ test("a prompt that only mentions /btw, or names another command, is still a Tur
       ]);
     })
   );
+});
+
+const queued = (id: string, prompt: string) =>
+  DomainEvent.cases.TurnQueued.make({
+    turn: new QueuedTurn({
+      id: TurnId.make(id),
+      sessionId,
+      prompt,
+      attachments: [],
+      actor: Actor.cases.Client.make({}),
+      queuedAt: "2026-01-01T00:00:00.000Z",
+      editedAt: null,
+      approves: true,
+      feedback: null,
+    }),
+  });
+
+test("a /btw already in a persisted queue is dropped with the refusal when the queue advances, and never reaches the Harness", async () => {
+  const driver = makeFakeDriver("codex", { onTurn: completesTurns() });
+  const filename = join(tempDir(), "state.sqlite");
+
+  // A queue written before the Daemon refused these, as an older Daemon left it on disk.
+  await run(
+    { runner: scripted().runner, filename, driver: makeFakeDriver("codex") },
+    Effect.gen(function* () {
+      yield* seed();
+      yield* commitAll([
+        queued("t-lower", "/btw why did it fail?"),
+        queued("t-real", "Run the tests"),
+        queued("t-upper", "/BTW and now?"),
+        queued("t-last", "Then commit"),
+      ]);
+    })
+  );
+
+  const seen = await run(
+    { runner: scripted().runner, filename, driver },
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const events: Array<DomainEvent> = [];
+        let live = false;
+
+        yield* engine
+          .subscribeSession({
+            sessionId,
+            afterSequence: null,
+            turnLimit: null,
+            capabilities: ["session.queued-turns"],
+          })
+          .pipe(
+            Stream.runForEach((item) =>
+              Effect.sync(() => {
+                if (Predicate.isTagged(item, "Synchronized")) live = true;
+
+                if (Predicate.isTagged(item, "Event")) events.push(item.envelope.event);
+              })
+            ),
+            Effect.forkScoped
+          );
+        yield* waitUntil(() => live);
+        yield* dispatch(Command.cases.ResumeQueue.make({ sessionId }));
+        // The first real Turn starts on the resume, the second on its own when that one ends.
+        yield* waitUntil(() => driver.sessions.flatMap((s) => s.turns).length === 2);
+        yield* waitUntil(
+          () => events.filter((e) => Predicate.isTagged(e, "QueuedTurnCancelled")).length === 2
+        );
+
+        return events;
+      })
+    )
+  );
+
+  expect(driver.sessions.flatMap((s) => s.turns.map((t) => t.prompt))).toEqual([
+    "Run the tests",
+    "Then commit",
+  ]);
+  expect(
+    seen.flatMap((e) =>
+      Predicate.isTagged(e, "QueuedTurnCancelled") ? [[e.turnId, e.actor, e.reason]] : []
+    )
+  ).toEqual([
+    [TurnId.make("t-lower"), null, ASIDE_NOT_A_TURN],
+    [TurnId.make("t-upper"), null, ASIDE_NOT_A_TURN],
+  ]);
 });

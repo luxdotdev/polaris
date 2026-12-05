@@ -63,7 +63,7 @@ test.skipIf(process.platform === "win32")(
       })
     );
 
-    // Killed with the group; init reaps it a moment later.
+    // Killed with its group before the scope closed; the system reaps the zombie a moment later.
     await Effect.runPromise(waitUntil(() => !isRunning(descendant)));
     expect(isRunning(descendant)).toBe(false);
   }

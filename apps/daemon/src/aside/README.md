@@ -7,8 +7,8 @@ An Aside (CONTEXT.md; ADR 0125) is a side conversation about one Agent Session, 
 | `service.ts` | `Asides`: the three RPCs' behaviour, the answer's fiber, its timeout (`ASIDE_TIMEOUT`, 2 minutes) and restart recovery. |
 | `rpc.ts` | `AsideRpcHandlers`, layered over the `Unsupported` defaults in `serve.ts`. |
 | `answering.ts` | `AsideAnswering`: the text so far of the answer being written, per session. The Engine's session streams read it. |
-| `process.ts` | `ownedChild`: a runner's process in its own process group; closing its scope sends SIGTERM, SIGKILL after `STOP_GRACE` (2 s), and waits for the reaping before the scratch directory goes. |
-| `reserved.ts` | `/btw` is never a Turn: the decider refuses a `StartSession`, `SendTurn`, `Steer` or `EditQueuedTurn` whose prompt starts with it (`ASIDE_NOT_A_TURN`). |
+| `process.ts` | `ownedChild`: a runner's process in its own process group; closing its scope sends SIGTERM, SIGKILL after `STOP_GRACE` (2 s), and waits for the leader's reaping and for the group to be empty before the scratch directory goes. |
+| `reserved.ts` | `/btw` is never a Turn: the decider refuses a `StartSession`, `SendTurn`, `Steer` or `EditQueuedTurn` whose prompt is it (`ASIDE_NOT_A_TURN`; the protocol's `asideQuestionOf`, any case), and a queued Turn that is one is cancelled with that reason when the queue advances (`../engine/session.queue.ts`). |
 | `runner.ts`, `live.ts`, `claude.ts` | The runner boundary and the real ones: Claude Code in print mode, Codex on a private app-server (`../inline/codex.ts`, without a schema). |
 | `rules.ts` | Which Harness and Model answer, and whether `/btw` is listed. |
 | `command.ts` | The `/btw` Slash Command and where it sits in a Harness's list (`../harness/CommandLists.ts`). |

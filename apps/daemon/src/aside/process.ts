@@ -30,6 +30,29 @@ const spawnOwned = ([program = "", ...args]: ReadonlyArray<string>, options: Own
 
 export type OwnedChild = ReturnType<typeof spawnOwned>;
 
+/** How long the stop waits for a killed group's last member to be reaped by the system. */
+const GROUP_GONE = Duration.seconds(1);
+
+/** True while any process is left in `pid`'s group (POSIX; Windows has none). */
+const groupAlive = (pid: number): boolean => {
+  if (!ownProcessGroup()) return false;
+
+  try {
+    process.kill(-pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Resolves once nothing is left in the killed group, or `GROUP_GONE` passed. */
+const groupGone = async (pid: number): Promise<void> => {
+  const deadline = Date.now() + Duration.toMillis(GROUP_GONE);
+
+  while (groupAlive(pid) && Date.now() < deadline) await Bun.sleep(5);
+};
+
 /** SIGTERM to the group, SIGKILL once `grace` passes or the leader is gone, then the reaping. */
 const stopOwned = async (child: OwnedChild, grace: Duration.Duration): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,6 +66,7 @@ const stopOwned = async (child: OwnedChild, grace: Duration.Duration): Promise<v
   // The leader if it ignored SIGTERM, and whatever it left running in its group.
   await killTree(child.pid, "SIGKILL");
   await child.exited;
+  await groupGone(child.pid);
 };
 
 /** Starts `argv` with piped stdin and stdout; closing the scope ends its group and reaps it. */

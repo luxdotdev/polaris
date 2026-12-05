@@ -16,6 +16,18 @@ import { ModelId } from "./models.ts";
 /** The Slash Command that asks in an Aside: `/btw <question>` (`PolarisAction` `aside`). */
 export const ASIDE_SLASH_COMMAND = "btw";
 
+const ASIDE_COMMAND = new RegExp(`^\\s*/${ASIDE_SLASH_COMMAND}(?:\\s+([\\s\\S]*))?$`, "i");
+
+/**
+ * The question of a prompt that is the Aside command, trimmed ("" for a bare `/btw`); null for
+ * any other prompt. Any case, after leading whitespace; `/btwx` and a `/btw` mid-text are not it.
+ */
+export const asideQuestionOf = (text: string): string | null => {
+  const match = ASIDE_COMMAND.exec(text);
+
+  return match === null ? null : (match[1] ?? "").trim();
+};
+
 /** `answering` until the runner ends: with an answer, an error, or the user's Stop. */
 export const AsideEntryStatus = Schema.Literals(["answering", "answered", "failed", "stopped"]);
 

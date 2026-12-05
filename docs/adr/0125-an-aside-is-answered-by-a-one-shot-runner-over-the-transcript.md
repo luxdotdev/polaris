@@ -42,7 +42,9 @@ fills the composer, carries an Aside into the conversation.
   Developer Mode's raw database access (Daemon Sources, ENG-714), which the owner opts into.
 - A prompt that starts with `/btw` is never a Turn: the Daemon refuses a `StartSession`,
   `SendTurn`, `Steer` or `EditQueuedTurn` that carries one at decide time, whichever Client sent
-  it, so the question can't reach the session's Harness.
+  it, so the question can't reach the session's Harness. The match is the protocol's
+  `asideQuestionOf`, in any case. A `/btw` already waiting in a queue is cancelled with the same
+  refusal when the queue advances, instead of starting.
 - The Codex runner is contained, not tool-less (checked against Codex 0.172.0). Its memories and
   the project's `AGENTS.md` are switched off, but the user's own global `~/.codex/AGENTS.md` still
   reaches it, and Codex still advertises its code-mode `exec`, `collaboration` and

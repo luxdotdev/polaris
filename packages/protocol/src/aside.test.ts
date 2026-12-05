@@ -4,6 +4,7 @@ import {
   AsideEvent,
   applyAsideDelta,
   asideBringInText,
+  asideQuestionOf,
   foldAsideEvent,
   openAside,
   type Aside,
@@ -93,4 +94,18 @@ test("a delta resent from offset 0 replaces the text, and one past the end is dr
   expect(held).toBe("Because the");
   expect(applyAsideDelta(held, 0, "Because the ")).toBe("Because the ");
   expect(applyAsideDelta(held, 20, "late")).toBe("Because the");
+});
+
+test.each([
+  ["/btw why did it fail?", "why did it fail?"],
+  ["  \n/BTW  why? ", "why?"],
+  ["/Btw\nwhy\nnow?", "why\nnow?"],
+  ["/btw", ""],
+  ["/btw   ", ""],
+  ["/btwx why?", null],
+  ["see /btw for that", null],
+  ["btw, fix it", null],
+  ["/bt", null],
+])("asideQuestionOf(%j) is %j", (text, question) => {
+  expect(asideQuestionOf(text)).toBe(question);
 });
