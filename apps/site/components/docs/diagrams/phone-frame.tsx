@@ -96,7 +96,7 @@ export function PhoneFrame({
 }: PhoneFrameProps) {
   return (
     <div
-      role="img"
+      role="group"
       aria-label={label}
       className={cn("w-[288px] shrink-0 rounded-[46px] p-[7px]", BEZEL, className)}
       style={zoom === undefined ? undefined : { zoom }}

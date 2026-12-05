@@ -24,7 +24,7 @@ export function Callout({
   readonly children: ReactNode;
 }) {
   return (
-    <aside
+    <div
       className="bg-site-card border-site-rule my-6 flex gap-3 rounded-[10px] border px-4 py-3.5"
       role={kind === "warning" || kind === "caution" ? "alert" : "note"}
     >
@@ -36,7 +36,7 @@ export function Callout({
         <span className="text-text-strong font-medium">{title ?? calloutLabel[kind]}. </span>
         {children}
       </div>
-    </aside>
+    </div>
   );
 }
 

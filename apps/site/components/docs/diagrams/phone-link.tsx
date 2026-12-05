@@ -141,7 +141,7 @@ function LinkScreen({ index }: { readonly index: number }) {
   return (
     <div className="relative flex h-full flex-col">
       <div className="px-5 pt-4">
-        <h4 className="text-text-strong text-[25px] leading-[31px] font-bold">Link this iPhone</h4>
+        <p className="text-text-strong text-[25px] leading-[31px] font-bold">Link this iPhone</p>
         <p className="text-text-subtle mt-1.5 text-[13px] leading-[18px]">
           Your agent sessions run on your Mac. Link it to follow them and answer from here.
         </p>

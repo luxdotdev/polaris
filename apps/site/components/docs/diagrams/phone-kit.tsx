@@ -257,9 +257,9 @@ export function LargeTitle({
 }) {
   return (
     <div className="flex min-h-[38px] items-center justify-between gap-2 px-4">
-      <h4 className="text-text-strong text-[27px] leading-[34px] font-bold tracking-[-0.01em]">
+      <p className="text-text-strong text-[27px] leading-[34px] font-bold tracking-[-0.01em]">
         {children}
-      </h4>
+      </p>
       {trailing}
     </div>
   );
