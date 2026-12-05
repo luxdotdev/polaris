@@ -185,6 +185,8 @@ const SCENES = {
   steer,
   attachments,
   subagents,
+  // The same Subagents on a Harness that can't stop one (ENG-1142).
+  "subagents-unstoppable": subagents,
   background,
   order,
   polaris: polarisTools,
@@ -215,6 +217,7 @@ const SCENE_NAMES = [
   "steer",
   "attachments",
   "subagents",
+  "subagents-unstoppable",
   "background",
   "order",
   "polaris",
@@ -432,6 +435,7 @@ const answerScene = (
         ...previewModels(scene, harness),
         switchesModel: true,
         backgroundsCommands: true,
+        stopsSubagents: scene !== "subagents-unstoppable",
         fetchedAt: "",
       },
     };

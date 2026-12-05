@@ -78,6 +78,9 @@ const SHOT_SCENES = new Map([
   ["recall-shared", "shared-recall"],
   ["subagent-list", "subagents"],
   ["subagent-follow", "subagents"],
+  ["subagent-stop", "subagents"],
+  ["subagent-report", "subagents"],
+  ["subagent-unable", "subagents-unstoppable"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -115,6 +118,23 @@ const subagentFollow = async (page: Page) => {
   }
 
   await page.getByText("following", { exact: true }).waitFor();
+};
+
+/** A transcript card's Open or Report, by the card's status, opening Output's Subagent tab. */
+const openCard = async (page: Page, status: "working" | "completed") => {
+  if ((await page.getByTestId("subagent-pane").count()) === 0)
+    await page
+      .locator(`[data-testid="subagent"][data-status="${status}"] [data-testid="subagent-open"]`)
+      .first()
+      .click();
+  await page.getByTestId("subagent-pane").waitFor();
+};
+
+/** The working Subagent's tab with Stop hovered: available, or unavailable with its reason. */
+const subagentStop = (testId: string) => async (page: Page) => {
+  await openCard(page, "working");
+  await page.getByTestId("subagent-pane").getByTestId(testId).hover();
+  await page.waitForTimeout(400);
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -272,6 +292,9 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall-shared", recallQueued],
   ["subagent-list", subagentList],
   ["subagent-follow", subagentFollow],
+  ["subagent-stop", subagentStop("subagent-stop")],
+  ["subagent-report", (page) => openCard(page, "completed")],
+  ["subagent-unable", subagentStop("subagent-stop-unable")],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
