@@ -163,8 +163,17 @@ const REWRITE = /^url\..+\.(insteadof|pushinsteadof)$/;
 /** Commands that reach a remote, where a rewrite picks the server. */
 const NETWORK = new Set(["fetch", "pull", "push", "ls-remote", "clone", "lfs"]);
 
-/** `git remote` subcommands that contact a remote (`get-url`, `add`, `-v` don't). */
-const REMOTE_NETWORK = new Set(["update", "prune", "show", "set-head"]);
+/** `git remote` subcommands that never contact a remote; any other is network git (fails closed). */
+const REMOTE_LOCAL = new Set(["", "get-url", "set-url", "rename", "remove", "rm", "set-branches"]);
+
+/** Whether `git remote <rest>` could reach a remote: `add -f` fetches, `-v update` updates. */
+const remoteReaches = (rest: ReadonlyArray<string>) => {
+  const sub = rest.find((a) => !a.startsWith("-")) ?? "";
+
+  if (sub === "add") return rest.some((a) => a === "-f" || a === "--fetch");
+
+  return !REMOTE_LOCAL.has(sub);
+};
 
 /** A repository rewrites remote URLs in its own config, which nothing can clear. */
 export class GitUrlRewriteRefused extends Error {
@@ -181,7 +190,7 @@ export class GitUrlRewriteRefused extends Error {
 export const refuseUrlRewrite = (entries: ReadonlyArray<Entry>, args: ReadonlyArray<string>) => {
   const i = globalOptions(args).length;
   const command = args[i] ?? "";
-  const remote = command === "remote" && REMOTE_NETWORK.has(args[i + 1] ?? "");
+  const remote = command === "remote" && remoteReaches(args.slice(i + 1));
 
   if (!NETWORK.has(command) && !remote) return;
 

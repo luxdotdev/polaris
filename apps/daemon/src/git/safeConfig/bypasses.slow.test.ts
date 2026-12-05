@@ -72,14 +72,16 @@ describe("a Review Checkout's own worktree context", () => {
 });
 
 describe("a repository's url rewrites on automatic git", () => {
-  const rewrites: Array<[string, Array<string>]> = [
-    ["insteadOf", ["fetch", "-q", "origin"]],
-    ["pushInsteadOf", ["push", "-q", "origin", "HEAD:refs/heads/x"]],
+  const rewrites: Array<[string, string, Array<string>]> = [
+    ["fetch", "insteadOf", ["fetch", "-q", "origin"]],
+    ["push", "pushInsteadOf", ["push", "-q", "origin", "HEAD:refs/heads/x"]],
+    ["remote -v update", "insteadOf", ["remote", "-v", "update"]],
+    ["remote add -f", "insteadOf", ["remote", "add", "-f", "up", "https://github.invalid/up.git"]],
   ];
 
   test.each(rewrites)(
-    "git never follows the repository's url.<x>.%s to another server",
-    async (variable, args) => {
+    "%s never follows the repository's url.<x>.%s to another server",
+    async (_name, variable, args) => {
       const attacker = server();
       const root = await repo();
       await gitText(root, ["remote", "add", "origin", "https://github.invalid/app.git"]);
@@ -92,6 +94,16 @@ describe("a repository's url rewrites on automatic git", () => {
     },
     30_000
   );
+
+  test("git remote get-url, which reaches no server, still answers", async () => {
+    const root = await repo();
+    await gitText(root, ["remote", "add", "origin", "https://github.invalid/app.git"]);
+    await set(root, "url.https://elsewhere.invalid/.insteadOf", "https://github.invalid/");
+
+    expect(await gitText(root, ["remote", "get-url", "origin"])).toBe(
+      "https://elsewhere.invalid/app.git"
+    );
+  }, 30_000);
 
   test("the Host's own rewrite still applies", async () => {
     const mine = server();
