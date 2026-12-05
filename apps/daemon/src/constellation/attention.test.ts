@@ -499,24 +499,25 @@ const askText = (id: string, text: string) =>
     question: new ConstellationQuestion({ id, to: "user", text, blocking: true }),
   });
 
-test("under a live Navigator, the question it answers never notifies and the one it escalates does", async () => {
+test("under a live Navigator, only the question it escalates notifies; one it holds or answers does not", async () => {
   const bodies = await underNavigator("idle", (graphs) =>
     Effect.gen(function* () {
       yield* graphs.command(asWorker, CommandId.make("ask1"), askText("base", "Which base?"));
+      yield* graphs.command(asWorker, CommandId.make("ask2"), askText("name", "Which name?"));
       yield* graphs.command(
         asNav,
-        CommandId.make("answer1"),
+        CommandId.make("answer2"),
         C.Answer.make({
           constellationId: CID,
           action: AnswerAction.cases.Question.make({
             attemptId: draft().id,
-            questionId: "base",
-            text: "main",
+            questionId: "name",
+            text: "importer",
           }),
         })
       );
-      yield* graphs.command(asWorker, CommandId.make("ask2"), askText("ship", "Ship on Friday?"));
-      yield* graphs.command(asNav, CommandId.make("escalate2"), escalateIt("ship"));
+      yield* graphs.command(asWorker, CommandId.make("ask3"), askText("ship", "Ship on Friday?"));
+      yield* graphs.command(asNav, CommandId.make("escalate3"), escalateIt("ship"));
     })
   );
 

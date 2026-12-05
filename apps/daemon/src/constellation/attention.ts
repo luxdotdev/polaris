@@ -130,7 +130,7 @@ export const attentionLedger = () => {
     due: (record: ConstellationRecord, state?: SessionState): ReadonlyArray<AutomaticInput> => {
       const navigator: NavigatorRouting = { state, routed };
 
-      for (const id of routedToNavigator(record, navigator)) if (!known.has(id)) routed.add(id);
+      for (const id of routedToNavigator(record, navigator)) routed.add(id);
 
       return attentionOf(record, navigator).filter((input) => !known.has(input.id));
     },
