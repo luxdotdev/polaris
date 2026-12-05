@@ -44,7 +44,7 @@ describe("the link hint (ENG-1159)", () => {
   ])(
     "over a web link on %s it names the click that opens it, until the pointer leaves",
     (os, words) => {
-      const hint = linkHinter(() => os);
+      const hint = linkHinter(() => os).of("t1");
 
       hint.hover(at, url);
       expect(shown()).toBe(words);
@@ -54,7 +54,7 @@ describe("the link hint (ENG-1159)", () => {
   );
 
   test("a link that never opens gets no hint, and moving to another leaves one hint", () => {
-    const hint = linkHinter(() => "darwin");
+    const hint = linkHinter(() => "darwin").of("t1");
 
     hint.hover(at, "file:///etc/passwd");
     expect(shown()).toBeUndefined();
@@ -62,5 +62,15 @@ describe("the link hint (ENG-1159)", () => {
     hint.hover(at, url);
     expect(document.querySelectorAll('[data-testid="terminal-link-hint"]').length).toBe(1);
     hint.leave();
+  });
+
+  test("a terminal leaving the screen takes its hint along, and only its own", () => {
+    const hints = linkHinter(() => "darwin");
+
+    hints.of("t1").hover(at, url);
+    hints.clear("t2");
+    expect(shown()).toBe("⌘-click to open");
+    hints.clear("t1");
+    expect(shown()).toBeUndefined();
   });
 });

@@ -15,7 +15,7 @@ import { clientPlatform } from "../../../shared/platform.ts";
 import { polaris } from "../bridge.ts";
 import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
-import { linkHinter, linkToOpen } from "./links.ts";
+import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
@@ -40,6 +40,8 @@ interface Instance {
   readonly term: Terminal;
   readonly fit: FitAddon;
   readonly element: HTMLDivElement;
+  /** Its links' hover and leave, which show the shared hint. */
+  readonly hint: LinkHint;
   webgl: WebglAddon | null;
   opened: boolean;
   mounted: boolean;
@@ -152,9 +154,11 @@ const monoFamily = () => {
 };
 
 /** One hint for every terminal: only one link is under the pointer at a time. */
-const hint = linkHinter(clientPlatform);
+const hints = linkHinter(clientPlatform);
 
 const create = (hostKey: string, terminalId: string): Instance => {
+  const hint = hints.of(keyOf(hostKey, terminalId));
+
   const term = new Terminal({
     allowProposedApi: true,
     fontFamily: monoFamily(),
@@ -189,6 +193,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
     term,
     fit,
     element,
+    hint,
     webgl: null,
     opened: false,
     mounted: false,
@@ -253,6 +258,7 @@ const loadWebgl = (inst: Instance) => {
 
 const dispose = (inst: Instance) => {
   inst.unsubscribe?.();
+  hints.clear(keyOf(inst.hostKey, inst.terminalId));
 
   if (inst.resizeTimer !== null) clearTimeout(inst.resizeTimer);
   inst.term.dispose();
@@ -293,6 +299,7 @@ export const mountTerminal = (container: HTMLElement, hostKey: string, terminalI
 
   return () => {
     inst.element.remove();
+    hints.clear(key);
     inst.mounted = false;
     inst.lastUsed = performance.now();
     evict();
@@ -322,6 +329,10 @@ const retheme = () => {
 
   for (const inst of instances.values()) inst.term.options.theme = theme;
 };
+
+/** The link hover a terminal's xterm calls, for tests: happy-dom has no cells to hover. */
+export const linkHintOf = (hostKey: string, terminalId: string) =>
+  instances.get(keyOf(hostKey, terminalId))?.hint;
 
 const termOf = (hostKey: string, terminalId: string) =>
   instances.get(keyOf(hostKey, terminalId))?.term;
