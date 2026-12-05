@@ -11,6 +11,7 @@ let bundle: DocsBundle;
 beforeAll(async () => {
   const json = await buildBundle({
     contentDir,
+    glossaryPath: join(import.meta.dirname, "../../../CONTEXT.md"),
     origin: siteOrigin,
     version: "0.0.0-test",
     commit: "test",

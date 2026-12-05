@@ -1,9 +1,9 @@
 /** The docs bundle and its search: runs in the Daemon and in the browser, with no network and no native code. */
 import { Schema } from "effect";
-import { scorer, type Scorer } from "./bm25";
+import { type Scorer, type Tuning, defaultTuning, scorer } from "./bm25";
 import { type BundlePage, BundleJson, type Section } from "./bundle";
-import { synonyms } from "./synonyms";
-import { stem, tokenize } from "./tokenize";
+import { queryTerms } from "./query";
+import type { SynonymTable } from "./synonyms";
 
 export { type BundlePage, BundleJson, type Section, fieldNames } from "./bundle";
 
@@ -16,14 +16,14 @@ export type DocsBundle = {
   readonly version: string;
   readonly commit: string;
   readonly sections: readonly Section[];
+  readonly synonyms: SynonymTable;
   readonly score: Scorer;
+  readonly tuning: Tuning;
 };
 
 export type SearchResult = Section & { readonly score: number };
 
 export type DocsPage = BundlePage & { readonly sections: readonly Section[] };
-
-const synonymWeight = 1;
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(BundleJson));
 
@@ -46,33 +46,21 @@ function hydrate(json: BundleJson): Section[] {
 }
 
 /** Reads a bundle from the text of docs-bundle.json; throws when it is not a docs bundle. */
-export function loadBundle(text: string): DocsBundle {
-  const json = decode(text);
+export function loadBundle(text: string, tuning: Tuning = defaultTuning): DocsBundle {
+  return fromJson(decode(text), tuning);
+}
 
+/** A bundle from its already-decoded JSON, for the builder and the benchmark. */
+export function fromJson(json: BundleJson, tuning: Tuning = defaultTuning): DocsBundle {
   return {
     json,
     version: json.version,
     commit: json.commit,
     sections: hydrate(json),
-    score: scorer(json.index),
+    synonyms: json.synonyms,
+    score: scorer(json.index, tuning),
+    tuning,
   };
-}
-
-/** The query's terms with their weights: the user's own words and their synonyms (synonyms.ts). */
-export function queryTerms(query: string): Map<string, number> {
-  const terms = new Map<string, number>();
-
-  for (const term of tokenize(query)) terms.set(term, 1);
-  const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u);
-  const phrases = words.flatMap((word, i) => [word, `${word} ${words[i + 1] ?? ""}`.trim()]);
-
-  for (const phrase of phrases) {
-    for (const synonym of synonyms.get(phrase) ?? synonyms.get(stem(phrase)) ?? []) {
-      for (const term of tokenize(synonym)) if (!terms.has(term)) terms.set(term, synonymWeight);
-    }
-  }
-
-  return terms;
 }
 
 /** The sections that best answer `query`, best first. */
@@ -81,7 +69,10 @@ export function search(
   query: string,
   options: { readonly limit?: number } = {}
 ): SearchResult[] {
-  const scores = bundle.score(queryTerms(query));
+  const scores = bundle.score(queryTerms(query, bundle.synonyms, bundle.tuning));
+
+  for (const [id, score] of scores)
+    if (bundle.sections[id]?.anchor === "") scores.set(id, score * bundle.tuning.introBoost);
 
   return [...scores]
     .toSorted((a, b) => b[1] - a[1])

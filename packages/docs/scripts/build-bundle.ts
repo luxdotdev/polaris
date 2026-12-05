@@ -27,6 +27,7 @@ const commit = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA ?? gi
 
 const bundle = await buildBundle({
   contentDir: join(root, "apps/site/content/docs"),
+  glossaryPath: join(root, "CONTEXT.md"),
   origin: siteOrigin,
   version,
   commit,
