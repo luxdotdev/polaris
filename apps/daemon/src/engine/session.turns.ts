@@ -2,6 +2,7 @@ import {
   type AgentSession,
   type Attachment,
   DomainEvent,
+  harnessTriggered,
   Turn,
   type TurnId,
   type TurnTrigger,
@@ -39,7 +40,7 @@ export const harnessTurn = (
   record: SessionRecord,
   event: { turnId: TurnId; prompt: string; at: string; trigger: TurnTrigger | null }
 ): DomainEvent | null =>
-  (event.trigger !== null &&
+  (harnessTriggered(event.trigger) &&
     (record.session.state !== "idle" || workingTurn(record) !== undefined)) ||
   record.turns.some((t) => t.id === event.turnId)
     ? null
@@ -48,7 +49,7 @@ export const harnessTurn = (
           id: event.turnId,
           sessionId: record.session.id,
           index: record.session.turnCount,
-          prompt: event.trigger === null ? event.prompt : "[Background task continuation]",
+          prompt: harnessTriggered(event.trigger) ? "[Background task continuation]" : event.prompt,
           trigger: event.trigger,
           attachments: [],
           model: record.session.model,

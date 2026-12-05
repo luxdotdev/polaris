@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   AgentSession,
   CommandId,
+  ConstellationId,
   DomainEvent,
   SessionId,
   SubagentId,
@@ -63,6 +64,20 @@ const turn = (id: string, index: number, harnessStarted = false) =>
     endedAt: null,
   });
 
+/** A Turn Polaris started for a Constellation (ADR 0122), as its Lead or Navigator logs it. */
+const polarisStarted = (id: string, index: number, trigger: TurnTrigger) =>
+  patchTurn(turn(id, index), { trigger });
+
+const constellationId = ConstellationId.make("c1");
+
+const digest = TurnTrigger.cases.ConstellationDigest.make({ constellationId });
+
+const watch = TurnTrigger.cases.WatchTurn.make({
+  constellationId,
+  leadTurnIds: [TurnId.make("lead-1")],
+  sinceRevision: 2,
+});
+
 const started = (t: Turn) => DomainEvent.cases.TurnStarted.make({ turn: t });
 
 const ended = (t: Turn, status: "completed" | "interrupted" = "completed") =>
@@ -111,6 +126,22 @@ describe("user-Turn numbers", () => {
       number: 2,
       startedAt: u2.startedAt,
     });
+  });
+
+  test.each([
+    ["a Constellation digest", digest],
+    ["a Watch Turn", watch],
+  ])("%s is a user Turn of its own, and the Harness's Turns after it fold into it", (_, by) => {
+    const [u1, p1, c1, u2] = [
+      turn("u1", 0),
+      polarisStarted("p1", 1, by),
+      turn("c1", 2, true),
+      turn("u2", 3),
+    ];
+
+    const record = fold([...run(u1), ...run(p1), ...run(c1), ...run(u2)]);
+
+    expect(numbers(record)).toEqual([1, 2, 2, 3]);
   });
 
   test("a session's first Turn is user Turn 1 even when the Harness started it", () => {
@@ -168,7 +199,13 @@ describe("reply previews", () => {
 describe("an event log from before user Turns", () => {
   test("migrating fills in the numbers and previews its Turns fold to", async () => {
     const file = join(tempDir("polaris-user-turns-"), "state.sqlite");
-    const [u1, c1, u2] = [turn("u1", 0), turn("c1", 1, true), turn("u2", 2)];
+
+    const [u1, c1, p1, u2] = [
+      turn("u1", 0),
+      turn("c1", 1, true),
+      polarisStarted("p1", 2, watch),
+      turn("u2", 3),
+    ];
 
     const storeAt = <A, E>(program: Effect.Effect<A, E, EventStore>) =>
       Effect.runPromise(program.pipe(Effect.provide(EventStore.layerSqlite(file))));
@@ -182,6 +219,7 @@ describe("an event log from before user Turns", () => {
               DomainEvent.cases.SessionCreated.make({ session }),
               ...run(u1, "First *answer*."),
               ...run(c1, "Background done."),
+              ...run(p1, "Nothing for you yet."),
               started(u2),
               reply(u2, "Working on [it](https://x.example)."),
             ]),
@@ -211,13 +249,14 @@ describe("an event log from before user Turns", () => {
     expect(record.turns.map((t) => [t.userTurnNumber, t.replyPreview])).toEqual([
       [1, "First answer."],
       [1, "Background done."],
-      [2, "Working on it."],
+      [2, "Nothing for you yet."],
+      [3, "Working on it."],
     ]);
     expect(record.session.currentUserTurn).toEqual({
       turnId: u2.id,
-      number: 2,
+      number: 3,
       startedAt: u2.startedAt,
     });
-    expect(record.session.lastReplyPreview).toBe("Background done.");
+    expect(record.session.lastReplyPreview).toBe("Nothing for you yet.");
   });
 });

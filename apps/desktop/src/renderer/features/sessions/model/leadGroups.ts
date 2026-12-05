@@ -114,9 +114,24 @@ export interface LeadGroup {
   readonly needsYou: number;
 }
 
+/**
+ * A Navigator (ADR 0122) in the sidebar: its session row carries its Constellation, and the
+ * Lead nests under it as workers nest under a Lead.
+ */
+export interface NavigatorGroup {
+  readonly key: string;
+  readonly view: ConstellationView;
+  readonly navigator: SessionEntry;
+  /** The Lead's group, or null when this Workspace's list doesn't hold the Lead. */
+  readonly lead: LeadGroup | null;
+  /** The Navigator's own decision, plus everything under its Lead that needs you. */
+  readonly needsYou: number;
+}
+
 export type SidebarItem =
   | { readonly kind: "session"; readonly entry: SessionEntry }
-  | { readonly kind: "lead"; readonly group: LeadGroup };
+  | { readonly kind: "lead"; readonly group: LeadGroup }
+  | { readonly kind: "navigator"; readonly group: NavigatorGroup };
 
 /** Where a worker's session lives: its Host's key and entry, or null when no Host here has it. */
 export type WorkerLookup = (attempt: Plain<Attempt>) => {
@@ -376,6 +391,9 @@ export const leadWorkers = (
 export const leadKey = (hostKey: string, leadSessionId: string) =>
   `lead:${hostKey}:${leadSessionId}`;
 
+export const navigatorKey = (hostKey: string, navigatorSessionId: string) =>
+  `navigator:${hostKey}:${navigatorSessionId}`;
+
 interface GroupInput {
   readonly hostKey: string;
   /** This Workspace's active sessions, in sidebar order. */
@@ -386,7 +404,37 @@ interface GroupInput {
   readonly setups: SetupLookup;
 }
 
-/** The Workspace's session list with each Lead's workers pulled under it. */
+const leadGroupOf = (
+  hostKey: string,
+  entry: SessionEntry,
+  view: ConstellationView,
+  lookup: WorkerLookup,
+  setups: SetupLookup
+): LeadGroup => {
+  const rows = leadWorkers(view, lookup, setups);
+  const workers = rows.filter((r) => r.state !== "accepted");
+
+  return {
+    key: leadKey(hostKey, entry.session.id),
+    view,
+    lead: entry,
+    workers,
+    done: rows.filter((r): r is WorkerRow => r.kind === "attempt" && r.state === "accepted"),
+    needsYou: workers.filter((r) => needsAttention(r.state)).length + (needsYou(entry) ? 1 : 0),
+  };
+};
+
+/** Running Constellations by their Navigator; once one completes, its Navigator is a plain session. */
+const byNavigatorOf = (live: ReadonlyArray<ConstellationView>) =>
+  new Map<string, ConstellationView>(
+    live.flatMap((v) => {
+      const id = v.constellation.navigatorSessionId;
+
+      return id == null || v.constellation.state === "completed" ? [] : [[id, v] as const];
+    })
+  );
+
+/** The Workspace's session list with each Lead's workers pulled under it, and each Lead under its Navigator. */
 export const sidebarItems = ({ hostKey, entries, views, lookup, setups }: GroupInput) => {
   const live = views.filter((v) => v.constellation.state !== "archived");
 
@@ -394,24 +442,37 @@ export const sidebarItems = ({ hostKey, entries, views, lookup, setups }: GroupI
     live.map((v) => [v.constellation.leadSessionId, v])
   );
 
+  const byId = new Map<string, SessionEntry>(entries.map((e) => [e.session.id, e]));
   const groups = new Map<string, LeadGroup>();
 
   for (const entry of entries) {
     const view = byLead.get(entry.session.id);
 
-    if (view === undefined) continue;
-    const rows = leadWorkers(view, lookup, setups);
-    const workers = rows.filter((r) => r.state !== "accepted");
+    if (view !== undefined)
+      groups.set(entry.session.id, leadGroupOf(hostKey, entry, view, lookup, setups));
+  }
 
-    groups.set(entry.session.id, {
-      key: leadKey(hostKey, entry.session.id),
+  const navigators = new Map<string, NavigatorGroup>();
+
+  // A Navigator outside this list leaves its Lead's row where it was (ADR 0122).
+  for (const [id, view] of byNavigatorOf(live)) {
+    const navigator = byId.get(id);
+
+    if (navigator === undefined) continue;
+    const lead = groups.get(view.constellation.leadSessionId) ?? null;
+
+    navigators.set(id, {
+      key: navigatorKey(hostKey, id),
       view,
-      lead: entry,
-      workers,
-      done: rows.filter((r): r is WorkerRow => r.kind === "attempt" && r.state === "accepted"),
-      needsYou: workers.filter((r) => needsAttention(r.state)).length + (needsYou(entry) ? 1 : 0),
+      navigator,
+      lead,
+      needsYou: (needsYou(navigator) ? 1 : 0) + (lead?.needsYou ?? 0),
     });
   }
+
+  const underNavigator = new Set(
+    [...navigators.values()].flatMap((n) => (n.lead === null ? [] : [n.lead.lead.session.id]))
+  );
 
   const nested = new Set(
     [...groups.values()].flatMap((g): Array<string> =>
@@ -424,11 +485,17 @@ export const sidebarItems = ({ hostKey, entries, views, lookup, setups }: GroupI
   // A worker no Lead row carries (its Constellation ended, or its Lead is elsewhere) stays
   // out of the list unless it needs you (ENG-586).
   const items = entries.flatMap((entry): Array<SidebarItem> => {
-    const group = groups.get(entry.session.id);
+    const id = entry.session.id;
+    const navigator = navigators.get(id);
+
+    if (navigator !== undefined) return [{ kind: "navigator", group: navigator }];
+
+    if (underNavigator.has(id)) return [];
+    const group = groups.get(id);
 
     if (group !== undefined) return [{ kind: "lead", group }];
 
-    if (nested.has(entry.session.id)) return [];
+    if (nested.has(id)) return [];
 
     return isWorker(entry.session, workers) && !needsYou(entry) ? [] : [{ kind: "session", entry }];
   });

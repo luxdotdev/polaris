@@ -4,7 +4,13 @@
  * views, and a reference decider for the Client commands the test sends.
  * Every session is in one Workspace, so a `WorkspaceRemoved` purges them all.
  */
-import { Command, DomainEvent, type EventEnvelope, type RequestId } from "@polaris/protocol";
+import {
+  Command,
+  DomainEvent,
+  type EventEnvelope,
+  harnessTriggered,
+  type RequestId,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import { sessionOf } from "../store/model.ts";
 
@@ -65,7 +71,11 @@ export const abstractEvent = (envelope: EventEnvelope): AEvent => {
         state: c.state,
         reason: c.reason,
       }),
-      TurnStarted: (c) => ({ ...base, ...turnFields(c), autonomous: c.turn.trigger != null }),
+      TurnStarted: (c) => ({
+        ...base,
+        ...turnFields(c),
+        autonomous: harnessTriggered(c.turn.trigger),
+      }),
       TurnEnded: (c) => ({ ...base, ...turnFields(c) }),
       TurnItemCompleted: (c) => ({
         ...base,

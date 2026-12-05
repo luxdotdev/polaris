@@ -6,7 +6,7 @@ import type { SessionState } from "@polaris/protocol";
 import { needsYou } from "../../../routes/topBar.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import { waitingOn } from "../../session/model/background.ts";
-import type { LeadGroup, WorkerState } from "./leadGroups.ts";
+import type { LeadGroup, NavigatorGroup, WorkerState } from "./leadGroups.ts";
 
 export const TIERS = ["needs-you", "working", "idle", "dormant"] as const;
 
@@ -55,6 +55,21 @@ export const groupTierOf = (
   const own = tierOf(group.lead);
 
   return own !== "working" && group.workers.some((w) => BUSY_WORKERS.has(w.state))
+    ? "working"
+    : own;
+};
+
+/** A Navigator's row rolls up its Lead's group, as a Lead's rolls up its workers (ADR 0122). */
+export const navigatorTierOf = (
+  group: Pick<NavigatorGroup, "navigator" | "needsYou"> & {
+    readonly lead: Parameters<typeof groupTierOf>[0] | null;
+  }
+): Tier => {
+  if (group.needsYou > 0) return "needs-you";
+
+  const own = tierOf(group.navigator);
+
+  return own !== "working" && group.lead !== null && groupTierOf(group.lead) === "working"
     ? "working"
     : own;
 };

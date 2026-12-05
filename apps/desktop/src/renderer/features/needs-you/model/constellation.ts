@@ -22,6 +22,7 @@ import { type Inbox, inboxKey } from "./inbox.ts";
 /** The decided order (spec §5), plus a paused Constellation's Claims, which only then reach here. */
 export const PRIORITY = [
   "worker-approval",
+  "navigator",
   "question",
   "lead",
   "claim",
@@ -44,7 +45,7 @@ export interface ConstellationItem {
   /** The session it is about, on the Host that runs it; null when no Host here has it. */
   readonly hostKey: string | null;
   readonly entry: SessionEntry | null;
-  /** The worker's Task, or null for the Lead. */
+  /** The worker's Task, or null for the Lead and the Navigator. */
   readonly taskId: TaskId | null;
   /** When it started waiting on you. */
   readonly since: string;
@@ -64,6 +65,8 @@ export interface ConstellationGroup {
   readonly view: ConstellationView;
   readonly leadHostKey: string;
   readonly lead: SessionEntry | null;
+  /** The session watching the Lead (ADR 0122), when the Constellation has one on this Host. */
+  readonly navigator: SessionEntry | null;
   readonly items: ReadonlyArray<ConstellationItem>;
 }
 
@@ -185,6 +188,27 @@ const leadItems = (
   return items;
 };
 
+/**
+ * The Navigator's own approval, or its decision (ADR 0122): a Watch Turn that asked the user
+ * leaves it Needs You with nothing pending, and the card opens it.
+ */
+const navigatorItems = (
+  hostKey: string,
+  navigator: SessionEntry | null,
+  groupKey: string
+): Array<ConstellationItem> => {
+  if (navigator === null || !needsYou(navigator)) return [];
+  const base = { hostKey, entry: navigator, taskId: null };
+  const key = `${groupKey}\u0000navigator`;
+  const [request] = requestItems(base, key, true);
+
+  return [
+    request === undefined
+      ? { ...base, key, kind: "navigator", since: navigator.session.updatedAt }
+      : { ...request, kind: "navigator" },
+  ];
+};
+
 /** Claims the user decides: handed up by the Lead, or every one while the Constellation is paused. */
 const claimItems = (rows: ReadonlyArray<WorkerRow>, groupKey: string, paused: boolean) =>
   rows.flatMap((row): Array<ConstellationItem> =>
@@ -246,7 +270,10 @@ const groupOf = ({
 
   if (!LIVE.has(constellation.state)) return null;
   const key = `${hostKey}\u0000${constellation.id}`;
-  const lead = models[hostKey]?.sessions.get(constellation.leadSessionId) ?? null;
+  const sessions = models[hostKey]?.sessions;
+  const lead = sessions?.get(constellation.leadSessionId) ?? null;
+  const navigator = sessions?.get(constellation.navigatorSessionId ?? "") ?? null;
+
   const setupRows = setups(view);
   // A current setup stands in for its Task's older Attempt, as in the sidebar.
   const replaced = new Set<string>(setupRows.map((r) => r.taskId));
@@ -257,10 +284,11 @@ const groupOf = ({
     ...setupItems(setupRows, key),
     ...questionItems(view, rows, key),
     ...leadItems(hostKey, lead, key),
+    ...navigatorItems(hostKey, navigator, key),
     ...claimItems(rows, key, constellation.state === "paused"),
   ]);
 
-  return items.length === 0 ? null : { key, view, leadHostKey: hostKey, lead, items };
+  return items.length === 0 ? null : { key, view, leadHostKey: hostKey, lead, navigator, items };
 };
 
 const byUrgency = (a: ConstellationGroup, b: ConstellationGroup) => {

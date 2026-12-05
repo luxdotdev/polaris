@@ -19,6 +19,7 @@ import {
   type QueuedTurn,
   DomainEvent,
   type EventEnvelope,
+  harnessTriggered,
   type RequestId,
   type ReviewCheckout,
   type ReviewCheckoutId,
@@ -452,7 +453,7 @@ const recordTurn =
           ? userTurnAfter(r.session.currentUserTurn, {
               id: turn.id,
               startedAt: turn.startedAt,
-              harnessStarted: turn.trigger !== null || turn.idleCompaction === true,
+              harnessStarted: harnessTriggered(turn.trigger) || turn.idleCompaction === true,
             })
           : null;
 

@@ -4,7 +4,10 @@ import type { WaitingSession } from "./inbox.ts";
 import { sessionWith } from "./inbox.testing.ts";
 import { fixtureDataApproval } from "../../data/preview/fixtures.ts";
 import { toSummary } from "./summary.ts";
-import { waitingCopy } from "./popover.ts";
+import { constellationCopy, waitingCopy } from "./popover.ts";
+import { buildConstellationInbox } from "./constellation.ts";
+import { HOSTS } from "../../sessions/preview/fixtures.ts";
+import { NAVIGATOR, withNavigator } from "../../sessions/preview/navigatorFixtures.ts";
 
 const waiting = (pending: ApprovalRequest): WaitingSession => ({
   key: "local:s1",
@@ -88,5 +91,51 @@ describe("a Data Source Approval reads one way everywhere (F13)", () => {
     });
 
     expect(summary.sessions[0]?.requests[0]?.title).toBe("Spike wants to read analytics");
+  });
+});
+
+describe("the Navigator's item in the popover (ADR 0122)", () => {
+  const group = (state: Parameters<typeof withNavigator>[0], pending: Array<ApprovalRequest>) => {
+    const fixture = withNavigator(state);
+    const local = fixture.models.local;
+    const navigator = { ...fixture.navigator, pendingApprovals: pending };
+
+    const models = {
+      ...fixture.models,
+      local: { ...local, sessions: new Map([...local.sessions, [NAVIGATOR, navigator]]) },
+    };
+
+    const inbox = buildConstellationInbox({ hosts: HOSTS, models, views: fixture.views });
+    const found = inbox.groups.find((g) => g.navigator !== null);
+    const item = found?.items.find((i) => i.kind === "navigator");
+
+    if (found === undefined || item === undefined) throw new Error("the navigator waits");
+
+    return constellationCopy(found, item, Date.now());
+  };
+
+  test("a decision says so, with nothing to approve", () => {
+    const copy = group("needs-you", []);
+
+    expect(copy.text).toBe("The navigator needs a decision");
+    expect(copy.code).toBeNull();
+  });
+
+  test("its own approval is answered in place, like the lead's", () => {
+    const pending = new ApprovalRequest({
+      id: RequestId.make("n1"),
+      sessionId: NAVIGATOR,
+      turnId: TurnId.make("navigator-t1"),
+      kind: "command",
+      title: "Run bun test",
+      detail: "bun test",
+      options: [],
+      openedAt: "2026-10-28T20:00:00.000Z",
+    });
+
+    const copy = group("working", [pending]);
+
+    expect(copy.text).toBe("The navigator wants to run");
+    expect(copy.code).toBe("bun test");
   });
 });

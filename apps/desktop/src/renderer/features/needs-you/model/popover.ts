@@ -101,6 +101,7 @@ const CONSTELLATION_WORD: Record<ItemKind, string> = {
   "worker-approval": "approval",
   question: "question",
   lead: "lead",
+  navigator: "decision",
   claim: "claim",
   unclaimed: "no report",
   stalled: "stalled",
@@ -110,15 +111,21 @@ const CONSTELLATION_WORD: Record<ItemKind, string> = {
   "lead-context": "context",
 };
 
-/** The Task, or "the lead". */
-export const who = (item: ConstellationItem) => item.taskId ?? "the lead";
+/** The Task, "the navigator" or "the lead". */
+export const who = (item: ConstellationItem) => {
+  if (item.kind === "navigator") return "the navigator";
+
+  return item.taskId ?? "the lead";
+};
+
+const OWN_REQUEST = new Set<ItemKind>(["worker-approval", "lead", "navigator"]);
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const constellationText = (item: ConstellationItem): string => {
   const it = who(item);
 
-  if (item.request?.kind === "secret" && (item.kind === "worker-approval" || item.kind === "lead"))
+  if (item.request?.kind === "secret" && OWN_REQUEST.has(item.kind))
     return sentence(`${it} is asking for a secret: ${item.request.title}`);
 
   const text = {
@@ -128,6 +135,11 @@ const constellationText = (item: ConstellationItem): string => {
       item.request?.kind === "question"
         ? `The lead asks: ${item.request.title}`
         : "The lead wants to run",
+    navigator: Match.value(item.request?.kind).pipe(
+      Match.when(undefined, () => "The navigator needs a decision"),
+      Match.when("question", () => `The navigator asks: ${item.request?.title ?? ""}`),
+      Match.orElse(() => "The navigator wants to run")
+    ),
     claim:
       item.worker?.state === "handed-up"
         ? `The lead handed ${it}'s claim to you`
@@ -148,7 +160,7 @@ export const constellationApproval = (item: ConstellationItem) =>
   item.request !== undefined &&
   item.request.kind !== "question" &&
   item.request.kind !== "secret" &&
-  (item.kind === "worker-approval" || item.kind === "lead");
+  OWN_REQUEST.has(item.kind);
 
 export const leadName = (group: ConstellationGroup) =>
   group.lead?.session.title || `${group.view.constellation.name} lead`;

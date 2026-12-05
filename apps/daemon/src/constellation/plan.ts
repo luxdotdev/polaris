@@ -82,7 +82,22 @@ export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
 
 const suggestedId = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, "-");
 
+/** A Navigator never edits the graph: its start carries a brief, and the new Lead plans (ADR 0122). */
+const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) => {
+  if (
+    command.start !== undefined &&
+    d.record.graph.settings.navigator === true &&
+    command.operations.length > 0
+  )
+    d.reject(
+      "E-NAVIGATOR-GRAPH",
+      "A Navigator's start can't add, edit or cancel Tasks: its Lead owns the graph",
+      "Start with name, workspaceId and brief only; put the Tasks you want in the brief."
+    );
+};
+
 export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
+  refuseNavigatorGraph(d, command);
   const candidate = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
   const changed = new Set<TaskId>();
   const cancelRoots = new Set<TaskId>();

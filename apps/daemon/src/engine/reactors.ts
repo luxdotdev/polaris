@@ -10,6 +10,7 @@ import {
   Command,
   DomainEvent,
   type EventEnvelope,
+  harnessTriggered,
   type NotFound,
   type SessionId,
   type Turn,
@@ -276,7 +277,7 @@ const make = Effect.gen(function* () {
         const record = committed.before.sessions.get(command.sessionId);
 
         const autonomous = record?.turns.find(
-          (turn) => turn.status === "working" && turn.trigger !== null
+          (turn) => turn.status === "working" && harnessTriggered(turn.trigger)
         );
 
         return autonomous === undefined
