@@ -21,6 +21,7 @@ export const DRIVER_CAPABILITIES = {
   claude: {
     steer: true,
     steerAttachments: true,
+    recallSteer: true,
     liveCoAttach: false,
     switchModel: true,
     stopBackground: true,
@@ -33,6 +34,7 @@ export const DRIVER_CAPABILITIES = {
   opencode: {
     steer: true,
     steerAttachments: true,
+    recallSteer: true,
     liveCoAttach: true,
     switchModel: true,
     compact: true,

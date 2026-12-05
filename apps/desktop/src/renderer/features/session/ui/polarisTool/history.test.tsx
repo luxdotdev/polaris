@@ -4,6 +4,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { hostModel } from "../../../../routes/fixtures.testing.ts";
 import { createCommandRegistry } from "../../../../routes/commands.ts";
 import { createNavigation, type SessionTarget } from "../../../../routes/navigation.ts";
 import { AppProvider } from "../../../../shell/hooks.ts";
@@ -23,6 +24,58 @@ const searched = TurnItem.cases.ToolCall.make({
     "Next: Continue.",
   ].join("\n"),
   status: "completed",
+});
+
+test("a session read_history read by id reads by its title on the row and the foot, never its id", () => {
+  const id = "session_bfc65d59-a3cc-4d58-bc1f-b53482b0b4d7";
+  const title = "Working directory and git branch";
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hostModels: { pi: hostModel([{ id: "w1", sessions: [{ id, state: "idle", title }] }]) },
+  }));
+
+  const navigation = createNavigation({ app: store, storage: null });
+
+  const view = polarisToolView(
+    TurnItem.cases.ToolCall.make({
+      id: "h2",
+      name: "mcp__polaris__read_history",
+      input: { session: id, turns: 1 },
+      output: `Session ${id}\n## Turn 1 · completed\nAssistant: Done.\nNext: Continue.`,
+      status: "completed",
+    })
+  );
+
+  if (view === null) throw new Error("read_history is a Polaris tool");
+
+  const screen = render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation,
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <SessionTargetContext.Provider
+          value={{ hostKey: "pi", sessionId: SessionId.make("s-lead") }}
+        >
+          <PolarisTool id="h2" view={view} hue="claude" />
+        </SessionTargetContext.Provider>
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: `Read ${title} · last 1 Turn` }));
+
+  expect(screen.getByRole("button", { name: `Open ${title}` })).not.toBeNull();
+  expect(screen.container.innerHTML).not.toContain("bfc65d59");
 });
 
 test("a session a history search names opens from the row, on the row's Host", () => {
@@ -67,4 +120,59 @@ test("a session a history search names opens from the row, on the row's Host", (
 
   expect(opened).toEqual([{ hostKey: "pi", sessionId: SessionId.make("s-abc") }]);
   expect(screen.getByText("it was a race")).not.toBeNull();
+});
+
+test("a setting keyed by Workspace ids reads their names, never the ids", () => {
+  const polaris = "6f1c2b9e-4d3a-4e8b-9c7d-1a2b3c4d5e6f";
+  const dcai = "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hostModels: {
+      pi: hostModel([
+        { id: polaris, name: "polaris" },
+        { id: dcai, name: "dcai" },
+      ]),
+    },
+  }));
+
+  const value = { [polaris]: { kind: "on-archive" }, [dcai]: { kind: "never" } };
+
+  const view = polarisToolView(
+    TurnItem.cases.ToolCall.make({
+      id: "s1",
+      name: "mcp__polaris__settings",
+      input: { verb: "set", key: "attachments.workspaces", value },
+      output: "Set attachments.workspaces.\nNext: Continue.",
+      status: "completed",
+    })
+  );
+
+  if (view === null) throw new Error("settings is a Polaris tool");
+
+  const screen = render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <SessionTargetContext.Provider
+          value={{ hostKey: "pi", sessionId: SessionId.make("s-lead") }}
+        >
+          <PolarisTool id="s1" view={view} hue="claude" />
+        </SessionTargetContext.Provider>
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  expect(screen.getByText("polaris, dcai set")).not.toBeNull();
+  expect(screen.container.innerHTML).not.toMatch(/6f1c2b9e|0a9b8c7d/);
 });

@@ -6,7 +6,7 @@ import { LanguageError } from "@polaris/protocol";
 import { EventStore } from "../../store/EventStore.ts";
 import { catalog } from "../catalog/index.ts";
 import { registeredCheckout } from "../registeredCheckout.ts";
-import { createFileTrustRepository, trustDirectory } from "../trust/index.ts";
+import { sharedFileTrustRepository, trustDirectory } from "../trust/index.ts";
 import { HostLanguageEnvironment } from "./environment.ts";
 import { authenticatedTrustGrants } from "./trustGrant.ts";
 import { languageHostHandlers } from "./host.ts";
@@ -92,7 +92,8 @@ export const DefaultLanguageHostHandlers = Layer.unwrap(
       {
         hostId: environment.hostId,
         registry,
-        repository: createFileTrustRepository(trustDirectory(root)),
+        // Shared with the start Trust of created and cloned Workspaces: one queue for every write.
+        repository: sharedFileTrustRepository(trustDirectory(root)),
         // Core checks the exact connection and registered scope before this private persistence port.
         authorizeGrant: async () => {},
       },

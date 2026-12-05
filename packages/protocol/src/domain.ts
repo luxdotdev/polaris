@@ -789,6 +789,11 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   placeholder: optionalNullable(Schema.String),
   /** For a Secret Request: when it times out unanswered. */
   expiresAt: optionalNullable(Timestamp),
+  /**
+   * The id of the tool call's item that asks (a Secret Request's `request_secret` call), so Clients
+   * show the card there; null when unknown, and from Daemons before ENG-1141.
+   */
+  callId: optionalNullable(Schema.String),
   openedAt: Timestamp,
 }) {}
 

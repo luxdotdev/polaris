@@ -29,6 +29,7 @@ import { type SessionSecretFiles, sessionSecretFiles } from "../secrets/sessionF
 import type { ServiceError } from "../services.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { secretCall } from "./secretCall.ts";
 import { SecretOutcome, type SecretRequestInput, TIMED_OUT } from "../secrets/requests.ts";
 
 export { SecretOutcome, type SecretRequestInput } from "../secrets/requests.ts";
@@ -94,6 +95,19 @@ const make = (
 ): SecretRequests["Service"] => {
   /** Open requests and the file each one's value goes to. */
   const open = new Map<RequestId, { readonly sessionId: SessionId; readonly path: string }>();
+  /** Calls each session's requests named, held until their items complete (leave progress). */
+  const reserved = new Map<SessionId, Set<string>>();
+
+  /** The session's reservations, those whose items completed dropped. */
+  const taken = (sessionId: SessionId): Set<string> => {
+    const ids = reserved.get(sessionId) ?? new Set<string>();
+    const running = rt.progress.get(sessionId);
+
+    for (const id of ids) if (running?.has(id) !== true) ids.delete(id);
+    reserved.set(sessionId, ids);
+
+    return ids;
+  };
 
   const pending = (sessionId: SessionId, requestId: RequestId) =>
     Effect.map(
@@ -148,6 +162,13 @@ const make = (
     const turn = workingTurn(record);
 
     if (turn === undefined) return SecretOutcome.NoTurn();
+
+    const asking = yield* secretCall(
+      () => rt.progress.get(sessionId),
+      { ...input.call, own: record.session.harnessCursor },
+      () => taken(sessionId)
+    );
+
     const openedAt = yield* rt.now;
 
     const opened = yield* rt.signal(sessionId, {
@@ -163,6 +184,8 @@ const make = (
         questions: [],
         placeholder: input.placeholder,
         expiresAt: new Date(Date.parse(openedAt) + input.timeoutMs).toISOString(),
+        callId: asking.callId,
+        subagentId: asking.subagentId,
         openedAt,
       }),
     });

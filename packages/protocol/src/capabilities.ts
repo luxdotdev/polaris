@@ -115,6 +115,8 @@ export const Capability = Schema.Literals([
   "session.steer",
   /** `Steer.attachments`, and the steer's `UserMessage.attachments` (ENG-662). */
   "session.steer-attachments",
+  /** The `RecallSteer` command and `dispatch`'s `recall` answer (ENG-1135). */
+  "session.recall-steer",
   "session.fork",
   /** The `SetModel` command. */
   "session.set-model",

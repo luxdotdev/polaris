@@ -70,6 +70,8 @@ export const eventSchemas = {
       takesAttachments: Schema.Boolean,
     })
   ),
+  /** `RecallSteer`: it commits nothing; the reactor asks the Harness what became of the steer. */
+  "turn.recall": Nothing,
   "turn.interrupt": Nothing,
   "background.stop": standard(
     Schema.Struct({

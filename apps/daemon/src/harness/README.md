@@ -15,6 +15,7 @@ What each Harness gets, as of ENG-1041 (Polaris 0.12.0). Declared capabilities l
 | Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all |
 | Reviewer (read-only) | yes | yes | refused | refused | refused | refused |
 | Steer | yes | yes | yes | no | no | no |
+| Take a steer back (`RecallSteer`) | while queued (`cancel_async_message`) | no: taken in | while in the inbox (`DELETE …/inbox/{id}`) | n/a | n/a | n/a |
 | Subagents | yes | yes | child sessions | no | no | no |
 | Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
 | Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no |
@@ -45,7 +46,7 @@ Answers are cached per Harness and directory. **Nothing runs at idle**: no timer
 - **The relay URL is never on argv or in an env var.** It sits in the session's config, `~/.polaris/browser-sessions/<sessionId>.json` (`{"cdp": url}`), named by `AGENT_BROWSER_CONFIG`. The file is user-only: mode 0600, or `writePrivateFile`'s protected DACL on Windows. The last open of the session removes it, under one lock with writes so a Harness replacement can't lose a fresh config. At Daemon start (`BrowserMcp`'s layer) each file left behind is rewritten with its session's fresh URL from `CdpRelay.issue`, since the relay rotated its tokens, or removed when the session is archived or unknown (ENG-638). Argv is out because the Claude Agent SDK puts `mcpServers` on `claude`'s command line, where `ps` shows it; `mcp --cdp` is ignored by agent-browser's tool calls anyway. An env var is out because the agent's commands and dev servers would inherit it.
 - **Not pre-allowed.** It's absent from Claude's `allowedTools` and has no Codex `approval_mode`, so each call follows the session's permission mode. Codex itself lets tools annotated read-only through (snapshot, get title).
 - **`core` profile**, pinned: navigation, snapshots, clicks and typing, waits, reads, screenshots, eval and tabs, 29 tools. `state` and `network` reach cookies, credentials and the auth vault; `debug` can install Chrome.
-- Each session's agent-browser daemon is `AGENT_BROWSER_SESSION=polaris-<sessionId>`, with a 10-minute idle timeout (an attached browser otherwise never times out). Since its config is Polaris's, the user's `~/.agent-browser/config.json` can't change the attach.
+- Each session's agent-browser daemon is `AGENT_BROWSER_SESSION=polaris-<16 hex of the session id's SHA-256>` (`browserSessionName`; ENG-1158): agent-browser allows only `[A-Za-z0-9_-]` and a 103-byte socket path, which a worker's session id overflows. It has a 10-minute idle timeout (an attached browser otherwise never times out). Since its config is Polaris's, the user's `~/.agent-browser/config.json` can't change the attach.
 
 ## The Simulator's MCP server
 

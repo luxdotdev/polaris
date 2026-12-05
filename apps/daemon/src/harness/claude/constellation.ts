@@ -2,6 +2,7 @@ import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-age
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Schema } from "effect";
 import type { BoundTool } from "../../mcp/tools.ts";
+import { McpCallMeta } from "../../mcp/tools/shared.ts";
 import { z } from "zod";
 import type { ConstellationAttachment } from "../constellation/attachment.ts";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
@@ -9,13 +10,14 @@ import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 /** The SDK supplies cancellation in its handler context. */
 const HandlerContext = Schema.Struct({
   signal: Schema.optionalKey(Schema.instanceOf(AbortSignal)),
+  _meta: Schema.optional(McpCallMeta),
 });
 
 export const callClaudeTool = (
   bound: BoundTool,
   input: Schema.Json,
   extra: typeof HandlerContext.Type
-) => bound.call(input, extra.signal);
+) => bound.call(input, extra.signal, extra._meta);
 
 export const claudeConstellationOptions = (
   attachments: ReadonlyArray<ConstellationAttachment>

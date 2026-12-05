@@ -235,7 +235,7 @@ const proposal = (action: Extract<AnswerAction, { _tag: "Proposal" }> | undefine
         action?.accept === false
           ? ["Declining a proposal", "Declined a proposal", "decline a proposal"]
           : ["Accepting a proposal", "Accepted a proposal", "accept a proposal"],
-      subject: action?.proposalId === undefined ? null : { text: action.proposalId, mono: true },
+      subject: null,
       detail: reason === "" ? [] : [{ text: clip(reason) }],
       caption: null,
     },
@@ -357,5 +357,6 @@ export const readWorker = (
     },
     well: parsed.length === 0 ? null : { kind: "turns", turns: parsed },
     links: open(task === "a worker" ? undefined : task),
+    reply: null,
   };
 };
