@@ -28,6 +28,14 @@ export const organization = {
   alternateName: "lux.dev",
   url: "https://lux.dev",
   sameAs: ["https://github.com/luxdotdev"],
+  address: {
+    "@type": "PostalAddress",
+    streetAddress: "815 N Aurora St, Unit A",
+    addressLocality: "Ithaca",
+    addressRegion: "NY",
+    postalCode: "14850",
+    addressCountry: "US",
+  },
   knowsAbout: ["coding agent orchestration", "Claude Code", "Codex", "developer tools"],
   contactPoint: [
     {

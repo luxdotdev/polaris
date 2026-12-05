@@ -55,6 +55,16 @@ describe("downloads for agents", () => {
 });
 
 describe("the organization in the home page's JSON-LD", () => {
+  test("has a postal address that the contact page shows too", async () => {
+    const { address } = organization;
+    const contact = (await sitePageMarkdown("contact", root)) ?? "";
+
+    expect(address["@type"]).toBe("PostalAddress");
+    expect(contact).toContain(
+      `${address.streetAddress}, ${address.addressLocality}, ${address.addressRegion} ${address.postalCode}`
+    );
+  });
+
   test("has a contact point with an email and one for support", () => {
     expect(homeJsonLd()["@graph"]).toContain(organization);
     expect(organization.contactPoint.map((point) => point.contactType)).toEqual([
