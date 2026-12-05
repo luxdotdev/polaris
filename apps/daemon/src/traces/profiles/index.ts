@@ -21,7 +21,7 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { EventStore } from "../../store/EventStore.ts";
-import { WorkspaceTrust, ApprovalPolicy } from "../../services.ts";
+import { ApprovalPolicy } from "../../services.ts";
 
 import { ownProcessGroup } from "../../platform/processes.ts";
 import { repositoryEnv } from "../../service/childEnv.ts";
@@ -90,7 +90,6 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
       const targets = yield* Effect.serviceOption(InspectorTargets);
       const sessions = yield* TraceSessions;
       const eventStore = yield* EventStore;
-      const trust = yield* WorkspaceTrust;
       const policy = yield* Effect.serviceOption(ApprovalPolicy);
 
       const authorize = Effect.fnUntraced(function* (id: SessionId) {
@@ -107,13 +106,6 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
             code: "E-PROFILE-RESTART-REFUSED",
             message: "This agent session is read-only.",
             fix: "Ask the user to run profiling from a writable agent session.",
-          });
-
-        if (!(yield* trust.trusted(session.workspaceId)))
-          return yield* new ProfileError({
-            code: "E-PROFILE-RESTART-REFUSED",
-            message: "This workspace is not trusted.",
-            fix: "Trust the workspace in Polaris before running repository code with profiling.",
           });
       });
 

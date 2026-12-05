@@ -37,7 +37,6 @@ import { ConstellationDefaultsPath } from "../defaults.ts";
 import { InspectorLogbookReader, inspectionRunnerLayer } from "../inspection/runner.ts";
 import { type BranchStatusService, ConstellationBranchStatus } from "../transfers/branches.ts";
 import { readLogbook } from "../logbook/index.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 
 export const WORKER = SessionId.make("worker");
 
@@ -275,10 +274,7 @@ export const world = (
     afterCommit: () => Effect.void,
   });
 
-  const configured = WorktreeSetupService.layer.pipe(
-    Layer.provide(trustedSetup),
-    Layer.provideMerge(effects)
-  );
+  const configured = WorktreeSetupService.layer.pipe(Layer.provideMerge(effects));
 
   const delivery =
     options.inspections === true
