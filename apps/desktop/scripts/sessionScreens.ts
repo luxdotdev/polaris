@@ -73,7 +73,21 @@ const SHOT_SCENES = new Map([
   ["polaris-notify", "polaris"],
   ["windows-hover", "windows"],
   ["jump", "long"],
+  ["recall", "steer"],
+  ["recall-shared", "shared-recall"],
 ]);
+
+/** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
+const recallQueued = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  if (((await input.textContent()) ?? "").trim() === "") {
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+  }
+
+  await page.getByText("Editing a queued message", { exact: false }).first().waitFor();
+};
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
 const scrollAway = async (page: Page) => {
@@ -219,6 +233,14 @@ const openTranscriptShot = async (page: Page, scene: string) => {
   }
 };
 
+/** Shots opened by one step. */
+const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["jump", scrollAway],
+  ["windows-hover", hoverUpgradedHost],
+  ["recall", recallQueued],
+  ["recall-shared", recallQueued],
+]);
+
 /** Opens what a shot shows, again after each theme or density change closes it. */
 const open = async (page: Page, scene: string) => {
   // Close what's open first; esc elsewhere would leave the new-session page.
@@ -251,10 +273,8 @@ const open = async (page: Page, scene: string) => {
     await openPolaris(page, scene);
   } else if (TRANSCRIPT_SHOTS.has(scene)) {
     await openTranscriptShot(page, scene);
-  } else if (scene === "jump") {
-    await scrollAway(page);
-  } else if (scene === "windows-hover") {
-    await hoverUpgradedHost(page);
+  } else if (OPENERS.has(scene)) {
+    await OPENERS.get(scene)?.(page);
   } else if (scene === "viewer") {
     await page.locator('[data-testid="sent-image"][data-state="ready"]').first().click();
     await page.getByTestId("attachment-viewer").locator("img").waitFor();
@@ -282,7 +302,7 @@ const daemon = await startDaemon({ home, benchHarness: true });
 
 const app = await electron.launch({
   executablePath: electronBinary(),
-  args: [APP_DIR],
+  args: ["--use-mock-keychain", APP_DIR],
   env: {
     ...process.env,
     POLARIS_DESKTOP_LOCAL_SOCKET: daemon.socketPath,
