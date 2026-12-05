@@ -12,15 +12,16 @@
     ]
   },
   "what-a-remote-agent-can-do": {
-    "hash": "35f6c04872399e83",
+    "hash": "efac55d28ae548d6",
     "questions": [
-      "what tools does claude get when connected to polaris",
-      "can claude approve commands for me",
-      "can a cloud agent read my files or terminal",
-      "can claude reply to sessions i started myself",
-      "how do i tell which session claude started",
-      "how long does the agent wait for a session to finish",
-      "start a session in a new worktree from claude"
+      "what can claude do with my machines from the cloud",
+      "can a cloud agent start a coding session on my mac",
+      "let chatgpt or claude.ai kick off work on my linux box",
+      "can the external agent approve permission prompts for me",
+      "why does my session say from claude in the header",
+      "can a remote agent see my files or run terminal commands",
+      "check progress of a session from another ai chat",
+      "can it message sessions i started myself"
     ]
   },
   "turn-remote-agents-on-for-a-host": {
@@ -118,15 +119,16 @@
     ]
   },
   "when-a-call-fails": {
-    "hash": "43bb3c0ab51b4494",
+    "hash": "fdb56586cef4467d",
     "questions": [
-      "E-NOT-ADMITTED meaning",
-      "E-TOKEN error claude connector",
-      "claude says host is outdated",
-      "E-RATE too many calls",
-      "why cant claude reply to a session",
-      "E-NEEDS-USER what to do",
-      "remote agent error codes list"
+      "E-HOST-OFFLINE what does it mean",
+      "cloud agent says my machine is offline but it's on",
+      "claude says not granted when sending a message to a session",
+      "remote agent sign-in token error how to fix",
+      "agent hit too many calls rate error",
+      "error says host needs update for this tool",
+      "connector says wrong account not admitted",
+      "agent can't reply because session is waiting on approval"
     ]
   }
 }

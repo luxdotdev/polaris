@@ -12,7 +12,7 @@ A remote agent sees three tools:
 | --- | --- |
 | `hosts` | Lists the hosts where you turned remote agents on: whether each is online, its workspaces, harnesses and models, and its agent sessions, the agent's own first. |
 | `delegate` | Starts an agent session in a workspace on one of those hosts, by default on a new worktree, and returns at once. |
-| `session` | Reads an agent session's state, the end of its transcript and what it changed, waits up to 45 seconds for it to stop working, or sends it a new turn. |
+| `session` | Reads an agent session's state, the end of its transcript and what it changed (each file's added and removed lines, then the diff), waits up to 45 seconds for it to stop working, or sends it a new turn. When a long diff is cut, the agent reads one file's changes by naming the file. |
 
 A remote agent can read the state and the latest turns of any agent session on the host, not only the ones it started. It can send turns only to the agent sessions that it started itself.
 
@@ -152,4 +152,5 @@ Every error names its code and says what to do next. The ones you are most likel
 | `E-TOKEN` | The host could not check the agent's sign-in. | Reconnect Polaris in the agent's connector settings. |
 | `E-NOT-GRANTED` | You did not allow this on the host, or the agent session was not started by this agent. | Change what remote agents may do in the host's settings, or send the turn yourself. |
 | `E-NEEDS-USER` | The agent session waits for your approval, which a reply cannot answer. | Answer it in Polaris. |
+| `E-FILE-UNCHANGED` | The agent asked for a file the agent session didn't change. | The agent picks one of the files the error lists. |
 | `E-RATE` | The agent made over 60 calls in a minute. | The agent waits 20 seconds and calls again. |
