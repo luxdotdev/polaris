@@ -10,7 +10,7 @@ Implements `HarnessDriver` (`../HarnessDriver.ts`) for Codex by driving the user
 | `AppServer.ts` | The one app-server per Host: `codex app-server --listen unix://<socket>`, started lazily on the first `open`, **detached** so it outlives the Daemon (see "App-server lifecycle" below). |
 | `RpcConnection.ts` | JSON-RPC 2.0 over app-server's Unix-socket transport, which is **WebSocket over the socket** (HTTP Upgrade, one message per text frame). Bun's WebSocket client speaks it as `ws+unix://<path>`. |
 | `CodexSession.ts` | One Agent Session = one connection + one Codex thread. Translates notifications and server→client requests into `HarnessEvent`s. |
-| `confinement.ts`, `executable.ts` | A read-only thread's permission profile (ADR 0055); on Linux it also reads the app-server's own binary (from `/proc`), which Codex's bubblewrap runs first. |
+| `confinement.ts`, `executable.ts` | A read-only thread's permission profile (ADR 0055); it also reads the app-server's own binary (Linux: `/proc`; macOS: `ps` and `lsof`), which Codex's sandbox runs again (bubblewrap's seccomp step; on macOS the fs helper under Seatbelt). The server starts by Codex's real path, since a profile grants only real paths and Codex re-runs the path it was started by. |
 | `mapping.ts` | Pure translations: permission modes, turn input, thread items → `TurnItem`s, approval decisions. |
 | `models.ts` | `listModels` / `listModelAccess`: `model/list` (every page, hidden Models left out) on the shared app-server when it's running, else on a private `codex app-server` over stdio that exits right after (`connectStdio` in `RpcConnection.ts`); Daybreak access from its `availableAccessPrograms`. |
 | `daybreak.ts` | Daybreak Blue (ENG-1084): the session's experimental opt-in and access check, `cyberAccessProgram: "daybreakBlue"` on its Turns, and the copy for `cyberPolicy`. |
@@ -121,6 +121,7 @@ The table follows T3 Code's runtime modes. These values go on `thread/start`/`th
 
 - `sendTurn`: `turn/start` with a text input, plus a `localImage` input (staged Host path) per image attachment. Markdown and plain-text attachments up to 8 KB go inline in the prompt (`../inlineText.ts`); other attachments are listed by path at the end of it. Fails if a Turn is already in flight.
 - `steer`: `turn/steer` with `expectedTurnId` set to the in-flight turn. Fails if none is in flight. Codex's answer records it as a `UserMessage` item; a Turn's later `userMessage` items (a steer from a co-attached TUI) do too, and `steers.ts` keeps one item when both report the same steer. The Turn's first user message is its prompt.
+- No `recallSteer` (ENG-1135): the app-server has no request that takes a queued steer back, so the Engine answers `RecallSteer` with taken in and the steer lands as above (`steerRefused.test.ts`).
 - `interrupt`: `turn/interrupt`, or nothing when idle. The Turn then ends `interrupted`, and open approvals come back as `ApprovalWithdrawn`.
 
 ### Skills and Slash Commands (`commands.ts`, `slash.ts`)

@@ -18,13 +18,11 @@
  */
 import {
   type AutoArchiveSettings,
-  type CommandRejected,
   type FileError,
   GitError,
   type HostStreamItem,
   type IdleCompactionSettings,
   NotFound,
-  type NotGranted,
   type ReviewCheckoutId,
   type ReviewCheckoutStatus,
   type Sequence,
@@ -41,7 +39,7 @@ import { CommentOutdating } from "./commentOutdating.ts";
 import type { ServiceError } from "../services.ts";
 import { registerHandoffContributor } from "../service/upgrade.ts";
 import { AutoArchive } from "./autoArchive.ts";
-import { Dispatcher, type DispatchInput } from "./dispatch.ts";
+import { type Dispatch, Dispatcher } from "./dispatch.ts";
 import { IdleCompaction } from "./idleCompaction.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { SuggestedReplyPreference } from "./suggestedReplyPreference.ts";
@@ -78,18 +76,16 @@ export class Engine extends Context.Service<
     /** Internal committed-Turn adapter for atomic Constellation journal batches. */
     readonly runCommittedTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
     readonly canSteerSession: (sessionId: SessionId) => Effect.Effect<boolean>;
-    readonly steerCommittedInput: (sessionId: SessionId, text: string) => Effect.Effect<void>;
+    /** True when the live Harness took the steer; false when it had no Turn to take it. */
+    readonly steerCommittedInput: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
       readonly interruptionId: string;
     }>;
-    readonly dispatch: (
-      input: DispatchInput
-    ) => Effect.Effect<
-      { readonly sequence: Sequence | null },
-      CommandRejected | NotFound | NotGranted
-    >;
+    readonly dispatch: Dispatch;
+    /** Records the git worktrees of a Workspace that Polaris hasn't seen yet (`WorktreeDetected`). */
+    readonly detectWorktrees: Worktrees["Service"]["detectExisting"];
     /** An agent's Secret Request on its Turn in flight, until answered or timed out (ADR 0089). */
     readonly requestSecret: SecretRequests["Service"]["request"];
     /** Saves a Secret Request's value and answers it `Provided`. */
@@ -199,6 +195,7 @@ const make = Effect.gen(function* () {
   const checkouts = yield* ReviewCheckouts;
   const autoArchive = yield* AutoArchive;
   const idleCompaction = yield* IdleCompaction;
+  const worktrees = yield* Worktrees;
   const secrets = yield* SecretRequests;
   const decisions = yield* UserDecisions;
   const computerUse = yield* ComputerUseRequests;
@@ -256,14 +253,27 @@ const make = Effect.gen(function* () {
     steerCommittedInput: (sessionId, text) =>
       runtime
         .serially(sessionId)(
-          Effect.suspend(() => runtime.live.get(sessionId)?.session.steer(text) ?? Effect.void)
+          Effect.suspend(() => {
+            const live = runtime.live.get(sessionId);
+
+            return live === undefined
+              ? Effect.succeed(false)
+              : live.session.steer(text).pipe(Effect.as(true));
+          })
         )
-        .pipe(Effect.catchCause((c) => Effect.logError("Constellation steer failed", c))),
+        .pipe(
+          Effect.catchCause((c) =>
+            Effect.logWarning("Constellation steer refused; it waits for the next Turn", c).pipe(
+              Effect.as(false)
+            )
+          )
+        ),
     retireLead: (sessionId) =>
       Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)]).pipe(
         Effect.asVoid
       ),
     dispatch,
+    detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,
     provideSecret: secrets.provide,
     askUser: decisions.ask,

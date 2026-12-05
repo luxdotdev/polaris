@@ -75,6 +75,7 @@ import { logStart } from "../startLog.ts";
 import { sessionTraceEnvironment } from "../../traces/environment.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { codexToolServers } from "./toolServers.ts";
+import { isSignInRefused } from "./signIn.ts";
 
 export interface SessionConfig extends ToolServers {
   readonly appServer: AppServer;
@@ -528,6 +529,8 @@ export const openSession = (
     const onTurnCompleted = (params: P.RpcPayload) => {
       const p = decodeTurnCompleted(params);
 
+      if (p !== null) subagents.turnEnded(p.threadId, p.turn.id);
+
       if (!ours(p)) return;
       const turnId = turnFor(p.turn.id);
       const plan = plans.get(p.turn.id);
@@ -552,6 +555,7 @@ export const openSession = (
           status: p.turn.status === "inProgress" ? "completed" : p.turn.status,
           error: failure?.message ?? null,
           denied: failure?.denied,
+          signInRefused: isSignInRefused(p.turn.error) || undefined,
           // The reset comes from Codex's Plan Limits, read by the engine.
           limit:
             p.turn.error?.codexErrorInfo === "usageLimitExceeded" ? { resetsAt: null } : undefined,
@@ -578,6 +582,7 @@ export const openSession = (
           if (p.threadId !== threadId) {
             // A Subagent's own turn belongs to the Polaris Turn that spawned it (its approvals too).
             const scope = subagents.scopeOf(p.threadId);
+            subagents.turnStarted(p.threadId, p.turn.id);
 
             if (scope) {
               turns.set(p.turn.id, scope.turnId);
@@ -855,6 +860,7 @@ export const openSession = (
             terminateProcess(config.appServer, config.clientVersion, threadId, processId),
           { discard: true }
         ),
+      stopSubagent: (subagentId) => subagents.stop(conn, subagentId),
       interrupt: Effect.suspend(() =>
         activeCodexTurn === null
           ? Effect.void
@@ -865,6 +871,8 @@ export const openSession = (
               } satisfies P.ClientParams["turn/interrupt"])
               .pipe(Effect.asVoid)
       ),
+      // Closing only unsubscribes: app-server has no request that ends one thread (README.md).
+      stopsOnClose: Effect.succeed(false),
       respond: (requestId, decision) =>
         Effect.gen(function* () {
           const request = pending.get(requestId);

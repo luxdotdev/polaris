@@ -20,7 +20,6 @@ import { as, fix, start } from "../../vulnerabilities/service.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { session, wait } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { WorktreeSetupTrust, WorktreeSetupUntrusted } from "../setup/trust.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { loopChecksLayer } from "./host.ts";
 import { firstRound, L } from "./loop.testing.ts";
@@ -65,15 +64,9 @@ const outsider = new AgentSession({
   updatedAt: AT,
 });
 
-/** The Host's own checks over a real store: a count needs neither Trust nor a checkout. */
+/** The Host's own checks over a real store: a count needs no checkout. */
 const world = loopRunnerLayer.pipe(
   Layer.provide(loopChecksLayer),
-  Layer.provide(
-    Layer.succeed(WorktreeSetupTrust)({
-      require: (workspaceId) =>
-        Effect.fail(new WorktreeSetupUntrusted({ workspaceId, workspace: workspaceId })),
-    })
-  ),
   Layer.provide(Layer.mock(ConstellationWorktrees)({})),
   Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
   Layer.provideMerge(Layer.provideMerge(Vulnerabilities.layer, EventStore.layerSqlite(":memory:")))

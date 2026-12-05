@@ -41,7 +41,7 @@ export const collectClaimFacts = Effect.fnUntraced(function* (
   if (claimProbe.head !== command.claim.head || claimProbe.branch !== command.claim.branch)
     return yield* transferError(
       "E-CLAIM-HEAD",
-      "The Claim does not match the assigned branch head"
+      `The Claim names ${command.claim.branch} at ${command.claim.head}; ${claimProbe.branch} is at ${claimProbe.head}`
     );
 
   const pending = (yield* services.storage.packets).some(

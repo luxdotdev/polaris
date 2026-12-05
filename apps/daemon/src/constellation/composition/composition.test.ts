@@ -43,7 +43,6 @@ import { Constellations } from "../service.ts";
 import { constellationGitLayer } from "../transfers/index.ts";
 import { ConstellationHarness } from "./attachments.ts";
 import { constellationServices } from "./index.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 import { posixTest } from "../../platform/testing.ts";
 
 const test = posixTest(
@@ -175,10 +174,7 @@ test("production composition acquires a slot before first Turn, installs MCP/env
 
   const engine = Engine.layer.pipe(Layer.provideMerge(seeded));
 
-  const layer = constellationServices.pipe(
-    Layer.provideMerge(trustedSetup),
-    Layer.provideMerge(engine)
-  );
+  const layer = constellationServices.pipe(Layer.provideMerge(engine));
 
   try {
     await Effect.runPromise(

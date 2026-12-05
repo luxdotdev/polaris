@@ -1,9 +1,9 @@
 # CPU Profiles
 
 `Profiles` is one Host service composed beside the Engine. It uses the existing
-`TraceSessions`, `TraceRuntime`, event store, `WorkspaceTrust` and approval policy.
+`TraceSessions`, `TraceRuntime`, event store and approval policy.
 No Profile enters the event log. Capture and restart refuse plan-mode, Reviewer,
-policy-read-only and untrusted sessions. Reads remain available in those sessions.
+policy-read-only sessions; Trust is never asked (ADR 0124). Reads remain available in those sessions.
 
 `capture(sessionId, argv, waitSeconds?)` executes a Node or Bun argv directly in the
 verified Agent Session cwd; binding and storage stay at the canonical checkout root.
@@ -88,7 +88,7 @@ and any stronger live-target identity checks. The public attach path is describe
 
 Agent `attach(sessionId, pid, seconds)` requests a fresh Pending Approval for
 1–30 seconds (default 5). Only Allow once authorizes it. Remembered Allow, Answer,
-read-only, Reviewer, untrusted Workspace and a completed Turn are refused.
+read-only, Reviewer and a completed Turn are refused.
 The Session machine owns approval and preserves In Terminal. Upgrade withdraws
 orphaned inspector approvals. Cancellation and Turn end cancel agent captures.
 

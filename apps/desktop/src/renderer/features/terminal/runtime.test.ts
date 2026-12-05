@@ -10,7 +10,13 @@ import type {
 import { setClientPlatform } from "../../../shared/platform.ts";
 import { standInBridge } from "../bridge.ts";
 import { loaded } from "./loaded.ts";
-import { disposeTerminal, fitTerminal, mountTerminal, reattachDropped } from "./runtime.ts";
+import {
+  disposeTerminal,
+  fitTerminal,
+  linkHintOf,
+  mountTerminal,
+  reattachDropped,
+} from "./runtime.ts";
 import type { TabStatus } from "./model/tabs.ts";
 import { onTerminalStatus } from "./store.ts";
 
@@ -334,5 +340,30 @@ describe("resizing", () => {
     expect(sentOf("terminal.resize").slice(1)).toEqual([
       { hostKey: "host", terminalId: "t-size", cols: 69, rows: 9 },
     ]);
+  });
+});
+
+describe("the link hint (ENG-1159)", () => {
+  const hint = () => document.querySelector('[data-testid="terminal-link-hint"]');
+  const at = new MouseEvent("mousemove", { clientX: 40, clientY: 60 });
+  const url = "https://github.com/polaris/pull/12";
+
+  test("unmounting the terminal under the pointer takes its hint away, another's unmount doesn't", () => {
+    const { unmount } = mount("local", "t-hint");
+    const other = mount("local", "t-other");
+
+    linkHintOf("local", "t-hint")?.hover(at, url);
+    other.unmount();
+    expect(hint()).not.toBeNull();
+    unmount();
+    expect(hint()).toBeNull();
+  });
+
+  test("closing the terminal under the pointer takes its hint away", () => {
+    mount("local", "t-closed");
+    linkHintOf("local", "t-closed")?.hover(at, url);
+    expect(hint()).not.toBeNull();
+    disposeTerminal("local", "t-closed");
+    expect(hint()).toBeNull();
   });
 });

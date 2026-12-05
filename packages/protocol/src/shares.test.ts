@@ -143,6 +143,7 @@ describe("the Share gate", () => {
     const commands = [
       "SendTurn",
       "Steer",
+      "RecallSteer",
       "Interrupt",
       "Continue",
       "Retry",

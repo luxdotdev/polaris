@@ -54,6 +54,8 @@ export interface SessionConfig {
   readonly harness: AcpHarness;
   readonly binaryPath: string;
   readonly conn: AgentConnection;
+  /** Whether this is the only session on the agent process: closing it ends the process. */
+  readonly sole?: Effect.Effect<boolean>;
   /** Where the commands the session reports go (`commands.ts`). */
   readonly commands?: AcpCommands;
   /** Where the session's stdio bridge entries keep their URLs (`bridgeFiles.ts`). */
@@ -511,6 +513,8 @@ export const openSession = (
       sendTurn,
       steer: () => Effect.fail(fail(`${name} can't take guidance mid-Turn; wait or interrupt`)),
       interrupt,
+      // The agent process ends with its last session; beside others it keeps running.
+      stopsOnClose: config.sole ?? Effect.succeed(false),
       respond,
       setPermissionMode: (mode) =>
         Effect.suspend(() => {

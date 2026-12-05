@@ -17,7 +17,6 @@ import { patchSession } from "../../store/model.ts";
 import { session } from "../delivery/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 
 const REFUSALS: Array<{
   readonly harness: "claude" | "cursor";
@@ -127,10 +126,7 @@ test.each(REFUSALS)(
         Effect.provide(
           Layer.mergeAll(
             registry,
-            WorktreeSetupService.layer.pipe(
-              Layer.provide(trustedSetup),
-              Layer.provideMerge(EventStore.layerSqlite(":memory:"))
-            )
+            WorktreeSetupService.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")))
           )
         )
       )
@@ -201,10 +197,7 @@ const ceilingCase = (input: {
             get: () => Effect.succeed(makeFakeDriver("codex").driver),
             all: Effect.succeed([makeFakeDriver("codex").driver]),
           }),
-          WorktreeSetupService.layer.pipe(
-            Layer.provide(trustedSetup),
-            Layer.provideMerge(EventStore.layerSqlite(":memory:"))
-          )
+          WorktreeSetupService.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")))
         )
       )
     )

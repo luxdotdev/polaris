@@ -306,6 +306,37 @@ const setState = (
   });
 };
 
+/** Records the lead target the runtime read from git; the same target again changes nothing. */
+const retarget = (d: GraphDecision) => {
+  const target = d.ctx.leadTarget;
+  const { leadBranch, leadCheckout } = d.record.graph;
+
+  if (target === undefined) {
+    d.reject(
+      "E-RETARGET",
+      "The lead target could not be read from git",
+      "Retarget from the Lead's Host, with a branch, a checkout, or both."
+    );
+
+    return;
+  }
+
+  if (
+    target.branch === leadBranch &&
+    (target.checkout === null || target.checkout === leadCheckout)
+  )
+    return;
+
+  d.emit(
+    ConstellationEvent.cases.LeadTargetChanged.make({
+      ...d.fields(),
+      branch: target.branch,
+      leadCheckout: target.checkout,
+      unmerged: target.unmerged,
+    })
+  );
+};
+
 /** The attached Navigator may message the Lead or hand it over, and nothing else (ADR 0124). */
 const navigatorSteers = (
   command: ConstellationCommand,
@@ -440,6 +471,7 @@ export const decideConstellation = (
       Escalate: (c) => escalate(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),
+      Retarget: () => retarget(d),
       WorkerBlock: (c) => worker(d, c),
       WorkerClaim: (c) => worker(d, c),
       WorkerAsk: (c) => worker(d, c),

@@ -135,6 +135,8 @@ const Tree = ({
 
   const virtualizer = useVirtualizer({
     count: rows.length + 1,
+    // By row, not index: a schema loading above a note mustn't hand it another row's height.
+    getItemKey: (index) => rows[index]?.key ?? "add",
     getScrollElement: () => scroller.current,
     estimateSize: () => ROW[density],
     // The first paint, before the list is measured (and in tests, where nothing is).

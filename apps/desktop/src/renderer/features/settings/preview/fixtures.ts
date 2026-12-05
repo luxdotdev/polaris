@@ -82,6 +82,16 @@ export const HEAVY: UsageQueryView = {
   pricesFetchedAt: ago(60),
 };
 
+/** HEAVY's Codex buckets alone: a second Host for `usage-hosts`. */
+export const CODEX_ONLY: UsageQueryView = {
+  ...HEAVY,
+  report: {
+    ...HEAVY.report,
+    buckets: HEAVY.report.buckets.filter((b) => b.harness === "codex"),
+  },
+  estimates: HEAVY.estimates.filter((_, i) => HEAVY.report.buckets[i]?.harness === "codex"),
+};
+
 /** One Harness, one Model, one bucket of a single token. */
 export const ONE: UsageQueryView = {
   report: {

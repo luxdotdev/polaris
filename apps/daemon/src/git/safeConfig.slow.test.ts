@@ -322,11 +322,8 @@ const hostConfig = (lines: string) => {
 };
 
 /** The value git uses: the last one set. */
-const effective = (
-  root: string,
-  key: string,
-  options: { readonly env: Record<string, string>; readonly config?: "trusted-fetch" }
-) => gitText(root, ["config", "--get", key], options);
+const effective = (root: string, key: string, options: { readonly env: Record<string, string> }) =>
+  gitText(root, ["config", "--get", key], options);
 
 describe("network settings on automatic git", () => {
   test("the repository's credential helper and ssh command give way to the Host's", async () => {
@@ -347,11 +344,6 @@ describe("network settings on automatic git", () => {
     expect(inUse).toContain("credential.helper host-helper");
     expect(inUse.join("\n")).not.toContain("evil");
     expect(await effective(root, "core.sshCommand", { env })).toBe("host-ssh");
-
-    // A Review fetch in a trusted Workspace keeps them: per-repository deploy keys and helpers.
-    expect(await effective(root, "core.sshCommand", { env, config: "trusted-fetch" })).toBe(
-      "evil-ssh"
-    );
   });
 
   test("a fetch from a local remote never runs the upload-pack the repository's config names", async () => {
@@ -366,19 +358,16 @@ describe("network settings on automatic git", () => {
     ]);
 
     await gitText(root, ["fetch", "-q", "origin", "main:refs/polaris/test/safe"]);
-    await gitText(root, ["fetch", "-q", "origin", "main:refs/polaris/test/main"], {
-      config: "trusted-fetch",
-    });
 
     expect(ran(markers)).toEqual([]);
-    expect(await gitText(root, ["rev-parse", "refs/polaris/test/main"])).toBe(
+    expect(await gitText(root, ["rev-parse", "refs/polaris/test/safe"])).toBe(
       await gitText(upstream, ["rev-parse", "HEAD"])
     );
   });
 });
 
 describe("a git:// remote", () => {
-  test("never runs the proxy command the repository's config names, unless a trusted Review fetch", async () => {
+  test("never runs the proxy command the repository's config names", async () => {
     const markers = dir(tempDir("polaris-markers-"));
     const root = dir(await makeRepo({ "a.txt": "a\n" }));
     // Nothing listens on port 1: the fetch fails either way, after the proxy would run.
@@ -387,9 +376,6 @@ describe("a git:// remote", () => {
 
     await runGitRaw(root, ["fetch", "-q", "origin"]);
     expect(ran(markers)).toEqual([]);
-
-    await runGitRaw(root, ["fetch", "-q", "origin"], { config: "trusted-fetch" });
-    expect(ran(markers)).toEqual(["proxy"]);
   });
 });
 
@@ -419,7 +405,7 @@ describe("repositoryOverrides", () => {
       ].join("\0")
     );
 
-    expect(repositoryOverrides(entries, "safe")).toEqual([
+    expect(repositoryOverrides(entries)).toEqual([
       ["filter.evil.smudge", ""],
       ["merge.evil.driver", ""],
     ]);
@@ -430,7 +416,7 @@ describe("repositoryOverrides", () => {
       "global\0file:g\0credential.helper\nosxkeychain\0global\0file:g\0core.sshcommand\nssh -i k\0"
     );
 
-    expect(repositoryOverrides(entries, "safe")).toEqual([]);
+    expect(repositoryOverrides(entries)).toEqual([]);
   });
 });
 

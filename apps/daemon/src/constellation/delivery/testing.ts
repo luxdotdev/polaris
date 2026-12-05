@@ -37,7 +37,6 @@ import { ConstellationDefaultsPath } from "../defaults.ts";
 import { InspectorLogbookReader, inspectionRunnerLayer } from "../inspection/runner.ts";
 import { type BranchStatusService, ConstellationBranchStatus } from "../transfers/branches.ts";
 import { readLogbook } from "../logbook/index.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 
 export const WORKER = SessionId.make("worker");
 
@@ -211,6 +210,8 @@ export const world = (
   file = ":memory:",
   options: {
     readonly canSteer?: boolean;
+    /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
+    readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
     readonly attempt?: ReturnType<typeof draft>;
     readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void>;
@@ -249,9 +250,12 @@ export const world = (
               yield* options.onRun(turn).pipe(Effect.provideService(EventStore, store));
           }),
         canSteer: () => Effect.succeed(options.canSteer ?? true),
-        steer: (_id: SessionId, text: string) =>
+        steer: (id: SessionId, text: string) =>
           Effect.sync(() => {
+            if (options.refuseSteer?.(id) === true) return false;
             steers.push(text);
+
+            return true;
           }),
         interrupt: (id: SessionId) =>
           finish(id, "interrupted").pipe(Effect.provideService(EventStore, store), Effect.orDie),
@@ -275,10 +279,7 @@ export const world = (
     afterCommit: () => Effect.void,
   });
 
-  const configured = WorktreeSetupService.layer.pipe(
-    Layer.provide(trustedSetup),
-    Layer.provideMerge(effects)
-  );
+  const configured = WorktreeSetupService.layer.pipe(Layer.provideMerge(effects));
 
   const delivery =
     options.inspections === true

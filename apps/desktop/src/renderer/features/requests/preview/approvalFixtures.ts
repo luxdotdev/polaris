@@ -45,6 +45,7 @@ export const fixtureOriginApproval = (
   placeholder: null,
   subagentId: null,
   expiresAt: null,
+  callId: null,
   openedAt,
   origin,
 });

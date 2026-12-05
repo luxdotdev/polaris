@@ -50,6 +50,7 @@ const listing = (harness: string, daybreak: DaybreakAccess, cvp: "granted" | "un
     daybreak === "granted" ? [SOL, { ...SOL, id: DAYBREAK, gate: "daybreak" as const }] : [SOL],
   switchesModel: true,
   backgroundsCommands: false,
+  stopsSubagents: false,
   runsShellCommands: false,
   steersAttachments: false,
   access: { daybreak, cvp },

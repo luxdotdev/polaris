@@ -425,12 +425,9 @@ function makeCore(
         const auth = yield* requestAuthority(hostId);
         const checkout = yield* scopeCheckout(auth, scope);
 
-        return (yield* changeTrust(
-          checkout,
-          checkout.path,
-          trusted ? "trust" : "decline",
-          expectedRevision
-        )).trust;
+        // Relative to the root: a registered path through a symlink lies outside the canonical root.
+        return (yield* changeTrust(checkout, ".", trusted ? "trust" : "decline", expectedRevision))
+          .trust;
       }),
     restartServer: (input: { checkout: LanguageCheckout; providerId: string }) =>
       Effect.gen(function* () {

@@ -1,12 +1,6 @@
 /** What an automatic git call is given: fixed settings, overrides for the repository's own, flags. */
 
 /**
- * `"safe"`: nothing a repository's config names runs. `"trusted-fetch"`: a Review fetch in a
- * Workspace the user trusts on this Host, whose own ssh command, git proxy and credential helpers run.
- */
-export type SafeMode = "safe" | "trusted-fetch";
-
-/**
  * Windows: `NUL` is relative (a checkout's `NUL\pre-commit` is found) and `/dev/null` maps into
  * Git's install, so the running executable stands in: absolute, always present, never a directory.
  */
@@ -104,14 +98,23 @@ export type Pair = readonly [string, string];
 const driverOverride = ({ key, value }: Entry): ReadonlyArray<Pair> =>
   DRIVER.test(key) && !KNOWN_DRIVERS.has(value) ? [[key, ""]] : [];
 
-/** The repository's ssh command replaced by the Host's (or plain `ssh`). */
-const sshOverride = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> => {
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** `word` as one sh word: git runs `core.sshCommand` through the shell. */
+export const shellQuote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The repository's ssh command replaced by the Host's: its `core.sshCommand`, else its `GIT_SSH`
+ * (which any `core.sshCommand` beats), else plain `ssh`. `GIT_SSH_COMMAND` beats them all.
+ */
+const sshOverride = (entries: ReadonlyArray<Entry>, base: Env): ReadonlyArray<Pair> => {
   const ssh = entries.filter((e) => e.key === "core.sshcommand");
 
   if (!ssh.some((e) => REPOSITORY_SCOPES.has(e.scope))) return [];
-  const host = ssh.filter((e) => !REPOSITORY_SCOPES.has(e.scope)).at(-1);
+  const host = ssh.filter((e) => !REPOSITORY_SCOPES.has(e.scope)).at(-1)?.value;
+  const program = base.GIT_SSH === undefined || base.GIT_SSH === "" ? null : base.GIT_SSH;
 
-  return [["core.sshCommand", host?.value ?? "ssh"]];
+  return [["core.sshCommand", host ?? (program === null ? "ssh" : shellQuote(program))]];
 };
 
 /** An empty helper resets git's list; then the Host's own helpers again, in order. */
@@ -127,14 +130,12 @@ const credentialOverride = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> 
 /** What overrides the commands the repository's own (local or worktree) config names. */
 export const repositoryOverrides = (
   entries: ReadonlyArray<Entry>,
-  mode: SafeMode
-): ReadonlyArray<Pair> => {
-  const drivers = entries.filter((e) => REPOSITORY_SCOPES.has(e.scope)).flatMap(driverOverride);
-
-  if (mode === "trusted-fetch") return drivers;
-
-  return [...drivers, ...sshOverride(entries), ...credentialOverride(entries)];
-};
+  base: Env = {}
+): ReadonlyArray<Pair> => [
+  ...entries.filter((e) => REPOSITORY_SCOPES.has(e.scope)).flatMap(driverOverride),
+  ...sshOverride(entries, base),
+  ...credentialOverride(entries),
+];
 
 /**
  * The environment that overrides what config can't: the first `core.gitProxy` git
@@ -142,14 +143,11 @@ export const repositoryOverrides = (
  */
 export const repositoryEnv = (
   entries: ReadonlyArray<Entry>,
-  mode: SafeMode,
   base: Readonly<Record<string, string | undefined>>
 ): Record<string, string> => {
   const proxied = entries.some((e) => e.key === "core.gitproxy" && REPOSITORY_SCOPES.has(e.scope));
 
-  return mode === "safe" && proxied && base.GIT_PROXY_COMMAND === undefined
-    ? { GIT_PROXY_COMMAND: "" }
-    : {};
+  return proxied && base.GIT_PROXY_COMMAND === undefined ? { GIT_PROXY_COMMAND: "" } : {};
 };
 
 export const configEnv = (

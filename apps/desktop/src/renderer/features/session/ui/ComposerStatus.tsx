@@ -57,9 +57,9 @@ const DraftCaption = ({ text }: { readonly text: string | null }) =>
   text === null ? null : (
     <span
       data-testid="composer-draft-status"
-      title={text === "Draft saved" ? "Your other devices see this draft" : undefined}
+      title={text === "Draft saved" ? "Your other devices see this draft" : text}
       className={cn(
-        "text-caption whitespace-nowrap",
+        "text-caption min-w-0 truncate",
         text === "Draft saved" ? cn("text-text-faint", DRAFT_SAVED_WORDS) : "text-text-subtle"
       )}
     >

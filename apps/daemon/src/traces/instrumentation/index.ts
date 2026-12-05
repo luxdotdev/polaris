@@ -24,7 +24,7 @@ export interface AutoInstrumentationResult {
   readonly overriddenSdk?: string | null;
 }
 
-/** Called only for a trusted launch, after endpoint injection; never scans or loads an SDK while idle. */
+/** Called only for a writable launch, after endpoint injection; never scans or loads an SDK while idle. */
 export const prepareAutoInstrumentation = async (
   options: AutoInstrumentationOptions
 ): Promise<AutoInstrumentationResult> => {

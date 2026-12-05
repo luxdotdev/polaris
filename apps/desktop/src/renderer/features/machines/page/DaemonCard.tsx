@@ -1,7 +1,7 @@
 /**
  * The host page's Daemon card (Paper HS-D, HS-D4): where tab completion runs, daemon upgrades,
  * the host's own settings in place, the service in the footer and Restart daemon…, whose
- * Confirm, Back and Failed states take the card's well.
+ * Confirm, Back and Failed states take the card's well; Export diagnostics last.
  */
 import {
   SettingsButton,
@@ -21,6 +21,7 @@ import type { Restart } from "../restart/useRestart.ts";
 import { uptime } from "../stats/model.ts";
 import { setDaemonUpdateOverride } from "../updates/actions.ts";
 import { OverrideSelect } from "../updates/Controls.tsx";
+import { DiagnosticsRow } from "./DiagnosticsRow.tsx";
 import { ChevronGlyph } from "./parts.tsx";
 
 const SERVICE: Record<Platform, string> = {
@@ -110,6 +111,7 @@ const Rows = ({
       </SettingsRow>
     )}
     <HostSettings machine={machine} open={settingsOpen} onToggle={onSettings} />
+    <DiagnosticsRow machine={machine} />
   </SettingsWell>
 );
 

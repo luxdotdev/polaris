@@ -378,6 +378,35 @@ describe("Constellation decider", () => {
   });
 });
 
+test("a retarget records the target git read, for the Lead or the user only", () => {
+  const record = planned();
+  const command = C.Retarget.make({ constellationId: CID, branch: "feature" });
+  const leadTarget = { branch: "feature", checkout: "/repo-other", unmerged: [A] };
+  const lead = { binding: { kind: "session" as const, sessionId: LEAD } };
+
+  const next = apply(record, command, ctx({ ...lead, leadTarget }));
+
+  expect(next.graph).toMatchObject({ leadBranch: "feature", leadCheckout: "/repo-other" });
+  expect(next.graph.revision).toBe(record.graph.revision + 1);
+
+  // A branch alone keeps the recorded checkout.
+  const moved = apply(
+    next,
+    command,
+    ctx({ leadTarget: { ...leadTarget, branch: "b", checkout: null } })
+  );
+
+  expect(moved.graph).toMatchObject({ leadBranch: "b", leadCheckout: "/repo-other" });
+
+  const refused = (context: ReturnType<typeof ctx>) =>
+    decideConstellation(record, command, context).rejection?.findings[0]?.code;
+
+  expect(refused(ctx(lead))).toBe("E-RETARGET");
+  expect(
+    refused(ctx({ binding: { kind: "session", sessionId: SessionId.make("worker") }, leadTarget }))
+  ).toBe("E-AUTHORITY");
+});
+
 test("start records the Lead checkout's branch as the lead branch, and later Plans keep it", () => {
   const started = apply(
     undefined,

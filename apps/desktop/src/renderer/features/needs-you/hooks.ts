@@ -76,6 +76,9 @@ export const useInboxUntimed = (): Inbox => useInboxUntimedView().inbox;
 /** Sessions dismissed from Needs You on this Mac that still need you (`inboxKey`). */
 export const useQuietSessions = (): ReadonlySet<string> => useInboxUntimedView().quiet;
 
+/** Sessions dismissed from Needs You on this Mac, whatever their state (`inboxKey`). */
+export const useDismissedSessions = (): ReadonlySet<string> => useInboxUntimedView().dismissedHere;
+
 /** What needs you on every Host, Constellation items included: the Orchestrate and sidebar badges. */
 export const useNeedsYouCount = (): number => useInboxUntimed().count;
 

@@ -22,10 +22,16 @@ export const useOpenFolder = (host: HostView) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const path = async (at: string) => {
+  const path = async (at: string, origin?: "created") => {
     setBusy(true);
     setError(null);
-    const shown = await createShowFolder({ api: window.polaris, store })(host.key, at, null);
+
+    const shown = await createShowFolder({ api: window.polaris, store })(
+      host.key,
+      at,
+      null,
+      origin
+    );
 
     setBusy(false);
 
@@ -69,7 +75,7 @@ export const useOpenFolder = (host: HostView) => {
         message: `${repo.value.note ?? "git refused it"}. New worktrees need one.`,
       });
 
-    await path(at);
+    await path(at, "created");
   };
 
   const finder = async () => {
@@ -78,5 +84,5 @@ export const useOpenFolder = (host: HostView) => {
     if (picked.ok && picked.value.path !== null) await path(picked.value.path);
   };
 
-  return { open: { path, create, finder }, busy, error };
+  return { open: { path: (at: string) => path(at), create, finder }, busy, error };
 };

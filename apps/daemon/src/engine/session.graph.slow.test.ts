@@ -20,7 +20,7 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { type Context, Effect, Exit, Layer, Scope } from "effect";
+import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
@@ -44,25 +44,43 @@ import {
   type Step,
   stepModel,
 } from "./session.testing.ts";
-import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir } from "./testing.ts";
+import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
 
 const PARENT = SessionId.make("s-parent");
+
+/** Long enough that an answered interrupt always lands first, short enough to wait out. */
+const INTERRUPT_GRACE = Duration.millis(250);
 
 type Env = Engine | EventStore;
 
 /** Replays `steps` against a fresh Engine, checking it against the model after each. */
 const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
   Effect.gen(function* () {
+    /** The Turn the fake Harness ends when it is next interrupted; null leaves the interrupt unanswered. */
+    let confirms: TurnId | null = null;
+    /** Whether the fake Harness runs on a server that closing its session doesn't stop. */
+    let shared = false;
+
     const driver = makeFakeDriver(options.harness, {
       liveCoAttach: options.liveCoAttach,
       switchModel: options.switchModel,
       follow: !options.liveCoAttach,
+      sharedServer: () => shared,
+      onInterrupt: () => {
+        const turnId = confirms;
+        confirms = null;
+
+        return turnId === null
+          ? []
+          : [HarnessEvent.TurnEnded({ turnId, status: "interrupted", error: null })];
+      },
     });
 
     const layer = engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
       drivers: [driver],
+      interruptGrace: INTERRUPT_GRACE,
     });
 
     let scope = yield* Scope.make();
@@ -205,18 +223,35 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
           case "retry":
             return yield* dispatch(Command.cases.Retry.make({ sessionId: SESSION }));
           case "interrupt": {
+            const turn = yield* Effect.map(record(), (r) => r && workingTurn(r));
+
+            // The fake Harness answers an interrupt by ending the Turn, well inside the grace.
+            confirms = snapshot.live && turn !== undefined ? turn.id : null;
+
+            return yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+          }
+
+          // The fake Harness says nothing: the Engine ends the Turn when the grace runs out.
+          case "interruptUnconfirmed":
+            shared = false;
+
+            return yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+
+          // On a shared server the Turn keeps working once the grace runs out, until forced.
+          case "interruptForced": {
+            shared = true;
             yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* inEngine(
+              waitFor(
+                (m) => m.sessions.get(SESSION)?.turns.at(-1)?.interruptUnconfirmedAt != null,
+                5000,
+                "the Stop runs out"
+              )
+            );
 
-            // The fake Harness answers an interrupt by ending the Turn.
-            if (snapshot.live) {
-              const turnId = yield* working();
-              emit(
-                snapshot,
-                HarnessEvent.TurnEnded({ turnId, status: "interrupted", error: null })
-              );
-            }
-
-            return;
+            return yield* dispatch(
+              Command.cases.Interrupt.make({ sessionId: SESSION, force: true })
+            );
           }
 
           case "stopBackground": {

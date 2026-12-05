@@ -130,6 +130,7 @@ export const lazyHostResources = Layer.fromBuild((memoMap, scope) =>
 
         const context = yield* Layer.buildWithMemoMap(module.resourcesLayer, memoMap, scope).pipe(
           Effect.provideService(EventStore, store),
+          Effect.provideService(module.HostLoad, module.osHostLoad),
           Effect.orDie
         );
 

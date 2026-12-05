@@ -1,4 +1,4 @@
-import { SessionId, type VulnerabilityId } from "@polaris/protocol";
+import { SessionId, WorkspaceId, type VulnerabilityId } from "@polaris/protocol";
 import { createContext, useContext } from "react";
 import { openVulnerabilities } from "../../../../routes/vulnerabilities.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
@@ -12,6 +12,34 @@ export interface SessionTarget {
 export const SessionTargetContext = createContext<SessionTarget | null>(null);
 
 export const useSessionTarget = (): SessionTarget | null => useContext(SessionTargetContext);
+
+/** A session's title on the row's own Host; null outside a session or when the Host has none. */
+export const useSessionTitle = (id: string | undefined): string | null => {
+  const target = useSessionTarget();
+
+  return useApp((s) => {
+    if (target === null || id === undefined) return null;
+
+    const title = s.hostModels[target.hostKey]?.sessions.get(SessionId.make(id))?.session.title;
+
+    return title === undefined || title === "" ? null : title;
+  });
+};
+
+/** Workspaces' names on the row's own Host, joined; null unless the Host knows every one. */
+export const useWorkspaceNames = (ids: ReadonlyArray<string> | undefined): string | null => {
+  const target = useSessionTarget();
+
+  return useApp((s) => {
+    const workspaces = target === null ? undefined : s.hostModels[target.hostKey]?.workspaces;
+
+    if (workspaces === undefined || ids === undefined || ids.length === 0) return null;
+
+    const names = ids.map((id) => workspaces.get(WorkspaceId.make(id))?.name);
+
+    return names.every((name) => name !== undefined && name !== "") ? names.join(", ") : null;
+  });
+};
 
 /** Opens a session the row names on the row's own Host; null outside a session. */
 export const useOpenSession = (): ((id: string) => void) | null => {

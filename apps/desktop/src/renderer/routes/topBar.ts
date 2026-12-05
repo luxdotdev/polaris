@@ -85,9 +85,15 @@ export const activeSessions = (model: HostModel, workspaceId?: WorkspaceId) =>
       (workspaceId === undefined || e.session.workspaceId === workspaceId)
   );
 
-/** A session's state as the chrome shows it: a pending approval counts as Needs You. */
-export const shownState = (entry: SessionEntry): SessionState =>
-  needsYou(entry) ? "needs-you" : entry.session.state;
+/**
+ * A session's state as the chrome shows it: a pending approval counts as Needs You. One
+ * dismissed from Needs You on this Mac shows calm, as Idle, until its session changes (N1).
+ */
+export const shownState = (entry: SessionEntry, dismissed = false): SessionState => {
+  const state = needsYou(entry) ? "needs-you" : entry.session.state;
+
+  return dismissed && (state === "needs-you" || state === "failed") ? "idle" : state;
+};
 
 /**
  * What a chip or machine tab shows. `quiet` sessions (dismissed from Needs You on this Mac)

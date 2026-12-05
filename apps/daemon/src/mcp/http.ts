@@ -6,9 +6,10 @@ import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
 import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
-import { Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, Predicate, Schedule, Schema } from "effect";
 import type { SessionId } from "@polaris/protocol";
 import type { McpBinding } from "./binding.ts";
+import { closedResult, missingToolFinding, type Revocation, revokedFinding } from "./revocation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Notifier, notifier, type SessionTools, sessionTools } from "./sessions/index.ts";
 import {
@@ -21,6 +22,7 @@ import {
   availableConstellationTools,
   navigatorQuestionHooks,
 } from "./tools.ts";
+import { McpCallMeta } from "./tools/shared.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -55,7 +57,11 @@ const Message = Schema.Struct({
 
 const Initialize = Schema.Struct({ protocolVersion: Schema.String });
 
-const Call = Schema.Struct({ name: Schema.String, arguments: Schema.optionalKey(Schema.Json) });
+const Call = Schema.Struct({
+  name: Schema.String,
+  arguments: Schema.optionalKey(Schema.Json),
+  _meta: Schema.optionalKey(McpCallMeta),
+});
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
@@ -72,8 +78,21 @@ const protocolVersion = "2025-11-25";
 const rpcError = (id: string | number | null, code: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 
+/** A live binding, or the reason a known token's binding closed (ENG-1149). */
+type Caller = McpBinding | Revocation;
+
+const catalogFor = (
+  caller: Caller,
+  commands: ConstellationCommands,
+  started: LeadStarted,
+  options: CatalogOptions
+) =>
+  Predicate.isString(caller)
+    ? Promise.resolve([])
+    : availableConstellationTools(caller, commands, started, options);
+
 const responseFor = async (
-  binding: McpBinding,
+  caller: Caller,
   message: typeof Message.Type,
   commands: ConstellationCommands,
   started: LeadStarted,
@@ -109,7 +128,7 @@ const responseFor = async (
       return result({});
     case "tools/list":
       return result({
-        tools: (await availableConstellationTools(binding, commands, started, options)).map(
+        tools: (await catalogFor(caller, commands, started, options)).map(
           ({ name, description, inputSchema, annotations }) => ({
             name,
             description,
@@ -123,19 +142,34 @@ const responseFor = async (
 
       if (Option.isNone(params)) return rpcError(id, -32602, "Invalid tool call parameters");
 
-      const tool = (await availableConstellationTools(binding, commands, started, options)).find(
-        (item) => item.name === params.value.name
-      );
+      const tools = await catalogFor(caller, commands, started, options);
+      const tool = tools.find((item) => item.name === params.value.name);
 
-      if (tool === undefined) return rpcError(id, -32602, "This binding has no such tool");
+      if (tool === undefined)
+        return result(
+          closedResult(
+            Predicate.isString(caller)
+              ? revokedFinding(caller)
+              : missingToolFinding(
+                  params.value.name,
+                  tools.map((item) => item.name)
+                )
+          )
+        );
 
-      return result(await tool.call(params.value.arguments ?? {}, signal));
+      return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
     }
 
     default:
       return rpcError(id, -32601, "Method not found");
   }
 };
+
+/** A request that fails inside the Daemon still answers JSON-RPC: a non-2xx reply ends a strict client's transport (ENG-1150). */
+const answer = (respond: () => Promise<Response>, id: string | number | undefined) =>
+  respond().catch(() =>
+    rpcError(id ?? null, -32603, "Polaris couldn't finish this request. Call again.")
+  );
 
 /** The agent trace tools, when Traces runs here; Self-Traces read while Developer Mode is on. */
 const traceToolsFromContext = (
@@ -251,25 +285,41 @@ const inspectionToolsFromContext = (
     }
   });
 
-/** The preferred port, else an ephemeral one when another process holds it. */
-const bindPreferred = <S>(serve: (port: number) => S, preferred: number | null): S => {
-  if (preferred === null) return serve(0);
+class PortBusy extends Schema.TaggedError<PortBusy>()("PortBusy", { port: Schema.Int }) {}
 
-  try {
-    return serve(preferred);
-  } catch {
-    // A Harness still on the old URL can't reach this Daemon now.
-    return serve(0);
-  }
-};
+const RETRY_SPACING = Duration.millis(100);
+
+/** How long a restarting Daemon waits for its predecessor to release the recorded port. */
+const STABLE_PATIENCE = Duration.seconds(2);
+
+/** The preferred port once it is free within `patience`, else an ephemeral one. */
+const bindPreferred = <S>(
+  serve: (port: number) => S,
+  preferred: number | null,
+  patience: Duration.Duration
+) =>
+  preferred === null
+    ? Effect.sync(() => serve(0))
+    : Effect.try({
+        try: () => serve(preferred),
+        catch: () => new PortBusy({ port: preferred }),
+      }).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced(RETRY_SPACING),
+          times: Math.floor(Duration.toMillis(patience) / Duration.toMillis(RETRY_SPACING)),
+        }),
+        // A Harness still on the old URL can't reach this Daemon now.
+        Effect.catchTag("PortBusy", () => Effect.sync(() => serve(0)))
+      );
 
 /** Binds the recorded port when it is free, and records the port it bound when that moved. */
 const bindStable = Effect.fnUntraced(function* <S extends { readonly port: number | undefined }>(
   serve: (port: number) => S,
-  recorded: EndpointPort
+  recorded: EndpointPort,
+  patience: Duration.Duration
 ) {
   const preferred = yield* recorded.read.pipe(Effect.orElseSucceed(() => null));
-  const server = bindPreferred(serve, preferred);
+  const server = yield* bindPreferred(serve, preferred, patience);
 
   if (server.port !== undefined && server.port !== preferred)
     yield* Effect.ignore(recorded.record(server.port));
@@ -281,10 +331,20 @@ const bind = <S extends { readonly port: number | undefined }>(
   port: McpListenPort,
   serve: (port: number) => S,
   recorded: EndpointPort
-) => (port === "stable" ? bindStable(serve, recorded) : Effect.sync(() => serve(port)));
+) =>
+  Predicate.isNumber(port)
+    ? Effect.sync(() => serve(port))
+    : bindStable(
+        serve,
+        recorded,
+        port === "stable" ? STABLE_PATIENCE : Duration.fromInputUnsafe(port.patience)
+      );
 
-/** A port to bind, or `stable`: the one this Host's listener last bound, when it is free (ADR 0121). */
-export type McpListenPort = number | "stable";
+/**
+ * A port to bind, or `stable`: the one this Host's listener last bound, when it frees up within
+ * two seconds (ADR 0121). `{ patience }` is `stable` with another wait.
+ */
+export type McpListenPort = number | "stable" | { readonly patience: Duration.Input };
 
 /** One listener per Host; JSON responses only, with no SSE connection or per-session process. */
 export const mcpHttp = (
@@ -366,7 +426,16 @@ export const mcpHttp = (
           const binding =
             token === undefined ? null : await Effect.runPromise(tokens.authenticate(token));
 
-          if (binding === null) return new Response(null, { status: 401 });
+          // A closed binding still answers, with why, so its Harness keeps the transport.
+          const caller: Caller | null =
+            binding ??
+            (token === undefined
+              ? null
+              : await Effect.runPromise(
+                  tokens.revocation(token).pipe(Effect.orElseSucceed(() => null))
+                ));
+
+          if (caller === null) return new Response(null, { status: 401 });
 
           if (request.method !== "POST")
             return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -401,20 +470,20 @@ export const mcpHttp = (
 
           if (id !== undefined) active.set(key(id), controller);
 
-          try {
-            return await responseFor(
-              binding,
-              message.value,
-              commands,
-              started,
-              {
-                visualize: url.searchParams.get("visuals") !== "off",
-              },
-              AbortSignal.any([request.signal, controller.signal])
-            );
-          } finally {
+          return answer(
+            () =>
+              responseFor(
+                caller,
+                message.value,
+                commands,
+                started,
+                { visualize: url.searchParams.get("visuals") !== "off" },
+                AbortSignal.any([request.signal, controller.signal])
+              ),
+            id
+          ).finally(() => {
             if (id !== undefined && active.get(key(id)) === controller) active.delete(key(id));
-          }
+          });
         },
         error: () => new Response("MCP request failed", { status: 500 }),
       });

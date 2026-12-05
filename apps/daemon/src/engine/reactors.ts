@@ -8,12 +8,14 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   Command,
+  type CommandId,
   DomainEvent,
   type EventEnvelope,
   harnessTriggered,
   type NotFound,
   type SessionId,
   type Turn,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Context, Effect, Inspectable, Layer, Predicate, Option } from "effect";
 import { DataSources, DataQueries } from "../data/services.ts";
@@ -29,7 +31,7 @@ import { CONTINUE_PROMPT } from "./decider.ts";
 import { CheckpointPruning } from "./pruning.ts";
 import { daemonOwned, isComputerUseApproval } from "./session.approvals.ts";
 import { ReviewCheckouts } from "./reviewCheckouts.ts";
-import { EngineRuntime } from "./runtime.ts";
+import { DEFAULT_INTERRUPT_GRACE, EngineRuntime, type LiveHarness } from "./runtime.ts";
 import { SecretRequests } from "./secretRequests.ts";
 import { isUserDecision } from "./userDecisions.ts";
 import { noHarness, recordRefusedSteer } from "./steerRefusal.ts";
@@ -37,11 +39,14 @@ import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./ba
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
+import { refreshWorkspacePresence } from "../workspaces/presence.ts";
+import { recoverSession } from "./recovery.constellation.ts";
 
 export type Reaction = Effect.Effect<void, ServiceError | HarnessError | NotFound>;
 
 /** A command that committed, and the model it was decided against. */
 export interface Committed {
+  readonly commandId: CommandId;
   readonly command: Command;
   readonly result: Extract<CommitResult, { _tag: "Committed" }>;
   readonly before: ReadModel;
@@ -99,6 +104,15 @@ const make = Effect.gen(function* () {
       yield* worktrees.detectExisting(workspace);
     });
 
+  /** A user action in a Workspace marked missing looks again, so a returned folder recovers now. */
+  const recheckMissing = (workspaceId: WorkspaceId, model: ReadModel) => {
+    const workspace = model.workspaces.get(workspaceId);
+
+    return workspace?.missing === true
+      ? Effect.asVoid(refreshWorkspacePresence(rt.store, [workspace]))
+      : Effect.void;
+  };
+
   const startSession = (command: CommandOf<"StartSession">, { result }: Committed) =>
     Effect.gen(function* () {
       const record = result.model.sessions.get(command.sessionId);
@@ -106,6 +120,7 @@ const make = Effect.gen(function* () {
       const turn = turnFrom(result.envelopes);
 
       if (record === undefined || workspace === undefined || turn === undefined) return;
+      yield* recheckMissing(command.workspaceId, result.model);
 
       if (Predicate.isTagged(command.placement, "NewWorktree")) {
         const created = yield* worktrees.create(command.sessionId, workspace, {
@@ -152,17 +167,84 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const interrupt = (sessionId: SessionId) =>
+  /**
+   * `Interrupt { force }` on a Turn that didn't stop: restart its Harness server, then end the
+   * Turn. Every other session on that server loses its Harness too, as a deliberate stop.
+   */
+  const forceStop = (sessionId: SessionId, entry: LiveHarness, turn: Turn) =>
+    Effect.gen(function* () {
+      const requestedAt = turn.interruptRequestedAt;
+
+      if (requestedAt == null || turn.interruptUnconfirmedAt == null) return;
+      const others = [...live].filter(([id, e]) => id !== sessionId && e.driver === entry.driver);
+
+      // Their streams end with the server: that is this Stop, not each Harness exiting.
+      const stopped = [entry, ...others.map(([, other]) => other)];
+
+      for (const each of stopped) each.stopping = true;
+
+      yield* (entry.driver.restartServer ?? Effect.void).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            for (const each of stopped) each.stopping = false;
+          })
+        )
+      );
+      const at = yield* rt.now;
+
+      yield* rt.signal(sessionId, {
+        type: "turn.interruptExpired",
+        turnId: turn.id,
+        requestedAt,
+        stopped: true,
+        at,
+      });
+
+      for (const [id] of others) {
+        yield* rt
+          .serially(id)(
+            // Its Harness went with the server: the recovery rule, so no Turn ends unnoticed.
+            Effect.andThen(
+              rt.stopHarness(id),
+              recoverSession(rt, id, "restart", at, "harness-restart")
+            )
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError(`stopping ${id} with its Harness server failed`, cause)
+            ),
+            Effect.forkIn(rt.engineScope)
+          );
+      }
+    });
+
+  const interrupt = (sessionId: SessionId, force: boolean) =>
     Effect.gen(function* () {
       // A shell command still running (or not yet read) is the Turn's to stop.
       const shell = rt.shellJobs.get(sessionId);
 
       if (shell !== undefined) return shell.interrupt();
       const entry = live.get(sessionId);
+      const record = (yield* rt.store.model).sessions.get(sessionId);
+      const turn = record === undefined ? undefined : workingTurn(record);
 
-      if (entry !== undefined) return yield* entry.session.interrupt;
-      // No Harness is running the Turn; end it here.
-      yield* rt.signal(sessionId, { type: "turn.interruptUnattended", at: yield* rt.now });
+      if (entry === undefined) {
+        // No Harness is running the Turn; end it here.
+        yield* rt.signal(sessionId, { type: "turn.interruptUnattended", at: yield* rt.now });
+
+        return;
+      }
+
+      if (force && turn !== undefined) return yield* forceStop(sessionId, entry, turn);
+
+      const grace = rt.config.interruptGrace ?? DEFAULT_INTERRUPT_GRACE;
+      const requestedAt = turn?.interruptRequestedAt ?? null;
+
+      // The grace starts when the Harness is asked, once per Stop: not again for one that ran out.
+      if (turn !== undefined && requestedAt !== null && turn.interruptUnconfirmedAt == null)
+        yield* rt.interruptDeadline({ sessionId, turnId: turn.id, requestedAt });
+      // A call that hangs must not keep the session's lock.
+      yield* entry.session.interrupt.pipe(Effect.timeoutOption(grace));
     });
 
   /** The live Harness stops the tasks; its next `BackgroundTasksChanged` drops them. */
@@ -306,7 +388,7 @@ const make = Effect.gen(function* () {
           const attachments = committed.attachments ?? [];
 
           if (shell !== undefined) {
-            shell.steers.push({ text: command.text, attachments });
+            shell.steers.push({ id: committed.commandId, text: command.text, attachments });
 
             return Effect.void;
           }
@@ -320,13 +402,20 @@ const make = Effect.gen(function* () {
             turn === undefined
               ? null
               : { sessionId: command.sessionId, turnId: turn.id, text: command.text, attachments },
-            harness?.steer(command.text, attachments) ??
+            harness?.steer(command.text, attachments, committed.commandId) ??
               Effect.fail(noHarness(record?.session.harness ?? "harness"))
           );
         }),
-      Interrupt: (command) => interrupt(command.sessionId),
+      // `dispatch` answers with the recall itself (`steerRecall.ts`).
+      RecallSteer: () => Effect.void,
+      Interrupt: (command) => interrupt(command.sessionId, command.force === true),
       StopBackgroundTasks: (command) => stopBackground(command.sessionId, command.taskIds),
       BackgroundCommand: (command) => backgroundCommand(command.sessionId, command.itemId),
+      StopSubagent: (command) =>
+        Effect.suspend(
+          () =>
+            live.get(command.sessionId)?.session.stopSubagent?.(command.subagentId) ?? Effect.void
+        ),
       RespondToApproval: (command) => {
         const request = committed.before.sessions
           .get(command.sessionId)
@@ -352,7 +441,7 @@ const make = Effect.gen(function* () {
       UnarchiveSession: (command) => worktrees.restore(command.sessionId),
       RemoveWorkspace: (command) => removeWorkspace(command, committed),
       SetWorktreeSetup: () => Effect.void,
-      SetWorkspaceHidden: () => Effect.void,
+      SetWorkspaceHidden: (command) => recheckMissing(command.workspaceId, committed.result.model),
       RenameSession: () => Effect.void,
       PinSession: () => Effect.void,
       // LimitResume follows the committed event and schedules the Continue.

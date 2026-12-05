@@ -73,7 +73,7 @@ test(
 );
 
 test(
-  "runtime reports SDK skip and Trust refusal, preserves child attribution and composes Deno",
+  "runtime reports SDK skip, instruments a workspace without Trust, preserves child attribution and composes Deno",
   () =>
     withInstrumentation(async (f) => {
       await writeFile(
@@ -90,10 +90,6 @@ test(
             "sdk-node"
           );
           yield* settings.patch(TEST_WORKSPACE, { autoInstrumentOverride: true });
-          f.trust(false);
-          expect(yield* runtime.environment(TEST_SESSION, {})).not.toHaveProperty("NODE_OPTIONS");
-          expect((yield* settings.get(TEST_WORKSPACE)).autoInstrumentSkipReason).toContain("Trust");
-          f.trust(true);
           const launched = turn(0);
           yield* commit([DomainEvent.cases.TurnStarted.make({ turn: launched })]);
 

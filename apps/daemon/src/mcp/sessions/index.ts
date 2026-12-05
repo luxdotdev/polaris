@@ -78,13 +78,16 @@ export {
 } from "./origins.ts";
 
 import type { SessionControlInput } from "./control.ts";
+import type { StartRefusal } from "./placement.ts";
 import type { CommandRejected, NotFound, NotGranted } from "@polaris/protocol";
+
+export { StartRefusal } from "./placement.ts";
 
 export interface SessionTools {
   readonly control?: (
     caller: SessionId,
     input: SessionControlInput
-  ) => Effect.Effect<string, CommandRejected | NotFound | NotGranted>;
+  ) => Effect.Effect<string, CommandRejected | NotFound | NotGranted | StartRefusal>;
 
   readonly settings?: SettingsTools;
   readonly profiles?: ProfileSessionTools;

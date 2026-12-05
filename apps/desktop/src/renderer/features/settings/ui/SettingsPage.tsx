@@ -12,6 +12,7 @@ import {
   CommandIcon,
   cn,
   ContrastIcon,
+  FolderIcon,
   GridIcon,
   MicrophoneIcon,
   MobileIcon,
@@ -46,6 +47,7 @@ import { EditorPage } from "./EditorPage.tsx";
 import { TracesPage, WaterfallGlyph } from "./TracesPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
 import { VoicePage } from "./VoicePage.tsx";
+import { WorkspacesPage } from "./WorkspacesPage.tsx";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
 import { ViewsPage } from "./ViewsPage.tsx";
 import { ConstellationMark } from "../../sessions/glyphs.tsx";
@@ -82,6 +84,7 @@ const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
   views: <ViewsGlyph />,
   keyboard: <CommandIcon />,
   sessions: <BranchIcon />,
+  workspaces: <FolderIcon />,
   editor: <CommandIcon />,
   traces: <WaterfallGlyph />,
   harnesses: <GridIcon />,
@@ -225,6 +228,8 @@ const Page = ({ route }: { readonly route: SettingsRoute }) => {
       return <PolarisAccountsPage />;
     case "sessions":
       return <SessionsPage />;
+    case "workspaces":
+      return <WorkspacesPage />;
     case "editor":
       return <EditorPage />;
     case "traces":

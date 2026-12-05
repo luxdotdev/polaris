@@ -24,8 +24,47 @@ const decodeBlocks = Schema.decodeUnknownOption(Blocks);
 
 const decodeEnvelope = Schema.decodeUnknownOption(Envelope);
 
+const decodeJsonEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
+
+/** A reply a Harness kept as the JSON of its MCP result ("{"content":[…]}"); null for any other. */
+const fromJson = (text: string) => {
+  const envelope = decodeJsonEnvelope(text);
+
+  if (Option.isNone(envelope)) return null;
+  const { content, message } = envelope.value;
+
+  return content === undefined ? (message ?? null) : blocksText(content);
+};
+
+// The first text block of a wrapped result whose JSON no longer parses (a bad escape).
+const CUT = /^\{"content":\[\{"type":"text","text":("(?:[^"\\]|\\.)*")/;
+
+const ESCAPES = new Map([
+  ["n", "\n"],
+  ["t", "\t"],
+]);
+
+const decodeString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+const cutText = (text: string) => {
+  const literal = CUT.exec(text)?.[1];
+
+  if (literal === undefined) return null;
+
+  // Read the common escapes by hand past the bad one.
+  return Option.getOrElse(decodeString(literal), () =>
+    literal.slice(1, -1).replace(/\\(["\\/nt])/g, (_, c: string) => ESCAPES.get(c) ?? c)
+  );
+};
+
+/** Codex can wrap Polaris's MCP result as JSON inside a text block; the text inside it. */
+const unwrapped = (text: string) =>
+  text.startsWith("{") ? (fromJson(text) ?? cutText(text) ?? text) : text;
+
 /** The reply's text; JSON only for a shape no Harness sends today. */
-export const outputText = ({ output }: ToolCallItem): string => {
+export const outputText = (item: ToolCallItem): string => unwrapped(rawText(item));
+
+const rawText = ({ output }: ToolCallItem): string => {
   if (output === null || output === undefined) return "";
 
   if (Predicate.isString(output)) return output;

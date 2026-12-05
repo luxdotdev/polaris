@@ -3,9 +3,10 @@
  * folds, filter and query, the Output tab, and an open review form. It outlives the view.
  */
 import type { MessageAuthority } from "@polaris/protocol";
+import { useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Filter, ReceiptResult, WorkerFacts } from "./model/index.ts";
+import type { Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
 
 /** What the Lead's Intent column shows instead of the Lead: a worker, or a handover. */
 export type Focus =
@@ -52,7 +53,9 @@ export interface LeadUi {
   readonly review: { readonly attemptId: string; readonly mode: ReviewMode } | null;
   readonly draft: MessageDraft | null;
   /** The Constellation the user picked in the header's selector; null shows the default. */
-  readonly shown: string | null;
+  readonly shown: ShownPick | null;
+  /** The Constellation the focus, filters, folds and menus belong to; null before the first. */
+  readonly viewing: string | null;
 }
 
 const EMPTY: LeadUi = {
@@ -68,6 +71,7 @@ const EMPTY: LeadUi = {
   review: null,
   draft: null,
   shown: null,
+  viewing: null,
 };
 
 const store = createStore<Readonly<Record<string, LeadUi>>>(() => ({}));
@@ -86,24 +90,37 @@ export const patchLeadUi = (key: string, patch: (ui: LeadUi) => Partial<LeadUi>)
     return { ...s, [key]: { ...current, ...patch(current) } };
   });
 
-/** Shows another of the Lead's Constellations; focus, filters and open menus belong to the old one. */
-export const showConstellation = (key: string, id: string) =>
+/** What belongs to one Constellation's view, cleared when another shows. */
+const VIEW_RESET = {
+  focus: null,
+  selected: null,
+  folds: new Map<string, boolean>(),
+  rounds: new Map<string, number>(),
+  filter: "all",
+  query: "",
+  stats: false,
+  menu: null,
+  review: null,
+} satisfies Partial<LeadUi>;
+
+/** The user picks one of the Lead's Constellations, knowing these: picking again refreshes them. */
+export const showConstellation = (key: string, id: string, known: Iterable<string>) =>
+  patchLeadUi(key, () => ({ shown: { id, known: new Set(known) } }));
+
+/**
+ * The tab now shows `id`, picked or by default: the view state of the one before goes with it.
+ * The first one seen keeps what is already there (a preview may have set it).
+ */
+export const viewConstellation = (key: string, id: string) =>
   patchLeadUi(key, (ui) =>
-    ui.shown === id
-      ? {}
-      : {
-          shown: id,
-          focus: null,
-          selected: null,
-          folds: new Map(),
-          rounds: new Map(),
-          filter: "all",
-          query: "",
-          stats: false,
-          menu: null,
-          review: null,
-        }
+    ui.viewing === id ? {} : ui.viewing === null ? { viewing: id } : { viewing: id, ...VIEW_RESET }
   );
+
+/** Keeps the view state with the Constellation on screen; mounted wherever a Lead's view is. */
+export const useViewConstellation = (key: string, id: string) =>
+  useLayoutEffect(() => {
+    viewConstellation(key, id);
+  }, [key, id]);
 
 /**
  * Facts the renderer can't derive yet (liveness from the Harness slice, lease waits, handed-up

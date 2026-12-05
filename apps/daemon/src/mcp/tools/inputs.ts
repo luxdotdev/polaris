@@ -18,7 +18,18 @@ const A = AnswerAction.cases;
 
 export const FriendlyReview = Schema.TaggedUnion({
   Accept: R.Accept.fields,
-  SendBack: { ...R.SendBack.fields, worker: FriendlyWorker },
+  SendBack: {
+    ...R.SendBack.fields,
+    reason: Schema.optionalKey(
+      R.SendBack.fields.reason.annotate({
+        description: "What the worker must change. Required; feedback is accepted as its alias.",
+      })
+    ),
+    feedback: Schema.optionalKey(
+      R.SendBack.fields.reason.annotate({ description: "Alias of reason." })
+    ),
+    worker: FriendlyWorker,
+  },
   Stop: R.Stop.fields,
   HandUp: R.HandUp.fields,
 });

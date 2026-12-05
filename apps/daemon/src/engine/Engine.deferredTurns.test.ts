@@ -420,7 +420,13 @@ test.each(["archived", "deleted", "exited"])(
 
         let items: Array<DomainEvent> = [];
 
-        while (items.filter(DomainEvent.guards.TurnItemCompleted).length < 6) {
+        // The refused prompts and their refusals; a Failed Turn's own `failure:` item aside.
+        const refusals = () =>
+          items
+            .filter(DomainEvent.guards.TurnItemCompleted)
+            .filter((e) => !e.item.id.startsWith("failure:"));
+
+        while (refusals().length < 6) {
           const model = yield* store.model;
           items = (yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: S })).map(
             (e) => e.event
@@ -428,13 +434,18 @@ test.each(["archived", "deleted", "exited"])(
           yield* Effect.sleep(Duration.millis(5));
         }
 
-        const refused = items.filter(DomainEvent.guards.TurnItemCompleted);
+        const refused = refusals();
         expect(
           refused.flatMap((e) => (TurnItem.guards.UserMessage(e.item) ? [e.item.text] : []))
         ).toEqual(["queued first", "queued second", "queued third"]);
         expect(
           refused.flatMap((e) => (TurnItem.guards.Error(e.item) ? [e.item.message] : []))
         ).toHaveLength(3);
+        expect(
+          items
+            .filter(DomainEvent.guards.TurnItemCompleted)
+            .flatMap((e) => (e.item.id.startsWith("failure:") ? [e.item] : []))
+        ).toHaveLength(terminal === "exited" ? 1 : 0);
         expect(harness.turns).toHaveLength(1);
         expect(driver.sessions).toHaveLength(1);
         yield* store.subscriberCount.pipe(Effect.repeat({ until: (n) => n <= subscribers }));

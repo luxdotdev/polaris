@@ -47,6 +47,9 @@ export const events = (sessionID: string) => ({
         delivery: "steer",
       },
     }),
+  /** OpenCode gave an inbox item to the agent, or cancelled it before it did. */
+  delivered: (inboxID: string) => event("session.inbox.delivered", { sessionID, inboxID }),
+  cancelled: (inboxID: string) => event("session.inbox.cancelled", { sessionID, inboxID }),
   started: () => event("session.execution.started", { sessionID }),
   succeeded: () => event("session.execution.succeeded", { sessionID }),
   interrupted: () => event("session.execution.interrupted", { sessionID, reason: "user" }),

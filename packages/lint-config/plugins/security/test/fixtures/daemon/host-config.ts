@@ -4,7 +4,7 @@ declare const trusted: boolean;
 
 export const planted = (cwd: string) => {
   runGit(cwd, ["status"], { config: "host" });
-  runGit(cwd, ["fetch"], { config: trusted ? "trusted-fetch" : "safe" });
+  runGit(cwd, ["fetch"], { config: trusted ? "host" : "safe" });
   runGit(cwd, ["diff"], { config: "host" as const });
 };
 

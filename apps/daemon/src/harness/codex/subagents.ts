@@ -8,8 +8,10 @@
  * spawned it, and its items are the Subagent's own.
  */
 import { SubagentId, type TurnId } from "@polaris/protocol";
+import { Effect } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import type * as P from "./protocol.ts";
+import { codexError, type RpcConnection } from "./RpcConnection.ts";
 
 const { SubagentEnded, SubagentStarted } = HarnessEvent;
 
@@ -53,6 +55,33 @@ export class CodexSubagents {
   /** Every Subagent thread seen, with the Polaris Turn it belongs to. */
   private readonly known = new Map<string, TurnId>();
   private readonly open = new Set<string>();
+  /** The Codex turn each Subagent thread is running, which `turn/interrupt` names. */
+  private readonly running = new Map<string, string>();
+
+  /** Another thread's turn started or ended: it may start before its spawn is reported. */
+  turnStarted(threadId: string, codexTurnId: string): void {
+    this.running.set(threadId, codexTurnId);
+  }
+
+  turnEnded(threadId: string, codexTurnId: string): void {
+    if (this.running.get(threadId) === codexTurnId) this.running.delete(threadId);
+  }
+
+  /** `StopSubagent`: interrupt the open Subagent's own running turn; its thread reports the end. */
+  stop(conn: Pick<RpcConnection, "request">, subagentId: string) {
+    const turnId = this.open.has(subagentId) ? this.running.get(subagentId) : undefined;
+
+    return (
+      turnId === undefined
+        ? codexError("The subagent is not running a turn")
+        : conn
+            .request("turn/interrupt", {
+              threadId: subagentId,
+              turnId,
+            } satisfies P.ClientParams["turn/interrupt"])
+            .pipe(Effect.asVoid)
+    ).pipe(Effect.withSpan("CodexSession.stopSubagent"));
+  }
 
   /** The Subagent a thread is, if it is one. */
   scopeOf(threadId: string): SubagentScope | undefined {
@@ -127,6 +156,7 @@ export class CodexSubagents {
 
   private end(thread: string, status: Ending): HarnessEvent[] {
     if (!this.open.delete(thread)) return [];
+    this.running.delete(thread);
 
     return [SubagentEnded({ subagentId: SubagentId.make(thread), status })];
   }

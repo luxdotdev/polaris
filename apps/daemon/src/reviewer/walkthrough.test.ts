@@ -229,6 +229,7 @@ describe("walkthrough persistence and controls", () => {
     const engine = Engine.of({
       recoveredTurns: [],
       authorizeSessionAction: () => Effect.void,
+      detectWorktrees: () => Effect.void,
       sessionStartLimit: Effect.succeed(5),
       sessionStartLimitSetting: Effect.succeed({ value: 5, overridden: false }),
       setSessionStartLimit: () => Effect.void,
@@ -236,7 +237,7 @@ describe("walkthrough persistence and controls", () => {
       requestComputerUse: () => Effect.die("unused"),
       runCommittedTurn: () => Effect.void,
       canSteerSession: () => Effect.succeed(false),
-      steerCommittedInput: () => Effect.void,
+      steerCommittedInput: () => Effect.succeed(false),
       retireLead: () => Effect.void,
       dispatch: (input) =>
         Effect.sync(() => {

@@ -6,7 +6,7 @@ import { Commands } from "../../commands.ts";
 import { hostModel, hostView } from "../../routes/fixtures.testing.ts";
 import type { HostModel } from "../../store/hostModel.ts";
 import { type AppState, initialState } from "../../store/store.ts";
-import { createEnsureWorkspace, HOME_WORKSPACE } from "./ensureWorkspace.ts";
+import { createEnsureWorkspace, createShowFolder, HOME_WORKSPACE } from "./ensureWorkspace.ts";
 
 const HOME = "/Users/ada";
 
@@ -92,6 +92,7 @@ const setup = (
   return {
     store,
     sent,
+    show: createShowFolder({ api, store, timeoutMs: 200 }),
     ensure: (hostKey: string) => ensure(hostKey, { homeOnly }),
     ensureAny: ensure,
   };
@@ -103,6 +104,14 @@ describe("ensureWorkspace", () => {
 
     expect(await ensure("local")).toEqual({ ok: true, workspaceId: WorkspaceId.make("ws_home") });
     expect(sent).toEqual([Commands.RegisterWorkspace({ path: HOME, name: "home" })]);
+  });
+
+  test("a folder the user just created registers as created, so the Host trusts it", async () => {
+    const { sent, show } = setup(hostModel([]));
+    expect((await show("local", HOME, null, "created")).ok).toBe(true);
+    expect(sent).toEqual([
+      Commands.RegisterWorkspace({ path: HOME, name: null, origin: "created" }),
+    ]);
   });
 
   test("a hidden home Workspace is shown again rather than registered twice", async () => {

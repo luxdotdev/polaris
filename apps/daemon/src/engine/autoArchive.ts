@@ -2,7 +2,8 @@ import { readGroup, writeGroup } from "../settings/index.ts";
 /**
  * Auto-archive (ENG-384): an hourly sweep archives Dormant sessions that have gone the Host's
  * `afterDays` without activity, through the same `ArchiveSession` dispatch as the user's.
- * Pinned sessions, Reviewer and walkthrough sessions, and sessions in an open Constellation stay.
+ * Pinned sessions, Reviewer and walkthrough sessions, and sessions in an open Constellation stay,
+ * as do sessions with a Turn still marked working, which Archive refuses.
  */
 import { join } from "node:path";
 import {
@@ -16,7 +17,7 @@ import {
 } from "@polaris/protocol";
 import { Clock, Context, Duration, Effect, Layer, Ref, Schedule, Semaphore } from "effect";
 import { paths } from "../paths.ts";
-import type { ReadModel, SessionRecord } from "../store/model.ts";
+import { type ReadModel, type SessionRecord, workingTurn } from "../store/model.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { EngineConfig, EngineRuntime } from "./runtime.ts";
 
@@ -81,12 +82,13 @@ export const dueForArchive = (
 
   return [...model.sessions.values()]
     .filter(
-      ({ session }) =>
-        session.state === "dormant" &&
-        session.pinnedAt == null &&
-        session.origin == null &&
-        !held.has(session.id) &&
-        Date.parse(session.updatedAt) <= cutoff
+      (record) =>
+        record.session.state === "dormant" &&
+        record.session.pinnedAt == null &&
+        record.session.origin == null &&
+        !held.has(record.session.id) &&
+        workingTurn(record) === undefined &&
+        Date.parse(record.session.updatedAt) <= cutoff
     )
     .toSorted((a, b) => Date.parse(a.session.updatedAt) - Date.parse(b.session.updatedAt));
 };
@@ -108,7 +110,13 @@ const make = Effect.gen(function* () {
         deleteMergedBranch: false,
       }),
       deviceLabel: AUTO_ARCHIVE_DEVICE,
-    }).pipe(Effect.catchCause((cause) => Effect.logWarning("auto-archive failed", cause)));
+    }).pipe(
+      // A refusal is the session's state, not a fault: the next sweep tries again.
+      Effect.catchTag("CommandRejected", (error) =>
+        Effect.logDebug(`auto-archive skipped ${record.session.id}: ${error.reason}`)
+      ),
+      Effect.catchCause((cause) => Effect.logWarning("auto-archive failed", cause))
+    );
 
   const sweep = serial.withPermits(1)(
     Effect.gen(function* () {

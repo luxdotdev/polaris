@@ -5,10 +5,10 @@
  * with checkpoint refs created where the fake Checkpoints says it put them.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, type Workspace } from "@polaris/protocol";
-import { Duration, Effect, type Layer } from "effect";
+import { Duration, Effect, Layer, Logger } from "effect";
 import { gitText } from "../git/git.ts";
 import { type CheckpointPolicy, listCheckpointRefs } from "../git/prune.ts";
 import { makeRepo, removeTempDir } from "../git/testing.ts";
@@ -255,6 +255,58 @@ fi
           expect(yield* refsOf(repo, gone)).toEqual([]);
           expect(yield* refsOf(repo, live)).toHaveLength(4);
           expect(yield* refsOf(repo, "s-sw-unknown")).toHaveLength(2);
+        })
+      );
+    } finally {
+      removeTempDir(repo);
+    }
+  });
+
+  test("a deleted Workspace is marked missing and skipped, then pruned once it returns", async () => {
+    const repo = await makeRepo();
+    const away = `${repo}.away`;
+    const logs: Array<string> = [];
+    const logger = Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)));
+
+    const layer = setup({
+      policy: { compactAfterMs: 0, dropAfterMs: 0 },
+      sweepInterval: Duration.millis(50),
+    }).pipe(Layer.provide(Logger.layer([logger])));
+
+    const missingIs = (workspace: Workspace, missing: boolean) =>
+      waitFor((m) => m.workspaces.get(workspace.id)?.missing === missing, 3000);
+
+    try {
+      await run(
+        layer,
+        Effect.gen(function* () {
+          const workspace = yield* registerWorkspace(repo);
+          const gone = sid("s-miss");
+          const turns = yield* sessionWithTurns(workspace, gone, 2);
+          renameSync(repo, away);
+          yield* missingIs(workspace, true);
+          logs.length = 0;
+          yield* archive(gone);
+          const swept = Date.now() + 3000;
+
+          // A sweep after Archive skips it, and nothing runs git there.
+          while (!logs.some((line) => line.includes("skips 1 missing")) && Date.now() < swept) {
+            yield* Effect.sleep(Duration.millis(20));
+          }
+
+          expect(logs.some((line) => line.includes("skips 1 missing"))).toBe(true);
+          expect(logs.filter((line) => line.includes("checkpoint prune"))).toEqual([]);
+
+          renameSync(away, repo);
+          yield* createRefs(repo, gone, turns);
+          yield* missingIs(workspace, false);
+          const deadline = Date.now() + 3000;
+
+          while ((yield* refsOf(repo, gone)).length > 0 && Date.now() < deadline) {
+            yield* Effect.sleep(Duration.millis(20));
+          }
+
+          expect(yield* refsOf(repo, gone)).toEqual([]);
         })
       );
     } finally {

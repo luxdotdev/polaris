@@ -49,6 +49,13 @@ export class ItemClock {
     });
   }
 
+  /** A stamp for now, for an item that may show only later yet sorts from here. */
+  mark(): string {
+    this.last = Math.max(this.now(), this.last + 1);
+
+    return new Date(this.last).toISOString();
+  }
+
   private stamped(turnId: string, subagentId: string | undefined, item: TurnItem): TurnItem {
     // Thinking the Harness didn't time keeps no times, so its row never ticks from a guess.
     if (TurnItem.guards.Reasoning(item) && item.startedAt === null) return item;

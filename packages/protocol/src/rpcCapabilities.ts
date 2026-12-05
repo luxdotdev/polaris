@@ -165,6 +165,7 @@ export const RPC_CAPABILITIES = {
   "host.stats.watch": "host.stats",
   "host.restartPreview": "host.restart",
   "host.prepareRestart": "host.restart",
+  "host.diagnostics.export": "host.diagnostics",
   "prediction.capability": "prediction.capability",
   "prediction.context": "prediction.context",
   "prediction.complete": "prediction.complete",

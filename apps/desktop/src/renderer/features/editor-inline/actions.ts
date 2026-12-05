@@ -7,7 +7,7 @@ import { cardHosts } from "./cm/decorations.ts";
 import { inlineFile } from "./cm/layer.ts";
 import { acceptCard, cardOf, closeCard, openCard, showProposal } from "./cm/state.ts";
 import { proposer } from "./data/proposer.ts";
-import { type InlineRequest, landed } from "./model/card.ts";
+import { type InlineRequest, isInlineHarness, landed, type SessionSource } from "./model/card.ts";
 import { checkedReplacements } from "./model/patch.ts";
 import {
   cancelRequest,
@@ -49,7 +49,8 @@ export const openInlineCard = (view: EditorView): boolean => {
   return true;
 };
 
-const requestFor = (view: EditorView, id: number): InlineRequest | null => {
+/** The card's prompt, selection and exact buffer, or null before a prompt is typed. */
+export const cardSource = (view: EditorView, id: number): SessionSource | null => {
   const card = cardOf(view.state);
   const file = view.state.facet(inlineFile);
   const session = cards.getState()[id];
@@ -67,6 +68,14 @@ const requestFor = (view: EditorView, id: number): InlineRequest | null => {
     model: session.model,
     effort: session.effort,
   };
+};
+
+const requestFor = (view: EditorView, id: number): InlineRequest | null => {
+  const source = cardSource(view, id);
+
+  return source !== null && isInlineHarness(source.harness)
+    ? { ...source, harness: source.harness }
+    : null;
 };
 
 const onProposed = (

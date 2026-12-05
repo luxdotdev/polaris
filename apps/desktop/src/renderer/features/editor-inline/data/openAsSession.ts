@@ -6,7 +6,6 @@
 import {
   DEFAULT_PERMISSION_MODE,
   type InlinePatch,
-  type InlineRequest,
   inlineSessionPrompt,
   type PermissionMode,
   type SessionId,
@@ -14,12 +13,13 @@ import {
 import { Commands, newSessionId, Placement } from "../../../commands.ts";
 import { polaris } from "../../bridge.ts";
 import { send } from "../../session/dispatch.ts";
+import type { SessionSource } from "../model/card.ts";
 import { rangeLabel } from "../model/patch.ts";
 
 const lineOf = (text: string, offset: number) => text.slice(0, offset).split("\n").length;
 
 /** "reconnect.ts lines 10–19": the attachment's name. */
-export const sourceName = (request: InlineRequest): string => {
+export const sourceName = (request: SessionSource): string => {
   const name = request.path.slice(request.path.lastIndexOf("/") + 1);
   const { from, to } = request.selection;
 
@@ -29,7 +29,7 @@ export const sourceName = (request: InlineRequest): string => {
 /** Starts the session; its id once the Daemon has it, or null after a refusal (shown as a toast). */
 export const openAsSession = async (
   hostKey: string,
-  request: InlineRequest,
+  request: SessionSource,
   patch: InlinePatch | null,
   /** The Worktree holding the file, when it isn't the Workspace's own folder. */
   worktree: string | null

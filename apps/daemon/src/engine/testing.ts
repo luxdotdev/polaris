@@ -31,7 +31,6 @@ import {
   Checkpoints,
   HarnessRegistry,
   ReviewCheckoutGit,
-  WorkspaceTrust,
   type WorktreeInfo,
   WorktreeTracker,
 } from "../services.ts";
@@ -39,6 +38,7 @@ import { tempDir as sharedTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT } from "./supervisor.start.ts";
+import { DEFAULT_INTERRUPT_GRACE } from "./runtime.ts";
 import { Engine, EngineConfig, type EngineSettings } from "./Engine.ts";
 
 // ── Harness ────────────────────────────────────────────────────────────────
@@ -50,8 +50,13 @@ export interface FakeHarnessSession {
   readonly steers: Array<string>;
   /** Each steer's attachments, in the order of `steers`. */
   readonly steerAttachments: Array<ReadonlyArray<Attachment>>;
+  /** Each steer's id, in the order of `steers`, and the ids the engine asked it to take back. */
+  readonly steerIds: Array<string | undefined>;
+  readonly recalls: Array<string>;
   /** Background task ids the engine asked it to stop. */
   readonly stopped: Array<string>;
+  /** Subagents the engine asked it to stop. */
+  readonly stoppedSubagents: Array<string>;
   /** Running commands the engine moved to the background (null: every one). */
   readonly backgrounded: Array<string | null>;
   /** Permission modes the engine switched it to, in order. */
@@ -66,12 +71,27 @@ export interface FakeDriver {
   readonly driver: HarnessDriver;
   readonly sessions: Array<FakeHarnessSession>;
   readonly latest: (sessionId: SessionId) => FakeHarnessSession | undefined;
+  /** With `sharedServer`: how often `restartServer` ran. */
+  readonly server: { restarts: number };
   /** With `follow`: what the terminal UI reports while the session is In Terminal. */
   readonly follow: {
     readonly emit: (sessionId: SessionId, ...events: ReadonlyArray<HarnessEvent>) => void;
     readonly released: Array<SessionId>;
   };
 }
+
+/** The fake's `recallSteer`: records the id asked for, then answers as the test says. */
+const recalled =
+  (
+    session: FakeHarnessSession,
+    answer: (steerId: string) => Effect.Effect<boolean, HarnessError>
+  ) =>
+  (steerId: string) =>
+    Effect.suspend(() => {
+      session.recalls.push(steerId);
+
+      return answer(steerId);
+    });
 
 export const makeFakeDriver = (
   kind: HarnessKind,
@@ -83,6 +103,8 @@ export const makeFakeDriver = (
     readonly switchModel?: boolean;
     /** Offer `backgroundCommand` (default true). */
     readonly backgroundCommand?: boolean;
+    /** Offer `stopSubagent` (default true). */
+    readonly stopSubagent?: boolean;
     /** What `backgroundCommand` answers (default: it moved the command). */
     readonly backgroundReply?: () => Effect.Effect<boolean, HarnessError>;
     /** Reads the user's shell commands (`RunShellCommand`), like Claude. */
@@ -98,15 +120,36 @@ export const makeFakeDriver = (
       session: FakeHarnessSession
     ) => ReadonlyArray<HarnessEvent>;
     readonly onInterrupt?: (session: FakeHarnessSession) => ReadonlyArray<HarnessEvent>;
+    /** How the interrupt call itself ends (default: at once); `Effect.never` is one that hangs. */
+    readonly interruptReply?: Effect.Effect<void, HarnessError>;
+    /**
+     * These sessions run on one server that closing a session doesn't stop, like Codex's
+     * app-server: `stopsOnClose` is false, and `restartServer` ends every open session.
+     */
+    readonly sharedServer?: (sessionId: SessionId) => boolean;
     /** Offer `terminalFollow`, like Claude's hooks. */
     readonly follow?: boolean;
     /** The Harness refuses each steer with this error, after recording it if `recorded`. */
     readonly refuseSteer?: HarnessError;
+    /** It can take a steer back, and what it answers; absent like a Harness that can't. */
+    readonly recallSteer?: (steerId: string) => Effect.Effect<boolean, HarnessError>;
     /** Permission modes it can't keep, with why, like Cursor CLI's supervised. */
     readonly refusedModes?: Partial<Record<PermissionMode, string>>;
   } = {}
 ): FakeDriver => {
   const sessions: Array<FakeHarnessSession> = [];
+  const server = { restarts: 0 };
+  const serverQueues = new Set<Queue.Queue<HarnessEvent, Cause.Done>>();
+  const { recallSteer, sharedServer } = options;
+
+  /** The server goes away under every session on it: their event streams end. */
+  const restartServer = Effect.sync(() => {
+    server.restarts += 1;
+
+    for (const queue of serverQueues) Queue.endUnsafe(queue);
+    serverQueues.clear();
+  });
+
   const followQueues = new Map<SessionId, Queue.Queue<HarnessEvent, Cause.Done>>();
 
   const followQueue = (sessionId: SessionId) => {
@@ -132,15 +175,17 @@ export const makeFakeDriver = (
       }),
   };
 
-  const withoutFollow: HarnessDriver = {
+  const perSession: HarnessDriver = {
     kind,
     capabilities: {
       steer: options.steer ?? false,
       steerAttachments: options.steerAttachments ?? options.steer ?? false,
+      recallSteer: recallSteer !== undefined,
       liveCoAttach: options.liveCoAttach ?? false,
       switchModel: options.switchModel ?? true,
       stopBackground: true,
       backgroundCommand: options.backgroundCommand ?? true,
+      stopSubagent: options.stopSubagent ?? true,
       shellCommand: options.shellCommand ?? false,
       compact: options.compact ?? false,
       // As the real drivers declare: Codex and Claude attach Constellations.
@@ -152,6 +197,9 @@ export const makeFakeDriver = (
     open: (openOptions) =>
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
+        const shared = () => sharedServer?.(openOptions.sessionId) ?? false;
+
+        if (sharedServer !== undefined) serverQueues.add(queue);
 
         let activeTurn: TurnInput["turnId"] | null = null;
 
@@ -161,7 +209,10 @@ export const makeFakeDriver = (
           responses: [],
           steers: [],
           steerAttachments: [],
+          steerIds: [],
+          recalls: [],
           stopped: [],
+          stoppedSubagents: [],
           backgrounded: [],
           modes: [],
           interrupts: 0,
@@ -200,18 +251,22 @@ export const makeFakeDriver = (
 
               return true;
             }),
-          steer: (text, attachments = []) =>
+          steer: (text, attachments = [], steerId) =>
             options.refuseSteer === undefined
               ? Effect.sync(() => {
                   session.steers.push(text);
                   session.steerAttachments.push(attachments);
+                  session.steerIds.push(steerId);
                 })
               : Effect.fail(options.refuseSteer),
+          recallSteer: recallSteer && recalled(session, recallSteer),
           interrupt: Effect.sync(() => {
             session.interrupts++;
             session.emit(...(options.onInterrupt?.(session) ?? []));
-          }),
+          }).pipe(Effect.andThen(options.interruptReply ?? Effect.void)),
+          stopsOnClose: Effect.sync(() => !shared()),
           stopBackground: (taskIds) => Effect.sync(() => void session.stopped.push(...taskIds)),
+          stopSubagent: (id) => Effect.sync(() => void session.stoppedSubagents.push(id)),
           backgroundCommand: (itemId) =>
             Effect.sync(() => session.backgrounded.push(itemId)).pipe(
               Effect.andThen(options.backgroundReply?.() ?? Effect.succeed(true))
@@ -224,6 +279,9 @@ export const makeFakeDriver = (
       }),
   };
 
+  const withoutFollow: HarnessDriver =
+    sharedServer === undefined ? perSession : { ...perSession, restartServer };
+
   const driver: HarnessDriver = options.follow
     ? { ...withoutFollow, terminalFollow }
     : withoutFollow;
@@ -231,6 +289,7 @@ export const makeFakeDriver = (
   return {
     driver,
     sessions,
+    server,
     latest: (sessionId) => sessions.filter((s) => s.options.sessionId === sessionId).at(-1),
     follow: {
       emit: (sessionId, ...events) => {
@@ -284,18 +343,12 @@ export const makeFakes = (): Fakes => ({
   attachments: new Map(),
 });
 
-/** No Workspace is trusted; Review fetch tests over real Trust records use `workspaceTrustLayer`. */
-export const untrustedWorkspaces = Layer.succeed(WorkspaceTrust)({
-  trusted: () => Effect.succeed(false),
-});
-
 export const fakeServices = (
   fakes: Fakes,
   drivers: ReadonlyArray<FakeDriver>,
   suggestedRepliesPath: string = join(tempDir(), "suggested-replies.json")
 ) =>
   Layer.mergeAll(
-    untrustedWorkspaces,
     SuggestedReplyPreference.layer(suggestedRepliesPath),
     Layer.succeed(Checkpoints)({
       capture: ({ sessionId, turnId, label }) =>
@@ -399,12 +452,13 @@ export const engineLayer = (options: {
   readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
   /** Default: `pendingReviewCheckoutGit`. */
   readonly reviewCheckoutGit?: Layer.Layer<ReviewCheckoutGit>;
-  /** Default: `untrustedWorkspaces`. */
-  readonly workspaceTrust?: Layer.Layer<WorkspaceTrust>;
   /** Default: the fake, which writes no refs; `CheckpointsLive` snapshots real repositories. */
   readonly checkpoints?: Layer.Layer<Checkpoints>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
+  /** Default: the Engine's own (5 seconds). */
+  readonly interruptGrace?: Duration.Input;
+  readonly steerRecallTimeout?: Duration.Input;
   /** The auto-archive sweep is off unless a test sets this. */
   readonly autoArchiveSweepInterval?: Duration.Input;
   /** Default: `auto-archive-settings.json` next to `filename`. */
@@ -433,6 +487,8 @@ export const engineLayer = (options: {
     checkpointSweepInterval: options.checkpointSweepInterval ?? null,
     resumeAtResetGrace: options.resumeAtResetGrace ?? Duration.zero,
     harnessStartTimeout: options.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
+    interruptGrace: options.interruptGrace ?? DEFAULT_INTERRUPT_GRACE,
+    steerRecallTimeout: options.steerRecallTimeout ?? "3 seconds",
     autoArchiveSweepInterval: options.autoArchiveSweepInterval ?? null,
     autoArchiveSettingsPath:
       options.autoArchiveSettingsPath ??
@@ -450,7 +506,6 @@ export const engineLayer = (options: {
 
   return Engine.layer.pipe(
     Layer.provideMerge(store),
-    Layer.provide(options.workspaceTrust ?? Layer.empty),
     Layer.provide(options.checkpoints ?? Layer.empty),
     Layer.provide(
       options.checkpoints === undefined ? services : Layer.merge(services, options.checkpoints)

@@ -36,3 +36,5 @@ trusted: an agent can strip them. Only a process outside every session acts as t
   acts as the user, as before this decision; ADR 0100's user-key gate still holds.
 - A process that escapes the tree (double-fork into launchd, `ssh localhost`) is not caught;
   ADR 0100's user-key gate still protects the user-only actions.
+- `polaris lease` acquires and releases inside a session without a Grant, as any local process
+  may (ADR 0114): a lease ends with its process and a connection releases only its own (ENG-1079).

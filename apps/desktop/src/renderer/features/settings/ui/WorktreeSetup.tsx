@@ -136,7 +136,7 @@ export const WorktreeSetupSettings = () => {
     <SettingsCard
       title="Worker worktree setup"
       aside="Before a worker's first turn"
-      status="Bun · npm · pnpm · uv · trusted workspaces only"
+      status="Bun · npm · pnpm · uv"
     >
       {groups.length === 0 ? (
         <SettingsEmpty>No workspaces on a host that runs setup</SettingsEmpty>

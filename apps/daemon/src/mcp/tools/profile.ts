@@ -6,7 +6,8 @@ import {
   type SessionId,
   type TraceSummary,
 } from "@polaris/protocol";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
+import { decodeToolInput } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { LATE_ATTACH_LIMIT, type Profiles } from "../../traces/profiles/index.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
@@ -167,17 +168,15 @@ export const profileTool = (sessionId: SessionId, sessions: SessionTools): Bound
   call: (input, signal) =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const decoded = Schema.decodeUnknownOption(ProfileInput)(input, {
-          onExcessProperty: "error",
-        });
+        const decoded = decodeToolInput("profile", ProfileInput, input);
 
-        if (Option.isNone(decoded))
+        if (Result.isFailure(decoded))
           return failure(
             "E-INPUT",
-            "Invalid input for profile.",
-            "Use exactly one of command, process, attach or id."
+            decoded.failure.message,
+            `${decoded.failure.fix} Use exactly one of command, process, attach or id.`
           );
-        const value = decoded.value;
+        const value = decoded.success;
 
         if (!validSelector(value))
           return failure(

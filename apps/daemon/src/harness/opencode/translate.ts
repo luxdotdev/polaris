@@ -12,6 +12,7 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { steerItem } from "../userMessage.ts";
 import { OpenCodeContext } from "./context.ts";
 import { failureStatus, formPrompt, permissionPrompt, type ToolCall, toolItem } from "./mapping.ts";
+import type { InboxWatcher } from "./steers.ts";
 import * as P from "./protocol.ts";
 import { OpenCodeSubagents, type SubagentScope } from "./subagents.ts";
 
@@ -26,6 +27,8 @@ const decodeRenamed = P.decoder(P.SessionRenamed);
 const decodeEnqueued = P.decoder(P.InboxEnqueued);
 
 const decodeInboxPayload = P.decoder(P.InboxPayload);
+
+const decodeSettled = P.decoder(P.InboxSettled);
 
 const decodeReport = P.decoder(P.SubagentReport);
 
@@ -128,7 +131,8 @@ interface OpenCall {
 export const translatorFor = (
   cwd: string,
   emit: (event: HarnessEvent) => void,
-  initialSessionId: string | null
+  initialSessionId: string | null,
+  inbox?: InboxWatcher
 ): Translator => {
   let sessionId = initialSessionId;
   let turn: ActiveTurn | null = null;
@@ -433,6 +437,8 @@ export const translatorFor = (
       own(decodeRenamed, (p) => emit(HarnessEvent.TitleSuggested({ title: p.title }))),
     ],
     ["session.inbox.enqueued", own(decodeEnqueued, onEnqueued)],
+    ["session.inbox.delivered", own(decodeSettled, (p) => inbox?.delivered(p.inboxID))],
+    ["session.inbox.cancelled", own(decodeSettled, (p) => inbox?.cancelled(p.inboxID))],
     ["session.execution.started", own(decodeSession, onStarted)],
     [
       "session.execution.succeeded",

@@ -21,6 +21,18 @@ export const backgroundStopRefusal = (
   return unknown === undefined ? null : `there is no background task ${unknown}`;
 };
 
+/** Why `StopSubagent` is refused, or null: the Harness must stop one, and it must be working. */
+export const subagentStopRefusal = (
+  record: SessionRecord,
+  input: Extract<SessionInput, { type: "subagent.stop" }>
+): string | null => {
+  if (!input.canStop) return `${record.session.harness} cannot stop one subagent`;
+
+  return record.subagents.get(input.subagentId)?.status === "working"
+    ? null
+    : `subagent ${input.subagentId} is not working`;
+};
+
 /** Why `BackgroundCommand` is refused, or null: the Turn in flight must be running that command. */
 export const commandBackgroundRefusal = (
   record: SessionRecord,

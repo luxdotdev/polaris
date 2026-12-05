@@ -38,7 +38,7 @@ export interface Drawer {
   readonly tabs: ReadonlyArray<TerminalTab>;
   /** Orchestrate collapsed Output over the open drawer: there it shows as the strip; Edit ignores it. */
   readonly tucked?: boolean;
-  /** Its last tab closed while it held Orchestrate's Output open: Output stays until the user hides it. */
+  /** Its last tab closed under Output: the session on screen takes it, and keeps Output open. */
   readonly keepsOutput?: boolean;
 }
 

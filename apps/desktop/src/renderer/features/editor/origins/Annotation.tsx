@@ -5,7 +5,7 @@
 import type { BlameCommit } from "@polaris/protocol";
 import { Celestial, sessionCelestial } from "@polaris/ui";
 import { useSyncExternalStore } from "react";
-import type { Lookup } from "./data.ts";
+import { type Lookup, NO_HOSTS } from "./data.ts";
 import { annotationLead, mergeLine, sessionsText } from "./model.ts";
 
 export interface AnnotationProps {
@@ -14,8 +14,6 @@ export interface AnnotationProps {
   readonly lookup: Lookup | null;
   readonly now: number;
 }
-
-const NO_HOSTS = { hosts: () => [], subscribe: () => () => undefined } satisfies Lookup;
 
 export const Annotation = ({ line, commit, lookup, now }: AnnotationProps) => {
   const source = lookup ?? NO_HOSTS;

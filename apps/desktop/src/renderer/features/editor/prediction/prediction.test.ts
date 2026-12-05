@@ -259,7 +259,7 @@ const streaming = () => {
   return { view, pending, preview: (text: string) => preview?.(text) };
 };
 
-test("provisional line is visible but cannot be accepted; Final authorizes only the shown prefix", async () => {
+test("provisional line is visible but cannot be accepted; Final shows the whole suggestion before Tab (ENG-1140)", async () => {
   const { view, pending, preview } = streaming();
   preview("value; ");
   await flush();
@@ -268,11 +268,14 @@ test("provisional line is visible but cannot be accepted; Final authorizes only 
   expect(acceptPrediction(view)).toBe(false);
   expect(acceptPrediction(view, true)).toBe(false);
   expect(view.state.doc.toString()).toBe("return ");
-  pending.resolve({ text: "value; unseen();" });
+  pending.resolve({ text: "value; next(a, b);\nif (done) stop();" });
   await flush();
-  expect(view.dom.querySelector(".cm-prediction-key")).not.toBeNull();
+  expect(view.dom.querySelector(".cm-prediction-inline")?.textContent).toBe(
+    "value; next(a, b);Tab"
+  );
+  expect(view.dom.querySelector(".cm-prediction-block")?.textContent).toBe("if (done) stop();");
   expect(acceptPrediction(view)).toBe(true);
-  expect(view.state.doc.toString()).toBe("return value; ");
+  expect(view.state.doc.toString()).toBe("return value; next(a, b);\nif (done) stop();");
   expect(acceptPrediction(view)).toBe(false);
 });
 

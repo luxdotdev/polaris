@@ -7,7 +7,7 @@ import {
   type RemoteWorkerAssignment,
   type ConstellationTransferError,
 } from "@polaris/protocol";
-import { Effect, Exit, Layer, Scope, Predicate, Stream, SubscriptionRef } from "effect";
+import { Effect, Exit, Layer, Match, Scope, Predicate, Stream, SubscriptionRef } from "effect";
 import type { StartupAbandoned } from "../composition/startupAbandoned.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
@@ -18,6 +18,7 @@ import {
 } from "../../resources/workerAdmission.ts";
 import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
+import type { AttemptRevocation } from "../../mcp/revocation.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { workerEnvironment, type WorkerEnvironment } from "../host.ts";
 import { TransferStorage } from "./storage.ts";
@@ -42,6 +43,14 @@ export interface RemoteWorkingHooks<E, R> {
 
 const retainsAssignment = (attempt: Attempt) =>
   attempt.state === "working" || attempt.state === "blocked";
+
+/** Why a remote Attempt's binding closes, as the owner's events would say. */
+const attemptRevocation = (state: Attempt["state"]): AttemptRevocation =>
+  Match.value(state).pipe(
+    Match.when("accepted", (): AttemptRevocation => "accepted"),
+    Match.when("rejected", (): AttemptRevocation => "sent-back"),
+    Match.orElse((): AttemptRevocation => "settled")
+  );
 
 /** Worker assignments follow remote mirrors and locally queued Claims, without committing owner events here. */
 export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>) =>
@@ -127,7 +136,9 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             (attempt.state !== "review" && attempt.state !== "blocked") ||
             assignment.graph.state === "archived"
           )
-            yield* tokens.revokeAttempt(attempt.id).pipe(Effect.orDie);
+            yield* tokens
+              .revokeAttempt(attempt.id, attemptRevocation(attempt.state))
+              .pipe(Effect.orDie);
 
           return;
         }
@@ -147,6 +158,11 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         }
 
         const scope = yield* Scope.fork(parent);
+
+        if (retainsAssignment(attempt))
+          yield* tokens
+            .continueWorker(attempt.sessionId, assignment.graph.id, attempt.id)
+            .pipe(Effect.orDie);
 
         const currentAssignment = Effect.map(
           storage.assignments.pipe(Effect.orDie),

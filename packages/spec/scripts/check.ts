@@ -13,13 +13,14 @@
  * witness counts below are stable; change `--seed` to explore elsewhere.
  */
 import { join } from "node:path";
-
 import {
   CONSTELLATION_WITNESSES,
+  FINDINGS,
   REMOVAL_WITNESSES,
   REVIEW_WITNESSES,
+  STOP_WITNESSES,
   WITNESSES,
-} from "./witnesses.ts";
+} from "./expectations/index.ts";
 
 const args = process.argv.slice(2);
 
@@ -52,24 +53,6 @@ const inPart = (command: string | undefined) =>
 const dir = join(import.meta.dir, "..");
 
 const quint = join(dir, "node_modules", ".bin", "quint");
-
-/** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
-
-const FINDINGS = [
-  { main: "finding1", invariant: "hostFeedCanProgress", what: "the host feed stalls on a gap" },
-  { main: "finding2", invariant: "archivedIsClosed", what: "Archive leaves a Turn in flight" },
-  { main: "finding3", invariant: "approvalsNeedATurn", what: "a late request is recorded" },
-  {
-    main: "finding4",
-    invariant: "acceptedNeverInFlight",
-    what: "Continue reopens an accepted Turn",
-  },
-  {
-    main: "finding5",
-    invariant: "feedsFailVisibly",
-    what: "an upstream defect leaves the feed silent",
-  },
-];
 
 let failed = false;
 
@@ -765,6 +748,8 @@ simulateWitnessed("current", WITNESSES);
 simulateWitnessed("review", REVIEW_WITNESSES);
 
 simulateWitnessed("removal", REMOVAL_WITNESSES);
+
+simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
 for (const { step, witnesses } of CONSTELLATION_WITNESSES)
   simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);

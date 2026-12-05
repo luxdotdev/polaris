@@ -28,7 +28,7 @@ const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-run-")));
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** How often a check asked whether the Workspace is trusted: its first step. */
+/** How often a check reached the Loop's checkout. */
 let asked = 0;
 
 /** What happens while the Loop's checkout is prepared: the wait a check can sit in. */
@@ -42,8 +42,7 @@ const world = (
   loopRunnerLayer.pipe(
     Layer.provide(
       Layer.succeed(LoopChecks)({
-        trusted: () => Effect.sync(() => (asked += 1) > 0),
-        checkout: () => Effect.suspend(() => preparing).pipe(Effect.as(dir)),
+        checkout: () => Effect.suspend(() => ((asked += 1), preparing)).pipe(Effect.as(dir)),
         head: () => Effect.succeed("head"),
         count: () => Effect.succeed(null),
         timeoutMs,

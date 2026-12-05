@@ -71,6 +71,12 @@ const fetched = Effect.fnUntraced(function* (
     );
 });
 
+const DIRTY_SHOWN = 10;
+
+/** The ways out of a dirty lead checkout: none of them sets the changes aside (ADR 0099). */
+const dirtyFix = (branch: string) =>
+  `Never stash, reset or discard them: they may be the user's work. Commit them if they are yours, or ask the user to. To leave the checkout as it is, create a branch from ${branch} (git branch <new> ${branch}) and call retarget with it; Polaris then merges in its own worktree. Then accept again.`;
+
 /** Why the Lead's checkout can't take a merge now, with the step that clears it; null when it can. */
 const leadBlocker = async (leadPath: string, place: string) => {
   const status = await gitStatus(leadPath);
@@ -95,10 +101,12 @@ const leadBlocker = async (leadPath: string, place: string) => {
     return refused(
       "E-LEAD-DIRTY",
       `The lead checkout at ${leadPath} has uncommitted changes on ${status.branch}: ${tracked
-        .slice(0, 5)
+        .slice(0, DIRTY_SHOWN)
         .map((e) => e.path)
-        .join(", ")}${tracked.length > 5 ? ` and ${tracked.length - 5} more` : ""}`,
-      `Commit or stash them, then accept again; Polaris merges ${place} into ${status.branch}.`
+        .join(
+          ", "
+        )}${tracked.length > DIRTY_SHOWN ? ` and ${tracked.length - DIRTY_SHOWN} more` : ""}; nothing was merged`,
+      dirtyFix(status.branch)
     );
 
   return status.branch;

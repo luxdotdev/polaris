@@ -356,9 +356,9 @@ const spawnPath = {
   },
 };
 
-const HOST_MODES = new Set(["host", "trusted-fetch"]);
+const HOST_MODES = new Set(["host"]);
 
-/** Whether an expression can evaluate to a literal `"host"` or `"trusted-fetch"`. */
+/** Whether an expression can evaluate to a literal `"host"`. */
 const hostMode = (node) => {
   const text = stringOf(node);
 
@@ -394,7 +394,7 @@ const gitConfigMode = {
           context.report({
             node,
             message:
-              'config: "host" / "trusted-fetch" runs the repository\'s own commands (ADR 0056). ' +
+              'config: "host" runs the repository\'s own commands (ADR 0056). ' +
               "Only git the user asked for passes it; add the call site to allowlist.mjs with why.",
           });
       },

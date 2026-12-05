@@ -6,6 +6,10 @@ import { join } from "node:path";
 /** Deliberate macOS glyphs in copy, each with why. */
 const ALLOWED: ReadonlyMap<string, string> = new Map([
   ["features/risk/preview/fixtures.ts", "a sample finding's text, not a hint"],
+  [
+    "features/session/model/polarisTools/knownFixes.ts",
+    "the Daemon's fix texts verbatim; fixes.ts strips the shortcut before showing one",
+  ],
 ]);
 
 const GLYPH = /[⌘⌥⇧⌃]/;

@@ -231,5 +231,5 @@ export const promptFor = (text: string, options: ReadonlyArray<CommandOption>): 
 
   if (lead === null || option?.template === null || option?.template === undefined) return text;
 
-  return expand(option.template, (lead[2] ?? "").trim());
+  return expand(option.template, (lead[2] ?? "").trim()).trimEnd();
 };

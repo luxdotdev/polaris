@@ -7,6 +7,8 @@ import {
   type ConstellationState,
   SessionId,
   SessionPlacement,
+  Turn,
+  TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Clock, Duration, Effect, Layer, Predicate } from "effect";
@@ -228,6 +230,27 @@ const record = (id: string, patch: Partial<AgentSession> = {}): SessionRecord =>
   subagents: new Map(),
 });
 
+/** A Dormant session whose last Turn was never ended, as a crash can leave one. */
+const stuck = (id: string): SessionRecord => ({
+  ...record(id),
+  turns: [
+    Turn.make({
+      id: TurnId.make(`${id}-turn`),
+      sessionId: SessionId.make(id),
+      index: 0,
+      prompt: "Fix the flaky test",
+      attachments: [],
+      model: null,
+      effort: null,
+      status: "working",
+      checkpointBefore: null,
+      checkpointAfter: null,
+      startedAt: new Date(0).toISOString(),
+      endedAt: null,
+    }),
+  ],
+});
+
 const constellation = (state: ConstellationState, lead: string, worker: string) => ({
   graph: {
     state,
@@ -236,7 +259,7 @@ const constellation = (state: ConstellationState, lead: string, worker: string) 
   },
 });
 
-test("sessions a Constellation still needs, and Reviewer sessions, are never auto-archived", () => {
+test("sessions a Constellation still needs, Reviewer sessions and a stuck Turn are never auto-archived", () => {
   const sessions = [
     record("lead"),
     record("worker"),
@@ -245,6 +268,7 @@ test("sessions a Constellation still needs, and Reviewer sessions, are never aut
     record("reviewer", { origin: "reviewer" }),
     record("idle", { state: "idle" }),
     record("plain"),
+    stuck("stuck"),
     record("fresh", { updatedAt: new Date(2 * DAY_MS).toISOString() }),
   ];
 

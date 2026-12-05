@@ -3,7 +3,12 @@ import { Schema } from "effect";
 import { DomainEvent } from "./events.ts";
 import { ResourceEvent } from "./constellation/events.ts";
 import { DaemonRpcs } from "./rpc.ts";
-import { DeclareHostResource, ResourceRpcs, SetHostWorkerCap } from "./resources.ts";
+import {
+  AcquireHostResource,
+  DeclareHostResource,
+  ResourceRpcs,
+  SetHostWorkerCap,
+} from "./resources.ts";
 
 test("older resource events decode without the additive process fields", () => {
   const lease = Schema.decodeUnknownSync(Schema.fromJsonString(DomainEvent))(
@@ -39,4 +44,15 @@ test("Settings RPCs are mounted and validate capacities and defaults", () => {
   expect(
     Schema.decodeUnknownSync(SetHostWorkerCap.payloadSchema)({ commandId: "c", cap: null }).cap
   ).toBeNull();
+});
+
+test("a Grant refusal of a lease decodes with the Daemon's reason (ENG-1079)", () => {
+  // What the Daemon sent `polaris lease` inside an Agent Session; it failed to decode before.
+  const refusal = Schema.decodeUnknownSync(Schema.fromJsonString(AcquireHostResource.errorSchema))(
+    '{"_tag":"NotGranted","what":"host.resources.acquire","needed":null,"reason":"Only the user can perform this action; session Grants cannot allow it."}'
+  );
+
+  expect(refusal.message).toBe(
+    "Only the user can perform this action; session Grants cannot allow it."
+  );
 });

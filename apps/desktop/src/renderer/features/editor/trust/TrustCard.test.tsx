@@ -170,7 +170,17 @@ const card = (container: HTMLElement) => container.querySelector('[data-testid="
 
 const settle = () => act(async () => await Promise.resolve());
 
-beforeEach(() => trustStore.setState({ asks: {}, files: {}, settled: {}, statuses: {} }));
+beforeEach(() =>
+  trustStore.setState({
+    asks: {},
+    files: {},
+    settled: {},
+    statuses: {},
+    trusts: {},
+    workspaces: {},
+    dismissed: {},
+  })
+);
 
 afterEach(cleanup);
 
@@ -410,18 +420,21 @@ test("Svelte and Prisma share the existing Workspace Trust ask", () => {
 });
 
 test("a Trust change names the open files of its scope, so a Trust-blocked server is looked for again", () => {
+  const trust = (revision: number, decision: Decision = "undecided") =>
+    status({ revision, decision }).trust;
+
   const before = {
     asks: {},
     settled: {},
     targets: {},
+    statuses: {},
+    workspaces: {},
+    dismissed: {},
     files: { "go/main.go": "scope", "other/a.ts": "other" },
-    statuses: { scope: status({ revision: 1 }), other: status({ revision: 4 }) },
+    trusts: { scope: trust(1), other: trust(4) },
   };
 
-  const after = {
-    ...before,
-    statuses: { ...before.statuses, scope: status({ revision: 2, decision: "trusted" }) },
-  };
+  const after = { ...before, trusts: { ...before.trusts, scope: trust(2, "trusted") } };
 
   expect([...trustChangedFiles(after, before)]).toEqual(["go/main.go"]);
   expect(trustChangedFiles(before, before).size).toBe(0);

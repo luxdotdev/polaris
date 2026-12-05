@@ -104,6 +104,12 @@ const GROUPS: ReadonlyArray<GroupSource> = [
         ],
       },
       {
+        id: "workspaces",
+        title: "Workspaces",
+        blurb: "Which workspaces language tooling may run code in, on each host.",
+        keywords: ["trust", "trusted", "untrusted", "language tooling", "typescript", "plugins"],
+      },
+      {
         id: "editor",
         title: "Editor",
         blurb: `How files edit and save in Edit mode. These settings stay on ${clientCopy().machine}.`,

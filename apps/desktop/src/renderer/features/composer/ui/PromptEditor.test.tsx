@@ -49,10 +49,16 @@ const Composer = ({
   search,
   sent,
   history,
+  mono,
+  pending,
+  down,
 }: {
   search: MentionSearch;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
+  mono?: boolean | undefined;
+  pending?: (() => string | null) | undefined;
+  down?: (() => boolean) | undefined;
 }) => {
   const [value, setValue] = useState("");
   const draft = useRef("");
@@ -82,6 +88,9 @@ const Composer = ({
         onPicked={() => undefined}
         mentions={search}
         history={history}
+        mono={mono}
+        pending={pending}
+        down={down}
       />
     </div>
   );
@@ -127,11 +136,23 @@ const press = async (key: string) => {
 
 const mount = async (
   search: MentionSearch = fakeIndex(),
-  history?: () => ReadonlyArray<string>
+  history?: () => ReadonlyArray<string>,
+  pending?: () => string | null,
+  mono?: boolean,
+  down?: () => boolean
 ) => {
   const sent: Array<string> = [];
 
-  render(<Composer search={search} sent={sent} history={history} />);
+  render(
+    <Composer
+      search={search}
+      sent={sent}
+      history={history}
+      pending={pending}
+      mono={mono}
+      down={down}
+    />
+  );
   await act(async () => undefined);
 
   return sent;
@@ -268,5 +289,72 @@ describe("↑/↓ through what was sent (ENG-903)", () => {
     expect(input().textContent).toBe("now the docs");
     await press("ArrowUp");
     expect(input().textContent).toBe("fix the flaky test");
+  });
+});
+
+describe("spellcheck (ENG-898, ENG-1159)", () => {
+  test("a prompt is spellchecked; a shell command isn't", async () => {
+    await mount();
+    expect(input().getAttribute("spellcheck")).toBe("true");
+    cleanup();
+
+    await mount(fakeIndex(), undefined, undefined, true);
+    expect(input().getAttribute("spellcheck")).toBe("false");
+  });
+});
+
+describe("↑ in the empty prompt takes back a queued message first (ENG-1134)", () => {
+  test("the queued message wins over history, and only from the empty prompt", async () => {
+    const queue = ["queued follow-up"];
+    const take = jest.fn(() => queue.shift() ?? null);
+
+    await mount(fakeIndex(), () => ["sent before"], take);
+    await type("draft");
+    await press("ArrowUp");
+    expect(take).not.toHaveBeenCalled();
+    expect(input().textContent).toBe("sent before");
+
+    await act(async () => editor().update(() => $getRoot().clear(), { discrete: true }));
+    await press("ArrowUp");
+    expect(input().textContent).toBe("queued follow-up");
+  });
+
+  test("with nothing queued, ↑ walks history as before", async () => {
+    await mount(
+      fakeIndex(),
+      () => ["sent before"],
+      () => null
+    );
+    await press("ArrowUp");
+    expect(input().textContent).toBe("sent before");
+  });
+});
+
+describe("↓ in the empty prompt opens the Subagent list (ENG-1137)", () => {
+  test("only from the empty draft: with text, or walking history, ↓ keeps its old meaning", async () => {
+    const opened: Array<string> = [];
+
+    const down = () => {
+      opened.push(input().textContent ?? "");
+
+      return true;
+    };
+
+    await mount(fakeIndex(), () => ["sent before"], undefined, false, down);
+    await press("ArrowUp");
+    expect(input().textContent).toBe("sent before");
+    // Walking history, ↓ steps back to the (empty) draft rather than opening the list.
+    await press("ArrowDown");
+    expect(input().textContent).toBe("");
+    expect(opened).toEqual([]);
+
+    await type("draft");
+    await press("ArrowDown");
+    expect(opened).toEqual([]);
+
+    await act(async () => editor().update(() => $getRoot().clear(), { discrete: true }));
+    await press("ArrowDown");
+    expect(opened).toEqual([""]);
+    expect(input().textContent).toBe("");
   });
 });

@@ -42,7 +42,6 @@ const check = <E>(
 ) =>
   checkCommand(graph, command, LEAD, { ...unhooked(LEAD), ...hooks }).pipe(
     Effect.provideService(LoopChecks, {
-      trusted: () => Effect.succeed(true),
       checkout: () => Effect.succeed(dir),
       head: () => Effect.succeed("head"),
       count: () => Effect.succeed(null),

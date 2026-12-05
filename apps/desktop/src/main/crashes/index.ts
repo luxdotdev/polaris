@@ -32,14 +32,35 @@ export const crashSpans =
     );
   };
 
-/** Writes each entry to every sink, and to stderr for a terminal-launched app. */
-export const crashRecorder =
-  (...sinks: ReadonlyArray<CrashSink>): CrashSink =>
-  (entry) => {
+/**
+ * Browser messages that say nothing about Polaris (ENG-1151). A ResizeObserver loop arrives
+ * twice, as a renderer error and its console echo, often thousands of times a session.
+ */
+const NOISE: ReadonlyArray<RegExp> = [/^(Non-error thrown: )?ResizeObserver loop/];
+
+/** Records the first entry of each kind of noise per run and drops its repeats. */
+const onceForNoise = (sink: CrashSink): CrashSink => {
+  const seen = new Set<RegExp>();
+
+  return (entry) => {
+    const noise = NOISE.find((pattern) => pattern.test(entry.message));
+
+    if (noise !== undefined) {
+      if (seen.has(noise)) return;
+      seen.add(noise);
+    }
+
+    sink(entry);
+  };
+};
+
+/** Writes each entry to every sink, and to stderr for a terminal-launched app; noise once. */
+export const crashRecorder = (...sinks: ReadonlyArray<CrashSink>): CrashSink =>
+  onceForNoise((entry) => {
     console.error(`polaris: ${entry.process} ${entry.kind}: ${entry.message}`);
 
     for (const sink of sinks) sink(entry);
-  };
+  });
 
 export const rendererCrashEntry = (report: RendererCrash): CrashEntry => ({
   process: "renderer",

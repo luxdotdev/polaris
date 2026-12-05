@@ -499,6 +499,7 @@ export const fixtureDataApproval = (
     subagentId: null,
     placeholder: null,
     expiresAt: null,
+    callId: null,
     openedAt,
     dataSource: { ...FIXTURE_DATA_TARGET, ...change.dataSource },
   } as const;

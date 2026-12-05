@@ -10,12 +10,15 @@ import { HarnessKind } from "./harnesses.ts";
 import { CommentAnchor } from "./comments.ts";
 import {
   AttachmentId,
+  CommandId,
   CommentId,
   RequestId,
   ReviewCheckoutId,
   RiskFindingId,
   RiskSummaryId,
+  Sequence,
   SessionId,
+  SubagentId,
   TurnId,
   VerdictId,
   WorkspaceId,
@@ -43,8 +46,21 @@ export const SessionPlacement = Schema.TaggedUnion({
 
 export type SessionPlacement = typeof SessionPlacement.Type;
 
+/**
+ * How a registered directory came to be: Polaris `created` or `cloned` it for the user, or it
+ * was `existing`. Older Daemons drop the key and register it as existing (ADR 0124).
+ */
+export const WorkspaceOrigin = Schema.Literals(["created", "cloned", "existing"]);
+
+export type WorkspaceOrigin = typeof WorkspaceOrigin.Type;
+
 export const Command = Schema.TaggedUnion({
-  RegisterWorkspace: { path: Schema.String, name: Schema.NullOr(Schema.String) },
+  RegisterWorkspace: {
+    path: Schema.String,
+    name: Schema.NullOr(Schema.String),
+    /** Absent means `existing`. */
+    origin: Schema.optionalKey(WorkspaceOrigin),
+  },
   SetWorktreeSetup: { workspaceId: WorkspaceId, setup: Schema.NullOr(WorktreeSetup) },
   SetWorkspaceHidden: { workspaceId: WorkspaceId, hidden: Schema.Boolean },
   RemoveWorkspace: { workspaceId: WorkspaceId },
@@ -107,7 +123,20 @@ export const Command = Schema.TaggedUnion({
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(AttachmentId)),
   },
-  Interrupt: { sessionId: SessionId },
+  /**
+   * Take back a steer the agent hasn't read yet (capability `session.recall-steer`). `steerId`
+   * is the `commandId` its `Steer` was dispatched with. It commits nothing: `dispatch` answers
+   * with `recall`, `withdrawn` or `taken-in` (`SteerRecall`). Refused with no Turn in flight.
+   */
+  RecallSteer: { sessionId: SessionId, steerId: CommandId },
+  /**
+   * Stop the Turn in flight. Recorded at once as `InterruptRequested` (`Turn.interruptRequestedAt`).
+   * A Harness that doesn't end the Turn within a short grace is closed and the Turn ends
+   * Interrupted, where closing stops its work; on a shared Harness server the Turn stays working
+   * (`Turn.interruptUnconfirmedAt`). `force` is accepted only then: it restarts that server, which
+   * also ends every other session's Turn on it, and ends this Turn Interrupted.
+   */
+  Interrupt: { sessionId: SessionId, force: Schema.optionalKey(Schema.Boolean) },
   /**
    * Stop background work that outlived its Turn (`AgentSession.backgroundTasks`): the
    * tasks named, or every one when null (capability `session.stop-background`).
@@ -121,6 +150,11 @@ export const Command = Schema.TaggedUnion({
    * Code: the one item named, or every one when null (capability `session.background-command`).
    */
   BackgroundCommand: { sessionId: SessionId, itemId: Schema.NullOr(Schema.String) },
+  /**
+   * Stop one working Subagent, foreground or background; its Turn goes on (capability
+   * `session.stop-subagent`). Refused where the Harness can't (`HarnessModels.stopsSubagents`).
+   */
+  StopSubagent: { sessionId: SessionId, subagentId: SubagentId },
   /** Continue an Interrupted Turn after a Daemon restart. Never done automatically. */
   Continue: { sessionId: SessionId },
   /** Send a Failed Turn's prompt and attachments again, as a new Turn. */
@@ -246,3 +280,21 @@ export const Command = Schema.TaggedUnion({
 });
 
 export type Command = typeof Command.Type;
+
+/**
+ * What became of a recalled steer (`RecallSteer`). `withdrawn`: the Harness dropped it and
+ * the agent never reads it. `taken-in`: it was too late, or the Harness can't take a steer
+ * back; the agent reads it, or already has, and its Turn shows it as a `UserMessage` item.
+ */
+export const SteerRecall = Schema.Literals(["withdrawn", "taken-in"]);
+
+export type SteerRecall = typeof SteerRecall.Type;
+
+/** What `dispatch` answers once the command's intent is recorded. */
+export const DispatchAck = Schema.Struct({
+  sequence: Schema.NullOr(Sequence),
+  /** `RecallSteer` only: what became of the steer. Absent when a retried recall's answer is gone. */
+  recall: Schema.optionalKey(SteerRecall),
+});
+
+export type DispatchAck = typeof DispatchAck.Type;

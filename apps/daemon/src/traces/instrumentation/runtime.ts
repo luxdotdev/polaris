@@ -1,5 +1,4 @@
 import { Effect } from "effect";
-import type { WorkspaceTrust } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { IngestContext } from "../ingest.ts";
 import type { TraceEnvironment } from "../runtime.ts";
@@ -8,7 +7,6 @@ import type { TraceSettings } from "../settings.ts";
 export interface LaunchInstrumentationServices {
   readonly home: string | undefined;
   readonly settings: TraceSettings["Service"] | undefined;
-  readonly trust: WorkspaceTrust["Service"] | undefined;
   readonly events: EventStore["Service"] | undefined;
 }
 
@@ -25,7 +23,7 @@ export const launchInstrumentation = Effect.fnUntraced(function* (
   const value = yield* owner.get(context.workspaceId, false);
 
   if (value.autoInstrument === "off") return {};
-  const { trust, events } = services;
+  const { events } = services;
 
   const session =
     context.sessionId !== null && events !== undefined
@@ -33,17 +31,14 @@ export const launchInstrumentation = Effect.fnUntraced(function* (
       : undefined;
 
   const readOnly = session?.origin === "reviewer" || session?.permissionMode === "plan";
-  const trusted = trust !== undefined && (yield* trust.trusted(context.workspaceId));
 
   const detectedExporters = value.detectedExporters.filter(
     (exporter) => exporter.kind === "fixed-url"
   );
 
-  if (!trusted || readOnly) {
+  if (readOnly) {
     yield* owner.recordInstrumentation(context.workspaceId, {
-      skipReason: readOnly
-        ? "This agent session is read-only."
-        : "Trust this workspace before enabling auto-instrumentation.",
+      skipReason: "This agent session is read-only.",
       detectedExporters,
     });
 

@@ -191,11 +191,23 @@ const byUse = (options: ReadonlyArray<HarnessOption>, lastUsed: LastUsed) =>
     })
     .map(({ option }) => option);
 
-/** The Harness a new session starts on by default: the most recently used ready one, never one that isn't. */
+/**
+ * The Harness a new session starts on by default: the most recently used ready one; with none
+ * ready, one that ran its binary and can start but can't report its sign-in (Antigravity CLI).
+ */
 export const defaultHarness = (
   options: ReadonlyArray<HarnessOption>,
   lastUsed: LastUsed = NEVER
-): HarnessKind | null => byUse(options, lastUsed).find((o) => o.status === "ready")?.kind ?? null;
+): HarnessKind | null => {
+  const ordered = byUse(options, lastUsed);
+
+  return (
+    (
+      ordered.find((o) => o.status === "ready") ??
+      ordered.find((o) => o.listed && o.startable && o.version !== null)
+    )?.kind ?? null
+  );
+};
 
 /** Cards on the new-session page (DESIGN.md: one row); the rest wait behind "Other harnesses". */
 export const MAX_HARNESS_CARDS = 3;

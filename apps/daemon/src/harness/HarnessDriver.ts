@@ -160,6 +160,8 @@ export type HarnessEvent = Data.TaggedEnum<{
     readonly limit?: { readonly resetsAt: string | null } | undefined;
     /** A failed Turn the account's gated access refused; `error` is its copy. */
     readonly denied?: ModelAccessDenied | undefined;
+    /** A failed Turn the Harness's provider refused for its sign-in (a 401): re-probe sign-in. */
+    readonly signInRefused?: true | undefined;
   };
   TitleSuggested: { readonly title: string };
   /** The Harness's own Suggested Reply for a Turn that just ended. */
@@ -243,13 +245,26 @@ export interface HarnessSession {
   readonly steerTurn?: (input: TurnInput) => Effect.Effect<boolean, HarnessError>;
   /**
    * Add guidance to the Turn in flight; fails if the Harness lacks `steer`. `attachments`
-   * need `steerAttachments`; a driver without it never gets any.
+   * need `steerAttachments`; a driver without it never gets any. `steerId` names it for
+   * `recallSteer`.
    */
   readonly steer: (
     text: string,
-    attachments?: ReadonlyArray<Attachment>
+    attachments?: ReadonlyArray<Attachment>,
+    steerId?: string
   ) => Effect.Effect<void, HarnessError>;
+  /**
+   * Take back the steer sent as `steerId` (`RecallSteer`): true when the Harness dropped it
+   * unread, false when the model has it or will. Absent where a steer can't be taken back.
+   */
+  readonly recallSteer?: ((steerId: string) => Effect.Effect<boolean, HarnessError>) | undefined;
   readonly interrupt: Effect.Effect<void, HarnessError>;
+  /**
+   * Whether closing this session ends its work. Absent: yes, the Harness is its own process.
+   * False on a shared server that would keep running the Turn: the Engine then keeps the Turn
+   * working (`InterruptUnconfirmed`) instead of reporting a stop it can't make.
+   */
+  readonly stopsOnClose?: Effect.Effect<boolean>;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */
   readonly stopBackground?: (taskIds: ReadonlyArray<string>) => Effect.Effect<void, HarnessError>;
   /**
@@ -257,6 +272,8 @@ export interface HarnessSession {
    * when none matched. Needs `backgroundCommand`.
    */
   readonly backgroundCommand?: (itemId: string | null) => Effect.Effect<boolean, HarnessError>;
+  /** Stop one working Subagent; it reports its end as `SubagentEnded`. Needs `stopSubagent`. */
+  readonly stopSubagent?: (subagentId: SubagentId) => Effect.Effect<void, HarnessError>;
   readonly respond: (
     requestId: RequestId,
     decision: ApprovalDecision
@@ -282,6 +299,8 @@ export interface HarnessDriver {
     readonly steer: boolean;
     /** A steer can carry attachments (`Steer.attachments`), images inline where the Harness reads them. */
     readonly steerAttachments?: boolean;
+    /** A steer the model hasn't read can be taken back (`recallSteer`); else it is always taken in. */
+    readonly recallSteer?: boolean;
     /** Terminal UI can attach while Polaris stays attached (Codex). */
     readonly liveCoAttach: boolean;
     /** The Harness can change a session's Model between Turns (`SetModel`). */
@@ -294,6 +313,8 @@ export interface HarnessDriver {
     readonly stopBackground?: boolean;
     /** The Harness can move a running command into the background (`BackgroundCommand`). */
     readonly backgroundCommand?: boolean;
+    /** The Harness can stop one Subagent while its Turn goes on (`StopSubagent`). */
+    readonly stopSubagent?: boolean;
     /** The Harness reads the user's shell commands (`RunShellCommand`, `TurnInput.shellCommand`). */
     readonly shellCommand?: boolean;
     /** A Turn whose prompt is `/compact` compacts the context window (`CompactSession`). */
@@ -336,6 +357,12 @@ export interface HarnessDriver {
    * effects; absent when it offers none Polaris can run.
    */
   readonly listCommands?: (cwd: string) => Effect.Effect<ReadonlyArray<SlashCommand>, HarnessError>;
+  /**
+   * Restart the server this driver's sessions share (`Interrupt { force }`): the only way to stop
+   * a Turn the server won't interrupt. Every session on it loses its Harness and resumes from
+   * its cursor on its next Turn. Absent where each session is its own process.
+   */
+  readonly restartServer?: Effect.Effect<void, HarnessError>;
   /** Starts or resumes a Harness session. Closing the scope stops it (the session goes Dormant). */
   readonly open: (options: OpenOptions) => Effect.Effect<HarnessSession, HarnessError, Scope.Scope>;
 }

@@ -78,6 +78,7 @@ const mount = async ({ daybreak, listed = true, pending = false }: Case) => {
     models,
     switchesModel: true,
     backgroundsCommands: false,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak, cvp: "unknown" as const },

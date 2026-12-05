@@ -387,7 +387,7 @@ export function Composer({
           {tools}
         </div>
         {/* Status chips collapse by container width; past that the model label truncates, not them. */}
-        <div className="flex flex-1 items-center justify-end gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
           {branch === undefined ? null : (
             <span className="text-micro text-text-subtle truncate font-mono">{branch}</span>
           )}

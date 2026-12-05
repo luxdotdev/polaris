@@ -88,6 +88,7 @@ export const fixtureWriteApproval = (
   questions: [],
   placeholder: null,
   expiresAt: null,
+  callId: null,
   openedAt: new Date(FIXTURE_NOW - 30_000).toISOString(),
 });
 

@@ -23,7 +23,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { DataSources } from "../data/services.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
 import { TraceStore } from "../traces/storeService.ts";
-import { ApprovalPolicy, WorkspaceTrust } from "../services.ts";
+import { ApprovalPolicy } from "../services.ts";
 import { ComputerUseHostRpcs } from "../computerUse/group.ts";
 import { lazyData, lazyDataHandlers } from "./lazyData.ts";
 import { lazyTracesAt } from "./lazyTraces.ts";
@@ -500,10 +500,7 @@ const migrations = async () => {
 const unregisteredTerminal = async () => {
   const layer = lazyTracesAt({ port: 0 }).pipe(
     Layer.provide(
-      Layer.merge(
-        Layer.succeed(WorkspaceTrust, { trusted: () => Effect.succeed(false) }),
-        Layer.succeed(ApprovalPolicy, { decide: () => Effect.succeed(null), readOnly: () => false })
-      )
+      Layer.succeed(ApprovalPolicy, { decide: () => Effect.succeed(null), readOnly: () => false })
     ),
     Layer.provide(EventStore.layerSqlite(":memory:"))
   );
@@ -535,7 +532,6 @@ const traces = async () => {
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = probe.port!;
   await probe.stop(true);
-  const trust = Layer.succeed(WorkspaceTrust, { trusted: () => Effect.succeed(false) });
 
   const policy = Layer.succeed(ApprovalPolicy, {
     decide: () => Effect.succeed(null),
@@ -543,7 +539,7 @@ const traces = async () => {
   });
 
   const layer = lazyTracesAt({ port }).pipe(
-    Layer.provide(Layer.merge(trust, policy)),
+    Layer.provide(policy),
     Layer.provideMerge(EventStore.layerSqlite(join(root, "events.sqlite")))
   );
 

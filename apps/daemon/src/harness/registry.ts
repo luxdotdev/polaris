@@ -15,7 +15,8 @@
  * Requires `PlanLimitReporter`, where the drivers report what their Harness exposes, and
  * `BrowserMcp`, which gives Claude Code, Codex and ACP sessions the Browser's MCP server; with
  * `SimulatorMcp` in context they get the Simulator's too, and with `DesktopMcp` computer use
- * (`polaris_desktop`).
+ * (`polaris_desktop`). With `HarnessSignIn` in context, a Turn refused for its sign-in re-probes
+ * the Harness and shows it signed out (`signIn.ts`).
  */
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { NATIVE_SUGGESTIONS } from "../suggestedReply/rules.ts";
@@ -33,6 +34,8 @@ import { BrowserMcp } from "./browser/index.ts";
 import { DesktopMcp } from "./desktop/service.ts";
 import { SimulatorMcp } from "../simulator/service.ts";
 import { findExecutable } from "../platform/executable.ts";
+import { HarnessSignIn } from "./availability/Availability.ts";
+import { watchSignIn } from "./signIn.ts";
 
 export { DRIVER_CAPABILITIES, driverCapabilities } from "./capabilities.ts";
 
@@ -88,6 +91,7 @@ export const harnessRegistryLayer = (options: RegistryOptions = {}) =>
       const desktop = Option.getOrUndefined(yield* Effect.serviceOption(DesktopMcp));
       const simulator = Option.getOrUndefined(yield* Effect.serviceOption(SimulatorMcp));
       const preference = yield* Effect.serviceOption(SuggestedReplyPreference);
+      const signIn = yield* Effect.serviceOption(HarnessSignIn);
 
       // Read per Turn by the Claude driver (ENG-885); off while Claude Code isn't native (ENG-891).
       const suggestedReplies = {
@@ -186,11 +190,16 @@ export const harnessRegistryLayer = (options: RegistryOptions = {}) =>
         )),
       ];
 
-      const drivers = bench
+      const chosen = bench
         ? yield* Effect.forEach(real, (driver) =>
             isBenchKind(driver.kind) ? benchDriver(driver.kind) : Effect.succeed(driver)
           )
         : real;
+
+      const drivers = Option.match(signIn, {
+        onNone: () => chosen,
+        onSome: (service) => chosen.map((driver) => watchSignIn(driver, service)),
+      });
 
       const byKind = new Map<HarnessKind, HarnessDriver>(drivers.map((d) => [d.kind, d]));
 

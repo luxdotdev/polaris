@@ -105,6 +105,11 @@ export interface Lookup {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
+const NONE: ReadonlyArray<HostOrigins> = [];
+
+/** No Host asked (a line edited and not saved); one array, so `useSyncExternalStore` sees no change. */
+export const NO_HOSTS: Lookup = { hosts: () => NONE, subscribe: () => () => undefined };
+
 const lookups = new Map<string, Lookup>();
 
 interface AskedHost {

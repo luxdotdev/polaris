@@ -1,6 +1,7 @@
 ---
 status: accepted
 fixes: Accepting a Claim merges into whatever branch the Lead's shared checkout has (ENG-610)
+amended: 2026-12-05, a Lead can retarget its lead branch or checkout after start (ENG-1147)
 ---
 
 # Accept merges into a recorded lead branch
@@ -18,7 +19,7 @@ so they verified and built on whatever branch it had too.
 
 A Constellation records its lead branch (`Constellation.leadBranch`): the branch the Lead's
 checkout is on when a Plan starts the graph, read in the runtime's preparation and passed to the
-pure decider through its context. Nothing changes it afterwards.
+pure decider through its context. Only a retarget changes it afterwards (see Retarget).
 
 Accept merges the claimed head into the checkout that holds the lead branch
 (`constellation/leadCheckout.ts`):
@@ -40,9 +41,69 @@ worktree cleanup checks that work is merged into the lead branch rather than the
 A graph started before the lead branch was recorded, or whose Lead checkout was detached at
 start, keeps the earlier behaviour: its Lead's checkout and current branch.
 
+## Retarget (amended 2026-12-05, ENG-1147)
+
+Fixing the lead branch at start left no way out when the start was wrong. A Lead on a devbox
+started from a checkout that was on another Constellation's branch, so its Accepts merged
+there; and when that checkout was dirty, `E-LEAD-DIRTY`'s fix said "commit or stash", and the
+Lead stashed the owner's edit.
+
+The Lead or the user can now retarget (`ConstellationCommand.Retarget`, the Lead's `retarget`
+tool): a `branch`, a `checkout`, or both. No Desktop App control sends it for the user yet.
+
+- `branch` must exist. It becomes the lead branch; Accept finds its checkout as before.
+- `checkout` must be a worktree of the Lead's repository, given by absolute path. It is
+  recorded as `Constellation.leadCheckout` and stands in for the Lead session's own directory
+  wherever the Lead's checkout is read: Accept's merge, a Gate, a Loop's check, a worker's base
+  and worktree cleanup. Alone, it takes the branch it is on (`E-RETARGET-DETACHED` when none).
+  A worktree Polaris manages (`<checkout>.worktrees/<Constellation>/…`: a Task's, or any
+  Constellation's lead worktree) is refused as a checkout (`E-RETARGET-CHECKOUT`).
+- **Authority.** The Lead may retarget the branch freely: Polaris then merges in its own
+  worktree for that branch. The Lead may retarget the checkout only to its own session's, the
+  one it started in. Any other checkout needs the user's binding; the Lead is refused with
+  `E-RETARGET-CHECKOUT`, whose fix is to retarget the branch instead or ask the user. The
+  incident was a Lead merging into a working copy that wasn't its own, so a Lead alone never
+  points Accepts at one.
+- A branch held by a checkout other than the target is refused at the retarget
+  (`E-LEAD-BRANCH-BUSY`), so the refusal doesn't wait for the next Accept. Its fix offers that
+  checkout only to the user or to the Lead that started in it; a Polaris-managed holder gets
+  no such offer.
+
+- **Repository identity.** The Lead session's own checkout is the anchor for its repository;
+  a recorded checkout is never trusted as one. At the retarget, and again before every merge
+  and before new work is based on it, the checkout's git common directory (resolved through
+  symlinks) must be the anchor's, and the anchor's own worktree list must hold it
+  (`foreignCheckout` in `constellation/leadCheckout.ts`). A path that merely resolves to the
+  same place, such as a symlink swapped in for another clone, is refused: `E-RETARGET-CHECKOUT`
+  at the retarget, `E-LEAD-CHECKOUT` at Accept, with the fix of retargeting back to the Lead's
+  own checkout. Reads and cleanup fall back to the Lead's own checkout instead of refusing.
+  The same check covers the checkout Accept finally selects: the Daemon-owned lead worktree
+  is validated before it is switched back to the lead branch or merged into, so its
+  registration alone is never trusted. A retarget that names only a branch validates the
+  recorded checkout it keeps.
+- **One step at a time.** A retarget is a review step (`inspection/fence.ts`, ADR 0119): it
+  waits for an Accept or a verdict that is preparing its merge, and they wait for it, so a
+  merge and its record always name the same target.
+
+The runtime's preparation reads git (`constellation/transfers/retarget.ts`) and the pure
+decider records `LeadTargetChanged` (capability `constellation.retarget`); the same target
+again records nothing. A retarget moves no commits. Work accepted earlier stays on the old
+branch: the event and the tool's result name the accepted Tasks the new branch lacks, and the
+Lead merges them over itself.
+
+Polaris never stashes, resets or discards what a lead checkout holds, and no longer tells a
+Lead to. `E-LEAD-DIRTY` names up to ten changed files and gives the ways out: commit them if
+they are the Lead's, ask the user, or leave the checkout as it is by branching from the lead
+branch and retargeting to the new branch, which Accept merges in the Daemon-owned worktree.
+
 ## Consequences
 
 - An Accept never moves the Workspace root's branch unless that branch is the lead branch.
 - The lead worktree stays until the user removes it; Polaris doesn't clean it up yet.
 - The Quint spec leaves git out of Accept (the merge is runtime preparation), so it is
-  unchanged; its README's mapping names where the merge lands.
+  unchanged; its README's mapping names where the merge lands. `LeadTargetChanged` maps to no
+  spec action for the same reason.
+- An older Client is not sent `LeadTargetChanged` and keeps showing the earlier lead branch
+  until it reconnects.
+- After a retarget that names a checkout, new Task worktrees are added next to that checkout
+  (`<checkout>.worktrees/<Constellation>/`); existing ones stay where they are.

@@ -67,6 +67,8 @@ interface RefAttempt {
   revision: number;
   /** Ids of its questions nobody has answered. */
   readonly open: Array<string>;
+  /** Messages sent after it was lost, held for the Task's next Attempt (ENG-1145). */
+  held: number;
 }
 
 /** The reference: Attempts in the order they started, and the rows each command should add. */
@@ -167,6 +169,7 @@ const start = (
         head: null,
         revision: 0,
         open: [],
+        held: 0,
       });
     },
   };
@@ -400,8 +403,10 @@ const message = (ref: Reference, taskId: TaskId, index: number): Step => {
       text: "Keep going.",
     }),
     context: ctx({ binding: by.binding }),
-    allowed: live(attempt),
+    // A lost Attempt's Task holds up to 5 messages for its next Attempt.
+    allowed: (attempt?.state === "lost" && attempt.held < 5) || live(attempt),
     apply: () => {
+      if (attempt?.state === "lost") attempt.held += 1;
       ref.rows.push(row(taskId, "Message", by.role, attempt?.number ?? null));
     },
   };

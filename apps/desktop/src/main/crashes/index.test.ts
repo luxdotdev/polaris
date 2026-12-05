@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { SelfTraceBatch } from "@polaris/protocol";
 import { createDesktopSelfTraces } from "../selfTraces/index.ts";
 import { testDeveloperModeSource } from "../selfTraces/source.testing.ts";
-import { type CrashEntry, crashSpans, watchWindowCrashes } from "./index.ts";
+import { type CrashEntry, crashSpans, crashRecorder, watchWindowCrashes } from "./index.ts";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -105,4 +105,23 @@ test("console errors past 20 a minute are dropped, then allowed again", () => {
   clock = 61_000;
   error();
   expect(entries).toHaveLength(21);
+});
+
+test("a ResizeObserver loop is recorded once per run, while real errors all are", () => {
+  const entries: Array<CrashEntry> = [];
+  const record = crashRecorder((entry) => entries.push(entry));
+  const loop = "ResizeObserver loop completed with undelivered notifications.";
+
+  for (let i = 0; i < 3; i += 1) {
+    record({ process: "renderer", kind: "error", message: `Non-error thrown: ${loop}` });
+    record({ process: "main", kind: "console-error", message: loop });
+    record({ process: "renderer", kind: "error", message: "destroy is not a function" });
+  }
+
+  expect(entries.map((entry) => entry.message)).toEqual([
+    `Non-error thrown: ${loop}`,
+    "destroy is not a function",
+    "destroy is not a function",
+    "destroy is not a function",
+  ]);
 });

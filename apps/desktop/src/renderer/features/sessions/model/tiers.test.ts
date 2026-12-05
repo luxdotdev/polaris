@@ -46,6 +46,20 @@ describe("tierOf", () => {
   ] as const)("%s", (_, e, tier) => {
     expect(tierOf(e)).toBe(tier);
   });
+
+  test.each([
+    ["a failed session", entry("a", { state: "failed" }), "idle"],
+    [
+      "a pending approval on a working session",
+      { ...entry("a", { state: "working" }), pendingApprovals: [approval] },
+      "working",
+    ],
+  ] as const)(
+    "dismissed on this Mac, %s leaves Needs you for its own tier (ENG-1159)",
+    (_, e, tier) => {
+      expect(tierOf(e, true)).toBe(tier);
+    }
+  );
 });
 
 describe("byTier", () => {

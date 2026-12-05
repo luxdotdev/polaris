@@ -57,6 +57,9 @@ const Menu = ({
   </ContextMenu>
 );
 
+/** A Workspace whose folder its Host can't find (ENG-1152): its chip's tooltip and menu say so. */
+export const MISSING_WORKSPACE = "Folder not found · background work paused";
+
 /** Hide and show, dispatched to the Workspace's Host. */
 export const useVisibility = (): Visibility => {
   const { store } = useConnection();
@@ -83,14 +86,20 @@ export const WorkspaceChipMenu = ({
   const { hostKey, workspace } = item;
   const target = { hostKey, workspaceId: workspace.id };
   const select = () => selectWorkspace(target);
+  const { missing } = workspace;
+  // Nothing can start in a folder that isn't there (the label above says why); Hide or Show looks again.
+  const unavailable = missing ? { disabled: true } : {};
 
   const shortcut = (id: Parameters<typeof menuShortcut>[0]) =>
     current ? menuShortcut(id) : undefined;
 
   const entries: ReadonlyArray<MenuEntryInput> = [
+    missing && { kind: "label", text: MISSING_WORKSPACE },
+    missing && MENU_SEPARATOR_ENTRY,
     {
       kind: "item",
       label: "New session",
+      ...unavailable,
       shortcut: shortcut("session.new"),
       onSelect: () => {
         select();
@@ -100,6 +109,7 @@ export const WorkspaceChipMenu = ({
     {
       kind: "item",
       label: "Open in Edit",
+      ...unavailable,
       shortcut: shortcut("view.edit"),
       onSelect: () => {
         select();
@@ -109,6 +119,7 @@ export const WorkspaceChipMenu = ({
     {
       kind: "item",
       label: "Open terminal here",
+      ...unavailable,
       onSelect: () => {
         select();
         slots.openTerminal(target, workspace.path, workspace.name);
@@ -116,7 +127,7 @@ export const WorkspaceChipMenu = ({
     },
     MENU_SEPARATOR_ENTRY,
     copyEntry("Copy path", workspace.path),
-    revealInFinderEntry(hostKey, workspace.path),
+    missing ? null : revealInFinderEntry(hostKey, workspace.path),
     MENU_SEPARATOR_ENTRY,
     workspace.hidden
       ? {

@@ -13,8 +13,11 @@ import type { SubagentCard } from "../model/subagents.ts";
 import { useElapsed } from "../hooks.ts";
 import { type Hue, Item, LiveMark, WELL } from "./items.tsx";
 import { DesktopRunRow } from "./computerUse/DesktopRunRow.tsx";
+import { LiveWell } from "./liveWell.tsx";
 import { Markdown } from "./markdown/index.tsx";
+import { useSessionTarget } from "./polarisTool/target.ts";
 import { SourcesPill } from "./sources.tsx";
+import { StopSubagent } from "./subagentStop.tsx";
 
 /** Open or closed, remembered per row across the virtualized list's unmounts. */
 const useOpen = (key: string) => {
@@ -37,8 +40,8 @@ export interface EntryContext {
   readonly onOpenDiff: () => void;
   /** Opens a file in the Changes panel; absent where Changes isn't beside it. */
   readonly onOpenFile?: ((path: string) => void) | undefined;
-  /** Opens a Subagent in Output's Subagent tab; absent where it already shows there. */
-  readonly onOpenSubagent?: (subagentId: string) => void;
+  /** Opens a Subagent in Output's Subagent tab, or at its report; absent where it shows there. */
+  readonly onOpenSubagent?: (subagentId: string, at?: "report") => void;
 }
 
 type Context = EntryContext;
@@ -149,10 +152,37 @@ export const SubagentReport = ({
     </div>
   );
 
+/** Open in Output while it works; Report once it has one, opening the tab at the report. */
+const OpenAction = ({
+  card,
+  onOpen,
+}: {
+  card: SubagentCard;
+  onOpen: Context["onOpenSubagent"];
+}) => {
+  if (onOpen === undefined) return null;
+  const agent = card.subagent.agent ?? "subagent";
+  const report = card.subagent.status !== "working" && card.report !== null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => (report ? onOpen(card.id, "report") : onOpen(card.id))}
+      aria-label={report ? `Open ${agent}'s report in output` : `Open ${agent} in output`}
+      data-testid="subagent-open"
+      className="text-caption text-text-subtle hover:text-text-strong relative z-10 shrink-0 cursor-default rounded-full px-1.5 py-0.5"
+    >
+      {report ? "Report" : "Open"}
+    </button>
+  );
+};
+
 const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
   const [open, toggle] = useOpen(`subagent:${card.id}`);
   const { subagent } = card;
   const onOpen = ctx.onOpenSubagent;
+  const target = useSessionTarget();
+  const stoppable = target !== null && subagent.status === "working";
 
   return (
     <div
@@ -169,7 +199,7 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
             onClick={toggle}
             className={cn(
               "h-row gap-row-x flex min-w-0 flex-1 cursor-default items-center pl-3 text-left after:absolute after:inset-0",
-              onOpen === undefined && "pr-3"
+              onOpen === undefined && !stoppable && "pr-3"
             )}
           >
             <StatusMark card={card} hue={ctx.hue} />
@@ -187,17 +217,18 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
             )}
             <Chevron open={open} />
           </button>
-          {onOpen === undefined ? null : (
-            <button
-              type="button"
-              onClick={() => onOpen(card.id)}
-              aria-label={`Open ${subagent.agent ?? "subagent"} in output`}
-              data-testid="subagent-open"
-              className="text-caption text-text-subtle hover:text-text-strong relative z-10 mx-1.5 shrink-0 cursor-default rounded-full px-1.5 py-0.5"
-            >
-              Open
-            </button>
-          )}
+          {stoppable || onOpen !== undefined ? (
+            <div className="mx-1.5 flex shrink-0 items-center">
+              {stoppable ? (
+                <StopSubagent
+                  target={target}
+                  subagentId={subagent.id}
+                  label={subagent.agent ?? "subagent"}
+                />
+              ) : null}
+              <OpenAction card={card} onOpen={onOpen} />
+            </div>
+          ) : null}
         </div>
         {card.activity === null ? null : (
           <p
@@ -233,6 +264,8 @@ const entryId = (entry: Entry) => {
       return `subagent:${entry.card.id}`;
     case "sources":
       return `sources:${entry.id}`;
+    case "well":
+      return `well:${entry.well.id}`;
   }
 };
 
@@ -269,5 +302,7 @@ export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx:
       return <Subagent card={entry.card} ctx={ctx} />;
     case "sources":
       return <SourcesPill sources={entry.sources} />;
+    case "well":
+      return <LiveWell well={entry.well} ctx={ctx} />;
   }
 };

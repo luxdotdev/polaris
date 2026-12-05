@@ -71,9 +71,88 @@ const SHOT_SCENES = new Map([
   ["polaris-worker", "polaris"],
   ["polaris-raw", "polaris"],
   ["polaris-notify", "polaris"],
+  ["polaris-ids", "polaris"],
   ["windows-hover", "windows"],
   ["jump", "long"],
+  ["recall", "steer"],
+  ["recall-shared", "shared-recall"],
+  ["subagent-list", "subagents"],
+  ["subagent-follow", "subagents"],
+  ["subagent-stop", "subagents"],
+  ["subagent-report", "subagents"],
+  ["subagent-unable", "subagents-unstoppable"],
+  ["recall-steer", "steer-recall"],
+  ["recall-steer-gone", "steer-withdraw"],
+  ["fan-out-plan", "fan-out"],
+  ["constellation-menu", "fan-out"],
 ]);
+
+/** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
+const recallQueued = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  if (((await input.textContent()) ?? "").trim() === "") {
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+  }
+
+  await page.getByText("Editing a queued message", { exact: false }).first().waitFor();
+};
+
+/** ↓ in the empty composer: the Subagent list, ↓ again previews the second in Output (ENG-1137). */
+const subagentList = async (page: Page) => {
+  if ((await page.getByTestId("subagent-picker").count()) === 0) {
+    await page.locator('[data-testid="composer-input"]:visible').click();
+    await page.keyboard.press("ArrowDown");
+    await page.getByTestId("subagent-picker").waitFor();
+    await page.keyboard.press("ArrowDown");
+  }
+
+  await page.locator('[data-testid="subagent-tab-mode"]').waitFor();
+};
+
+/** ↓, ⇥ follow, ↵: the kept Subagent tab, following the newest running Subagent. */
+const subagentFollow = async (page: Page) => {
+  if ((await page.getByText("following", { exact: true }).count()) === 0) {
+    await page.locator('[data-testid="composer-input"]:visible').click();
+    await page.keyboard.press("ArrowDown");
+    await page.getByTestId("subagent-picker").waitFor();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+  }
+
+  await page.getByText("following", { exact: true }).waitFor();
+};
+
+/** A transcript card's Open or Report, by the card's status, opening Output's Subagent tab. */
+const openCard = async (page: Page, status: "working" | "completed") => {
+  if ((await page.getByTestId("subagent-pane").count()) === 0)
+    await page
+      .locator(`[data-testid="subagent"][data-status="${status}"] [data-testid="subagent-open"]`)
+      .first()
+      .click();
+  await page.getByTestId("subagent-pane").waitFor();
+};
+
+/** The working Subagent's tab with Stop hovered: available, or unavailable with its reason. */
+const subagentStop = (testId: string) => async (page: Page) => {
+  await openCard(page, "working");
+  await page.getByTestId("subagent-pane").getByTestId(testId).hover();
+  await page.waitForTimeout(400);
+};
+
+/** ↑ on a steer still on its way (ENG-1136): taken in, labelled; withdrawn, its bubble gone. */
+const recallSteer = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  if (((await input.textContent()) ?? "").trim() === "") {
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+  }
+
+  await input.getByText("And drop the hover shadow").waitFor();
+  await page.waitForFunction(`!document.body.textContent.includes("Taking the steer back")`);
+};
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
 const scrollAway = async (page: Page) => {
@@ -95,6 +174,7 @@ const POLARIS_OPEN = new Map([
   ["polaris-worker", ["w1"]],
   ["polaris-notify", ["w6", "w9", "w10"]],
   ["polaris-raw", ["p2"]],
+  ["polaris-ids", ["f1", "f3", "f6"]],
 ]);
 
 const openPolaris = async (page: Page, scene: string) => {
@@ -133,6 +213,8 @@ const openPolaris = async (page: Page, scene: string) => {
     .locator(`[data-testid="polaris-tool"][data-item="${ids[0]}"]`)
     .scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
+  // The virtualized list re-measures opened rows over a few frames; shoot once it has settled.
+  await page.waitForTimeout(1200);
 };
 
 /** The subagents scene's first run and Subagent, opened; or the working one's activity hovered. */
@@ -219,6 +301,41 @@ const openTranscriptShot = async (page: Page, scene: string) => {
   }
 };
 
+/** The fan-out suggestion's "Plan constellation": `/constellation` lands in the draft (ENG-1138). */
+const planFromFanOut = async (page: Page) => {
+  if ((await page.locator(".composer-chip").count()) === 0)
+    await page.getByTestId("fanout-plan").click();
+  await page.locator(".composer-chip").first().waitFor();
+};
+
+/** `/con` in the composer: the menu offers `/constellation` (ENG-1138). */
+const constellationMenu = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  await input.click();
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("/con");
+  await page.getByTestId("command-menu").waitFor();
+};
+
+/** Shots opened by one step. */
+const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["jump", scrollAway],
+  ["windows-hover", hoverUpgradedHost],
+  ["recall", recallQueued],
+  ["recall-shared", recallQueued],
+  ["subagent-list", subagentList],
+  ["subagent-follow", subagentFollow],
+  ["subagent-stop", subagentStop("subagent-stop")],
+  ["subagent-report", (page) => openCard(page, "completed")],
+  ["subagent-unable", subagentStop("subagent-stop-unable")],
+  ["recall-steer", recallSteer],
+  ["recall-steer-gone", recallSteer],
+  ["fan-out-plan", planFromFanOut],
+  ["constellation-menu", constellationMenu],
+]);
+
 /** Opens what a shot shows, again after each theme or density change closes it. */
 const open = async (page: Page, scene: string) => {
   // Close what's open first; esc elsewhere would leave the new-session page.
@@ -243,6 +360,8 @@ const open = async (page: Page, scene: string) => {
     await (scene === "chip"
       ? page.locator(".composer-chip").first().waitFor()
       : page.getByTestId("command-menu").waitFor());
+  } else if (OPENERS.has(scene)) {
+    await OPENERS.get(scene)?.(page);
   } else if (scene.startsWith("subagent-")) {
     await openSubagent(page, scene);
   } else if (scene.startsWith("background-")) {
@@ -251,10 +370,6 @@ const open = async (page: Page, scene: string) => {
     await openPolaris(page, scene);
   } else if (TRANSCRIPT_SHOTS.has(scene)) {
     await openTranscriptShot(page, scene);
-  } else if (scene === "jump") {
-    await scrollAway(page);
-  } else if (scene === "windows-hover") {
-    await hoverUpgradedHost(page);
   } else if (scene === "viewer") {
     await page.locator('[data-testid="sent-image"][data-state="ready"]').first().click();
     await page.getByTestId("attachment-viewer").locator("img").waitFor();
@@ -282,7 +397,7 @@ const daemon = await startDaemon({ home, benchHarness: true });
 
 const app = await electron.launch({
   executablePath: electronBinary(),
-  args: [APP_DIR],
+  args: ["--use-mock-keychain", APP_DIR],
   env: {
     ...process.env,
     POLARIS_DESKTOP_LOCAL_SOCKET: daemon.socketPath,

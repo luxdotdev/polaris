@@ -134,7 +134,7 @@ for (const [failure, name] of [
                       Effect.orDie
                     );
                   }),
-                steer: () => Effect.void,
+                steer: () => Effect.succeed(true),
                 interrupt: () => Effect.void,
                 retire: () => Effect.void,
               });

@@ -18,13 +18,14 @@ import { pickCelestial } from "../../store/celestial.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
+import { takesTurn } from "../../engine/session.turns.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { finding, refusal } from "../decision.ts";
 import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
 import { pairSelection } from "../sweeps/index.ts";
-import { WorktreeSetupService, type WorktreeSetupUntrusted } from "../setup/index.ts";
+import { WorktreeSetupService } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
 import type { WorkerPreparation } from "../transfers/prepareWorkers.ts";
 
@@ -54,18 +55,6 @@ const withinCeiling = (
           ),
         ])
       );
-
-/** No setup command runs in a Workspace the user hasn't trusted on this Host; dispatch says so. */
-const untrusted = (model: ReadModel, input: WorkerPreparation, error: WorktreeSetupUntrusted) =>
-  Effect.fail(
-    refusal(model.constellations.get(input.graph.id), [
-      finding(
-        "E-SETUP-TRUST",
-        `Worktree setup can't run: ${error.workspace} isn't trusted on this host`,
-        `Trust ${error.workspace} from the editor (⌘⇧P), or set its worktree setup to None in Settings, then dispatch again.`
-      ),
-    ])
-  );
 
 /** Provision only the Session; the committed Attempt's acquired startup hook owns its first Turn. */
 export const prepareSession = Effect.fn("Constellation.prepareSession")(function* (
@@ -203,16 +192,13 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       })
       .pipe(Effect.orDie);
 
-  const reusesWorktree = sameWorktree(input, existing);
+  // A Session mid-Turn (the Lead dispatching to itself) sets up at its Turn boundary instead.
+  const deferred = sameWorktree(input, existing) || midTurn(model, existing);
 
   const startupSetup =
-    input.task.kind !== "gate" && reusesWorktree
-      ? yield* startupSetupIntent(input).pipe(
-          Effect.catchTag("WorktreeSetupUntrusted", (error) => untrusted(model, input, error))
-        )
-      : null;
+    input.task.kind !== "gate" && deferred ? yield* startupSetupIntent(input) : null;
 
-  if (input.task.kind !== "gate" && !reusesWorktree) {
+  if (input.task.kind !== "gate" && !deferred) {
     const setup = yield* (yield* WorktreeSetupService)
       .run(
         sessionId,
@@ -220,8 +206,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
         input.worktree.worktree,
         input.worktreeSetup ?? null,
         input.graph.id,
-        input.task.id,
-        input.graph.workspaceId
+        input.task.id
       )
       .pipe(
         Effect.catchTags({
@@ -235,7 +220,6 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
                 ),
               ])
             ),
-          WorktreeSetupUntrusted: (error) => untrusted(model, input, error),
         })
       );
 
@@ -278,6 +262,12 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     endedAt: null,
   });
 });
+
+const midTurn = (model: ReadModel, session: AgentSession | undefined) => {
+  const record = session === undefined ? undefined : model.sessions.get(session.id);
+
+  return record !== undefined && !takesTurn(record);
+};
 
 const sameWorktree = (input: WorkerPreparation, session: AgentSession | undefined) =>
   session !== undefined &&

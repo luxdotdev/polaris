@@ -166,6 +166,22 @@ describe("Claude Subagents", () => {
     await t.close();
   });
 
+  test("StopSubagent stops the Subagent's task, not its tool call's id; refused once it ended", async () => {
+    const t = await openWithTurn();
+    t.fake.emit(agentCall(false));
+    t.fake.emit(taskStarted(AGENT, "Check frame timing"));
+    await t.settle();
+    await Effect.runPromise(t.session.stopSubagent!(SUB));
+    t.fake.emit(taskNotification(AGENT, "stopped"));
+    await t.settle();
+    const again = await Effect.runPromiseExit(t.session.stopSubagent!(SUB));
+
+    expect(t.fake.stoppedTasks).toEqual([`task-${AGENT}`]);
+    expect(t.events.find(HarnessEvent.$is("SubagentEnded"))?.status).toBe("interrupted");
+    expect(JSON.stringify(again)).toContain("The subagent has already ended");
+    await t.close();
+  });
+
   test("a stopped Subagent is interrupted and its open tool calls are declined", async () => {
     const t = await openWithTurn();
     t.fake.emit(agentCall(true));

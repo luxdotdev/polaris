@@ -299,6 +299,8 @@ export const mapGraphEvent = (
           `LeadChanged({ to: ${g.sessions.id(to)}, request: ${requestId === null ? -1 : g.handovers.id(requestId)} })`
         );
       },
+      // The spec leaves git out of Accept, so where it merges is not modelled (ADR 0099).
+      LeadTargetChanged: () => [],
       AttemptInterrupted: ({ attemptId, interruptionId, eligible }) =>
         record(
           `AttemptInterrupted({ attempt: ${g.attemptId(attemptId)}, interruption: ${g.interruptions.id(interruptionId)}, eligible: ${eligible} })`
@@ -406,6 +408,14 @@ export const mapGraphEvent = (
 
         return answered(g, message).map((kind) => g.event(host, kind));
       },
+      OperatorMessageHeld: ({ id, hold }) =>
+        record(
+          `MessageHeld({ id: ${g.inputs.id(id)}, task: ${g.tasks.id(hold.taskId)}, after: ${g.attemptId(hold.after)} })`
+        ),
+      OperatorMessageRouted: ({ id, sessionId, route }) =>
+        record(
+          `MessageRouted({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)}, attempt: ${g.attemptId(route.attemptId)} })`
+        ),
       OperatorMessageResolved: () => [],
       PeerMessage: () => [],
       NavigatorAttached: ({ sessionId }) => {

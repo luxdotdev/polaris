@@ -373,3 +373,13 @@ test("an outcome-unknown write offers its table in Data from the settled line (F
   fireEvent.click(screen.getByRole("button", { name: "Open in Data" }));
   expect(opened).toBe(1);
 });
+
+test("the preview's long names and values are capped inside their cells, which ignore max-width", () => {
+  render(card(fixtureWriteApproval(worstWrite())));
+
+  const cells = [...screen.getByTestId("data-write-rows").querySelectorAll("th, td")];
+  const capped = cells.filter((cell) => cell.firstElementChild?.classList.contains("truncate"));
+
+  expect(cells.filter((cell) => cell.classList.contains("max-w-[240px]"))).toEqual([]);
+  expect(capped.length).toBeGreaterThan(0);
+});

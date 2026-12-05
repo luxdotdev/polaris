@@ -1,10 +1,10 @@
-import { CommandRejected } from "./errors.ts";
+import { CommandRejected, NotFound, Unsupported } from "./errors.ts";
 import { SessionStartRpcs } from "./sessionStart.ts";
 import { SettingsRpcs } from "./settings.ts";
 /**
  * Portions adapted from pingdotgg/t3code@de251fc (MIT): resumable sequenced subscriptions.
  */
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
@@ -60,7 +60,7 @@ import { HostHarnesses } from "./availability.ts";
 import { PredictionRpcs } from "./predictionRpcs.ts";
 import { InlinePropose } from "./inline.ts";
 import { CommitMessageRpcs } from "./commitMessage.ts";
-import { Command } from "./commands.ts";
+import { Command, DispatchAck } from "./commands.ts";
 import {
   AgentSession,
   ApprovalRequest,
@@ -91,6 +91,10 @@ import { BrowserStackRpcs } from "./browser.ts";
 import { COMPUTER_USE_RPC_TAGS, ComputerUseRpcs } from "./computerUse.ts";
 import { SimulatorRpcs } from "./simulator.ts";
 import { HarnessKind } from "./harnesses.ts";
+import { HarnessModels } from "./harnessModels.ts";
+
+export { HarnessModels } from "./harnessModels.ts";
+
 import { Hello } from "./hello.ts";
 import {
   AsideEntryId,
@@ -107,15 +111,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import {
-  addedArray,
-  addedNullable,
-  Model,
-  ModelAccess,
-  optionalArray,
-  optionalNullable,
-  unknownModelAccess,
-} from "./models.ts";
+import { addedArray, addedNullable, optionalArray, optionalNullable } from "./models.ts";
 import {
   ReviewCheckout,
   ReviewCheckoutStatus,
@@ -129,7 +125,7 @@ import {
 } from "./review.ts";
 import { HarnessCommands } from "./slashCommands.ts";
 import { UsageReport, UsageStreamItem } from "./usage.ts";
-import { NotFound, Unsupported } from "./errors.ts";
+import { DiagnosticsRpcs } from "./diagnostics.ts";
 import { SessionTurnRpcs, TurnDetail } from "./turns.ts";
 import { GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
 import { OriginRpcs } from "./origins.ts";
@@ -159,7 +155,7 @@ export { Hello, LanguageConnectionIdentity, LanguageIdentityError } from "./hell
 export const Dispatch = Rpc.make("dispatch", {
   payload: { commandId: CommandId, command: Command },
   /** Sequence of the last event the command produced; a retried commandId returns the original. */
-  success: Schema.Struct({ sequence: Schema.NullOr(Sequence) }),
+  success: DispatchAck,
   error: Schema.Union([CommandRejected, NotFound]),
 }).annotate(CommandAnnotation, CommandBindings.dispatchCommands);
 
@@ -262,36 +258,6 @@ export const SubscribeSession = Rpc.make("subscribeSession", {
 }).annotate(CommandAnnotation, CommandBindings.sessionCommands);
 
 // ── Harnesses ───────────────────────────────────────────────────────────────
-
-export class HarnessModels extends Schema.Class<HarnessModels>("HarnessModels")({
-  harness: HarnessKind,
-  /** As the Harness reports them, in its order. */
-  models: Schema.Array(Model),
-  /**
-   * The Harness can change an Agent Session's Model between Turns (`SetModel`).
-   * Otherwise a Client offers a Fork with the new Model instead.
-   */
-  switchesModel: Schema.Boolean,
-  /** The Harness can move a running command into the background (`BackgroundCommand`). */
-  backgroundsCommands: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  /** The Harness takes attachments in a steer (`Steer.attachments`); false from older Daemons. */
-  steersAttachments: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(false)),
-    Schema.withConstructorDefault(Effect.succeed(false))
-  ),
-  /** The Harness takes the user's shell commands (`RunShellCommand`); false from older Daemons. */
-  runsShellCommands: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(false)),
-    Schema.withConstructorDefault(Effect.succeed(false))
-  ),
-  /** The account's gated access (Daybreak, CVP); all unknown from older Daemons. */
-  access: ModelAccess.pipe(
-    Schema.withDecodingDefaultKey(Effect.sync(unknownModelAccess)),
-    Schema.withConstructorDefault(Effect.sync(unknownModelAccess))
-  ),
-  /** When the Daemon last asked the Harness; the list is cached per Host. */
-  fetchedAt: Timestamp,
-}) {}
 
 /**
  * A Harness's Models on this Host (capability `harness.models`). `refresh`
@@ -794,7 +760,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(GitWriteRpcs, GitWatchRpcs, GitLogRpcs, CommitMessageRpcs, OriginRpcs)
   .merge(ExtensionRpcs, RemoteAccessRpcs, LinkedDeviceRpcs, VoiceRpcs, RestartRpcs)
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
-  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs, RemoteAgentRouteRpcs)
+  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs, DiagnosticsRpcs, RemoteAgentRouteRpcs)
   .merge(BrowserStackRpcs, DeveloperModeRpcs, SelfTraceRpcs, SimulatorRpcs, RequestsRpcs)
   .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs, ExposureRpcs, VulnerabilityRpcs);
 

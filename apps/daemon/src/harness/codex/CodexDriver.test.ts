@@ -146,6 +146,44 @@ describe("Codex driver against a fake app-server", () => {
     });
   });
 
+  test.each([
+    ["unauthorized", true],
+    [{ responseStreamConnectionFailed: { httpStatusCode: 401 } }, true],
+    [{ httpConnectionFailed: { httpStatusCode: 503 } }, false],
+    ["usageLimitExceeded", false],
+  ])(
+    "a Turn failed with %j says whether its sign-in was refused (ENG-1153)",
+    async (info, refused) => {
+      const error = {
+        message: "unexpected status 401",
+        codexErrorInfo: info,
+        additionalDetails: null,
+      };
+
+      const handler = scripted((request, conn) => {
+        if (request.method !== "turn/start") return;
+        conn.reply({ turn: turn("t1") });
+        conn.notify("turn/started", { threadId: THREAD, turn: turn("t1") });
+        conn.notify("turn/completed", { threadId: THREAD, turn: turn("t1", "failed", error) });
+      });
+
+      const { events } = await withSession(handler, ({ session, waitFor }) =>
+        Effect.gen(function* () {
+          yield* session.sendTurn({
+            turnId: TurnId.make("turn-1"),
+            prompt: "hi",
+            attachments: [],
+            model: null,
+            effort: null,
+          });
+          yield* waitFor("TurnEnded");
+        })
+      );
+
+      expect(events.find(HarnessEvent.$is("TurnEnded"))?.signInRefused === true).toBe(refused);
+    }
+  );
+
   test("reasoning is live and timed by Codex's stamps; token usage reports the context", async () => {
     const reasoning = (summary: string[]) => ({
       type: "reasoning",

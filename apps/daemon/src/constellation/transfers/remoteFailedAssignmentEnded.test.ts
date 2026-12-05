@@ -131,6 +131,8 @@ for (const mode of ["acquire", "start", "resume"] as const)
               steer: () =>
                 Effect.sync(() => {
                   executions++;
+
+                  return true;
                 }),
               retire: () => Effect.void,
 

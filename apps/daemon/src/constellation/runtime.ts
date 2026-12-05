@@ -24,6 +24,7 @@ export type ConstellationPreparation = Pick<
   | "mergeFindings"
   | "handoverDeferred"
   | "leadBranch"
+  | "leadTarget"
 >;
 
 /** Worktree, Harness and delivery slices inject side effects through this boundary. */

@@ -53,7 +53,6 @@ import { session } from "../delivery/testing.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { Constellations } from "../service.ts";
-import { trustedSetup } from "../setup/trust.testing.ts";
 import { constellationGitLayer } from "../transfers/index.ts";
 
 const test = posixTest("worker worktrees are made with POSIX paths here");
@@ -220,7 +219,6 @@ const layerAt = (root: string, drivers: ReadonlyArray<FakeDriver>) => {
   ).pipe(Layer.provideMerge(ConstellationHarness.layer.pipe(Layer.provideMerge(base))));
 
   return constellationServices.pipe(
-    Layer.provideMerge(trustedSetup),
     Layer.provideMerge(Engine.layer.pipe(Layer.provideMerge(seeded)))
   );
 };

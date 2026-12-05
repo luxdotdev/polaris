@@ -46,6 +46,7 @@ import { RenameField } from "../navigation/RenameField.tsx";
 import { SymbolSearch } from "../navigation/SymbolSearch.tsx";
 import { useLanguageNavigationCommands } from "../navigation/contribute.ts";
 import { usePredictionCommands } from "../prediction/commands.ts";
+import { TrustBanner } from "../trust/TrustBanner.tsx";
 import { EditorTrust } from "../trust/TrustCard.tsx";
 import {
   activateLogTab,
@@ -277,14 +278,21 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
 
   if (fileTabs.length === 0 || active === null) {
     return (
-      <section aria-label="Editor" className="grid min-h-0 min-w-0 flex-1 place-items-center">
-        <RefactorPreview hostKey={hostKey} root={root} />
-        <RefactorRecovery hostKey={hostKey} root={root} />
-        <EmptyState
-          icon={<PixelFolderIcon size={24} className="text-text-strong" />}
-          title="No file open"
-          fact={`Pick a file in the explorer, or press ${commandShortcut("editor.findFile")} to find one.`}
+      <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <TrustBanner
+          key={`${hostKey}/${workspaceId}`}
+          hostKey={hostKey}
+          workspaceId={workspaceId}
         />
+        <div className="grid min-h-0 flex-1 place-items-center">
+          <RefactorPreview hostKey={hostKey} root={root} />
+          <RefactorRecovery hostKey={hostKey} root={root} />
+          <EmptyState
+            icon={<PixelFolderIcon size={24} className="text-text-strong" />}
+            title="No file open"
+            fact={`Pick a file in the explorer, or press ${commandShortcut("editor.findFile")} to find one.`}
+          />
+        </div>
       </section>
     );
   }
@@ -321,7 +329,13 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
         <AgentStrip hostKey={hostKey} edit={agent} />
       )}
       <RefactorRecovery hostKey={hostKey} root={root} />
-      {banner === null ? null : (
+      {banner === null ? (
+        <TrustBanner
+          key={`${hostKey}/${workspaceId}`}
+          hostKey={hostKey}
+          workspaceId={workspaceId}
+        />
+      ) : (
         <Banner banner={banner} comparing={comparing} onAction={onAction} />
       )}
       {mine !== null && theirs !== null && buffer !== null ? (

@@ -219,6 +219,12 @@ const stepFor = (event: Event, at: string): Step =>
           (r) => ({ ...r, handovers: [...r.handovers, handoverOf(r, e, at)] }),
           graph((c) => ({ ...c, leadSessionId: e.to }))
         ),
+      LeadTargetChanged: (e) =>
+        graph((c) => ({
+          ...c,
+          leadBranch: e.branch,
+          leadCheckout: e.leadCheckout ?? c.leadCheckout,
+        })),
       TaskDeclared: ({ task }) => upsertTask(task),
       TaskEdited: ({ task }) => upsertTask(task),
       TaskCanceled: ({ taskId, taskRevision }) =>
@@ -376,6 +382,8 @@ const stepFor = (event: Event, at: string): Step =>
           ...r,
           messages: r.messages.filter((m) => m.id !== id),
         }),
+      OperatorMessageHeld: () => (r: ConstellationRecord) => r,
+      OperatorMessageRouted: () => (r: ConstellationRecord) => r,
       PeerMessage: () => (r: ConstellationRecord) => r,
       NavigatorAttached: () => (r: ConstellationRecord) => r,
       NavigatorReleased: () => releasedToUser(() => true),

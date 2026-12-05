@@ -18,6 +18,7 @@ import { events as eventsFor, readFixture } from "./testing/events.ts";
 import { FAKE_SESSION_ID, type FakeServer, makeFakeServer } from "./testing/FakeServer.ts";
 import {
   CWD,
+  inboxIdOf,
   ofTag,
   onCleanup,
   promptOf,
@@ -224,11 +225,12 @@ describe("OpenCode driver", () => {
       height: null,
     });
 
-    const { events, fake } = await withSession(({ session, emit, waitFor }) =>
+    const { events, fake } = await withSession(({ session, emit, waitFor, fake }) =>
       Effect.gen(function* () {
         yield* session.sendTurn(turnInput("turn-1", "start"));
         emit(ev.started());
         yield* session.steer("also check b.txt", [image]);
+        emit(ev.delivered(inboxIdOf(fake.sent(`POST ${BASE}/prompt`)[1]?.body)));
         emit(ev.text("msg_a1", "ok"), ev.succeeded());
         yield* waitFor("TurnEnded");
 

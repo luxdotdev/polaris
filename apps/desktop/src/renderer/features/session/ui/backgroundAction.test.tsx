@@ -45,6 +45,7 @@ const mount = async (capabilities: ReadonlyArray<Capability>, backgroundsCommand
     models: [],
     switchesModel: true,
     backgroundsCommands,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak: "unknown", cvp: "unknown" },

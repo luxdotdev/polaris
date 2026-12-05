@@ -5,7 +5,9 @@
 import type { Schema } from "effect";
 import { polarisTool } from "../runs.ts";
 import * as inputs from "./inputs.ts";
+import * as data from "./data.ts";
 import * as history from "./history.ts";
+import * as inspection from "./inspection.ts";
 import { decodeInput } from "./inputs.ts";
 import * as lead from "./lead.ts";
 import { loop } from "./loop.ts";
@@ -16,7 +18,8 @@ import * as visualization from "./visualization.ts";
 import * as vulnerabilities from "./vulnerabilities.ts";
 import { viewResult } from "./vulnerabilityView.ts";
 import * as worker from "./worker.ts";
-import { lowerFirst } from "./words.ts";
+import { scrubIds } from "./ids.ts";
+import { explained, harnessFailure, refusalDetail } from "./refusals.ts";
 
 export { type BannerRecord, secretEnding, withBanner } from "./session.ts";
 
@@ -42,6 +45,16 @@ const tool =
   (item, result) =>
     build(decodeInput(schema, item), result);
 
+/** `sessions` lists by default; its start, send and stop verbs act on one session. */
+const sessionsRow: Builder = (item, result) => {
+  const act = decodeInput(inputs.SessionsActInput, item);
+
+  if (act.verb === undefined || act.verb === "list")
+    return history.sessions(decodeInput(inputs.SessionsInput, item), result);
+
+  return inspection.sessionAction(act, result);
+};
+
 const BUILDERS = new Map<string, Builder>([
   ["plan", tool(inputs.PlanInput, lead.plan)],
   ["dispatch", tool(inputs.DispatchInput, lead.dispatch)],
@@ -51,7 +64,7 @@ const BUILDERS = new Map<string, Builder>([
   ["set_state", tool(inputs.SetStateInput, lead.setState)],
   ["loop", tool(inputs.LoopInput, loop)],
   ["read_worker", tool(inputs.ReadWorkerInput, lead.readWorker)],
-  ["sessions", tool(inputs.SessionsInput, history.sessions)],
+  ["sessions", (item, result) => sessionsRow(item, result)],
   ["search_history", tool(inputs.SearchHistoryInput, history.searchHistory)],
   ["read_history", tool(inputs.ReadHistoryInput, history.readHistory)],
   ["message", tool(inputs.MessageInput, worker.message)],
@@ -65,6 +78,28 @@ const BUILDERS = new Map<string, Builder>([
   ["notify", tool(inputs.NotifyInput, notify)],
   ["visualize", tool(visualization.VisualizeInput, visualization.visualize)],
   ["request_secret", tool(inputs.RequestSecretInput, requestSecret)],
+  ["logbook_read", tool(inputs.LogbookReadInput, inspection.logbookRead)],
+  ["logbook_note", tool(inputs.LogbookNoteInput, inspection.logbookNote)],
+  ["daemon_logs", tool(inputs.DaemonLogsInput, inspection.daemonLogs)],
+  ["desktop_view", () => inspection.desktopView()],
+  ["settings", tool(inputs.SettingsInput, inspection.settings)],
+  ["docs", tool(inputs.DocsInput, inspection.docs)],
+  ["origins", tool(inputs.OriginsInput, inspection.origins)],
+  ["profile", tool(inputs.ProfileInput, inspection.profile)],
+  ["send_request", tool(inputs.SendRequestInput, inspection.sendRequest)],
+  ["vulnerabilities_import", tool(inputs.ImportInput, inspection.vulnerabilitiesImport)],
+  ["data_sources", (_, result) => data.dataSources(result)],
+  ["describe", tool(inputs.DataInput, data.describe)],
+  ["query", tool(inputs.DataInput, data.query)],
+  ["execute", tool(inputs.DataInput, data.execute)],
+  ["traces", tool(inputs.TracesInput, data.traces)],
+  ["trace", tool(inputs.TracesInput, data.trace)],
+  ["span", tool(inputs.TracesInput, data.span)],
+  ["trace_stats", tool(inputs.TracesInput, data.traceStats)],
+  ["trace_errors", tool(inputs.TracesInput, data.traceErrors)],
+  ["trace_capture", tool(inputs.TracesInput, data.traceCapture)],
+  ["trace_compare", tool(inputs.TracesInput, data.traceCompare)],
+  ["compare", () => data.compare()],
   ["sweep_start", vulnerabilities.viewed("sweep_start", vulnerabilities.sweepStart)],
   ["vulnerability_record", vulnerabilities.viewed("vulnerability_record", vulnerabilities.record)],
   ["vulnerability_update", vulnerabilities.viewed("vulnerability_update", vulnerabilities.update)],
@@ -87,9 +122,6 @@ const unknownTool = (name: string): Built => {
   };
 };
 
-/** A refusal's words on the row, where the finding's own message reads as a log line. */
-const REFUSAL_DETAIL = new Map([["E-RATE", "too soon after the last one"]]);
-
 const REFUSAL_CAPTION = new Map([
   ["E-RATE", "rate-limited"],
   ["declined", "declined"],
@@ -107,21 +139,42 @@ const VULNERABILITY_TOOLS = new Set([
 const resultOf = (name: string, item: ToolCallItem, text: string) =>
   VULNERABILITY_TOOLS.has(name) ? viewResult(item) : parseResult(text);
 
+/** A failed call's message: the Harness's failure in words, else Polaris's first line. */
+const failureMessage = (result: ToolResult | null, text: string) => {
+  const known = harnessFailure(text);
+
+  if (known !== null) return known;
+
+  if (result !== null && result.summary !== "") return result.summary.replace(/^Error: /, "");
+
+  return text === "" ? "The call didn't reach Polaris" : "The call failed";
+};
+
 /** A finding Polaris returned, or the Harness's own failure when it never reached Polaris. */
 const refusalOf = (item: ToolCallItem, result: ToolResult | null, text: string): Refusal | null => {
-  if (result?.refusal != null) return result.refusal;
+  if (result?.refusal != null) return explained(result.refusal);
 
   if (item.status === "declined")
     return { code: "declined", message: "You declined the call", fix: null };
 
   if (item.status !== "failed") return null;
 
-  if (result !== null && result.summary !== "")
-    return { code: "failed", message: result.summary, fix: null };
+  return explained({ code: "failed", message: failureMessage(result, text), fix: null });
+};
 
-  const message = text === "" ? "The call didn't reach Polaris" : "The call failed";
+// Claude Code keeps a reply past its limit in a file: "Error: result (… characters…) exceeds…".
+const TOO_LONG = /^Error: result \([\d,]+ characters/;
 
-  return { code: "failed", message, fix: null };
+/** Polaris's first line in words, ids short; null when it says nothing the row doesn't. */
+const replyOf = (result: ToolResult | null) => {
+  const summary = (result?.summary ?? "").replace(/\.$/, "");
+
+  if (summary === "") return null;
+
+  if (TOO_LONG.test(summary))
+    return "Too long for the agent to read inline; it was saved to a file";
+
+  return `${scrubIds(summary)}${revisionText(result)}`;
 };
 
 const revisionText = (result: ToolResult | null) =>
@@ -175,14 +228,12 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
       ...base,
       phase: "refused",
       verb: `Didn't ${verbs[2]}`,
-      detail: [{ text: REFUSAL_DETAIL.get(refusal.code) ?? lowerFirst(refusal.message) }],
+      detail: [{ text: refusalDetail(refusal) }],
       caption: REFUSAL_CAPTION.get(refusal.code) ?? "rejected",
       well: null,
       refusal,
       reply: `Nothing changed${revisionText(result)}`,
     };
-
-  const summary = (result?.summary ?? "").replace(/\.$/, "");
 
   return {
     ...base,
@@ -192,11 +243,6 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     caption,
     well: built.well,
     refusal: null,
-    reply:
-      built.reply !== undefined
-        ? built.reply
-        : summary === ""
-          ? null
-          : `${summary}${revisionText(result)}`,
+    reply: built.reply !== undefined ? built.reply : replyOf(result),
   };
 };

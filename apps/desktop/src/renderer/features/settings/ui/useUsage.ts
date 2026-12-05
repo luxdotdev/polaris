@@ -6,11 +6,12 @@
  * pass shows "Indexing usage…" and re-queries when it ends.
  */
 import { Match } from "effect";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { usageChangeAction } from "../model/indexing.ts";
+import { type HostUsage, scopeOf, type UsageScope } from "../model/byHost.ts";
 import type { Limit } from "../model/planLimits.ts";
 import { type Bucket, type RangeDays, rangeWindow } from "../model/usage.ts";
 
@@ -36,15 +37,11 @@ const priced = (view: RequestOutput<"usage.query">): ReadonlyArray<Bucket> =>
     return { hour, harness, model, sessionId, tokens, reportedCost, longContext, estimate };
   });
 
-export interface UsageData {
-  readonly buckets: ReadonlyArray<Bucket>;
-  readonly limits: ReadonlyArray<Limit>;
-  /** Hosts that report Usage. */
-  readonly hostCount: number;
+/** Every Host together (`hostCount` Hosts report Usage), and each Host on its own for the Host filter. */
+export interface UsageData extends UsageScope {
+  readonly hosts: ReadonlyArray<HostUsage>;
   /** Still waiting on at least one Host's query. */
   readonly loading: boolean;
-  /** A Host's Daemon is still reading Harness logs: the figures are partial. */
-  readonly indexing: boolean;
 }
 
 const useUsageHosts = () =>
@@ -143,13 +140,20 @@ export const useUsage = (days: RangeDays): UsageData => {
     };
   }, [hostKeys]);
 
-  const hosts = splitKeys(hostKeys);
+  const hosts = useMemo(
+    () =>
+      splitKeys(hostKeys).map((key) => ({
+        key,
+        buckets: buckets[key] ?? [],
+        limits: limits[key] ?? [],
+        indexing: indexing[key] === true,
+      })),
+    [hostKeys, buckets, limits, indexing]
+  );
 
   return {
-    buckets: hosts.flatMap((h) => buckets[h] ?? []),
-    limits: hosts.flatMap((h) => limits[h] ?? []),
-    hostCount: hosts.length,
+    ...scopeOf(hosts, null),
+    hosts,
     loading: hosts.length > 0 && queried !== `${days}|${hostKeys}`,
-    indexing: hosts.some((h) => indexing[h] === true),
   };
 };

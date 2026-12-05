@@ -34,6 +34,7 @@ const listing = (daybreak: DaybreakAccess) => ({
       daybreak === "granted" ? [sol, { ...sol, id: DAYBREAK, gate: "daybreak" as const }] : [sol],
     switchesModel: true,
     backgroundsCommands: false,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak, cvp: "unknown" as const },

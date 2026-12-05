@@ -157,7 +157,18 @@ const ReasonCard = ({
           {model.title}. {model.body}
         </span>
       </p>
-      {model.detail === null ? null : <Well>{model.detail}</Well>}
+      {model.detail === null ? null : model.folded === true ? (
+        <details className="group" data-testid="attention-details">
+          <summary className="text-caption text-text-subtle hover:text-text-default w-fit cursor-default list-none select-none">
+            Details
+          </summary>
+          <div className="pt-1.5">
+            <Well>{model.detail}</Well>
+          </div>
+        </details>
+      ) : (
+        <Well>{model.detail}</Well>
+      )}
       {fix === null && secondary === null ? null : (
         <div className="gap-gap flex items-center">
           {fix === null ? null : (

@@ -15,10 +15,9 @@ import { makeFakeDriver } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
 import { session } from "../delivery/testing.ts";
-import { CID, HOST, WS, task, planned } from "../../engine/constellation.testing.ts";
+import { CID, HOST, task, planned } from "../../engine/constellation.testing.ts";
 import { prepareSession } from "../composition/prepare.ts";
-import { setupCommand, WorktreeSetupService, WorktreeSetupTrust } from "./index.ts";
-import { trustedSetup } from "./trust.testing.ts";
+import { setupCommand, WorktreeSetupService } from "./index.ts";
 import { posixTest } from "../../platform/testing.ts";
 
 const shellSetupTest = posixTest(
@@ -27,12 +26,8 @@ const shellSetupTest = posixTest(
 
 const SID = SessionId.make("setup-worker");
 
-const fixture = (
-  root: string,
-  trust: Layer.Layer<WorktreeSetupTrust, never, EventStore> = trustedSetup
-) =>
+const fixture = (root: string) =>
   WorktreeSetupService.layer.pipe(
-    Layer.provideMerge(trust),
     Layer.provideMerge(
       Layer.mergeAll(
         EventStore.layerSqlite(join(root, "state.sqlite")),
@@ -173,8 +168,7 @@ shellSetupTest(
             root,
             WorktreeSetup.cases.Command.make({ command }),
             CID,
-            task().id,
-            WS
+            task().id
           );
 
         yield* seed;
@@ -197,8 +191,7 @@ shellSetupTest(
               root,
               WorktreeSetup.cases.Command.make({ command }),
               CID,
-              task().id,
-              WS
+              task().id
             );
             expect(
               (yield* (yield* EventStore).model).sessions.get(SID)!.session.worktreeSetup?.status
@@ -233,8 +226,7 @@ shellSetupTest(
                 root,
                 WorktreeSetup.cases.Command.make({ command: "echo $$ > pid; exec sleep 60" }),
                 CID,
-                task().id,
-                WS
+                task().id
               )
               .pipe(Effect.forkChild);
 
@@ -294,8 +286,7 @@ shellSetupTest(
               root,
               WorktreeSetup.cases.Command.make({ command: "env" }),
               CID,
-              task().id,
-              WS
+              task().id
             );
 
             const names = (run?.output ?? "").split("\n").map((line) => line.split("=")[0]);
@@ -312,4 +303,56 @@ shellSetupTest(
       removeTempDir(root);
     }
   }
+);
+
+// Trust gates language tooling only (ADR 0124): no Trust record exists for this Workspace.
+test.each([
+  ["a lockfile-detected install", null],
+  ["a custom command", WorktreeSetup.cases.Command.make({ command: "echo ran > ran" })],
+] as const)(
+  "dispatch to an untrusted workspace runs %s",
+  async (_name, setting) => {
+    const repo = await makeRepo();
+    const state = tempDir("polaris-state-");
+    await writeFile(join(repo, "package.json"), '{"scripts":{"preinstall":"echo ran > ran"}}');
+    await writeFile(join(repo, "bun.lock"), "");
+
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const attempt = yield* prepareSession(
+              {
+                key: "untrusted:A",
+                graph: planned([task()]).graph,
+                task: task(),
+                previous: null,
+                placement: WorkerPlacement.cases.New.make({ hostId: HOST }),
+                worktree: PreparedWorktree.make({
+                  worktree: repo,
+                  repoPath: repo,
+                  branch: "main",
+                  base: "HEAD",
+                  managed: true,
+                  managedBranch: true,
+                }),
+                worktreeSetup: setting,
+              },
+              HOST
+            );
+
+            const worker = (yield* (yield* EventStore).model).sessions.get(attempt.sessionId);
+            expect(worker?.session.worktreeSetup?.status).toBe("completed");
+            expect(yield* Effect.promise(() => readFile(join(repo, "ran"), "utf8"))).toContain(
+              "ran"
+            );
+          })
+        ).pipe(Effect.provide(fixture(state)))
+      );
+    } finally {
+      removeTempDir(repo);
+      removeTempDir(state);
+    }
+  },
+  20_000
 );

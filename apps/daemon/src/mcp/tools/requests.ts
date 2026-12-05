@@ -1,6 +1,7 @@
 /** `send_request`: an agent's Send, gated by Origin Approvals like the data tools (ADR 0098). */
 import { HttpMethod, RequestTarget, type RequestId, type SessionId } from "@polaris/protocol";
-import { Clock, Effect, Match, Option, Schema } from "effect";
+import { Clock, Effect, Match, Result, Schema } from "effect";
+import { decodeToolInput } from "../inputIssues.ts";
 import type { OriginApprovalRequired } from "../../requests/approvals/index.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import type { RequestSessionTools } from "../sessions/requests.ts";
@@ -28,6 +29,9 @@ const Input = Schema.Struct({
 });
 
 type Input = typeof Input.Type;
+
+const TARGET_FIX =
+  "Pass file and name for a saved Request, or method and url (with optional headers and body) for an inline one.";
 
 const DESCRIPTION = [
   "Send one HTTP request and read the response: status, headers, body (first 16,000 characters) and the traceId of what it caused.",
@@ -146,22 +150,26 @@ export const requestTools = (
       call: (input, signal) =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const decoded = Schema.decodeUnknownOption(Input)(input, {
-              onExcessProperty: "error",
-            });
+            const decoded = decodeToolInput("send_request", Input, input);
 
-            const target = Option.isSome(decoded) ? targetOf(decoded.value) : undefined;
-
-            if (Option.isNone(decoded) || target === undefined)
+            if (Result.isFailure(decoded))
               return failure(
                 "E-INPUT",
-                "Invalid input for send_request",
-                "Pass file and name for a saved Request, or method and url (with optional headers and body) for an inline one."
+                decoded.failure.message,
+                `${decoded.failure.fix} ${TARGET_FIX}`
+              );
+            const target = targetOf(decoded.success);
+
+            if (target === undefined)
+              return failure(
+                "E-INPUT",
+                "Invalid input for send_request: it names neither a saved Request nor an inline one.",
+                TARGET_FIX
               );
 
             if (sessions.requests === undefined) return notReady;
 
-            return yield* run(sessions.requests, decoded.value, target);
+            return yield* run(sessions.requests, decoded.success, target);
           }).pipe(Effect.catch((error) => Effect.succeed(handle(error)))),
           { signal }
         ),

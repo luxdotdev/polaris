@@ -6,7 +6,7 @@ import type { BlameCommit } from "@polaris/protocol";
 import { Celestial, harnessTextVar, Kbd, Kicker, sessionCelestial } from "@polaris/ui";
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import { harnessName } from "../../session/model/polarisTools/words.ts";
-import type { Lookup } from "./data.ts";
+import { type Lookup, NO_HOSTS } from "./data.ts";
 import {
   type CardRow,
   cardGroups,
@@ -31,8 +31,6 @@ export interface CardProps {
   readonly onOpenCommit: (commit: BlameCommit) => void;
   readonly onClose: () => void;
 }
-
-const NO_HOSTS = { hosts: () => [], subscribe: () => () => undefined } satisfies Lookup;
 
 const CommitGlyph = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="text-text-subtle">

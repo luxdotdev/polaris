@@ -61,6 +61,7 @@ import {
 } from "./constellationContract.ts";
 import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
+import { DiagnosticsRequestInputs } from "./diagnosticsContract.ts";
 import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
@@ -665,6 +666,7 @@ export const RequestInputs = {
   ...ConstellationStatsInputs,
   ...ResourceRequestInputs,
   ...RemoteAccessRequestInputs,
+  ...DiagnosticsRequestInputs,
   ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,

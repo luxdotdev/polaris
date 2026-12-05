@@ -81,7 +81,22 @@ export interface TurnView {
   readonly live: ReadonlyMap<string, LiveItem>;
   /** The Subagents it spawned, in the order they started; their items never mix with the Turn's. */
   readonly subagents: ReadonlyArray<SubagentView>;
+  /** Stop's progress since the Turn last arrived whole; absent reads as the Turn's own fields. */
+  readonly interrupt?: TurnInterrupt;
 }
+
+/** Stop on a Turn: when it was asked (`InterruptRequested`), and when its grace ran out unstopped. */
+export interface TurnInterrupt {
+  readonly requestedAt: string | null;
+  readonly unconfirmedAt: string | null;
+}
+
+/** The Turn's Stop, folded from its events over the fields it arrived with. */
+export const turnInterrupt = (view: TurnView): TurnInterrupt =>
+  view.interrupt ?? {
+    requestedAt: view.turn.interruptRequestedAt ?? null,
+    unconfirmedAt: view.turn.interruptUnconfirmedAt ?? null,
+  };
 
 export interface SessionModel {
   readonly sequence: Sequence;
@@ -163,7 +178,14 @@ const updateTurn = (
 const upsertTurn = (model: SessionModel, turn: Turn): SessionModel => {
   const at = model.turns.findIndex((t) => t.turn.id === turn.id);
 
-  if (at !== -1) return updateTurn(model, turn.id, (view) => ({ ...view, turn }));
+  // A Turn arriving whole (started again by Continue, or ended) carries its own Stop fields.
+  if (at !== -1)
+    return updateTurn(model, turn.id, ({ items, live, subagents }) => ({
+      turn,
+      items,
+      live,
+      subagents,
+    }));
 
   const turns = [...model.turns, { turn, items: [], live: noLive, subagents: [] }].sort(
     (a, b) => a.turn.index - b.turn.index
@@ -226,11 +248,10 @@ const settle = (model: SessionModel, requestId: string, ending: Ending): Session
     };
 
   if (request?.kind !== "secret") return next;
+  // A request asked again after a resync settles once: its card replaces the earlier one.
+  const others = (model.settledSecrets ?? []).filter((s) => s.request.id !== request.id);
 
-  return {
-    ...next,
-    settledSecrets: [...(model.settledSecrets ?? []), { request, outcome: ending.secret }],
-  };
+  return { ...next, settledSecrets: [...others, { request, outcome: ending.secret }] };
 };
 
 /** Turn or Subagent: what holds items and their live progress. */
@@ -324,6 +345,7 @@ const fold = (event: DomainEvent): Fold =>
       ConstellationStarted: () => same,
       ConstellationStateChanged: () => same,
       LeadChanged: () => same,
+      LeadTargetChanged: () => same,
       LeadHandoverRequested: () => same,
       LeadHandoverCancelled: () => same,
       AttemptInterrupted: () => same,
@@ -351,6 +373,8 @@ const fold = (event: DomainEvent): Fold =>
       NotificationQueued: () => same,
       LeadNotified: () => same,
       OperatorMessageSent: () => same,
+      OperatorMessageHeld: () => same,
+      OperatorMessageRouted: () => same,
       OperatorMessageResolved: () => same,
       PeerMessage: () => same,
       LogbookNoted: () => same,
@@ -522,6 +546,20 @@ const fold = (event: DomainEvent): Fold =>
         ({ turn }): Fold =>
         (m) =>
           updateTurn(upsertTurn(m, turn), turn.id, (view) => ({ ...view, live: noLive })),
+      InterruptRequested:
+        ({ turnId, requestedAt }): Fold =>
+        (m) =>
+          updateTurn(m, turnId, (view) => ({
+            ...view,
+            interrupt: { ...turnInterrupt(view), requestedAt },
+          })),
+      InterruptUnconfirmed:
+        ({ turnId, at }): Fold =>
+        (m) =>
+          updateTurn(m, turnId, (view) => ({
+            ...view,
+            interrupt: { ...turnInterrupt(view), unconfirmedAt: at },
+          })),
       TurnItemCompleted:
         ({ turnId, item, subagentId }): Fold =>
         (m) =>

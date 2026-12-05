@@ -170,6 +170,23 @@ describe("Harness options", () => {
     expect(defaultHarness([])).toBeNull();
   });
 
+  test("with none ready, one that starts but can't report its sign-in is the default (ENG-1159)", () => {
+    const unknown = harnessOptions(
+      report(probe(first.kind, "needs-sign-in"), probe(second.kind, "unknown", "1.5.21")),
+      []
+    );
+
+    expect(defaultHarness(unknown)).toBe(second.kind);
+    expect(
+      defaultHarness(
+        harnessOptions(
+          report(probe(second.kind, "unknown", "1.5.21"), probe(third.kind, "ready")),
+          []
+        )
+      )
+    ).toBe(third.kind);
+  });
+
   test("none ready: every Harness says why in one line", () => {
     const options = harnessOptions(
       report(

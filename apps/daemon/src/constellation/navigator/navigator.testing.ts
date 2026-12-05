@@ -102,7 +102,7 @@ export const layer = (file: string, ran: Array<Turn>) =>
       Layer.succeed(ConstellationSessionEffects)({
         runTurn: (turn) => Effect.sync(() => void ran.push(turn)),
         canSteer: () => Effect.succeed(false),
-        steer: () => Effect.void,
+        steer: () => Effect.succeed(false),
         retire: () => Effect.void,
         interrupt: () => Effect.void,
       })

@@ -229,6 +229,8 @@ interface OpenTool {
 interface OpenSubagent {
   readonly turnId: TurnId;
   readonly background: boolean;
+  /** Claude Code's task id, which `stopTask` takes. */
+  readonly taskId: string;
   report: string | null;
 }
 
@@ -296,6 +298,11 @@ export class ClaudeTranslator {
   }
 
   /** Reports consumed by the next parent model call. */
+  /** The task id of a Subagent still running, for `stopTask`; undefined once it ended. */
+  subagentTask(subagentId: string): string | undefined {
+    return this.subagents.get(subagentId)?.taskId;
+  }
+
   takeReports() {
     return this.backgroundTasks.takeReports();
   }
@@ -459,6 +466,7 @@ export class ClaudeTranslator {
     this.subagents.set(toolUseId, {
       turnId: tool.scope.turnId,
       background: message.is_backgrounded === true,
+      taskId: message.task_id,
       report: null,
     });
     this.replies.requested(toolUseId, this.nowMs());

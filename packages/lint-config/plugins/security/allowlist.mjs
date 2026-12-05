@@ -40,7 +40,7 @@ export const SPAWN_PATH = {
   },
 };
 
-/** `security/git-config-mode`: who may pass `config: "host"` or `"trusted-fetch"` to git.ts. */
+/** `security/git-config-mode`: who may pass `config: "host"` to git.ts. */
 export const GIT_CONFIG_MODE = {
   scope: ["apps/daemon/src/"],
   allow: {
@@ -55,9 +55,8 @@ export const GIT_CONFIG_MODE = {
     "apps/daemon/src/git/sync.ts": "host",
     // Stage, unstage, discard and commit.
     "apps/daemon/src/git/write.ts": "host",
-    // A Review fetch: trusted-fetch only when the Host trusts the Workspace.
-    "apps/daemon/src/git/review/fetch.ts": "trusted-fetch",
-    "apps/daemon/src/git/review/remotes.ts": "trusted-fetch",
+    // Sync's ssh command, read with the repository's own config; a Review fetch reads it safe.
+    "apps/daemon/src/git/review/remotes.ts": "host",
   },
 };
 

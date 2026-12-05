@@ -92,6 +92,16 @@ export const isTerminalShown = (hostKey: string, workspaceId: string): boolean =
 export const useTerminalHoldsOutput = (hostKey: string, workspaceId: string): boolean =>
   useStore(drawers, (s) => holdsOutput(s[drawerKey(hostKey, workspaceId)] ?? emptyDrawer));
 
+/** The drawer closed its last tab under Output, which the session on screen takes over. */
+export const useTerminalKeepsOutput = (hostKey: string, workspaceId: string): boolean =>
+  useStore(drawers, (s) => s[drawerKey(hostKey, workspaceId)]?.keepsOutput === true);
+
+/** Hands Output to one session: the Workspace's other sessions no longer open on its account. */
+export const releaseKeptOutput = (hostKey: string, workspaceId: string) =>
+  updateDrawer(drawerKey(hostKey, workspaceId), (d) =>
+    d.keepsOutput === true ? { ...d, keepsOutput: false } : d
+  );
+
 export const terminalHoldsOutput = (hostKey: string, workspaceId: string): boolean =>
   holdsOutput(getDrawer(drawerKey(hostKey, workspaceId)));
 

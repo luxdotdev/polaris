@@ -12,3 +12,5 @@ export {
   type TrustPhase,
   type TrustStatus,
 } from "./model.ts";
+
+export { TrustBanner } from "./TrustBanner.tsx";

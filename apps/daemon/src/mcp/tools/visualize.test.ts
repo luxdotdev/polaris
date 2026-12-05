@@ -152,7 +152,8 @@ test("an input outside VisualizeInput is refused with the fields to send", () =>
       });
 
       expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain("Fix: Send title and html as strings");
+      expect(textOf(result)).toContain("requestId is not a field here");
+      expect(textOf(result)).toContain("Fix: Remove requestId; the fields here are title, html");
     })
   ));
 

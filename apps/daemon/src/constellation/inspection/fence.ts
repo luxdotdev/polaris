@@ -28,8 +28,12 @@ export const fenced = <A, E, R>(
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> => Effect.suspend(() => fenceOf(store, id).withPermits(1)(effect));
 
-/** The commands that record a verdict or can end an Inspection: each prepares inside the fence. */
+/**
+ * The commands that record a verdict, can end an Inspection, or move where a verdict's merge
+ * lands (a retarget, ADR 0099): each prepares inside the fence.
+ */
 export const reviewStep = (command: ConstellationCommand) =>
+  Predicate.isTagged(command, "Retarget") ||
   Predicate.isTagged(command, "Inspect") ||
   Predicate.isTagged(command, "Review") ||
   Predicate.isTagged(command, "WorkerClaim") ||

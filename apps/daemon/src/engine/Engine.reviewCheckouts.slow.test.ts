@@ -3,7 +3,8 @@
  * real `ReviewCheckoutGit` over scratch repositories (a local code host with
  * `refs/pull/<n>/head`, a user clone). The Harness is fake.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { forgetHostRewrites } from "../git/review/testing.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -34,7 +35,7 @@ import {
 } from "../git/review/testing.ts";
 import { commitAll, removeTempDir, write } from "../git/testing.ts";
 import { listWorktrees } from "../git/WorktreeTracker.ts";
-import { CheckoutBlocked, type ReviewCheckoutGit, WorkspaceTrust } from "../services.ts";
+import type { ReviewCheckoutGit } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { Engine } from "./Engine.ts";
@@ -42,14 +43,14 @@ import {
   cid,
   completesTurns,
   engineLayer,
-  fakeRepo,
   makeFakeDriver,
   makeFakes,
   pendingReviewCheckoutGit,
-  reviewCheckoutGitWith,
   tempDir,
   waitFor,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 type Env = Engine | EventStore;
 
@@ -490,45 +491,4 @@ describe("Review Checkouts on the Host", () => {
       })
     );
   }, 30_000);
-});
-
-describe("a pull request's Review fetch", () => {
-  // The repository's own ssh command and helpers run only in a trusted Workspace (git/review/fetch.ts).
-  test.each([false, true])(
-    "runs with the Workspace's own credentials only when the Host trusts it (trusted: %p)",
-    async (trusted) => {
-      const asked: Array<boolean> = [];
-
-      const git = reviewCheckoutGitWith({
-        fetchPullRequest: (options) => {
-          asked.push(options.trusted);
-
-          return Effect.fail(
-            new CheckoutBlocked({
-              blocker: ReviewCheckoutBlocker.cases.FetchFailed.make({ message: "offline" }),
-            })
-          );
-        },
-      });
-
-      const layer = engineLayer({
-        filename: join(tempDir(), "state.sqlite"),
-        fakes: makeFakes(),
-        drivers: [makeFakeDriver("claude")],
-        reviewCheckoutGit: git,
-        workspaceTrust: Layer.succeed(WorkspaceTrust)({ trusted: () => Effect.succeed(trusted) }),
-      });
-
-      await run(
-        layer,
-        Effect.gen(function* () {
-          const workspace = yield* registerWorkspace(fakeRepo());
-          yield* openPr(workspace, "abc123", "");
-          yield* inState("blocked");
-        })
-      );
-
-      expect(asked).toEqual([trusted]);
-    }
-  );
 });

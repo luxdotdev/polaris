@@ -57,6 +57,25 @@ export interface SubagentRowsProps {
   readonly onOpen: (subagentId: string) => void;
 }
 
+/** A row's moon, agent type, task, status and elapsed time; ↓'s list draws the same. */
+export const SubagentRowBody = ({
+  row,
+  harness,
+}: {
+  readonly row: RosterRow;
+  readonly harness: Harness | null;
+}) => (
+  <>
+    <SubagentMoon index={row.index} working={row.working} harness={harness} />
+    <span className="text-label text-text-strong shrink-0">{row.agent}</span>
+    <span className="text-body text-text-default min-w-0 flex-1 truncate">{row.task}</span>
+    <span className="text-caption text-text-subtle max-w-[40%] shrink-0 truncate">
+      {row.status}
+    </span>
+    <SubagentElapsed startedAt={row.startedAt} endedAt={row.endedAt} working={row.working} />
+  </>
+);
+
 /** The rows, each a button that opens its Subagent. */
 export const SubagentRows = ({ rows, harness, onOpen }: SubagentRowsProps) => (
   <ul className="flex flex-col" data-testid="subagent-rows">
@@ -70,13 +89,7 @@ export const SubagentRows = ({ rows, harness, onOpen }: SubagentRowsProps) => (
           aria-label={`Open ${row.agent}: ${row.task}`}
           className="h-row gap-row-x hover:bg-fill-hover flex w-full min-w-0 cursor-default items-center rounded-full px-3 text-left"
         >
-          <SubagentMoon index={row.index} working={row.working} harness={harness} />
-          <span className="text-label text-text-strong shrink-0">{row.agent}</span>
-          <span className="text-body text-text-default min-w-0 flex-1 truncate">{row.task}</span>
-          <span className="text-caption text-text-subtle max-w-[40%] shrink-0 truncate">
-            {row.status}
-          </span>
-          <SubagentElapsed startedAt={row.startedAt} endedAt={row.endedAt} working={row.working} />
+          <SubagentRowBody row={row} harness={harness} />
         </button>
       </li>
     ))}

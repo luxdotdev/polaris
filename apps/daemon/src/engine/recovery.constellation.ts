@@ -2,6 +2,7 @@ import { ConstellationEvent, type DomainEvent, type SessionId } from "@polaris/p
 import { Effect } from "effect";
 import type { ReadModel, SessionRecord } from "../store/model.ts";
 import type { EngineRuntime } from "./runtime.ts";
+import type { StoppedFor } from "./session.events.ts";
 import { decideSession } from "./session.ts";
 
 /** Evidence is recorded in the same batch as daemon.recover, before approvals are withdrawn. */
@@ -50,7 +51,7 @@ export const recoverSession = Effect.fnUntraced(function* (
   sessionId: SessionId,
   cause: "restart" | "upgrade",
   at: string,
-  stoppedFor: "restart" | "upgrade" = cause
+  stoppedFor: StoppedFor = cause
 ) {
   yield* rt.store.commit({
     commandId: null,

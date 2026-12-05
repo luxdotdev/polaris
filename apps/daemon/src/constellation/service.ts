@@ -5,6 +5,7 @@ import {
   type ConstellationId,
   ConstellationResult,
   ConstellationProposal,
+  type ConstellationRejected,
   ConstellationSettings,
   type CheckReceipt,
   type Sequence,
@@ -22,6 +23,7 @@ import { type ConstellationRecord, graphEvent, stampKey } from "../store/constel
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
+import { resolveHeads } from "./heads.ts";
 import { finding, refusal } from "./decision.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
@@ -32,6 +34,7 @@ import { emptyResources } from "../resources/model.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
+import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
@@ -54,6 +57,7 @@ import {
   type VerdictPreparation,
 } from "./inspection/verdict.ts";
 import { fenced, reviewStep } from "./inspection/fence.ts";
+import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
@@ -325,18 +329,20 @@ const make = Effect.gen(function* () {
   const committed = Effect.fnUntraced(function* (
     binding: ConstellationBinding,
     commandId: CommandId,
-    input: ConstellationCommand
+    given: ConstellationCommand
   ) {
     const before = yield* store.model;
 
     const storeRefused = (error: { readonly message: string }) =>
-      refusal(before.constellations.get(input.constellationId), [
+      refusal(before.constellations.get(given.constellationId), [
         finding("E-STORE", error.message, "Retry the command with the same id."),
       ]);
 
     // A verdict names its own writer; the decider checks the Inspector's binding itself.
-    if (before.constellations.has(input.constellationId) && !Predicate.isTagged(input, "Inspect"))
-      yield* authorize(before, input.constellationId, binding);
+    if (before.constellations.has(given.constellationId) && !Predicate.isTagged(given, "Inspect"))
+      yield* authorize(before, given.constellationId, binding);
+
+    const input = yield* resolveHeads(before, hostId, given);
 
     const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
       ? yield* prepareVerdict(
@@ -445,7 +451,44 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.fail(storeRefused(error))));
 
-    return { commit, prepared, navigatorStart: navigatorStarts(input, navigatorOn) ? input : null };
+    return {
+      commit,
+      prepared,
+      input,
+      navigatorStart: navigatorStarts(input, navigatorOn) ? input : null,
+    };
+  });
+
+  /** Accepted work a retarget's new branch lacks: said in its result, so the Lead carries it over. */
+  const unmergedNote = (target: import("./runtime.ts").ConstellationPreparation["leadTarget"]) =>
+    target === undefined || target.unmerged.length === 0
+      ? []
+      : [
+          `${target.branch} does not contain accepted ${target.unmerged.join(", ")}: merge their branches into it yourself, or the work stays on the old lead branch.`,
+        ];
+
+  const noConflict: string | null = null;
+
+  /** An Accept whose merge conflicted is sent back with the conflict's code instead (ENG-1149). */
+  const sendBackOnConflict = Effect.fnUntraced(function* <A extends object, R>(
+    input: ConstellationCommand,
+    commandId: CommandId,
+    rejection: ConstellationRejected,
+    run: (id: CommandId, given: ConstellationCommand) => Effect.Effect<A, ConstellationRejected, R>
+  ) {
+    const found = mergeConflictOf(input, rejection);
+
+    if (found === undefined) return yield* rejection;
+
+    const sendBack = yield* conflictSendBack(yield* store.model, input, commandId, found);
+
+    if (sendBack === null) return yield* rejection;
+
+    const outcome = yield* run(sendBack.commandId, sendBack.command).pipe(
+      Effect.catchTag("ConstellationRejected", () => Effect.fail(rejection))
+    );
+
+    return { ...outcome, conflict: conflictNote(sendBack.taskId, sendBack.base, found) };
   });
 
   const decided = Effect.fn("Constellations.command")(function* (
@@ -454,15 +497,28 @@ const make = Effect.gen(function* () {
     input: ConstellationCommand
   ) {
     const verdict = Predicate.isTagged(input, "Inspect");
-    const step = committed(binding, commandId, input);
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
-    const { commit, prepared, navigatorStart } = yield* reviewStep(input)
-      ? fenced(store, input.constellationId, step)
-      : step;
+    const run = (id: CommandId, given: ConstellationCommand) =>
+      reviewStep(given)
+        ? fenced(store, given.constellationId, committed(binding, id, given))
+        : committed(binding, id, given);
+
+    const {
+      commit,
+      prepared,
+      input: resolved,
+      navigatorStart,
+      conflict,
+    } = yield* run(commandId, input).pipe(
+      Effect.map((outcome) => ({ ...outcome, conflict: noConflict })),
+      Effect.catchTag("ConstellationRejected", (rejection) =>
+        sendBackOnConflict(input, commandId, rejection, run)
+      )
+    );
 
     if (Predicate.isTagged(commit, "Committed")) {
-      yield* runtime.afterCommit(binding, input, commit.envelopes);
+      yield* runtime.afterCommit(binding, resolved, commit.envelopes);
 
       if (navigatorStart !== null)
         yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);
@@ -493,16 +549,21 @@ const make = Effect.gen(function* () {
       model.sessions
     );
 
-    const notes = Predicate.isTagged(commit, "Committed")
-      ? [
-          ...ignoredTierNotes(input, record, prepared.attempts, model.sessions),
-          ...(navigatorStart === null
-            ? []
-            : [
-                `You are this Constellation's Navigator. Its Lead, session ${navigatorLeadId(input.constellationId)}, has its brief and owns the graph: steer it with messages, don't plan or dispatch.`,
-              ]),
-        ]
-      : [];
+    const notes = [
+      ...(Predicate.isTagged(commit, "Committed")
+        ? [
+            ...selfDispatchNotes(binding, prepared.attempts),
+            ...ignoredTierNotes(input, record, prepared.attempts, model.sessions),
+            ...(navigatorStart === null
+              ? []
+              : [
+                  `You are this Constellation's Navigator. Its Lead, session ${navigatorLeadId(input.constellationId)}, has its brief and owns the graph: steer it with messages, don't plan or dispatch.`,
+                ]),
+          ]
+        : []),
+      ...unmergedNote(prepared.leadTarget),
+      ...(conflict === null ? [] : [conflict]),
+    ];
 
     return notes.length === 0
       ? result

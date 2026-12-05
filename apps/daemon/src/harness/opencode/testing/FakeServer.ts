@@ -23,12 +23,17 @@ type Handler = (request: RecordedRequest) => Payload;
 
 const decodeSent = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
 
+const decodeId = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
+
 /** A sent prompt's body with `minted` for its id: whether it is one the driver made. */
 export const promptOf = (body: Payload): Schema.JsonObject => {
   const { id, ...rest } = decodeSent(body);
 
   return { ...rest, minted: /^"msg_[0-9a-f]{32}"$/.test(JSON.stringify(id)) };
 };
+
+/** The inbox id the driver minted for a sent prompt. */
+export const inboxIdOf = (body: Payload): string => decodeId(body).id;
 
 /** An MCP server the driver hosts over a client-MCP WebSocket. */
 export interface HostedMcp {
@@ -49,6 +54,10 @@ export interface FakeServer {
   readonly emit: (payload: Payload) => void;
   /** Ends every open `/api/event` stream, as a server that went away would. */
   readonly dropEvents: () => void;
+  /** How many `/api/event` streams are open now; a session that closed has left. */
+  readonly openStreams: () => number;
+  /** How many times `asServer().restart` ran. */
+  readonly restarts: () => number;
   /** Overrides a route, e.g. `respond("GET /api/session/active", () => ({ data: {} }))`. */
   readonly respond: (route: string, handler: Handler) => void;
   /** The requests to a route so far (`"POST /api/session/ses_1/prompt"`). */
@@ -91,6 +100,8 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
   const sessionId = options.sessionId ?? FAKE_SESSION_ID;
   const requests: Array<RecordedRequest> = [];
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  let leases = 0;
+  let restarts = 0;
   const encoder = new TextEncoder();
   let rules: PermissionRuleset = [];
   let nextRpcId = 0;
@@ -192,7 +203,9 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
 
       const handler =
         routes.get(route) ??
-        (/^(POST|DELETE) \/api\/session\/[^/]+\/(permission|form)\/[^/]+(\/reply)?$/.test(route)
+        (/^(POST|DELETE) \/api\/session\/[^/]+\/(permission|form|inbox)\/[^/]+(\/reply)?$/.test(
+          route
+        )
           ? () => null
           : undefined);
 
@@ -240,6 +253,7 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
       for (const controller of streams) controller.close();
       streams.clear();
     },
+    openStreams: () => streams.size,
     respond: (route, handler) => {
       routes.set(route, handler);
     },
@@ -260,10 +274,26 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
       })),
     rules: () => rules,
     decide,
+    restarts: () => restarts,
     asServer: (passwordFile = "/nonexistent/opencode-server.password") => ({
-      lease: Effect.succeed({ url, password, opencodePath: "/usr/local/bin/opencode" }),
+      lease: Effect.acquireRelease(
+        Effect.sync(() => {
+          leases += 1;
+
+          return { url, password, opencodePath: "/usr/local/bin/opencode" };
+        }),
+        () => Effect.sync(() => void (leases -= 1))
+      ),
       passwordFile,
       running: Effect.succeed(true),
+      sole: Effect.sync(() => leases === 1),
+      // A restart ends every run on the server and drops its event streams.
+      restart: Effect.sync(() => {
+        restarts += 1;
+
+        for (const controller of streams) controller.close();
+        streams.clear();
+      }),
     }),
     stop: () => {
       for (const controller of streams) controller.close();

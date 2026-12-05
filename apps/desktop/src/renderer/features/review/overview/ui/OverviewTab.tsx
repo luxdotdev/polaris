@@ -22,7 +22,7 @@ import { Prompts } from "./Prompts.tsx";
 import { PublishButton } from "./Publish.tsx";
 import { type WalkthroughActions, WalkthroughCard } from "./Walkthrough.tsx";
 import { useStore } from "zustand";
-import { surfaceStore } from "../../surface.ts";
+import { emptySurface, surfaceStore } from "../../surface.ts";
 
 interface Common extends WalkthroughActions {
   readonly subjectKey: string;
@@ -174,7 +174,7 @@ export const PullOverview = (props: PullOverviewProps) => {
   const { subjectKey, pull, detail, overview, walkthroughs, paths, now } = props;
   const head = detail.headRefOid;
   const own = detail.author?.login === detail.viewerLogin;
-  const findings = useStore(surfaceStore, (s) => s[subjectKey]?.findings ?? []);
+  const findings = useStore(surfaceStore, (s) => (s[subjectKey] ?? emptySurface).findings);
   const lastReview = overview.viewerLastReview;
   const fresh = newSince(overview.timeline, lastReview?.at ?? null);
 

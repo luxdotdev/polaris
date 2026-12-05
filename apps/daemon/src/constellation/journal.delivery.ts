@@ -2,6 +2,7 @@ import { ConstellationEvent, type DomainEvent, type SessionId } from "@polaris/p
 import { Predicate } from "effect";
 import { inputDeliveryKey } from "../store/constellation.ts";
 import { acceptedBlockInput, unblocksAttempt } from "./blocked.ts";
+import { operatorRecipients } from "./heldMessages.ts";
 import { activeAttempt } from "./projections.ts";
 import { stopLeadGates } from "./handover/gates.ts";
 import type { GraphDecision } from "./decision.ts";
@@ -20,9 +21,7 @@ export const messageRecipients = (d: GraphDecision, id: string): ReadonlyArray<S
     return attempt === undefined ? [] : [attempt.sessionId];
   }
 
-  if (Predicate.isTagged(message.target, "Lead")) return [d.record.graph.leadSessionId];
-
-  return d.record.messageTargets.get(id) ?? [];
+  return operatorRecipients(d.record, message);
 };
 
 export const inputDelivered = (

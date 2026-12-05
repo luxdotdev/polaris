@@ -23,7 +23,8 @@ export interface DeliverySessionEffects {
   ) => Effect.Effect<A, E, R>;
   readonly runTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
   readonly canSteer: (sessionId: SessionId) => Effect.Effect<boolean>;
-  readonly steer: (sessionId: SessionId, text: string) => Effect.Effect<void>;
+  /** True when the Harness took the text into its live Turn; false when it had none to steer. */
+  readonly steer: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;
   readonly retire: (sessionId: SessionId) => Effect.Effect<void>;
   readonly interrupt: (sessionId: SessionId) => Effect.Effect<void>;
 }

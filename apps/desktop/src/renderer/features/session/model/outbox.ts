@@ -43,6 +43,8 @@ export interface Outgoing<A extends OutboxAttachment = OutboxAttachment> {
   readonly error: string | null;
   /** A follow-up shell command (`!…`): it runs as its own Turn. */
   readonly shell?: boolean;
+  /** A steer's dispatch `commandId`, which `RecallSteer` names; set when it's sent. */
+  readonly commandId?: string;
 }
 
 /** Said when a steer's Turn ended without the Harness reporting it. */
@@ -155,13 +157,19 @@ export const settleOutbox = <A extends OutboxAttachment>(
   return changed ? next : outbox;
 };
 
-/** The follow-up to send now that the session takes a Turn: the first waiting, one at a time. */
+/**
+ * The follow-up to send now that the session takes a Turn: the first waiting, one at a time;
+ * never `held`, the one being edited in the composer (`recall.ts`).
+ */
 export const nextQueued = <A extends OutboxAttachment>(
-  outbox: ReadonlyArray<Outgoing<A>>
+  outbox: ReadonlyArray<Outgoing<A>>,
+  held: string | null = null
 ): Outgoing<A> | null => {
   const busy = outbox.some(
     (e) => e.kind === "queued" && (e.status === "sending" || e.status === "sent")
   );
 
-  return busy ? null : (outbox.find((e) => e.kind === "queued" && e.status === "waiting") ?? null);
+  return busy
+    ? null
+    : (outbox.find((e) => e.kind === "queued" && e.status === "waiting" && e.id !== held) ?? null);
 };

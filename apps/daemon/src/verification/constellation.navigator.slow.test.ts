@@ -109,7 +109,12 @@ const world = (canSteer: boolean) => {
             Effect.andThen(Effect.sync(() => void ran.push(turn)))
           ),
         canSteer: () => Effect.succeed(canSteer),
-        steer: (_id: SessionId, text: string) => Effect.sync(() => void steers.push(text)),
+        steer: (_id: SessionId, text: string) =>
+          Effect.sync(() => {
+            steers.push(text);
+
+            return true;
+          }),
         interrupt: () => Effect.void,
         retire: () => Effect.void,
       };

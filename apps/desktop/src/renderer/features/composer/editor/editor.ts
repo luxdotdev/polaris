@@ -69,8 +69,8 @@ export interface EditorHooks {
     readonly accept: () => void;
     readonly dismiss: () => void;
   };
-  /** ↑/↓ with the caret on the first or last line: the sent message to show, or null. */
-  readonly recall: (toward: Toward) => string | null;
+  /** ↑/↓ at the prompt's edge: text to show, true when the key did something else, or null. */
+  readonly recall: (toward: Toward) => string | true | null;
   /** ↵ sends; with ⌘ or Ctrl, `queue` is true. */
   readonly onSubmit: (queue: boolean) => void;
   /** esc outside the menu; true when it did something (stopped the Turn). */
@@ -133,7 +133,8 @@ const registerKeys = (editor: LexicalEditor, hooks: () => EditorHooks) => {
 
     if (text === null) return false;
     event.preventDefault();
-    $setText(text, true);
+
+    if (text !== true) $setText(text, true);
 
     return true;
   };

@@ -239,7 +239,7 @@ export const auditLines = (
 
   if (audit.gates.length > 0)
     lines.push(
-      `Ready and unclaimed: Gate ${audit.gates.join(", ")} ${audit.gates.length === 1 ? "has" : "have"} every dependency accepted and no Attempt. Dispatch it to your own session and run its checks.`
+      `Ready and unclaimed: Gate ${audit.gates.join(", ")} ${audit.gates.length === 1 ? "has" : "have"} every dependency accepted and no Attempt. Dispatch ${audit.gates.length === 1 ? "it" : "them"}, then end your Turn: a Gate runs in your own session and starts when this Turn ends.`
     );
 
   if (audit.lead)

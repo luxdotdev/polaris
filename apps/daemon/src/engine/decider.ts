@@ -94,6 +94,8 @@ export interface DecideContext {
   readonly canStopBackground: boolean;
   /** For BackgroundCommand: whether the Harness can, and the ids of the commands running now. */
   readonly canBackgroundCommand: boolean;
+  /** For StopSubagent: whether the session's Harness can stop one Subagent. */
+  readonly canStopSubagent?: boolean;
   readonly runningCommands: ReadonlyArray<string>;
   /** For RunShellCommand: whether the session's Harness reads the user's shell commands. */
   readonly canRunShellCommand?: boolean;
@@ -245,6 +247,7 @@ const setWorkspaceHidden = (d: Deciding, command: CommandOf<"SetWorkspaceHidden"
     hidden: command.hidden,
     worktreeSetup: workspace.worktreeSetup,
     registeredAt: workspace.registeredAt,
+    missing: workspace.missing,
   });
 
   return d.ok(DomainEvent.cases.WorkspaceUpdated.make({ workspace: updated }));
@@ -619,6 +622,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
             sessionGrant: workspace.sessionGrant,
             hidden: workspace.hidden,
             registeredAt: workspace.registeredAt,
+            missing: workspace.missing,
             worktreeSetup: c.setup,
           }),
         })
@@ -668,12 +672,20 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         canSteer: ctx.canSteer,
         takesAttachments: (c.attachments ?? []).length === 0 || ctx.canSteerAttachments === true,
       }),
-    Interrupt: (c) => onSession(d, c.sessionId, { type: "turn.interrupt" }),
+    RecallSteer: (c) => onSession(d, c.sessionId, { type: "turn.recall" }),
+    Interrupt: (c) =>
+      onSession(d, c.sessionId, { type: "turn.interrupt", at: ctx.now, force: c.force ?? false }),
     StopBackgroundTasks: (c) =>
       onSession(d, c.sessionId, {
         type: "background.stop",
         taskIds: c.taskIds,
         canStop: ctx.canStopBackground,
+      }),
+    StopSubagent: (c) =>
+      onSession(d, c.sessionId, {
+        type: "subagent.stop",
+        subagentId: c.subagentId,
+        canStop: ctx.canStopSubagent === true,
       }),
     BackgroundCommand: (c) =>
       onSession(d, c.sessionId, {

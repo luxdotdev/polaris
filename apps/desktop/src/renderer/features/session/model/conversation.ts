@@ -31,7 +31,7 @@ import { quietOpening } from "./idleCompaction.ts";
 import type { ShellView } from "./items.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { Entry } from "./runs.ts";
-import { secretCards } from "./secret.ts";
+import { isSecretRequest, secretPlaces } from "./secret.ts";
 import type { Source } from "./sources/index.ts";
 import {
   groupTurns,
@@ -340,13 +340,65 @@ const approvalRow = (
   request: ApprovalRequest,
   settled: SecretOutcome | null = null,
   wrote: WriteOutcome | null = null
-): Row => ({
+): ApprovalRow => ({
   kind: "approval",
   key: `approval:${request.id}`,
   request,
   settled,
   wrote,
 });
+
+type ApprovalRow = Extract<Row, { readonly kind: "approval" }>;
+
+const entryAnchors = (entry: Entry): ReadonlyArray<string> => {
+  switch (entry.kind) {
+    case "item":
+      return [entry.item.id];
+    case "run":
+    case "desktop":
+      return entry.items.map((item) => item.id);
+    case "subagent":
+      return [entry.card.id];
+    default:
+      return [];
+  }
+};
+
+/** Each item's row, and each Subagent's, built once per Turn that has a card to place. */
+const itemRows = (rows: ReadonlyArray<Row>) => {
+  const at = new Map<string, number>();
+
+  rows.forEach((row, n) => {
+    if (row.kind === "item") for (const id of entryAnchors(row.entry)) at.set(id, n);
+  });
+
+  return at;
+};
+
+/** Each card after the row holding the call that asked (a Secret Request's); the rest close the Turn. */
+const inPlace = (
+  rows: ReadonlyArray<Row>,
+  asked: ReadonlyArray<ApprovalRow>,
+  anchors: ReadonlyMap<string, string>
+): ReadonlyArray<Row> => {
+  const after = new Map<number, Array<Row>>();
+  const tail: Array<Row> = [];
+  let rowOf: Map<string, number> | null = null;
+
+  for (const row of asked) {
+    const call = anchors.get(row.request.id);
+
+    if (call !== undefined && rowOf === null) rowOf = itemRows(rows);
+    const at = call === undefined ? undefined : rowOf?.get(call);
+
+    if (at === undefined) tail.push(row);
+    else after.set(at, [...(after.get(at) ?? []), row]);
+  }
+
+  return after.size === 0
+    ? [...rows, ...tail]
+    : [...rows.flatMap((row, n) => [row, ...(after.get(n) ?? [])]), ...tail];
+};
 
 interface Placed {
   readonly group: TurnGroup;
@@ -382,7 +434,10 @@ const saidRows = (group: TurnGroup, latest: boolean): ReadonlyArray<Row> =>
     startedAt: null,
   }));
 
-/** Every row, in order; pending approvals follow the Turn that asked, or close the list. */
+/**
+ * Every row, in order; a Secret Request sits after the call that asked, other approvals follow
+ * the Turn that asked, and those for no shown Turn close the list.
+ */
 export const conversationRows = ({
   turns,
   approvals,
@@ -401,22 +456,31 @@ export const conversationRows = ({
   const lastTurnId = turns.at(-1)?.turn.id ?? null;
   const open = openTurns(groups, folds);
   const titles = subagentTitles(turns);
-  const secrets = secretCards(turns, settledSecrets);
 
-  const cardsFor = (group: TurnGroup) => {
-    const ids = new Set(group.views.map((v) => v.turn.id));
+  const { settled: secrets, anchors } = secretPlaces(
+    turns,
+    settledSecrets,
+    approvals.filter(isSecretRequest)
+  );
 
-    for (const { request, outcome } of secrets)
-      if (ids.has(request.turnId)) rows.push(approvalRow(request, outcome));
+  /** The group's rows with its cards placed: after the call that asked, or closing the Turn. */
+  const placeCards = (group: TurnGroup, own: ReadonlyArray<Row>) => {
+    const ids = new Set<string>(group.views.map((v) => v.turn.id));
+    const asking = approvals.filter((request) => ids.has(request.turnId));
 
-    for (const { request, outcome } of settledWrites)
-      if (ids.has(request.turnId)) rows.push(approvalRow(request, null, outcome));
+    const asked: Array<ApprovalRow> = [
+      ...secrets
+        .filter(({ request }) => ids.has(request.turnId))
+        .map(({ request, outcome }) => approvalRow(request, outcome)),
+      ...settledWrites
+        .filter(({ request }) => ids.has(request.turnId))
+        .map(({ request, outcome }) => approvalRow(request, null, outcome)),
+      ...asking.map((request) => approvalRow(request)),
+    ];
 
-    for (const request of approvals) {
-      if (!ids.has(request.turnId)) continue;
-      rows.push(approvalRow(request));
-      placed.add(request.id);
-    }
+    for (const request of asking) placed.add(request.id);
+
+    rows.push(...inPlace(own, asked, anchors));
   };
 
   // A run of Watch Turns opens with its row; folded, it shows only what was said to the user.
@@ -436,12 +500,12 @@ export const conversationRows = ({
     for (const { group, n } of members) {
       const latest = n === lastGroup;
 
-      rows.push(
-        ...(full
+      placeCards(
+        group,
+        full
           ? groupRows(group, open[n] ?? true, latest, lastTurnId, titles)
-          : saidRows(group, latest))
+          : saidRows(group, latest)
       );
-      cardsFor(group);
     }
   }
 
@@ -452,7 +516,26 @@ export const conversationRows = ({
 
   for (const entry of outbox) rows.push({ kind: "outgoing", key: `outgoing:${entry.id}`, entry });
 
-  return rows;
+  return distinctRows(rows);
+};
+
+/**
+ * Each key once, the first row keeping it: the virtualizer and React place rows by key, and a
+ * repeated one leaves stale rows stacked over the list (ENG-1207).
+ */
+export const distinctRows = <R extends { readonly key: string }>(
+  rows: ReadonlyArray<R>
+): ReadonlyArray<R> => {
+  const seen = new Set<string>();
+
+  const kept = rows.filter((row) => {
+    if (seen.has(row.key)) return false;
+    seen.add(row.key);
+
+    return true;
+  });
+
+  return kept.length === rows.length ? rows : kept;
 };
 
 /** The row a shown Turn starts at (its summary, prompt or opening trigger); -1 when it isn't listed. */

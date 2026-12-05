@@ -3,6 +3,7 @@
  * attached to the session's CDP relay. Claude Code and Codex sessions get it; read-only ones don't.
  */
 import type { SessionId } from "@polaris/protocol";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Cause, Context, type Duration, Effect, Layer, type Scope } from "effect";
 import { CdpRelay } from "../../browser/cdpRelay.ts";
@@ -32,6 +33,13 @@ export interface BrowserMcpServer {
 }
 
 /**
+ * agent-browser's session name: its socket path must fit 103 bytes and the name allows only
+ * `[A-Za-z0-9_-]`, so a long worker session id (`mcp:<64 hex>:A2:worker`) becomes a short hash.
+ */
+export const browserSessionName = (sessionId: SessionId): string =>
+  `polaris-${createHash("sha256").update(sessionId).digest("hex").slice(0, 16)}`;
+
+/**
  * The `core` tools profile, pinned rather than left to agent-browser's default: navigation,
  * snapshots, clicks and typing, waits, reads, screenshots, eval and tabs (29 tools in 0.41.0).
  */
@@ -44,7 +52,7 @@ export const agentBrowserServer = (
   args: ["mcp", "--tools", "core"],
   env: {
     AGENT_BROWSER_CONFIG: config,
-    AGENT_BROWSER_SESSION: `polaris-${sessionId}`,
+    AGENT_BROWSER_SESSION: browserSessionName(sessionId),
     AGENT_BROWSER_IDLE_TIMEOUT_MS: IDLE_TIMEOUT_MS,
   },
 });

@@ -43,9 +43,9 @@ export const shellTurns = (
         return yield* rt.failSession(sessionId, "The Harness stopped before it read the command");
       yield* live.session.sendTurn({ ...turnInput, shellCommand: run });
 
-      for (const { text, attachments } of job.steers)
+      for (const { id, text, attachments } of job.steers)
         yield* live.session
-          .steer(text, attachments)
+          .steer(text, attachments, id)
           .pipe(Effect.catch((error) => Effect.logWarning(`a held steer: ${error.message}`)));
     });
 

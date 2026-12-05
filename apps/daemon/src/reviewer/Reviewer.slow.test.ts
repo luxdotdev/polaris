@@ -4,7 +4,8 @@
  * (schema output on the first added line). The Rules are stubbed; their own
  * tests run the scanners.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { forgetHostRewrites } from "../git/review/testing.ts";
 import {
   Command,
   DomainEvent,
@@ -43,6 +44,8 @@ import {
   summaryWhen,
   walked,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 afterEach(cleanupReviewerTests);
 

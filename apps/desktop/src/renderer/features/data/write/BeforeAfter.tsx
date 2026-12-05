@@ -63,6 +63,9 @@ const standInWords = (standIn: CellStandIn) => {
   return standIn.changed ? STAND_IN.changed : STAND_IN.redacted;
 };
 
+/** A table cell ignores max-width, so the cap and its ellipsis go on the text inside. */
+const CAP = "max-w-[240px] truncate";
+
 const StandInCell = ({
   standIn,
   change,
@@ -77,14 +80,16 @@ const StandInCell = ({
   return (
     <td
       className={cn(
-        "border-hairline text-text-subtle h-7 max-w-[240px] truncate border-r px-2 text-[12px] leading-7 italic",
+        "border-hairline text-text-subtle h-7 border-r px-2 text-[12px] leading-7 italic",
         FILL[change][side]
       )}
       title={words.title}
       data-change={change === "same" ? undefined : change}
       data-stand-in={standIn.kind}
     >
-      {side === "before" && standIn.kind === "redacted" ? STAND_IN.redacted.text : words.text}
+      <div className={CAP}>
+        {side === "before" && standIn.kind === "redacted" ? STAND_IN.redacted.text : words.text}
+      </div>
     </td>
   );
 };
@@ -107,7 +112,7 @@ const Cell = ({
   return (
     <td
       className={cn(
-        "border-hairline h-7 max-w-[240px] truncate border-r px-2 font-mono text-[12px] leading-7",
+        "border-hairline h-7 border-r px-2 font-mono text-[12px] leading-7",
         FILL[change][side],
         placeholder === null ? "text-text-default" : "text-text-faint italic",
         cell.kind === "number" && "tabular text-right"
@@ -115,7 +120,7 @@ const Cell = ({
       title={cell.raw?.slice(0, TITLE_CHARS) ?? "NULL"}
       data-change={change === "same" ? undefined : change}
     >
-      {displayOf(cell)}
+      <div className={CAP}>{displayOf(cell)}</div>
     </td>
   );
 };
@@ -193,10 +198,10 @@ export const BeforeAfter = ({
               {columns.map((col) => (
                 <th
                   key={col}
-                  className="border-hairline text-caption text-text-subtle h-7 max-w-[240px] truncate border-r border-b px-2 text-left font-mono font-normal"
+                  className="border-hairline text-caption text-text-subtle h-7 border-r border-b px-2 text-left font-mono font-normal"
                   title={write.columns[col]}
                 >
-                  {write.columns[col]}
+                  <div className={CAP}>{write.columns[col]}</div>
                 </th>
               ))}
             </tr>

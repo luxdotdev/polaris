@@ -3,7 +3,7 @@
  * registers the Host's home directory as the Workspace "home" (or shows it
  * again if it was hidden), then waits for it to arrive in the Host's feed.
  */
-import type { WorkspaceId } from "@polaris/protocol";
+import type { WorkspaceId, WorkspaceOrigin } from "@polaris/protocol";
 import type { PolarisApi } from "../../../shared/api.ts";
 import { Commands, newCommandId } from "../../commands.ts";
 import { shownWorkspaces } from "../../routes/topBar.ts";
@@ -64,11 +64,16 @@ const waitFor = <A>(
     });
   });
 
-export type ShowFolder = (hostKey: string, path: string, name: string | null) => Promise<Ensured>;
+export type ShowFolder = (
+  hostKey: string,
+  path: string,
+  name: string | null,
+  origin?: WorkspaceOrigin
+) => Promise<Ensured>;
 
 /**
  * The Workspace at `path` on the Host, shown: registered (as `name`) if new, shown again if
- * hidden; resolves once the Host's feed has it.
+ * hidden; resolves once the Host's feed has it. A `created` folder starts trusted (ADR 0124).
  */
 export const createShowFolder = ({ api, store, timeoutMs = 10_000 }: EnsureInput): ShowFolder => {
   const shownAt = (hostKey: string, path: string) => (state: AppState) => {
@@ -77,7 +82,7 @@ export const createShowFolder = ({ api, store, timeoutMs = 10_000 }: EnsureInput
     return workspace !== undefined && !workspace.hidden ? workspace.id : undefined;
   };
 
-  return async (hostKey, path, name) => {
+  return async (hostKey, path, name, origin) => {
     const state = store.getState();
     const host = state.hosts.find((h) => h.key === hostKey);
     const label = host?.label ?? hostKey;
@@ -88,9 +93,14 @@ export const createShowFolder = ({ api, store, timeoutMs = 10_000 }: EnsureInput
 
     if (existing?.hidden === false) return { ok: true, workspaceId: existing.id };
 
+    const register =
+      origin === undefined
+        ? Commands.RegisterWorkspace({ path, name })
+        : Commands.RegisterWorkspace({ path, name, origin });
+
     const command =
       existing === undefined
-        ? Commands.RegisterWorkspace({ path, name })
+        ? register
         : Commands.SetWorkspaceHidden({ workspaceId: existing.id, hidden: false });
 
     const sent = await api.request("dispatch", { hostKey, commandId: newCommandId(), command });

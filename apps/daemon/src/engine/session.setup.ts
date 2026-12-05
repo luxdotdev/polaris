@@ -1,5 +1,6 @@
 import { DomainEvent, WorktreeSetupRun } from "@polaris/protocol";
 import type { SessionRecord } from "../store/model.ts";
+import type { StoppedFor } from "./session.events.ts";
 
 /** Late completion cannot replace a newer setup or reopen an archived Session. */
 export const setupChanged = (
@@ -47,11 +48,7 @@ export const setupInterrupted = (setup: WorktreeSetupRun | null | undefined) =>
   setup.output.split("\n").at(-1)?.startsWith(`${INTERRUPTED} `) === true;
 
 /** Recovery leaves an unfinished setup as an actionable card, without inventing a Turn. */
-export const interruptedSetup = (
-  record: SessionRecord,
-  at: string,
-  cause: "restart" | "upgrade"
-) => {
+export const interruptedSetup = (record: SessionRecord, at: string, cause: StoppedFor) => {
   const setup = record.session.worktreeSetup;
 
   if (setup?.status !== "running") return [];

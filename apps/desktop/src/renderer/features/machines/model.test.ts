@@ -135,8 +135,19 @@ describe("attention cards", () => {
 
     expect(attentionCard(stopped)).toMatchObject({
       detail: log,
+      folded: false,
       fix: { action: "start-daemon" },
     });
+  });
+
+  test("a remote Host's stopped daemon reads in words; the bridge's raw line waits behind Details (ENG-1159)", () => {
+    const line =
+      "polaris bridge: no Daemon is running on this Host (nothing listening on /h/.polaris/daemon.sock: ENOENT)";
+
+    const card = attentionCard(attention("daemon-not-running", line));
+
+    expect(card?.title).toEndWith("isn't running");
+    expect(card).toMatchObject({ detail: line, folded: true });
   });
 
   test("a protocol mismatch names the older side and offers the fix on that side", () => {

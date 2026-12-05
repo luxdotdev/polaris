@@ -18,6 +18,9 @@ const view = (name: string, input: ToolInput) => completedItemView(call("x", nam
 const rowItems = (entry: Entry): ReadonlyArray<ItemView> => {
   if (entry.kind === "run") return entry.items;
 
+  // A working Turn's calls sit in its live well.
+  if (entry.kind === "well") return [...entry.well.finished, ...entry.well.current];
+
   return entry.kind === "item" ? [entry.item] : [];
 };
 

@@ -4,11 +4,13 @@ import {
   SECRET_REQUEST_MAX_TIMEOUT_MS,
   type SessionId,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { SecretOutcome } from "../../secrets/requests.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { sessionTool, text } from "./session.ts";
-import { rejection } from "./shared.ts";
+import { type McpCallMeta, rejection } from "./shared.ts";
+
+const decodeId = Schema.decodeUnknownOption(Schema.NonEmptyString);
 
 const MAX_SECONDS = SECRET_REQUEST_MAX_TIMEOUT_MS / 1000;
 
@@ -67,13 +69,17 @@ const outcomeText = (outcome: SecretOutcome, seconds: number) =>
       ),
   });
 
+/** A `_meta` field naming the call (Claude Code's `claudecode/toolUseId`) or its caller (OpenCode). */
+const metaId = (meta: McpCallMeta, key: string): string | null =>
+  Option.getOrNull(decodeId(meta[key]));
+
 /** Every binding: a private card on the user's desktop and phone, waited on. */
 export const requestSecretTool = (sessionId: SessionId, sessions: SessionTools) =>
   sessionTool(
     "request_secret",
     `Ask the user for a secret (an API key, auth token or password) in a private card, and wait for the answer. You never see the value: you get the path of a file only your commands read, for 24 hours. Never ask for a secret in chat, and never invent one. Before asking, do the work that doesn't need it. label is the card's title; reason says what it's for and exactly where to get it. Waits up to timeoutSeconds (default ${DEFAULT_SECONDS}, at most ${MAX_SECONDS}).`,
     RequestSecretInput,
-    (input) => {
+    (input, meta) => {
       const seconds = input.timeoutSeconds ?? DEFAULT_SECONDS;
 
       return sessions
@@ -82,6 +88,11 @@ export const requestSecretTool = (sessionId: SessionId, sessions: SessionTools) 
           reason: input.reason,
           placeholder: input.placeholder ?? null,
           timeoutMs: seconds * 1000,
+          call: {
+            id: metaId(meta, "claudecode/toolUseId"),
+            arguments: input,
+            caller: metaId(meta, "ai.opencode/sessionID"),
+          },
         })
         .pipe(
           Effect.mapError(() =>

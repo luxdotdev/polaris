@@ -1,5 +1,11 @@
 /** Secret Requests (ADR 0089): one waiting for its value, and one already saved (`#preview/secret`). */
-import { ApprovalRequest, RequestId, TurnItem } from "@polaris/protocol";
+import {
+  ApprovalRequest,
+  RequestId,
+  type SessionId,
+  type TurnId,
+  TurnItem,
+} from "@polaris/protocol";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { ago, model, session, turn, view } from "./fixtures.ts";
 
@@ -75,5 +81,60 @@ export const secret = (): SessionModel => {
     ],
     pendingApprovals: [waiting],
     settledSecrets: [{ request: saved, outcome: "provided" }],
+  });
+};
+
+const pairRequest = (
+  on: { readonly sessionId: SessionId; readonly id: TurnId },
+  id: string,
+  title: string
+) =>
+  new ApprovalRequest({
+    id: RequestId.make(id),
+    sessionId: on.sessionId,
+    turnId: on.id,
+    kind: "secret",
+    title,
+    detail: null,
+    options: [],
+    openedAt: ago(10 * 60),
+  });
+
+/**
+ * Two secrets saved in one Turn, from a Daemon that names no call (ENG-1207): one card each,
+ * after its call, also after a resync (`#preview/secret-pair`).
+ */
+export const secretPair = (): SessionModel => {
+  const s = session("s-secret-pair", {
+    title: "Live rig sign-in",
+    state: "idle",
+    turnCount: 1,
+  });
+
+  const asked = turn(s.id, 1, "Set up the live rig's GitHub sign-in", "completed");
+  const clientId = pairRequest(asked, "secret-id", "GitHub OAuth app client ID (dev)");
+  const secret = pairRequest(asked, "secret-key", "GitHub OAuth app client secret (dev)");
+
+  return model({
+    session: s,
+    turns: [
+      view(asked, [
+        I.AssistantMessage.make({
+          id: "m1",
+          text: "The Account Server signs in with a GitHub OAuth app. I need its client ID and secret.",
+        }),
+        askFor("t1", clientId.title, SAVED),
+        askFor("t2", secret.title, SAVED),
+        I.AssistantMessage.make({
+          id: "m2",
+          text: "Both are saved. The rig reads them from their files; your own Daemon isn't touched.",
+        }),
+      ]),
+    ],
+    pendingApprovals: [],
+    settledSecrets: [
+      { request: clientId, outcome: "provided" },
+      { request: secret, outcome: "provided" },
+    ],
   });
 };

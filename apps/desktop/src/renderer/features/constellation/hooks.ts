@@ -22,6 +22,7 @@ import {
   type WorkerFacts,
   type Led,
   ledBy,
+  type ShownPick,
   shownOf,
 } from "./model/index.ts";
 import type { MessageAuthority } from "@polaris/protocol";
@@ -66,7 +67,7 @@ const leadRecord = (
   state: AppState,
   hostKey: string,
   leadSessionId: string,
-  picked: string | null
+  picked: ShownPick | null
 ): ConstellationRecord | null =>
   shownOf(ledRecords(state, hostKey, leadSessionId), picked)?.record ?? null;
 

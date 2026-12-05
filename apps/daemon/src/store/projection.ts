@@ -324,6 +324,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   ConstellationStarted: () => () => Effect.void,
   ConstellationStateChanged: () => () => Effect.void,
   LeadChanged: () => () => Effect.void,
+  LeadTargetChanged: () => () => Effect.void,
   LeadHandoverRequested: () => () => Effect.void,
   LeadHandoverCancelled: () => () => Effect.void,
   AttemptInterrupted: () => () => Effect.void,
@@ -351,6 +352,8 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   NotificationQueued: () => () => Effect.void,
   LeadNotified: () => () => Effect.void,
   OperatorMessageSent: () => () => Effect.void,
+  OperatorMessageHeld: () => () => Effect.void,
+  OperatorMessageRouted: () => () => Effect.void,
   OperatorMessageResolved: () => () => Effect.void,
   PeerMessage: () => () => Effect.void,
   LogbookNoted: () => () => Effect.void,
@@ -439,6 +442,14 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
         leftQueueRow(turn)(target),
       ]),
   TurnEnded: ({ turn }) => turnRow(turn),
+  InterruptRequested: (event) =>
+    sessionRow(event.sessionId, ({ sql, after }) =>
+      upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))
+    ),
+  InterruptUnconfirmed: (event) =>
+    sessionRow(event.sessionId, ({ sql, after }) =>
+      upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))
+    ),
   CheckpointRecorded: (event) =>
     sessionRow(event.sessionId, ({ sql, after }) =>
       upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))

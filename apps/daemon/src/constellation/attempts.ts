@@ -15,6 +15,7 @@ import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
 import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
@@ -82,6 +83,7 @@ const validateDraft = (d: GraphDecision, draft: Attempt) => {
     draft.revision !== 0 ||
     draft.claim !== null ||
     draft.claimRevision !== null ||
+    (draft.claimConstellationRevision ?? null) !== null ||
     draft.previousClaimHead !== null ||
     draft.endedAt !== null ||
     draft.mergedHead !== null ||
@@ -167,14 +169,15 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
 
   if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
 
-  if (d.findings.length === 0)
-    d.emit(
-      ConstellationEvent.cases.AttemptStarted.make({
-        ...d.fields(),
-        attempt: draft,
-        actor: d.actor(),
-      })
-    );
+  if (d.findings.length > 0) return;
+  d.emit(
+    ConstellationEvent.cases.AttemptStarted.make({
+      ...d.fields(),
+      attempt: draft,
+      actor: d.actor(),
+    })
+  );
+  routeHeld(d, draft);
 };
 
 export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) => {
@@ -351,17 +354,57 @@ const seesClaim = (attempt: Attempt, revision: number) =>
     revision >= attempt.claimRevision &&
     revision <= attempt.revision);
 
+/**
+ * A revision past the Attempt's own is the Constellation revision a tool result reported: it saw
+ * the current Claim when it is at or after the revision that recorded that Claim.
+ */
+const sawClaimInGraph = (graph: Constellation, attempt: Attempt, revision: number) => {
+  const recorded = attempt.claimConstellationRevision ?? null;
+
+  return (
+    attempt.state === "review" &&
+    recorded !== null &&
+    revision > attempt.revision &&
+    revision >= recorded &&
+    revision <= graph.revision
+  );
+};
+
+/** A Constellation revision from before the current Claim was recorded. */
+const beforeClaimInGraph = (attempt: Attempt, revision: number) =>
+  revision > attempt.revision && revision < (attempt.claimConstellationRevision ?? 0);
+
+const staleReviewFix = (attempt: Attempt, revision: number) => {
+  const review = `Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`;
+
+  if ((attempt.previousClaimHead ?? null) !== null)
+    return `Its head moved from ${attempt.previousClaimHead}. ${review}`;
+
+  return beforeClaimInGraph(attempt, revision)
+    ? `Constellation revision ${revision} is from before this Claim (recorded at ${attempt.claimConstellationRevision}). ${review}`
+    : review;
+};
+
 /** The Attempt a review acts on, when it is current and the reviewer saw its latest Claim. */
 export const reviewedAttempt = (d: Checks, command: GraphCommand<"Review">) => {
   const attempt = currentAttempt(d, command.attemptId);
 
-  if (attempt === undefined || seesClaim(attempt, command.revision)) return attempt;
+  if (
+    attempt === undefined ||
+    seesClaim(attempt, command.revision) ||
+    sawClaimInGraph(d.record.graph, attempt, command.revision)
+  )
+    return attempt;
 
-  if (attempt.claimRevision !== null && command.revision < attempt.claimRevision)
+  if (
+    attempt.state === "review" &&
+    attempt.claimRevision !== null &&
+    (command.revision < attempt.claimRevision || beforeClaimInGraph(attempt, command.revision))
+  )
     d.reject(
       "E-REVISION",
       `Attempt ${attempt.id}'s Claim changed at revision ${attempt.claimRevision}; it now claims ${attempt.claim?.head}`,
-      `Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`
+      staleReviewFix(attempt, command.revision)
     );
   else
     d.reject(
@@ -404,7 +447,7 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
     d.reject(
       "E-MERGED-HEAD",
       `Merged head ${mergedHead} differs from claimed head ${attempt.claim.head}`,
-      `Accept with mergedHead ${attempt.claim.head}, the claimed head; the Daemon merges it.`
+      `Accept with mergedHead ${attempt.claim.head} (or an unambiguous prefix of it), the claimed head; the Daemon merges it.`
     );
 };
 
@@ -571,8 +614,8 @@ const validateClaimHead = (
     )
       d.reject(
         "E-CLAIM-HEAD",
-        "The Claim does not match the Attempt branch and its current head",
-        `Claim the committed head on ${attempt.branch}.`
+        `The Claim names ${command.claim.branch} at ${command.claim.head}; ${attempt.branch} is at ${probe.head}`,
+        `Claim branch ${attempt.branch} with head ${probe.head} (or an unambiguous prefix of it) once it holds your work.`
       );
   }
 };

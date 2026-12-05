@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { Effect, Layer, Option } from "effect";
 import { TraceAvailability, TraceError, type SessionId, type TurnId } from "@polaris/protocol";
 import { InspectorTargets } from "./attach/registry.ts";
-import { ApprovalPolicy, WorkspaceTrust } from "../services.ts";
+import { ApprovalPolicy } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { launchInstrumentation } from "./instrumentation/runtime.ts";
 import { applicationProgram } from "./instrumentation/observation.ts";
@@ -44,7 +44,6 @@ export const traceRuntimeLayerAt = (filename: string | null, port = TRACE_PORT) 
       const instrumentationServices = {
         home: filename === null ? undefined : dirname(filename),
         settings: Option.getOrUndefined(settings),
-        trust: Option.getOrUndefined(yield* Effect.serviceOption(WorkspaceTrust)),
         events: Option.getOrUndefined(events),
       };
 

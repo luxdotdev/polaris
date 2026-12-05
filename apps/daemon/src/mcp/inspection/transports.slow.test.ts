@@ -82,17 +82,10 @@ for (const transport of ["http", "claude"] as const) {
                   expect(await names()).not.toContain("desktop_view");
                   expect(await names()).not.toContain("daemon_logs");
 
-                  if (transport === "claude") {
-                    expect(
-                      (await client.callTool({ name: "desktop_view", arguments: {} })).isError
-                    ).toBe(true);
-                  } else {
-                    await Promise.resolve(
-                      expect(
-                        client.callTool({ name: "desktop_view", arguments: {} })
-                      ).rejects.toThrow("no such tool")
-                    );
-                  }
+                  const hidden = await client.callTool({ name: "desktop_view", arguments: {} });
+
+                  expect(hidden.isError).toBe(true);
+                  expect(JSON.stringify(hidden.content)).toContain("E-NO-TOOL");
                 } finally {
                   await client.close();
                   await server.instance.close();

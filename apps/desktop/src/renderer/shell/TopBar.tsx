@@ -22,7 +22,7 @@ import { HostBarLabel, HostStateCaption } from "./HostState.tsx";
 import { isSlowLink } from "./hostCopy.ts";
 import { SummaryGlyph } from "./glyphs.tsx";
 import { useApp, useCommands, useNav, useSelection, useShellActions } from "./hooks.ts";
-import { HostMenu, WorkspaceChipMenu } from "./TopBarMenus.tsx";
+import { HostMenu, MISSING_WORKSPACE, WorkspaceChipMenu } from "./TopBarMenus.tsx";
 import { commandShortcut } from "../../shared/keymap.ts";
 
 /** ⌃N, only on the first ten chips (Chip takes no undefined shortcut). */
@@ -215,6 +215,16 @@ const HostLabel = ({ group }: { readonly group: BarHost }) => {
 const hiddenTitle = (path: string, open: boolean) =>
   `${path}\nHidden · shown while ${open ? "it's open" : "a session here needs you"}`;
 
+const chipTitle = (
+  workspace: BarHost["workspaces"][number]["workspace"],
+  hidden: boolean,
+  open: boolean
+) => {
+  if (workspace.missing) return `${workspace.path}\n${MISSING_WORKSPACE}`;
+
+  return hidden ? hiddenTitle(workspace.path, open) : workspace.path;
+};
+
 const WorkspaceBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
   const selection = useSelection();
   const { selectWorkspace } = useShellActions();
@@ -254,14 +264,15 @@ const WorkspaceBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
                 >
                   <WorkspaceChipMenu item={item} current={selected}>
                     <Chip
-                      title={item.hidden ? hiddenTitle(workspace.path, selected) : workspace.path}
+                      title={chipTitle(workspace, item.hidden, selected)}
                       // Pills on the ground; the open one is raised (DESIGN.md, Chrome redesign).
                       className={cn(
                         "h-[30px] rounded-full pr-3 pl-2.5",
                         selected && "bg-raised hover:bg-raised",
-                        dimmed(group.host) && "opacity-(--opacity-dimmed)"
+                        (dimmed(group.host) || workspace.missing) && "opacity-(--opacity-dimmed)"
                       )}
                       data-hidden={item.hidden ? "" : undefined}
+                      data-missing={workspace.missing ? "" : undefined}
                       selected={selected}
                       needsYou={summary.needsYou}
                       {...extra}
@@ -271,7 +282,10 @@ const WorkspaceBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
                       }
                     >
                       <span className="max-w-60 truncate">{workspace.name}</span>
-                      {item.hidden ? (
+                      {workspace.missing ? (
+                        <span className="text-caption text-text-subtle">folder not found</span>
+                      ) : null}
+                      {item.hidden && !workspace.missing ? (
                         <span className="text-caption text-text-subtle">hidden</span>
                       ) : null}
                     </Chip>

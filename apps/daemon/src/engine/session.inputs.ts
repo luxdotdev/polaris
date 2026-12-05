@@ -70,13 +70,17 @@ export const eventSchemas = {
       takesAttachments: Schema.Boolean,
     })
   ),
-  "turn.interrupt": Nothing,
+  /** `RecallSteer`: it commits nothing; the reactor asks the Harness what became of the steer. */
+  "turn.recall": Nothing,
+  /** `force`: restart the shared Harness server of a Turn whose Stop went unconfirmed. */
+  "turn.interrupt": standard(Schema.Struct({ force: Schema.Boolean, ...At })),
   "background.stop": standard(
     Schema.Struct({
       taskIds: Schema.NullOr(Schema.Array(Schema.String)),
       canStop: Schema.Boolean,
     })
   ),
+  "subagent.stop": standard(Schema.Struct({ subagentId: SubagentId, canStop: Schema.Boolean })),
   "command.background": standard(
     Schema.Struct({
       itemId: Schema.NullOr(Schema.String),
@@ -174,10 +178,18 @@ export const eventSchemas = {
         Schema.NullOr(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String) }))
       ),
       barred: Schema.optionalKey(Barred),
+      /** The Harness already recorded an Error item in this Turn, so a failure adds none. */
+      errorRecorded: Schema.optionalKey(Schema.Boolean),
       ...At,
     })
   ),
-  "harness.exited": standard(Schema.Struct({ error: Schema.NullOr(Schema.String), ...At })),
+  "harness.exited": standard(
+    Schema.Struct({
+      error: Schema.NullOr(Schema.String),
+      errorRecorded: Schema.optionalKey(Schema.Boolean),
+      ...At,
+    })
+  ),
   "harness.resumed": Nothing,
   "terminal.closed": standard(Schema.Struct(At)),
   "idle.timeout": standard(
@@ -190,11 +202,23 @@ export const eventSchemas = {
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
   "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
   "turn.interruptUnattended": standard(Schema.Struct(At)),
+  /**
+   * The Stop of `turnId` asked at `requestedAt` got no answer (`session.interrupt.ts`). `stopped`:
+   * closing the Harness ends its work, or a forced restart just did; false leaves the Turn working.
+   */
+  "turn.interruptExpired": standard(
+    Schema.Struct({
+      turnId: TurnId,
+      requestedAt: Schema.String,
+      stopped: Schema.Boolean,
+      ...At,
+    })
+  ),
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),
       /** What stopped the Daemon, for copy and reasons only; `cause` decides. Defaults to `cause`. */
-      stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade"])),
+      stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade", "harness-restart"])),
       ...At,
     })
   ),
@@ -256,7 +280,15 @@ export const normalizedInput = (input: SessionInput, at: string) => {
   if (input.type === "turns.accept")
     return { ...input, userTurnNumber: input.userTurnNumber ?? null };
 
+  if (input.type === "harness.exited")
+    return { ...input, errorRecorded: input.errorRecorded ?? false };
+
   return input.type === "harness.turnEnded"
-    ? { ...input, limit: input.limit ?? null, barred: input.barred ?? [] }
+    ? {
+        ...input,
+        limit: input.limit ?? null,
+        barred: input.barred ?? [],
+        errorRecorded: input.errorRecorded ?? false,
+      }
     : input;
 };

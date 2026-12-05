@@ -317,7 +317,7 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
                 deliveries++;
               }),
             canSteer: () => Effect.succeed(true),
-            steer: () => Effect.void,
+            steer: () => Effect.succeed(true),
             retire: () => Effect.void,
             interrupt: () => Effect.void,
           });
@@ -691,7 +691,7 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
                   runs++;
                 }),
               canSteer: () => Effect.succeed(true),
-              steer: () => Effect.void,
+              steer: () => Effect.succeed(true),
               retire: () => Effect.void,
               interrupt: () => Effect.void,
             })

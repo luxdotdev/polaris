@@ -192,3 +192,16 @@ export const sharedDraft = (hostKey: string) =>
     end: 412,
     code: 'document.addEventListener("keydown", …',
   });
+
+/** The shared session with the viewer's own Turn queued last, for ↑'s recall (ENG-1134). */
+export const sharedRecall = (): SessionModel => {
+  const m = shared();
+
+  return {
+    ...m,
+    queuedTurns: [
+      ...(m.queuedTurns ?? []),
+      queued("q3", OWNER, "Then add the compact density to all four", 0),
+    ],
+  };
+};

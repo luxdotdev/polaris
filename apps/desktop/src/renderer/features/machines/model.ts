@@ -34,6 +34,8 @@ export interface CardModel {
   readonly body: string;
   /** The command or stderr line, in a well. */
   readonly detail: string | null;
+  /** The detail is raw evidence, not a step: it waits behind Details. */
+  readonly folded?: boolean;
   /** At most one fix. A changed host key never gets one. */
   readonly fix: CardButton | null;
   readonly secondary: CardButton | null;
@@ -110,14 +112,18 @@ const connectionCard = (machine: MachineView): CardModel | null => {
         { label: "Open in terminal", action: "open-ssh" }
       );
     case "daemon-not-running":
-      return card(
-        failure.reason,
-        `The daemon on ${label} isn't running`,
-        "Its agent sessions are kept and resume once it starts.",
-        detail,
-        { label: "Start daemon", action: "start-daemon" },
-        RETRY
-      );
+      return {
+        ...card(
+          failure.reason,
+          `The daemon on ${label} isn't running`,
+          "Its agent sessions are kept and resume once it starts.",
+          detail,
+          { label: "Start daemon", action: "start-daemon" },
+          RETRY
+        ),
+        // A remote Host's detail is the bridge's raw line; this Mac's is its log tail, kept open.
+        folded: machine.kind !== "local",
+      };
     case "daemon-untrusted":
       return card(
         failure.reason,

@@ -1,15 +1,18 @@
 /**
  * Settings → Usage (DESIGN.md, SR-05): Plan limits and Tokens over 7 / 30 / 90 days as in 0.5.0
- * (`UsageTokens.tsx`), then By constellation (`UsageByConstellation.tsx`).
+ * (`UsageTokens.tsx`), then By host (`UsageByHost.tsx`) and By constellation
+ * (`UsageByConstellation.tsx`). With two Hosts or more, the scope pill narrows it all to one Host.
  */
 import { cn, Dither, hueVar, InstrumentCard, SettingsPage, Tile } from "@polaris/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
 import { useRunningHarnesses } from "../../harness/index.ts";
+import { byHost, chosenHost, scopeOf } from "../model/byHost.ts";
 import { type LimitRow, type LimitWindow, limitRows, METER_CELLS } from "../model/planLimits.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { pricedEstimate, type RangeDays, usageSummary } from "../model/usage.ts";
 import { UsageByConstellation } from "./UsageByConstellation.tsx";
+import { HostFilter, UsageByHost } from "./UsageByHost.tsx";
 import { CARD_CAPTION, TokensCard } from "./UsageTokens.tsx";
 import { useUsage } from "./useUsage.ts";
 
@@ -173,35 +176,53 @@ const ScreenGlyph = () => (
 
 export const UsagePage = () => {
   const [days, setDays] = useState<RangeDays>(30);
+  const [host, setHost] = useState<string | null>(null);
   const data = useUsage(days);
   const now = useNow();
   const running = useRunningHarnesses();
   const info = sectionInfo("usage");
-  const summary = usageSummary({ buckets: data.buckets, days, now, estimate: pricedEstimate });
+  const chosen = chosenHost(data.hosts, host);
+  const scope = chosen === null ? data : scopeOf(data.hosts, chosen);
+  const summary = usageSummary({ buckets: scope.buckets, days, now, estimate: pricedEstimate });
+  const several = data.hosts.length > 1;
+
+  const hostRows = useMemo(
+    () => (several ? byHost({ hosts: data.hosts, days, now, estimate: pricedEstimate }) : []),
+    [several, data.hosts, days, now]
+  );
 
   return (
     <SettingsPage
       title={info.title}
       blurb="Tokens from every harness on every host, read from their own logs."
-      scope="All hosts"
+      scope={
+        several ? (
+          <HostFilter hosts={data.hosts.map((h) => h.key)} value={chosen} onChange={setHost} />
+        ) : (
+          "All hosts"
+        )
+      }
       scopeIcon={<ScreenGlyph />}
     >
       {data.hostCount === 0 ? (
         <p className="text-caption text-text-subtle">No connected host reports usage yet.</p>
       ) : (
         <>
-          <PlanLimits rows={limitRows(data.limits, now, running)} harnesses={summary.harnesses} />
+          <PlanLimits rows={limitRows(scope.limits, now, running)} harnesses={summary.harnesses} />
           <TokensCard
             summary={summary}
             now={now}
-            hostCount={data.hostCount}
-            indexing={data.indexing}
+            hostCount={scope.hostCount}
+            indexing={scope.indexing}
             days={days}
             onDays={setDays}
           />
+          {several ? (
+            <UsageByHost rows={hostRows} days={days} chosen={chosen} onChoose={setHost} />
+          ) : null}
           {summary.tokens === 0 ? null : (
             <UsageByConstellation
-              buckets={data.buckets}
+              buckets={scope.buckets}
               now={now}
               estimate={pricedEstimate}
               days={days}

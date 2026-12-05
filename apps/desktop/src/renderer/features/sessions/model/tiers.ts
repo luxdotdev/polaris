@@ -33,11 +33,14 @@ const BUSY_WORKERS: ReadonlySet<WorkerState> = new Set([
   "waiting-background",
 ]);
 
-/** A session's tier; an Idle one still waiting on background tasks counts as working. */
-export const tierOf = (entry: SessionEntry): Tier => {
+/**
+ * A session's tier; an Idle one still waiting on background tasks counts as working. One
+ * dismissed from Needs You on this Mac (`quiet`) leaves that tier, as it leaves the counts (N1).
+ */
+export const tierOf = (entry: SessionEntry, quiet = false): Tier => {
   const { state } = entry.session;
 
-  if (needsYou(entry) || WAITING_ON_YOU.has(state)) return "needs-you";
+  if (!quiet && (needsYou(entry) || WAITING_ON_YOU.has(state))) return "needs-you";
 
   if (RUNNING.has(state) || waitingOn(entry.session).length > 0) return "working";
 

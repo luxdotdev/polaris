@@ -22,6 +22,10 @@ export const Capability = Schema.Literals([
   "constellation.navigator",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
+  /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
+  "constellation.retarget",
+  /** `OperatorMessageHeld` and `OperatorMessageRouted`: a message held for a Task's next Attempt. */
+  "constellation.held-messages",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",
@@ -60,6 +64,8 @@ export const Capability = Schema.Literals([
   "traces.skill",
   /** `host.restartPreview` and `host.prepareRestart`: Restart daemon's confirm and clean stop (ADR 0087). */
   "host.restart",
+  /** `host.diagnostics.export`: Settings → Hosts' Export diagnostics (ENG-1133). */
+  "host.diagnostics",
   /** `remoteAccess.status`, `remoteAccess.enable` and `remoteAccess.disable` (Tailscale, ADR 0076). */
   "remote-access",
   /** `relayRoute.*` and `devices.*`: the Relay route and Linked Devices (ADR 0080, 0082). */
@@ -124,6 +130,8 @@ export const Capability = Schema.Literals([
   "session.steer",
   /** `Steer.attachments`, and the steer's `UserMessage.attachments` (ENG-662). */
   "session.steer-attachments",
+  /** The `RecallSteer` command and `dispatch`'s `recall` answer (ENG-1135). */
+  "session.recall-steer",
   "session.fork",
   /** The `SetModel` command. */
   "session.set-model",
@@ -158,6 +166,10 @@ export const Capability = Schema.Literals([
   "session.background-command",
   /** `SessionBackgroundCommandFailed`: a `BackgroundCommand` the Harness couldn't carry out. */
   "session.background-command-failed",
+  /** The `StopSubagent` command, and `HarnessModels.stopsSubagents`. */
+  "session.stop-subagent",
+  /** `InterruptRequested`: Stop is recorded when asked, on `Turn.interruptRequestedAt` (ENG-1131). */
+  "session.interrupt-requested",
   /** `SessionCompacted` and `AgentSession.lastCompaction`; `ContextUsage`'s breakdown fields need nothing. */
   "session.compaction",
   /** `SessionNotified`: an agent's notification for the user (MCP `notify`). */

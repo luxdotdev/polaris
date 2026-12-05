@@ -1,7 +1,7 @@
 /** What a Polaris tool row opens to: the call's well, a refusal's fix, the raw call. */
 import { JsonText } from "../json.tsx";
 import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon, SeverityBadge } from "@polaris/ui";
-import { useOpenSession } from "./target.ts";
+import { useOpenSession, useSessionTitle, useWorkspaceNames } from "./target.ts";
 import type {
   CheckMark,
   FieldRow,
@@ -32,6 +32,18 @@ const segmentClass = (segment: Segment) =>
     segment.tone === "faint" && "text-text-faint"
   );
 
+/** A segment's text; a session or Workspaces it names read by name where the Host knows them. */
+const SegmentText = ({ segment }: { readonly segment: Segment }) => {
+  const title = useSessionTitle(segment.session);
+  const workspaces = useWorkspaceNames(segment.workspaces);
+
+  if (title !== null) return <span className="truncate">{title}</span>;
+
+  if (workspaces !== null) return <span className="truncate">{workspaces} set</span>;
+
+  return <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>;
+};
+
 export const Segments = ({
   segments,
   className,
@@ -45,7 +57,7 @@ export const Segments = ({
         <span key={i} className="flex min-w-0 items-center gap-1.5">
           {segment.hue === undefined ? null : <HueDot kind={segment.hue} />}
           {segment.severity === undefined ? (
-            <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>
+            <SegmentText segment={segment} />
           ) : (
             <SeverityBadge severity={segment.severity} />
           )}
@@ -154,17 +166,17 @@ const Turns = ({ well }: { readonly well: Extract<Well, { kind: "turns" }> }) =>
 /** A session the row names: a link to it when the row sits in a session, else its title. */
 const SessionName = ({ session }: { readonly session: NonNullable<HistoryRow["session"]> }) => {
   const open = useOpenSession();
+  const title = useSessionTitle(session.id) ?? session.title ?? "Untitled";
 
-  if (open === null) return <span className="text-text-default truncate">{session.title}</span>;
+  if (open === null) return <span className="text-text-default truncate">{title}</span>;
 
   return (
     <button
       type="button"
-      title={session.id}
       onClick={() => open(session.id)}
       className="text-text-strong decoration-text-faint hover:decoration-text-subtle min-w-0 cursor-pointer truncate underline underline-offset-2"
     >
-      {session.title}
+      {title}
     </button>
   );
 };

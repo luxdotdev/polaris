@@ -1,0 +1,96 @@
+/**
+ * Stop on a working Subagent (ENG-1142), where the Host and the session's Harness can stop one
+ * while its Turn goes on. The Subagent tab says why not elsewhere; the transcript card stays quiet.
+ */
+import type { SubagentId } from "@polaris/protocol";
+import { cn, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
+import { useApp } from "../../../shell/hooks.ts";
+import { hostTextOf } from "../../../store/hostKinds.ts";
+import { useHarnessModels } from "../../harness/index.ts";
+import { stopSubagent } from "../dispatch.ts";
+import { hasCapability, useHost } from "../hooks.ts";
+import { harnessName } from "../model/polarisTools/words.ts";
+import type { SessionTarget } from "./polarisTool/target.ts";
+
+/** Whether Stop works here; else why not, or null while the Harness's answer is pending. */
+export type StopAbility =
+  | { readonly can: true }
+  | { readonly can: false; readonly reason: string | null };
+
+export const useSubagentStop = ({ hostKey, sessionId }: SessionTarget): StopAbility => {
+  const host = useHost(hostKey);
+  const harness = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.harness);
+  const hostCan = hasCapability(host, "session.stop-subagent");
+  const listing = useHarnessModels(hostKey, harness ?? "", harness !== undefined && hostCan);
+
+  if (harness === undefined) return { can: false, reason: null };
+
+  if (!hostCan)
+    return {
+      can: false,
+      reason: `Polaris on ${hostTextOf(hostKey)} is too old to stop one subagent.`,
+    };
+
+  if (listing.loading) return { can: false, reason: null };
+
+  return listing.stopsSubagents === true
+    ? { can: true }
+    : { can: false, reason: `${harnessName(harness)} can't stop one subagent.` };
+};
+
+const BUTTON =
+  "text-caption text-text-subtle hover:text-text-strong relative z-10 shrink-0 cursor-default rounded-full px-1.5 py-0.5";
+
+/**
+ * Stop for one working Subagent. `explain` shows it unavailable with the reason where it can't
+ * (Output's Subagent tab); without it, nothing shows there (the transcript card).
+ */
+export const StopSubagent = ({
+  target,
+  subagentId,
+  label,
+  explain = false,
+  className,
+}: {
+  readonly target: SessionTarget;
+  readonly subagentId: SubagentId;
+  /** Its agent type, for the accessible name. */
+  readonly label: string;
+  readonly explain?: boolean;
+  readonly className?: string;
+}) => {
+  const ability = useSubagentStop(target);
+
+  if (ability.can)
+    return (
+      <button
+        type="button"
+        onClick={() => void stopSubagent(target.hostKey, target.sessionId, subagentId)}
+        aria-label={`Stop ${label}`}
+        data-testid="subagent-stop"
+        className={cn(BUTTON, className)}
+      >
+        Stop
+      </button>
+    );
+
+  if (!explain || ability.reason === null) return null;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {/* aria-disabled, not disabled: it keeps focus and hover, so the reason shows. */}
+        <button
+          type="button"
+          aria-disabled="true"
+          aria-label={`Stop ${label}: ${ability.reason}`}
+          data-testid="subagent-stop-unable"
+          className={cn(BUTTON, "text-text-faint hover:text-text-faint", className)}
+        >
+          Stop
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{ability.reason}</TooltipContent>
+    </Tooltip>
+  );
+};

@@ -10,9 +10,8 @@ import { PredictionOutcomes, outcomeLogPath } from "./prediction/outcomes.ts";
 import { predictionRestraints } from "../shared/predictionPlacement.ts";
 import { createPredictionBridge } from "./prediction/bridge.ts";
 /**
- * The Electron main process: the Client runtime (`@polaris/client`'s
- * HostRegistry on Effect), the typed IPC bridge, the menu and the window.
- *
+ * The Electron main process: the Client runtime (`@polaris/client`'s HostRegistry on Effect),
+ * the typed IPC bridge, the menu and the window. Environment:
  *   POLARIS_DESKTOP_USER_DATA=<dir>   settings and caches go here (tests, benchmarks)
  *   POLARIS_DESKTOP_HIDDEN=1          never show the window (smoke tests, benchmarks)
  *   POLARIS_DESKTOP_SCRIPTED=1        no system Daemon; only explicit temporary local sockets/homes
@@ -75,6 +74,7 @@ import {
   rendererCrashEntry,
   watchWindowCrashes,
 } from "./crashes/index.ts";
+import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
 import { registerLanguageIpc } from "./ipc/languages.ts";
@@ -669,6 +669,7 @@ const start = async () => {
       predictionPlacement,
       predictionBridge,
       chooseFolder,
+      diagnostics: diagnosticsSaver(),
       settings: () => settings,
       cache,
       prices: openPrices(app.getPath("userData")),

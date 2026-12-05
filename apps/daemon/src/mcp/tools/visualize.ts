@@ -8,6 +8,7 @@ import {
   validateVisualization,
 } from "@polaris/visualization";
 import { Effect, Schema } from "effect";
+import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import type { VisualizationLog } from "../tokens.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
 
@@ -31,11 +32,15 @@ const refused = (findings: ReadonlyArray<ConstellationFinding>): McpToolResult =
 const problemFinding = (problem: VisualizationProblem) =>
   finding(`E-VISUAL-${problem.rule.toUpperCase()}`, problem.message, problem.fix);
 
-const INPUT = finding(
-  "E-INPUT",
-  "Invalid input for visualize",
-  "Send title and html as strings, and replaces only as an id an earlier visualize call returned."
-);
+const input = (error: Schema.SchemaError, value: Schema.Json) => {
+  const { message, fix } = describeInputError("visualize", error, value);
+
+  return finding(
+    "E-INPUT",
+    message,
+    `${fix} replaces is only an id an earlier visualize call returned.`
+  );
+};
 
 const UNKNOWN_REPLACES = (id: string) =>
   finding(
@@ -92,11 +97,11 @@ export const visualizeTool = (sessionId: SessionId, log: VisualizationLog): Boun
     inputSchema: jsonSchema(VisualizeInput),
     // It only shows the user a page: nothing in the Workspace or beyond the Host changes.
     annotations: { readOnlyHint: true, openWorldHint: false },
-    call: (input) =>
+    call: (value) =>
       Effect.runPromise(
-        Schema.decodeUnknownEffect(VisualizeInput)(input, { onExcessProperty: "error" }).pipe(
+        Schema.decodeUnknownEffect(VisualizeInput)(value, inputDecodeOptions).pipe(
           Effect.matchEffect({
-            onFailure: () => Effect.succeed(refused([INPUT])),
+            onFailure: (error) => Effect.succeed(refused([input(error, value)])),
             onSuccess: show,
           })
         )

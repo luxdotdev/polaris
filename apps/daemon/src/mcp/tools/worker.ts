@@ -6,6 +6,7 @@ import {
 } from "@polaris/protocol";
 import { Clock, Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
+import { ClaimInput, claimOf, nestedClaim } from "./claimInput.ts";
 import type { toolFactory, BoundTool } from "./shared.ts";
 
 const C = ConstellationCommand.cases;
@@ -111,18 +112,19 @@ export const workerTools = (
   ),
   define(
     "claim",
-    "Submit branch, head, commits, check receipts, unfinished work, follow-ups, questions, Area exceptions, decisions and summary. In review, a clean changed branch head can be claimed again on the same Attempt; it supersedes the earlier Claim and requires fresh review. Identical still-open questions may be repeated with the same id, recipient, text and blocking value; answered or changed questions need a new id.",
-    Schema.Struct({ claim: C.WorkerClaim.fields.claim }),
+    "Submit your Attempt's report for review: branch, head (the full SHA or an unambiguous prefix; an ambiguous one is refused naming its commits), commits, receipts, notDone, followups, questions, outsideArea, decisions and summary, all at the top level. A receipt is { label, hostId, sessionId, turnId, itemId } for a command the Daemon recorded, or { label, text } for one you report. In review, a clean changed branch head can be claimed again on the same Attempt; it supersedes the earlier Claim and requires fresh review. Identical still-open questions may be repeated with the same id, recipient, text and blocking value; answered or changed questions need a new id.",
+    ClaimInput,
     (input) =>
       submit(
         C.WorkerClaim.make({
-          ...input,
+          claim: claimOf(input),
           constellationId: bound.constellationId,
           attemptId: bound.attemptId,
         })
       ),
     {
       mutates: true,
+      misuse: nestedClaim,
       summary: "Claim recorded for review.",
       next: "Await the Lead’s review; a send-back creates a new Attempt.",
     }

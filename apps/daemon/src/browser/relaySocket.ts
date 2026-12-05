@@ -29,6 +29,7 @@ import {
 } from "effect";
 import type { BrowserStreamRefused } from "./hosting.ts";
 import { RememberedTab } from "./relayStore.ts";
+import { ReplEvaluate } from "./replEvaluate.ts";
 
 /** Close codes the relay sends (RFC 6455 §7.4.1). */
 export const CLOSE_NORMAL = 1000;
@@ -89,6 +90,7 @@ export class RelaySocket {
   private fiber: Fiber.Fiber<void, never> | null = null;
   private done = false;
   private readonly drained = Latch.makeUnsafe(true);
+  readonly repl = new ReplEvaluate();
   readonly toDesktop = Effect.runSync(
     Queue.make<Uint8Array, Cause.Done>({
       capacity: RELAY_MAX_QUEUED_MESSAGES,
@@ -123,7 +125,8 @@ export class RelaySocket {
       return;
     }
 
-    const message = parseCdpMessage(data);
+    const parsed = parseCdpMessage(data);
+    const message = parsed === null ? null : this.repl.outgoing(parsed);
 
     if (message === null) {
       this.socket.send(JSON.stringify(errorReply(null, "Message must be a CDP message")));
@@ -196,7 +199,8 @@ export class RelaySocket {
     this.end();
   }
 
-  private forward(message: CdpMessage): void {
+  /** Toward the Desktop App: the agent's command, or the relay's own. */
+  forward(message: CdpMessage): void {
     if (!Queue.offerUnsafe(this.toDesktop, encodeCdpMessage(message)))
       this.close(CLOSE_TOO_LARGE, "input buffer full");
   }
@@ -222,8 +226,12 @@ export class RelaySocket {
 
 /** A message from the Desktop App: the relay's own, or the agent's. */
 const deliver = (socket: RelaySocket, message: CdpMessage): Effect.Effect<void> => {
-  if (message.method === undefined || !message.method.startsWith("Polaris."))
-    return socket.sendToAgent(message);
+  if (message.method === undefined || !message.method.startsWith("Polaris.")) {
+    const { toAgent, toDesktop } = socket.repl.incoming(message);
+    toDesktop.forEach((command) => socket.forward(command));
+
+    return toAgent === null ? Effect.void : socket.sendToAgent(toAgent);
+  }
 
   if (message.method !== "Polaris.tabs") return Effect.void;
   const report = decodeTabsReport(message.params);

@@ -103,7 +103,7 @@ export { failedText, neutralFailure } from "./failure.ts";
 
 export * from "./copy.ts";
 
-export { isLive, isWorking, ledBy, type Led, shownOf } from "./leading.ts";
+export { isLive, isWorking, ledBy, type Led, type ShownPick, shownOf } from "./leading.ts";
 
 export {
   clampRound,

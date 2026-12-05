@@ -17,6 +17,7 @@ import {
 import { finishingGit } from "../git/interrupt.ts";
 import type { ServiceError } from "../services.ts";
 import type { ReadModel, SessionRecord } from "../store/model.ts";
+import { isDirectoryMissing, refreshWorkspacePresence } from "../workspaces/presence.ts";
 import { EngineRuntime } from "./runtime.ts";
 
 /** The Turns each session's Forks started from, which survive compaction. */
@@ -83,10 +84,19 @@ const make = (rt: EngineRuntime["Service"]): CheckpointPruning["Service"] => {
     });
 
   /**
-   * Every git Workspace with all its sessions. An Archived session's `updatedAt`
-   * stands in for when it was Archived: a later change (a rename) only postpones its pruning.
+   * Every git Workspace whose directory is there, with all its sessions. An Archived session's
+   * `updatedAt` stands in for when it was Archived: a later change (a rename) only postpones its pruning.
    */
   const targets = Effect.gen(function* () {
+    const missing = yield* refreshWorkspacePresence(
+      store,
+      [...(yield* store.model).workspaces.values()].filter((w) => w.isGitRepo)
+    );
+
+    if (missing.size > 0) {
+      yield* Effect.logInfo(`checkpoint sweep skips ${missing.size} missing Workspaces`);
+    }
+
     const model = yield* store.model;
     const pinned = forkedTurns(model);
     const reviewed = underReview(model);
@@ -108,7 +118,7 @@ const make = (rt: EngineRuntime["Service"]): CheckpointPruning["Service"] => {
     const found: Array<SweepTarget> = [];
 
     for (const workspace of model.workspaces.values()) {
-      if (!workspace.isGitRepo) continue;
+      if (!workspace.isGitRepo || missing.has(workspace.id)) continue;
 
       const sessions = yield* Effect.forEach(
         swept.filter((r) => r.session.workspaceId === workspace.id),
@@ -140,6 +150,7 @@ const make = (rt: EngineRuntime["Service"]): CheckpointPruning["Service"] => {
 
   const onArchived = (record: SessionRecord, workspace: Workspace, model: ReadModel) =>
     Effect.gen(function* () {
+      if ((yield* refreshWorkspacePresence(store, [workspace])).has(workspace.id)) return;
       yield* dropCommitted(workspace.path, record.session.id);
 
       if (underReview(model).has(record.session.id)) return;
@@ -160,20 +171,25 @@ const make = (rt: EngineRuntime["Service"]): CheckpointPruning["Service"] => {
       );
     });
 
+  // A removed Workspace whose directory is gone has no refs left to drop.
   const onWorkspaceRemoved = (workspace: Workspace, sessionIds: ReadonlyArray<SessionId>) =>
-    Effect.forEach(
-      sessionIds,
-      (sessionId) =>
-        finishingGit({
-          try: () => dropSessionCheckpoints(workspace.path, sessionId),
-          catch: describeError,
-        }).pipe(
-          Effect.catch((message) =>
-            Effect.logWarning(`dropping checkpoints of ${sessionId}: ${message}`)
-          ),
-          Effect.andThen(dropCommitted(workspace.path, sessionId))
-        ),
-      { discard: true }
+    Effect.flatMap(isDirectoryMissing(workspace.path), (missing) =>
+      missing
+        ? Effect.void
+        : Effect.forEach(
+            sessionIds,
+            (sessionId) =>
+              finishingGit({
+                try: () => dropSessionCheckpoints(workspace.path, sessionId),
+                catch: describeError,
+              }).pipe(
+                Effect.catch((message) =>
+                  Effect.logWarning(`dropping checkpoints of ${sessionId}: ${message}`)
+                ),
+                Effect.andThen(dropCommitted(workspace.path, sessionId))
+              ),
+            { discard: true }
+          )
     );
 
   const interval = rt.config.checkpointSweepInterval;

@@ -143,7 +143,8 @@ export const runLease = async (args: ReadonlyArray<string>): Promise<number> => 
       child.kill("SIGTERM");
     }
 
-    console.error(`polaris lease: ${String(error)}`);
+    // A refusal's message is the Daemon's own words (ENG-1079).
+    console.error(`polaris lease: ${error instanceof Error ? error.message : String(error)}`);
 
     const code = await exited;
 

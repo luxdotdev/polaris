@@ -1,14 +1,12 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile, copyFile, chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect, Option, Stream, Predicate } from "effect";
-import { HostId, SessionId, TraceAvailability } from "@polaris/protocol";
+import { SessionId, TraceAvailability } from "@polaris/protocol";
 import { awaitReady, connect, launchDaemon } from "../../../../../packages/bench/src/daemon.ts";
 import { registerWorkspace, startSession } from "../../../../../packages/bench/src/drive.ts";
-import { changeTrust } from "../../constellation/setup/trust.testing.ts";
 import { executableOf } from "../../platform/executable.ts";
-import { EventStore } from "../../store/EventStore.ts";
 
-/** Disposable built-binary smoke; the only Trust record belongs to its new scratch Workspace. */
+/** Disposable built-binary smoke in a new scratch Workspace, which has no Trust (ADR 0124). */
 export const packagedInstrumentationSmoke = async (binary: string) => {
   if (process.env.POLARIS_LEASE_HELD !== "bench")
     throw new Error("Run this smoke under lease bench");
@@ -70,13 +68,6 @@ export const packagedInstrumentationSmoke = async (binary: string) => {
           const rpc = client.connection.client;
           const workspaceId = yield* registerWorkspace(client, checkout, "P3 packaged smoke");
 
-          const hostId = HostId.make(
-            (yield* Effect.promise(() => readFile(join(home, "host-id"), "utf8"))).trim()
-          );
-
-          yield* changeTrust(home, hostId, workspaceId, "trust").pipe(
-            Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite")))
-          );
           yield* rpc["traces.setSettings"]({
             workspaceId,
             settings: { autoInstrument: "node", forwarding: false },

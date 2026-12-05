@@ -4,6 +4,8 @@ import {
   ConstellationRpcs,
   ConstellationTransferError,
   ConstellationTransferRpcs,
+  DiagnosticsError,
+  DiagnosticsRpcs,
   ExtensionRpcs,
   HostStatsRpcs,
   LinkedDeviceRpcs,
@@ -158,6 +160,11 @@ const remoteAccessDefaults = RemoteAccessRpcs.toLayer({
   "remoteAccess.disable": () => Effect.flatMap(RemoteAccessControl, (control) => control.disable),
 });
 
+const diagnosticsDefaults = DiagnosticsRpcs.toLayer({
+  "host.diagnostics.export": () =>
+    Effect.fail(new DiagnosticsError({ message: notYet("Export diagnostics") })),
+});
+
 const restartDefaults = RestartRpcs.toLayer({
   "host.restartPreview": () => Effect.fail(new RestartError({ message: notYet("Restart") })),
   "host.prepareRestart": () => Effect.fail(new RestartError({ message: notYet("Restart") })),
@@ -269,6 +276,7 @@ export const hostDefaults = (options: DefaultOptions) =>
     extensionDefaults(options),
     remoteAccessDefaults,
     restartDefaults,
+    diagnosticsDefaults,
     linkedDeviceDefaults,
     remoteAgentDefaults,
     presenceDefaults,
