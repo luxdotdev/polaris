@@ -2,8 +2,9 @@ import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { type AttemptId, ConstellationId, type SessionId } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { McpBinding } from "./binding.ts";
+import { type AttemptRevocation, Revocation, type SessionRevocation } from "./revocation.ts";
 
 export class McpTokenError extends Schema.TaggedError<McpTokenError>()("McpTokenError", {
   message: Schema.String,
@@ -20,6 +21,12 @@ const decodeRows = Schema.decodeUnknownSync(
 );
 
 const decodeBinding = Schema.decodeUnknownOption(Schema.fromJsonString(McpBinding));
+
+const RevokedRow = Schema.Struct({ reason: Schema.NullOr(Schema.String) });
+
+const decodeRevokedRow = Schema.decodeUnknownOption(RevokedRow);
+
+const decodeRevocation = Schema.decodeUnknownOption(Revocation);
 
 /** Which Visualization ids each Agent Session's `visualize` calls returned. */
 export interface VisualizationLog {
@@ -42,6 +49,17 @@ export class McpTokens extends Context.Service<
   {
     readonly issue: (binding: McpBinding) => Effect.Effect<string, McpTokenError>;
     readonly authenticate: (token: string) => Effect.Effect<McpBinding | null, McpTokenError>;
+    /** Why a known token's binding closed; null for a live or unknown token. */
+    readonly revocation: (token: string) => Effect.Effect<Revocation | null, McpTokenError>;
+    /**
+     * Move the session's closed Worker bindings in this Constellation onto its new Attempt, so a
+     * sent-back worker's next Attempt answers on the URL it already holds (ENG-1149).
+     */
+    readonly continueWorker: (
+      sessionId: SessionId,
+      constellationId: ConstellationId,
+      attemptId: AttemptId
+    ) => Effect.Effect<void, McpTokenError>;
     /** Revoke the Constellation's worker bindings (on archive). */
     readonly revokeWorkers: (id: ConstellationId) => Effect.Effect<void, McpTokenError>;
     /** Rebind its Lead and Plain bindings as `Lead` with a fresh `next` id to start under. */
@@ -51,8 +69,14 @@ export class McpTokens extends Context.Service<
       sessionId: SessionId,
       id: ConstellationId
     ) => Effect.Effect<void, McpTokenError>;
-    readonly revokeSession: (sessionId: SessionId) => Effect.Effect<void, McpTokenError>;
-    readonly revokeAttempt: (attemptId: AttemptId) => Effect.Effect<void, McpTokenError>;
+    readonly revokeSession: (
+      sessionId: SessionId,
+      reason?: SessionRevocation
+    ) => Effect.Effect<void, McpTokenError>;
+    readonly revokeAttempt: (
+      attemptId: AttemptId,
+      reason?: AttemptRevocation
+    ) => Effect.Effect<void, McpTokenError>;
     /** The Visualizations `visualize` showed, by session, so `replaces` outlives a restart. */
     readonly visualizations: VisualizationLog;
     /** The port the Host's MCP listener last bound, so the next Daemon can keep its URLs (ADR 0121). */
@@ -80,6 +104,14 @@ export class McpTokens extends Context.Service<
         hash TEXT PRIMARY KEY, session_id TEXT NOT NULL, constellation_id TEXT NOT NULL, attempt_id TEXT,
         binding TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
       )`);
+
+        if (
+          !db
+            .query("SELECT name FROM pragma_table_info('mcp_bindings')")
+            .all()
+            .some((column) => Predicate.hasProperty(column, "name") && column.name === "reason")
+        )
+          db.exec("ALTER TABLE mcp_bindings ADD COLUMN reason TEXT");
         db.exec(
           "CREATE TABLE IF NOT EXISTS mcp_endpoint (id INTEGER PRIMARY KEY CHECK (id = 1), port INTEGER NOT NULL)"
         );
@@ -145,10 +177,50 @@ export class McpTokens extends Context.Service<
 
               return Option.isSome(row) ? Option.getOrNull(decodeBinding(row.value.binding)) : null;
             }),
+          revocation: (token) =>
+            run(() => {
+              if (!/^[a-f0-9]{64}$/.test(token)) return null;
+
+              const row = decodeRevokedRow(
+                db
+                  .query("SELECT reason FROM mcp_bindings WHERE hash = ? AND revoked = 1")
+                  .get(digest(token))
+              );
+
+              if (Option.isNone(row)) return null;
+
+              // A row revoked before reasons were kept reads as a plain revocation.
+              return Option.getOrElse(
+                decodeRevocation(row.value.reason),
+                (): Revocation => "revoked"
+              );
+            }),
+          continueWorker: (sessionId, constellationId, attemptId) =>
+            run(() => {
+              const rows = decodeRows(
+                db
+                  .query(
+                    "SELECT hash, binding FROM mcp_bindings WHERE session_id = ? AND constellation_id = ? AND revoked = 1 AND reason IN ('accepted', 'sent-back', 'settled')"
+                  )
+                  .all(sessionId, constellationId)
+              );
+
+              for (const row of rows)
+                if (Option.exists(decodeBinding(row.binding), McpBinding.isAnyOf(["Worker"])))
+                  db.query(
+                    "UPDATE mcp_bindings SET binding = ?, attempt_id = ?, revoked = 0, reason = NULL WHERE hash = ?"
+                  ).run(
+                    JSON.stringify(
+                      McpBinding.cases.Worker.make({ sessionId, constellationId, attemptId })
+                    ),
+                    attemptId,
+                    row.hash
+                  );
+            }),
           revokeWorkers: (id) =>
             run(() => {
               db.query(
-                "UPDATE mcp_bindings SET revoked = 1 WHERE constellation_id = ? AND attempt_id IS NOT NULL"
+                "UPDATE mcp_bindings SET revoked = 1, reason = 'constellation-archived' WHERE constellation_id = ? AND attempt_id IS NOT NULL"
               ).run(id);
             }),
           closeLeads: (id) =>
@@ -173,13 +245,19 @@ export class McpTokens extends Context.Service<
                 if (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next === id)
                   rebind(row.hash, McpBinding.cases.Lead.make({ sessionId, constellationId: id }));
             }),
-          revokeSession: (id) =>
+          revokeSession: (id, reason = "session-archived") =>
             run(() => {
-              db.query("UPDATE mcp_bindings SET revoked = 1 WHERE session_id = ?").run(id);
+              db.query("UPDATE mcp_bindings SET revoked = 1, reason = ? WHERE session_id = ?").run(
+                reason,
+                id
+              );
             }),
-          revokeAttempt: (id) =>
+          revokeAttempt: (id, reason = "settled") =>
             run(() => {
-              db.query("UPDATE mcp_bindings SET revoked = 1 WHERE attempt_id = ?").run(id);
+              db.query("UPDATE mcp_bindings SET revoked = 1, reason = ? WHERE attempt_id = ?").run(
+                reason,
+                id
+              );
             }),
           listenPort: {
             read: run(() =>

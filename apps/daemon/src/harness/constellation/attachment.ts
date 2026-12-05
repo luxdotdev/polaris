@@ -1,9 +1,10 @@
 import { Effect } from "effect";
-import { ConstellationRejected, ConstellationFinding, type VisualsLevel } from "@polaris/protocol";
+import type { VisualsLevel } from "@polaris/protocol";
 import type { McpBinding } from "../../mcp/binding.ts";
+import { closedResult, missingToolFinding, revokedFinding } from "../../mcp/revocation.ts";
+import type { McpToolResult } from "../../mcp/tools/shared.ts";
 import {
   availableConstellationTools,
-  errorResult,
   type BoundTool,
   type ConstellationCommands,
   type LeadStarted,
@@ -17,26 +18,13 @@ export interface ConstellationAttachment {
   readonly url: string;
   readonly tools: ReadonlyArray<BoundTool>;
   readonly listTools?: () => Promise<ReadonlyArray<BoundTool>>;
+  /** The coded result for a call on a tool this binding doesn't offer now (ENG-1149). */
+  readonly refuse?: (name: string) => Promise<McpToolResult>;
   /** The Visuals setting as the session opened (`rich` when absent); `off` drops `visualize`. */
   readonly visuals?: VisualsLevel;
   /** The binding's role; a driver that can't attach MCP may drop only a `Plain` one. */
   readonly role?: McpBinding["_tag"];
 }
-
-const revoked = () =>
-  errorResult(
-    new ConstellationRejected({
-      findings: [
-        new ConstellationFinding({
-          code: "E-REVOKED",
-          message: "This session's Polaris tools were revoked",
-          fix: "Continue in the current Attempt or Lead session.",
-        }),
-      ],
-      graph: null,
-      revision: 0,
-    })
-  );
 
 export const attachConstellation = Effect.fn("attachConstellation")(function* (
   binding: McpBinding,
@@ -69,9 +57,25 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
                   (t) => t.name === tool.name
                 );
 
-          return bound === undefined ? revoked() : bound.call(input, signal, meta);
+          return bound === undefined ? refuse(tool.name) : bound.call(input, signal, meta);
         },
       })
+    );
+  };
+
+  // A closed binding says why; a live one names the tools it has now.
+  const refuse = async (name: string): Promise<McpToolResult> => {
+    const reason = await Effect.runPromise(
+      tokens.revocation(token).pipe(Effect.orElseSucceed(() => null))
+    );
+
+    if (reason !== null) return closedResult(revokedFinding(reason));
+
+    return closedResult(
+      missingToolFinding(
+        name,
+        (await listTools()).map((tool) => tool.name)
+      )
     );
   };
 
@@ -83,6 +87,7 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
     url: `${origin}/mcp/${token}${visuals === "off" ? "?visuals=off" : ""}`,
     tools,
     listTools,
+    refuse,
     visuals,
     role: binding._tag,
   } satisfies ConstellationAttachment;

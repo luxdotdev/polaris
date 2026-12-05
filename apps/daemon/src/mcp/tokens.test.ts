@@ -2,7 +2,15 @@ import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ConstellationId, DomainEvent, SessionId, WorkspaceId } from "@polaris/protocol";
+import {
+  AttemptId,
+  ConstellationId,
+  DomainEvent,
+  SessionId,
+  TaskId,
+  WorkspaceId,
+} from "@polaris/protocol";
+import { draft } from "../engine/constellation.testing.ts";
 import { McpBinding } from "./binding.ts";
 import { revokeMcpBindings } from "./revoke.ts";
 import { Effect } from "effect";
@@ -140,6 +148,75 @@ test("committed lifecycle events revoke only matching bindings, keep a closed Le
             constellationId: next,
           })
         );
+      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+});
+
+test("a sent-back worker's URL answers for its next Attempt in the same session, and only there", async () => {
+  const root = newTempDir("polaris-mcp-continue-", { short: true });
+  const constellationId = workerBinding.constellationId;
+
+  const rejected = (attemptId: AttemptId) =>
+    DomainEvent.cases.AttemptRejected.make({
+      constellationId,
+      attemptId,
+      attemptRevision: 3,
+      revision: 7,
+      reason: "Add the regression test.",
+      by: "lead",
+    });
+
+  const started = (id: string, sessionId: SessionId) =>
+    DomainEvent.cases.AttemptStarted.make({
+      constellationId,
+      revision: 8,
+      attempt: draft(TaskId.make("A1"), id, sessionId),
+    });
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const tokens = yield* McpTokens;
+        const worker = yield* tokens.issue(workerBinding);
+
+        const other = yield* tokens.issue(
+          McpBinding.cases.Worker.make({ ...workerBinding, sessionId: SessionId.make("other") })
+        );
+
+        yield* revokeMcpBindings(rejected(workerBinding.attemptId));
+        expect(yield* tokens.authenticate(worker)).toBeNull();
+        expect(yield* tokens.revocation(worker)).toBe("sent-back");
+
+        // The next Attempt went to another session: this one stays closed.
+        yield* revokeMcpBindings(started("attempt-2", SessionId.make("fresh")));
+        expect(yield* tokens.authenticate(worker)).toBeNull();
+
+        yield* revokeMcpBindings(rejected(AttemptId.make("attempt-2")));
+        yield* revokeMcpBindings(started("attempt-3", workerBinding.sessionId));
+        expect(yield* tokens.authenticate(worker)).toEqual(
+          McpBinding.cases.Worker.make({
+            ...workerBinding,
+            attemptId: AttemptId.make("attempt-3"),
+          })
+        );
+        expect(yield* tokens.revocation(worker)).toBeNull();
+        // A session's tools never move to another session's Attempt.
+        expect(yield* tokens.authenticate(other)).toBeNull();
+
+        // An archived session is not revived by a later Attempt.
+        yield* revokeMcpBindings(
+          DomainEvent.cases.SessionStateChanged.make({
+            sessionId: workerBinding.sessionId,
+            state: "archived",
+            reason: null,
+          })
+        );
+        yield* revokeMcpBindings(started("attempt-4", workerBinding.sessionId));
+        expect(yield* tokens.authenticate(worker)).toBeNull();
+        expect(yield* tokens.revocation(worker)).toBe("session-archived");
       }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
     );
   } finally {

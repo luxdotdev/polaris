@@ -6,12 +6,16 @@ import { McpTokens } from "./tokens.ts";
 export const revokeMcpBindings = Effect.fn("revokeMcpBindings")(function* (event: DomainEvent) {
   const tokens = yield* McpTokens;
   yield* Match.value(event).pipe(
-    Match.tag("AttemptAccepted", (e) => tokens.revokeAttempt(e.attemptId)),
-    Match.tag("AttemptRejected", (e) => tokens.revokeAttempt(e.attemptId)),
-    Match.tag("AttemptSettled", (e) => tokens.revokeAttempt(e.attemptId)),
-    Match.tag("LeadChanged", (e) => tokens.revokeSession(e.from)),
+    Match.tag("AttemptAccepted", (e) => tokens.revokeAttempt(e.attemptId, "accepted")),
+    Match.tag("AttemptRejected", (e) => tokens.revokeAttempt(e.attemptId, "sent-back")),
+    Match.tag("AttemptSettled", (e) => tokens.revokeAttempt(e.attemptId, "settled")),
+    // A sent-back worker's next Attempt in the same session answers on the URL it holds.
+    Match.tag("AttemptStarted", (e) =>
+      tokens.continueWorker(e.attempt.sessionId, e.constellationId, e.attempt.id)
+    ),
+    Match.tag("LeadChanged", (e) => tokens.revokeSession(e.from, "lead-changed")),
     Match.tag("SessionStateChanged", (e) =>
-      e.state === "archived" ? tokens.revokeSession(e.sessionId) : Effect.void
+      e.state === "archived" ? tokens.revokeSession(e.sessionId, "session-archived") : Effect.void
     ),
     Match.tag("ConstellationStarted", (e) =>
       tokens.advanceLeads(e.constellation.leadSessionId, e.constellationId)

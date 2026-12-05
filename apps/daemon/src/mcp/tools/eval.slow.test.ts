@@ -183,12 +183,8 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
               worker: { session: "worker-A1" },
             }),
           });
-          yield* call(
-            a1.attachment.tools,
-            "progress",
-            { note: "Old tools cannot update the replacement" },
-            "E-REVOKED"
-          );
+          // Sent back into the same session, its tools now act for the next Attempt (ENG-1149).
+          yield* call(a1.attachment.tools, "progress", { note: "Picking up the send-back" });
           expect(starts).toHaveLength(1);
           const followup = yield* runAttempt(starts.shift()!, commands, driver);
           expect(followup.attempt.cause).toEqual(
@@ -271,9 +267,9 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
     );
     expect(counter.stats).toEqual({
       calls: 24,
-      errors: 4,
+      errors: 3,
     });
-    expect(counter.findings).toEqual(["E-NOT-READY", "E-CLAIM-DIRTY", "E-REVISION", "E-REVOKED"]);
+    expect(counter.findings).toEqual(["E-NOT-READY", "E-CLAIM-DIRTY", "E-REVISION"]);
   } finally {
     removeTempDir(root);
   }
