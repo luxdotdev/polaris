@@ -9,6 +9,7 @@ import { age } from "../../../shell/copy.ts";
 import { SessionTile } from "../../../shell/glyphs.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { buttonProps, WithHover } from "../../../shell/sidebar/SessionRow.tsx";
+import { rowEntry } from "../../session/model/watchRuns.ts";
 import { ConstellationPeek, useSpacePeek } from "../../constellation/ui/peek.tsx";
 import { ConstellationMark } from "../glyphs.tsx";
 import type { NavigatorGroup as Group } from "../model/leadGroups.ts";
@@ -46,7 +47,7 @@ export const NavigatorGroup = ({ hostKey, group, now }: GroupProps) => {
   const props = buttonProps(() => selectSession({ hostKey, sessionId: id }));
   const peek = useSpacePeek();
   const rename = useRenaming();
-  const state = shownState(navigator);
+  const state = shownState(rowEntry(navigator));
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // Space previews the Constellation, as on a Lead's row; Enter opens the Navigator.
