@@ -30,7 +30,7 @@ import {
   repositoryEnv,
   repositoryOverrides,
 } from "./settings.ts";
-import { protocolEnv, transportOverrides } from "./transport.ts";
+import { PROTOCOL_ENV, refuseUrlRewrite, transportOverrides } from "./transport.ts";
 
 export {
   globalOptions,
@@ -49,9 +49,22 @@ export { GitLazyFetchUnsupported, NO_LAZY_FETCH } from "./lazyFetch.ts";
 
 export { hostSigning, type Signing } from "./signing.ts";
 
-export { ALLOWED_PROTOCOLS, transportOverrides } from "./transport.ts";
+export { ALLOWED_PROTOCOLS, GitUrlRewriteRefused, transportOverrides } from "./transport.ts";
 
 type Env = Record<string, string | undefined>;
+
+/** Config the environment would add: discovery and the call must read the same, so ours alone. */
+const INHERITED = /^(GIT_CONFIG(_PARAMETERS|_COUNT|_KEY_\d+|_VALUE_\d+)?|GIT_ALLOW_PROTOCOL)$/;
+
+/** `base` without the config or protocols it inherited. */
+const scrubbed = (base: Env): Env =>
+  Object.fromEntries(Object.entries(base).filter(([key]) => !INHERITED.test(key)));
+
+/** Unsets what `scrubbed` drops, for a caller that spreads the result over `base`. */
+const unsetInherited = (base: Env): Env =>
+  Object.fromEntries(
+    Object.keys(base).flatMap((key) => (INHERITED.test(key) ? [[key, undefined]] : []))
+  );
 
 const LISTING_LIMIT = 1024 * 1024;
 
@@ -231,26 +244,30 @@ const listingFor = async (cwd: string, args: ReadonlyArray<string>, base: Env) =
 };
 
 /** The config a plain git call in `cwd` reads, as git lists it with each entry's scope. */
-export const configListing = (cwd: string, base: Env) => listingFor(cwd, [], base);
+export const configListing = (cwd: string, base: Env) => listingFor(cwd, [], scrubbed(base));
 
 /**
- * The environment for an automatic git call `args` in `cwd`: the fixed settings, every
- * command the repository's own config names turned off, and no lazy fetch. Rejects with
- * `GitLazyFetchUnsupported` for a partial clone when this git can't turn lazy fetch off.
+ * The environment for an automatic git call `args` in `cwd`, spread over `base`: the fixed
+ * settings, every command the repository's own config names turned off, and no lazy fetch.
+ * Rejects with `GitLazyFetchUnsupported` for a partial clone when this git can't turn lazy
+ * fetch off, and with `GitUrlRewriteRefused` for network git the repository's config redirects.
  */
 export const safeConfigEnv = async (
   cwd: string,
-  base: Env,
+  inherited: Env,
   options: { readonly args?: ReadonlyArray<string> } = {}
-) => {
+): Promise<Env> => {
+  const base = scrubbed(inherited);
   const listing = await listingFor(cwd, options.args ?? [], base);
   const overrides = [...repositoryOverrides(listing, base), ...transportOverrides(listing, base)];
+  refuseUrlRewrite(listing, options.args ?? []);
   await refuseLazyFetch(listing, base);
 
   return {
+    ...unsetInherited(inherited),
     ...configEnv([...FIXED, ...HOST_SETTINGS, ...overrides], base),
     ...repositoryEnv(listing, base),
-    ...protocolEnv(base),
+    ...PROTOCOL_ENV,
     ...NO_LAZY_FETCH,
   };
 };

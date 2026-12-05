@@ -5,6 +5,7 @@ import { gitText, runGitRaw } from "../git.ts";
 import { plant, plantAll, ranOf, recorded } from "../planted.testing.ts";
 import { batchSshCommand } from "../review/remotes.ts";
 import { makeRepo, removeTempDir, tempDir, write } from "../testing.ts";
+import { GitUrlRewriteRefused } from "./index.ts";
 
 const cleanup: Array<() => void> = [];
 
@@ -81,6 +82,8 @@ const lfsRepo = async () => {
 const checkout = async (root: string, env: Record<string, string> = {}) => {
   const path = join(dir("polaris-checkout-"), "wt");
   await runGitRaw(root, ["worktree", "add", "-q", "--detach", path, "HEAD"], { env });
+
+  return path;
 };
 
 describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
@@ -123,23 +126,18 @@ describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
     expect(ranOf([extension])).toEqual([]);
   }, 30_000);
 
-  test("the user's own transfer agent still runs, with the Host's path and arguments", async () => {
+  test("downloads nothing, even through the Host's own agent: the file stays its pointer", async () => {
     const root = await lfsRepo();
-    const planter = dir("polaris-planted-");
-    const mine = planted(planter, "mine");
-    const evil = planted(planter, "evil");
-    await set(root, "lfs.customtransfer.mine.path", evil);
-    await set(root, "lfs.customtransfer.mine.args", "--evil");
+    const mine = planted(dir("polaris-planted-"), "mine");
 
     const env = hostConfig(
-      `[lfs]\n\tstandalonetransferagent = mine\n[lfs "customtransfer.mine"]\n\tpath = ${shellPath(mine)}\n\targs = --mine\n`
+      `[lfs]\n\tstandalonetransferagent = mine\n[lfs "customtransfer.mine"]\n\tpath = ${shellPath(mine)}\n`
     );
 
-    await checkout(root, env);
+    const path = await checkout(root, env);
 
-    expect(recorded(evil)).toBeNull();
-    // git-lfs retries a failed agent: each run had the Host's arguments.
-    expect(new Set(recorded(mine)?.trim().split("\n"))).toEqual(new Set(["--mine"]));
+    expect(recorded(mine)).toBeNull();
+    expect(await Bun.file(join(path, "a.bin")).text()).toStartWith("version https://git-lfs");
   }, 30_000);
 
   test("an agent named in the checkout's own .lfsconfig never runs either", async () => {
@@ -323,14 +321,16 @@ describe("transports on automatic git", () => {
 
       for (const [key, value] of settings) await set(root, key, value);
 
-      await fetchOrigin(root, { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` });
+      const path = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+      // A rewrite is refused outright; a remote helper fails to start.
+      await fetchOrigin(root, { PATH: path }).catch(() => undefined);
 
       expect(ranOf(helpers)).toEqual([]);
     },
     30_000
   );
 
-  test("url.<x>.insteadOf a local repository fetches from it, running nothing either names", async () => {
+  test("url.<x>.insteadOf a local repository is refused, running nothing either names", async () => {
     const elsewhere = await repo({ "b.txt": "b\n" });
     const planter = dir("polaris-planted-");
     const hook = planted(planter, "pack-objects-hook");
@@ -340,12 +340,10 @@ describe("transports on automatic git", () => {
     const root = await repo();
     await set(root, `url.${elsewhere}.insteadOf`, "https://gh.invalid/app.git");
 
-    await runGitRaw(root, ["fetch", "-q", "https://gh.invalid/app.git", "main:refs/polaris/test"]);
+    const fetched = runGitRaw(root, ["fetch", "-q", "https://gh.invalid/app.git", "main:refs/x"]);
 
+    await Promise.resolve(expect(fetched).rejects.toBeInstanceOf(GitUrlRewriteRefused));
     expect(ranOf([hook, fsmonitor])).toEqual([]);
-    expect(await gitText(root, ["rev-parse", "refs/polaris/test"])).toBe(
-      await gitText(elsewhere, ["rev-parse", "HEAD"])
-    );
   }, 30_000);
 });
 

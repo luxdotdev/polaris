@@ -2,7 +2,13 @@
  * Transport settings a repository's own config never sets for automatic git: git-lfs's transfer
  * agents and extensions, `http.*`, a remote's proxy, and any remote helper (ENG-1164).
  */
-import { type Entry, NO_HOOKS_PATH, type Pair, REPOSITORY_SCOPES } from "./settings.ts";
+import {
+  type Entry,
+  globalOptions,
+  NO_HOOKS_PATH,
+  type Pair,
+  REPOSITORY_SCOPES,
+} from "./settings.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -146,6 +152,33 @@ export const transportOverrides = (
 /** Transports git may use, whatever any config allows: no `ext::`, no remote helper (`remote.<name>.vcs`, `<helper>::`). */
 export const ALLOWED_PROTOCOLS = "file:git:ssh:http:https";
 
-/** `GIT_ALLOW_PROTOCOL` beats every `protocol.*` setting; the Host's own stands. */
-export const protocolEnv = (base: Env): Record<string, string> =>
-  base.GIT_ALLOW_PROTOCOL === undefined ? { GIT_ALLOW_PROTOCOL: ALLOWED_PROTOCOLS } : {};
+/**
+ * Ours, whatever the environment held: `GIT_ALLOW_PROTOCOL` beats every `protocol.*` setting.
+ * git-lfs downloads nothing: it would send the repository's `http.extraHeader` (ENG-1164).
+ */
+export const PROTOCOL_ENV = { GIT_ALLOW_PROTOCOL: ALLOWED_PROTOCOLS, GIT_LFS_SKIP_SMUDGE: "1" };
+
+const REWRITE = /^url\..+\.(insteadof|pushinsteadof)$/;
+
+/** Commands that reach a remote, where a rewrite picks the server. */
+const NETWORK = new Set(["fetch", "pull", "push", "ls-remote", "clone", "remote", "lfs"]);
+
+/** A repository rewrites remote URLs in its own config, which nothing can clear. */
+export class GitUrlRewriteRefused extends Error {
+  constructor() {
+    super(
+      "This repository's own git config rewrites remote URLs (url.<base>.insteadOf), which could " +
+        "send a fetch and your credentials to another server. Polaris doesn't reach its remotes " +
+        "on its own while it does; move the rewrite to your global config or remove it"
+    );
+  }
+}
+
+/** Rejects network git when the repository's own config rewrites URLs: an empty value can't clear them. */
+export const refuseUrlRewrite = (entries: ReadonlyArray<Entry>, args: ReadonlyArray<string>) => {
+  const command = args[globalOptions(args).length];
+
+  if (command === undefined || !NETWORK.has(command)) return;
+
+  if (entries.some((e) => isRepository(e) && REWRITE.test(e.key))) throw new GitUrlRewriteRefused();
+};

@@ -126,7 +126,9 @@ export type CreateWorktreeOptions =
     };
 
 const worktreeAddArgs = async (options: CreateWorktreeOptions): Promise<Array<string>> => {
-  if ("detach" in options) return ["worktree", "add", "--detach", options.path, options.detach];
+  if ("detach" in options) {
+    return ["worktree", "add", "--no-checkout", "--detach", options.path, options.detach];
+  }
 
   const { repoPath, path, branch, baseRef } = options;
 
@@ -147,6 +149,10 @@ export const createWorktree = async (options: CreateWorktreeOptions): Promise<Wo
   await gitText(repoPath, [...HOOKS_OFF, ...(await worktreeAddArgs(options))], {
     config: "detach" in options ? "safe" : "host",
   });
+
+  // Checked out from inside: its config (an includeIf on its git dir) is listed where it applies.
+  if ("detach" in options)
+    await gitText(resolve(repoPath, path), [...HOOKS_OFF, "reset", "-q", "--hard"]);
 
   const created = (await listWorktrees(repoPath)).find((w) =>
     samePath(w.path, resolve(repoPath, path))
