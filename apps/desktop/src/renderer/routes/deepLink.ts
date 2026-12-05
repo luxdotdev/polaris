@@ -21,7 +21,12 @@ const hostFor = (link: DeepLink, app: AppStore, actions: DeepLinkActions) => {
   if (link.target !== "docs") return hostKeyOf(hosts, link.hostId);
   const current = actions.docsHost();
 
-  return hosts.find((h) => h.key === current)?.key ?? hosts.at(-1)?.key ?? null;
+  return (
+    hosts.find((h) => h.key === current)?.key ??
+    hosts.find((h) => h.kind === "local")?.key ??
+    hosts[0]?.key ??
+    null
+  );
 };
 
 const open = (link: DeepLink, hostKey: string, actions: DeepLinkActions, revision: number) => {

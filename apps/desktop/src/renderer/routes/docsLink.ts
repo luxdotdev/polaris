@@ -34,10 +34,10 @@ export const createDocsLinkOpener =
 
     const draft = `I have a question about the Polaris docs page '${doc.title}' (https://polaris.lux.dev/docs/${doc.slug}.md): `;
 
-    patchSessionUi(uiKey(hostKey, `new:${home.workspaceId}`), (ui) => ({
-      draft,
-      attachments: [],
-      docsPrefill: { title: doc.title, revision: (ui.docsPrefill?.revision ?? 0) + 1 },
-    }));
+    patchSessionUi(uiKey(hostKey, `new:${home.workspaceId}`), (ui) =>
+      ui.draft === "" || ui.draft === ui.docsPrefill?.prompt
+        ? { draft, docsPrefill: { title: doc.title, prompt: draft }, docsNotice: null }
+        : { docsNotice: `Kept your draft. Clear it to ask about ${doc.title}.` }
+    );
     navigation.actions.startNewSessionIn(hostKey, home.workspaceId);
   };

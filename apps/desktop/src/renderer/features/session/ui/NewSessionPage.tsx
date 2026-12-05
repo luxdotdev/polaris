@@ -157,13 +157,12 @@ const branchLabel = (
   return base === null ? "new worktree" : `new worktree from ${base}`;
 };
 
-export const NewSessionPage = (props: NewSessionPageProps) => {
-  const ui = useSessionUi(uiKey(props.hostKey, `new:${props.workspaceId}`));
-
-  return <NewSessionForm key={ui.docsPrefill?.revision ?? "ordinary"} {...props} />;
-};
-
-const NewSessionForm = ({ hostKey, workspaceId, onStarted, onCancel }: NewSessionPageProps) => {
+export const NewSessionPage = ({
+  hostKey,
+  workspaceId,
+  onStarted,
+  onCancel,
+}: NewSessionPageProps) => {
   const host = useHost(hostKey);
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
   const workspace = hostModel.workspaces.get(workspaceId);
@@ -288,7 +287,12 @@ const NewSessionForm = ({ hostKey, workspaceId, onStarted, onCancel }: NewSessio
       setBusy(false);
 
       if (!started) return;
-      patchSessionUi(key, () => ({ draft: "", attachments: [], docsPrefill: null }));
+      patchSessionUi(key, () => ({
+        draft: "",
+        attachments: [],
+        docsPrefill: null,
+        docsNotice: null,
+      }));
       setSessionId(newSessionId());
       onStarted(sessionId);
     });
@@ -356,7 +360,12 @@ const NewSessionForm = ({ hostKey, workspaceId, onStarted, onCancel }: NewSessio
             />
           }
           value={ui.draft}
-          onChange={(text) => patchSessionUi(key, () => ({ draft: text }))}
+          onChange={(text) =>
+            patchSessionUi(key, (current) => ({
+              draft: text,
+              docsNotice: text === current.draft ? current.docsNotice : null,
+            }))
+          }
           onSubmit={submit}
           canSubmit={canSubmit}
           placeholder="Describe the change"
@@ -372,9 +381,14 @@ const NewSessionForm = ({ hostKey, workspaceId, onStarted, onCancel }: NewSessio
           commands={commandList}
           mentions={mentions}
         />
-        {ui.docsPrefill === null ? null : (
+        {ui.docsPrefill === null || !ui.draft.startsWith(ui.docsPrefill.prompt) ? null : (
           <p className="text-caption text-text-subtle -mt-1.5 px-3">
             From Polaris docs · {ui.docsPrefill.title}
+          </p>
+        )}
+        {ui.docsNotice === null ? null : (
+          <p className="text-caption text-text-subtle -mt-1.5 px-3" role="status">
+            {ui.docsNotice}
           </p>
         )}
         {starting.note === null ? null : (

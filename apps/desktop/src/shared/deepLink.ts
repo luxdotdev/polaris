@@ -76,7 +76,7 @@ export const parseDeepLink = (text: string): ParsedDeepLink => {
   if (Option.isNone(decoded)) return ignored("malformed percent-encoding");
   const segments = decodeSegments(decoded.value);
 
-  if (Option.isNone(segments)) return ignored("not a session or workspace link");
+  if (Option.isNone(segments)) return ignored("not a supported link");
   const value = segments.value;
 
   if (value[0] === "docs") {

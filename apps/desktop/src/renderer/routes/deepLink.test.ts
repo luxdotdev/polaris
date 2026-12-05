@@ -91,16 +91,27 @@ describe("onDeepLinkEvent", () => {
     expect(h.messages).toEqual(["Connect the host to open this link"]);
   });
 
-  test("docs use the current connected Host, else the last connected Host", () => {
+  test("docs prefer the current Host, then local regardless of list order", () => {
     const h = harness([connected("local", "h-local"), connected("pi", "h-pi")]);
     const link: DeepLink = { target: "docs", slug: "install" };
 
-    onDeepLinkEvent(link, h.app, { ...h.actions, docsHost: () => "local" });
+    onDeepLinkEvent(link, h.app, { ...h.actions, docsHost: () => "pi" });
     onDeepLinkEvent(link, h.app, { ...h.actions, docsHost: () => "gone" });
     expect(h.opened).toEqual([
-      { docs: { slug: "install", hostKey: "local" } },
       { docs: { slug: "install", hostKey: "pi" } },
+      { docs: { slug: "install", hostKey: "local" } },
     ]);
+  });
+
+  test("docs without a selected or local Host choose the first connected Host", () => {
+    const h = harness([
+      hostView("local", "offline"),
+      connected("pi", "h-pi"),
+      connected("vm", "h-vm"),
+    ]);
+
+    onDeepLinkEvent({ target: "docs", slug: "install" }, h.app, h.actions);
+    expect(h.opened).toEqual([{ docs: { slug: "install", hostKey: "pi" } }]);
   });
 
   test("docs wait for startup and visibly explain when no Host connects", async () => {
