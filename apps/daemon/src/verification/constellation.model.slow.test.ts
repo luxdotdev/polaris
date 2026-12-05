@@ -19,6 +19,7 @@ import {
   TurnId,
   type DomainEvent,
 } from "@polaris/protocol";
+import { Predicate } from "effect";
 import fc from "fast-check";
 import { decideConstellation } from "../engine/constellation.ts";
 import {
@@ -301,6 +302,46 @@ const answerStep = (ref: Reference, taskId: TaskId, index: number): Step => {
   };
 };
 
+/** The user, the Lead or the Navigator's session escalates the Task's last question. */
+const escalateStep = (ref: Reference, taskId: TaskId, index: number): Step => {
+  const caller = callers[index % 3]!;
+
+  const question = [...ref.questions.values()].findLast(
+    (q) => ref.attempts.get(q.attemptId)?.taskId === taskId
+  );
+
+  return {
+    command: C.Escalate.make({
+      constellationId: CID,
+      attemptId: AttemptId.make(question?.attemptId ?? "missing"),
+      questionId: question?.id ?? "missing",
+    }),
+    context: ctx({
+      binding:
+        caller.kind === "user"
+          ? caller
+          : { kind: "session", sessionId: SessionId.make(caller.sessionId) },
+    }),
+    // Only the attached Navigator escalates, once, an open question to the user.
+    allowed:
+      (ref.state === "planning" || ref.state === "running" || ref.state === "paused") &&
+      question !== undefined &&
+      referenceOpen(ref, question) &&
+      question.to === "user" &&
+      !question.escalated &&
+      caller.kind === "session" &&
+      ref.navigator !== null &&
+      caller.sessionId === ref.navigator,
+  };
+};
+
+/** Actions 12 to 14: ask, answer and escalate a question. */
+const questionStep = (ref: Reference, taskId: TaskId, index: number, action: number): Step => {
+  if (action === 12) return askStep(ref, taskId, index);
+
+  return action === 13 ? answerStep(ref, taskId, index) : escalateStep(ref, taskId, index);
+};
+
 const step = (ref: Reference, op: number, index: number): Step => {
   const taskId = choices[op % 3]!;
   const attempt = latest(ref, taskId);
@@ -361,9 +402,7 @@ const step = (ref: Reference, op: number, index: number): Step => {
 
   if (action === 10) return parentEditStep(ref, index, mutable);
 
-  if (action === 12) return askStep(ref, taskId, index);
-
-  if (action === 13) return answerStep(ref, taskId, index);
+  if (action >= 12) return questionStep(ref, taskId, index, action);
 
   if (action >= 8) return action === 11 ? blockStep(ref, op) : metadataStep(ref, op);
 
@@ -384,7 +423,8 @@ interface Outcome {
   events: ReadonlyArray<DomainEvent>;
 }
 
-const run = (operations: ReadonlyArray<number>): ReadonlyArray<Outcome> => {
+/** `navigated` attaches the Navigator's session before the first step, as a Navigator start does. */
+const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArray<Outcome> => {
   const start = C.Plan.make({
     constellationId: CID,
     start: {
@@ -411,6 +451,20 @@ const run = (operations: ReadonlyArray<number>): ReadonlyArray<Outcome> => {
   const batches: Array<{ hostId: string; events: ReadonlyArray<DomainEvent> }> = [
     { hostId: HOST, events: first.events },
   ];
+
+  if (navigated) {
+    const attach = [
+      ConstellationEvent.cases.NavigatorAttached.make({
+        constellationId: CID,
+        revision: record.graph.revision + 1,
+        sessionId: NAVIGATOR,
+      }),
+    ];
+
+    record = foldDecision(record, attach);
+    foldReference(ref, attach);
+    batches.push({ hostId: HOST, events: attach });
+  }
 
   const outcomes: Array<Outcome> = [];
 
@@ -462,9 +516,10 @@ test(
   () => {
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 0, max: 41 }), { minLength: 20, maxLength: 100 }),
-        (operations) => {
-          run(operations);
+        fc.array(fc.integer({ min: 0, max: 44 }), { minLength: 20, maxLength: 100 }),
+        fc.boolean(),
+        (operations, navigated) => {
+          run(operations, navigated);
         }
       ),
       { numRuns: RUNS, ...pbtSeed() }
@@ -526,6 +581,46 @@ test("a question to the user is answered by the user alone while no Navigator is
   expect(outcomes[5]?.codes).toEqual(["E-AUTHORITY"]);
   expect(tags(outcomes[6])).toContain("OperatorMessageSent");
   expect(outcomes[7]?.codes).toEqual(["E-QUESTION"]);
+});
+
+test("under a Navigator, a question to the user is the Navigator's to answer, and only it escalates", () => {
+  // Dispatch X, ask the user (i2); the Navigator answers (i5); its escalation then finds nothing open (i8).
+  const outcomes = run([2, 2, 38, 2, 2, 41, 2, 2, 44], true);
+
+  expect(
+    outcomes[5]?.events.flatMap((e) => (Predicate.isTagged(e, "OperatorMessageSent") ? [e.by] : []))
+  ).toEqual(["navigator"]);
+  expect(outcomes[8]?.codes).toEqual(["E-QUESTION"]);
+});
+
+test("once the Navigator escalates a question, the user alone answers it", () => {
+  // Ask the user (i2); the user (i3) and the Lead (i4) may not escalate, the Navigator does (i5),
+  // once (i8, i11); the Navigator's answer is refused (i14) and the user's is taken (i15).
+  const outcomes = run([2, 2, 38, 44, 44, 44, 2, 2, 44, 2, 2, 44, 2, 2, 41, 41], true);
+
+  expect([3, 4].map((i) => outcomes[i]?.codes)).toEqual([["E-AUTHORITY"], ["E-AUTHORITY"]]);
+  expect(tags(outcomes[5])).toEqual(["QuestionEscalated"]);
+  expect([8, 11].map((i) => outcomes[i]?.codes)).toEqual([["E-ESCALATED"], ["E-ESCALATED"]]);
+  expect(outcomes[14]?.codes).toEqual(["E-AUTHORITY"]);
+  expect(tags(outcomes[15])).toContain("OperatorMessageSent");
+});
+
+test("a question to the Lead is never the Navigator's to answer or escalate", () => {
+  // Dispatch X, ask the Lead (i1); the Navigator escalates (i2) and answers (i5); the Lead answers (i7).
+  const outcomes = run([2, 38, 44, 2, 2, 41, 2, 41], true);
+
+  expect([2, 5].map((i) => outcomes[i]?.codes)).toEqual([["E-AUTHORITY"], ["E-AUTHORITY"]]);
+  expect(tags(outcomes[7])).toContain("OperatorMessageSent");
+});
+
+test("without a Navigator, no one escalates", () => {
+  const outcomes = run([2, 2, 38, 44, 44, 44]);
+
+  expect([3, 4, 5].flatMap((i) => outcomes[i]?.codes ?? [])).toEqual([
+    "E-AUTHORITY",
+    "E-AUTHORITY",
+    "E-AUTHORITY",
+  ]);
 });
 
 describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their events into", () => {
@@ -629,6 +724,6 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
     ).toThrow("release reason is not the closing state");
   });
 
-  // Stubs for dependents: D1 (attach, release), D3 (Watch Turns) and D4 (Navigator answers,
-  // escalation) add real-code steps to `step`; the reference above already folds their events.
+  // D4's Navigator answers and escalation are steps of `step`, on a Navigator `run` attaches.
+  // Stubs for dependents: attach, release and Watch Turns add real-code steps (Q2).
 });
