@@ -35,23 +35,30 @@
       "where can I compare lint errors with the previous pass?"
     ]
   },
-  "commands-run-only-under-trust-and-auto-mode": {
-    "hash": "3f4b0fd7295aa3d3",
+  "commands-run-only-in-auto-mode": {
+    "hash": "0c3e6544952f8373",
     "questions": [
-      "why was the automatic lint command refused?",
-      "does the final check run in the agent sandbox?",
-      "how long can an automatic exit check run?",
-      "which checkout runs the command after each round?"
+      "why didn't my loop check run",
+      "does the loop exit command need approval",
+      "loop condition command not running",
+      "can a loop run a shell command by itself",
+      "what permission mode do i need for a loop check",
+      "is the loop command sandboxed",
+      "how long can the loop check command take",
+      "does the loop check need workspace trust"
     ]
   },
   "when-a-loop-stops": {
-    "hash": "c1bb974009be2cfb",
+    "hash": "49e549a2415dd9a0",
     "questions": [
-      "what do I do when repeated work reaches its limit?",
-      "how can I retry a check that did not run?",
-      "can I stop future rounds while agents finish their current work?",
-      "why is a stopped loop waiting for the lead instead of me?",
-      "what does raise cap do?"
+      "loop stopped after round 4 what now",
+      "how do i make the loop keep going",
+      "add one more round to a loop",
+      "cancel a loop that is stuck",
+      "what does check not run mean",
+      "loop is waiting on the lead",
+      "why does my loop say needs you",
+      "retry the loop check after fixing something"
     ]
   },
   "read-the-round-stepper": {

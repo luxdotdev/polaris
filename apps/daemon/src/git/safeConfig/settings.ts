@@ -1,12 +1,6 @@
 /** What an automatic git call is given: fixed settings, overrides for the repository's own, flags. */
 
 /**
- * `"safe"`: nothing a repository's config names runs. `"trusted-fetch"`: a Review fetch in a
- * Workspace the user trusts on this Host, whose own ssh command, git proxy and credential helpers run.
- */
-export type SafeMode = "safe" | "trusted-fetch";
-
-/**
  * Windows: `NUL` is relative (a checkout's `NUL\pre-commit` is found) and `/dev/null` maps into
  * Git's install, so the running executable stands in: absolute, always present, never a directory.
  */
@@ -125,16 +119,11 @@ const credentialOverride = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> 
 };
 
 /** What overrides the commands the repository's own (local or worktree) config names. */
-export const repositoryOverrides = (
-  entries: ReadonlyArray<Entry>,
-  mode: SafeMode
-): ReadonlyArray<Pair> => {
-  const drivers = entries.filter((e) => REPOSITORY_SCOPES.has(e.scope)).flatMap(driverOverride);
-
-  if (mode === "trusted-fetch") return drivers;
-
-  return [...drivers, ...sshOverride(entries), ...credentialOverride(entries)];
-};
+export const repositoryOverrides = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> => [
+  ...entries.filter((e) => REPOSITORY_SCOPES.has(e.scope)).flatMap(driverOverride),
+  ...sshOverride(entries),
+  ...credentialOverride(entries),
+];
 
 /**
  * The environment that overrides what config can't: the first `core.gitProxy` git
@@ -142,14 +131,11 @@ export const repositoryOverrides = (
  */
 export const repositoryEnv = (
   entries: ReadonlyArray<Entry>,
-  mode: SafeMode,
   base: Readonly<Record<string, string | undefined>>
 ): Record<string, string> => {
   const proxied = entries.some((e) => e.key === "core.gitproxy" && REPOSITORY_SCOPES.has(e.scope));
 
-  return mode === "safe" && proxied && base.GIT_PROXY_COMMAND === undefined
-    ? { GIT_PROXY_COMMAND: "" }
-    : {};
+  return proxied && base.GIT_PROXY_COMMAND === undefined ? { GIT_PROXY_COMMAND: "" } : {};
 };
 
 export const configEnv = (
