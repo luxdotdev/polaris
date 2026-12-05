@@ -82,13 +82,16 @@
     ]
   },
   "trust-vs-data-source-approval-vs-origin-approval": {
-    "hash": "db0245711d7a195d",
+    "hash": "ab6951fd141ad0a3",
     "questions": [
-      "trust workspace vs allow database access",
-      "let agent call an external api vs run project formatters",
-      "allowlist for databases and urls",
-      "does trusting a folder let agents write to my database",
-      "what approvals does polaris remember per host"
+      "difference between trust and approval",
+      "what is the difference between approving a database and trusting a folder",
+      "which setting lets agents query a database",
+      "let agents call an external api",
+      "allow agent to send requests to a website",
+      "can agents write to a database after i approve it",
+      "are approvals shared across my machines",
+      "trust vs origin approval"
     ]
   },
   "vulnerability-vs-risk-finding": {

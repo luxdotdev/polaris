@@ -48,14 +48,11 @@ The reading line under the condition shows what the daemon read, and compares it
 - For a vulnerability count: the open vulnerabilities as severity badges, for example "open ▲ 1 High". A fix that a worker recorded but that no later sweep has confirmed still counts as open, so a vulnerability loop usually needs a sweep in each round.
 - For the checks on the claims: how many passed, or which ones failed.
 
-## Commands run only under trust and auto mode
+## Commands run only in auto mode
 
-The daemon runs a command check itself, in the lead branch's checkout, with a limit of 10 minutes. It runs outside the lead's harness, so no sandbox and no command review apply to it. For this reason, the daemon runs the command only when both of these are true:
+The daemon runs a command check itself, in the lead branch's checkout, with a limit of 10 minutes. It runs outside the lead's harness, so no sandbox and no command review apply to it. For this reason, the daemon runs the command only when the lead's permission mode is Auto or Full access. See [Approvals](/docs/approvals). A check never needs trust.
 
-- You trust the workspace on this host. See [Trust is per host](/docs/remote-hosts#trust-is-per-host).
-- The lead's permission mode is Auto or Full access. See [Approvals](/docs/approvals).
-
-If one is not true, the daemon does not run the command. The check reads as not run, with the reason, and the loop stops.
+If it is not, the daemon does not run the command. The check reads as not run, with the reason, and the loop stops.
 
 <Callout kind="caution" title="Read the command before the loop starts">
   The exit condition's command is shown in the chip, word for word. Check it in the lead's plan before the first round, as you would check any command that runs in your checkout.
@@ -71,14 +68,14 @@ A loop stops in two cases, and then waits on the lead. A stop is not a failure, 
 | check not run · The check didn't run after round 2 · waiting on the lead | The daemon could not read the condition. The reading line says why. | <Ui>Check again</Ui>, <Ui>End loop</Ui> |
 
 - <Ui>Raise cap</Ui> adds one round to the cap, and the next round starts at once.
-- <Ui>Check again</Ui> reads the condition of the same round again. Fix the cause first, for example trust the workspace or change the lead's permission mode.
+- <Ui>Check again</Ui> reads the condition of the same round again. Fix the cause first, for example change the lead's permission mode.
 - <Ui>End loop</Ui> asks in place: "End Security fixes? Running attempts finish; no new round starts." After you end it, the loop reads as a plain parent.
 
 The lead can do the same with its `loop` tool. It can also hand a stopped loop up to you, with a reason. The loop then shows Needs You, and its row reads "the lead handed it to you", followed by the reason. You decide with the same buttons.
 
 A check reads as not run when, for example:
 
-- The workspace is not trusted on this host, or the lead's permission mode is not Auto or Full access.
+- The lead's permission mode is not Auto or Full access.
 - The command did not finish within 10 minutes, or it could not start.
 - The checkout kept changing while the command ran.
 - For a vulnerability count, this host has no vulnerability store.

@@ -6,7 +6,8 @@ import {
   type RequestId,
   type SessionId,
 } from "@polaris/protocol";
-import { Clock, Effect, Match, Option, Schema, type Redacted } from "effect";
+import { Clock, Effect, Match, Result, Schema, type Redacted } from "effect";
+import { decodeToolInput } from "../inputIssues.ts";
 import type { DataSessionTools } from "../sessions/data.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { cappedLines, describeView, queryView, safeDataText, sourcesView } from "./dataFormat.ts";
@@ -173,14 +174,10 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
       Effect.runPromise(
         Effect.gen(function* () {
           const started = yield* Clock.currentTimeMillis;
-          const decoded = Schema.decodeUnknownOption(schema)(input, { onExcessProperty: "error" });
+          const decoded = decodeToolInput(name, schema, input);
 
-          if (Option.isNone(decoded))
-            return failure(
-              "E-INPUT",
-              `Invalid input for ${name}`,
-              "Use the fields in this tool's input schema."
-            );
+          if (Result.isFailure(decoded))
+            return failure("E-INPUT", decoded.failure.message, decoded.failure.fix);
 
           if (sessions.data === undefined)
             return failure(
@@ -189,7 +186,7 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
               "The user can check it in Data (⌘4)."
             );
 
-          return yield* run(decoded.value, sessions.data, started);
+          return yield* run(decoded.success, sessions.data, started);
         }).pipe(Effect.catch((error) => Effect.succeed(handle(error)))),
         { signal }
       ),
