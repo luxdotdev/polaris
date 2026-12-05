@@ -19,7 +19,7 @@ Use short Task ids in plan, dispatch, review and messages. Review and Lead messa
 }
 ```
 
-`review` also exposes Accept, Stop and HandUp. Accept requires the exact claimed mergedHead and receipts, and merges that head into the Lead's branch unless it is already there. HandUp requests the user's Claim review; Approve is deliberately absent from the Lead schema. E keeps questions addressed to the user and approval authority with the user.
+`review` also exposes Accept, Stop and HandUp. Accept requires the claimed head as mergedHead (the full SHA or any prefix of at least 4 hex digits; Polaris records the full one) and receipts, and merges that head into the Lead's branch unless it is already there. HandUp requests the user's Claim review; Approve is deliberately absent from the Lead schema. E keeps questions addressed to the user and approval authority with the user.
 
 ```json
 {
@@ -63,3 +63,5 @@ The summary keeps error paths, then the critical chain, and collapses repeated s
 SLOW requires five earlier samples, over 20 ms and over three times the median. Text caps name
 folded Spans or omitted sections; structuredContent retains the displayed data. See
 `docs/specs/traces-tools-v1.md` for the wire contract and `traces/README.md` for storage limits.
+
+`claim` (ENG-1143) takes the Claim's fields at the top level, `{ branch, head, commits, receipts, notDone, followups, questions, outsideArea, decisions, summary }`, with flat receipts: `{ label, hostId, sessionId, turnId, itemId }` for a Verified one, `{ label, text, command?, exitCode? }` for a Reported one. The retired `{ claim: { … } }` shape is refused as `E-CLAIM-SHAPE` with the flat shape as its fix. `head` may be a short SHA: the worker's Host expands it in the worker's worktree before the Claim is decided or queued (`../../constellation/heads.ts`); a prefix several commits share is refused as `E-HEAD-AMBIGUOUS` naming them, a lookup past its 5-second deadline is killed and refused as `E-HEAD-TIMEOUT` (claim the full SHA), a retried request matches the stored one by its resolved head without asking git again, and an unknown one reaches `E-CLAIM-HEAD`, which names the branch's actual head.

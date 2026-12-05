@@ -1,7 +1,16 @@
 import { SessionControlInput } from "../sessions/control.ts";
-import { compactCommandTool, defineCommands, DaemonRpcs, type SessionId } from "@polaris/protocol";
+import {
+  compactCommandTool,
+  type CommandRejected,
+  defineCommands,
+  DaemonRpcs,
+  type NotFound,
+  type NotGranted,
+  type SessionId,
+} from "@polaris/protocol";
 /** Every binding's history tools: `sessions`, `search_history`, `read_history` and `origins`. */
-import { Effect, Schema } from "effect";
+import { Effect, Match, Schema } from "effect";
+import type { StartRefusal } from "../sessions/placement.ts";
 import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { rejection, type BoundTool } from "./shared.ts";
@@ -59,8 +68,49 @@ const ListInput = Schema.Struct({
 
 const SessionInput = Schema.Union([ListInput, SessionControlInput]);
 
+const ACTION_FIX = {
+  start: "Change what the reason names and start again.",
+  send: "If it is working, wait for its Turn to end (read_history shows it) and send again, or stop it first.",
+  stop: "Call sessions with verb list to check the session's state.",
+} as const;
+
+/** A refused start, send or stop as a finding that says what failed and what to do. */
+const actionRefusal = (
+  verb: keyof typeof ACTION_FIX,
+  error: CommandRejected | NotFound | NotGranted | StartRefusal
+) =>
+  Match.value(error).pipe(
+    Match.tag("StartRefusal", ({ field, problem, expected }) =>
+      rejection(
+        "E-INPUT",
+        `Invalid input for sessions: ${field} ${problem}.`,
+        `Send ${field} as ${expected}.`
+      )
+    ),
+    Match.tag("NotFound", ({ what, id }) =>
+      rejection(
+        "E-NOT-FOUND",
+        `No ${what} "${id}" on this Host`,
+        what === "workspace"
+          ? "Leave workspaceId out to use yours, or give cwd: a directory in the Workspace."
+          : "Call sessions with verb list to find its id."
+      )
+    ),
+    Match.tag("NotGranted", ({ what, needed, reason }) =>
+      rejection(
+        "E-NOT-GRANTED",
+        reason ?? `${what} needs the ${needed ?? "owner's"} Grant`,
+        "Ask the user to approve it in the Desktop App, then try again."
+      )
+    ),
+    Match.tag("CommandRejected", ({ reason }) =>
+      rejection("E-SESSION-ACTION", reason, ACTION_FIX[verb])
+    ),
+    Match.exhaustive
+  );
+
 const DESCRIBE_SESSIONS =
-  "List/start/send/stop agent sessions on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Grant Approvals and the Starter budget apply.";
+  "List/start/send/stop agent sessions on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Start where: cwd (a directory in a Workspace or one of its Worktrees: the session runs in that Worktree), placement (NewWorktree, or ExistingWorktree by path), workspaceId (an id or name). The result says where it runs. Grant Approvals and the Starter budget apply.";
 
 const sessionCommands = defineCommands(DaemonRpcs)
   .filter((command) =>
@@ -85,13 +135,7 @@ export const sessionsTool = (caller: SessionId, sessions: SessionTools): BoundTo
 
       return sessions.control(caller, input).pipe(
         Effect.map((body) => text([body])),
-        Effect.mapError((error) =>
-          rejection(
-            "E-SESSION-ACTION",
-            "reason" in error ? (error.reason ?? error.message) : error.message,
-            "Check the session and its Grant, then try again."
-          )
-        )
+        Effect.mapError((error) => actionRefusal(input.verb, error))
       );
     }
 
