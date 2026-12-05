@@ -1,0 +1,84 @@
+{
+  "": {
+    "hash": "34062a1cd3879aa6",
+    "questions": [
+      "can agents keep fixing lint until it passes?",
+      "repeat a security review until no serious bugs remain",
+      "how do I limit the number of times agents repeat work?",
+      "who decides when repeated tasks are finished?"
+    ]
+  },
+  "how-a-loop-runs-round-by-round": {
+    "hash": "a51695caad1c28b1",
+    "questions": [
+      "when does the next pass of repeated work begin?",
+      "why did my fix task not run again?",
+      "can I add fixes while a repeated review is running?",
+      "why did the checks start before I added the fixes?"
+    ]
+  },
+  "loop-terms": {
+    "hash": "045ef16299c2cbb5",
+    "questions": [
+      "what is a round compared with a loop?",
+      "what does the cap on repeated work mean?",
+      "what is a reading under a repeated task?",
+      "do fix tasks belong to every round?"
+    ]
+  },
+  "exit-conditions": {
+    "hash": "977ec4da3ce185e4",
+    "questions": [
+      "what can stop agents repeating a task?",
+      "why does a vulnerability still count after an agent fixed it?",
+      "can repeated work stop when all reported checks pass?",
+      "where can I compare lint errors with the previous pass?"
+    ]
+  },
+  "commands-run-only-under-trust-and-auto-mode": {
+    "hash": "3f4b0fd7295aa3d3",
+    "questions": [
+      "why was the automatic lint command refused?",
+      "does the final check run in the agent sandbox?",
+      "how long can an automatic exit check run?",
+      "which checkout runs the command after each round?"
+    ]
+  },
+  "when-a-loop-stops": {
+    "hash": "c1bb974009be2cfb",
+    "questions": [
+      "what do I do when repeated work reaches its limit?",
+      "how can I retry a check that did not run?",
+      "can I stop future rounds while agents finish their current work?",
+      "why is a stopped loop waiting for the lead instead of me?",
+      "what does raise cap do?"
+    ]
+  },
+  "read-the-round-stepper": {
+    "hash": "db4c4b9873965c8b",
+    "questions": [
+      "how can I see what happened in an earlier pass?",
+      "what do the filled and dashed dots under a loop mean?",
+      "where do I see which task triggered the latest check?",
+      "keyboard shortcut to go back one round"
+    ]
+  },
+  "how-a-reading-is-fenced-to-its-round": {
+    "hash": "31b8e9e3bc685c38",
+    "questions": [
+      "what happens if a commit changes during the exit check?",
+      "can an old successful check end the next round?",
+      "why did the daemon rerun the same command?",
+      "does a check interrupted by a restart count?"
+    ]
+  },
+  "related-pages": {
+    "hash": "4afe8800555285af",
+    "questions": [
+      "where can I learn to coordinate several agents?",
+      "where are security flaws tracked?",
+      "docs for controlling agent approvals",
+      "where are the agent tools documented?"
+    ]
+  }
+}

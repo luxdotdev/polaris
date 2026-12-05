@@ -9,16 +9,14 @@
     ]
   },
   "defaults-that-people-change-most": {
-    "hash": "de07b2b855c8dc47",
+    "hash": "fad33d1d240eb6df",
     "questions": [
-      "give each agent its own branch",
-      "stop phone notifications while at my desk",
-      "notify me when a long task finishes",
-      "stop the side pane opening on every edit",
-      "use a different model for code review findings",
-      "run fewer agents at once on a small machine",
-      "too many diagrams in agent replies",
-      "turn on tab completion"
+      "how do I put each agent on its own branch?",
+      "stop phone notifications while I am on my Mac",
+      "how can I stop the output pane opening on edits?",
+      "limit how many workers run on a small server",
+      "how do I reduce diagrams in replies?",
+      "notify me only when a long response finishes"
     ]
   },
   "where-settings-are-stored": {
@@ -32,15 +30,23 @@
     ]
   },
   "general-settings": {
-    "hash": "4036c5f97a010ce5",
+    "hash": "6de67b6571751d0c",
     "questions": [
-      "change theme or font size",
-      "enable vim mode",
-      "change branch prefix for new sessions",
-      "customize keyboard shortcuts",
-      "colorblind friendly diffs",
-      "turn off animations",
-      "configure language servers"
+      "where do I change the code font?",
+      "how do I turn on vim keys?",
+      "can I change where my project sends traces?",
+      "where do I configure accounts for sharing chats?",
+      "where are branch prefixes configured?"
+    ]
+  },
+  "views": {
+    "hash": "31a3dc04929fd1f3",
+    "questions": [
+      "how do I restore my original set of tabs?",
+      "why did changing one tab select custom?",
+      "where can I see the shortcut for each view?",
+      "can I hide the orchestration view?",
+      "does turning a view off remove the agents tools?"
     ]
   },
   "when-polaris-sends-notifications": {

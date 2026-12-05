@@ -1,12 +1,12 @@
 {
   "": {
-    "hash": "2348cdc61c8bc6c5",
+    "hash": "9f92a464be19340a",
     "questions": [
-      "is there a command line tool",
-      "polaris terminal commands",
-      "control sessions from the shell",
-      "cli reference",
-      "script polaris from bash"
+      "how can I inspect agent chats from the terminal?",
+      "where are the polaris command flags documented?",
+      "can an agent start another session from its shell?",
+      "how do I check or upgrade the daemon from a command line?",
+      "where can I find exit codes for polaris commands?"
     ]
   },
   "where-the-cli-is": {

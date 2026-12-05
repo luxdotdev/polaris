@@ -12,6 +12,7 @@
   --color-site-link: light-dark(#333438, #c9d0e0);
   --color-site-copy: light-dark(#333438, #dde3f0);
   --color-site-muted: light-dark(#5e6370, #9aa3bd);
+  --color-syntax-punctuation: light-dark(#6f7178, #9a9ca4);
   --color-site-kicker: light-dark(#6a6f7b, #8a93ad);
   --color-site-rule: light-dark(#0000001a, #bcd3ff1a);
   --color-site-card: light-dark(#ffffff, #10142a);

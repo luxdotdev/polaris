@@ -1,13 +1,12 @@
 {
   "": {
-    "hash": "18bc6e5793b8ba77",
+    "hash": "4be0daff59fed6fc",
     "questions": [
-      "list of keyboard shortcuts",
-      "most useful hotkeys to learn first",
-      "change a keybinding",
-      "how do i see all shortcuts in the app",
-      "rebind a key combination",
-      "do everything without the mouse"
+      "how do I jump to another agent without a mouse?",
+      "shortcut to approve a command",
+      "where can I see all the hotkeys?",
+      "how do I customize keybindings?",
+      "how do I send a correction while an agent is working?"
     ]
   },
   "shortcuts-that-change-with-the-view": {
@@ -21,15 +20,23 @@
     ]
   },
   "shortcuts-for-views-and-windows": {
-    "hash": "7fe46995b0f3fd82",
+    "hash": "686cb8e90cd8dcce",
     "questions": [
-      "switch between review and editor with keyboard",
-      "open command palette shortcut",
-      "hide the right side panel",
-      "toggle the terminal",
-      "pressing k doesn't open the jump menu",
-      "switch project with number keys",
-      "open settings hotkey"
+      "keyboard shortcut to open the terminal drawer",
+      "how do I switch between projects with the keyboard?",
+      "shortcut to hide the output panel",
+      "how do I add a workspace without the mouse?",
+      "what opens the command palette?"
+    ]
+  },
+  "view-shortcuts-follow-the-title-bar": {
+    "hash": "3f3d347bf7e0949e",
+    "questions": [
+      "why did the shortcut for Data change?",
+      "what keys open the security tabs?",
+      "why does pressing K do nothing while typing?",
+      "how do I open a view with no number shortcut?",
+      "are command number shortcuts tied to tab order?"
     ]
   },
   "shortcuts-for-agent-sessions": {
@@ -114,14 +121,13 @@
     ]
   },
   "shortcuts-that-differ-on-windows": {
-    "hash": "d4e6122cf3fc79e1",
+    "hash": "ed570d366efcae27",
     "questions": [
-      "keyboard shortcuts on windows",
-      "what is ctrl instead of cmd",
-      "switch view on windows pc",
-      "next session hotkey windows",
-      "close other tabs on windows no shortcut",
-      "windows equivalent of option key"
+      "how do I switch agents on Windows?",
+      "Windows shortcut to restart the language server",
+      "how do I accept one word of a completion on Windows?",
+      "what replaces command 1 on Windows?",
+      "can I close all other editor tabs with a Windows hotkey?"
     ]
   }
 }

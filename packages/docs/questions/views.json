@@ -1,0 +1,66 @@
+{
+  "": {
+    "hash": "6ee0fca6b98bbe9d",
+    "questions": [
+      "how do I choose which tabs appear at the top?",
+      "can I simplify the app for coding?",
+      "why are the visible tabs different on my other Mac?",
+      "where can I change the app layout?"
+    ]
+  },
+  "the-presets": {
+    "hash": "e14f42ef5571539e",
+    "questions": [
+      "which layout includes the security tools?",
+      "how do I show every view?",
+      "why does my layout now say custom?",
+      "can I hide the agent management tab?",
+      "restore the tabs from my previous preset"
+    ]
+  },
+  "try-it": {
+    "hash": "cc7f86cc941ea523",
+    "questions": [
+      "can I preview a different set of tabs?",
+      "how can I try hiding a view?",
+      "what happens to shortcuts when I change the layout?",
+      "try opening a hidden tab from a link"
+    ]
+  },
+  "shortcuts-follow-the-title-bar": {
+    "hash": "d86ef652d8b9d553",
+    "questions": [
+      "why does command 4 open a different page now?",
+      "what is the keyboard shortcut for the database view?",
+      "why does a hidden view have no shortcut?",
+      "where can I see the current tab shortcuts?"
+    ]
+  },
+  "open-a-hidden-view": {
+    "hash": "8b2f293fcc096f05",
+    "questions": [
+      "how do I open a tab that I hid?",
+      "why is a tab outlined with dashes?",
+      "why did the temporary tab disappear?",
+      "how can I keep a hidden view open permanently?"
+    ]
+  },
+  "hiding-a-view-never-takes-tools-from-agents": {
+    "hash": "7e78a05aa478deaf",
+    "questions": [
+      "can agents still query databases with the database tab hidden?",
+      "does a minimal layout restrict agent capabilities?",
+      "how do I actually control what tools an agent can use?",
+      "will hiding security views stop agents recording flaws?"
+    ]
+  },
+  "next-steps": {
+    "hash": "05fb9f1735d9ff97",
+    "questions": [
+      "where can I learn about security work?",
+      "where are app preferences documented?",
+      "where is the list of keyboard commands?",
+      "docs for configuring the app after choosing a layout"
+    ]
+  }
+}

@@ -21,15 +21,15 @@
     ]
   },
   "ask-your-agent-many-features-have-no-button": {
-    "hash": "810951d22b2367ca",
+    "hash": "c06203e32491e3c2",
     "questions": [
-      "features I can only get by asking the agent",
-      "can the agent draw a chart",
-      "give the agent an api key safely",
-      "have the agent query my database",
-      "search old conversations",
-      "ask the agent to ping me when tests pass",
-      "can one agent start another agent"
+      "what can I try in Polaris in the first few minutes?",
+      "how do I use features that have no button?",
+      "can my agent inspect a database and troubleshoot slow requests?",
+      "can Polaris notify my phone when tests finish?",
+      "can I ask for a chart of the work plan?",
+      "how do I ask an agent to remember an earlier decision?",
+      "can agents keep fixing security problems until none are high severity?"
     ]
   },
   "use-a-constellation-for-large-changes": {
