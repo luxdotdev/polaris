@@ -177,21 +177,23 @@ needs `read`; `reply` needs `turn`. Input (`SessionToolInput`):
 | `reply` | 1–32,000 characters | none | A new Turn, sent before reading. |
 | `requestId` | 1–64 of `A–Z a–z 0–9 _ -` | none | Only with `reply`: a retry never sends it twice. |
 
-The first line is the state. Then the transcript's tail: the newest Turns as compact text
-(prompt, final reply, commands with output tails, file changes), newest Turn kept whole first,
-as `read_history` renders them.
+The first line is the state. Then the transcript's tail: the newest 4 Turns as compact text
+(prompt, replies, commands with output tails, tool calls, file changes), as `read_worker`
+renders them, within 14,000 characters. The newest Turn is kept first; an older one that
+doesn't fit is named and left out. A session with more Turns ends with `Earlier turns (n) are
+not shown; the user reads them in Polaris.`
 
 ```
 a1b2c3d4 on studio is Idle: it finished 40 s ago.
 
-Turn 2 · you
-  Also add a test for the expired-cookie case.
-Turn 2 · claude
-  Added `redirect.test.ts` › "expired cookie returns to /sign-in". All 14 tests pass.
-  Changed: src/auth/redirect.ts (+18 −4), src/auth/redirect.test.ts (+31)
-  Committed 3f2a91c on polaris/fix-login-a1b2.
+# Fix the login redirect · claude
 
-Earlier turns (1) are not shown; the user reads them in Polaris.
+## Turn 1 · completed · started 2026-12-05T18:33:52.058Z
+Prompt: Fix the login redirect, and add a test for the expired-cookie case.
+Assistant: Added `redirect.test.ts` › "expired cookie returns to /sign-in". All 14 tests pass.
+$ bun test (exit 0)
+    14 pass
+Changed modify src/auth/redirect.ts, add src/auth/redirect.test.ts
 Next: session {session: "a1b2c3d4", reply: "…"} sends it more work.
 ```
 
@@ -541,4 +543,8 @@ Limits).
 `ACCOUNTS_TEST_DATABASE_URL` naming an admin URL (as apps/accounts). `gateway.slow.test.ts`
 drives the gateway with the MCP SDK client over HTTP against a fake issuer, an in-process relay
 and fake Hosts (`src/testing/`); `realStack.slow.test.ts` puts the real Account Server and the
-real relay binary (built with cargo) in their place.
+real relay binary (built with cargo) in their place. `endToEnd.slow.test.ts` (ENG-1183) adds a
+real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_HOME, the
+scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
+in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
+`remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.

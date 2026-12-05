@@ -19,7 +19,9 @@
   },
   "devDependencies": {
     "@polaris/accounts": "workspace:*",
+    "@polaris/daemon": "workspace:*",
     "@polaris/relay": "workspace:*",
+    "@polaris/sdk": "workspace:*",
     "drizzle-kit": "0.31.11"
   }
 }
