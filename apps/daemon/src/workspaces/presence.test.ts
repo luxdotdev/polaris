@@ -27,7 +27,8 @@ describe("isDirectoryMissing", () => {
     ["a directory", join(root, "here"), false],
     ["nothing (ENOENT)", join(root, "gone"), true],
     ["a file", join(root, "file"), true],
-    ["a path through a file (ENOTDIR)", join(root, "file", "below"), false],
+    // Windows stat reports a path through a file as ENOENT, so it counts as missing there.
+    ["a path through a file (ENOTDIR)", join(root, "file", "below"), process.platform === "win32"],
     ["a directory it may not read (EACCES)", join(locked, "inside"), false],
   ])("%s", async (_, path, missing) => {
     expect(await Effect.runPromise(isDirectoryMissing(path))).toBe(missing);

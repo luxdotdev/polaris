@@ -3,6 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Logger } from "effect";
+import { posixTest } from "../platform/testing.ts";
 import {
   daemonLogger,
   logStamp,
@@ -31,30 +32,36 @@ const serviceLog = (flags: "a" | "w") => {
 
 const at = new Date(2026, 11, 5, 9, 4, 3, 7);
 
-test("past its limit the log rolls over to daemon.out.1.log and carries on at its start", () => {
-  const log = serviceLog("a");
+/** The Daemon never rolls its log over on Windows, so these rollovers can't run there. */
+const rollsOver = posixTest("the service log never rolls over there");
 
-  const rotation = outputRotation({
-    dir: log.dir,
-    fd: log.fd,
-    maxBytes: 30,
-    checkEvery: 2,
-    now: () => at,
-  });
+rollsOver(
+  "past its limit the log rolls over to daemon.out.1.log and carries on at its start",
+  () => {
+    const log = serviceLog("a");
 
-  const line = (text: string) => {
-    writeSync(log.fd, `${text}\n`);
-    rotation.wrote();
-  };
+    const rotation = outputRotation({
+      dir: log.dir,
+      fd: log.fd,
+      maxBytes: 30,
+      checkEvery: 2,
+      now: () => at,
+    });
 
-  // Checked after lines 1, 3, 5 and 7: only seven lines (36 bytes) pass 30.
-  for (const text of ["one", "two", "three", "four", "five", "six", "seven", "eight"]) line(text);
+    const line = (text: string) => {
+      writeSync(log.fd, `${text}\n`);
+      rotation.wrote();
+    };
 
-  const marker = `[2026-12-05 09:04:03.007] INFO: daemon.out.log rolled over; earlier lines are in daemon.out.1.log\n`;
+    // Checked after lines 1, 3, 5 and 7: only seven lines (36 bytes) pass 30.
+    for (const text of ["one", "two", "three", "four", "five", "six", "seven", "eight"]) line(text);
 
-  expect(log.read(OUTPUT_LOG_PREVIOUS)).toBe("one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
-  expect(log.read(OUTPUT_LOG)).toBe(`${marker}eight\n`);
-});
+    const marker = `[2026-12-05 09:04:03.007] INFO: daemon.out.log rolled over; earlier lines are in daemon.out.1.log\n`;
+
+    expect(log.read(OUTPUT_LOG_PREVIOUS)).toBe("one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+    expect(log.read(OUTPUT_LOG)).toBe(`${marker}eight\n`);
+  }
+);
 
 test("a log under its limit is left alone", () => {
   const log = serviceLog("a");
@@ -81,7 +88,7 @@ test("stdout that isn't the service log, or Windows, never rolls a file over", (
   expect(log.read(OUTPUT_LOG)).toBe("a long enough line\n");
 });
 
-test("without append mode it rolls over once and then stops", () => {
+rollsOver("without append mode it rolls over once and then stops", () => {
   const log = serviceLog("w");
   const rotation = outputRotation({ dir: log.dir, fd: log.fd, maxBytes: 4, checkEvery: 1 });
 

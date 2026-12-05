@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Actor,
@@ -124,8 +124,13 @@ const helpers = (
           else chmodSync(file, 0o000);
         }
       }),
-    /** Trust writes fail while the private directory is read-only; reads still find nothing. */
-    writable: (on: boolean) => Effect.sync(() => chmodSync(daemonRoot, on ? 0o700 : 0o500)),
+    /** A file where the Trust directory goes fails every Trust write; a mode would not on Windows. */
+    writable: (on: boolean) =>
+      Effect.sync(() =>
+        on
+          ? rmSync(trustDirectory(daemonRoot))
+          : writeFileSync(trustDirectory(daemonRoot), "", { flag: "wx" })
+      ),
     register,
     decision: (workspace: Workspace) =>
       Effect.promise(() => editor().inspect(checkout(workspace))).pipe(
@@ -233,8 +238,9 @@ test("a retried registration repairs a Trust write that failed", async () => {
       const commandId = cid("register");
       yield* h.writable(false);
       // The first write fails; the registration stands, undecided.
-      const failed = yield* h.decision(yield* h.register(path, { origin: "cloned", commandId }));
+      const first = yield* h.register(path, { origin: "cloned", commandId });
       yield* h.writable(true);
+      const failed = yield* h.decision(first);
       const retried = yield* h.register(path, { origin: "cloned", commandId });
 
       return [failed, yield* h.decision(retried)];

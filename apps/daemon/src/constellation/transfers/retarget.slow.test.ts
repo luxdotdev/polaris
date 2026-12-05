@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   Attempt,
   Constellation,
@@ -359,7 +359,10 @@ test(
     const stranger = await refusedWith(s, { branch: null, checkout: `${s.root}-other` });
 
     expect(stranger.code).toBe("E-RETARGET-CHECKOUT");
-    expect(stranger.fix).toContain(await gitText(s.root, ["rev-parse", "--show-toplevel"]));
+    // git prints C:/forward/slashes on Windows; the Daemon names native paths.
+    expect(stranger.fix).toContain(
+      resolve(await gitText(s.root, ["rev-parse", "--show-toplevel"]))
+    );
 
     // Another Constellation's lead worktree, or a Task's, is never a target to name.
     const owned = join(`${s.root}.worktrees`, "c2", "@lead");

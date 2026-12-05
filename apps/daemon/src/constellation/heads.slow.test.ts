@@ -6,6 +6,7 @@ import { AttemptId, ConstellationRejected } from "@polaris/protocol";
 import { type Duration, Effect } from "effect";
 import { gitText } from "../git/git.ts";
 import { C, CID, report } from "../engine/constellation.testing.ts";
+import { posixTest } from "../platform/testing.ts";
 import { resolveClaimHead, resolveHead } from "./heads.ts";
 
 let repo = "";
@@ -87,28 +88,31 @@ test("an ambiguous claimed head is refused naming the candidate commits", async 
   expect(expanded.claim.head).toBe(pair[0]!);
 });
 
-test("a lookup that stalls is refused by its deadline and its git is killed", async () => {
-  const stalled = mkdtempSync(join(tmpdir(), "polaris-heads-stall-"));
+posixTest("a FIFO to stall git on")(
+  "a lookup that stalls is refused by its deadline and its git is killed",
+  async () => {
+    const stalled = mkdtempSync(join(tmpdir(), "polaris-heads-stall-"));
 
-  try {
-    await gitText(stalled, ["init", "-q"]);
-    // git blocks opening a FIFO for its object alternates until a writer comes: a real stall.
-    const fifo = join(stalled, ".git", "objects", "info", "alternates");
+    try {
+      await gitText(stalled, ["init", "-q"]);
+      // git blocks opening a FIFO for its object alternates until a writer comes: a real stall.
+      const fifo = join(stalled, ".git", "objects", "info", "alternates");
 
-    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
 
-    const started = performance.now();
+      const started = performance.now();
 
-    const refused = await Effect.runPromise(
-      claimAt(stalled, "abcd123", "300 millis").pipe(Effect.flip)
-    );
+      const refused = await Effect.runPromise(
+        claimAt(stalled, "abcd123", "300 millis").pipe(Effect.flip)
+      );
 
-    expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
-    expect(refused.findings[0]?.fix).toContain("git rev-parse HEAD");
-    expect(performance.now() - started).toBeLessThan(3_000);
-    // With no git left reading the FIFO, a non-blocking writer cannot open it.
-    expect(() => openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)).toThrow(/ENXIO/);
-  } finally {
-    rmSync(stalled, { recursive: true, force: true });
+      expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
+      expect(refused.findings[0]?.fix).toContain("git rev-parse HEAD");
+      expect(performance.now() - started).toBeLessThan(3_000);
+      // With no git left reading the FIFO, a non-blocking writer cannot open it.
+      expect(() => openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)).toThrow(/ENXIO/);
+    } finally {
+      rmSync(stalled, { recursive: true, force: true });
+    }
   }
-});
+);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { CommandId, DomainEvent, PlanOperation, Workspace } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
@@ -45,7 +45,8 @@ test("the Lead's binding is refused a checkout it didn't start in; the user's bi
   try {
     await gitText(repo, ["worktree", "add", "-q", "-b", "integration", other]);
     await gitText(repo, ["branch", "landing"]);
-    const foreign = await gitText(other, ["rev-parse", "--show-toplevel"]);
+    // git prints C:/forward/slashes on Windows; the Daemon records native paths.
+    const foreign = resolve(await gitText(other, ["rev-parse", "--show-toplevel"]));
 
     await Effect.runPromise(
       Effect.scoped(

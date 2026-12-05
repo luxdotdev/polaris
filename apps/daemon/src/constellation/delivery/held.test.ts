@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -67,7 +68,7 @@ const record = Effect.gen(function* () {
 
 for (const canSteer of [true, false])
   test(`a held message survives a restart and reaches the next Attempt's first Turn: ${canSteer ? "steered in" : "the next Turn"}`, async () => {
-    const dir = mkdtempSync("/tmp/held-");
+    const dir = mkdtempSync(join(tmpdir(), "polaris-held-"));
     dirs.push(dir);
     const file = join(dir, "polaris.db");
     let next = draft();
