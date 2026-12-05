@@ -1,29 +1,33 @@
-You can share an agent session with another person. They watch it live, comment on it, and, as a contributor, send turns. The agent session stays on your host, and its turns run on your harness login.
+An agent is stuck in a part of the code that a teammate knows better. You do not need to paste the conversation into a chat. Share the agent session instead. Your teammate sees it live, with every tool run, and can comment on a line or send the agent the turn that it needs.
 
-## Before you share
+When you share an agent session, the person you share it with (your teammate) can watch it live and comment on it. A teammate with the Contributor role can also send turns. The agent session stays on your host, and its turns run on your harness login.
+
+## What you need before you share
 
 Sharing needs a Polaris account. You sign in with GitHub.
 
-- Settings → Polaris accounts shows your account.
-- Polaris Cloud is the default server. You can use your own server instead.
+- **Settings → Polaris accounts** shows your account.
+- Polaris Cloud is the default account server. You can use your own server instead.
 
-<Callout kind="caution">
-  The person you share with sees everything in the agent session, including command output. Check the conversation for secrets before you share.
+<Callout kind="caution" title="Check for secrets first">
+  Your teammate sees everything in the agent session, including command output. Before you share, make sure that the conversation contains no secrets.
 </Callout>
 
 ## Share an agent session
 
 <Steps>
   <Step>Open the agent session.</Step>
-  <Step>Press <Ui>Share</Ui> in the session header. If you are signed out, press <Ui>Sign in with GitHub</Ui> first.</Step>
-  <Step>Type the person's GitHub handle.</Step>
+  <Step>Press <Ui>Share</Ui> in the session header.</Step>
+  <Step>If you are signed out, press <Ui>Sign in with GitHub</Ui>.</Step>
+  <Step>Type your teammate's GitHub handle.</Step>
   <Step>Choose a role: <Ui>Contributor</Ui> or <Ui>Commenter</Ui>.</Step>
-  <Step>Press <Ui>Share</Ui>. The person gets an invite, and can open it or decline it.</Step>
+  <Step>Choose how long the share lasts: 1, 7, 14 or 30 days. The default is 7 days.</Step>
+  <Step>Press <Ui>Share</Ui>. Your teammate gets an invite, which they can accept or decline.</Step>
 </Steps>
 
-A share lasts 7 days. You can renew it, up to 30 days.
+You can renew a share, up to 30 days. You can revoke a share at any time.
 
-## Roles
+## Roles: Contributor and Commenter
 
 | Role | Watch | Comment | Send turns |
 | --- | --- | --- | --- |
@@ -33,33 +37,37 @@ A share lasts 7 days. You can renew it, up to 30 days.
 Contributor is the default role.
 
 <Callout kind="note">
-  A contributor's turns run on your Claude login. They count against your plan. The share sheet warns you when that login is a consumer plan.
+  A contributor's turns run on your harness login, for example your Claude login, and count against your plan. If that login is a personal plan, or Polaris cannot tell, the share sheet warns you.
 </Callout>
 
-## Work together
+## Work together in a shared session
 
-- **Presence.** Avatars in the session header show who is watching now.
+- **Presence.** Avatars in the session header show who watches now.
 - **Turn authors.** Each turn shows who sent it.
-- **Comments.** Select text in a message, or a line in the Changes lane, to comment on it. A comment can be "Sent with turn 4", "Outdated" after the code changes, or "Resolved".
+- **Comments.** To comment, select text in a message or a line in the Changes lane. A comment reaches the agent only when someone sends it with a turn. A comment shows one of three marks: "Sent with turn 4", "Outdated" after the code changes, or "Resolved".
 - **Queued turns.** You can cancel a turn that a teammate queued.
-- **Commits.** When a teammate accepts an invite, they choose the commit email that credits their work.
+- **Commits.** When your teammate accepts an invite, they choose the commit email that credits their work.
 
-## Sessions shared with you
+## Open sessions that others share with you
 
-Agent sessions that others share with you appear in the sidebar under "Shared with you". They are grouped by owner, and each shows your role.
+Agent sessions that others share with you appear in the sidebar under "Shared with you". Polaris groups them by owner, and each one shows your role.
 
-When the owner's host is offline, the agent session shows "host offline". You can read what is there, but no turn can run until the host is back.
+When the owner's host is offline, the agent session shows "host offline". You can read the conversation, but no turn can run until the host is back.
 
-## The share log
+## Read the share log
 
-The share sheet keeps a log of each share: who was invited, who joined, new devices, renewals and revocations, each with the person who did it.
+The share sheet keeps a log of each share. The log records these events, each with the person who did it:
 
-## On the Mobile App
+- Invites and joins.
+- New devices.
+- Renewals and revocations.
 
-On the Mobile App you can watch a shared agent session, see who is present, share, comment and answer approvals.
+## Shared sessions on the Mobile App
+
+On the Mobile App, you can share an agent session and watch a shared one. You can also see who is present, comment, and answer approvals. See [Home and your agent sessions](/docs/mobile-home).
 
 ## Related pages
 
 - [Approvals and Needs You](/docs/approvals)
 - [Review changes](/docs/review)
-- [The Mobile App](/docs/mobile)
+- [Polaris on your phone](/docs/mobile)

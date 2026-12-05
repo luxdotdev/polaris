@@ -1,1 +1,141 @@
-This page is being written.
+import { DayTimeline } from "../../components/docs/diagrams/day-timeline";
+import { ReviewFindings } from "../../components/docs/diagrams/review-findings";
+import { SidebarAttention } from "../../components/docs/diagrams/sidebar-attention";
+import { SteerOrQueue } from "../../components/docs/diagrams/steer-or-queue";
+
+This page follows one working day with Polaris. You have two hosts: your Mac, and a Linux machine called devbox that stays on. A host is a machine where your code lives and agents run. You run four or five agents at the same time. Your job is to give them the right work, answer them when they ask, and decide what lands.
+
+Each section is one moment of the day. It says what you do, what Polaris does, and which page explains it in full. The moments are:
+
+1. 09:10: start three agent sessions on two hosts.
+2. 09:40: steer a running turn.
+3. 11:00: watch the sidebar instead of the conversations.
+4. 12:30: approve a command from your phone.
+5. 14:00: split a large change into a constellation.
+6. 16:30: review a change and open a pull request.
+7. 18:30: close the laptop while devbox keeps working.
+8. The next morning: reconnect and catch up.
+
+<DayTimeline />
+
+## 09:10 · Start three agent sessions on two hosts
+
+You open the Desktop App. The sidebar lists yesterday's agent sessions from both hosts in one window. An agent session is one conversation with one harness, in one workspace. A harness is the coding agent that does the work, such as Claude Code or Codex.
+
+Nothing needs you, so you start new work:
+
+1. You press <Kbd>⌘N</Kbd>, pick the `web` workspace on your Mac, choose Claude Code, and describe the flaky login test.
+2. You start a session on devbox in which Codex migrates the billing tables.
+3. You start a second session on devbox in which Claude Code upgrades the queue client.
+
+Each prompt takes about a minute to write. The agents then work for much longer without you.
+
+The agents do not run in the Desktop App. Each host runs a daemon, and the daemon runs the agents. The Desktop App shows the agent sessions and sends your messages. You added devbox once over SSH, and its agent sessions appear next to the local ones.
+
+- [Your first agent session](/docs/first-session): start a session, and pick a harness and a model.
+- [How Polaris fits together](/docs/how-it-fits): hosts, daemons, and what keeps running.
+- [Add a remote host](/docs/remote-hosts): run agents on a machine that stays on.
+
+## 09:40 · Steer a running turn
+
+A turn is one message from you and everything the agent does in response. You look at the login agent's conversation during its turn. The agent is about to add a retry loop around the test, which hides the bug instead of fixing it.
+
+You do not stop the agent. You type "The cookie expires early. Look at the expiry, not the test." and press <Kbd>↵</Kbd>. This message steers the running turn: the agent reads it during the turn and changes course, and it keeps the context it already has.
+
+The composer has two ways to send a message while a turn runs:
+
+| Key | Name | What happens |
+| --- | --- | --- |
+| <Kbd>↵</Kbd> | Steer | The agent reads the message during the current turn. No new turn starts. |
+| <Kbd>⌘↵</Kbd> | Queue | The message waits until the current turn ends, then starts the next turn. You can cancel it while it waits. |
+
+<SteerOrQueue />
+
+- [The composer](/docs/composer): steer, queue, slash commands, attachments, and the context card.
+
+## 11:00 · Watch the sidebar instead of the conversations
+
+You spend the late morning on your own work and do not watch the agents. The sidebar shows the state of each agent session with a glyph:
+
+- A moving dither: the agent is working.
+- A plain dot: the turn finished, and the agent session is idle.
+- A raised hand: the agent session is in Needs You. The agent waits for your answer. The hand is the only colour in the sidebar, and its row moves to the top of its workspace group.
+
+In the top bar, each workspace chip shows how many of its agent sessions are in Needs You.
+
+The queue agent's row reads "Waiting on 2 subagents". A subagent is a helper that the harness starts inside an agent session. The turn ended, but the subagents still run. If you turned on turn notifications, Polaris holds the "turn finished" notification until the subagents end.
+
+<SidebarAttention />
+
+- [Orchestrate](/docs/orchestrate): the sidebar, the conversation, and the output pane.
+- [Agent session states](/docs/session-states): what each glyph means, and what you can do in each state.
+
+## 12:30 · Approve a command from your phone
+
+You are away from your desk. The billing agent on devbox wants to run `psql` against the staging database. Its agent session goes to Needs You, and the agent stops and waits.
+
+Your phone shows a notification with the host, the agent session, and the command. You press <Ui>Approve</Ui> and confirm with Face ID. You do not open the Mobile App. The agent continues on devbox a moment later.
+
+If you turn on <Ui>Quiet my phone while I'm at this computer</Ui> in Settings → Sessions, your phone stays quiet while you work at your Mac. Hosts send the notifications to the phone when you step away or lock the screen.
+
+- [Answer from anywhere](/docs/mobile-attention): notifications, Live Activities, and widgets on the phone.
+- [Approvals and Needs You](/docs/approvals): every kind of request, and the permission modes that decide when an agent asks.
+
+## 14:00 · Split a large change into a constellation
+
+The next change is larger. Billing settings need a schema change, new API endpoints, and a settings screen. One agent would do the three parts one after another, and its context would fill up halfway.
+
+A constellation splits the change into tasks that run in parallel. One agent session, the lead, plans the tasks and gives each task to a worker. You talk only to the lead.
+
+You open an agent session on devbox, on the branch where the work must land. You ask it to lead a constellation. A run then goes like this:
+
+1. The lead proposes a plan of tasks. You ask it to move one check earlier.
+2. The lead starts the first task. Polaris starts a worker for it, in its own worktree. Workers do not appear in your sidebar, so your list stays short.
+3. The worker finishes and sends a claim: its branch, the checks it ran, and what is not done.
+4. The lead reviews the claim. If the claim is good, Polaris merges it into your branch, and the tasks that waited on it start. If the claim is weak, the lead sends it back with a reason, and the worker tries again.
+5. A gate waits for all of its tasks. When every task is accepted, the gate opens, and the lead runs the final checks.
+
+<ConstellationRun />
+
+- [Constellations](/docs/constellations): leads, workers, claims, gates, and what a run costs.
+
+## 16:30 · Review a change and open a pull request
+
+The login fix is ready. You press <Kbd>⌘2</Kbd> to open it in Review. Review does not start at the top of the diff. A risk summary ranks the findings by severity, so you read the change to the session cookie first.
+
+<ReviewFindings />
+
+The fix is good, so you accept it:
+
+1. You click the accept button in the Review header. It names the turns, for example <Ui>Accept turn 1</Ui>.
+2. You read the commit message that Polaris drafted.
+3. You press <Kbd>⌘↵</Kbd> to run <Ui>Commit, push and open PR</Ui>. Polaris commits, pushes, and opens the pull request.
+4. You archive the agent session. Archived is the last state. Polaris has no Done state.
+
+At the same time, the constellation lead hands a claim up to you. The settings screen changes a shared component, and the lead wants your decision. You read the claim and approve it, and the lead merges it.
+
+- [Review](/docs/review): risk findings, comments, accepting, and review checkouts.
+
+## 18:30 · Close the laptop while devbox keeps working
+
+You close your laptop. Your Mac sleeps, so the agents on your Mac pause until it wakes. The agents on devbox do not depend on your laptop, and they keep working. The constellation's last workers finish, and the gate opens.
+
+The queue agent reached the usage limit of your plan. Its agent session goes to Limited, and its row reads "Usage limit · resets 21:00". Limited is a wait, not an error, so the row is not red. You turn on <Ui>Resume at reset</Ui> on the session's limit card. At 21:00 the agent continues without you.
+
+If an agent needs you tonight, your phone notifies you.
+
+- [How Polaris fits together](/docs/how-it-fits): what keeps running when you close the lid, quit, or lose the network.
+- [Agent session states](/docs/session-states): why Limited is not Failed.
+
+## The next morning · Reconnect and catch up
+
+You open the laptop. Each host shows Reconnecting for a moment, and its last known state stays visible but dimmed. Then the Desktop App receives every event from the night. No event is lost, and no event arrives twice. The constellation is complete, and its work waits in Review.
+
+- [Connection states](/docs/connection-states): what Reconnecting, Needs Attention, and Offline mean.
+- [Updates and daemon upgrades](/docs/updates): how the Desktop App and the daemons stay current.
+
+## Where to start
+
+- [Install Polaris](/docs/install). The Desktop App sets up your Mac as the first host.
+- [Start your first agent session](/docs/first-session). It takes about ten minutes.
+- [Link your phone](/docs/mobile-link) so that approvals reach you away from your desk.

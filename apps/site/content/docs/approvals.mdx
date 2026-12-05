@@ -1,61 +1,72 @@
 import { ApprovalFlow } from "../../components/docs/diagrams/approval-flow";
 
-When an agent needs your permission or your answer, its agent session goes to **Needs You**. The agent stops and waits. Nothing else in Polaris uses the Needs You colour, so a waiting agent is easy to find.
+An agent that asks about everything interrupts you every minute. An agent that never asks can run the wrong command against the wrong database. Approvals let you choose where the line is. The agent works freely on safe actions, stops before risky ones, and waits for your answer at your desk or on your phone.
 
-## What an agent can ask for
+When an agent needs your permission or your answer, its agent session goes to **Needs You** (see [Agent session states](/docs/session-states)). The agent stops and waits. Nothing else in Polaris uses the Needs You colour, so a waiting agent is easy to find.
+
+## What an agent can ask you for
+
+The following table lists each kind of request and the answers it offers:
 
 | Request | What you see | Your choices |
 | --- | --- | --- |
-| Tool approval | The command or the file edit the agent wants to run | <Ui>Approve</Ui>, <Ui>Always here</Ui>, <Ui>Deny</Ui> |
+| Tool approval | The command or the file edit that the agent wants to run | <Ui>Approve</Ui>, <Ui>Always here</Ui>, <Ui>Deny</Ui> |
 | Question | The question, with numbered answers | Pick an answer, or type your own |
-| Secret request | A masked field, such as for an API key | <Ui>Save securely</Ui> |
+| Secret request | A masked field for a value such as an API key | <Ui>Save securely</Ui> |
 | Data source approval | A query on a remote database, with a dry run for writes | Approve or deny |
-| Origin approval | An HTTP request to a new origin | Approve or deny |
-| App approval | An app that the agent wants to use on your Mac | <Ui>Allow once</Ui>, <Ui>Always allow on host</Ui>, <Ui>Deny</Ui> |
-| Grant approval | The first time an agent starts a session, sends a turn or changes a setting | Allow for this session or this workspace, or deny |
+| Origin approval | An HTTP request to an origin that the agent did not use before | Approve or deny |
+| App approval | An app on your Mac that the agent wants to control | Allow once, <Ui>Always allow on ‹host›</Ui>, or deny |
+| Grant approval | The first time an agent tries to start an agent session, send a turn, or change a setting | <Ui>Allow once</Ui>, <Ui>Always for this session</Ui>, <Ui>Always for this workspace</Ui>, <Ui>Deny</Ui> |
 
-## Answer an approval
+## Answer a tool approval
 
-The approval shows in the conversation, as a card above the composer.
+A tool approval shows in the conversation as a card above the composer. Choose one answer:
 
-- Press <Ui>Approve</Ui> to let the agent run this one action.
-- Press <Ui>Always here</Ui> to approve this action and stop the harness asking for actions like it. Claude Code saves the rule it suggested with the request. Codex remembers for the rest of the agent session.
-- Press <Ui>Deny</Ui> to refuse. The agent reads the refusal and continues another way.
+- Press <Ui>Approve</Ui> to let the agent run this one action. The next action like it asks again.
+- Press <Ui>Always here</Ui> to approve this action and stop the harness from asking for actions like it. Claude Code saves the rule that it suggested with the request, for example a rule that allows `bun test` commands. Codex remembers your answer for the rest of the agent session.
+- Press <Ui>Deny</Ui> to refuse. The action does not run. The agent reads the refusal and continues the turn another way.
 
-In each case the agent session goes back from Needs You to Working. Try the three choices below.
+After each answer, the agent session goes from Needs You back to Working.
 
 <ApprovalFlow />
 
 <Ui>Always here</Ui> does not show on a host that someone shared with you.
 
-You can use the keyboard. <Kbd>⇧⌘A</Kbd> approves and <Kbd>⇧⌘D</Kbd> denies the oldest waiting approval of the selected agent session.
+You can also answer from the keyboard. These shortcuts act on the oldest waiting approval of the selected agent session:
+
+- <Kbd>⇧⌘A</Kbd> approves.
+- <Kbd>⇧⌘D</Kbd> denies.
 
 ## Answer a question
 
-A question shows as a card with numbered answers. The recommended answer is filled. If the agent asks several questions at once, the card asks them one at a time and shows "1 of 2" in its header.
+A question shows as a card with numbered answers. Polaris fills in the recommended answer. If the agent asks several questions at once, the card shows them one at a time, with "1 of 2" in its header.
 
-- Pick an answer to move to the next question.
-- Press <Ui>Back</Ui> to change an earlier answer.
-- The last answer sends all of them to the agent.
+1. Pick an answer, or type your own. The card moves to the next question.
+2. If you want to change an earlier answer, press <Ui>Back</Ui>.
+3. Pick the last answer. Polaris sends all your answers to the agent.
 
 ## Give an agent a secret
 
-Some work needs a value that must not appear in the conversation, such as an API key. The agent then makes a secret request.
+Some work needs a value that must not appear in the conversation, such as an API key. For this, the agent makes a secret request.
 
 <Steps>
   <Step>Type the value in the masked field.</Step>
   <Step>Press <Ui>Save securely</Ui>.</Step>
 </Steps>
 
-The agent receives a path to a file that holds the value. The value itself never enters the conversation or the event log.
+The agent receives the path of a file that holds the value. The value itself never enters the conversation or the event log.
 
-## The Needs You inbox
+## See every waiting session in the Needs you view
 
-The sidebar has two views: <Ui>Sessions</Ui> and <Ui>Needs you</Ui>. The Needs you view collects every waiting agent session from every host in one list. Each card shows the harness, the title, the host, the workspace and how long it has waited.
+The sidebar has two views: <Ui>Sessions</Ui> and <Ui>Needs you</Ui>. The Needs you view lists every waiting agent session from every host. Each card shows:
 
-You can approve or deny from the card. To answer a question, open the agent session. The question waits in the conversation.
+- The harness and the session title.
+- The host and the workspace.
+- How long the session has waited.
 
-## Permission modes
+You can approve or deny a tool approval from the card. To answer a question, open the agent session. The question waits in the conversation.
+
+## Choose how often an agent asks: permission modes
 
 The permission mode decides which actions an agent can do without asking you. Change it with the chip at the right of the composer. Each agent session keeps its own mode.
 
@@ -67,38 +78,38 @@ The permission mode decides which actions an agent can do without asking you. Ch
 | Auto | Runs freely. It asks only for risky actions. |
 | Full access | Everything. It never asks. |
 
-New agent sessions start in **Auto**. Not every harness has every mode. For example, Cursor CLI has no supervised mode.
+New agent sessions start in **Auto**. Not every harness has every mode. For example, Cursor CLI has no Supervised mode.
 
-<Callout kind="caution" title="Use full access with care">
-  In full access, the agent runs every command without asking you. If a command deletes files or changes a remote system, Polaris cannot stop it first.
+<Callout kind="caution" title="Use Full access with care">
+  In Full access, the agent runs every command without asking you. If a command deletes files or changes a remote system, Polaris cannot stop the command first.
 </Callout>
 
-## When agents start agent sessions
+## Let agents start and steer other agent sessions
 
-An agent can start other agent sessions, send turns to them, or change settings. These actions need a grant. An agent session's agents start with only read and comment.
+An agent can start other agent sessions, send turns to them, or change settings. Each of these actions needs a grant. A new agent session's agents can only read and comment.
 
-The first time an agent tries one of these actions, Polaris asks you. You can allow it for this agent session or for the whole workspace. Agents can start agent sessions only on their own host, with at most 5 running for each agent session that started them.
+The first time an agent tries one of these actions, Polaris shows a grant approval. You can allow the action once, for this agent session, or for every session in the workspace. Each agent session can have at most 5 agent sessions that it started in Starting or Working at the same time.
 
-## Get notified
+## Get notified when an agent needs you
 
-Polaris notifies you when an agent session needs you. This setting is on by default.
+Polaris notifies you when an agent session needs you. This setting is on by default. Polaris uses three signals:
 
 - The menu bar star shows how many agent sessions need you.
 - The Dock icon shows the same count as a badge.
 - A system notification appears for each new request.
 
-Notifications for finished turns are off by default. Turn them on in Settings → Sessions. You can limit them to turns that take longer than a number of minutes.
+Notifications for finished turns are off by default. Turn them on in **Settings → Sessions**. You can limit them to turns that take longer than a number of minutes that you choose.
 
-## Answer from somewhere else
+## Answer from your phone, Raycast or glasses
 
-You do not need the Desktop App to answer.
+You do not need the Desktop App to answer:
 
-- The [mobile app](/docs/mobile) shows approvals on its home screen and in push notifications.
-- The Raycast extension has a <Ui>Pending Approvals</Ui> command. See [Raycast, glasses and the SDK](/docs/extensions).
-- Even Realities G2 glasses can approve and deny with a tap.
+- The Mobile App shows approvals on its home screen and in push notifications. After Face ID, you can approve from the notification without opening the app. See [Answer from anywhere](/docs/mobile-attention).
+- The Raycast extension has a <Ui>Pending Approvals</Ui> command. See [Raycast](/docs/raycast).
+- Even Realities G2 glasses approve and deny with a tap. See [Even Realities G2 glasses](/docs/even-g2).
 
 ## Related pages
 
 - [Agent session states](/docs/session-states)
 - [Data, Traces and Requests](/docs/data-traces-requests) for data source and origin approvals
-- [Browser, Simulator and Terminal](/docs/browser-simulator-terminal) for computer use
+- [Browser, Simulator and Terminal](/docs/browser-simulator-terminal) for app approvals and computer use

@@ -5,7 +5,10 @@ import { DocsMobileBar } from "../../../components/docs/mobile-bar";
 import { OnThisPage } from "../../../components/docs/on-this-page";
 import { docPages, findDoc } from "../../../components/docs/pages";
 import { DocsSidebar } from "../../../components/docs/sidebar";
+import { JsonLd } from "../../../components/json-ld";
 import { links, site } from "../../../components/links";
+import { docJsonLd } from "../../../lib/agents";
+import { pageMetadata } from "../../../lib/agents/metadata";
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -20,11 +23,14 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
   if (!doc) return {};
 
-  return {
+  return pageMetadata({
     title: `${doc.page.title} · ${site.name} docs`,
+    socialTitle: doc.page.title,
     description: doc.page.description,
-    openGraph: { title: doc.page.title, description: doc.page.description },
-  };
+    path: `/docs/${doc.page.slug}`,
+    markdownPath: `/docs/${doc.page.slug}.md`,
+    type: "article",
+  });
 }
 
 function PagerLink({
@@ -56,9 +62,11 @@ export default async function DocPage({ params }: Params) {
   if (!doc) notFound();
   // SAFETY: every file in content/docs is MDX, which compiles to a module with the page as default.
   const { default: Content } = (await import(`../../../content/docs/${slug}.mdx`)) as MDXModule;
+  const jsonLd = docJsonLd(slug);
 
   return (
     <>
+      {jsonLd ? <JsonLd data={jsonLd} /> : null}
       <DocsMobileBar group={doc.group} title={doc.page.title} />
       <div className="mx-auto flex max-w-[1440px] gap-12 px-5 md:px-12 xl:gap-16">
         <aside className="border-site-rule sticky top-[72px] hidden max-h-[calc(100dvh-72px)] w-60 shrink-0 overflow-y-auto border-r py-10 pr-6 lg:block">
@@ -87,7 +95,10 @@ export default async function DocPage({ params }: Params) {
           </nav>
         </main>
         <aside className="sticky top-[72px] hidden h-fit w-52 shrink-0 py-14 xl:block">
-          <OnThisPage editHref={`${links.editDocs}/${slug}.mdx`} />
+          <OnThisPage
+            editHref={`${links.editDocs}/${slug}.mdx`}
+            markdownHref={`/docs/${slug}.md`}
+          />
         </aside>
       </div>
     </>

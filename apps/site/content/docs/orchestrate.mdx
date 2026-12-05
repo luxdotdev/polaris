@@ -1,78 +1,115 @@
 import { SidebarAttention } from "../../components/docs/diagrams/sidebar-attention";
 
-Orchestrate (<Kbd>⌘1</Kbd>) is where you supervise your agents. The sidebar lists every agent session on every host. The middle column shows the conversation of the selected agent session. The output pane on the right shows what that agent session produced.
+Orchestrate (<Kbd>⌘1</Kbd>) is the view you keep open all day. With five agents running, you do not read five conversations. You read the sidebar. It shows which agents work, which finished and which wait for you. You open a conversation only when it needs you.
 
-## The sidebar
+Orchestrate has three columns:
 
-The sidebar has two views. Switch between them at the top of the sidebar.
+- **The sidebar**, on the left, lists your agent sessions and their states.
+- **The conversation**, in the middle, shows the turns of the selected agent session.
+- **The output pane**, on the right, shows what that agent session produced: its changes, its browser and more.
 
-- **Sessions** lists your agent sessions in sections: Pinned, Sessions, Reviews and Archived. If someone shared an agent session with you, a section "Shared with you" appears.
-- **Needs you** is an inbox. It lists only the agent sessions that wait on you, across all hosts, with the request on each card.
+An agent session is one conversation with one agent, run by a harness such as Claude Code or Codex on one of your hosts. See [Words](/docs/words) for these terms.
 
-Each row shows the agent session's title, its harness, and its state. Only Working rows move. Only Needs You rows have a colour, and they sort to the top. See [Agent session states](/docs/session-states).
+## Work through the agent sessions that need you
 
-If you have 11 or more workspaces, the top bar shows one tab per host, and the sidebar lists the selected host's agent sessions grouped by workspace. In each group, the sessions that need you come first, then the newest. Try it:
+1. Look at the sidebar. The rows that need you sort to the top, and they are the only rows with a colour.
+2. Open the top row.
+3. Answer what it asks: an approval, a question or a correction.
+4. Press <Kbd>⌥⌘↓</Kbd> to go to the next agent session.
+5. When a row goes Idle with changes, press <Kbd>⌘2</Kbd> to review the changes.
+
+If you step away, the **Needs you** view and the star in the macOS menu bar keep the count for you.
+
+## What the sidebar lists
+
+The sidebar has two views. A switch at the top of the sidebar changes between them:
+
+- **Sessions** lists your agent sessions in sections: Pinned, Sessions, Reviews and Archived. If someone shared an agent session with you, a "Shared with you" section appears too.
+- **Needs you** is an inbox. It lists only the agent sessions that wait on you, on every host, with the request on each card.
+
+Each row shows the title of the agent session, its harness and its state. Only Working rows animate. Only rows in the Needs You state have a colour. See [Agent session states](/docs/session-states).
+
+### How the sidebar groups agent sessions
+
+What the Sessions view lists depends on how many workspaces you have:
+
+| Workspaces | The top bar shows | The Sessions view lists |
+| --- | --- | --- |
+| 10 or fewer | One chip per workspace | The agent sessions of the selected workspace |
+| 11 or more | One tab per host | The agent sessions of the selected host, grouped by workspace |
+
+With 11 or more workspaces on a single host, Polaris hides the top bar. In each workspace group, the agent sessions that need you come first, then the newest.
 
 <SidebarAttention />
 
-In a workspace's list, the sort menu orders the sessions by **Active** (the default) or by **Newest**. Active puts the sessions that need you first, then Working, Idle and Dormant. While the pointer is over the list, the rows keep their places, so a row never moves under your cursor.
+### Sort the agent sessions
 
-### The session menu
+The sort menu orders a workspace's agent sessions by **Active** (the default) or by **Newest**. **Active** puts the agent sessions that need you first, then Working, then Idle, then Dormant. While the pointer is over the list, the rows keep their places, so a row never moves under your pointer.
+
+### The menu of an agent session
 
 Right-click a row to open its menu:
 
 | Item | What it does |
 | --- | --- |
 | Open | Opens the agent session. |
-| Open in Review | Opens its changes in Review. |
-| Open in terminal | Hands the agent session to the harness's own terminal. |
+| Open in Review | Opens the changes of the agent session in Review. |
+| Open in terminal | Opens the agent session in the harness's own terminal interface. See [Browser, Simulator and Terminal](/docs/browser-simulator-terminal). |
 | Rename… | Changes the title. |
-| Fork… | Starts a new agent session from this one, with the same or another harness. |
-| Pin | Keeps the row at the top. |
-| Archive | Removes the row from the active list. You can undo it from the toast. |
+| Fork… | Starts a new agent session from this one, with the same harness or another one. |
+| Pin | Keeps the row in the Pinned section. |
+| Archive | Moves the row to the Archived section. You can undo it from the toast. |
 | Copy session ID | Copies the ID, for the `polaris` command or a bug report. |
 
-There is no "Done" state. When you finish with an agent session, archive it.
+Polaris has no "Done" state. When you finish with an agent session, archive it.
 
-### Dismiss a card in the inbox
+### Dismiss a card in the Needs you view
 
-Hover a card in **Needs you** and click its <Ui>×</Ui> to dismiss it on this Mac only. The card comes back when the agent session changes. Other devices still show it. To remove an agent session everywhere, archive it.
+To hide a card on this Mac only, hover the card and click its <Ui>×</Ui>. The card comes back when the agent session changes. Your other devices still show the card. To remove an agent session everywhere, archive it.
 
-## The top bar
+## Switch workspaces from the top bar
 
-The top bar shows a chip for each workspace, with the number of agent sessions that need you. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch to the first ten workspaces. If you have 11 or more workspaces, the bar groups them by host. Click a host to collapse its workspaces.
+The top bar shows the attention of every workspace at a glance:
 
-## The conversation
+- **With 10 or fewer workspaces**, the bar shows one chip per workspace, grouped under the name of each host. Each chip shows how many agent sessions need you. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch to the first ten chips. Click the name of a host to collapse its chips.
+- **With 11 or more workspaces**, the bar shows one tab per host. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch hosts.
 
-The middle column shows the turns of the selected agent session, oldest first. Each turn shows your message, the agent's messages, its tool runs and its subagents. Edits appear inline, with their diff.
+## Read the conversation
 
-- Press <Kbd>⌘F</Kbd> to find text in the conversation.
-- Press <Kbd>⌘↓</Kbd> to jump to the latest message.
-- Press <Kbd>⌘L</Kbd> to focus the composer.
+The middle column shows the turns of the selected agent session, oldest first. A turn is one message from you and all the work the agent does to answer it. Each turn shows your message, the agent's messages, its tool calls and its subagents. File edits appear inline, with their diff.
 
-The composer at the bottom sends your messages. See [The composer](/docs/composer).
+| Shortcut | Action |
+| --- | --- |
+| <Kbd>⌘F</Kbd> | Find text in the conversation. |
+| <Kbd>⌘↓</Kbd> | Jump to the latest message. |
+| <Kbd>⌘L</Kbd> | Focus the composer. |
 
-## The output pane
+The composer at the bottom of the conversation sends your messages. See [The composer](/docs/composer).
 
-The output pane is closed to a thin rail by default. It opens by itself the first time the agent edits a file. Press <Kbd>⌘⌥B</Kbd> to show or hide it.
+## What the output pane shows
+
+The output pane starts collapsed to a narrow rail. The rail shows where the agent session runs (host, workspace and branch), its changed files, and its browser and simulator. The pane opens by itself on the first edit of each turn. To turn that off, clear <Ui>Open output on a turn's first edit</Ui> in Settings → Sessions. Press <Kbd>⌥⌘B</Kbd> to show or hide the pane.
+
+The open pane has these tabs:
 
 | Tab | What it shows |
 | --- | --- |
 | Changes | Every file that the agent session changed, with its diff. |
-| Constellation and Logbook | The task graph and the logbook, when this agent session leads a constellation. |
-| Data | The databases the agent uses. See [Data, Traces and Requests](/docs/data-traces-requests). |
-| Traces | The traces of the app the agent runs. |
+| Constellation | The task graph, when this agent session leads a constellation. See [Constellations](/docs/constellations). |
+| Logbook | The notes of the constellation's lead and workers, when this agent session leads a constellation. |
+| Data | The databases that the agent uses. See [Data, Traces and Requests](/docs/data-traces-requests). |
+| Traces | The traces of the app that the agent runs. |
 | Browser | A web page served from the agent's host. See [Browser, Simulator and Terminal](/docs/browser-simulator-terminal). |
-| Simulator | An iOS Simulator or Android Emulator on the host. |
-| Subagent tabs | The read-only conversation of a subagent that you opened. |
+| Simulator | An iOS Simulator or an Android Emulator on the host. |
+| A subagent's tab | The read-only conversation of a subagent that you opened. |
 
-The terminal is not a tab. Press <Kbd>⌃`</Kbd> to open the terminal drawer under the conversation.
+The terminal is not a tab. Press <Kbd>⌃`</Kbd> to open the terminal drawer at the bottom of the output pane.
 
-## Move around quickly
+## Move around with the keyboard
 
 | Shortcut | Action |
 | --- | --- |
-| <Kbd>⌘K</Kbd> or <Kbd>K</Kbd> | Jump to an agent session, a workspace, a worktree, a host or an action. |
+| <Kbd>⌘K</Kbd> or <Kbd>K</Kbd> | Jump to an agent session, a workspace, a host or an action. |
 | <Kbd>⇧⌘P</Kbd> | Open the command palette. |
 | <Kbd>⌥⌘↓</Kbd> / <Kbd>⌥⌘↑</Kbd> | Go to the next or the previous agent session. |
 | <Kbd>⌘[</Kbd> / <Kbd>⌘]</Kbd> | Go back or forward. |
@@ -80,6 +117,6 @@ The terminal is not a tab. Press <Kbd>⌃`</Kbd> to open the terminal drawer und
 
 See [Keyboard shortcuts](/docs/keyboard) for the full list.
 
-## Close the window
+## What happens when you close the window
 
-Closing the window hides Polaris. It does not quit. The menu bar star stays and shows how many agent sessions need you. Press <Kbd>⌘Q</Kbd> to quit. Agents keep working after you quit, because they run in the daemon.
+Closing the window hides Polaris. It does not quit Polaris. The star in the menu bar stays and shows how many agent sessions need you. To quit, press <Kbd>⌘Q</Kbd>. Agents keep working after you quit, because they run in the daemon on each host, not in the Desktop App.

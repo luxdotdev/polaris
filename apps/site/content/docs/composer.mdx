@@ -1,32 +1,45 @@
 import { ContextWindow } from "../../components/docs/diagrams/context-window";
 import { SteerOrQueue } from "../../components/docs/diagrams/steer-or-queue";
 
-The composer is where you write to an agent. It does more than send a prompt: you can steer a turn while it runs, queue the next message, run commands, and attach files.
+An agent rarely gets a task exactly right from the first prompt. The composer lets you correct it without starting over: send a word while the turn runs, line up the next request, or attach the screenshot that shows the bug.
 
-## Steer or queue
+The composer is the text field at the bottom of an agent session, where you write to the agent. Besides sending a prompt, the composer lets you:
+
+- Steer a turn while it runs, or queue the next message.
+- Run slash commands and skills.
+- Mention files, run shell commands, and attach files.
+- See the model, the context window, and the permission mode.
+
+## Steer a running turn or queue the next message
 
 While a turn runs, you have two ways to send a new message:
 
 | Key | Name | What happens |
 | --- | --- | --- |
-| <Kbd>↵</Kbd> | Steer | The agent reads your message during the current turn and changes course. |
-| <Kbd>⌘↵</Kbd> | Queue | The message waits. It starts the next turn when the current turn ends. |
+| <Kbd>↵</Kbd> | Steer | The agent reads your message during the current turn and changes course. No new turn starts. The message shows "Steered this turn". |
+| <Kbd>⌘↵</Kbd> | Queue | The message waits in the strip above the composer. It starts the next turn when the current turn ends. |
 
-A queued message shows above the composer. You can cancel it before it starts. When no turn runs, <Kbd>↵</Kbd> sends a new turn.
-
-Pick a way to send below, then press the button or the key in the composer.
+You can cancel a queued message before it starts. When no turn runs, <Kbd>↵</Kbd> sends a new turn.
 
 <SteerOrQueue />
 
-Press <Kbd>↑</Kbd> in an empty composer to bring back a message you sent. To stop the current turn, press <Kbd>⌘.</Kbd>.
+Two more keys work in the composer:
+
+- Press <Kbd>↑</Kbd> in an empty composer to bring back a message that you sent.
+- Press <Kbd>⌘.</Kbd> to stop the current turn.
 
 <Callout kind="note">
-  Some harnesses cannot be steered. With those, <Kbd>↵</Kbd> queues the message, and the composer reads "Queue a follow-up for after this turn".
+  Some harnesses cannot be steered. With these harnesses, <Kbd>↵</Kbd> queues the message, and the composer reads "Queue a follow-up for after this turn".
 </Callout>
 
-## Slash commands and skills
+## Run slash commands and skills
 
-Type <Kbd>/</Kbd> at the start of a message to list the harness's slash commands and skills. Type to filter the list, then press <Kbd>↵</Kbd> or <Kbd>⇥</Kbd> to pick one. Your pick becomes a chip in the message.
+Type <Kbd>/</Kbd> at the start of a message to list the harness's slash commands and skills.
+
+1. Type to filter the list.
+2. Press <Kbd>↵</Kbd> or <Kbd>⇥</Kbd> to pick a command or skill. Your pick becomes a chip in the message.
+
+Two harnesses also accept skills elsewhere in the message:
 
 - In Codex, skills start with <Kbd>$</Kbd>, and you can type them anywhere in the message.
 - In Claude Code, skills also work in the middle of a message.
@@ -38,20 +51,20 @@ Polaris runs some commands itself, in every harness that has them:
 | `/model`, `/effort` | Opens the model menu. |
 | `/clear`, `/new` | Starts a new agent session. |
 | `/diff` | Shows the changes in the output panel. |
-| `/usage`, `/cost` | Opens Settings → Usage. |
+| `/usage`, `/cost` | Opens **Settings → Usage**. |
 | `/goal` | Sets a goal that the agent works toward across turns. |
 | `/fast` | Turns fast mode on or off, in Codex. |
 
-Commands that only work in the harness's own terminal UI, such as `/config`, do not appear in the list.
+Some commands work only in the harness's own terminal UI, such as `/config`. These commands do not appear in the list.
 
-## Mention a file
+## Mention a file with @
 
-Type <Kbd>@</Kbd> to search the files in the agent session's folder. Polaris searches the files on the host, and it respects `.gitignore`.
+Type <Kbd>@</Kbd> to search the files in the agent session's folder. Polaris searches the files on the host and skips files that `.gitignore` excludes.
 
 - Press <Kbd>↵</Kbd> to pick a file.
 - Press <Kbd>⇥</Kbd> on a folder to search inside it.
 
-## Run a shell command
+## Run a shell command with !
 
 In Claude Code, you can run a shell command and let the agent read its output.
 
@@ -61,27 +74,35 @@ In Claude Code, you can run a shell command and let the agent read its output.
   <Step>Press <Kbd>↵</Kbd>. The command runs in your login shell, in the agent session's folder.</Step>
 </Steps>
 
-The command and its output appear in the conversation as their own turn, and the agent replies after it reads the output. If a turn already runs, the command waits for the turn to end. Press <Kbd>esc</Kbd> to leave shell mode. A command that runs longer than 10 minutes stops with an error.
+The command and its output appear in the conversation as their own turn. The agent reads the output and replies. Some limits apply:
 
-## Attach files
+- If a turn already runs, the command waits for the turn to end.
+- If the command runs longer than 10 minutes, Polaris stops it with an error.
 
-Paste a file or an image, drop it on the composer, or press the paperclip. Polaris copies the file to the host, so the agent can read it even when the host is a remote machine.
+Press <Kbd>esc</Kbd> to leave shell mode.
 
-- Hold <Kbd>⌥</Kbd> while you drop a file to copy it into the workspace instead.
-- In the Browser tab, <Ui>Pick an element</Ui> attaches a part of a web page.
+## Attach files and images
 
-Settings → Attachments sets how long each host keeps attached files.
+To attach a file, do one of these:
 
-## Suggested replies
+- Paste the file or image into the composer.
+- Drop the file on the composer.
+- Press the paperclip and choose the file.
 
-After most turns, Polaris suggests a reply, written in your voice. It shows in grey in the empty composer while the agent session is Idle.
+Polaris copies the file to the host, so the agent can read it even when the host is a remote machine. To copy a dropped file into the workspace instead, hold <Kbd>⌥</Kbd> while you drop it. In the Browser tab, <Ui>Pick an element</Ui> attaches a part of a web page.
+
+**Settings → Attachments** sets how long each host keeps attached files.
+
+## Accept a suggested reply
+
+When a turn ends, Polaris often suggests a reply in your voice. The suggestion shows in grey in the empty composer while the agent session is Idle.
 
 - Press <Kbd>⇥</Kbd> to put the reply in the composer. Nothing sends until you press <Kbd>↵</Kbd>.
-- Start to type, or press <Kbd>esc</Kbd>, to dismiss it.
+- To dismiss the suggestion, start to type or press <Kbd>esc</Kbd>.
 
-Turn suggested replies off in Settings → Sessions.
+To turn suggested replies off, go to **Settings → Sessions**.
 
-## What the strip above the composer shows
+## The strip above the composer
 
 A strip above the composer shows one notice at a time, when there is something to know:
 
@@ -93,36 +114,46 @@ A strip above the composer shows one notice at a time, when there is something t
 - That the context window is nearly full.
 - That the harness reached a usage limit.
 
-## The footer
+## The composer footer: model, subagents, context and permissions
 
 <Terms>
-  <Term name="Model chip">Shows the harness and the model. Click it to choose a model and the effort. The newest four models show first, and the rest are under <Ui>More models</Ui>.</Term>
-  <Term name="Subagents">Running subagents show as small moons, with a count. Click them to see what each one does.</Term>
-  <Term name="Context ring">Shows how full the agent's context window is. Click it to open the context card. See [The context card](#the-context-card).</Term>
+  <Term name="Model chip">Shows the harness and the model. Click it to choose a model and the effort. The newest four models show first. The rest are under <Ui>More models</Ui>.</Term>
+  <Term name="Subagents">Running subagents show as small moons, with a count. Click them to see what each subagent does.</Term>
+  <Term name="Context ring">Shows how full the agent's context window is. Click it to open the context card.</Term>
   <Term name="Permission mode">Decides which actions need your approval. See [Approvals and Needs You](/docs/approvals).</Term>
 </Terms>
 
-## The context card
+## See what fills the context window
 
-The context card shows what fills the agent's context window. Each cell is a share of the window, coloured by what it holds: the conversation, built-in tools, MCP servers, skills, memory files and the system prompt. Free space is grey. The outlined cells at the end stay free so the harness can compact on its own.
+The context window is the text that the model can read in one turn. The context card shows what fills it. The card divides the window into cells and colours each cell by what it holds:
 
-Press <Ui>Compact now</Ui> to compact the conversation: the harness summarizes earlier turns and frees space. The card then shows when it compacted and how much it freed. Try it below.
+- The conversation.
+- Built-in tools.
+- MCP servers.
+- Skills.
+- Memory files.
+- The system prompt.
+
+Free space is grey. The outlined cells at the end stay free, so the harness has room to compact on its own.
+
+To free space, press <Ui>Compact now</Ui>. The harness summarizes earlier turns. The card then shows when the harness compacted and how much space it freed.
 
 <ContextWindow />
 
-Compact now sends the harness's own `/compact` command, so it shows only for a harness that has one. If a turn runs, the command waits for the turn to end. Claude Code reports each category. Other harnesses report only the total, and the card says so.
+<Ui>Compact now</Ui> sends the harness's own `/compact` command, so it shows only for a harness that has one. If a turn runs, the command waits for the turn to end. Claude Code reports the size of each category. Other harnesses report only the total, and the card says so.
 
-## Fork an agent session
+## Fork an agent session to change harness or retry
 
 An agent session always keeps the same harness. To try another harness, or to retry from an earlier point, fork the agent session.
 
 <Steps>
   <Step>Right-click the agent session in the sidebar.</Step>
   <Step>Choose <Ui>Fork…</Ui>.</Step>
-  <Step>Choose the point to start from and the harness for the new agent session.</Step>
+  <Step>Choose the point to start from.</Step>
+  <Step>Choose the harness for the new agent session.</Step>
 </Steps>
 
-The fork is a new agent session, linked to the one it came from. The original does not change.
+The fork is a new agent session, linked to the agent session it came from. The original does not change.
 
 ## Related pages
 
