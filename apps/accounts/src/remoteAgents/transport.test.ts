@@ -51,6 +51,26 @@ describe("the CIMD transport", () => {
     expect(tried).toEqual([]);
   });
 
+  test("gives up at the deadline across every address, however slowly each answers", async () => {
+    const tried: Array<string> = [];
+    const other: LookupAddress = { address: "160.79.104.11", family: 4 };
+
+    const transport = metadataTransport({
+      deadlineMs: 50,
+      resolve: async () => [V4, other],
+      get: (_url, _headers, address, signal) => {
+        tried.push(address.address);
+
+        return new Promise((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new Error("abandoned")))
+        );
+      },
+    });
+
+    await Promise.resolve(expect(transport(DOCUMENT)).rejects.toThrow("no address"));
+    expect(tried).toEqual([V4.address]);
+  });
+
   test("fetches only over HTTPS", async () => {
     const { transport } = network([V4], new Set([V4.address]));
     await Promise.resolve(
