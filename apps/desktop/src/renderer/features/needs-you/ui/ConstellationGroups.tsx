@@ -79,16 +79,21 @@ interface ItemProps {
   readonly now: number;
 }
 
-const who = (item: ConstellationItem) => (item.taskId === null ? "The lead" : item.taskId);
+const who = (item: ConstellationItem) => {
+  if (item.kind === "navigator") return "The navigator";
 
-/** Opens the Lead, focused on the item's Task. */
+  return item.taskId === null ? "The lead" : item.taskId;
+};
+
+/** Opens the Lead, focused on the item's Task; the Navigator's items open the Navigator. */
 export const useOpen = (group: ConstellationGroup, item: ConstellationItem) => {
   const { selectSession } = useShellActions();
   const { focusTask } = useConstellationActions();
   const leadSessionId = group.view.constellation.leadSessionId;
+  const navigatorId = item.kind === "navigator" ? (item.entry?.session.id ?? null) : null;
 
   return () => {
-    selectSession({ hostKey: group.leadHostKey, sessionId: leadSessionId });
+    selectSession({ hostKey: group.leadHostKey, sessionId: navigatorId ?? leadSessionId });
 
     if (item.taskId !== null)
       focusTask({ hostKey: group.leadHostKey, leadSessionId, taskId: item.taskId });
@@ -175,7 +180,7 @@ const Secret = ({ item, now }: ItemProps) => {
   const { hostKey } = item;
 
   if (request === undefined || sessionId === undefined || hostKey === null) return null;
-  const name = item.taskId ?? "The lead";
+  const name = who(item);
 
   return (
     <Card
@@ -502,6 +507,27 @@ const WorkerContext = ({ group, item, now }: ItemProps) => {
   );
 };
 
+/** A Watch Turn's decision (ADR 0122): the Navigator asked in its transcript, so the card opens it. */
+const NavigatorDecision = ({ group, item, now }: ItemProps) => {
+  const open = useOpen(group, item);
+
+  return (
+    <Card
+      kind={item.kind}
+      harness={item.entry?.session.harness ?? "claude"}
+      title="The navigator needs a decision"
+      since={item.since}
+      now={now}
+    >
+      <Actions>
+        <Button size="xs" onClick={open}>
+          Open the navigator
+        </Button>
+      </Actions>
+    </Card>
+  );
+};
+
 const LeadContext = ({ group, item, now }: ItemProps) => (
   <Card
     kind={item.kind}
@@ -536,16 +562,25 @@ const LeadContext = ({ group, item, now }: ItemProps) => (
   </Card>
 );
 
+/** The Lead's or the Navigator's own request: a Harness question, a secret or an approval. */
+const OwnRequest = (props: ItemProps) =>
+  Match.value(props.item.request?.kind).pipe(
+    Match.when("question", () => <Question {...props} />),
+    Match.when("secret", () => <Secret {...props} />),
+    Match.orElse(() => <Approval {...props} />)
+  );
+
 const Item = (props: ItemProps) =>
   Match.value(props.item.kind).pipe(
     Match.when("worker-approval", () =>
       props.item.request?.kind === "secret" ? <Secret {...props} /> : <Approval {...props} />
     ),
-    Match.when("lead", () =>
-      Match.value(props.item.request?.kind).pipe(
-        Match.when("question", () => <Question {...props} />),
-        Match.when("secret", () => <Secret {...props} />),
-        Match.orElse(() => <Approval {...props} />)
+    Match.when("lead", () => <OwnRequest {...props} />),
+    Match.when("navigator", () =>
+      props.item.request === undefined ? (
+        <NavigatorDecision {...props} />
+      ) : (
+        <OwnRequest {...props} />
       )
     ),
     Match.when("question", () => <Question {...props} />),
