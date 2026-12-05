@@ -8,8 +8,7 @@ import type { ItemView, PlanStep } from "../model/items.ts";
 import { stepLabel } from "../model/meta.ts";
 import { type Hue, WELL } from "./items.tsx";
 
-/** The current step's faint Harness-hue fill. */
-export const CURRENT_FILL: Record<Harness, string> = {
+const CURRENT_FILL: Record<Harness, string> = {
   claude: "bg-harness-claude-code/6",
   codex: "bg-harness-codex/6",
   opencode: "bg-harness-opencode/6",

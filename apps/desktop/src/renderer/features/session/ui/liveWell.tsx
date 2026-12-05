@@ -4,7 +4,15 @@
  * with its mini diff or command tail, and the steps to come. Without a plan the last few calls
  * stack above the current one. The summary opens every finished call, each as its usual row.
  */
-import { CheckIcon, cn, DisclosureChevron, Kicker, LiveDither, PixelFailedIcon } from "@polaris/ui";
+import {
+  CheckIcon,
+  cn,
+  DisclosureChevron,
+  hueVar,
+  Kicker,
+  LiveDither,
+  PixelFailedIcon,
+} from "@polaris/ui";
 import { Fragment, useMemo, useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { type ItemView, outputTail, type PlanStep } from "../model/items.ts";
@@ -22,7 +30,6 @@ import { stepLabel } from "../model/meta.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { isLine, type PatchRow, patchRows } from "./fileEdits/patchRows.ts";
 import { type Hue, Item, LiveMark } from "./items.tsx";
-import { CURRENT_FILL } from "./plan.tsx";
 
 /** Lines of a running command's output, and changed lines of a live edit, the raised call shows. */
 const TAIL_LINES = 3;
@@ -181,6 +188,9 @@ const CurrentCall = ({
   </div>
 );
 
+/** The current step's faint Harness-hue fill (DESIGN.md, Turns in the conversation). */
+const faintFill = (hue: NonNullable<Hue>) => `color-mix(in oklab, ${hueVar(hue)} 6%, transparent)`;
+
 /** The raised block: the step in progress, if any, over each call running now. */
 const Raised = ({
   step,
@@ -194,8 +204,9 @@ const Raised = ({
   <div
     className={cn(
       "rounded-control relative isolate flex flex-col overflow-clip",
-      hue === null ? "bg-fill-hover" : CURRENT_FILL[hue]
+      hue === null && "bg-fill-hover"
     )}
+    style={hue === null ? undefined : { backgroundColor: faintFill(hue) }}
     data-testid="well-current"
   >
     {hue === null ? null : <LiveDither harness={hue} active className="-z-10" />}
