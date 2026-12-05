@@ -5,14 +5,12 @@
  */
 import type { PermissionMode, RemoteAgentGrant } from "@polaris/protocol";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  cn,
   SettingsButton,
   SettingsConfirmRow,
   SettingsRow,
+  SettingsSelectRow,
+  SettingsToggleRow,
   Switch,
 } from "@polaris/ui";
 import type { RemoteAgentsView, RemoteAgentView } from "../../../../shared/remoteAgentsContract.ts";
@@ -22,11 +20,12 @@ import {
   disclosure,
   GRANT_CHOICES,
   MCP_URL,
-  NEVER_GRANTED,
   noteOf,
+  PERMISSION_CAPTION,
   PERMISSION_CHOICES,
   permissionModeOf,
   type Phase,
+  READ_HELD,
   revokeNote,
   stateLine,
   switchable,
@@ -60,11 +59,20 @@ const flowOf = (phase: Phase): Flow => {
 
 const CAPTION = "text-caption text-text-subtle break-words";
 
+/** The card's label column: past the 120px flow line and its 10px gap, as Tailscale's notes. */
+const LABEL_COLUMN = "pl-[130px]";
+
+/** Rows in the label column, hairlines between them, controls in the switch's column. */
+const LANE = "ml-[130px] mt-2.5 flex flex-col divide-y divide-hairline border-t border-hairline";
+
+/** A kit row inside the lane: the lane already holds the card's padding. */
+const IN_LANE = "px-0";
+
 /** Choices can change whenever the host answers: off before turning on, on from the next request. */
 const editable = (phase: Phase) =>
   phase.kind === "on" || phase.kind === "off" || phase.kind === "error";
 
-const GrantChoices = ({
+const GrantRows = ({
   choice,
   disabled,
   onChoice,
@@ -73,46 +81,44 @@ const GrantChoices = ({
   readonly disabled: boolean;
   readonly onChoice: (choice: Choice) => void;
 }) => (
-  <fieldset className="flex flex-col gap-1.5" data-testid="remote-agents-grant">
-    <legend className="text-caption text-text-subtle mb-1">Remote agents may</legend>
-    {GRANT_CHOICES.map(({ kind, label }) => (
-      <label key={kind} className="text-body text-text-default flex items-center gap-2">
-        <input
-          type="checkbox"
-          className="size-3.5 shrink-0 accent-current"
-          checked={kind === "read" || choice.grant.includes(kind)}
-          disabled={disabled || kind === "read"}
-          onChange={(event) =>
-            onChoice({ ...choice, grant: toggled(choice.grant, kind, event.currentTarget.checked) })
-          }
-        />
-        {label}
-      </label>
+  <div
+    className={LANE}
+    role="group"
+    aria-label="What remote agents may do"
+    data-testid="remote-agents-grant"
+  >
+    <SettingsRow
+      title={READ_HELD.title}
+      caption={READ_HELD.caption}
+      wrap
+      className={IN_LANE}
+      dimmed={disabled}
+    />
+    {GRANT_CHOICES.map(({ kind, title, caption }) => (
+      <SettingsToggleRow
+        key={kind}
+        title={title}
+        caption={caption}
+        wrap
+        className={IN_LANE}
+        dimmed={disabled}
+        disabled={disabled}
+        checked={choice.grant.includes(kind)}
+        onCheckedChange={(on) => onChoice({ ...choice, grant: toggled(choice.grant, kind, on) })}
+      />
     ))}
-    <span className={CAPTION}>{NEVER_GRANTED}</span>
-    <Select
-      value={choice.permissionMode ?? "default"}
+    <SettingsSelectRow
+      title="Permission mode"
+      caption={PERMISSION_CAPTION}
+      wrap
+      className={IN_LANE}
+      dimmed={disabled}
       disabled={disabled}
-      onValueChange={(value) => onChoice({ ...choice, permissionMode: permissionModeOf(value) })}
-    >
-      <SelectTrigger
-        aria-label="Permission mode"
-        className="px-row-x bg-surface-sunken mt-1 h-[calc(var(--spacing-tree-row)+2px)] w-fit gap-2"
-      >
-        <span className="text-caption text-text-subtle">Permission mode</span>
-        <span className="text-body text-text-strong font-medium">
-          <SelectValue />
-        </span>
-      </SelectTrigger>
-      <SelectContent>
-        {PERMISSION_CHOICES.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  </fieldset>
+      value={choice.permissionMode ?? "default"}
+      options={PERMISSION_CHOICES}
+      onChange={(value) => onChoice({ ...choice, permissionMode: permissionModeOf(value) })}
+    />
+  </div>
 );
 
 const AgentRow = ({
@@ -132,13 +138,19 @@ const AgentRow = ({
 
   if (note !== null || id === null)
     return (
-      <SettingsRow title={agent.name} caption={note === null ? caption : `${caption} · ${note}`} />
+      <SettingsRow
+        title={agent.name}
+        caption={note === null ? caption : `${caption} · ${note}`}
+        wrap
+        className={IN_LANE}
+      />
     );
 
   return (
     <SettingsConfirmRow
       title={agent.name}
       caption={caption}
+      className={IN_LANE}
       action="Revoke"
       actionVariant="secondary"
       consequence={`${agent.name} is cut off on every host within 15 minutes. Its agent sessions keep running and stay yours.`}
@@ -156,23 +168,25 @@ const Agents = ({
   readonly view: RemoteAgentsView;
   readonly now: number;
   readonly onRevoke: (agentId: string) => void;
-}) => {
-  if (view.agents.length === 0)
-    return (
-      <span className={CAPTION}>
+}) => (
+  <div
+    className={LANE}
+    role="group"
+    aria-label="Remote agents on this host"
+    data-testid="remote-agents-list"
+  >
+    {view.agents.length === 0 ? (
+      <span className={cn(CAPTION, "py-[calc(var(--spacing-gap)+4px)]")}>
         No remote agents yet. Add <span className="text-code-inline font-mono">{MCP_URL}</span> to
         an agent, such as Claude, and sign in as {view.account?.login ?? "yourself"}.
       </span>
-    );
-
-  return (
-    <div className="flex flex-col" data-testid="remote-agents-list">
-      {view.agents.map((agent) => (
+    ) : (
+      view.agents.map((agent) => (
         <AgentRow key={agent.clientId} agent={agent} view={view} now={now} onRevoke={onRevoke} />
-      ))}
-    </div>
-  );
-};
+      ))
+    )}
+  </div>
+);
 
 /** Paper HS-D's row idiom: the flow line, "Remote agents" over its mono state, the switch. */
 export const RemoteAgentsRow = ({
@@ -190,8 +204,13 @@ export const RemoteAgentsRow = ({
   const view = phase.kind === "on" ? phase.view : null;
   const gateway = view?.gatewayLabel ?? "Polaris Cloud";
 
+  const grant = phase.kind !== "checking";
+
   return (
-    <div className="flex flex-col gap-2.5 px-4 py-3.5" data-testid="remote-agents">
+    <div
+      className={cn("flex flex-col px-4 pt-3.5", grant ? "pb-1" : "pb-3.5")}
+      data-testid="remote-agents"
+    >
       <div className="flex items-center gap-2.5">
         <FlowLine flow={flowOf(phase)} via="relay" />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -210,18 +229,20 @@ export const RemoteAgentsRow = ({
           onCheckedChange={onSwitch}
         />
       </div>
-      <span className={CAPTION} data-testid="remote-agents-disclosure">
-        {disclosure(gateway)}
-      </span>
-      {note === null ? null : <span className={CAPTION}>{note}</span>}
-      {phase.kind === "signed-out" && !phase.signingIn ? (
-        <SettingsButton variant="ghost" className="h-6 w-fit px-2" onClick={onSignIn}>
-          Sign in to Polaris Cloud
-        </SettingsButton>
+      <div className={cn("flex flex-col items-start gap-1.5 pt-1.5", LABEL_COLUMN)}>
+        <span className={CAPTION} data-testid="remote-agents-disclosure">
+          {disclosure(gateway)}
+        </span>
+        {note === null ? null : <span className={CAPTION}>{note}</span>}
+        {phase.kind === "signed-out" && !phase.signingIn ? (
+          <SettingsButton variant="ghost" className="h-6 px-2" onClick={onSignIn}>
+            Sign in to Polaris Cloud
+          </SettingsButton>
+        ) : null}
+      </div>
+      {grant ? (
+        <GrantRows choice={choice} disabled={busy || !editable(phase)} onChoice={onChoice} />
       ) : null}
-      {phase.kind === "checking" ? null : (
-        <GrantChoices choice={choice} disabled={busy || !editable(phase)} onChoice={onChoice} />
-      )}
       {view === null ? null : <Agents view={view} now={now} onRevoke={onRevoke} />}
     </div>
   );

@@ -127,17 +127,27 @@ export const switchable = (phase: Phase, busy: boolean): boolean => {
   );
 };
 
-/** The Grant's choices; `read` is always held and shown so. */
+/** Read is always held, so it is said in copy, never offered as a choice. */
+export const READ_HELD = {
+  title: "Read workspaces and agent sessions",
+  caption: "Always. Approvals, secrets and settings stay yours.",
+} as const;
+
+/** The Grant's choices beyond read, each a toggle row. */
 export const GRANT_CHOICES: ReadonlyArray<{
-  readonly kind: RemoteAgentGrantKind;
-  readonly label: string;
+  readonly kind: Exclude<RemoteAgentGrantKind, "read">;
+  readonly title: string;
+  readonly caption: string;
 }> = [
-  { kind: "read", label: "Read workspaces and every agent session" },
-  { kind: "start", label: "Start agent sessions" },
-  { kind: "turn", label: "Send turns to agent sessions it started" },
+  { kind: "start", title: "Start agent sessions", caption: "In this host's workspaces, as you" },
+  {
+    kind: "turn",
+    title: "Send turns",
+    caption: "Only to agent sessions a remote agent started",
+  },
 ];
 
-export const NEVER_GRANTED = "Approvals, secrets and settings stay yours.";
+export const PERMISSION_CAPTION = "For agent sessions remote agents start";
 
 export const toggled = (
   grant: RemoteAgentGrant,
