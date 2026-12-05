@@ -77,6 +77,10 @@ tool): a `branch`, a `checkout`, or both. No Desktop App control sends it for th
   same place, such as a symlink swapped in for another clone, is refused: `E-RETARGET-CHECKOUT`
   at the retarget, `E-LEAD-CHECKOUT` at Accept, with the fix of retargeting back to the Lead's
   own checkout. Reads and cleanup fall back to the Lead's own checkout instead of refusing.
+  The same check covers the checkout Accept finally selects: the Daemon-owned lead worktree
+  is validated before it is switched back to the lead branch or merged into, so its
+  registration alone is never trusted. A retarget that names only a branch validates the
+  recorded checkout it keeps.
 - **One step at a time.** A retarget is a review step (`inspection/fence.ts`, ADR 0119): it
   waits for an Accept or a verdict that is preparing its merge, and they wait for it, so a
   merge and its record always name the same target.

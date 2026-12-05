@@ -58,7 +58,7 @@ export const foreignCheckout = async (repo: string, path: string) => {
         code: "E-LEAD-CHECKOUT",
         message: `The lead checkout at ${path} is not a checkout of the Lead's repository at ${repo}`,
         retryable: false,
-        fix: `Restore it as a worktree of that repository, or retarget with checkout ${repo}; nothing was merged or changed.`,
+        fix: `Restore it as a worktree of that repository (or remove it and run git worktree prune), or retarget with checkout ${repo}; nothing was merged or changed.`,
       });
 };
 
@@ -92,7 +92,9 @@ const refused = (code: string, message: string, fix: string) =>
 
 /**
  * The Lead's checkout when it is on the lead branch, else the Daemon-owned lead worktree,
- * created or switched to it; refuses when another checkout holds the branch. A graph without a recorded lead branch keeps the Lead's own checkout.
+ * created or switched to it; refuses when another checkout holds the branch, or when the lead
+ * worktree is no longer in the Lead's repository. A graph without a recorded lead branch keeps
+ * the Lead's own checkout. `leadPath` is already verified (`verifiedLeadPath`).
  */
 export const leadCheckout = async (
   graph: Constellation,
@@ -109,7 +111,9 @@ export const leadCheckout = async (
   // Our own spelling, not git's, so each call returns the same string.
   if (holder !== undefined && samePath(holder.path, leadPath)) return leadPath;
 
-  if (holder !== undefined && samePath(holder.path, path)) return path;
+  // The lead worktree's registration alone is not trusted: its directory may have been swapped.
+  if (holder !== undefined && samePath(holder.path, path))
+    return (await foreignCheckout(leadPath, path)) ?? path;
 
   // Another session's checkout: merging there would move work under it.
   if (holder !== undefined)
@@ -129,6 +133,10 @@ export const leadCheckout = async (
   const registered = worktrees.find((w) => samePath(w.path, path));
 
   if (registered !== undefined) {
+    const foreign = await foreignCheckout(leadPath, path);
+
+    if (foreign !== null) return foreign;
+
     // Moved off the lead branch: switch back; git refuses when that would lose changes.
     await gitText(path, [...HOOKS_OFF, "checkout", "--quiet", branch]);
 

@@ -126,6 +126,12 @@ export const leadTarget = async (
 
   if (checkout instanceof ConstellationTransferError) return checkout;
 
+  // A branch alone keeps the recorded checkout: that one must still be the repository's too.
+  const inherited = named === null ? graph.leadCheckout : undefined;
+  const foreign = inherited === undefined ? null : await foreignCheckout(repo, inherited);
+
+  if (foreign !== null) return foreign;
+
   const branch = request.branch ?? checkout?.branch ?? null;
 
   if (branch === null)

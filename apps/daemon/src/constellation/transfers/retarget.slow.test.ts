@@ -306,6 +306,16 @@ test(
       "E-RETARGET-CHECKOUT"
     );
 
+    // A branch alone would keep the swapped checkout: refused until the checkout is named again.
+    const inherited = await leadTarget(
+      next.record.graph,
+      s.root,
+      { branch: "main", checkout: null },
+      lead(s)
+    );
+
+    expect(inherited).toMatchObject({ code: "E-LEAD-CHECKOUT" });
+
     // The way on the refusal gives: back to the Lead's own checkout.
     const home = await retarget(s, next.record, { branch: null, checkout: s.root });
 
