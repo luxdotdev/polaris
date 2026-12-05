@@ -62,6 +62,8 @@ const SERVICE_TOKENS = [
   /\bAIza[\w-]{30,}/g,
   /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  // A log cut to its tail can start inside a key's body.
+  /^[A-Za-z\d+/=\s]*-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

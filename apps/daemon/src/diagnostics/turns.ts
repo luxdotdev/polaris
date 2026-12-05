@@ -63,7 +63,9 @@ const between = (from: string | null, to: string | null) =>
   from === null || to === null ? null : Date.parse(to) - Date.parse(from);
 
 const cell = (value: string | number | null) => {
-  const text = value === null ? "" : String(value);
+  const raw = value === null ? "" : String(value);
+  // A spreadsheet would run a cell starting with one of these as a formula.
+  const text = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
 
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };

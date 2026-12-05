@@ -18,6 +18,11 @@ test.each([
   ["an env assignment", "spawn env GITLAB_ACCESS=PLANTEDvalue42 git push"],
   ["a JSON token field", '{"access_token": "PLANTEDjsonValue"}'],
   ["a JWT", "cookie eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY.PLANTEDsignature"],
+  ["a private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIEplanted\n-----END RSA PRIVATE KEY-----"],
+  [
+    "a key cut at its start",
+    "MIIEowPLANTEDbody+/=\nAbCPLANTED==\n-----END PRIVATE KEY-----\nnext line",
+  ],
   ["URL credentials", "fetch https://bot:PLANTEDpass@github.com/acme/repo.git"],
 ])("%s does not survive redaction", (_, line) => {
   const redacted = redactDiagnostics(line, context);

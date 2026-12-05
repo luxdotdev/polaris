@@ -40,3 +40,11 @@ test("a working Turn has no end, and a failure's quotes, commas and lines stay o
   );
   expect(csv).not.toContain("never exported");
 });
+
+test("a failure that reads as a spreadsheet formula is kept as text", () => {
+  const csv = turnsCsv([
+    { harness: "claude", turn: turn("failed", null), failure: '=HYPERLINK("http://x")' },
+  ]);
+
+  expect(cells(csv).endsWith(`,"'=HYPERLINK(""http://x"")"`)).toBe(true);
+});
