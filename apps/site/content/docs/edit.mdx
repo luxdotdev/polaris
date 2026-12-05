@@ -1,0 +1,70 @@
+Edit (<Kbd>⌘3</Kbd>) is a code editor for the files of the selected workspace. The files stay on their host, so you can edit code on a remote host as if it were local. Language tools, tab completion and inline blame run on that host too.
+
+## Open a file
+
+- Press <Kbd>⌘P</Kbd> to go to a file by name.
+- Press <Kbd>⇧⌘F</Kbd> to find text in the whole workspace.
+- Click a file path in a conversation to open it in Edit.
+
+Press <Kbd>⌃Tab</Kbd> and <Kbd>⌃⇧Tab</Kbd> to move between open tabs. Press <Kbd>⌘W</Kbd> to close a tab, and <Kbd>⌥⌘T</Kbd> to close the other tabs.
+
+Press <Kbd>⌘S</Kbd> to save. To save after a short pause instead, turn on <Ui>Autosave after a short pause</Ui> in Settings → Editor. Polaris never overwrites a newer version of the file on disk.
+
+## Work with the agent from the editor
+
+| Shortcut | What it does |
+| --- | --- |
+| <Kbd>⌘I</Kbd> | Opens **Edit or ask** at the cursor. Describe a change, or ask about the code. |
+| <Kbd>⌘L</Kbd> | Adds the selected lines to the agent session's composer. Without a selection, it focuses the composer. |
+| <Kbd>⌥⌘G</Kbd> | Writes a commit message for the staged changes. |
+
+## Language tools
+
+Polaris runs language servers on the host for go to definition, hover, rename, diagnostics and formatting.
+
+- If <Ui>Download language tools automatically</Ui> is on, Polaris fetches a pinned server the first time you open a file of that language. Your own toolchains stay yours.
+- To add a server that Polaris does not know, open Settings → Editor → Custom language servers.
+- Press <Kbd>⇧⌥F</Kbd> to format the document. Turn on <Ui>Format on save</Ui> to format on every save, with the project's own config.
+- Press <Kbd>⌥⌘R</Kbd> to restart the language server.
+
+<Callout kind="note" title="Language tools need trust">
+  Some language tools run the workspace's own code, such as its plugins and formatters. Polaris asks you to trust the workspace on that host before it runs them.
+</Callout>
+
+## Tab completion
+
+Tab completion predicts your next edit, not only the rest of the line. The model runs on one of your hosts, or on your own model server.
+
+| Model | Memory |
+| --- | --- |
+| Sweep Next-Edit 1.5B (recommended) | 2.6 GB |
+| Zeta 2.1 (higher quality) | About 9 GB |
+
+To turn it on, open Settings → Editor → Tab completion and choose a model. Polaris downloads the model the first time. You can also use your own model server.
+
+| Key | Action |
+| --- | --- |
+| <Kbd>Tab</Kbd> | Accept the prediction. |
+| <Kbd>⌥→</Kbd> | Accept the next word only. |
+| <Kbd>Esc</Kbd> | Dismiss the prediction. |
+
+The <Ui>Aggressiveness</Ui> setting controls how often predictions appear: Conservative, Balanced or Eager.
+
+## Inline blame
+
+Inline blame shows, at the end of the cursor line, who wrote the line and when. If agent sessions wrote it, inline blame names those agent sessions too.
+
+Turn it on with <Ui>Inline blame</Ui> in Settings → Editor, or with **Toggle inline blame** in the command palette (<Kbd>⇧⌘P</Kbd>).
+
+## Other editing settings
+
+Settings → Editor also has these switches:
+
+- **Vim mode:** Vim keys in the editor.
+- **Inline diagnostics:** each line's worst problem, at the end of the line.
+- **External images in Markdown previews:** allow, block, or ask before loading. Press <Kbd>⇧⌘V</Kbd> to open the preview.
+
+## Next steps
+
+- [Review](/docs/review)
+- [Keyboard shortcuts](/docs/keyboard)

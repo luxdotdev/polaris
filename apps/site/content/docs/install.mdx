@@ -1,0 +1,52 @@
+Polaris runs on macOS. The Desktop App sets up your Mac as the first host, so agents can start as soon as it opens. Windows is experimental: its Desktop App runs agents only on remote hosts.
+
+## What you need
+
+- A Mac with Apple silicon.
+- At least one harness, installed and signed in. Polaris drives Claude Code, Codex, OpenCode, Antigravity CLI, GitHub Copilot CLI and Cursor CLI.
+- Optional: other machines you can reach over SSH. You can add them later as remote hosts.
+
+Polaris never installs or updates a harness for you. If a harness needs a sign-in, Polaris opens the harness's own terminal so that you sign in there.
+
+## Install the Desktop App
+
+<Steps>
+  <Step>Open [polaris.lux.dev](/) and click <Ui>Download for macOS</Ui>.</Step>
+  <Step>Open the downloaded disk image.</Step>
+  <Step>Drag Polaris to the Applications folder.</Step>
+  <Step>Open Polaris from the Applications folder.</Step>
+</Steps>
+
+The Desktop App updates itself after this. Updates download in the background and wait for a restart. See [Updates and daemon upgrades](/docs/updates).
+
+## The first run
+
+Polaris opens on a welcome screen. Its footer lists what Polaris found on this Mac: the harnesses and their versions, and the hosts in your `~/.ssh/config`.
+
+<Steps>
+  <Step>Click <Ui>Get started</Ui>, or press <Kbd>↵</Kbd>.</Step>
+  <Step>Read the card "Where does your code live?". It has three rows: add a workspace, connect a host, and start a session.</Step>
+  <Step>Click <Ui>Choose folder</Ui> (<Kbd>⌘O</Kbd>) and pick the folder of a project. Polaris registers it as a workspace.</Step>
+</Steps>
+
+You can skip the folder. If you start an agent session with no workspace, Polaris uses your home directory as a workspace called "home".
+
+The local Mac also shows a card "Let agents use apps on this Mac". That card turns on computer use. You can skip it and turn it on later in Settings → Hosts.
+
+## Check that your agents can sign in
+
+<Steps>
+  <Step>Open Settings (<Kbd>⌘,</Kbd>) and choose <Ui>Harnesses</Ui>.</Step>
+  <Step>Find each harness that you plan to use. Each one shows its version and whether it is signed in.</Step>
+  <Step>If a harness is not signed in, click its sign-in button and finish the sign-in in the terminal that opens.</Step>
+</Steps>
+
+## Windows (experimental)
+
+The Windows Desktop App is unsigned, so SmartScreen warns you when you open the installer. It has builds for x64 and arm64. The Windows app does not run agents on the PC itself. Add a Mac or a Linux machine as a remote host, and the agents run there. WSL 2 distributions can also be hosts.
+
+## Next steps
+
+- [Your first agent session](/docs/first-session): send a prompt and answer an approval.
+- [How Polaris fits together](/docs/how-it-fits): what a host, a daemon and a workspace are.
+- [Add a remote host](/docs/remote-hosts): run agents on a server that stays on.

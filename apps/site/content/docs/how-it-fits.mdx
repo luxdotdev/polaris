@@ -1,0 +1,55 @@
+import { TurnFlow } from "../../components/docs/diagrams/turn-flow";
+
+Agents run on hosts, not in the app. Each host runs a daemon, and the daemon keeps the agent sessions on that host alive. The Desktop App and the Mobile App only show the agent sessions and send your messages. As a result, an agent on an always-on server keeps working when you close your laptop.
+
+## The parts
+
+<HostMap />
+
+<Terms>
+  <Term name="Host">A machine where code lives and agents run. Your Mac is a host. So is any Mac or Linux machine you add over SSH.</Term>
+  <Term name="Daemon">The background program that Polaris installs on each host. It owns the host's agent sessions, files, git, terminals and language tools.</Term>
+  <Term name="Client">An app that connects to daemons: the Desktop App or the Mobile App. One client can connect to many hosts.</Term>
+  <Term name="Workspace">A folder on a host that you registered with Polaris, usually a git repository. It stays registered until you remove it.</Term>
+  <Term name="Agent session">One conversation with one harness, in one workspace. It survives restarts of the daemon and of the app.</Term>
+  <Term name="Turn">One message from you, plus everything the agent does in response. Review, diffs and checkpoints work turn by turn.</Term>
+  <Term name="Harness">The coding agent that does the work, such as Claude Code or Codex. Polaris drives it, but does not replace it.</Term>
+</Terms>
+
+## How the parts connect
+
+- The Desktop App reaches the daemon on your Mac directly.
+- The Desktop App reaches a remote host over SSH, with the hosts and keys in your `~/.ssh/config`.
+- The Mobile App reaches hosts through the Polaris Relay, after you link the phone in Settings → Devices.
+
+A client never stores your agent sessions. Each daemon keeps a log of every event on its host, and each event has a sequence number. Clients read from that log and remember the last number they saw. If the connection drops, the client asks for everything after that number when it reconnects. Nothing is lost, and nothing arrives twice.
+
+Step through one turn to see the whole path:
+
+<TurnFlow />
+
+## What keeps running when
+
+| You do this | Agents on your Mac | Agents on a remote host |
+| --- | --- | --- |
+| Close the Desktop App window | Keep working | Keep working |
+| Quit the Desktop App (<Kbd>⌘Q</Kbd>) | Keep working | Keep working |
+| Close the laptop lid | Pause until the Mac wakes | Keep working |
+| Lose the network | Keep working | Keep working, and the app reconnects later |
+| Restart the daemon | Stop, and resume when it starts | Stop, and resume when it starts |
+
+If a daemon restarts during a turn, the turn ends as interrupted. Agent sessions that were mid-turn go to Needs You, so you can continue them. The others go to Dormant until you send the next prompt.
+
+<Callout kind="tip" title="Keep long work on a server">
+  If an agent must work overnight, run it on a remote host that stays on. Your laptop can sleep, and the Mobile App still notifies you when the agent needs you.
+</Callout>
+
+## One app, many hosts
+
+The Desktop App shows every host in one window. The top bar has a chip for each workspace. If you have more than 10 workspaces, the bar groups them by host instead. Each host has its own connection state, independent of the state of its agent sessions. See [Connection states](/docs/connection-states).
+
+## Next steps
+
+- [Add a remote host](/docs/remote-hosts)
+- [Agent session states](/docs/session-states)
+- [Orchestrate](/docs/orchestrate)

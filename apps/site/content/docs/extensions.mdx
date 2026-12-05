@@ -1,0 +1,116 @@
+An extension is a program outside Polaris that reads and drives your daemons through the Polaris SDK. Raycast and the Even Realities G2 glasses have extensions. You can also write your own.
+
+An extension can do only what you allow it.
+
+## Pairings and grants
+
+<Terms>
+  <Term name="Pairing">An extension's link to one host. You make it once and can revoke it at any time. An extension that sees several hosts has one pairing per host.</Term>
+  <Term name="Grant">What a pairing allows its extension to do. Anything outside its grants is refused.</Term>
+</Terms>
+
+| Grant | What it allows |
+| --- | --- |
+| `read` | See hosts, workspaces and agent sessions. |
+| `approve` | Answer approvals. |
+| `turn` | Send turns, interrupt and continue. |
+| `start` | Start agent sessions. A session that is not supervised also needs `approve`. |
+| `voice` | Transcribe speech with the host's key. |
+
+When an extension asks for something it was not granted, it gets a `NotGranted` error that names the missing grant.
+
+## Pair an extension
+
+<Callout kind="caution" title="Treat a pairing string like a password">
+  Paste it only into the extension you are pairing. Anyone with the string can act on the host with its grants until you revoke it.
+</Callout>
+
+<Steps>
+  <Step>Open Settings → Extensions on the host's Desktop App.</Step>
+  <Step>Create a pairing and choose its grants.</Step>
+  <Step>Copy the pairing string. It starts with `polaris-pair:v1:`.</Step>
+  <Step>Paste it into the extension.</Step>
+</Steps>
+
+You can also pair from the command line with `polaris extension pair`.
+
+Removing a pairing inside an extension does not revoke it. Revoke it in Settings → Extensions.
+
+## Raycast
+
+The Raycast extension searches and drives agent sessions from Raycast.
+
+<Steps>
+  <Step>In Polaris, open Settings → Extensions and copy a pairing.</Step>
+  <Step>In Raycast, run <Ui>Hosts</Ui>, then choose <Ui>Add Pairing</Ui>.</Step>
+  <Step>Paste the pairing. Add one pairing for each host.</Step>
+</Steps>
+
+| Command | What it does |
+| --- | --- |
+| Search Agent Sessions | Lists sessions under Needs You, Working and Idle. |
+| Pending Approvals | Lists the approvals waiting for you. |
+| Search Workspaces | Finds a workspace on any paired host. |
+| New Agent Session | Starts an agent session. |
+| Hosts | Lists hosts and manages pairings. |
+
+On an agent session:
+
+| Action | Shortcut |
+| --- | --- |
+| Open in Polaris | <Kbd>↵</Kbd> |
+| Send Turn | <Kbd>⌘T</Kbd> |
+| Approve | <Kbd>⌘⇧A</Kbd> |
+| Deny | <Kbd>⌘⇧D</Kbd> |
+| Interrupt | <Kbd>⌘.</Kbd> |
+| Show Details | <Kbd>⌘D</Kbd> |
+| Pin | <Kbd>⌘⇧P</Kbd> |
+| Copy Session ID | <Kbd>⌘⇧C</Kbd> |
+
+## Even Realities G2 glasses
+
+The G2 app shows your agent sessions on the glasses. It runs inside the Even app on your phone.
+
+The glasses reach your Mac over Tailscale. Set that up before you pair.
+
+<Callout kind="note" title="If the app shows only “Load failed”">
+  The phone cannot reach your Mac. Check that the phone is on Tailscale and that TCP port 443 to the Mac is allowed.
+</Callout>
+
+<Steps>
+  <Step>Turn on remote access over Tailscale in Settings → Hosts, or run `polaris tailscale on`.</Step>
+  <Step>Put your phone on the same tailnet.</Step>
+  <Step>Open Settings → Extensions and create a pairing.</Step>
+  <Step>In the G2 app on your phone, scan the pairing's QR code or paste its string.</Step>
+</Steps>
+
+On the glasses:
+
+- Tap to open a screen or run an action.
+- Hold to speak a reply.
+- Double-tap to go back.
+
+Voice is transcribed with the host's key. Nothing is sent until you choose <Ui>Send</Ui>.
+
+## Write your own
+
+The SDK is the npm package `@doellsoftware/polaris-sdk`.
+
+```sh
+npm install @doellsoftware/polaris-sdk
+```
+
+It runs on Node 22 or later and on Bun. It connects through the local daemon's socket or a host's gateway. In a browser or a WebView, it uses the gateway only. It works with Polaris 0.3.0 or later.
+
+```ts
+import { createPolaris } from "@doellsoftware/polaris-sdk";
+
+const polaris = await createPolaris({
+  pairings: [process.env.POLARIS_PAIRING!],
+  clientName: "My extension",
+});
+```
+
+The client has `subscribeHost`, `respondToApproval`, `sendTurn`, `interrupt`, `continue`, `startSession`, `transcribe` and `close`. Each call needs the matching grant.
+
+Over Tailscale, a host's gateway is at `wss://<host>.<tailnet>.ts.net/polaris/rpc`.

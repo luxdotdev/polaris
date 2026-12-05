@@ -1,0 +1,51 @@
+An agent can draw an interactive page inside its reply: a chart, a diagram, or a calculator with sliders. Polaris calls this a visualization. It shows in the conversation, next to the text that explains it.
+
+## When an agent draws one
+
+The agent decides when a picture explains better than text. Common cases:
+
+- A comparison of options, or a trade-off.
+- A process, a plan or a timeline.
+- A chart of numbers the agent computed.
+- A model with a value you might want to change, shown as a slider.
+
+You can also ask for one. Write, for example, "Show the test times as a chart."
+
+While the agent writes it, the conversation shows "Drawing ‹title›…". When it is ready, it shows as a card with its title.
+
+## Read a visualization
+
+- Use its controls in place. Sliders, tabs and buttons work in the conversation.
+- Press <Ui>Expand</Ui> to open it at full size. Press <Kbd>esc</Kbd> or <Ui>Close</Ui> to return.
+- When the agent revises it, the old card reads "Revised below", and the new one follows.
+
+A visualization follows your light or dark theme.
+
+## What a visualization can reach
+
+A visualization cannot use the network. It runs in a closed frame, with no access to other sites, to your files, or to the rest of the app.
+
+- A link in a visualization asks "Open this link?" first. Press <Ui>Open in browser</Ui> to open it, or <Ui>Cancel</Ui>. Only `https` links can open.
+- If a visualization tries to load another page, Polaris stops it and shows "Stopped: it tried to open another page".
+
+## Choose how much the agent draws
+
+Settings → Sessions → Visuals has three choices:
+
+| Choice | What happens |
+| --- | --- |
+| Rich | The agent draws one whenever a picture explains better than text. This is the default. |
+| Simple | The agent draws one only when you ask, or when the answer is a chart or a table. |
+| Off | The agent answers in text. It cannot draw visualizations. |
+
+A change applies to new turns. Visualizations in earlier turns stay as they are.
+
+## On the Mobile App
+
+A visualization shows as a card in the conversation. Tap it to expand it to full screen.
+
+## Related pages
+
+- [The composer](/docs/composer)
+- [The Mobile App](/docs/mobile)
+- [Settings](/docs/settings)

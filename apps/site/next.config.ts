@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import createMDX from "@next/mdx";
 import { withBotId } from "botid/next/config";
 import type { NextConfig } from "next";
 
@@ -7,6 +8,7 @@ const root = join(import.meta.dirname, "../..");
 
 const config: NextConfig = {
   reactStrictMode: true,
+  pageExtensions: ["ts", "tsx", "mdx"],
   transpilePackages: ["@polaris/ui", "@polaris/protocol"],
   turbopack: { root },
   outputFileTracingRoot: root,
@@ -15,4 +17,7 @@ const config: NextConfig = {
   typescript: { ignoreBuildErrors: true },
 };
 
-export default withBotId(config);
+// The docs are MDX (content/docs); Turbopack takes remark plugins by name.
+const withMDX = createMDX({ options: { remarkPlugins: ["remark-gfm"] } });
+
+export default withBotId(withMDX(config));

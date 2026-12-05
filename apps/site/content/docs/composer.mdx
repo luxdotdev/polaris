@@ -1,0 +1,131 @@
+import { ContextWindow } from "../../components/docs/diagrams/context-window";
+import { SteerOrQueue } from "../../components/docs/diagrams/steer-or-queue";
+
+The composer is where you write to an agent. It does more than send a prompt: you can steer a turn while it runs, queue the next message, run commands, and attach files.
+
+## Steer or queue
+
+While a turn runs, you have two ways to send a new message:
+
+| Key | Name | What happens |
+| --- | --- | --- |
+| <Kbd>↵</Kbd> | Steer | The agent reads your message during the current turn and changes course. |
+| <Kbd>⌘↵</Kbd> | Queue | The message waits. It starts the next turn when the current turn ends. |
+
+A queued message shows above the composer. You can cancel it before it starts. When no turn runs, <Kbd>↵</Kbd> sends a new turn.
+
+Pick a way to send below, then press the button or the key in the composer.
+
+<SteerOrQueue />
+
+Press <Kbd>↑</Kbd> in an empty composer to bring back a message you sent. To stop the current turn, press <Kbd>⌘.</Kbd>.
+
+<Callout kind="note">
+  Some harnesses cannot be steered. With those, <Kbd>↵</Kbd> queues the message, and the composer reads "Queue a follow-up for after this turn".
+</Callout>
+
+## Slash commands and skills
+
+Type <Kbd>/</Kbd> at the start of a message to list the harness's slash commands and skills. Type to filter the list, then press <Kbd>↵</Kbd> or <Kbd>⇥</Kbd> to pick one. Your pick becomes a chip in the message.
+
+- In Codex, skills start with <Kbd>$</Kbd>, and you can type them anywhere in the message.
+- In Claude Code, skills also work in the middle of a message.
+
+Polaris runs some commands itself, in every harness that has them:
+
+| Command | What Polaris does |
+| --- | --- |
+| `/model`, `/effort` | Opens the model menu. |
+| `/clear`, `/new` | Starts a new agent session. |
+| `/diff` | Shows the changes in the output panel. |
+| `/usage`, `/cost` | Opens Settings → Usage. |
+| `/goal` | Sets a goal that the agent works toward across turns. |
+| `/fast` | Turns fast mode on or off, in Codex. |
+
+Commands that only work in the harness's own terminal UI, such as `/config`, do not appear in the list.
+
+## Mention a file
+
+Type <Kbd>@</Kbd> to search the files in the agent session's folder. Polaris searches the files on the host, and it respects `.gitignore`.
+
+- Press <Kbd>↵</Kbd> to pick a file.
+- Press <Kbd>⇥</Kbd> on a folder to search inside it.
+
+## Run a shell command
+
+In Claude Code, you can run a shell command and let the agent read its output.
+
+<Steps>
+  <Step>Type <Kbd>!</Kbd> at the start of the composer. The composer changes to shell mode.</Step>
+  <Step>Type the command, for example `git status`.</Step>
+  <Step>Press <Kbd>↵</Kbd>. The command runs in your login shell, in the agent session's folder.</Step>
+</Steps>
+
+The command and its output appear in the conversation as their own turn, and the agent replies after it reads the output. If a turn already runs, the command waits for the turn to end. Press <Kbd>esc</Kbd> to leave shell mode. A command that runs longer than 10 minutes stops with an error.
+
+## Attach files
+
+Paste a file or an image, drop it on the composer, or press the paperclip. Polaris copies the file to the host, so the agent can read it even when the host is a remote machine.
+
+- Hold <Kbd>⌥</Kbd> while you drop a file to copy it into the workspace instead.
+- In the Browser tab, <Ui>Pick an element</Ui> attaches a part of a web page.
+
+Settings → Attachments sets how long each host keeps attached files.
+
+## Suggested replies
+
+After most turns, Polaris suggests a reply, written in your voice. It shows in grey in the empty composer while the agent session is Idle.
+
+- Press <Kbd>⇥</Kbd> to put the reply in the composer. Nothing sends until you press <Kbd>↵</Kbd>.
+- Start to type, or press <Kbd>esc</Kbd>, to dismiss it.
+
+Turn suggested replies off in Settings → Sessions.
+
+## What the strip above the composer shows
+
+A strip above the composer shows one notice at a time, when there is something to know:
+
+- An approval that waits for you.
+- That the agent works, and for how long.
+- The agent's goal, set with `/goal`.
+- The agent's todo list, for example "Update the tests · 3 of 7". Click it to see every item.
+- Your queued messages.
+- That the context window is nearly full.
+- That the harness reached a usage limit.
+
+## The footer
+
+<Terms>
+  <Term name="Model chip">Shows the harness and the model. Click it to choose a model and the effort. The newest four models show first, and the rest are under <Ui>More models</Ui>.</Term>
+  <Term name="Subagents">Running subagents show as small moons, with a count. Click them to see what each one does.</Term>
+  <Term name="Context ring">Shows how full the agent's context window is. Click it to open the context card. See [The context card](#the-context-card).</Term>
+  <Term name="Permission mode">Decides which actions need your approval. See [Approvals and Needs You](/docs/approvals).</Term>
+</Terms>
+
+## The context card
+
+The context card shows what fills the agent's context window. Each cell is a share of the window, coloured by what it holds: the conversation, built-in tools, MCP servers, skills, memory files and the system prompt. Free space is grey. The outlined cells at the end stay free so the harness can compact on its own.
+
+Press <Ui>Compact now</Ui> to compact the conversation: the harness summarizes earlier turns and frees space. The card then shows when it compacted and how much it freed. Try it below.
+
+<ContextWindow />
+
+Compact now sends the harness's own `/compact` command, so it shows only for a harness that has one. If a turn runs, the command waits for the turn to end. Claude Code reports each category. Other harnesses report only the total, and the card says so.
+
+## Fork an agent session
+
+An agent session always keeps the same harness. To try another harness, or to retry from an earlier point, fork the agent session.
+
+<Steps>
+  <Step>Right-click the agent session in the sidebar.</Step>
+  <Step>Choose <Ui>Fork…</Ui>.</Step>
+  <Step>Choose the point to start from and the harness for the new agent session.</Step>
+</Steps>
+
+The fork is a new agent session, linked to the one it came from. The original does not change.
+
+## Related pages
+
+- [Your first agent session](/docs/first-session)
+- [Approvals and Needs You](/docs/approvals)
+- [Keyboard shortcuts](/docs/keyboard)

@@ -1,0 +1,74 @@
+Every agent session is in exactly one state. The sidebar shows it next to the session's title, so you can see at a glance which agents work, which wait for you, and which are done for now.
+
+Two rules make the sidebar easy to scan:
+
+- Only **Working** moves. Its dither animates in the harness colour.
+- Only **Needs You** has a colour. It also sorts to the top of the sidebar.
+
+<SessionStates />
+
+## Running states
+
+<Terms>
+  <Term name="Starting">Polaris starts the harness or resumes it. You cannot send a turn yet. If the harness does not start in 90 seconds, the agent session goes to Failed.</Term>
+  <Term name="Working">The agent runs a turn. You can steer it with a new message, queue a follow-up, or stop it with <Kbd>⌘.</Kbd>.</Term>
+  <Term name="Needs You">The agent waits for you: an approval, an answer to a question, or a secret. See [Approvals and Needs You](/docs/approvals).</Term>
+</Terms>
+
+## Resting states
+
+<Terms>
+  <Term name="Idle">The last turn ended and the harness still runs. Send a prompt to start the next turn.</Term>
+  <Term name="Dormant">The harness does not run, but the agent session is saved. Send a prompt, and Polaris resumes it. Nothing is lost.</Term>
+  <Term name="In Terminal">You took the agent session over in the harness's own terminal. Polaris follows the conversation but does not send turns. Press <Ui>Take back</Ui> to return it to Polaris.</Term>
+  <Term name="Archived">You put the agent session away, or Polaris archived it after a long time in Dormant. It leaves the active lists. Unarchive it to bring it back as Dormant.</Term>
+</Terms>
+
+### Idle, but still waiting
+
+An agent can start subagents or other background tasks that continue after its turn ends. While they run, the row reads "Waiting on 2 subagents" instead of "Idle". This is not a separate state. The agent session is Idle, but its work is not finished. Polaris holds the "turn finished" notification until the background tasks end.
+
+### There is no Done state
+
+An agent session does not finish by itself. When you no longer need it, archive it. Archive shows a toast with <Ui>Undo</Ui>, and you can unarchive the session later.
+
+## States that stop a turn
+
+<Terms>
+  <Term name="Failed">The harness crashed, or a turn ended in an error. Read the error in the conversation, then press <Ui>Retry</Ui> or send a new prompt.</Term>
+  <Term name="Limited">The harness stopped at a usage limit of your plan. The row reads "Usage limit · resets 14:00", or "reset time unknown".</Term>
+</Terms>
+
+### Limited is not Failed
+
+A usage limit is a wait, not an error. For that reason, Limited never shows in red. The last turn ends with a card that offers two choices:
+
+- Press <Ui>Continue</Ui> to continue the turn now, if your plan allows it.
+- Turn on <Ui>Resume at reset</Ui>. Polaris continues the turn when the limit resets.
+
+You can still start a new turn from the composer. If the harness reports an overload instead of a limit, the agent session goes to Failed, and <Ui>Retry</Ui> is the right choice.
+
+## When the daemon restarts
+
+The daemon on each host owns its agent sessions, so a restart of the daemon does not lose them.
+
+- If a turn was running, the turn becomes Interrupted and the agent session goes to Needs You. Decide whether to continue the turn.
+- If no turn was running, the agent session goes to Dormant. Send a prompt, and Polaris resumes it.
+
+A daemon restart happens when Polaris upgrades the daemon, or when you choose <Ui>Restart daemon…</Ui> for a host. See [Updates and daemon upgrades](/docs/updates).
+
+## Run in a terminal
+
+You can move any resting agent session into the harness's own terminal. This is useful when you need a feature that only the harness's terminal UI has.
+
+<Steps>
+  <Step>Right-click the agent session in the sidebar.</Step>
+  <Step>Choose <Ui>Open in terminal</Ui>. The agent session goes to In Terminal.</Step>
+  <Step>When you finish in the terminal, press <Ui>Take back</Ui> in Polaris.</Step>
+</Steps>
+
+## Related pages
+
+- [Approvals and Needs You](/docs/approvals)
+- [The composer](/docs/composer)
+- [Connection states](/docs/connection-states) describe the link to a host. They are separate from agent session states.

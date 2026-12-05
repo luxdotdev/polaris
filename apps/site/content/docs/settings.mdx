@@ -1,0 +1,62 @@
+Settings (<Kbd>⌘,</Kbd>) has five groups: General, Agents, Machines, Review and About. To find a setting quickly, press <Kbd>⌘K</Kbd> and type its name.
+
+Some settings stay on this Mac, such as Appearance and Editor. Others are saved on a host, such as worktree setup and harness sign-ins. Each page says where its settings live.
+
+## General
+
+| Page | What it holds |
+| --- | --- |
+| Polaris accounts | The accounts that you share agent sessions through. Each account signs in with GitHub. |
+| Appearance | Theme, text size, density, code font, colourblind-safe diffs and reduced motion. These stay on this Mac. |
+| Keyboard | Your shortcuts. Changes apply at once. See [Keyboard shortcuts](/docs/keyboard). |
+| Sessions | How new agent sessions start, such as on a new worktree and with which branch prefix. Also the output pane's behaviour and your notifications. |
+| Editor | Saving, formatting, Vim mode, inline diagnostics and blame, language servers, tab completion and commit messages. See [Edit](/docs/edit). |
+| Traces | Where each workspace's traces go, and how commands run there are instrumented. |
+
+### Notifications
+
+Settings → Sessions controls when Polaris notifies you:
+
+- When an agent session needs you.
+- When a constellation needs you: a question to you, or a claim that the lead hands up.
+- When someone requests your review on GitHub.
+
+If <Ui>Quiet my phone while I'm at this computer</Ui> is on, your hosts hold your phone's notifications. The phone gets them when you step away or lock the screen.
+
+## Agents
+
+| Page | What it holds |
+| --- | --- |
+| Harnesses | The harnesses on each host, their readiness, and their default model, effort and permissions. Each harness keeps its own sign-in. Polaris never reads your keys or tokens. |
+| Constellations | What a lead's workers start on when the lead does not say: the harness, the model, how many workers run at once, and their permissions. |
+| Usage | Tokens from every harness on every host, read from each harness's own logs. The cost is an estimate unless the harness reports it. |
+
+## Machines
+
+| Page | What it holds |
+| --- | --- |
+| Hosts | The machines that Polaris connects to over SSH. Each host has its own page, with its connection, its resources and computer use. See [Remote hosts](/docs/remote-hosts). |
+| Attachments | Files that you paste or drop are staged on the host that runs the agent session. Choose when each host deletes them. |
+| Extensions | Apps and devices that act on a host for you, such as Raycast or smart glasses. Each pairing allows only what you grant. You can revoke it at any time. |
+| Devices | Your phone. Link it once, and it reaches every host through the Polaris Relay. The relay carries only encrypted traffic. |
+| Voice | Extensions that listen send audio to a host. The host transcribes it with Deepgram, with the host's own key. |
+
+<Callout kind="note" title="Unlinking a device takes effect at once">
+  If you lose your phone, unlink it in Settings → Devices. It loses access to every host at once.
+</Callout>
+
+## Review
+
+| Page | What it holds |
+| --- | --- |
+| Reviewer | The harness and model that write the agent's part of every Risk Summary, and the Walkthrough. The Reviewer reads the review checkout and never edits anything. A workspace can use its own reviewer. |
+| GitHub accounts | The accounts that list pull requests and send your reviews. The tokens stay on this Mac. Hosts fetch code with their own git credentials. |
+
+## About
+
+About shows the version of Polaris on this Mac, and its updates.
+
+## Next steps
+
+- [Keyboard shortcuts](/docs/keyboard)
+- [Remote hosts](/docs/remote-hosts)
