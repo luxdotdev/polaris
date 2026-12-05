@@ -56,6 +56,7 @@ import {
   worktree,
 } from "./fixtures.ts";
 import { fanOut } from "./fanOutScene.ts";
+import { didntStop, stopping } from "./stoppingScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -191,6 +192,8 @@ const SCENES = {
   // The same Subagents on a Harness that can't stop one (ENG-1142).
   "subagents-unstoppable": subagents,
   "fan-out": fanOut,
+  stopping,
+  "didnt-stop": didntStop,
   background,
   order,
   polaris: polarisTools,
@@ -224,6 +227,8 @@ const SCENE_NAMES = [
   "subagents",
   "subagents-unstoppable",
   "fan-out",
+  "stopping",
+  "didnt-stop",
   "background",
   "order",
   "polaris",
