@@ -10,7 +10,9 @@
     "start": "next start",
     "typecheck": "bun check -p .",
     "test": "bun ../../tooling/test/watchdog.ts",
-    "email:dev": "email dev --dir emails --port 3200"
+    "email:dev": "email dev --dir emails --port 3200",
+    "prebuild": "bun run --cwd ../../packages/docs build",
+    "predev": "bun run --cwd ../../packages/docs build"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "3.1146.0",

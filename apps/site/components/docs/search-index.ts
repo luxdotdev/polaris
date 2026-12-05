@@ -1,5 +1,5 @@
 import { loadBundle, search } from "@polaris/docs";
-import json from "../../../../packages/docs/dist/docs-bundle.json";
+import json from "@polaris/docs/bundle.json";
 
 const bundle = loadBundle(JSON.stringify(json));
 
