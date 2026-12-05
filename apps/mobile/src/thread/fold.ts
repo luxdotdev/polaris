@@ -6,6 +6,7 @@
  */
 import {
   type AgentSession,
+  type Aside,
   type ApprovalDecision,
   ApprovalRequest,
   type Comment,
@@ -20,6 +21,7 @@ import {
   type TurnItem,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
+import { appendAsideDelta, foldAsides } from "./asideFold.ts";
 import { foldComments } from "./commentFold.ts";
 import { foldQueue } from "./queueFold.ts";
 
@@ -59,6 +61,8 @@ export interface SessionFold {
   readonly comments: ReadonlyArray<Comment>;
   /** Turns waiting in a shared session's queue (ENG-941), first in first out; absent is none. */
   readonly queuedTurns?: ReadonlyArray<QueuedTurn>;
+  /** The session's Asides (ADR 0125), oldest first, at most the last open; empty without them. */
+  readonly asides: ReadonlyArray<Aside>;
 }
 
 type Fold = (state: SessionFold) => SessionFold;
@@ -242,6 +246,7 @@ export const applySessionItem = (
         secretOutcomes: state?.secretOutcomes ?? [],
         comments: snapshot.comments ?? [],
         queuedTurns: snapshot.queuedTurns ?? [],
+        asides: snapshot.asides ?? [],
       }),
       Event: ({ envelope }) => {
         if (state === null || envelope.sequence <= state.sequence) return state;
@@ -249,8 +254,9 @@ export const applySessionItem = (
         const next = foldEvent(envelope.event)(state);
         const comments = foldComments(next.comments, envelope.event, envelope.occurredAt);
         const queuedTurns = foldQueue(next.queuedTurns ?? [], envelope.event, envelope.occurredAt);
+        const asides = foldAsides(next.asides, envelope.event);
 
-        return { ...next, comments, queuedTurns, sequence: envelope.sequence };
+        return { ...next, comments, queuedTurns, asides, sequence: envelope.sequence };
       },
       Delta: ({ turnId, itemId, field, text, subagentId }) =>
         state === null || subagentId !== null || field !== "text"
@@ -258,8 +264,8 @@ export const applySessionItem = (
           : appendText(turnId, itemId, text)(state),
       ItemProgress: ({ turnId, item, subagentId }) =>
         state === null || subagentId !== null ? state : progress(turnId, item)(state),
-      // Sent only to Clients that announced `session.asides`.
-      AsideDelta: () => state,
+      AsideDelta: (delta) =>
+        state === null ? null : { ...state, asides: appendAsideDelta(state.asides, delta) },
       Synchronized: ({ sequence }) =>
         state === null ? null : { ...state, sequence, synchronized: true },
     })

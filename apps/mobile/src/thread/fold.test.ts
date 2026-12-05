@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  Aside,
+  AsideAnswerer,
+  AsideEntry,
+  AsideEntryId,
+  AsideId,
   ConstellationId,
   DomainEvent,
   RequestId,
@@ -203,5 +208,102 @@ describe("the user Turn", () => {
     );
 
     expect(state?.session.currentUserTurn?.number).toBe(2);
+  });
+});
+
+describe("asides", () => {
+  const answering = new Aside({
+    id: AsideId.make("a-1"),
+    sessionId,
+    openedAt: at,
+    clearedAt: null,
+    entries: [
+      new AsideEntry({
+        id: AsideEntryId.make("e-1"),
+        question: "why?",
+        answer: "",
+        answeredBy: new AsideAnswerer({ harness: "claude", model: null }),
+        status: "answering",
+        error: null,
+        askedAt: at,
+        endedAt: null,
+      }),
+    ],
+  });
+
+  const delta = (offset: number, text: string) =>
+    SessionStreamItem.cases.AsideDelta.make({
+      asideId: answering.id,
+      entryId: AsideEntryId.make("e-1"),
+      offset,
+      text,
+    });
+
+  const opened = SessionStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(1),
+    session: session(),
+    turns: [],
+    pendingApprovals: [],
+    asides: [answering],
+  });
+
+  const answerOf = (state: SessionFold | null) => state?.asides[0]?.entries[0]?.answer;
+
+  test("after a reconnect's Snapshot, the text so far streams on", () =>
+    expect(answerOf(fold(opened, delta(0, "Because "), delta(8, "the cache.")))).toBe(
+      "Because the cache."
+    ));
+
+  test("a resume without a Snapshot resends the text so far at 0: it replaces, never doubles", () =>
+    expect(
+      answerOf(
+        fold(opened, delta(0, "Because the "), delta(0, "Because the ca"), delta(14, "che."))
+      )
+    ).toBe("Because the cache."));
+
+  test("a delta past the end of the answer is dropped", () =>
+    expect(answerOf(fold(opened, delta(0, "Bec"), delta(10, "lost")))).toBe("Bec"));
+
+  test("a resubscribe drops the live text it held: the text so far arrives once, not doubled", () => {
+    const reopened = SessionStreamItem.cases.Snapshot.make({
+      ...opened,
+      sequence: Sequence.make(2),
+    });
+
+    expect(
+      answerOf(
+        fold(opened, delta(0, "Because "), reopened, delta(0, "Because the "), delta(12, "cache."))
+      )
+    ).toBe("Because the cache.");
+  });
+
+  test("a delta for an entry the feed doesn't hold is ignored", () => {
+    const stray = SessionStreamItem.cases.AsideDelta.make({
+      asideId: answering.id,
+      entryId: AsideEntryId.make("e-unknown"),
+      offset: 0,
+      text: "stray",
+    });
+
+    const state = fold(opened, stray);
+
+    expect(state?.asides[0]?.entries.map((entry) => entry.answer)).toEqual([""]);
+  });
+
+  test("the ending event's text replaces the deltas, and a late delta adds nothing", () => {
+    const answered = event(
+      2,
+      DomainEvent.cases.AsideAnswered.make({
+        sessionId,
+        asideId: answering.id,
+        entryId: AsideEntryId.make("e-1"),
+        answer: "Because the cache was cold.",
+        endedAt: at,
+      })
+    );
+
+    expect(answerOf(fold(opened, delta(0, "Becau"), answered, delta(5, "se")))).toBe(
+      "Because the cache was cold."
+    );
   });
 });

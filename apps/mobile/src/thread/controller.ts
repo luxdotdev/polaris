@@ -46,6 +46,8 @@ import {
 import { secretValue } from "./secret.ts";
 import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
+import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
+import { asideView } from "../aside/model.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
@@ -75,6 +77,8 @@ export interface ThreadController {
   readonly get: () => ThreadState;
   /** The Host can steer a Turn in flight. */
   readonly canSteer: boolean;
+  /** The session's Aside calls (`/btw`); the Asides themselves are in the fold. */
+  readonly asides: AsideController;
   /** A Workspace's name and path; null when unknown or it couldn't be read. */
   readonly workspace: (workspaceId: WorkspaceId) => Promise<Workspace | null>;
   readonly subscribe: (listener: () => void) => () => void;
@@ -147,6 +151,9 @@ export interface ThreadControllerOptions {
 /** A Turn whose answer was lost with the connection: the Host may have it, so only the user resends. */
 export const droppedSend = (hostName = "the host") =>
   `Couldn't send: the daemon on ${hostName} closed the connection while the turn was on its way. Send again once the host is back.`;
+
+/** `/btw` while the Aside still answers: the question stays in the composer. */
+export const ASIDE_BUSY = "The aside is still answering: stop it or wait, then ask again";
 
 /** A steer, interrupt or follow-up whose answer was lost: never the transport's own words. */
 export const lostAnswer = (hostName = "the host") => `Lost the connection to ${hostName}`;
@@ -325,10 +332,22 @@ export const openThread = (
     void drafts.flush(sessionId);
   };
 
+  const asides = openAsides(source.asides, sessionId);
+
+  /** `/btw` asks in the Aside from every send path; nothing is queued, sent or steered. */
+  const askedAside = () => {
+    const answering = asideView(state.fold?.asides ?? []).answering !== null;
+    const asked = askFromComposer({ text: () => state.text, type }, asides, answering);
+
+    if (asked === "busy") set({ error: ASIDE_BUSY });
+
+    return asked !== "not-aside";
+  };
+
   const queue = (attachments: ReadonlyArray<Attachment> = []) => {
     const text = state.text.trim();
 
-    if (text === "") return false;
+    if (text === "" || askedAside()) return false;
     set({ queued: [...state.queued, { text, attachments }] });
     clearSent();
 
@@ -416,7 +435,7 @@ export const openThread = (
     const steersAttachments = harnessSteersAttachments && source.canSteerAttachments === true;
     const fold = state.fold;
 
-    if (fold === null) return false;
+    if (fold === null || askedAside()) return false;
 
     const mode = composerMode({
       state: fold.session.state,
@@ -558,6 +577,7 @@ export const openThread = (
   return {
     get: () => state,
     canSteer: source.canSteer,
+    asides,
     workspace: (workspaceId) => run(source.workspace(workspaceId)).catch(() => null),
     subscribe: (listener) => {
       listeners.add(listener);

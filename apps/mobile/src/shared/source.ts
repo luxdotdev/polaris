@@ -33,5 +33,7 @@ export const teammateThreadSource = (
     markRead: () => Effect.fail(ownersOnly),
     saveDraft: () => Effect.fail(ownersOnly),
     provideSecret: () => Effect.fail(ownersOnly),
+    // A Share never allows Asides: they are the owner's.
+    asides: null,
   };
 };
