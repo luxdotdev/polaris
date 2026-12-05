@@ -61,6 +61,7 @@ export const USER_COMMANDS = {
   Interrupt: "user",
   StopBackgroundTasks: "user",
   BackgroundCommand: "user",
+  StopSubagent: "user",
   Continue: "user",
   Retry: "user",
   RespondToApproval: "user",

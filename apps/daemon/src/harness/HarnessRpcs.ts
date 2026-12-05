@@ -49,6 +49,7 @@ const fetchModels = (harness: HarnessKind) =>
       access,
       switchesModel: driver.capabilities.switchModel,
       backgroundsCommands: driver.capabilities.backgroundCommand === true,
+      stopsSubagents: driver.capabilities.stopSubagent === true,
       runsShellCommands: driver.capabilities.shellCommand === true,
       steersAttachments: driver.capabilities.steerAttachments === true,
       fetchedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),

@@ -106,3 +106,48 @@ describe("Codex Subagents in a supervised Turn", () => {
     ).toEqual(["I found no regression.", '{"findings":[]}']);
   });
 });
+
+describe("Stopping one Codex Subagent", () => {
+  test("interrupts the Subagent's own running turn, not the Turn's; refused once it ended", async () => {
+    const interrupts: Array<unknown> = [];
+
+    const handler = scripted((request, conn) => {
+      if (request.method === "turn/interrupt") {
+        interrupts.push(request.params);
+        conn.reply({});
+        conn.notify("turn/completed", { threadId: CHILD, turn: turn("ct1", "interrupted") });
+        conn.notify("item/completed", activity("subagent-interrupted-1", "interrupted"));
+
+        return;
+      }
+
+      if (request.method !== "turn/start") return;
+      conn.reply({ turn: turn("t1") });
+      conn.notify("turn/started", { threadId: THREAD, turn: turn("t1") });
+      conn.notify("turn/started", { threadId: CHILD, turn: turn("ct1") });
+      conn.notify("item/completed", activity("call_spawn", "started"));
+    });
+
+    const { result } = await withSession(handler, ({ session, waitFor }) =>
+      Effect.gen(function* () {
+        yield* session.sendTurn({
+          turnId: T1,
+          prompt: "review",
+          attachments: [],
+          model: null,
+          effort: null,
+        });
+        const started = yield* waitFor("SubagentStarted");
+        yield* session.stopSubagent!(started.subagentId);
+        const ended = yield* waitFor("SubagentEnded");
+        const again = yield* Effect.exit(session.stopSubagent!(started.subagentId));
+
+        return { ended, again };
+      })
+    );
+
+    expect(interrupts).toEqual([{ threadId: CHILD, turnId: "ct1" }]);
+    expect(result.ended).toMatchObject({ subagentId: CHILD, status: "interrupted" });
+    expect(JSON.stringify(result.again)).toContain("The subagent is not running a turn");
+  });
+});

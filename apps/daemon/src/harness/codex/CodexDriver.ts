@@ -107,6 +107,7 @@ export const makeCodexDriver = (
         liveCoAttach: true,
         switchModel: true,
         stopBackground: true,
+        stopSubagent: true,
         compact: true,
         constellations: true,
         inspector: true,

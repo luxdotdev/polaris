@@ -4,7 +4,7 @@ import { SettingsRpcs } from "./settings.ts";
 /**
  * Portions adapted from pingdotgg/t3code@de251fc (MIT): resumable sequenced subscriptions.
  */
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
@@ -88,6 +88,10 @@ import { BrowserStackRpcs } from "./browser.ts";
 import { COMPUTER_USE_RPC_TAGS, ComputerUseRpcs } from "./computerUse.ts";
 import { SimulatorRpcs } from "./simulator.ts";
 import { HarnessKind } from "./harnesses.ts";
+import { HarnessModels } from "./harnessModels.ts";
+
+export { HarnessModels } from "./harnessModels.ts";
+
 import { Hello } from "./hello.ts";
 import {
   AttachmentId,
@@ -102,15 +106,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import {
-  addedArray,
-  addedNullable,
-  Model,
-  ModelAccess,
-  optionalArray,
-  optionalNullable,
-  unknownModelAccess,
-} from "./models.ts";
+import { addedArray, addedNullable, optionalArray, optionalNullable } from "./models.ts";
 import {
   ReviewCheckout,
   ReviewCheckoutStatus,
@@ -263,36 +259,6 @@ export const SessionTerminalCommand = Rpc.make("session.terminalCommand", {
 });
 
 // ── Harnesses ───────────────────────────────────────────────────────────────
-
-export class HarnessModels extends Schema.Class<HarnessModels>("HarnessModels")({
-  harness: HarnessKind,
-  /** As the Harness reports them, in its order. */
-  models: Schema.Array(Model),
-  /**
-   * The Harness can change an Agent Session's Model between Turns (`SetModel`).
-   * Otherwise a Client offers a Fork with the new Model instead.
-   */
-  switchesModel: Schema.Boolean,
-  /** The Harness can move a running command into the background (`BackgroundCommand`). */
-  backgroundsCommands: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  /** The Harness takes attachments in a steer (`Steer.attachments`); false from older Daemons. */
-  steersAttachments: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(false)),
-    Schema.withConstructorDefault(Effect.succeed(false))
-  ),
-  /** The Harness takes the user's shell commands (`RunShellCommand`); false from older Daemons. */
-  runsShellCommands: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(false)),
-    Schema.withConstructorDefault(Effect.succeed(false))
-  ),
-  /** The account's gated access (Daybreak, CVP); all unknown from older Daemons. */
-  access: ModelAccess.pipe(
-    Schema.withDecodingDefaultKey(Effect.sync(unknownModelAccess)),
-    Schema.withConstructorDefault(Effect.sync(unknownModelAccess))
-  ),
-  /** When the Daemon last asked the Harness; the list is cached per Host. */
-  fetchedAt: Timestamp,
-}) {}
 
 /**
  * A Harness's Models on this Host (capability `harness.models`). `refresh`

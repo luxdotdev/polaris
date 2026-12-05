@@ -79,6 +79,7 @@ export const eventSchemas = {
       canStop: Schema.Boolean,
     })
   ),
+  "subagent.stop": standard(Schema.Struct({ subagentId: SubagentId, canStop: Schema.Boolean })),
   "command.background": standard(
     Schema.Struct({
       itemId: Schema.NullOr(Schema.String),

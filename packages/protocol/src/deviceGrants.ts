@@ -383,6 +383,7 @@ export const DEVICE_COMMANDS = {
   Interrupt: "device",
   StopBackgroundTasks: "local",
   BackgroundCommand: "local",
+  StopSubagent: "local",
   // ENG-494: the phone's Needs You menus pick up an Interrupted Turn or resend a Failed one.
   Continue: "device",
   Retry: "device",

@@ -37,6 +37,7 @@ export const COMMAND_GRANTS = {
   Interrupt: "turn",
   StopBackgroundTasks: "client",
   BackgroundCommand: "client",
+  StopSubagent: "client",
   Continue: "turn",
   Retry: "turn",
   RespondToApproval: "approve",

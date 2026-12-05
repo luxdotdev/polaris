@@ -171,6 +171,7 @@ const make = Effect.gen(function* () {
       | "SetModel"
       | "StopBackgroundTasks"
       | "BackgroundCommand"
+      | "StopSubagent"
       | "RunShellCommand"
       | "CompactSession",
     can:
@@ -179,6 +180,7 @@ const make = Effect.gen(function* () {
       | "switchModel"
       | "stopBackground"
       | "backgroundCommand"
+      | "stopSubagent"
       | "shellCommand"
       | "compact"
   ) =>
@@ -311,6 +313,7 @@ const make = Effect.gen(function* () {
       canSwitchModel: yield* driverCan(command, "SetModel", "switchModel"),
       canStopBackground: yield* driverCan(command, "StopBackgroundTasks", "stopBackground"),
       canBackgroundCommand: yield* driverCan(command, "BackgroundCommand", "backgroundCommand"),
+      canStopSubagent: yield* driverCan(command, "StopSubagent", "stopSubagent"),
       runningCommands: runningCommands(command),
       canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
       canCompact: yield* driverCan(command, "CompactSession", "compact"),

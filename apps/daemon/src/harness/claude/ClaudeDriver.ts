@@ -813,7 +813,7 @@ const openSession = Effect.fnUntraced(function* (
     recallSteer: recallSteer({ query: q, steers, active: () => active, emit, endTurn }, driver),
     steerTurn,
     interrupt,
-    ...backgroundControls(q),
+    ...backgroundControls(q, (id) => translator.subagentTask(id)),
     respond,
     setPermissionMode,
     terminalCommand,

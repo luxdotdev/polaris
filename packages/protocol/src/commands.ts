@@ -18,6 +18,7 @@ import {
   RiskSummaryId,
   Sequence,
   SessionId,
+  SubagentId,
   TurnId,
   VerdictId,
   WorkspaceId,
@@ -142,6 +143,11 @@ export const Command = Schema.TaggedUnion({
    * Code: the one item named, or every one when null (capability `session.background-command`).
    */
   BackgroundCommand: { sessionId: SessionId, itemId: Schema.NullOr(Schema.String) },
+  /**
+   * Stop one working Subagent, foreground or background; its Turn goes on (capability
+   * `session.stop-subagent`). Refused where the Harness can't (`HarnessModels.stopsSubagents`).
+   */
+  StopSubagent: { sessionId: SessionId, subagentId: SubagentId },
   /** Continue an Interrupted Turn after a Daemon restart. Never done automatically. */
   Continue: { sessionId: SessionId },
   /** Send a Failed Turn's prompt and attachments again, as a new Turn. */

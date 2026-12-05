@@ -4,6 +4,7 @@
  */
 import {
   backgroundStopRefusal,
+  subagentStopRefusal,
   commandBackgroundRefusal,
   backgroundTasksChanged,
   idleStopEffect,
@@ -368,6 +369,8 @@ export const sessionMachine = createMachine({
     "turn.recall": ({ context }, enq) => reject(enq, recallRefusal(need(context))),
     "background.stop": ({ context, event }, enq) =>
       reject(enq, backgroundStopRefusal(need(context), event)),
+    "subagent.stop": ({ context, event }, enq) =>
+      reject(enq, subagentStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
       reject(enq, commandBackgroundRefusal(need(context), event)),
     "turn.interrupt": ({ context }, enq) => {

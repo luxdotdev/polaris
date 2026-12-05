@@ -157,6 +157,8 @@ export const Capability = Schema.Literals([
   "session.background-command",
   /** `SessionBackgroundCommandFailed`: a `BackgroundCommand` the Harness couldn't carry out. */
   "session.background-command-failed",
+  /** The `StopSubagent` command, and `HarnessModels.stopsSubagents`. */
+  "session.stop-subagent",
   /** `SessionCompacted` and `AgentSession.lastCompaction`; `ContextUsage`'s breakdown fields need nothing. */
   "session.compaction",
   /** `SessionNotified`: an agent's notification for the user (MCP `notify`). */

@@ -74,7 +74,11 @@ export const sessionActionGrant = ({
 
     if (SETTINGS_COMMANDS.has(command._tag)) return "settings";
 
-    if (Predicate.isTagged(command, "StopBackgroundTasks")) return "turn";
+    if (
+      Predicate.isTagged(command, "StopBackgroundTasks") ||
+      Predicate.isTagged(command, "StopSubagent")
+    )
+      return "turn";
   }
 
   if (SETTINGS_RPCS.has(rpc)) return "settings";

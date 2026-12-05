@@ -8,6 +8,7 @@ export const CLAUDE_CAPABILITIES = {
   liveCoAttach: false,
   switchModel: true,
   stopBackground: true,
+  stopSubagent: true,
   backgroundCommand: true,
   shellCommand: true,
   compact: true,

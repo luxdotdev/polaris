@@ -11,8 +11,27 @@ type TaskMessage = Extract<
 const failed = (message: string) => (cause: unknown) =>
   new HarnessError({ harness: "claude", message, cause });
 
-/** `StopBackgroundTasks` and `BackgroundCommand` on a live query. */
-export const backgroundControls = (q: Pick<Query, "stopTask" | "backgroundTasks">) => ({
+/** `StopSubagent`: the Subagent's task, while it runs; Claude Code reports it `stopped`. */
+const stopSubagent =
+  (q: Pick<Query, "stopTask">, taskOf: (subagentId: string) => string | undefined) =>
+  (subagentId: string) =>
+    Effect.suspend(() => {
+      const taskId = taskOf(subagentId);
+
+      return taskId === undefined
+        ? Effect.fail(failed("The subagent has already ended")(undefined))
+        : Effect.tryPromise({
+            try: () => q.stopTask(taskId),
+            catch: failed("Could not stop Claude's subagent"),
+          });
+    }).pipe(Effect.withSpan("ClaudeSession.stopSubagent"));
+
+/** `StopBackgroundTasks`, `BackgroundCommand` and `StopSubagent` on a live query. */
+export const backgroundControls = (
+  q: Pick<Query, "stopTask" | "backgroundTasks">,
+  taskOf: (subagentId: string) => string | undefined
+) => ({
+  stopSubagent: stopSubagent(q, taskOf),
   /** Claude Code reports each stopped task with a `stopped` task notification. */
   stopBackground: (taskIds: ReadonlyArray<string>) =>
     Effect.tryPromise({

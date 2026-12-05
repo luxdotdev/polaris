@@ -341,6 +341,11 @@ const make = Effect.gen(function* () {
       Interrupt: (command) => interrupt(command.sessionId),
       StopBackgroundTasks: (command) => stopBackground(command.sessionId, command.taskIds),
       BackgroundCommand: (command) => backgroundCommand(command.sessionId, command.itemId),
+      StopSubagent: (command) =>
+        Effect.suspend(
+          () =>
+            live.get(command.sessionId)?.session.stopSubagent?.(command.subagentId) ?? Effect.void
+        ),
       RespondToApproval: (command) => {
         const request = committed.before.sessions
           .get(command.sessionId)

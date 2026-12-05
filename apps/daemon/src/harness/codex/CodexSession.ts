@@ -529,6 +529,8 @@ export const openSession = (
     const onTurnCompleted = (params: P.RpcPayload) => {
       const p = decodeTurnCompleted(params);
 
+      if (p !== null) subagents.turnEnded(p.threadId, p.turn.id);
+
       if (!ours(p)) return;
       const turnId = turnFor(p.turn.id);
       const plan = plans.get(p.turn.id);
@@ -580,6 +582,7 @@ export const openSession = (
           if (p.threadId !== threadId) {
             // A Subagent's own turn belongs to the Polaris Turn that spawned it (its approvals too).
             const scope = subagents.scopeOf(p.threadId);
+            subagents.turnStarted(p.threadId, p.turn.id);
 
             if (scope) {
               turns.set(p.turn.id, scope.turnId);
@@ -857,6 +860,7 @@ export const openSession = (
             terminateProcess(config.appServer, config.clientVersion, threadId, processId),
           { discard: true }
         ),
+      stopSubagent: (subagentId) => subagents.stop(conn, subagentId),
       interrupt: Effect.suspend(() =>
         activeCodexTurn === null
           ? Effect.void

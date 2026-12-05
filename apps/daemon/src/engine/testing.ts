@@ -54,6 +54,8 @@ export interface FakeHarnessSession {
   readonly recalls: Array<string>;
   /** Background task ids the engine asked it to stop. */
   readonly stopped: Array<string>;
+  /** Subagents the engine asked it to stop. */
+  readonly stoppedSubagents: Array<string>;
   /** Running commands the engine moved to the background (null: every one). */
   readonly backgrounded: Array<string | null>;
   /** Permission modes the engine switched it to, in order. */
@@ -98,6 +100,8 @@ export const makeFakeDriver = (
     readonly switchModel?: boolean;
     /** Offer `backgroundCommand` (default true). */
     readonly backgroundCommand?: boolean;
+    /** Offer `stopSubagent` (default true). */
+    readonly stopSubagent?: boolean;
     /** What `backgroundCommand` answers (default: it moved the command). */
     readonly backgroundReply?: () => Effect.Effect<boolean, HarnessError>;
     /** Reads the user's shell commands (`RunShellCommand`), like Claude. */
@@ -160,6 +164,7 @@ export const makeFakeDriver = (
       switchModel: options.switchModel ?? true,
       stopBackground: true,
       backgroundCommand: options.backgroundCommand ?? true,
+      stopSubagent: options.stopSubagent ?? true,
       shellCommand: options.shellCommand ?? false,
       compact: options.compact ?? false,
       // As the real drivers declare: Codex and Claude attach Constellations.
@@ -183,6 +188,7 @@ export const makeFakeDriver = (
           steerIds: [],
           recalls: [],
           stopped: [],
+          stoppedSubagents: [],
           backgrounded: [],
           modes: [],
           interrupts: 0,
@@ -235,6 +241,7 @@ export const makeFakeDriver = (
             session.emit(...(options.onInterrupt?.(session) ?? []));
           }),
           stopBackground: (taskIds) => Effect.sync(() => void session.stopped.push(...taskIds)),
+          stopSubagent: (id) => Effect.sync(() => void session.stoppedSubagents.push(id)),
           backgroundCommand: (itemId) =>
             Effect.sync(() => session.backgrounded.push(itemId)).pipe(
               Effect.andThen(options.backgroundReply?.() ?? Effect.succeed(true))

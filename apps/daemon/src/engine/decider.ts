@@ -92,6 +92,8 @@ export interface DecideContext {
   readonly canStopBackground: boolean;
   /** For BackgroundCommand: whether the Harness can, and the ids of the commands running now. */
   readonly canBackgroundCommand: boolean;
+  /** For StopSubagent: whether the session's Harness can stop one Subagent. */
+  readonly canStopSubagent?: boolean;
   readonly runningCommands: ReadonlyArray<string>;
   /** For RunShellCommand: whether the session's Harness reads the user's shell commands. */
   readonly canRunShellCommand?: boolean;
@@ -662,6 +664,12 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         type: "background.stop",
         taskIds: c.taskIds,
         canStop: ctx.canStopBackground,
+      }),
+    StopSubagent: (c) =>
+      onSession(d, c.sessionId, {
+        type: "subagent.stop",
+        subagentId: c.subagentId,
+        canStop: ctx.canStopSubagent === true,
       }),
     BackgroundCommand: (c) =>
       onSession(d, c.sessionId, {

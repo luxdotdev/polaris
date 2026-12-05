@@ -266,6 +266,8 @@ export interface HarnessSession {
    * when none matched. Needs `backgroundCommand`.
    */
   readonly backgroundCommand?: (itemId: string | null) => Effect.Effect<boolean, HarnessError>;
+  /** Stop one working Subagent; it reports its end as `SubagentEnded`. Needs `stopSubagent`. */
+  readonly stopSubagent?: (subagentId: SubagentId) => Effect.Effect<void, HarnessError>;
   readonly respond: (
     requestId: RequestId,
     decision: ApprovalDecision
@@ -305,6 +307,8 @@ export interface HarnessDriver {
     readonly stopBackground?: boolean;
     /** The Harness can move a running command into the background (`BackgroundCommand`). */
     readonly backgroundCommand?: boolean;
+    /** The Harness can stop one Subagent while its Turn goes on (`StopSubagent`). */
+    readonly stopSubagent?: boolean;
     /** The Harness reads the user's shell commands (`RunShellCommand`, `TurnInput.shellCommand`). */
     readonly shellCommand?: boolean;
     /** A Turn whose prompt is `/compact` compacts the context window (`CompactSession`). */
