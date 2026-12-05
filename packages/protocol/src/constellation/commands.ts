@@ -125,6 +125,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
         workspaceId: WorkspaceId,
         leadSessionId: SessionId,
         settings: Schema.optionalKey(ConstellationSettings),
+        /** The new Lead's first Turn, when a Navigator starts the Constellation (ADR 0124). */
+        brief: Schema.optionalKey(Schema.NonEmptyString),
       })
     ),
     operations: Schema.Array(PlanOperation),
@@ -142,6 +144,15 @@ export const ConstellationCommand = Schema.TaggedUnion({
     action: ReviewAction,
   },
   Answer: { constellationId: ConstellationId, action: AnswerAction },
+  /**
+   * The Navigator passes a question addressed to the user up to the user (ADR 0124). The writer
+   * is the binding: the attached Navigator. From then on only the user may answer it.
+   */
+  Escalate: {
+    constellationId: ConstellationId,
+    attemptId: AttemptId,
+    questionId: Schema.NonEmptyString,
+  },
   Message: {
     constellationId: ConstellationId,
     target: MessageTarget,

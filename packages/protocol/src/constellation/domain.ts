@@ -395,12 +395,28 @@ export class ConstellationQuestion extends Schema.Class<ConstellationQuestion>(
   blocking: Schema.Boolean,
 }) {}
 
+/**
+ * Where a question to the user waits under a Navigator (ADR 0124): on the Navigator, or on the
+ * user when it was away as the question was asked. Null without a Navigator and in older logs.
+ */
+export const QuestionRoute = Schema.Literals(["navigator", "user"]);
+
+export type QuestionRoute = typeof QuestionRoute.Type;
+
 /** A worker's question waiting on its answer; it closes when answered or its Attempt settles. */
 export class OpenQuestion extends Schema.Class<OpenQuestion>("ConstellationOpenQuestion")({
   attemptId: AttemptId,
   question: ConstellationQuestion,
   askedAt: Timestamp,
+  /** "navigator" until it escalates the question or is released; then "user". */
+  routedTo: optionalNullable(QuestionRoute),
 }) {}
+
+/** Whether an open question waits on the user: one to the user that no Navigator holds. */
+export const waitsOnUser = (q: {
+  readonly question: { readonly to: "lead" | "user" };
+  readonly routedTo?: QuestionRoute | null | undefined;
+}) => q.question.to === "user" && q.routedTo !== "navigator";
 
 export class AreaException extends Schema.Class<AreaException>("AreaException")({
   path: Schema.NonEmptyString,
@@ -521,6 +537,8 @@ export class ConstellationSettings extends Schema.Class<ConstellationSettings>(
   inspector: optionalNullable(HarnessSelection),
   claimCoalescingMs: Schema.optionalKey(Revision),
   questionCoalescingMs: Schema.optionalKey(Revision),
+  /** Experimental: the session that starts the Constellation becomes its Navigator (ADR 0124). */
+  navigator: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 export const NotificationItem = Schema.TaggedUnion({
@@ -539,7 +557,12 @@ export const NotificationItem = Schema.TaggedUnion({
   },
   /** The user approved a Claim; the Lead merges its head and accepts it. */
   Approved: { attemptId: AttemptId },
-  Question: { attemptId: AttemptId, question: ConstellationQuestion },
+  /** `routedTo`: set when the question is asked under a Navigator (ADR 0124). */
+  Question: {
+    attemptId: AttemptId,
+    question: ConstellationQuestion,
+    routedTo: optionalNullable(QuestionRoute),
+  },
   Proposal: { attemptId: AttemptId, proposalId: Schema.String },
   /** `actor`: a Teammate who sent it through a Share; null for the owner. */
   OperatorMessage: {
@@ -580,6 +603,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   workspaceId: WorkspaceId,
   hostId: HostId,
   leadSessionId: SessionId,
+  /** The Navigator watching the Lead (ADR 0124); null without one or once it is released. */
+  navigatorSessionId: optionalNullable(SessionId),
   /**
    * The branch Accept merges into, recorded at start from the Lead's checkout (ADR 0099).
    * Absent on graphs started before it was recorded.
@@ -636,6 +661,7 @@ export class ConstellationSummary extends Schema.Class<ConstellationSummary>(
   workspaceId: WorkspaceId,
   hostId: HostId,
   leadSessionId: SessionId,
+  navigatorSessionId: optionalNullable(SessionId),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   createdAt: Timestamp,
@@ -647,6 +673,7 @@ export const constellationSummaryOf = (c: Constellation): ConstellationSummary =
     workspaceId: c.workspaceId,
     hostId: c.hostId,
     leadSessionId: c.leadSessionId,
+    navigatorSessionId: c.navigatorSessionId,
     name: c.name,
     state: c.state,
     createdAt: c.createdAt,

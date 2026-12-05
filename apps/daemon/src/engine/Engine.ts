@@ -61,6 +61,7 @@ import { SessionGrants } from "./sessionGrants.ts";
 import { AppApprovals } from "./appApprovals.ts";
 import { ComputerUseRequests } from "./computerUseRequests.ts";
 import { SecretRequests } from "./secretRequests.ts";
+import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
@@ -68,6 +69,8 @@ import { Worktrees } from "./worktrees.ts";
 export { EngineConfig, type EngineSettings } from "./runtime.ts";
 
 export { SecretOutcome, type SecretRequestInput } from "../secrets/requests.ts";
+
+export { UserDecisionOutcome, type UserDecisionInput } from "./userDecisions.ts";
 
 export class Engine extends Context.Service<
   Engine,
@@ -91,6 +94,8 @@ export class Engine extends Context.Service<
     readonly requestSecret: SecretRequests["Service"]["request"];
     /** Saves a Secret Request's value and answers it `Provided`. */
     readonly provideSecret: SecretRequests["Service"]["provide"];
+    /** A Navigator's `message_user` decision, in Needs You until the user answers (ADR 0124). */
+    readonly askUser: UserDecisions["Service"]["ask"];
     /** Computer use asks the user for an app, or headed input in it, on the Turn in flight (ADR 0107). */
     readonly authorizeSessionAction: SessionGrants["Service"]["authorize"];
     readonly sessionStartLimit: SessionGrants["Service"]["startLimit"];
@@ -174,6 +179,7 @@ const EngineParts = Layer.mergeAll(Dispatcher.layer, Streams.layer).pipe(
   ),
   Layer.provideMerge(Supervisor.layer),
   Layer.provideMerge(SecretRequests.layer),
+  Layer.provideMerge(UserDecisions.layer),
   Layer.provideMerge(AppApprovals.layer),
   Layer.provideMerge(SessionGrants.layer),
   Layer.provideMerge(ComputerUseRequests.layer),
@@ -194,6 +200,7 @@ const make = Effect.gen(function* () {
   const autoArchive = yield* AutoArchive;
   const idleCompaction = yield* IdleCompaction;
   const secrets = yield* SecretRequests;
+  const decisions = yield* UserDecisions;
   const computerUse = yield* ComputerUseRequests;
   const apps = yield* AppApprovals;
   const grants = yield* SessionGrants;
@@ -259,6 +266,7 @@ const make = Effect.gen(function* () {
     dispatch,
     requestSecret: secrets.request,
     provideSecret: secrets.provide,
+    askUser: decisions.ask,
     requestAppApproval: apps.request,
     authorizeSessionAction: grants.authorize,
     sessionStartLimit: grants.startLimit,

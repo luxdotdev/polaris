@@ -3,6 +3,7 @@ import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
 import { Engine } from "../engine/Engine.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
+import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Effect, Option, Schema } from "effect";
@@ -14,9 +15,11 @@ import {
   type CatalogOptions,
   type ConstellationCommands,
   type LeadStarted,
+  attachNavigatorHooks,
   attachSessionTools,
   attachVisualizations,
   availableConstellationTools,
+  navigatorQuestionHooks,
 } from "./tools.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
@@ -33,7 +36,7 @@ import { sessionVulnerabilityTools } from "./sessions/vulnerabilities.ts";
 import { Vulnerabilities } from "../vulnerabilities/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
-import { type EndpointPort, McpTokens } from "./tokens.ts";
+import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import type { HeldRefusal } from "../constellation/sweeps/index.ts";
 import { heldFromPairs } from "./sessions/pairs.ts";
@@ -218,6 +221,17 @@ const attachControl = (
       });
   });
 
+/** The Navigator's `message_user` asks through the Engine (ADR 0124). */
+const attachMessageUser = (commands: ConstellationCommands) =>
+  Effect.gen(function* () {
+    const engine = yield* Effect.serviceOption(Engine);
+
+    if (Option.isSome(engine))
+      attachNavigatorHooks(commands, {
+        messageUser: messageUserHook(commands, engine.value.askUser),
+      });
+  });
+
 const inspectionToolsFromContext = (
   commands: ConstellationCommands,
   held: InspectionTools["held"]
@@ -284,9 +298,9 @@ export const mcpHttp = (
     const store = yield* Effect.serviceOption(EventStore);
     const held = heldFromPairs(Option.getOrUndefined(store));
     yield* inspectionToolsFromContext(commands, held);
+    attachNavigatorHooks(commands, navigatorQuestionHooks);
 
-    const started: LeadStarted = (sessionId, id) =>
-      Effect.ignore(tokens.advanceLeads(sessionId, id));
+    const started: LeadStarted = yield* leadStarted;
 
     const notifications: Notifier | null = Option.isSome(store) ? notifier(store.value) : null;
 
@@ -300,6 +314,7 @@ export const mcpHttp = (
     if (Option.isSome(store) && notifications !== null) {
       const sessions = sessionTools(store.value, notifications, requestSecret);
       yield* attachControl(sessions, store.value, sessionDefaults);
+      yield* attachMessageUser(commands);
 
       Object.assign(sessions, {
         settings: yield* settingsAccessAt(hostSettingsPath),

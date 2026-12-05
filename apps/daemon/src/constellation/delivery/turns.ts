@@ -6,6 +6,7 @@ import {
   SessionId,
   Turn,
   TurnId,
+  type TurnTrigger,
 } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
@@ -19,13 +20,16 @@ export const newTurn = (
   session: AgentSession,
   text: string,
   at: string,
-  id: string = crypto.randomUUID()
+  id: string = crypto.randomUUID(),
+  /** Why Polaris started it (ADR 0124); null for a Turn that stands in for the user's. */
+  trigger: TurnTrigger | null = null
 ) =>
   new Turn({
     id: TurnId.make(id),
     sessionId: session.id,
     index: session.turnCount,
     prompt: text,
+    trigger,
     attachments: [],
     model: session.model,
     effort: session.effort,

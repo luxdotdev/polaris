@@ -14,6 +14,13 @@
  */
 import { join } from "node:path";
 
+import {
+  CONSTELLATION_WITNESSES,
+  REMOVAL_WITNESSES,
+  REVIEW_WITNESSES,
+  WITNESSES,
+} from "./witnesses.ts";
+
 const args = process.argv.slice(2);
 
 const option = (name: string, fallback: string) => {
@@ -45,35 +52,6 @@ const inPart = (command: string | undefined) =>
 const dir = join(import.meta.dir, "..");
 
 const quint = join(dir, "node_modules", ".bin", "quint");
-
-/** States the simulation must reach, or its checks prove little (see polaris.qnt). */
-
-const WITNESSES = [
-  "witnessDropped",
-  "witnessFeedFailed",
-  "witnessResumedAfterDrop",
-  "witnessDuplicateAnswered",
-  "witnessRetryAfterCrash",
-  "witnessAnswerRace",
-  "witnessHarnessWithdrew",
-  "witnessRestartWithdrew",
-  "witnessContinued",
-  "witnessLimited",
-  "witnessRetried",
-  "witnessBatchOfTwo",
-  "witnessArchived",
-  "witnessUnarchived",
-  "witnessArchiveRefused",
-  "witnessLateRequest",
-];
-
-/** The same for the `review` instance (Clients accepting Turns and recording Verdicts). */
-
-const REVIEW_WITNESSES = ["witnessAccepted", "witnessAcceptRefused", "witnessVerdict"];
-
-/** The same for the `removal` instance (Clients removing the Workspace, ADR 0086). */
-
-const REMOVAL_WITNESSES = ["witnessRemoved", "witnessRemoveRefused", "witnessPurgedRefused"];
 
 /** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
 
@@ -788,70 +766,8 @@ simulateWitnessed("review", REVIEW_WITNESSES);
 
 simulateWitnessed("removal", REMOVAL_WITNESSES);
 
-simulateWitnessed(
-  "current_constellations",
-  [
-    "witnessClaim",
-    "witnessAccepted",
-    "witnessGate",
-    "witnessHandover",
-    "witnessDelivery",
-    "witnessSteeredDelivery",
-    "witnessAudit",
-    "witnessSlotAudit",
-    "witnessRelay",
-    "witnessLease",
-    "witnessNote",
-  ],
-  "constellations.qnt"
-);
-
-// Inspection has its own step too: `step` did not reach a verdict in 3000 traces (ENG-1014).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessInspection", "witnessInspectorAccept", "witnessInspectorSendBack"],
-  "constellations.qnt",
-  "inspectionStep"
-);
-
-// `step` reached recovery in 1 of 3000 traces; its own step keeps it covered (ENG-352).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessRecovery"],
-  "constellations.qnt",
-  "recoveryStep"
-);
-
-// Leases need a nudge, a Stopped notice and a quiet Host in a row (ENG-1015).
-simulateWitnessed(
-  "current_constellations",
-  ["witnessLeaseLost"],
-  "constellations.qnt",
-  "leaseStep"
-);
-
-// A Loop needs a parent, a complete Round and a check in a row (ENG-1089).
-simulateWitnessed(
-  "current_constellations",
-  [
-    "witnessLoopRound",
-    "witnessLoopExited",
-    "witnessLoopChecksExit",
-    "witnessLoopCapped",
-    "witnessLoopUnchecked",
-    "witnessLoopEnded",
-    "witnessLoopRaised",
-    "witnessLoopHandedUp",
-    "witnessFixTask",
-    "witnessLoopRunReplaced",
-    "witnessLoopRunStale",
-    "witnessLoopRunUnspawned",
-    "witnessLoopRunSettledAfterEnd",
-    "witnessLoopRunKeptUnchecked",
-  ],
-  "constellations.qnt",
-  "loopStep"
-);
+for (const { step, witnesses } of CONSTELLATION_WITNESSES)
+  simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);
 
 simulateWitnessed(
   "constellation_delivery_relay",

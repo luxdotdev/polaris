@@ -16,6 +16,7 @@ export const revokeMcpBindings = Effect.fn("revokeMcpBindings")(function* (event
     Match.tag("ConstellationStarted", (e) =>
       tokens.advanceLeads(e.constellation.leadSessionId, e.constellationId)
     ),
+    Match.tag("NavigatorReleased", (e) => tokens.releaseNavigator(e.sessionId, e.constellationId)),
     // A closed Constellation's Lead keeps its tools, to start the next one.
     Match.tag("ConstellationStateChanged", (e) =>
       Match.value(e.state).pipe(

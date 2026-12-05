@@ -13,7 +13,7 @@ import type {
   TaskState,
   WorkerWaiting,
 } from "@polaris/protocol";
-import { liveQuestions } from "@polaris/protocol";
+import { liveQuestions, waitsOnUser } from "@polaris/protocol";
 import { Match } from "effect";
 import { elapsed, idRanges, shortSha } from "./copy.ts";
 import { arrange, type Placed } from "./forest.ts";
@@ -121,7 +121,7 @@ const userQuestion = (c: Constellation, attempt: Attempt | null): string | null 
   if (attempt === null) return null;
 
   const open = liveQuestions(c.openQuestions, c.attempts).find(
-    (q) => q.attemptId === attempt.id && q.question.to === "user"
+    (q) => q.attemptId === attempt.id && waitsOnUser(q)
   );
 
   return open?.question.text ?? null;

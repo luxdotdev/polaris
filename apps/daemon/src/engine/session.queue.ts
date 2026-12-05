@@ -5,6 +5,7 @@
 import {
   Actor,
   DomainEvent,
+  harnessTriggered,
   mayChangeQueuedTurn,
   QueuedTurn,
   queuedTurnMayStart,
@@ -201,6 +202,21 @@ export const queueOrRefuse = (
   return Result.isSuccess(queued)
     ? settle(enq, record, queued.success)
     : reject(enq, queued.failure);
+};
+
+/**
+ * A Turn sent while one works: a Turn the Harness began takes it as input (the reactor steers
+ * it in); any other Turn, Polaris's own included (ADR 0124), queues it or refuses.
+ */
+export const sendWhileWorking = (
+  { context, event }: { context: Context; event: SendInput },
+  enq: Enqueue
+) => {
+  const record = need(context);
+
+  return harnessTriggered(workingTurn(record)?.trigger)
+    ? settle(enq, record, [])
+    : queueOrRefuse({ context, event }, enq);
 };
 
 /** A queued Turn cancelled or edited, or the refusal. */

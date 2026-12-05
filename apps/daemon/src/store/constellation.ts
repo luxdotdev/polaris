@@ -23,6 +23,7 @@ import { attemptData, declaredTaskData, graphData } from "../constellation/data.
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
+import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
 export interface DeclaredWait {
@@ -35,6 +36,8 @@ export interface GraphQuestion {
   readonly attemptId: AttemptId;
   readonly question: ConstellationQuestion;
   readonly answer: string | null;
+  /** The Navigator passed it up: it waits on the user, who alone may answer it (ADR 0124). */
+  readonly escalated: boolean;
 }
 
 export interface ConstellationRecord {
@@ -81,6 +84,8 @@ export interface ConstellationRecord {
   /** Attempts a stall audit named as holding a slot with no first Turn; each is named once. */
   readonly slotStalls: ReadonlySet<AttemptId>;
   readonly handovers: ReadonlyArray<ConstellationHandover>;
+  /** What its Navigator has been shown (`navigatorWatch.ts`); null without a Navigator. */
+  readonly watch: NavigatorWatch | null;
 }
 
 /** The key a stamp is kept under: `proposal`, `progress` or `message`, then the id. */
@@ -97,6 +102,22 @@ export const graphEvent = (event: DomainEvent): ConstellationEvent | null => {
 
   return event;
 };
+
+/** The open questions once the Navigator lets go of the `held` ones: those wait on the user. */
+const releasedToUser = (
+  questions: ReadonlyArray<OpenQuestion>,
+  held: (q: OpenQuestion) => boolean
+) =>
+  questions.map((q) =>
+    q.routedTo === "navigator" && held(q)
+      ? new OpenQuestion({
+          attemptId: q.attemptId,
+          question: q.question,
+          askedAt: q.askedAt,
+          routedTo: "user",
+        })
+      : q
+  );
 
 /** What the switch looked like: C9's structured part, kept with the handover. */
 const handoverOf = (
@@ -231,6 +252,7 @@ const started = (graph: Constellation): ConstellationRecord => ({
   lastAudit: null,
   slotStalls: new Set(),
   handovers: [],
+  watch: null,
 });
 
 /** Fold durable graph and delivery metadata; no lifecycle or readiness is inferred here. */
@@ -513,14 +535,22 @@ export const foldConstellation = (
           ...graphData(graph),
           openQuestions: [
             ...graph.openQuestions,
-            new OpenQuestion({ attemptId, question, askedAt: e.notification.queuedAt }),
+            new OpenQuestion({
+              attemptId,
+              question,
+              askedAt: e.notification.queuedAt,
+              routedTo: e.notification.item.routedTo,
+            }),
           ],
         });
         next = {
           ...next,
           questions: new Map([
             ...next.questions,
-            [questionKey(attemptId, question.id), { attemptId, question, answer: null }],
+            [
+              questionKey(attemptId, question.id),
+              { attemptId, question, answer: null, escalated: false },
+            ],
           ]),
         };
       }
@@ -652,6 +682,35 @@ export const foldConstellation = (
     },
     // A note lives only in the Logbook's fold (`constellation/logbook`).
     LogbookNoted: () => {},
+    NavigatorAttached: (e) => {
+      graph = new Constellation({ ...graphData(graph), navigatorSessionId: e.sessionId });
+    },
+    NavigatorReleased: (e) => {
+      if (graph.navigatorSessionId === e.sessionId)
+        graph = new Constellation({
+          ...graphData(graph),
+          navigatorSessionId: null,
+          openQuestions: releasedToUser(graph.openQuestions, () => true),
+        });
+    },
+    NavigatorWatched: () => {},
+    QuestionEscalated: (e) => {
+      const key = questionKey(e.attemptId, e.questionId);
+      const question = next.questions.get(key);
+      graph = new Constellation({
+        ...graphData(graph),
+        openQuestions: releasedToUser(
+          graph.openQuestions,
+          (q) => q.attemptId === e.attemptId && q.question.id === e.questionId
+        ),
+      });
+
+      if (question !== undefined)
+        next = {
+          ...next,
+          questions: new Map([...next.questions, [key, { ...question, escalated: true }]]),
+        };
+    },
     AttemptRecoveryContinued: (e) => {
       next = {
         ...next,
@@ -660,6 +719,10 @@ export const foldConstellation = (
       graph = new Constellation({ ...graphData(graph), attempts: patchAttempt(next, e, {}) });
     },
   });
+
+  const watch = foldNavigatorWatch(record.watch, event, at, record.graph.leadSessionId, record);
+
+  if (watch !== next.watch) next = { ...next, watch };
 
   const open = liveQuestions(graph.openQuestions, graph.attempts);
 

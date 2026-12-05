@@ -97,6 +97,7 @@ export const CONSTELLATION: ConstellationRow = {
   hostName: "mac-studio",
   constellation: constellation("Orchestrator overhaul", "lead"),
   lead: session({ id: "lead", state: "working" }),
+  navigator: null,
   since: NOW,
   stale: false,
 };

@@ -7,6 +7,7 @@ import {
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { graphEvent } from "../store/constellation.ts";
+import { Predicate } from "effect";
 import {
   foldReferenceLoop,
   referenceLoop,
@@ -74,6 +75,20 @@ export interface RefInspection {
   state: "pending" | "approved" | "accepted" | "sent_back" | "superseded" | "lost";
 }
 
+/** A worker's question, by who it is addressed to and what became of it (ADR 0124). */
+export interface RefQuestion {
+  attemptId: string;
+  id: string;
+  to: "lead" | "user";
+  answeredBy: "user" | "lead" | "navigator" | null;
+  escalated: boolean;
+}
+
+/** Who a command comes from, as the decider's binding names it. */
+export type RefCaller =
+  | { readonly kind: "user" }
+  | { readonly kind: "session"; readonly sessionId: string };
+
 export interface Reference {
   revision: number;
   state: ConstellationState;
@@ -85,6 +100,16 @@ export interface Reference {
   delivered: Set<string>;
   /** Attempts an audit named as stalled slot holders; each is named once. */
   slotStalls: Set<string>;
+  /** The attached Navigator (ADR 0124); null without one or once it is released. */
+  navigator: string | null;
+  /** Whether a Navigator was ever attached: v1 has one per Constellation. */
+  navigated: boolean;
+  /** Lead Turns that ended since the last Watch Turn, while a Navigator is attached. */
+  unwatched: Set<string>;
+  watched: Set<string>;
+  /** Questions to the user asked under a Navigator and not yet covered by a Watch Turn. */
+  routed: Set<string>;
+  questions: Map<string, RefQuestion>;
   loops: Map<string, RefLoop>;
 }
 
@@ -98,8 +123,147 @@ export const emptyReference = (): Reference => ({
   pending: new Set(),
   delivered: new Set(),
   slotStalls: new Set(),
+  navigator: null,
+  navigated: false,
+  unwatched: new Set(),
+  watched: new Set(),
+  routed: new Set(),
+  questions: new Map(),
   loops: new Map(),
 });
+
+const OPEN = new Set<ConstellationState>(["planning", "running", "paused"]);
+
+const questionKey = (attemptId: string, questionId: string) =>
+  JSON.stringify([attemptId, questionId]);
+
+export const referenceQuestion = (ref: Reference, attemptId: string, questionId: string) =>
+  ref.questions.get(questionKey(attemptId, questionId));
+
+const callerRole = (ref: Reference, caller: RefCaller) => {
+  if (caller.kind === "user") return "user";
+
+  if (caller.sessionId === ref.lead) return "lead";
+
+  return ref.navigator !== null && caller.sessionId === ref.navigator ? "navigator" : null;
+};
+
+/**
+ * Whether the caller holds the authority to answer the question: the user always, the Lead a
+ * question to the Lead, the attached Navigator a question to the user it has not escalated.
+ */
+export const referenceMayAnswer = (ref: Reference, question: RefQuestion, caller: RefCaller) => {
+  const role = callerRole(ref, caller);
+
+  if (role === "user") return true;
+
+  if (question.to === "lead") return role === "lead";
+
+  return role === "navigator" && !question.escalated;
+};
+
+/** A permission approval is the user's alone: no session, Lead or Navigator, answers one. */
+export const referenceMayApprove = (caller: RefCaller) => caller.kind === "user";
+
+/**
+ * Where a question goes when it is asked. `live` is false while the Navigator is Dormant, Failed
+ * or Limited: a question to the user then falls back to the user and stays the user's.
+ */
+export const referenceRoutedTo = (ref: Reference, question: RefQuestion, live: boolean) => {
+  if (question.to === "lead") return "lead";
+
+  return ref.navigator !== null && live && !question.escalated ? "navigator" : "user";
+};
+
+/** A question stays open while unanswered and its Attempt is working, blocked or in review. */
+export const referenceOpen = (ref: Reference, question: RefQuestion) => {
+  const state = ref.attempts.get(question.attemptId)?.state;
+
+  return (
+    question.answeredBy === null &&
+    (state === "working" || state === "blocked" || state === "review")
+  );
+};
+
+const attachNavigator = (ref: Reference, sessionId: string) => {
+  if (ref.navigated) throw new Error("reference: a second Navigator");
+
+  if (sessionId === ref.lead) throw new Error("reference: the Navigator is the Lead");
+
+  if (!OPEN.has(ref.state)) throw new Error("reference: a Navigator attached to a closed graph");
+  ref.navigator = sessionId;
+  ref.navigated = true;
+};
+
+/** The reason names the closing state; the wire's "canceled" is reserved and never emitted. */
+const releaseNavigator = (ref: Reference, sessionId: string, reason: string) => {
+  if (ref.navigator !== sessionId) throw new Error("reference: released a session not attached");
+
+  if (reason !== ref.state) throw new Error("reference: release reason is not the closing state");
+  ref.navigator = null;
+  ref.unwatched.clear();
+  ref.routed.clear();
+};
+
+/**
+ * One Watch Turn takes the whole window: every Lead Turn that ended since the last one. With
+ * none, a question must be pending. The log cannot show one that fell back, so any counts.
+ */
+const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<string>) => {
+  if (ref.navigator !== navigator) throw new Error("reference: Watch Turn without its Navigator");
+
+  if (turns.length === 0 && ref.routed.size === 0)
+    throw new Error("reference: a Watch Turn with nothing pending");
+
+  if (new Set(turns).size !== ref.unwatched.size)
+    throw new Error("reference: a Watch Turn covers its whole window, once");
+  ref.routed.clear();
+
+  for (const turn of turns) {
+    if (!ref.unwatched.delete(turn)) throw new Error("reference: Lead Turn watched twice");
+    ref.watched.add(turn);
+  }
+};
+
+const escalate = (ref: Reference, attemptId: string, questionId: string) => {
+  const question = referenceQuestion(ref, attemptId, questionId);
+
+  if (question === undefined || question.to !== "user" || question.escalated)
+    throw new Error("reference: only an open question to the user escalates, once");
+
+  if (ref.navigator === null || !referenceOpen(ref, question))
+    throw new Error("reference: escalation needs the Navigator and an open question");
+  question.escalated = true;
+};
+
+const answer = (
+  ref: Reference,
+  attemptId: string,
+  questionId: string,
+  by: RefQuestion["answeredBy"]
+) => {
+  const question = referenceQuestion(ref, attemptId, questionId);
+
+  if (question === undefined || !referenceOpen(ref, question))
+    throw new Error("reference: answer to a question that is not open");
+
+  const allowed =
+    by === "user" ||
+    (by === "lead" && question.to === "lead") ||
+    (by === "navigator" && question.to === "user" && ref.navigator !== null && !question.escalated);
+
+  if (!allowed) throw new Error(`reference: ${by} may not answer this question`);
+  question.answeredBy = by;
+};
+
+/** Lead Turns are Session events: one that ends under a Navigator opens or joins its window. */
+const leadTurnEnded = (ref: Reference, domain: DomainEvent) => {
+  if (!Predicate.isTagged(domain, "TurnEnded")) return;
+
+  if (ref.navigator === null || domain.turn.sessionId !== ref.lead) return;
+
+  if (!ref.watched.has(domain.turn.id)) ref.unwatched.add(domain.turn.id);
+};
 
 const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
   id: task.id,
@@ -175,6 +339,8 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
   for (const domain of events) {
     const event = graphEvent(domain);
 
+    leadTurnEnded(ref, domain);
+
     if (event === null) continue;
     ref.revision = event.revision;
     ConstellationEvent.match(event, {
@@ -186,6 +352,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         ref.state = e.state;
       },
       LeadChanged: (e) => {
+        if (e.to === ref.navigator) throw new Error("reference: the Navigator became the Lead");
         ref.lead = e.to;
       },
       TaskDeclared: (e) => {
@@ -273,6 +440,24 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         if (ref.pending.has(e.notification.id) || ref.delivered.has(e.notification.id))
           throw new Error("reference: duplicate notification");
         ref.pending.add(e.notification.id);
+
+        if (Predicate.isTagged(e.notification.item, "Question")) {
+          const { attemptId, question, routedTo } = e.notification.item;
+
+          // A question is routed as it is asked, only to the user's and only under a Navigator.
+          if ((routedTo !== null) !== (question.to === "user" && ref.navigator !== null))
+            throw new Error("reference: a question's routing does not match its Navigator");
+
+          if (routedTo === "navigator") ref.routed.add(questionKey(attemptId, question.id));
+
+          ref.questions.set(questionKey(attemptId, question.id), {
+            attemptId,
+            id: question.id,
+            to: question.to,
+            answeredBy: null,
+            escalated: false,
+          });
+        }
       },
       LeadNotified: (e) => {
         if (e.leadSessionId !== ref.lead) throw new Error("reference: old lead delivery");
@@ -289,9 +474,17 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
           ref.delivered.add(id);
         }
       },
-      OperatorMessageSent: () => {},
+      OperatorMessageSent: (e) => {
+        // `by` is null only on logs older than the field, which had no Navigator.
+        if (e.questionId != null && Predicate.isTagged(e.target, "Worker"))
+          answer(ref, e.target.attemptId, e.questionId, e.by ?? "user");
+      },
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
+      NavigatorAttached: (e) => attachNavigator(ref, e.sessionId),
+      NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason),
+      NavigatorWatched: (e) => watch(ref, e.navigatorSessionId, e.leadTurnIds),
+      QuestionEscalated: (e) => escalate(ref, e.attemptId, e.questionId),
       LogbookNoted: () => {},
       InspectionStarted: (e) =>
         patch(ref, e, {
@@ -325,6 +518,10 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       LoopHandedUp: (e) => foldReferenceLoop(ref, e),
     });
   }
+
+  // A decision that completes or archives releases the Navigator with it.
+  if (ref.navigator !== null && !OPEN.has(ref.state))
+    throw new Error("reference: a closed graph kept its Navigator");
 };
 
 export const latest = (ref: Reference, taskId: string) =>
@@ -339,6 +536,7 @@ export const observeReference = (ref: Reference) => ({
   promoted: [...ref.promoted],
   pending: [...ref.pending],
   delivered: [...ref.delivered],
+  navigator: ref.navigator,
   loops: [...ref.loops.values()].map((loop) => ({
     taskId: loop.taskId,
     cap: loop.cap,
@@ -357,6 +555,8 @@ export const observeFold = (record: ConstellationRecord) => ({
   promoted: [...record.promoted].map(String),
   pending: record.graph.pendingNotifications.map((n) => n.id),
   delivered: [...record.delivered],
+  navigator:
+    record.graph.navigatorSessionId == null ? null : String(record.graph.navigatorSessionId),
   loops: record.graph.loops.map((loop) => ({
     taskId: String(loop.taskId),
     cap: loop.cap,

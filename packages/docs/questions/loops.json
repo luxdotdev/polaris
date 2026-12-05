@@ -1,11 +1,15 @@
 {
   "": {
-    "hash": "34062a1cd3879aa6",
+    "hash": "e24e0d25e10b546a",
     "questions": [
-      "can agents keep fixing lint until it passes?",
-      "repeat a security review until no serious bugs remain",
-      "how do I limit the number of times agents repeat work?",
-      "who decides when repeated tasks are finished?"
+      "keep fixing lint errors until it's clean",
+      "make agents retry until all tests pass",
+      "repeat a task until a command succeeds",
+      "how do i ask for a fix-until-green cycle",
+      "can agents iterate automatically until typecheck passes",
+      "limit how many times agents retry a fix",
+      "who decides when the repeated work is done",
+      "run fixes until no high severity vulns left"
     ]
   },
   "how-a-loop-runs-round-by-round": {
@@ -45,13 +49,16 @@
     ]
   },
   "when-a-loop-stops": {
-    "hash": "c1bb974009be2cfb",
+    "hash": "b6cd1f00d9c3400c",
     "questions": [
-      "what do I do when repeated work reaches its limit?",
-      "how can I retry a check that did not run?",
-      "can I stop future rounds while agents finish their current work?",
-      "why is a stopped loop waiting for the lead instead of me?",
-      "what does raise cap do?"
+      "my repeating task stopped after 4 tries",
+      "give it one more attempt after it hit the limit",
+      "check didn't run, what does that mean",
+      "how do i cancel a task that keeps repeating",
+      "why is the lint check not running after a round",
+      "workspace not trusted so the check was skipped",
+      "lead handed the retry cycle back to me what now",
+      "test command timed out during the check"
     ]
   },
   "read-the-round-stepper": {
@@ -73,12 +80,13 @@
     ]
   },
   "related-pages": {
-    "hash": "4afe8800555285af",
+    "hash": "db8645ce2de82cfc",
     "questions": [
-      "where can I learn to coordinate several agents?",
-      "where are security flaws tracked?",
-      "docs for controlling agent approvals",
-      "where are the agent tools documented?"
+      "more about constellations and tasks",
+      "loop until vulnerabilities are fixed",
+      "approving what agents run in a loop",
+      "mcp tool for ending or raising a loop",
+      "other pages about multi-agent work"
     ]
   }
 }

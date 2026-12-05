@@ -1,14 +1,82 @@
-import { ConstellationEvent, MessageTarget, NotificationItem, Task } from "@polaris/protocol";
+import {
+  type AttemptId,
+  type Constellation,
+  type ConstellationCommand,
+  ConstellationEvent,
+  type ConstellationQuestion,
+  MessageTarget,
+  NotificationItem,
+  type QuestionRoute,
+  type SessionId,
+  type SessionState,
+  Task,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
-import type { GraphCommand } from "../engine/constellation.inputs.ts";
-import { questionKey } from "../store/constellation.ts";
+import type { ConstellationContext, GraphCommand } from "../engine/constellation.inputs.ts";
+import { type GraphQuestion, questionKey } from "../store/constellation.ts";
 import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { fixRound } from "./loop/plan.ts";
 import { validateGraph, validateTaskId } from "./plan.ts";
 
-/** Who an operator message is from: the binding is the user's or the Lead's. */
-const sender = (d: GraphDecision) => (d.ctx.binding.kind === "user" ? "user" : "lead");
+/** Who an operator message is from: the user, the attached Navigator, or the Lead. */
+const sender = (d: GraphDecision) => {
+  if (d.ctx.binding.kind === "user") return "user";
+
+  return d.ctx.binding.sessionId === d.record.graph.navigatorSessionId ? "navigator" : "lead";
+};
+
+const isNavigator = (ctx: ConstellationContext, graph: Constellation) =>
+  ctx.binding.kind === "session" && ctx.binding.sessionId === graph.navigatorSessionId;
+
+/**
+ * The attached Navigator may answer or escalate a worker's question (ADR 0124); `answer` and
+ * `escalate` then check the question itself. A proposal stays the Lead's.
+ */
+export const navigatorHandlesQuestion = (
+  command: ConstellationCommand,
+  ctx: ConstellationContext,
+  graph: Constellation
+) =>
+  isNavigator(ctx, graph) &&
+  (Predicate.isTagged(command, "Escalate") ||
+    (Predicate.isTagged(command, "Answer") && Predicate.isTagged(command.action, "Question")));
+
+// A Navigator in one of these has no Turn to answer in: its questions fall back to the user.
+const AWAY = new Set<SessionState>(["dormant", "failed", "limited", "archived"]);
+
+/** The Navigator's Session State for `ConstellationContext`; undefined without one or its session. */
+export const navigatorStateOf = (
+  sessions: ReadonlyMap<SessionId, { readonly session: { readonly state: SessionState } }>,
+  graph: Constellation | undefined
+) =>
+  graph?.navigatorSessionId == null
+    ? undefined
+    : sessions.get(graph.navigatorSessionId)?.session.state;
+
+/**
+ * Where a question waits as it is asked (ADR 0124): one to the user goes to an attached, live
+ * Navigator, and to the user when it is away or its session unknown. Null without a Navigator.
+ */
+export const routeOf = (
+  graph: Constellation,
+  question: ConstellationQuestion,
+  navigatorState: SessionState | undefined
+): QuestionRoute | null => {
+  if (question.to !== "user" || graph.navigatorSessionId == null) return null;
+
+  return navigatorState !== undefined && !AWAY.has(navigatorState) ? "navigator" : "user";
+};
+
+/** Queues a worker's question for the Lead's digest, with its routing recorded beside it. */
+export const ask = (d: GraphDecision, attemptId: AttemptId, question: ConstellationQuestion) =>
+  d.notify(
+    NotificationItem.cases.Question.make({
+      attemptId,
+      question,
+      routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
+    })
+  );
 
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (
@@ -59,6 +127,89 @@ export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
         messageId: id,
         text: command.text,
         actor: d.actor(),
+      })
+    );
+};
+
+const TO_LEAD = [
+  "E-AUTHORITY",
+  "This question is addressed to the Lead",
+  "Leave it for the Lead, or steer the Lead with message_lead.",
+] as const;
+
+const NEEDS_YOU = "Leave the question in Needs you for the user.";
+
+/** The user answers any question; the Lead its own; the Navigator the user's until it escalates. */
+const mayAnswer = (d: GraphDecision, question: GraphQuestion) => {
+  if (d.ctx.binding.kind === "user") return true;
+  const navigator = isNavigator(d.ctx, d.record.graph);
+  const toUser = question.question.to === "user";
+
+  if (toUser ? navigator && !question.escalated : !navigator) return true;
+
+  if (!toUser) d.reject(...TO_LEAD);
+  else if (navigator) d.reject("E-AUTHORITY", "This question was escalated to the user", NEEDS_YOU);
+  else d.reject("E-AUTHORITY", "This question is addressed to the user", NEEDS_YOU);
+
+  return false;
+};
+
+/** An open question, or the refusal that says why it is not. */
+const openQuestion = (d: GraphDecision, attemptId: AttemptId, questionId: string) => {
+  const question = d.record.questions.get(questionKey(attemptId, questionId));
+
+  if (question === undefined || question.answer !== null) {
+    d.reject(
+      "E-QUESTION",
+      "The question is unknown or already answered",
+      "Read status for open questions."
+    );
+
+    return undefined;
+  }
+
+  if (
+    !d.record.graph.openQuestions.some(
+      (q) => q.attemptId === attemptId && q.question.id === questionId
+    )
+  ) {
+    d.reject(
+      "E-QUESTION-CLOSED",
+      `Question ${questionId} closed when Attempt ${attemptId} settled`,
+      "Message the Task's current worker if the answer still matters."
+    );
+
+    return undefined;
+  }
+
+  return question;
+};
+
+/** The Navigator passes a question to the user up to the user, once; then only the user answers. */
+export const escalate = (d: GraphDecision, command: GraphCommand<"Escalate">) => {
+  if (!isNavigator(d.ctx, d.record.graph)) {
+    d.reject(
+      "E-AUTHORITY",
+      "Only the Constellation's Navigator escalates a question",
+      "Answer the question, or leave it where it is."
+    );
+
+    return;
+  }
+
+  const question = openQuestion(d, command.attemptId, command.questionId);
+
+  if (question === undefined) return;
+
+  if (question.question.to !== "user") d.reject(...TO_LEAD);
+  else if (question.escalated)
+    d.reject("E-ESCALATED", "The question is already escalated to the user", NEEDS_YOU);
+  else
+    d.emit(
+      ConstellationEvent.cases.QuestionEscalated.make({
+        ...d.fields(),
+        attemptId: command.attemptId,
+        questionId: command.questionId,
       })
     );
 };
@@ -132,41 +283,9 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
   }
 
   const { attemptId, questionId, text } = command.action;
-  const question = d.record.questions.get(questionKey(attemptId, questionId));
+  const question = openQuestion(d, attemptId, questionId);
 
-  if (question === undefined || question.answer !== null) {
-    d.reject(
-      "E-QUESTION",
-      "The question is unknown or already answered",
-      "Read status for open questions."
-    );
-
-    return;
-  }
-
-  if (
-    !d.record.graph.openQuestions.some(
-      (q) => q.attemptId === attemptId && q.question.id === questionId
-    )
-  ) {
-    d.reject(
-      "E-QUESTION-CLOSED",
-      `Question ${questionId} closed when Attempt ${attemptId} settled`,
-      "Message the Task's current worker if the answer still matters."
-    );
-
-    return;
-  }
-
-  if (question.question.to === "user" && d.ctx.binding.kind !== "user") {
-    d.reject(
-      "E-AUTHORITY",
-      "This question is addressed to the user",
-      "Leave the question in Needs you for the user."
-    );
-
-    return;
-  }
+  if (question === undefined || !mayAnswer(d, question)) return;
 
   const fields = d.fields();
   d.emit(

@@ -170,12 +170,14 @@ export type RoleDefault = typeof RoleDefault.Type;
 
 /**
  * Settings → Constellations: the workers' Harness/Model per role, backend and UI/design, and the
- * Inspector's (ADR 0119); null or absent, an Inspector starts on its Lead's.
+ * Inspector's (ADR 0119); null or absent, an Inspector starts on its Lead's. `navigator` is the
+ * experimental Navigator (ADR 0124), absent meaning off.
  */
 export const ConstellationDefaults = Schema.Struct({
   backend: RoleDefault,
   ui: RoleDefault,
   inspector: Schema.optionalKey(Schema.NullOr(RoleDefault)),
+  navigator: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ConstellationDefaults = typeof ConstellationDefaults.Type;

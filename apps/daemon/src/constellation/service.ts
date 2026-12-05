@@ -21,8 +21,9 @@ import type {
 import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
-import { getDefaults } from "./defaults.ts";
+import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { finding, refusal } from "./decision.ts";
+import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
 import { activeAttempt, projectTasks, enrichProjections } from "./projections.ts";
@@ -54,10 +55,19 @@ import {
 } from "./inspection/verdict.ts";
 import { fenced, reviewStep } from "./inspection/fence.ts";
 import { recordedChecks } from "./recordedChecks.ts";
+import { ConstellationSessionEffects } from "./delivery/inputs.ts";
+import {
+  decideNavigatorStart,
+  navigatorLeadId,
+  navigatorStarts,
+  runLeadBrief,
+  withNavigatorRelease,
+} from "./navigator/index.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
   binding.kind === "user" ||
   binding.sessionId === record.graph.leadSessionId ||
+  binding.sessionId === record.graph.navigatorSessionId ||
   record.graph.attempts.some((a) => a.sessionId === binding.sessionId && activeAttempt(a));
 
 const nextAction = (record: ConstellationRecord) => {
@@ -162,6 +172,8 @@ const make = Effect.gen(function* () {
   const runtime = yield* ConstellationRuntime;
   const liveness = yield* ConstellationLiveness;
   const branches = yield* ConstellationBranchStatus;
+  // Absent only where no Harness runs Turns; the Lead's first Turn is then committed, not run.
+  const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
 
   const status = Effect.fn("Constellations.status")(function* (
     binding: ConstellationBinding,
@@ -346,6 +358,12 @@ const make = Effect.gen(function* () {
         ? yield* getDefaults
         : ConstellationSettings.make({});
 
+    // The start's own settings decide; left unsaid, the Host's toggle does (ADR 0124).
+    const navigatorOn =
+      Predicate.isTagged(input, "Plan") && input.start !== undefined
+        ? (input.start.settings?.navigator ?? (yield* navigatorOnStart))
+        : false;
+
     const commit = yield* store
       .commit({
         commandId,
@@ -403,10 +421,14 @@ const make = Effect.gen(function* () {
               defaults,
               occupiedSessions: occupied(model, input.constellationId),
               offlineSessionIds: new Set(),
+              navigatorState: navigatorStateOf(model.sessions, record?.graph),
               commanded: true,
             };
 
-            const decision = decideConstellation(record, input, ctx);
+            const decision =
+              record === undefined && navigatorStarts(input, navigatorOn)
+                ? decideNavigatorStart(model, input, ctx)
+                : withNavigatorRelease(record, decideConstellation(record, input, ctx));
 
             if (decision.rejection !== null) return yield* decision.rejection;
 
@@ -423,7 +445,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.fail(storeRefused(error))));
 
-    return { commit, prepared };
+    return { commit, prepared, navigatorStart: navigatorStarts(input, navigatorOn) ? input : null };
   });
 
   const decided = Effect.fn("Constellations.command")(function* (
@@ -435,12 +457,17 @@ const make = Effect.gen(function* () {
     const step = committed(binding, commandId, input);
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
-    const { commit, prepared } = yield* reviewStep(input)
+    const { commit, prepared, navigatorStart } = yield* reviewStep(input)
       ? fenced(store, input.constellationId, step)
       : step;
 
-    if (Predicate.isTagged(commit, "Committed"))
+    if (Predicate.isTagged(commit, "Committed")) {
       yield* runtime.afterCommit(binding, input, commit.envelopes);
+
+      if (navigatorStart !== null)
+        yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);
+    }
+
     const model = Predicate.isTagged(commit, "Committed") ? commit.model : yield* store.model;
     const record = model.constellations.get(input.constellationId);
 
@@ -467,7 +494,14 @@ const make = Effect.gen(function* () {
     );
 
     const notes = Predicate.isTagged(commit, "Committed")
-      ? ignoredTierNotes(input, record, prepared.attempts, model.sessions)
+      ? [
+          ...ignoredTierNotes(input, record, prepared.attempts, model.sessions),
+          ...(navigatorStart === null
+            ? []
+            : [
+                `You are this Constellation's Navigator. Its Lead, session ${navigatorLeadId(input.constellationId)}, has its brief and owns the graph: steer it with messages, don't plan or dispatch.`,
+              ]),
+        ]
       : [];
 
     return notes.length === 0

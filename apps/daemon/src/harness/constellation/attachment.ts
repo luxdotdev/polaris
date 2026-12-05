@@ -8,7 +8,7 @@ import {
   type ConstellationCommands,
   type LeadStarted,
 } from "../../mcp/tools.ts";
-import { McpTokens } from "../../mcp/tokens.ts";
+import { McpTokens, leadStarted } from "../../mcp/tokens.ts";
 import { constellationInstructions } from "./skills.ts";
 
 export interface ConstellationAttachment {
@@ -47,7 +47,7 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
   const tokens = yield* McpTokens;
   const token = yield* tokens.issue(binding);
 
-  const started: LeadStarted = (sessionId, id) => Effect.ignore(tokens.advanceLeads(sessionId, id));
+  const started: LeadStarted = yield* leadStarted;
 
   const options = { visualize: visuals !== "off" };
 

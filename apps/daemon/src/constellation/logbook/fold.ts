@@ -316,6 +316,10 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     LeadNotified: () => none,
     WorkerInputDelivered: () => none,
     OperatorMessageResolved: () => none,
+    NavigatorAttached: () => none,
+    NavigatorReleased: () => none,
+    NavigatorWatched: () => none,
+    QuestionEscalated: () => none,
     AttemptRecoveryContinued: () => none,
     // A Loop's Rounds are the Loop's own record, not an entry on any one Task's Logbook.
     LoopChecked: () => none,

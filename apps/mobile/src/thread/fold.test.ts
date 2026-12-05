@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  ConstellationId,
   DomainEvent,
   RequestId,
   Sequence,
@@ -10,6 +11,7 @@ import {
   SubagentId,
   TurnDetail,
   TurnItem,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { at, event, request, session, sessionId, snapshot, turn } from "./daemon.testing.ts";
 import { applySessionItem, latestSecretOutcome, type SessionFold } from "./fold.ts";
@@ -166,6 +168,24 @@ describe("the user Turn", () => {
     const state = fold(
       opened(),
       event(2, DomainEvent.cases.TurnStarted.make({ turn: turn(1, { status: "working" }) }))
+    );
+
+    expect(state?.session.currentUserTurn?.number).toBe(2);
+  });
+
+  test("moves on when Polaris starts a Turn for a Constellation, as the Daemon counts it", () => {
+    const trigger = TurnTrigger.cases.WatchTurn.make({
+      constellationId: ConstellationId.make("c1"),
+      leadTurnIds: [],
+      sinceRevision: 0,
+    });
+
+    const state = fold(
+      opened(),
+      event(
+        2,
+        DomainEvent.cases.TurnStarted.make({ turn: turn(1, { status: "working", trigger }) })
+      )
     );
 
     expect(state?.session.currentUserTurn?.number).toBe(2);

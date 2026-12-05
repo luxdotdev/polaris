@@ -1,14 +1,14 @@
 /**
  * What a Share can target, read from the event store's model: a session touches itself and
- * the Constellation it belongs to, as its Lead or as a Worker, so a Constellation's Share
- * covers Workers added after it was made.
+ * the Constellation it belongs to, as its Lead, a Worker or its Navigator, so a Constellation's
+ * Share covers Workers added after it was made.
  */
 import type { SessionId, Turn, TurnId } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import type { ReadModel } from "../store/model.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ShareBook } from "./identities.ts";
-import { constellationOf } from "./shared.ts";
+import { constellationOf, isNavigatedLead } from "./shared.ts";
 import { Shares, type ShareTargets } from "./service.ts";
 
 /** Reads a Turn the model no longer holds; null when the session has no such Turn. */
@@ -25,6 +25,7 @@ export const targetsOf = (model: Effect.Effect<ReadModel>, readTurn: ReadTurn): 
         touch: { sessionId: id, constellationId: constellationOf(current, id) },
         cwd: record.session.cwd,
         worker: record.session.worker != null,
+        navigated: isNavigatedLead(current, id),
       };
     }),
   hasConstellation: (id) => Effect.map(model, (current) => current.constellations.has(id)),

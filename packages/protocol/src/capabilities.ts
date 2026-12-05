@@ -18,6 +18,8 @@ export const Capability = Schema.Literals([
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */
   "constellation.logbook",
+  /** A Navigator above the Lead: its settings, events and Watch Turn trigger (ADR 0124). */
+  "constellation.navigator",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */

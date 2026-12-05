@@ -16,6 +16,7 @@ import {
   useLiveRun,
   useSpacePeek,
 } from "../../features/constellation/ui/peek.tsx";
+import { rowEntry } from "../../features/session/model/watchRuns.ts";
 import { BackgroundTasksHover } from "../../features/session/ui/background.tsx";
 import { SharedTitle } from "../../features/sharing/index.ts";
 import { RenameField, SessionMenu, useRenaming } from "../../features/sessions/ui/SessionMenu.tsx";
@@ -162,7 +163,8 @@ const useSelectedSession = (hostKey: string, entry: SessionEntry) => {
 };
 
 /** DESIGN.md, Session rows: Harness tile with the state inside, title, what it's doing, age. */
-export const SessionRow = ({ hostKey, entry, now }: SessionRowProps) => {
+export const SessionRow = ({ hostKey, entry: live, now }: SessionRowProps) => {
+  const entry = rowEntry(live);
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
   const selected = useSelectedSession(hostKey, entry);
@@ -238,7 +240,7 @@ export const CompactSessionRow = ({
 }: SessionRowProps & { readonly meta: string }) => {
   const { selectSession } = useShellActions();
   const selected = useSelectedSession(hostKey, entry);
-  const state = shownState(entry);
+  const state = shownState(rowEntry(entry));
   const rename = useRenaming();
   // A Lead outside its group (machine groups, Pinned, Needs you elsewhere) still previews on Space.
   const lead = useLeadConstellation(hostKey, entry.session.id) !== null;

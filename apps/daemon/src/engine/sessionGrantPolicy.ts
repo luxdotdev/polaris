@@ -10,6 +10,7 @@ import {
   type SessionState,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { navigatedLeads } from "../constellation/navigator/budget.ts";
 import type { ReadModel, SessionRecord } from "../store/model.ts";
 
 const SETTINGS_COMMANDS = new Set(["SetModel", "SetPermissionMode", "SetResumeAtReset"]);
@@ -190,6 +191,7 @@ export const wakingBudgetRefusal = (
     record === undefined ||
     countsAsRunning(record.session.state) ||
     record.session.worker != null ||
+    navigatedLeads(model.constellations, model.sessions).has(record.session.id) ||
     !Predicate.isTagged(record.session.starter, "AgentSession")
   )
     return null;
@@ -210,12 +212,14 @@ export const runningStartedBy = (
   waking?: SessionId
 ): number => {
   let count = 0;
+  const leads = navigatedLeads(model.constellations, model.sessions);
 
   for (const { session } of model.sessions.values()) {
     if (
       session.id !== waking &&
       session.id !== starter &&
       session.worker == null &&
+      !leads.has(session.id) &&
       countsAsRunning(session.state) &&
       starterChain(model, session.id).has(starter)
     )

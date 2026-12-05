@@ -256,3 +256,80 @@ describe("constellation workers", () => {
     expect([keys(home.sections.needsYou), home.needsYou, home.working]).toEqual([["L1"], 1, 1]);
   });
 });
+
+describe("a navigator (ADR 0124)", () => {
+  const navigated = (state: "running" | "completed", navigatorState: "idle" | "needs-you") =>
+    buildHome(
+      [
+        host("Mac Studio", [
+          snapshot({
+            sessions: [
+              summary(session({ id: "lead", state: "working", updatedAt: minutesAgo(5) })),
+              summary(
+                session({ id: "nav", state: navigatorState, updatedAt: minutesAgo(1) }),
+                navigatorState === "needs-you"
+                  ? [question("nav", "d1", "Ship it?", ["Ship", "Wait"])]
+                  : []
+              ),
+              summary(session({ id: "solo", state: "working", updatedAt: minutesAgo(3) })),
+            ],
+            constellations: [constellation("eng-1166", "lead", "w1", state, "nav")],
+          }),
+          synchronized(),
+        ]),
+      ],
+      null
+    );
+
+  test("the lead's constellation nests under its navigator: one row, not two", () => {
+    const home = navigated("running", "idle");
+    const [row] = home.sections.working;
+
+    expect([keys(home.sections.working), keys(home.sections.recent)]).toEqual([
+      ["eng-1166", "solo"],
+      [],
+    ]);
+    expect(row?.kind === "constellation" ? String(row.navigator?.session.id) : null).toBe("nav");
+  });
+
+  test("the row is as recent as its navigator, not only its lead", () => {
+    const [row] = navigated("running", "idle").sections.working;
+
+    expect(row?.since).toBe(Date.parse(minutesAgo(1)));
+  });
+
+  test("a navigator's decision is still in needs you", () => {
+    const home = navigated("running", "needs-you");
+
+    expect([keys(home.sections.needsYou), home.needsYou]).toEqual([["nav"], 1]);
+  });
+
+  test("once the constellation completes, the navigator is a plain row again", () => {
+    const home = navigated("completed", "idle");
+    const constellationRow = home.sections.recent.find((row) => row.kind === "constellation");
+
+    expect(keys(home.sections.recent)).toEqual(["nav", "eng-1166"]);
+    expect(
+      constellationRow?.kind === "constellation" ? constellationRow.navigator : "absent"
+    ).toBeNull();
+  });
+
+  test("a navigator this host doesn't list leaves the constellation row as it was", () => {
+    const home = buildHome(
+      [
+        host("Mac Studio", [
+          snapshot({
+            sessions: [summary(session({ id: "lead", state: "working" }))],
+            constellations: [constellation("eng-1166", "lead", "w1", "running", "elsewhere")],
+          }),
+          synchronized(),
+        ]),
+      ],
+      null
+    );
+
+    const [row] = home.sections.working;
+
+    expect(row?.kind === "constellation" ? row.navigator : "absent").toBeNull();
+  });
+});

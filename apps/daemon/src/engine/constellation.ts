@@ -15,7 +15,13 @@ import { blockAttempt } from "../constellation/blocked.ts";
 import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
 import { inspect } from "../constellation/inspection/decide.ts";
 import { note } from "../constellation/logbook/note.ts";
-import { answer, message } from "../constellation/messages.ts";
+import {
+  answer,
+  ask,
+  escalate,
+  message,
+  navigatorHandlesQuestion,
+} from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { plan } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
@@ -183,10 +189,7 @@ const worker = (
         `Question ${command.question.id} already exists`,
         "Use a fresh question id."
       );
-    else
-      d.notify(
-        NotificationItem.cases.Question.make({ attemptId: attempt.id, question: command.question })
-      );
+    else ask(d, attempt.id, command.question);
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {
@@ -303,6 +306,17 @@ const setState = (
   });
 };
 
+/** The attached Navigator may message the Lead or hand it over, and nothing else (ADR 0124). */
+const navigatorSteers = (
+  command: ConstellationCommand,
+  ctx: ConstellationContext,
+  graph: Constellation
+) =>
+  ((Predicate.isTagged(command, "Message") && Predicate.isTagged(command.target, "Lead")) ||
+    (Predicate.isTagged(command, "SetState") && Predicate.isTagged(command.action, "HandOver"))) &&
+  ctx.binding.kind === "session" &&
+  ctx.binding.sessionId === graph.navigatorSessionId;
+
 const initial = (command: ConstellationCommand, ctx: ConstellationContext) => {
   if (!Predicate.isTagged(command, "Plan") || command.start === undefined) return undefined;
 
@@ -390,6 +404,8 @@ export const decideConstellation = (
   // A note and a verdict name their own writers; each checks its binding itself.
   if (
     !isWorker &&
+    !navigatorSteers(command, ctx, started.graph) &&
+    !navigatorHandlesQuestion(command, ctx, started.graph) &&
     !Predicate.isTagged(command, "Note") &&
     !Predicate.isTagged(command, "Inspect") &&
     ctx.binding.kind !== "user" &&
@@ -421,6 +437,7 @@ export const decideConstellation = (
       Dispatch: (c) => dispatch(d, c),
       Review: (c) => review(d, c),
       Answer: (c) => answer(d, c),
+      Escalate: (c) => escalate(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),
       WorkerBlock: (c) => worker(d, c),

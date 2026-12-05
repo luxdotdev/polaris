@@ -7,6 +7,8 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Effect } from "effect";
 import { mcpHttp } from "./http.ts";
+import { ConstellationId, SessionId, WorkspaceId } from "@polaris/protocol";
+import { McpBinding } from "./binding.ts";
 import { McpTokens } from "./tokens.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, workerBinding } from "./testing.ts";
 import { attachConstellation } from "../harness/constellation/attachment.ts";
@@ -181,4 +183,57 @@ test("a stable listener moves off a port another process holds, and keeps the ne
   } finally {
     removeTempDir(root);
   }
+});
+
+test("the listener serves the Navigator's answer and escalate, no longer pending", async () => {
+  const root = newTempDir("polaris-mcp-nav-", { short: true });
+  const fake = fakeCommands();
+
+  const binding = McpBinding.cases.Navigator.make({
+    sessionId: SessionId.make("navigator"),
+    constellationId: ConstellationId.make("c1"),
+    workspaceId: WorkspaceId.make("ws"),
+  });
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const token = yield* (yield* McpTokens).issue(binding);
+          const { origin } = yield* mcpHttp(fake.commands);
+
+          yield* Effect.promise(async () => {
+            const client = new Client({ name: "nav-test", version: "1" });
+
+            try {
+              // SAFETY: SDK transport has the same runtime contract; its sessionId getter's undefined differs only under exactOptionalPropertyTypes.
+              const transport = new StreamableHTTPClientTransport(
+                new URL(`${origin}/mcp/${token}`)
+              ) as Transport;
+
+              await client.connect(transport);
+
+              const question = { task: "A1", questionId: "base" };
+
+              const results = [
+                await client.callTool({ name: "escalate", arguments: question }),
+                await client.callTool({
+                  name: "answer",
+                  arguments: { ...question, text: "Use main" },
+                }),
+              ];
+
+              expect(results.map((r) => r.isError === true)).toEqual([false, false]);
+            } finally {
+              await client.close();
+            }
+          });
+        })
+      ).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+
+  expect(fake.calls.map((c) => c.command._tag)).toEqual(["Escalate", "Answer"]);
 });
