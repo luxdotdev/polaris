@@ -28,7 +28,7 @@ import { sessionOriginTools } from "./sessions/origins.ts";
 import { Origins } from "../origins/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { OriginApprovals, registerOriginGate } from "../requests/approvals/index.ts";
-import { type EndpointPort, McpTokens } from "./tokens.ts";
+import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import { attachInspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
@@ -247,8 +247,7 @@ export const mcpHttp = (
     const store = yield* Effect.serviceOption(EventStore);
     yield* inspectionToolsFromContext(commands);
 
-    const started: LeadStarted = (sessionId, id) =>
-      Effect.ignore(tokens.advanceLeads(sessionId, id));
+    const started: LeadStarted = yield* leadStarted;
 
     const notifications: Notifier | null = Option.isSome(store) ? notifier(store.value) : null;
 

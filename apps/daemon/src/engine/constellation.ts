@@ -312,6 +312,17 @@ const setState = (
   });
 };
 
+/** The attached Navigator may message the Lead, and nothing else in the graph (ADR 0122). */
+const navigatorSteers = (
+  command: ConstellationCommand,
+  ctx: ConstellationContext,
+  graph: Constellation
+) =>
+  Predicate.isTagged(command, "Message") &&
+  Predicate.isTagged(command.target, "Lead") &&
+  ctx.binding.kind === "session" &&
+  ctx.binding.sessionId === graph.navigatorSessionId;
+
 const initial = (command: ConstellationCommand, ctx: ConstellationContext) => {
   if (!Predicate.isTagged(command, "Plan") || command.start === undefined) return undefined;
 
@@ -399,6 +410,7 @@ export const decideConstellation = (
   // A note and a verdict name their own writers; each checks its binding itself.
   if (
     !isWorker &&
+    !navigatorSteers(command, ctx, started.graph) &&
     !Predicate.isTagged(command, "Note") &&
     !Predicate.isTagged(command, "Inspect") &&
     ctx.binding.kind !== "user" &&

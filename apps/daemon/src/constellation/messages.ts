@@ -6,8 +6,12 @@ import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { validateGraph, validateTaskId } from "./plan.ts";
 
-/** Who an operator message is from: the binding is the user's or the Lead's. */
-const sender = (d: GraphDecision) => (d.ctx.binding.kind === "user" ? "user" : "lead");
+/** Who an operator message is from: the user, the attached Navigator, or the Lead. */
+const sender = (d: GraphDecision) => {
+  if (d.ctx.binding.kind === "user") return "user";
+
+  return d.ctx.binding.sessionId === d.record.graph.navigatorSessionId ? "navigator" : "lead";
+};
 
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (

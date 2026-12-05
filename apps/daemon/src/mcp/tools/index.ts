@@ -6,6 +6,7 @@ import { McpBinding, sessionBinding } from "../binding.ts";
 import { leadTools } from "./lead.ts";
 import { workerTools } from "./worker.ts";
 import { inspectorTools } from "./inspector.ts";
+import { navigatorHooksFor, navigatorTools } from "./navigator.ts";
 import { leadLogbookTools, workerLogbookTools } from "./logbook.ts";
 import { resolvers } from "./resolve.ts";
 import { CallCommandId, idempotency, type Idempotency } from "./idempotency.ts";
@@ -37,6 +38,12 @@ export type { BoundTool, ConstellationCommands, LeadStarted, McpToolResult } fro
 export type { VisualizationLog } from "../tokens.ts";
 
 export { unavailableCommands } from "./unavailable.ts";
+
+export {
+  attachNavigatorHooks,
+  type NavigatorHookContext,
+  type NavigatorHooks,
+} from "./navigator.ts";
 
 /** Each Daemon's commands keep their own recent implicit ids. */
 const idsByCommands = new WeakMap<ConstellationCommands, Idempotency>();
@@ -83,12 +90,11 @@ export interface CatalogOptions {
 /** A closed Lead binding starts its `next` Constellation; any other starts its own id. */
 const startTarget = (binding: McpBinding, started?: LeadStarted): StartTarget => {
   const next = McpBinding.isAnyOf(["Lead"])(binding) ? binding.next : undefined;
-
-  if (next === undefined) return { constellationId: binding.constellationId, started: Effect.void };
+  const constellationId = next ?? binding.constellationId;
 
   return {
-    constellationId: next,
-    started: started === undefined ? Effect.void : started(binding.sessionId, next),
+    constellationId,
+    started: started === undefined ? Effect.void : started(binding.sessionId, constellationId),
   };
 };
 
@@ -193,6 +199,14 @@ export const constellationTools = (
           }),
       })),
     Lead: lead,
+    Navigator: (bound) =>
+      navigatorTools(
+        bound,
+        define,
+        { binding: bound, submit, attempt: resolvers(binding, commands).attempt },
+        status,
+        navigatorHooksFor(commands)
+      ),
     Inspector: (bound) => inspectorTools(bound, commands),
     Worker: (bound) =>
       workerTools(

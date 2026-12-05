@@ -1,9 +1,15 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { type AttemptId, ConstellationId, type SessionId } from "@polaris/protocol";
+import {
+  type AttemptId,
+  ConstellationId,
+  type SessionId,
+  type WorkspaceId,
+} from "@polaris/protocol";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { McpBinding } from "./binding.ts";
+import { EventStore } from "../store/EventStore.ts";
 
 export class McpTokenError extends Schema.TaggedError<McpTokenError>()("McpTokenError", {
   message: Schema.String,
@@ -48,6 +54,17 @@ export class McpTokens extends Context.Service<
     readonly closeLeads: (id: ConstellationId) => Effect.Effect<void, McpTokenError>;
     /** Move the session's closed Lead bindings whose `next` is this id onto it, once started. */
     readonly advanceLeads: (
+      sessionId: SessionId,
+      id: ConstellationId
+    ) => Effect.Effect<void, McpTokenError>;
+    /** Rebind the session's Plain or closed Lead binding as Navigator of the id it started. */
+    readonly navigate: (
+      sessionId: SessionId,
+      id: ConstellationId,
+      workspaceId: WorkspaceId
+    ) => Effect.Effect<void, McpTokenError>;
+    /** Return the session's Navigator bindings on this id to Plain, with a fresh id to start. */
+    readonly releaseNavigator: (
       sessionId: SessionId,
       id: ConstellationId
     ) => Effect.Effect<void, McpTokenError>;
@@ -154,8 +171,11 @@ export class McpTokens extends Context.Service<
           closeLeads: (id) =>
             run(() => {
               for (const row of leadRows("constellation_id", id)) {
-                // A replayed close keeps the `next` id it already handed out.
-                if (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next !== undefined)
+                // A replayed close keeps its `next`; a Navigator returns to Plain on its own event.
+                if (
+                  McpBinding.isAnyOf(["Navigator"])(row.binding) ||
+                  (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next !== undefined)
+                )
                   continue;
                 rebind(
                   row.hash,
@@ -172,6 +192,35 @@ export class McpTokens extends Context.Service<
               for (const row of leadRows("session_id", sessionId))
                 if (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next === id)
                   rebind(row.hash, McpBinding.cases.Lead.make({ sessionId, constellationId: id }));
+            }),
+          navigate: (sessionId, id, workspaceId) =>
+            run(() => {
+              for (const row of leadRows("session_id", sessionId)) {
+                const { binding } = row;
+
+                const starter =
+                  (McpBinding.isAnyOf(["Plain"])(binding) && binding.constellationId === id) ||
+                  (McpBinding.isAnyOf(["Lead"])(binding) && binding.next === id);
+
+                if (starter)
+                  rebind(
+                    row.hash,
+                    McpBinding.cases.Navigator.make({ sessionId, constellationId: id, workspaceId })
+                  );
+              }
+            }),
+          releaseNavigator: (sessionId, id) =>
+            run(() => {
+              for (const { hash, binding } of leadRows("session_id", sessionId))
+                if (McpBinding.isAnyOf(["Navigator"])(binding) && binding.constellationId === id)
+                  rebind(
+                    hash,
+                    McpBinding.cases.Plain.make({
+                      sessionId,
+                      constellationId: ConstellationId.make(crypto.randomUUID()),
+                      workspaceId: binding.workspaceId,
+                    })
+                  );
             }),
           revokeSession: (id) =>
             run(() => {
@@ -213,3 +262,26 @@ export class McpTokens extends Context.Service<
     );
   }
 }
+
+/**
+ * What follows a `plan` start: the caller becomes the Navigator when the graph names it so
+ * (ADR 0122), else its closed Lead binding advances onto the new id.
+ */
+export const leadStarted = Effect.gen(function* () {
+  const tokens = yield* McpTokens;
+  const store = yield* Effect.serviceOption(EventStore);
+
+  return (sessionId: SessionId, id: ConstellationId): Effect.Effect<void> =>
+    Effect.ignore(
+      Effect.gen(function* () {
+        const graph = Option.isSome(store)
+          ? (yield* store.value.model).constellations.get(id)?.graph
+          : undefined;
+
+        if (graph !== undefined && graph.navigatorSessionId === sessionId)
+          return yield* tokens.navigate(sessionId, id, graph.workspaceId);
+
+        return yield* tokens.advanceLeads(sessionId, id);
+      })
+    );
+});

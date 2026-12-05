@@ -146,3 +146,98 @@ test("committed lifecycle events revoke only matching bindings, keep a closed Le
     removeTempDir(root);
   }
 });
+
+test("a Navigator start rebinds the caller, completion leaves it, and its release returns it to Plain", async () => {
+  const root = newTempDir("polaris-mcp-nav-", { short: true });
+  const session = SessionId.make("navigator");
+  const workspaceId = WorkspaceId.make("workspace");
+  const started = ConstellationId.make("started");
+
+  const plain = McpBinding.cases.Plain.make({
+    sessionId: session,
+    constellationId: started,
+    workspaceId,
+  });
+
+  const navigator = McpBinding.cases.Navigator.make({
+    sessionId: session,
+    constellationId: started,
+    workspaceId,
+  });
+
+  const released = DomainEvent.cases.NavigatorReleased.make({
+    constellationId: started,
+    revision: 9,
+    sessionId: session,
+    reason: "completed",
+  });
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const tokens = yield* McpTokens;
+        const token = yield* tokens.issue(plain);
+        const other = yield* tokens.issue({ ...plain, sessionId: SessionId.make("other") });
+
+        yield* tokens.navigate(session, started, workspaceId);
+        expect(yield* tokens.authenticate(token)).toEqual(navigator);
+        expect((yield* tokens.authenticate(other))?._tag).toBe("Plain");
+
+        // Completion closes Lead bindings; the Navigator waits for its own release event.
+        yield* revokeMcpBindings(
+          DomainEvent.cases.ConstellationStateChanged.make({
+            constellationId: started,
+            revision: 8,
+            state: "completed",
+          })
+        );
+        expect(yield* tokens.authenticate(token)).toEqual(navigator);
+
+        yield* revokeMcpBindings(released);
+        const after = yield* tokens.authenticate(token);
+        expect(after?._tag).toBe("Plain");
+        expect(after).toMatchObject({ sessionId: session, workspaceId });
+        expect(after?.constellationId).not.toBe(started);
+
+        // A replayed release leaves the fresh Plain binding alone.
+        yield* revokeMcpBindings(released);
+        expect(yield* tokens.authenticate(token)).toEqual(after);
+      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+});
+
+test("a closed Lead that starts its next Constellation with a Navigator becomes its Navigator", async () => {
+  const root = newTempDir("polaris-mcp-nav-lead-", { short: true });
+  const next = ConstellationId.make("next");
+  const workspaceId = WorkspaceId.make("workspace");
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const tokens = yield* McpTokens;
+        const token = yield* tokens.issue(McpBinding.cases.Lead.make({ ...leadBinding, next }));
+
+        yield* tokens.navigate(
+          leadBinding.sessionId,
+          ConstellationId.make("elsewhere"),
+          workspaceId
+        );
+        expect((yield* tokens.authenticate(token))?._tag).toBe("Lead");
+
+        yield* tokens.navigate(leadBinding.sessionId, next, workspaceId);
+        expect(yield* tokens.authenticate(token)).toEqual(
+          McpBinding.cases.Navigator.make({
+            sessionId: leadBinding.sessionId,
+            constellationId: next,
+            workspaceId,
+          })
+        );
+      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+});

@@ -42,6 +42,25 @@ const plainBinding = (model: ReadModel, sessionId: SessionId): ReadonlyArray<Mcp
       ];
 };
 
+/** The graph's Lead, and its Navigator (ADR 0122), each bound to it. */
+const steeringBindings = (
+  graph: import("@polaris/protocol").Constellation,
+  sessionId: SessionId
+): ReadonlyArray<McpBinding> => [
+  ...(graph.leadSessionId === sessionId
+    ? [McpBinding.cases.Lead.make({ sessionId, constellationId: graph.id })]
+    : []),
+  ...(graph.navigatorSessionId === sessionId
+    ? [
+        McpBinding.cases.Navigator.make({
+          sessionId,
+          constellationId: graph.id,
+          workspaceId: graph.workspaceId,
+        }),
+      ]
+    : []),
+];
+
 /** An Inspector is bound to the one Inspection still holding its Claim. */
 const inspectorBindings = (
   graph: import("@polaris/protocol").Constellation,
@@ -87,8 +106,7 @@ export const attachmentProvider = Layer.effectDiscard(
           if (graph.hostId !== owner || graph.state === "archived" || graph.state === "completed")
             continue;
 
-          if (graph.leadSessionId === sessionId)
-            bindings.push(McpBinding.cases.Lead.make({ sessionId, constellationId: graph.id }));
+          bindings.push(...steeringBindings(graph, sessionId));
 
           const attempt = graph.attempts.findLast(
             (a) =>

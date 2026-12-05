@@ -44,6 +44,10 @@ const worker = [
 const inspector =
   "You are a Polaris inspector: read the claim you are given against its brief and diff, then call verdict once with approve or send_back and a reason, and end your turn. Change no files. Repository rules remain in AGENTS.md.";
 
+/** A Navigator holds the user's intent above the Lead (ADR 0122); it never edits the graph. */
+const navigator =
+  "You are this Constellation's Polaris navigator. The Lead owns the graph: read it with status and steer the Lead with message_lead, never plan, dispatch or review. Answer a worker question only when the user's instructions already settle it, and escalate the rest. Never grant an approval. Reach the user only through message_user from a Watch Turn. Repository rules remain in AGENTS.md.";
+
 /** One versioned source, delivered through Harness instruction fields, never repository files. */
 const roleInstructions = (role: ReadonlyArray<string>): string =>
   [`Polaris Constellation skill · v${CONSTELLATION_SKILL_VERSION}`, ...shared, ...role].join(
@@ -60,5 +64,6 @@ export const constellationInstructions = (binding: McpBinding): string =>
     Match.tag("Lead", () => roleInstructions(lead)),
     Match.tag("Worker", () => roleInstructions(worker)),
     Match.tag("Inspector", () => inspector),
+    Match.tag("Navigator", () => navigator),
     Match.exhaustive
   );

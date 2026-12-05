@@ -1,0 +1,156 @@
+import {
+  ConstellationCommand,
+  MessageTarget,
+  type AttemptId,
+  type ConstellationRejected,
+  type ConstellationResult,
+} from "@polaris/protocol";
+import { Effect, Schema } from "effect";
+import type { McpBinding } from "../binding.ts";
+import {
+  type BoundTool,
+  type ConstellationCommands,
+  rejection,
+  type toolFactory,
+} from "./shared.ts";
+
+export type NavigatorBinding = Extract<McpBinding, { _tag: "Navigator" }>;
+
+type Outcome = Effect.Effect<ConstellationResult, ConstellationRejected>;
+
+export const NavigatorAnswer = Schema.Struct({
+  task: Schema.NonEmptyString,
+  questionId: Schema.NonEmptyString,
+  text: Schema.NonEmptyString,
+});
+
+export const NavigatorEscalate = Schema.Struct({
+  task: Schema.NonEmptyString,
+  questionId: Schema.NonEmptyString,
+});
+
+export const NavigatorMessageUser = Schema.Struct({
+  kind: Schema.Literals(["update", "decision"]),
+  text: Schema.NonEmptyString,
+  options: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        label: Schema.NonEmptyString,
+        description: Schema.optionalKey(Schema.String),
+      })
+    )
+  ),
+});
+
+export const NavigatorHandover = Schema.Struct({ summary: Schema.NonEmptyString });
+
+/** What a hook may use: the bound caller, a command submit, and a Task-to-Attempt resolver. */
+export interface NavigatorHookContext {
+  readonly binding: NavigatorBinding;
+  readonly submit: (command: ConstellationCommand) => Outcome;
+  readonly attempt: (task: string) => Effect.Effect<AttemptId, ConstellationRejected>;
+}
+
+/**
+ * The Navigator tools whose effects other Tasks implement (ENG-1166): `answer` and `escalate`
+ * (D4), `messageUser` (D5), `requestHandover` (D6). Each is pending until attached.
+ */
+export interface NavigatorHooks {
+  readonly answer: (input: typeof NavigatorAnswer.Type, context: NavigatorHookContext) => Outcome;
+  readonly escalate: (
+    input: typeof NavigatorEscalate.Type,
+    context: NavigatorHookContext
+  ) => Outcome;
+  readonly messageUser: (
+    input: typeof NavigatorMessageUser.Type,
+    context: NavigatorHookContext
+  ) => Outcome;
+  readonly requestHandover: (
+    input: typeof NavigatorHandover.Type,
+    context: NavigatorHookContext
+  ) => Outcome;
+}
+
+const pending = (tool: string) => () =>
+  Effect.fail(
+    rejection(
+      "E-NAVIGATOR-PENDING",
+      `${tool} is not available to the Navigator yet`,
+      "Steer the Lead with message_lead, or leave the decision for the user."
+    )
+  );
+
+export const pendingNavigatorHooks: NavigatorHooks = {
+  answer: pending("answer"),
+  escalate: pending("escalate"),
+  messageUser: pending("message_user"),
+  requestHandover: pending("request_handover"),
+};
+
+const hooksByCommands = new WeakMap<ConstellationCommands, NavigatorHooks>();
+
+/** Wire Navigator effects over these commands; hooks left out stay pending. */
+export const attachNavigatorHooks = (
+  commands: ConstellationCommands,
+  hooks: Partial<NavigatorHooks>
+) => {
+  hooksByCommands.set(commands, { ...navigatorHooksFor(commands), ...hooks });
+};
+
+export const navigatorHooksFor = (commands: ConstellationCommands): NavigatorHooks =>
+  hooksByCommands.get(commands) ?? pendingNavigatorHooks;
+
+const C = ConstellationCommand.cases;
+
+/** The Navigator reads and steers; it never edits the graph, dispatches or reviews (ADR 0122). */
+export const navigatorTools = (
+  binding: NavigatorBinding,
+  define: ReturnType<typeof toolFactory>,
+  context: NavigatorHookContext,
+  status: BoundTool,
+  hooks: NavigatorHooks
+): ReadonlyArray<BoundTool> => [
+  status,
+  define(
+    "message_lead",
+    "Steer the Lead: it reads this as the Navigator's message, never the user's. Use it to pass on the user's intent, correct course, or ask the Lead about a question it raised in prose. The Lead owns the graph; you never plan, dispatch or review.",
+    Schema.Struct({ text: Schema.NonEmptyString }),
+    (input) =>
+      context.submit(
+        C.Message.make({
+          constellationId: binding.constellationId,
+          target: MessageTarget.cases.Lead.make({}),
+          text: input.text,
+        })
+      ),
+    { summary: "Message queued for the Lead.", mutates: true }
+  ),
+  define(
+    "answer",
+    "Answer a worker's open question, by its short Task id and questionId, only when the user's instructions already settle it. Escalate anything they don't. Never answer a permission approval: only the user grants approvals.",
+    NavigatorAnswer,
+    (input) => hooks.answer(input, context),
+    { summary: "Answer recorded.", mutates: true }
+  ),
+  define(
+    "escalate",
+    "Pass an open question up to the user, by its short Task id and questionId, when the user's instructions don't settle it. It goes to Needs You; you never grant approvals.",
+    NavigatorEscalate,
+    (input) => hooks.escalate(input, context),
+    { summary: "Question escalated to the user.", mutates: true }
+  ),
+  define(
+    "message_user",
+    "Reach the user, only from a Watch Turn. kind update shows in the transcript without a notification; kind decision puts you in Needs You and notifies the user, with optional options [{label, description?}]. Everything else you write in a Watch Turn stays folded away.",
+    NavigatorMessageUser,
+    (input) => hooks.messageUser(input, context),
+    { summary: "Message recorded for the user.", mutates: true }
+  ),
+  define(
+    "request_handover",
+    "Ask for a fresh Lead to take over the Constellation, with a summary for it. The new Lead nests under you.",
+    NavigatorHandover,
+    (input) => hooks.requestHandover(input, context),
+    { summary: "Handover requested.", mutates: true }
+  ),
+];

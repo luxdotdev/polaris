@@ -1,159 +1,30 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
-  AgentSession,
-  CommandId,
   ConstellationSettings,
-  DomainEvent,
   ModelId,
   PlanOperation,
-  SessionId,
   SetConstellationStateAction,
   Starter,
-  type Turn,
-  Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
-import { AT, C, CID, HOST, WS, task } from "../../engine/constellation.testing.ts";
+import { Effect, Predicate } from "effect";
+import { C, CID, WS, task } from "../../engine/constellation.testing.ts";
 import { runningStartedBy } from "../../engine/sessionGrantPolicy.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDefaultsPath, setDefaults } from "../defaults.ts";
-import { ConstellationSessionEffects } from "../delivery/inputs.ts";
-import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
 import { Constellations } from "../service.ts";
-import { navigatorLeadId } from "./index.ts";
-
-const user = { kind: "user" as const };
-
-const NAV = SessionId.make("navigator");
-
-const LEAD = navigatorLeadId(CID);
-
-const navigator = { kind: "session" as const, sessionId: NAV };
-
-const commandId = (id: string) => CommandId.make(id);
-
-const seed = Effect.gen(function* () {
-  const store = yield* EventStore;
-  yield* store.commit({
-    commandId: commandId("seed"),
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.WorkspaceRegistered.make({
-          workspace: new Workspace({
-            id: WS,
-            path: "/repo",
-            name: "test",
-            isGitRepo: true,
-            worktreeRoot: "/repo.worktrees",
-            hidden: false,
-            registeredAt: AT,
-          }),
-        }),
-        DomainEvent.cases.SessionCreated.make({
-          session: new AgentSession({
-            id: NAV,
-            workspaceId: WS,
-            harness: "claude",
-            title: "Ship the importer",
-            cwd: "/repo/checkout",
-            worktreeId: null,
-            state: "idle",
-            permissionMode: "auto",
-            model: ModelId.make("opus"),
-            effort: "high",
-            parentSessionId: null,
-            forkedFromTurnId: null,
-            harnessCursor: "navigator-cursor",
-            turnCount: 4,
-            contextUsage: null,
-            lastError: null,
-            createdAt: AT,
-            updatedAt: AT,
-          }),
-        }),
-      ]),
-  });
-});
-
-const start = (patch: { brief?: string; operations?: ReadonlyArray<PlanOperation> } = {}) => {
-  const base = {
-    name: "Importer",
-    workspaceId: WS,
-    leadSessionId: NAV,
-    settings: new ConstellationSettings({ navigator: true }),
-  };
-
-  return C.Plan.make({
-    constellationId: CID,
-    start: patch.brief === undefined ? base : { ...base, brief: patch.brief },
-    operations: [...(patch.operations ?? [])],
-  });
-};
-
-const setState = (action: SetConstellationStateAction) =>
-  C.SetState.make({ constellationId: CID, action });
-
-const layer = (file: string, ran: Array<Turn>) =>
-  Constellations.layer.pipe(
-    Layer.provideMerge(EventStore.layerSqlite(file)),
-    Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
-    Layer.provide(
-      Layer.succeed(ConstellationSessionEffects)({
-        runTurn: (turn) => Effect.sync(() => void ran.push(turn)),
-        canSteer: () => Effect.succeed(false),
-        steer: () => Effect.void,
-        retire: () => Effect.void,
-        interrupt: () => Effect.void,
-      })
-    ),
-    Layer.provide(
-      Layer.succeed(ConstellationRuntime)({
-        prepare: () =>
-          Effect.succeed({
-            attempts: [],
-            newLeadSessionId: null,
-            claimProbe: null,
-            recordedChecks: [],
-            leadBranch: "feature/importer",
-          }),
-        afterCommit: () => Effect.void,
-        resumeWorking: () => Effect.void,
-      })
-    )
-  );
-
-const withStore = async <A>(
-  body: (
-    run: <B, E>(effect: Effect.Effect<B, E, EventStore | Constellations>) => Promise<B>,
-    ran: Array<Turn>,
-    dir: string
-  ) => Promise<A>
-) => {
-  const dir = newTempDir("navigator-start-");
-  const ran: Array<Turn> = [];
-
-  try {
-    return await body(
-      (effect) => Effect.runPromise(effect.pipe(Effect.provide(layer(join(dir, "s.sqlite"), ran)))),
-      ran,
-      dir
-    );
-  } finally {
-    removeTempDir(dir);
-  }
-};
-
-const rejected = <A, R>(
-  effect: Effect.Effect<A, import("@polaris/protocol").ConstellationRejected, R>
-) =>
-  effect.pipe(
-    Effect.flatMap(() => Effect.die("expected a refusal")),
-    Effect.catchTag("ConstellationRejected", (error) =>
-      Effect.succeed(error.findings.map((f) => f.code))
-    )
-  );
+import {
+  LEAD,
+  NAV,
+  commandId,
+  navigator,
+  rejected,
+  seed,
+  setState,
+  start,
+  user,
+  withStore,
+} from "./navigator.testing.ts";
 
 describe("plan start with a Navigator", () => {
   test("one commit holds the start, the attach, the new Lead and its first Turn", async () => {
