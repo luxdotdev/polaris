@@ -219,7 +219,7 @@ export const TracesInput = Schema.Struct({
 export const SettingsInput = Schema.Struct({
   verb: opt(Str),
   key: opt(Str),
-  value: opt(Schema.Unknown),
+  value: opt(Schema.Json),
 });
 
 export const OriginsInput = Schema.Struct({ path: opt(Str), lines: opt(Str), commit: opt(Str) });

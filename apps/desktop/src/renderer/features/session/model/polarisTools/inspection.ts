@@ -2,7 +2,7 @@
  * The rows of the tools that read or change things around a session: the Logbook, the Daemon's
  * logs, settings, docs, origins, profiles, Requests, imports, and `sessions`' start, send, stop.
  */
-import { Match, Predicate } from "effect";
+import { Match, Predicate, type Schema } from "effect";
 import { row } from "./data.ts";
 import { sessionSegment } from "./ids.ts";
 import type {
@@ -19,7 +19,7 @@ import type {
 } from "./inputs.ts";
 import type { ToolResult } from "./result.ts";
 import type { Built, Segment } from "./types.ts";
-import { clip, count, quote, shortHead } from "./words.ts";
+import { clip, count, harnessName, quote, shortHead } from "./words.ts";
 
 const open = (task: string | undefined) =>
   task === undefined ? [] : [{ label: `Open ${task}`, taskId: task }];
@@ -75,13 +75,45 @@ export const daemonLogs = (
 export const desktopView = () =>
   row(["Looking at the Desktop App", "Looked at the Desktop App", "look at the Desktop App"], null);
 
+const isJsonArray = (value: Schema.Json): value is Schema.JsonArray => Array.isArray(value);
+
+/** A setting's value in words: "Codex · gpt-6.1-sol", "on", "default", or an object's keys. */
+const settingValue = (value: Schema.Json | undefined): string => {
+  if (value === undefined || value === null) return "default";
+
+  if (Predicate.isBoolean(value)) return value ? "on" : "off";
+
+  if (Predicate.isString(value)) return value === "" ? "nothing" : value;
+
+  if (Predicate.isNumber(value)) return String(value);
+
+  if (isJsonArray(value)) return count(value.length, "item");
+
+  return objectWords(value);
+};
+
+/** An object value: its harness by name and its plain fields in order, else its keys. */
+const objectWords = (value: Schema.JsonObject) => {
+  const entries = Object.entries(value);
+
+  const plain = entries.flatMap(([key, field]) => {
+    if (key === "harness" && Predicate.isString(field)) return [harnessName(field)];
+
+    return Predicate.isString(field) || Predicate.isNumber(field) ? [String(field)] : [];
+  });
+
+  if (plain.length === entries.length && plain.length > 0) return plain.join(" · ");
+
+  return entries.length === 0 ? "nothing" : `${entries.map(([key]) => key).join(", ")} set`;
+};
+
 export const settings = ({ verb = "list", key, value: set }: typeof SettingsInput.Type) => {
   const subject = key === undefined ? null : { text: key, mono: true };
 
   if (verb === "set")
     return row(["Setting", "Set", "set"], subject, [
       { text: "to" },
-      { text: clip(JSON.stringify(set) ?? "null", 60), mono: true },
+      { text: clip(settingValue(set), 60) },
     ]);
 
   if (verb === "get")

@@ -135,6 +135,8 @@ const openPolaris = async (page: Page, scene: string) => {
     .locator(`[data-testid="polaris-tool"][data-item="${ids[0]}"]`)
     .scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
+  // The virtualized list re-measures opened rows over a few frames; shoot once it has settled.
+  await page.waitForTimeout(1200);
 };
 
 /** The subagents scene's first run and Subagent, opened; or the working one's activity hovered. */

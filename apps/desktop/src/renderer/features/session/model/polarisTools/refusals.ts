@@ -3,6 +3,7 @@
  * the well, without the Attempt refs and session ids Polaris's findings carry for the agent.
  */
 import { Option, Schema } from "effect";
+import { fixInWords } from "./fixes.ts";
 import { scrubIds } from "./ids.ts";
 import type { Refusal } from "./types.ts";
 import { lowerFirst } from "./words.ts";
@@ -66,11 +67,20 @@ const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]>
   [/^Attempt \S+ is (blocked|already in review)$/, (m) => `Attempt is ${m[1]}`],
   [/^Merging .+ conflicts in (.+); nothing was merged$/, (m) => `Merge conflicts in ${m[1]}`],
   [
-    /^(attempt|session) \S+ is unknown or ambiguous$/i,
-    (m) => `No such ${m[1] === "attempt" ? "Attempt" : "session"}`,
+    /^(attempt|session) .+ is unknown or ambiguous$/i,
+    (m) =>
+      m[1] === "attempt"
+        ? "No Attempt, or more than one, matches that name"
+        : "No session, or more than one, has that name",
   ],
+  [/^"(.+)" matches (\d+) sessions/, (m) => `${m[2]} sessions match “${m[1]}”`],
   [/^Task \S+ has active Attempt \S+$/, () => "Already has an active Attempt"],
-  [/^Invalid input for \S+$/, () => "The input didn't match the tool's schema"],
+  [/^Invalid input for [\w.-]+: (.+?)\.?$/, (m) => upperFirst(m[1] ?? "")],
+  [/^Invalid input for [\w.-]+\.?$/, () => "The input didn't match the tool's schema"],
+  [
+    /^The (?:Lead's|lead) checkout(?: at \S+)? has uncommitted changes on \S+: (.+)$/,
+    (m) => `The lead's checkout has uncommitted changes in ${m[1]}`,
+  ],
   [/^No session matches /, () => "No session matches"],
   [/^Task \S+ has no active worker$/, () => "No active worker"],
   [/^git .*worktree add /, () => "Couldn't create the worktree"],
@@ -79,6 +89,8 @@ const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]>
     () => "Its session already carries an active Attempt",
   ],
 ];
+
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const wordsOf = (message: string) => {
   for (const [pattern, words] of MESSAGES) {
@@ -94,7 +106,7 @@ const wordsOf = (message: string) => {
 export const explained = (refusal: Refusal): Refusal => ({
   ...refusal,
   message: scrubIds(wordsOf(refusal.message)),
-  fix: refusal.fix === null ? null : scrubIds(refusal.fix),
+  fix: refusal.fix === null ? null : fixInWords(refusal.fix),
 });
 
 /** The row's detail for a refusal, where the finding's own message reads as a log line. */
