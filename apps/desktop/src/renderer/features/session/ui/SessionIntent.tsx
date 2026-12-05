@@ -202,8 +202,8 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onSetTurnOpen: (turnId, open) => setTurnOpen(key, turnId, open),
     onOpenDiff: (turnId) => showTurnDiff(key, turnId),
     onOpenFile: (path) => openAtFile(hostKey, sessionId, path),
-    onOpenSubagent: (id) =>
-      openSubagent({ hostKey, workspaceId: session.workspaceId }, sessionId, id),
+    onOpenSubagent: (id, at) =>
+      openSubagent({ hostKey, workspaceId: session.workspaceId }, sessionId, id, at),
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
       void send(
         hostKey,

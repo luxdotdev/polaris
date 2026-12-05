@@ -14,6 +14,8 @@ export interface ModelsState {
   readonly switchesModel: boolean;
   /** The Harness can move a running command into the background (`BackgroundCommand`). */
   readonly backgroundsCommands: boolean;
+  /** The Harness can stop one Subagent while its Turn goes on (`StopSubagent`). */
+  readonly stopsSubagents?: boolean;
   /** The Harness takes the user's shell commands (`RunShellCommand`); false from older Daemons. */
   readonly runsShellCommands: boolean;
   /** The Harness takes attachments in a steer (`Steer.attachments`); false from older Daemons. */
@@ -28,6 +30,7 @@ export const NO_MODELS: ModelsState = {
   models: [],
   switchesModel: false,
   backgroundsCommands: false,
+  stopsSubagents: false,
   runsShellCommands: false,
   steersAttachments: false,
   access: UNKNOWN_ACCESS,

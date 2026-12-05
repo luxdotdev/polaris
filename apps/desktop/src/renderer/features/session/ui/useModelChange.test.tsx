@@ -53,6 +53,7 @@ const mount = async (model: string, daybreak: DaybreakAccess, listsDaybreak: boo
     models: listsDaybreak ? [SOL, DAYBREAK] : [SOL],
     switchesModel: true,
     backgroundsCommands: false,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak, cvp: "unknown" },

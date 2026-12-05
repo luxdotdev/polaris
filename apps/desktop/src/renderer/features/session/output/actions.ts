@@ -11,7 +11,7 @@ import {
   useTerminalHoldsOutput,
   useTerminalKeepsOutput,
 } from "../../terminal/index.ts";
-import { showSubagent, uiKey } from "../state.ts";
+import { showSubagent, showSubagentReport, uiKey } from "../state.ts";
 import { isOutputOpen, openForEdit, setOutputOpen, useOutputOpen } from "./open.ts";
 
 export const hideOutput = (place: TerminalPlace, sessionId: string) => {
@@ -26,9 +26,17 @@ export const offerOutput = (hostKey: string, sessionId: string) =>
 export const showOutput = (place: TerminalPlace, sessionId: string) =>
   setOutputOpen(uiKey(place.hostKey, sessionId), true);
 
-/** Opens Output on a Subagent's tab: its transcript, live. */
-export const openSubagent = (place: TerminalPlace, sessionId: string, subagentId: string) => {
-  showSubagent(uiKey(place.hostKey, sessionId), subagentId);
+/** Opens Output on a Subagent's tab: its transcript, live, or at its report. */
+export const openSubagent = (
+  place: TerminalPlace,
+  sessionId: string,
+  subagentId: string,
+  at?: "report"
+) => {
+  const key = uiKey(place.hostKey, sessionId);
+
+  if (at === "report") showSubagentReport(key, subagentId);
+  else showSubagent(key, subagentId);
   showOutput(place, sessionId);
 };
 

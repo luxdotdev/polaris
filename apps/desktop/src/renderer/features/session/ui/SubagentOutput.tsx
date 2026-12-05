@@ -17,10 +17,11 @@ import {
 import { useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
 import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
-import { showSubagent, uiKey, useSessionUi } from "../state.ts";
+import { reportShown, showSubagent, uiKey, useSessionUi } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
 import { type SessionTarget, SessionTargetContext } from "./polarisTool/target.ts";
 import { SubagentElapsed, SubagentMoon } from "./subagentRow.tsx";
+import { StopSubagent } from "./subagentStop.tsx";
 
 /** One of Output's tabs: Changes, a Lead's Constellation. */
 export const OutputTab = ({
@@ -198,7 +199,10 @@ export const SubagentPane = ({
   const { subagent } = card;
   const working = subagent.status === "working";
   const scrollRef = useRef<HTMLDivElement>(null);
+  const reportRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const key = uiKey(target.hostKey, target.sessionId);
+  const atReport = useSessionUi(key).subagentReport && card.report !== null;
 
   useLayoutEffect(() => {
     follow.current = true;
@@ -210,6 +214,17 @@ export const SubagentPane = ({
 
     if (el !== null && follow.current) el.scrollTop = el.scrollHeight;
   });
+
+  // A finished card's Report: the report's start at the top, once.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const report = reportRef.current;
+
+    if (!atReport || el === null || report === null) return;
+    el.scrollTop += report.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    follow.current = atEnd(el);
+    reportShown(key);
+  }, [atReport, key]);
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     follow.current = atEnd(event.currentTarget);
@@ -245,6 +260,14 @@ export const SubagentPane = ({
           endedAt={subagent.endedAt}
           working={working}
         />
+        {working ? (
+          <StopSubagent
+            target={target}
+            subagentId={subagent.id}
+            label={subagent.agent ?? "subagent"}
+            explain
+          />
+        ) : null}
       </header>
       <div
         ref={scrollRef}
@@ -257,7 +280,9 @@ export const SubagentPane = ({
         <SessionTargetContext.Provider value={target}>
           <SubagentTranscript card={card} ctx={{ hue: harness, onOpenDiff }} taskClamp={false} />
         </SessionTargetContext.Provider>
-        <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-3" />
+        <div ref={reportRef} data-testid="subagent-pane-report">
+          <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-3" />
+        </div>
       </div>
     </div>
   );

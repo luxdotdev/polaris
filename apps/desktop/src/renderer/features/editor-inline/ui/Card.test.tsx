@@ -46,6 +46,7 @@ const mount = async () => {
     models: [],
     switchesModel: true,
     backgroundsCommands: false,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak: "unknown", cvp: "unknown" },

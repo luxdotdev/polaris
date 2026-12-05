@@ -45,6 +45,8 @@ export interface SessionUi {
   readonly subagentPreview: string | null;
   /** The Subagent tab follows the newest running Subagent (the list's follow mode, kept). */
   readonly subagentFollow: boolean;
+  /** The Subagent tab opens at the report (a finished card's Report) until it scrolls there. */
+  readonly subagentReport: boolean;
   readonly draft: string;
   readonly docsPrefill: { readonly title: string; readonly prompt: string } | null;
   readonly docsNotice: string | null;
@@ -66,6 +68,7 @@ const EMPTY: SessionUi = {
   subagentId: null,
   subagentPreview: null,
   subagentFollow: false,
+  subagentReport: false,
   draft: "",
   docsPrefill: null,
   docsNotice: null,
@@ -117,7 +120,18 @@ export const revealFile = (key: string, path: string | null) =>
 
 /** Shows a Subagent's tab, or Changes with null; anything but follow mode itself stops following. */
 export const showSubagent = (key: string, subagentId: string | null, follow = false) =>
-  patchSessionUi(key, () => ({ subagentId, subagentFollow: subagentId !== null && follow }));
+  patchSessionUi(key, () => ({
+    subagentId,
+    subagentFollow: subagentId !== null && follow,
+    subagentReport: false,
+  }));
+
+/** Shows a finished Subagent's tab scrolled to its report. */
+export const showSubagentReport = (key: string, subagentId: string) =>
+  patchSessionUi(key, () => ({ subagentId, subagentFollow: false, subagentReport: true }));
+
+/** The tab has scrolled to the report: it scrolls freely from here. */
+export const reportShown = (key: string) => patchSessionUi(key, () => ({ subagentReport: false }));
 
 /** Output previews this Subagent while ↓'s list is open; null puts back what it showed. */
 export const previewSubagent = (key: string, subagentId: string | null) =>

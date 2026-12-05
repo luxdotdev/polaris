@@ -92,7 +92,7 @@ export interface RowContext {
   /** Opens a file in the Changes panel, from an inline edit's path. */
   readonly onOpenFile?: (path: string) => void;
   /** Opens a Subagent in Output's Subagent tab. */
-  readonly onOpenSubagent: (subagentId: string) => void;
+  readonly onOpenSubagent: (subagentId: string, at?: "report") => void;
   readonly onRespond: (request: ApprovalRequest, decision: ApprovalDecision) => void;
   readonly onContinue: () => void;
   /** The session is Limited: its last Turn ends with the usage-limit card. */

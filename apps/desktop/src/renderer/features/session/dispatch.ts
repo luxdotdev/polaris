@@ -3,7 +3,7 @@
  * Daemon's reason ("interrupt the Turn in flight before archiving"), which is
  * what the user reads; it's shown as a Polaris toast unless the caller shows it.
  */
-import type { Command, SessionId } from "@polaris/protocol";
+import type { Command, SessionId, SubagentId } from "@polaris/protocol";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import type { IpcError } from "../../../shared/api.ts";
@@ -99,6 +99,10 @@ export const send = async (hostKey: string, command: Command, title: string) => 
 
   return sent.ok;
 };
+
+/** Stop one working Subagent; its Turn goes on. */
+export const stopSubagent = (hostKey: string, sessionId: SessionId, subagentId: SubagentId) =>
+  send(hostKey, Commands.StopSubagent({ sessionId, subagentId }), "Couldn't stop the subagent");
 
 /** Move a running command (every one when `itemId` is null) into the background, as Ctrl-B does. */
 export const runInBackground = (hostKey: string, sessionId: SessionId, itemId: string | null) =>

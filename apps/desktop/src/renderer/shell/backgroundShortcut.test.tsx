@@ -60,6 +60,7 @@ const mount = async ({ capabilities, backgroundsCommands, live }: Case) => {
     models: [],
     switchesModel: true,
     backgroundsCommands,
+    stopsSubagents: false,
     runsShellCommands: false,
     steersAttachments: false,
     access: { daybreak: "unknown", cvp: "unknown" },
