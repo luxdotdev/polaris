@@ -25,3 +25,19 @@ test("a Subagent's request names it on the wire", () => {
 test("a request from a Daemon before ENG-547 reads as the Turn's own", () => {
   expect(Schema.decodeUnknownSync(ApprovalRequest)(wire).subagentId).toBeNull();
 });
+
+test("a Secret Request names the call that asked on the wire (ENG-1141)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...wire,
+    kind: "secret",
+    callId: "toolu_secret",
+  });
+
+  const back = Schema.decodeUnknownSync(Json)(Schema.encodeSync(Json)(request));
+
+  expect(back.callId).toBe("toolu_secret");
+});
+
+test("a request from a Daemon before ENG-1141 names no call", () => {
+  expect(Schema.decodeUnknownSync(ApprovalRequest)(wire).callId).toBeNull();
+});

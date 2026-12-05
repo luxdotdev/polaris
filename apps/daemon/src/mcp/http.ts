@@ -18,6 +18,7 @@ import {
   attachVisualizations,
   availableConstellationTools,
 } from "./tools.ts";
+import { McpCallMeta } from "./tools/shared.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -52,7 +53,11 @@ const Message = Schema.Struct({
 
 const Initialize = Schema.Struct({ protocolVersion: Schema.String });
 
-const Call = Schema.Struct({ name: Schema.String, arguments: Schema.optionalKey(Schema.Json) });
+const Call = Schema.Struct({
+  name: Schema.String,
+  arguments: Schema.optionalKey(Schema.Json),
+  _meta: Schema.optionalKey(McpCallMeta),
+});
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
@@ -126,7 +131,7 @@ const responseFor = async (
 
       if (tool === undefined) return rpcError(id, -32602, "This binding has no such tool");
 
-      return result(await tool.call(params.value.arguments ?? {}, signal));
+      return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
     }
 
     default:
