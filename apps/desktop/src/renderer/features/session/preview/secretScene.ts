@@ -107,12 +107,11 @@ const pairRequest = (
 export const secretPair = (): SessionModel => {
   const s = session("s-secret-pair", {
     title: "Live rig sign-in",
-    state: "working",
-    turnCount: 2,
+    state: "idle",
+    turnCount: 1,
   });
 
   const asked = turn(s.id, 1, "Set up the live rig's GitHub sign-in", "completed");
-  const now = turn(s.id, 2, "Copy that", "working");
   const clientId = pairRequest(asked, "secret-id", "GitHub OAuth app client ID (dev)");
   const secret = pairRequest(asked, "secret-key", "GitHub OAuth app client secret (dev)");
 
@@ -131,7 +130,6 @@ export const secretPair = (): SessionModel => {
           text: "Both are saved. The rig reads them from their files; your own Daemon isn't touched.",
         }),
       ]),
-      view(now, [I.AssistantMessage.make({ id: "m3", text: "Starting the rig." })]),
     ],
     pendingApprovals: [],
     settledSecrets: [
