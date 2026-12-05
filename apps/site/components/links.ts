@@ -10,6 +10,8 @@ export const links = {
     arm64: "/download/windows?arch=arm64",
   },
   source: repo,
+  /** The lux.dev organization on GitHub. */
+  org: "https://github.com/luxdotdev",
   docs: "/docs",
   editDocs: `${repo}/edit/main/apps/site/content/docs`,
   changelog: `${repo}/releases`,
