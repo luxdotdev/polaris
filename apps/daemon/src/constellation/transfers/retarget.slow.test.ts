@@ -184,7 +184,7 @@ test(
 
     expect(busy.code).toBe("E-LEAD-BRANCH-BUSY");
     expect(busy.fix).toContain(
-      `Retarget with checkout ${await gitText(other, ["rev-parse", "--show-toplevel"])}`
+      `retarget with checkout ${await gitText(other, ["rev-parse", "--show-toplevel"])}`
     );
 
     const next = await retarget(s, s.record, { branch: null, checkout: other });
@@ -235,6 +235,18 @@ test(
 
     expect(stranger.code).toBe("E-RETARGET-CHECKOUT");
     expect(stranger.fix).toContain(await gitText(s.root, ["rev-parse", "--show-toplevel"]));
+
+    // Another Constellation's lead worktree, or a Task's, is never a target to name.
+    const owned = join(`${s.root}.worktrees`, "c2", "@lead");
+    await gitText(s.root, ["worktree", "add", "-q", "-b", "theirs", owned, "main"]);
+
+    const managed = await refusedWith(s, { branch: null, checkout: owned });
+
+    expect(managed.code).toBe("E-RETARGET-CHECKOUT");
+    expect(managed.message).toContain("a worktree Polaris manages");
+    expect((await refusedWith(s, { branch: "theirs", checkout: null })).fix).toContain(
+      "choose another branch"
+    );
 
     await gitText(s.root, ["checkout", "-q", "--detach"]);
 

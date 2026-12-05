@@ -835,7 +835,7 @@ Changes where later accepts merge. A constellation records its lead branch when 
 
 Give `branch`, `checkout`, or both. `retarget` moves no commits and never stashes or commits anything. Work accepted earlier stays on the old branch, and the result names the accepted tasks the new branch lacks so you can merge them over.
 
-Errors: `E-RETARGET-BRANCH` (the branch does not exist), `E-RETARGET-CHECKOUT` (the path is not a checkout of the repository), `E-RETARGET-DETACHED` (the checkout is not on a branch; pass `branch` too), `E-LEAD-BRANCH-BUSY` (another checkout holds the branch; name it as `checkout`).
+Errors: `E-RETARGET-BRANCH` (the branch does not exist), `E-RETARGET-CHECKOUT` (the path is not a checkout of the repository, or is a worktree Polaris manages for a task or a constellation), `E-RETARGET-DETACHED` (the checkout is not on a branch; pass `branch` too), `E-LEAD-BRANCH-BUSY` (another checkout holds the branch; name it as `checkout` only if it is yours or the user said to merge there).
 
 When an accept is refused with `E-LEAD-DIRTY`, the lead checkout has uncommitted changes, and the error lists them. Don't stash or discard them: they may be the user's. Commit them if they are yours, ask the user, or create a branch from the lead branch and `retarget` to it, so the merge happens in a worktree Polaris owns.
 

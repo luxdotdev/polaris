@@ -2,7 +2,7 @@
  * What a retarget reads from git before it is decided: the lead branch and checkout it names,
  * checked against the Lead's repository, and the accepted work the new branch lacks (ADR 0099).
  */
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { type Constellation, ConstellationTransferError, type TaskId } from "@polaris/protocol";
 import { resolveCommit } from "../../git/git.ts";
 import { mergedInto } from "../../git/constellationBundles.ts";
@@ -26,6 +26,9 @@ const refused = (code: string, message: string, fix: string) =>
 
 const listed = (paths: ReadonlyArray<string>) =>
   `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}`;
+
+/** A Task's or a Constellation's lead worktree: `<checkout>.worktrees/<Constellation>/<name>`. */
+const polarisOwned = (path: string) => dirname(dirname(path)).endsWith(".worktrees");
 
 /** Accepted Tasks whose claimed heads `branch` does not contain: work a retarget leaves behind. */
 const unmergedTasks = async (graph: Constellation, repo: string, branch: string) => {
@@ -76,6 +79,14 @@ export const leadTarget = async (
       `Choose one of its checkouts: ${listed(worktrees.map((w) => w.path))}; or add one with git worktree add.`
     );
 
+  // A worker's worktree or a lead worktree is Polaris's to manage, never a merge target to name.
+  if (checkout !== undefined && polarisOwned(checkout.path))
+    return refused(
+      "E-RETARGET-CHECKOUT",
+      `${checkout.path} is a worktree Polaris manages for a Task or a Constellation`,
+      "Name a checkout the user or the Lead works in; to merge into a branch no checkout holds, pass branch alone."
+    );
+
   const branch = request.branch ?? checkout?.branch ?? null;
 
   if (branch === null)
@@ -104,7 +115,9 @@ export const leadTarget = async (
     return refused(
       "E-LEAD-BRANCH-BUSY",
       `The branch ${branch} is checked out at ${holder.path}`,
-      `Retarget with checkout ${holder.path} to merge there, or switch that checkout off ${branch} first.`
+      polarisOwned(holder.path)
+        ? `Polaris manages that worktree for other work: choose another branch.`
+        : `If that checkout is yours or the user has said to merge there, retarget with checkout ${holder.path}; otherwise ask the user, or switch it off ${branch} first.`
     );
 
   return {

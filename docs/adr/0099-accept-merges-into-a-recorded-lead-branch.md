@@ -56,9 +56,12 @@ tool): a `branch`, a `checkout`, or both.
   recorded as `Constellation.leadCheckout` and stands in for the Lead session's own directory
   wherever the Lead's checkout is read: Accept's merge, a Gate, a Loop's check, a worker's base
   and worktree cleanup. Alone, it takes the branch it is on (`E-RETARGET-DETACHED` when none).
+  A worktree Polaris manages (`<checkout>.worktrees/<Constellation>/…`: a Task's, or any
+  Constellation's lead worktree) is refused as a checkout (`E-RETARGET-CHECKOUT`).
 - A branch held by a checkout other than the target is refused at the retarget
-  (`E-LEAD-BRANCH-BUSY`), with the fix of naming that checkout, so the refusal doesn't wait
-  for the next Accept.
+  (`E-LEAD-BRANCH-BUSY`), so the refusal doesn't wait for the next Accept. Its fix names that
+  checkout only as the Lead's own or one the user said to merge into; a Polaris-managed holder
+  gets no such offer.
 
 The runtime's preparation reads git (`constellation/transfers/retarget.ts`) and the pure
 decider records `LeadTargetChanged` (capability `constellation.retarget`); the same target
