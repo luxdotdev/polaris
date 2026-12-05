@@ -134,6 +134,18 @@ Choose <Ui>Stats</Ui> in the header of the Constellation tab. The stats card sho
 
 <ConstellationStats />
 
+## Repeat work until a check passes: loops
+
+Some work repeats until a check passes, for example "fix lint errors until `bun run lint` passes". The lead can map it as a loop: a parent whose tasks run again, round after round, until an exit condition holds or a cap of rounds is reached. The daemon checks the exit condition after each round, and the rail shows the round, the condition and its last reading. See [Loops](/docs/loops).
+
+## Compare two reviews: paired sweeps
+
+For a security review, the lead can map a review task with paired sweeps. Two to eight workers sweep the same code, each on its own harness and model. No worker sees what the others found until every one of them is accepted. The lead's status then shows what all of them found, what only one found, and where they gave different severities. See [Vulnerabilities](/docs/vulnerabilities).
+
+## Read status as JSON
+
+The lead reads the constellation with its `status` tool. With `json: true`, the result also carries the graph as JSON: each task's ID, title, kind, state and what blocks it, with its latest attempt and claim. The lead can read it without parsing the text. See [`status`](/docs/mcp-reference#status) in the MCP tool reference.
+
 ## Limits
 
 - **Workers at once** sets how many workers run on a host at the same time. Set it per host in **Settings → Constellations** or **Settings → Hosts**. Tasks above the limit wait for a slot.
@@ -142,8 +154,9 @@ Choose <Ui>Stats</Ui> in the header of the Constellation tab. The stats card sho
 
 ## Related pages
 
+- [Loops](/docs/loops)
 - [Orchestrate many agents](/docs/orchestrate)
 - [Review changes](/docs/review)
 - [Agent session states](/docs/session-states)
 - [What your agent can do in Polaris](/docs/agent-tools)
-- [MCP tool reference](/docs/mcp-reference)
+- [Polaris MCP tool reference](/docs/mcp-reference)

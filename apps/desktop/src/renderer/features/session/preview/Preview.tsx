@@ -79,6 +79,7 @@ import { visualizations, visualizations30 } from "./visualizationScene.ts";
 import { background, waitingSidebar } from "./background.ts";
 import { MODELS, PATCH } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
+import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
@@ -232,6 +233,7 @@ const SCENE_NAMES = [
   ...WORST_SCENES,
   ...WORST_CONVERSATION_SCENES,
   ...SHARING_SCENES,
+  ...SECURITY_SCENES,
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
@@ -252,6 +254,13 @@ const SESSION_BUCKET = {
   },
   reportedCost: null,
   longContext: [],
+};
+
+/** The scene's Models, and for the security scenes the account's gated access. */
+const previewModels = (scene: Scene, harness: "claude" | "codex") => {
+  if (isSecurityScene(scene)) return securityModels(scene, harness);
+
+  return { models: scene.startsWith("worst-") ? worstModels(harness) : MODELS[harness] };
 };
 
 const harnessOf = (input: RequestInput<RequestMethod>) =>
@@ -416,7 +425,7 @@ const answerScene = (
       ok: true,
       value: {
         harness,
-        models: scene.startsWith("worst-") ? worstModels(harness) : MODELS[harness],
+        ...previewModels(scene, harness),
         switchesModel: true,
         backgroundsCommands: true,
         fetchedAt: "",
@@ -602,6 +611,8 @@ const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
 const modelScene = (scene: Scene): Scene => {
   if (scene === "windows") return "session";
 
+  if (scene === "security") return "markdown";
+
   if (isSharingScene(scene)) return "shared";
 
   return scene === "data-output" ? "data-write" : scene;
@@ -694,7 +705,12 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   const navigation = createNavigation({ app: store, storage: null });
 
   const isNew =
-    scene === "new" || scene.startsWith("new-docs") || scene === "setup" || scene === "none-ready";
+    scene === "new" ||
+    scene.startsWith("new-docs") ||
+    scene === "setup" ||
+    scene === "none-ready" ||
+    scene === "security-new" ||
+    scene === "security-denied";
 
   const shown = isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))];
 

@@ -1,3 +1,4 @@
+import { apiError, invalidVersion, releaseUnavailable } from "../../../../lib/api-error";
 import { trackAfter, type AnalyticsOptions } from "../../../../lib/analytics";
 import { Predicate } from "effect";
 import { errorInfo, withWideEvent, type WideEvent } from "../../../../lib/log";
@@ -6,7 +7,7 @@ import {
   releaseAssetNamed,
   releasesPage,
   requestChannel,
-  CHANNEL_ERROR,
+  invalidChannel,
   type Channel,
   windowsAssetName,
   type PublishedRelease,
@@ -17,14 +18,7 @@ import { requestFields } from "./telemetry.ts";
 
 const headers = { "Cache-Control": "no-store" };
 
-const unavailable = () =>
-  Response.json(
-    { error: "The latest release is unavailable. Try again shortly." },
-    {
-      status: 503,
-      headers: { ...headers, "Retry-After": "60" },
-    }
-  );
+const unavailable = releaseUnavailable;
 
 /** Preserve Squirrel's hash and byte length; only a validated full-package URL reaches the Client. */
 export const windowsReleases = (
@@ -74,13 +68,9 @@ export const createWindowsRoutes = (deps: Dependencies) => ({
         );
         const caller = parseVersion(version);
 
-        if (!caller)
-          return Response.json(
-            { error: "Use a valid semantic version." },
-            { status: 400, headers }
-          );
+        if (!caller) return invalidVersion();
 
-        if (!channel) return Response.json({ error: CHANNEL_ERROR }, { status: 400, headers });
+        if (!channel) return invalidChannel();
 
         try {
           const release = await deps.latest(channel);
@@ -124,7 +114,12 @@ export const createWindowsRoutes = (deps: Dependencies) => ({
       const arch = windowsDownloadArch(request);
 
       if (arch === null)
-        return Response.json({ error: "Use arch=x64 or arch=arm64." }, { status: 400, headers });
+        return apiError({
+          status: 400,
+          code: "invalid_arch",
+          error: "Use arch=x64 or arch=arm64.",
+          fix: "Add ?arch=x64 or ?arch=arm64, or leave arch out to detect it from the browser.",
+        });
       Object.assign(event, requestFields(request, "download", null, { platform: "win32", arch }));
       const response = await windowsDownload(deps, event, arch);
       trackAfter(

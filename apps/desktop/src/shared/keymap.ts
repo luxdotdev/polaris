@@ -13,7 +13,13 @@ import { DIFF_BINDINGS, type DiffCommandId } from "./keymapDiff.ts";
 import { SETTINGS_BINDINGS, type SettingsCommandId } from "./keymapSettings.ts";
 import { TRACES_BINDINGS, type TracesCommandId } from "./keymapTraces.ts";
 import { REQUESTS_BINDINGS, type RequestsCommandId } from "./keymapRequests.ts";
-import { VIEW_BINDINGS, type ViewCommandId } from "./keymapView.ts";
+import {
+  positionalViewKeys,
+  VIEW_BINDINGS,
+  viewOfCommand,
+  type ViewCommandId,
+} from "./keymapView.ts";
+import { getViews } from "./views.ts";
 
 export type CommandId =
   | ViewCommandId
@@ -638,12 +644,6 @@ export const reservedFor = (platform: KeyPlatform): ReadonlyArray<string> =>
 export const PC_KEYS: Partial<Record<CommandId, ReadonlyArray<string>>> = {
   "editor.prediction.acceptWord": ["Ctrl+Right"],
   "language.restart": ["CmdOrCtrl+Shift+R"],
-  "view.orchestrate": ["Alt+1"],
-  "view.review": ["Alt+2"],
-  "view.edit": ["Alt+3"],
-  "view.data": ["Alt+4"],
-  "view.traces": ["Alt+5"],
-  "view.requests": ["Alt+6"],
   "view.output": ["CmdOrCtrl+Shift+B"],
   "session.next": ["CmdOrCtrl+PageDown", "Ctrl+Tab"],
   "session.previous": ["CmdOrCtrl+PageUp", "Ctrl+Shift+Tab"],
@@ -651,28 +651,43 @@ export const PC_KEYS: Partial<Record<CommandId, ReadonlyArray<string>>> = {
   "git.writeMessage": ["CmdOrCtrl+Shift+G"],
 };
 
-/** The keymap with a platform's own keys. */
-export const defaultKeymapFor = (platform: KeyPlatform): ReadonlyArray<KeyBinding> =>
-  platform === "mac"
-    ? KEYMAP
-    : KEYMAP.map((b) => {
-        const keys = PC_KEYS[b.id];
+/** The keymap with a platform's own keys; the views take ⌘1–⌘n by place in the switch. */
+export const defaultKeymapFor = (
+  platform: KeyPlatform,
+  views = getViews()
+): ReadonlyArray<KeyBinding> =>
+  KEYMAP.map((b) => {
+    const view = viewOfCommand(b.id);
 
-        return keys === undefined ? b : { ...b, keys };
-      });
+    if (view !== undefined) return { ...b, keys: positionalViewKeys(view, views, platform) };
+    const keys = platform === "mac" ? undefined : PC_KEYS[b.id];
+
+    return keys === undefined ? b : { ...b, keys };
+  });
 
 const resolvedMaps = new Map<
   KeyPlatform,
-  { overrides: ReturnType<typeof getKeybindingOverrides>; bindings: ReadonlyArray<KeyBinding> }
+  {
+    overrides: ReturnType<typeof getKeybindingOverrides>;
+    views: ReturnType<typeof getViews>;
+    bindings: ReadonlyArray<KeyBinding>;
+  }
 >();
 
 const activeKeymap = (platform: KeyPlatform) => {
   const overrides = getKeybindingOverrides();
+  const views = getViews();
   const cached = resolvedMaps.get(platform);
 
-  if (cached?.overrides === overrides) return cached.bindings;
-  const bindings = resolveKeybindings(defaultKeymapFor(platform), overrides, platform).bindings;
-  resolvedMaps.set(platform, { overrides, bindings });
+  if (cached?.overrides === overrides && cached.views === views) return cached.bindings;
+
+  const bindings = resolveKeybindings(
+    defaultKeymapFor(platform, views),
+    overrides,
+    platform
+  ).bindings;
+
+  resolvedMaps.set(platform, { overrides, views, bindings });
 
   return bindings;
 };

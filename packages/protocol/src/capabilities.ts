@@ -18,6 +18,8 @@ export const Capability = Schema.Literals([
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */
   "constellation.logbook",
+  /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
+  "constellation.loops",
   /** `extensions.pair`, `extensions.list`, `extensions.revoke`, and `extensionToken` in `hello`. */
   "extensions",
   "host.resources",
@@ -39,6 +41,10 @@ export const Capability = Schema.Literals([
   "traces.profiles.attach",
   /** `requests.*`: Requests, Sends and the Send Log (ADR 0098); advertised only when implemented. */
   "requests",
+  /** `exposure.*`: Services, their routes and live probes (ENG-1091); advertised only when implemented. */
+  "exposure",
+  /** `vulnerabilities.*`: a Workspace's Vulnerabilities and Sweeps (ADR 0123); when implemented. */
+  "vulnerabilities",
   /** `developerMode.*`: the Developer Mode setting, leases and watch (ADR 0095); when implemented. */
   "developer-mode",
   "developer-mode.inspection",

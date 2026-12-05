@@ -33,6 +33,7 @@ import {
   SessionId,
   SubagentId,
   TurnId,
+  VulnerabilityId,
   WorkspaceId,
   WorktreeId,
 } from "./ids.ts";
@@ -46,6 +47,7 @@ import { Actor } from "./extensions.ts";
 import { WorktreeSetupRun } from "./worktreeSetup.ts";
 import { SuggestedReply } from "./suggestedReply.ts";
 import { notificationEventFields } from "./notification.ts";
+import { vulnerabilityEventFields } from "./vulnerabilities.ts";
 import {
   addedNullable,
   optionalNullable,
@@ -65,6 +67,7 @@ import {
   SummaryLayer,
   Walkthrough,
   Verdict,
+  Severity,
 } from "./review.ts";
 
 export const DomainEvent = Schema.TaggedUnion({
@@ -227,6 +230,13 @@ export const DomainEvent = Schema.TaggedUnion({
   },
   /** Adds Findings, or replaces those with the same id (a Reviewer follow-up revising one). */
   RiskFindingsRecorded: { summaryId: RiskSummaryId, findings: Schema.Array(RiskFinding) },
+  /** The Finding is on a change that fixes the Vulnerability: it points at it and takes its Severity. */
+  RiskFindingLinked: {
+    summaryId: RiskSummaryId,
+    findingId: RiskFindingId,
+    vulnerabilityId: VulnerabilityId,
+    severity: Severity,
+  },
   RiskFindingResolved: {
     summaryId: RiskSummaryId,
     findingId: RiskFindingId,
@@ -247,6 +257,9 @@ export const DomainEvent = Schema.TaggedUnion({
 
   /** Queued Turns (capability `session.queued-turns`), on their session's stream. */
   ...queuedTurnEventFields,
+
+  /** Vulnerabilities and Sweeps (ADR 0123): left out of the Host stream, served by `vulnerabilities.watch`. */
+  ...vulnerabilityEventFields,
 });
 
 export type DomainEvent = typeof DomainEvent.Type;

@@ -89,6 +89,12 @@ export const ConstellationSetState = Rpc.make("constellation.set_state", {
   payload: { commandId: CommandId, ...commandFields(C.SetState.fields) },
 });
 
+/** End a Loop, raise its Round cap, recheck or hand it up (capability `constellation.loops`). */
+export const ConstellationLoop = Rpc.make("constellation.loop", {
+  ...mutation,
+  payload: { commandId: CommandId, ...commandFields(C.Loop.fields) },
+});
+
 export const ConstellationWorkerBlock = Rpc.make("constellation.worker.block", {
   ...mutation,
   payload: { commandId: CommandId, ...commandFields(C.WorkerBlock.fields) },
@@ -240,6 +246,7 @@ export class ConstellationRpcs extends RpcGroup.make(
   ConstellationMessage,
   ConstellationStatus,
   ConstellationSetState,
+  ConstellationLoop,
   ConstellationWorkerBlock,
   ConstellationWorkerClaim,
   ConstellationWorkerAsk,

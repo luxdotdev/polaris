@@ -37,6 +37,15 @@ const GROUPS: readonly { readonly title: string; readonly pages: readonly Page[]
         ],
       },
       {
+        title: "Views",
+        blurb: "Which views sit in the title bar on this Mac.",
+        scope: "This Mac",
+        worth: [
+          ["Preset", "Minimal, Full-stack, Security or All-in fills in the views once"],
+          ["Views", "Each view on or off; ⌘1–⌘8 follow their order in the title bar"],
+        ],
+      },
+      {
         title: "Keyboard",
         blurb: "Customize shortcuts on this client. Changes apply immediately.",
       },

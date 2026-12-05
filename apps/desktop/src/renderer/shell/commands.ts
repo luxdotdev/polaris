@@ -186,6 +186,8 @@ export const shellCommands = ({
       },
     },
     "view.requests": { run: () => actions.setMode("requests") },
+    "view.vulnerabilities": { run: () => actions.setMode("vulnerabilities") },
+    "view.exposure": { run: () => actions.setMode("exposure") },
     "view.wordWrap": {
       run: () => setAppearance({ wordWrap: !settingsStore.getState().appearance.wordWrap }),
     },

@@ -21,7 +21,7 @@ The role of the session decides which tools it gets.
 | Catalog | Who gets it | Role tools |
 | --- | --- | --- |
 | Plain session | Every agent session that is not part of a constellation | The lead tools. Until `plan` starts a constellation, the other lead tools fail with `E-START-FIRST`. |
-| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
+| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `loop`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
 | Worker | The session that holds a task's attempt | `block`, `progress`, `waiting_on`, `ask`, `claim`, `propose`, `message`, `logbook_read`, `logbook_note`, `status` |
 | Inspector | A read-only session that checks one claim | `verdict` only |
 
@@ -32,7 +32,8 @@ After its role tools, every catalog except the inspector's has the same shared t
 - Data: `data_sources`, `describe`, `query`, `execute`
 - `settings`
 - Traces: `traces`, `trace`, `span`, `trace_stats`, `trace_errors`, `trace_capture`, `trace_compare`, `compare`
-- `send_request`, `profile`
+- `send_request`, `exposure`, `profile`
+- Vulnerabilities: `sweep_start`, `vulnerability_record`, `vulnerability_update`, `sweep_finish`, `vulnerabilities`, `vulnerabilities_import`
 - `visualize`, unless the Visuals setting was `off` when the session's harness opened
 
 Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop_view`. Polaris reads Developer Mode again each time it lists the tools, and again before and after each call.
@@ -67,11 +68,19 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`trace_compare`](#trace_compare) | Traces | All | Yes | No |
 | [`compare`](#compare) | Traces | All | Yes | No |
 | [`send_request`](#send_request) | Requests | All | No (open world) | Yes |
+| [`exposure`](#exposure) | Exposure | All | No (open world) | No |
+| [`sweep_start`](#sweep_start) | Vulnerabilities | All | No | Yes |
+| [`vulnerability_record`](#vulnerability_record) | Vulnerabilities | All | No | Yes |
+| [`vulnerability_update`](#vulnerability_update) | Vulnerabilities | All | No | Yes |
+| [`sweep_finish`](#sweep_finish) | Vulnerabilities | All | No | Yes |
+| [`vulnerabilities`](#vulnerabilities) | Vulnerabilities | All | Yes | No |
+| [`vulnerabilities_import`](#vulnerabilities_import) | Vulnerabilities | All | No | Yes |
 | [`plan`](#plan) | Lead | Lead, plain | No | Yes |
 | [`dispatch`](#dispatch) | Lead | Lead, plain | No | Yes |
 | [`review`](#review) | Lead | Lead, plain | No | Yes |
 | [`answer`](#answer) | Lead | Lead, plain | No | Yes |
 | [`message`](#message-lead) | Lead, worker | Lead, plain, worker | No | Yes |
+| [`loop`](#loop) | Lead | Lead, plain | No | Yes |
 | [`set_state`](#set_state) | Lead | Lead, plain | No | Yes |
 | [`read_worker`](#read_worker) | Lead | Lead, plain | No | No |
 | [`status`](#status) | Lead, worker | Lead, plain, worker | No | No |
@@ -97,7 +106,7 @@ A failed call sets `isError: true`. Its text lists each problem as `CODE: messag
 
 | Tools | `structuredContent` on error |
 | --- | --- |
-| Constellation tools, session and history tools, `notify`, `request_secret`, `settings`, `visualize`, the Developer Mode tools | `{ findings: [{ code, message, fix }], graph, revision }`. `graph` is the relevant slice of the constellation graph, or `null`. `revision` is `0` when there is no graph. |
+| Constellation tools, session and history tools, `notify`, `request_secret`, `settings`, `visualize`, `exposure`, the vulnerability tools, the Developer Mode tools | `{ findings: [{ code, message, fix }], graph, revision }`. `graph` is the relevant slice of the constellation graph, or `null`. `revision` is `0` when there is no graph. |
 | `docs` | `{ findings: [{ code, message, fix }] }` |
 | Data, traces, `send_request`, `profile` | `{ code, message, fix }` |
 
@@ -602,6 +611,139 @@ Sends one HTTP request and returns the status, headers, body and the `traceId` o
 - The send times out after 30 seconds.
 - Errors: `E-INPUT`, `E-ORIGIN-DENIED`, `E-SEND-REFUSED` (nothing listening), `E-SEND-TIMEOUT`, `E-SEND-FAILED`.
 
+## Exposure
+
+### `exposure`
+
+Lists what anyone can reach without signing in, for each service of the caller's checkout, and can probe one service's routes live. See [Exposure](/docs/exposure).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `service` | string | no | A service's id, such as `apps/api`. Without it, every service. |
+| `probe` | boolean | no | With `service`: send one GET without signing in to each of its read routes. |
+| `environment` | string | no | The `http-client.env.json` environment that holds the service's origin. |
+
+- Each service line gives its id, name, kind, frameworks and origin. Each route gives its method and path, whether the code requires sign-in (`required`, `public` or `unclear`) with the reason, and its handler as `file:line`.
+- A service's origin is its `<name>.origin` variable in the Requests environment, such as `api.origin`. Without one, Polaris infers `http://localhost:<port>`.
+- A probe never sends a write. Each route records one outcome: `open`, `sign-in`, `not-found`, `error` or `unreachable`. Probes go through Requests, so each one is in the Send Log with its trace.
+- A local server is probed directly. A remote origin needs the user's approval. A pending result, `{ pending: true, approvalId, origin }`, means call again with the same input after they answer.
+- A service whose scan stopped early says why its routes may be incomplete.
+- Errors: `E-INPUT` (`probe` without `service`), `E-NOT-FOUND` (no service by that id; the fix lists the ids), `E-NOT-READY`.
+
+## Vulnerabilities
+
+The vulnerability tools act on the caller's workspace, across all of its agent sessions and branches. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+
+- A vulnerability id is `V-<n>`, and a sweep id is `S-<n>`.
+- Severity is `critical`, `high`, `medium` or `low`. Critical means anyone, without signing in, takes control. Low means a hardening gap.
+- Without a `requestId`, a call repeats an identical one only inside the same sweep. The same scope or the same flaw in a later sweep acts again.
+- Each tool fails with `E-NOT-READY` when the host does not run Vulnerabilities, and `E-STORE` when a record could not be saved or read back.
+
+| Code | Meaning |
+| --- | --- |
+| `E-NO-SWEEP` | The session has no sweep running. Call `sweep_start` first. |
+| `E-SWEEP-RUNNING` | The session's sweep is still running. Finish it first. |
+| `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works. `sweep_start` closes it and starts a new one. |
+| `E-UNKNOWN` | No vulnerability or sweep by that id in this workspace. |
+| `E-NOT-OPEN` | The action needs an open vulnerability. |
+| `E-EMPTY` | An update with nothing to change. |
+| `E-CONTRADICTION` | `noLongerFinds` names a vulnerability that this sweep found. |
+| `E-FIXED`, `E-USER-ONLY` | A merge would reopen a fixed vulnerability that no later sweep found, or would undo the user's dismissal. |
+| `E-MERGED`, `E-SAME` | The vulnerability was already merged, or merges into itself. |
+| `E-SWEEP-INDEPENDENT` | Paired sweeps of a running review task found it. See [Paired sweeps](#paired-sweeps). |
+| `E-TOO-LARGE` | The workspace's list would grow past what Polaris keeps. |
+| `E-IMPORT` | The report could not be read or imported. |
+
+### `sweep_start`
+
+Starts a sweep: the agent's security pass over one part of the workspace. One sweep runs per session.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `scope` | string, 1–500 characters | yes | The part of the workspace, such as `apps/api` or `the auth routes`. |
+| `requestId` | string | no | See [Retries and requestId](#retries-and-requestid). |
+
+The result gives the sweep's id and the workspace's open vulnerabilities, at most 30, so the agent re-checks the ones in its scope instead of recording them twice.
+
+### `vulnerability_record`
+
+Records one flaw in the running sweep.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `title` | string, 1–200 characters | yes | |
+| `severity` | `critical`, `high`, `medium` or `low` | yes | |
+| `locations` | 1–20 locations | yes | Code: `{ path, startLine?, endLine? }`, with `path` relative to the workspace. A running service: `{ service, route? }`, such as `{ "service": "api", "route": "POST /login" }`. |
+| `description` | string, 1–8,000 characters | yes | |
+| `attackScenario` | string, 1–8,000 characters | yes | Who does what, and what they get. |
+| `suggestedFix` | string, 1–8,000 characters | no | |
+| `proof` | up to 10 proofs | no | A failing test `{ test, name? }`, a reproduction `{ command, output }` or a transcript excerpt `{ transcript }`. With proof the vulnerability is Proved; without, it is Reasoned. |
+| `cwe` | string | no | Such as `CWE-89`. |
+| `code` | string, 1–8,000 characters | no | The flagged code, verbatim. A later record of the same flaw matches it under another title. |
+| `known` | vulnerability id | no | The vulnerability this is, when the agent found it again. |
+| `requestId` | string | no | |
+
+- Polaris matches the record against the workspace's vulnerabilities. A match answers the existing id and credits this sweep, with its own severity beside the others.
+- A dismissed match stays dismissed. A fixed match reopens only when this sweep started after the sweep that confirmed its fix; otherwise the result says to record it again in a new sweep.
+
+### `vulnerability_update`
+
+Adds to a recorded vulnerability, or merges it into another.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | vulnerability id | yes | |
+| `proof` | up to 10 proofs | no | As for `vulnerability_record`. |
+| `suggestedFix` | string, 1–8,000 characters | no | |
+| `fix` | `{ commit?, note? }` | no | This session fixed it. `commit` is 7–64 hex characters. |
+| `proposeDismissal` | `{ reason, note }` | no | `reason` is `false-positive`, `wont-fix`, `used-in-tests` or `mitigated`. |
+| `commits` | up to 10 commit shas | no | Commits to link. |
+| `duplicateOf` | vulnerability id | no | Merges `id` into this one. Give it with `id` alone. |
+| `requestId` | string | no | |
+
+- A fix never makes a vulnerability Fixed. It stays open until a later sweep, on a different harness or model, no longer finds it.
+- Only the user dismisses. A proposal waits for the user, and the vulnerability stays open until then.
+- `duplicateOf` with any other field fails with `E-INPUT`.
+
+### `sweep_finish`
+
+Ends the running sweep and records its coverage.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `clean` | up to 200 strings | yes | What the agent checked and found nothing in: paths, services or areas. |
+| `notChecked` | up to 200 strings | yes | What in the scope it did not check. |
+| `noLongerFinds` | up to 200 vulnerability ids | no | Earlier open vulnerabilities in the scope that it looked for and no longer finds. |
+| `requestId` | string | no | |
+
+For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's.
+
+### `vulnerabilities`
+
+Reads the workspace's vulnerabilities, ranked by severity, then Proved before Reasoned, then the newest five sweeps.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `status` | `open`, `fixed`, `dismissed` or `all` | no | Default `open`. |
+| `path` | string | no | Keeps those with a location that contains it. |
+| `id` | vulnerability id | no | Opens one in full: description, attack scenario, evidence, fixes and who found it. |
+| `sweep` | sweep id | no | Opens one sweep's coverage. |
+| `limit` | integer, 1–100 | no | Default 30. |
+
+### `vulnerabilities_import`
+
+Imports a scanner's report as a finished sweep.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | yes | A SARIF 2.1.0 file, a Codex Security `findings.json`, or a Codex Security scan directory. Relative to the caller's working directory. |
+| `requestId` | string | no | |
+
+- The path must be in the workspace, the caller's working directory or the Codex Security scans.
+- Results that are already recorded are credited, not duplicated. Importing the same report again changes nothing.
+- Suppressions in the report become dismissal proposals for the user.
+- An imported sweep never makes a vulnerability Fixed.
+
 ## Constellation lead tools
 
 A plain session has these tools too, so it can start a constellation with `plan`. Task ids are short, such as `A1`, and use only letters, digits, `-` and `_`. See [Constellations](/docs/constellations).
@@ -621,7 +763,9 @@ Starts a constellation, and adds, edits or cancels tasks in one batch.
 | `resources` | array of `{ hostId, name, capacity, holdLimitMs? }` | no | Leases the tasks share. `capacity` ≥ 1. |
 | `requestId` | string | no | |
 
-- A task has `id`, `title`, `kind` (`task` or `gate`) and `brief`. Optional fields: `deps`, `area`, `criteria`, `group`, `parent`, `suggested` (a selection) and `inspect { accept? }`.
+- A task has `id`, `title`, `kind` (`task` or `gate`) and `brief`. Optional fields: `deps`, `area`, `criteria`, `group`, `parent`, `suggested` (a selection), `inspect { accept? }`, `loop` and `sweep`.
+- `loop { until, cap }` makes a parent a loop. See [Loops in a plan](#loops-in-a-plan).
+- `sweep { _tag: "Paired", scope, pairs }` makes a task a review that runs paired sweeps. See [Paired sweeps](#paired-sweeps).
 - An edit changes only the fields it gives. `null` or `[]` clears a field.
 - A task id with other characters fails with `E-TASK-ID`.
 
@@ -687,6 +831,45 @@ Changes the constellation's state. Also takes `requestId`.
 | `Pause`, `Resume`, `Complete`, `Archive` | none |
 | `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
 
+### `loop`
+
+Acts on a loop by its task id. See [Loops](/docs/loops).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | yes | The loop's task id. |
+| `action` | object | yes | One of the actions below. |
+| `requestId` | string | no | |
+
+| `action._tag` | Fields | What it does |
+| --- | --- | --- |
+| `End` | `reason?` | Stops the loop from starting more rounds. |
+| `RaiseCap` | `cap` | Lets a capped loop run more rounds. The new cap must be higher. |
+| `Recheck` | none | Reads the exit condition again after a check that did not run. |
+| `HandUp` | `reason?` | Gives a stopped loop to the user. |
+
+Errors: `E-LOOP-UNKNOWN` (the task is not a loop), `E-LOOP-STATE` (the loop's state does not allow the action), `E-LOOP-CAP` (the cap is not higher), `E-LOOP-RUN` (an earlier run of the check is not confirmed ended).
+
+### Loops in a plan
+
+A loop is a parent whose children run again, round after round, until its exit condition holds or it reaches its round cap. Each round gives the children new attempts. The daemon checks the exit condition after each round.
+
+| `until._tag` | Fields | Holds when |
+| --- | --- | --- |
+| `Command` | `command` | The command exits 0 in the loop's checkout. |
+| `Count` | `of: { _tag: "OpenVulnerabilities", severity }`, `atMost` | The workspace's open vulnerabilities at that severity number at most `atMost`. |
+| `Checks` | none | Every check on the round's claims passes, and there is at least one. |
+
+`cap` is the number of rounds, at least 1. A loop's status is `running`, `exited`, `capped`, `unchecked` or `ended`. Tasks you add under a started loop are that round's fix tasks.
+
+| Code | Meaning |
+| --- | --- |
+| `E-LOOP-EMPTY` | The loop has no tasks. Add its children in the same plan. |
+| `E-LOOP-NESTED` | A loop sits inside another loop. Keep one loop per subtree. |
+| `E-LOOP-STARTED` | The parent's tasks already started. Declare or change a loop before its children start; after that, use `loop`. |
+| `E-LOOP-MOVE` | A task moves into or out of a loop after its rounds began. |
+| `E-LOOP-CLOSED` | The loop is not running, so it takes no new tasks. Raise its cap or recheck it first, or add the task outside it. |
+
 ### `read_worker`
 
 Reads a worker's recent turns as compact text.
@@ -708,7 +891,7 @@ Reads the graph as a tree, with claims, questions and ready tasks. Leads and wor
 | `task` | string | no | That task and its subtree. An unknown id is `E-TASK-UNKNOWN`. |
 | `openOnly` | boolean | no | Hides done and canceled tasks. |
 | `since` | integer, ≥ 0 | no | A graph revision: one line per later event, then where things stand. |
-| `json` | boolean | no | Adds the graph as JSON, with each task's latest attempt and the one it follows. |
+| `json` | boolean | no | Adds JSON: `tasks`, one entry per shown task with its state, revision and latest attempt (the attempt revision for review, the claim's head, branch, checks and `notDone`, and the inspection verdict), then the graph with each task's latest attempt and the one it follows. |
 
 Do not poll `status`: updates arrive as new turns.
 
@@ -797,6 +980,43 @@ Proposes a new task for the lead to accept or decline.
 | --- | --- | --- | --- |
 | `task` | task definition | yes | As in `plan`'s `Add`. |
 
+## Paired sweeps
+
+Paired sweeps are sweeps of one scope by two or more agents, each on its own harness and model, and unaware of the others. They run as the workers of one review task in a constellation, so you can compare what each one found. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+
+The lead declares the review task in `plan` with `sweep`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `scope` | string, 1–500 characters | What every pair sweeps. |
+| `pairs` | 2–8 `{ harness, model, effort?, scope? }` | One worker per pair. A pair's `scope` is its part of the whole, when the task splits it. |
+
+Polaris declares one worker task per pair under the review task. Their parent, harness and model are fixed.
+
+| Code | Tool | Meaning |
+| --- | --- | --- |
+| `E-SWEEP-PAIR` | `plan` | A task is declared as a pair's worker task, or an edit changes a worker task's parent, harness or model. Only Polaris declares them. |
+| `E-SWEEP-GATE` | `plan` | A gate cannot run paired sweeps. |
+| `E-SWEEP-PAIRS` | `plan` | Fewer than 2 or more than 8 pairs. For one agent, declare an ordinary task. |
+| `E-SWEEP-CHILD` | `plan` | A task is nested under the review task. Its children are its pairs' worker tasks only. |
+| `E-SWEEP-INDEPENDENT` | `plan` | A pair's worker task would depend on another pair of the same review task. |
+| `E-SWEEP-WORKTREE` | `dispatch` | Two pairs would share a worktree, branch or session. Dispatch them without one, or give each its own. |
+
+While the review task runs, a pair's worker works alone. It sees nothing that only its sibling pairs found, and these calls are refused or narrowed:
+
+| Tool | What the worker gets |
+| --- | --- |
+| `vulnerabilities`, `sweep_start`, `vulnerability_record` | Only what it may see. Records only a sibling pair found are left out. |
+| `vulnerability_update` | `E-SWEEP-INDEPENDENT` on a vulnerability that another pair found alone, and on any merge of one that the running pairs found. |
+| `search_history`, `read_history`, `sessions list` | Its own session and its pair's earlier ones. Naming another session is `E-SWEEP-INDEPENDENT`. |
+| `sessions start`, `send`, `stop` | Refused with `E-SESSION-ACTION`: it cannot start, message or stop another session. |
+| `origins` | Counts the other sessions that wrote the lines, without their turns. |
+| `query`, `describe` on the daemon's own databases | `E-DATA-DENIED`. |
+| `scope: "self"` on the trace tools | `E-TRACE-UNAVAILABLE`. |
+| `daemon_logs`, `desktop_view` | `E-SWEEP-INDEPENDENT`. |
+
+Everything opens again when the review task settles.
+
 ## Inspector
 
 ### `verdict`
@@ -851,5 +1071,8 @@ See [Browser, Simulator and Terminal](/docs/browser-simulator-terminal).
 - [Polaris CLI reference](/docs/cli)
 - [Constellations](/docs/constellations)
 - [Data, Traces and Requests](/docs/data-traces-requests)
+- [Vulnerabilities and sweeps](/docs/vulnerabilities)
+- [Exposure](/docs/exposure)
+- [Loops](/docs/loops)
 - [Visualizations](/docs/visualizations)
 - [Approvals and Needs You](/docs/approvals)
