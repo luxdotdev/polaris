@@ -21,6 +21,8 @@ import {
   type LoopCheckService,
 } from "./check.ts";
 import { metBy } from "./model.ts";
+import { startLoopCommand } from "./process.ts";
+import { groupTest, shell } from "./shell.testing.ts";
 import { summarize } from "./summary.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-")));
@@ -65,24 +67,30 @@ const read = (
 };
 
 test("a command runs in the Loop's checkout and its reading keeps the exact text that ran", async () => {
-  const reading = await read('pwd; echo "Found 12 errors in 3 files"; exit 2');
-
-  expect(reading).toEqual(
-    LoopReading.cases.Command.make({
-      command: 'pwd; echo "Found 12 errors in 3 files"; exit 2',
-      exitCode: 2,
-      summary: "12 errors",
-      count: 12,
-    })
+  const command = shell(
+    'pwd; echo "Found 12 errors in 3 files"; exit 2',
+    "cd&echo Found 12 errors in 3 files&exit 2"
   );
-  expect(await read("pwd; exit 1")).toMatchObject({ summary: `exit 1: ${dir}` });
+
+  expect(await read(command)).toEqual(
+    LoopReading.cases.Command.make({ command, exitCode: 2, summary: "12 errors", count: 12 })
+  );
+  expect(await read(shell("pwd; exit 1", "cd&exit 1"))).toMatchObject({
+    summary: `exit 1: ${dir}`,
+  });
 });
 
 test("a command sees the allowlisted environment, never the Daemon's own secrets", async () => {
   process.env.POLARIS_LOOP_TEST_SECRET = "hunter2";
 
   try {
-    const reading = await read('test -z "$POLARIS_LOOP_TEST_SECRET" && test -n "$PATH"');
+    const reading = await read(
+      shell(
+        'test -z "$POLARIS_LOOP_TEST_SECRET" && test -n "$PATH"',
+        "if defined POLARIS_LOOP_TEST_SECRET (exit 1) else if not defined PATH (exit 2) else (exit 0)"
+      )
+    );
+
     expect(reading).toMatchObject({ exitCode: 0, summary: "passed" });
   } finally {
     delete process.env.POLARIS_LOOP_TEST_SECRET;
@@ -140,30 +148,52 @@ const alive = (pid: number) => {
   }
 };
 
-test("the deadline holds against a descendant that left the group and keeps the pipe open", async () => {
-  const pidFile = join(dir, "escaped.pid");
+groupTest(
+  "a run's end holds against a descendant that left the group and keeps the pipe open",
+  async () => {
+    const pidFile = join(dir, "escaped.pid");
 
-  // The child takes its own session, so the group's signal misses it, and inherits stdout.
-  const escape = `perl -MPOSIX -e 'if (fork == 0) { setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 30; exit } sleep 30' ${pidFile}`;
+    // The child takes its own session, so the group's signal misses it, and inherits stdout.
+    const escape = `perl -MPOSIX -e 'if (fork == 0) { setsid(); open(my $f, ">", "$ARGV[0].tmp"); print $f $$; close $f; rename "$ARGV[0].tmp", $ARGV[0]; sleep 30; exit } sleep 30' ${pidFile}`;
+    let stopped = Number.POSITIVE_INFINITY;
 
-  const began = performance.now();
-  const reading = await read(escape, "auto", { timeoutMs: 300 });
-  const took = performance.now() - began;
+    // The run ends once the child has left the group: a fixed deadline could beat its setsid.
+    const start: typeof startLoopCommand = (input) => {
+      const run = startLoopCommand(input);
 
-  expect(reading).toMatchObject({ exitCode: null, summary: "it timed out after 0 s" });
-  expect(took).toBeLessThan(2000);
+      if ("failed" in run) return run;
 
-  const escaped = Number(await Bun.file(pidFile).text());
+      const release = async () => {
+        await run.release();
 
-  expect(escaped).toBeGreaterThan(1);
+        for (let i = 0; i < 500 && !(await Bun.file(pidFile).exists()); i += 1) await Bun.sleep(10);
+        stopped = performance.now();
+        void run.stop();
+      };
 
-  for (let i = 0; i < 100 && alive(escaped); i += 1) await Bun.sleep(10);
-  expect(alive(escaped)).toBe(false);
-});
+      return { ...run, release };
+    };
+
+    const reading = await read(escape, "auto", { start });
+
+    expect(reading).toMatchObject({ exitCode: null, summary: "it was stopped" });
+    expect(performance.now() - stopped).toBeLessThan(2000);
+
+    const escaped = Number(await Bun.file(pidFile).text());
+
+    expect(escaped).toBeGreaterThan(1);
+
+    for (let i = 0; i < 100 && alive(escaped); i += 1) await Bun.sleep(10);
+    expect(alive(escaped)).toBe(false);
+  }
+);
 
 test("a command's exit is read at once though a descendant still holds its pipe", async () => {
   const began = performance.now();
-  const reading = await read("(sleep 30 &) ; echo '3 errors'; exit 1");
+
+  const reading = await read(
+    shell("(sleep 30 &) ; echo '3 errors'; exit 1", "start /b sleep 30&echo 3 errors&exit 1")
+  );
 
   expect(reading).toMatchObject({ exitCode: 1, summary: "3 errors" });
   expect(performance.now() - began).toBeLessThan(2000);

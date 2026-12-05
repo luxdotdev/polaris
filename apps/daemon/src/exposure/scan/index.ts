@@ -32,11 +32,17 @@ export const MAX_SERVICE_SOURCES = 4_000;
 const ENV_FILES = new Set([ENV_FILE, PRIVATE_ENV_FILE]);
 
 /** Whether a change to `path` can change a scan: code, manifests, Dockerfiles and env files. */
-export const affectsScan = (path: string) =>
-  isSource(path) ||
-  isPackageJson(path) ||
-  isDockerfile(path) ||
-  ENV_FILES.has(posix.basename(path));
+export const affectsScan = (native: string) => {
+  // Watchers report native paths: on Windows, `posix.basename` would see one segment.
+  const path = native.replaceAll("\\", "/");
+
+  return (
+    isSource(path) ||
+    isPackageJson(path) ||
+    isDockerfile(path) ||
+    ENV_FILES.has(posix.basename(path))
+  );
+};
 
 /** A Service's Requests variables in the chosen environment, by Service id. */
 export type EnvironmentOf = (id: string) => Promise<Readonly<Record<string, string>>>;

@@ -1,0 +1,309 @@
+import { SdkSurface } from "../../components/docs/diagrams/sdk-surface";
+
+This page lists every export of `@doellsoftware/polaris-sdk` 0.2.0, in the Promise API and the Effect API. For a walkthrough that builds a working extension, start with [Build an extension](/docs/sdk).
+
+The two APIs are one client. The Promise API wraps the Effect API, with three differences:
+
+- Calls return Promises, not Effects.
+- Feeds are async iterators, not Streams.
+- Errors are the same classes. The Promise API throws them or rejects with them.
+
+Install the package with `npm install @doellsoftware/polaris-sdk`. It is an ES module, and its only dependency is `effect`.
+
+The SDK has five layers. A transport carries bytes to a host. The client holds your pairings and connections. Feeds and commands are the calls you make on the client. Errors are the classes that those calls throw or fail with.
+
+The figure maps the main parts onto these layers. Choose a part to see its signature, a short example, the grant that it needs and the error that it fails with. Switch between the Promise API and the Effect API to compare the same call in both.
+
+<SdkSurface />
+
+## Create a client
+
+| Promise API | Effect API |
+| --- | --- |
+| `createPolaris(options): Promise<PolarisClient>` | `openPolaris(options): Effect<Polaris, InvalidPairing, Scope>` |
+| `createPolarisWith(options, openTransport): Promise<PolarisClient>` | `openPolarisWith(options, openTransport): Effect<Polaris, InvalidPairing, Scope>` |
+
+- `createPolaris` and `openPolaris` choose the transport for each pairing. See [Transports](#transports).
+- The `…With` forms take a transport of your own.
+- All four fail with `InvalidPairing` when they cannot read a pairing string.
+- The Effect client's connections close when its Scope closes. The Promise client's connections close when you call `close()`.
+
+### `PolarisOptions`
+
+| Field | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `pairings` | `ReadonlyArray<string \| ParsedPairing>` | required | Pairing strings, or parsed pairings. Several may name the same host. |
+| `clientName` | `string` | required | Your extension's name. The SDK sends it to the daemon when it connects. |
+| `clientVersion` | `string` | `SDK_VERSION` | Your extension's version. |
+| `reconnect` | `boolean` | `true` | When `false`, a feed fails with `HostUnreachable` on the first lost connection. |
+| `maxReconnectDelay` | `Duration.Input` | 10 seconds | The longest wait between two reconnection attempts. The first wait is 250 ms, and each wait doubles. |
+| `computerUse` | `boolean` | `false` | When `true`, the daemon also sends computer-use approvals (`app`, `headed-input`). Answer them with allow or deny only. |
+
+## The client
+
+`hosts` is a property. Every other member is a method. The Grant column names the grant that the pairing must have.
+
+| Member | Promise API | Effect API | Grant |
+| --- | --- | --- | --- |
+| `hosts` | `ReadonlyArray<HostEntry>` | the same | none |
+| `connect(hostId)` | `Promise<HostInfo>` | `Effect<HostInfo, HostError>` | none |
+| `subscribeHost(hostId)` | `AsyncIterable<HostView>` | `Stream<HostView, DispatchError>` | `read` |
+| `subscribeHosts()` | `AsyncIterable<ReadonlyArray<HostView>>` | `Stream<ReadonlyArray<HostView>>` | `read` |
+| `subscribeSession(hostId, sessionId, options?)` | `AsyncIterable<SessionView>` | `Stream<SessionView, DispatchError>` | `read` |
+| `sendTurn(hostId, sessionId, prompt)` | `Promise<void>` | `Effect<void, DispatchError>` | `turn` |
+| `respondToApproval(hostId, sessionId, requestId, response)` | `Promise<void>` | `Effect<void, DispatchError>` | `approve` |
+| `interrupt(hostId, sessionId)` | `Promise<void>` | `Effect<void, DispatchError>` | `turn` |
+| `continue(hostId, sessionId)` | `Promise<void>` | `Effect<void, DispatchError>` | `turn` |
+| `startSession(hostId, input)` | `Promise<string>` | `Effect<string, DispatchError>` | `start` |
+| `transcribe(hostId, audio)` | `AsyncIterable<Transcript>` | `Stream<Transcript, TranscribeError \| UnknownHost>` | `voice` |
+| `close()` | `Promise<void>` | close the Scope | none |
+
+Some calls need `approve` as well. See [Grants](#grants).
+
+- `hosts` lists each host once, in pairing order. A `HostEntry` has `hostId`, `hostName` and `pairings`. `pairings` holds the host's pairings in the order the SDK tries them.
+- `connect` opens the connection now. It resolves with the daemon's `HostInfo`: `hostId`, `hostname`, `platform`, `daemonVersion`, `homeDir` and `startedAt`. Every other call connects on first use, so `connect` is optional.
+- `interrupt` stops the running turn. `continue` resumes a turn that stopped when the daemon restarted.
+- For `transcribe`, `audio` is an `AsyncIterable<Uint8Array>` in the Promise API and a `Stream<Uint8Array, E>` in the Effect API.
+- If a command's connection drops before the daemon answers, the SDK reconnects and sends the command once more. The daemon applies each command at most once.
+
+## Feeds
+
+A feed first emits a full view. After that, it emits a new view on every change.
+
+- To close a feed, leave the `for await` loop, or end the Stream.
+- When the connection drops, the feed emits its last view with `connected: false`. Then it reconnects with backoff and continues from the last change it applied.
+- If the SDK never reached the host, `subscribeHost` and `subscribeSession` fail at once with a connection error, such as `HostUnreachable`. A wrong pairing thus does not wait forever.
+- `subscribeHosts` never fails. A host it cannot reach shows as disconnected, with `error` set. `subscribeHosts` keeps retrying that host with the same backoff.
+- When the client closes, every open feed ends.
+
+### `HostView`
+
+`subscribeHost` emits a `HostView`. `subscribeHosts` emits one `HostView` for each host, in pairing order.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `hostId`, `hostName` | `string` | The host. |
+| `connected` | `boolean` | `false` while the SDK reconnects. The other fields keep their last values. |
+| `error` | `Error \| null` | Why the host cannot be shown. Only `subscribeHosts` sets it. |
+| `capabilities` | `ReadonlyArray<Capability>` | What the daemon announced when it connected, such as `session.plan-mode`. Empty until the SDK reaches the host. |
+| `workspaces` | `ReadonlyArray<Workspace>` | The host's workspaces, without hidden ones. Each has `id`, `name`, `path`, `isGitRepo` and more. |
+| `sessions` | `ReadonlyArray<SessionEntry>` | Agent sessions, most recently updated first. Leaves out archived agent sessions. Leaves out constellation workers, unless a worker needs you. |
+| `archived` | `ReadonlyArray<SessionEntry>` | Archived agent sessions, most recently updated first. Leaves out constellation workers. |
+| `approvals` | `ReadonlyArray<ApprovalRequest>` | Every pending approval of the agent sessions that are not archived, workers' included, oldest first. |
+
+A `SessionEntry` has three fields:
+
+- `session`: the agent session, as a `Session`. A `Session` is an `AgentSession` as plain data.
+- `pendingApprovals`: the agent session's pending approvals.
+- `lastTurnPreview`: the first 140 characters of the latest turn's prompt, or `null` before the first turn.
+
+### `SessionView`
+
+`subscribeSession` takes `{ turnLimit?: number }`. The first view holds the latest `turnLimit` turns. The default is 20.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `hostId` | `string` | The host. |
+| `connected` | `boolean` | `false` while the SDK reconnects. |
+| `session` | `Session` | The agent session. The feed keeps it up to date. |
+| `turns` | `ReadonlyArray<TurnEntry>` | Oldest first. Each `TurnEntry` has `turn` (a `Turn`) and `items`: the finished `TurnItem`s, in the order they finished. |
+| `pendingApprovals` | `ReadonlyArray<ApprovalRequest>` | This agent session's pending approvals. |
+| `streaming` | `ReadonlyArray<StreamingText>` | Text that still arrives for unfinished items. Each has `turnId`, `itemId`, `field` (`"text"` or `"output"`) and `text`. |
+
+### The fields you use most
+
+| Type | Fields |
+| --- | --- |
+| `AgentSession` | `id`, `workspaceId`, `harness`, `title`, `cwd`, `state`, `permissionMode`, `model`, `turnCount`, `lastReplyPreview`, `lastError`, `createdAt`, `updatedAt` |
+| `ApprovalRequest` | `id`, `sessionId`, `turnId`, `kind`, `title`, `detail`, `options`, `questions`, `openedAt`, and `app` for the `app` and `headed-input` kinds |
+| `Turn` | `id`, `sessionId`, `index`, `prompt`, `status` (`working`, `completed`, `interrupted` or `failed`), `replyPreview` |
+| `TurnItem` | A tagged union on `_tag`: `AssistantMessage`, `UserMessage`, `Reasoning`, `CommandExecution`, `FileChange`, `ToolCall`, `Plan` or `Error`. Every item has an `id`. |
+
+Timestamps such as `createdAt` and `openedAt` are ISO 8601 strings.
+
+`SessionState` is one of these values: `starting`, `working`, `needs-you`, `idle`, `in-terminal`, `dormant`, `failed`, `limited` or `archived`. [Agent session states](/docs/session-states) explains each one.
+
+`ApprovalRequest.kind` is one of these values: `command`, `file-change`, `tool`, `question`, `secret`, `app`, `headed-input`, `grant` or `computer-use`. An extension never receives `secret`. It receives `app` and `headed-input` only with `computerUse: true`.
+
+## Commands
+
+### `respondToApproval`
+
+The `response` is an `ApprovalResponse`:
+
+```ts
+type ApprovalResponse =
+  | { readonly kind: "allow"; readonly remember?: boolean }
+  | { readonly kind: "deny"; readonly reason?: string }
+  | { readonly kind: "answer"; readonly text: string };
+```
+
+- `allow` lets the agent go on. `remember: true` asks the harness to stop asking for actions like this one.
+- `deny` refuses. The agent reads `reason`.
+- `answer` answers a question with `text`.
+
+Before you send `remember: true`, call `alwaysAllowable(request)`. It returns `false` when the daemon refuses `remember` from an extension: for the `question`, `secret`, `app` and `headed-input` kinds.
+
+### `startSession`
+
+```ts
+interface StartSessionInput {
+  readonly workspaceId: string;
+  readonly harness: HarnessKind;
+  readonly prompt: string;
+  readonly permissionMode?: PermissionMode;
+  readonly worktree?: { readonly branch: string; readonly baseRef?: string };
+  readonly model?: string;
+}
+```
+
+- `harness` is a kind from `HARNESS_CATALOGUE`: `claude`, `codex`, `opencode`, `antigravity`, `copilot` or `cursor`.
+- `permissionMode` is `plan`, `supervised`, `auto-edits`, `auto` or `full-access`. The default is `supervised`.
+- If `permissionMode` is not `plan` or `supervised`, the call also needs the `approve` grant.
+- If the daemon lacks the `session.plan-mode` capability, the SDK sends `supervised` instead of `plan`.
+- `worktree` starts the agent session in a new git worktree on `branch`. If you give `baseRef`, the branch starts from it. Without `worktree`, the agent works in the workspace itself.
+- `model` is a model ID from the harness. Without `model`, the harness's default model applies.
+
+The call resolves with the new agent session's ID when the daemon accepts the command.
+
+### `transcribe`
+
+`transcribe` sends microphone audio to the host and returns the text that the host's speech-to-text provider hears. The provider key stays on the host.
+
+- Send raw PCM audio: 16 kHz (`VOICE_SAMPLE_RATE`), signed 16-bit little-endian, mono. Chunks can have any size.
+- Each `Transcript` replaces the one before it. A `Transcript` has `finalText`, `interimText` and `finished`.
+- `finalText` does not change again. `interimText` can still change.
+- When your audio ends, the feed ends with one `Transcript` that has `finished: true`.
+- If you end the feed early, the host stops the transcription.
+- A transcript reaches an agent only when you send it, with `sendTurn` or as an answer.
+
+This example sends what the user said as a turn. `microphone` is your `AsyncIterable<Uint8Array>` of audio, and `show` is your function that displays text.
+
+```ts
+for await (const { finalText, interimText, finished } of polaris.transcribe(hostId, microphone)) {
+  show(finalText + interimText);
+  if (finished) await polaris.sendTurn(hostId, sessionId, finalText);
+}
+```
+
+If the host has no speech-to-text key, the feed fails with `VoiceError` and `reason: "no-key"`.
+
+## Errors
+
+Every error is a class. Check it with `instanceof` in the Promise API, or with `Effect.catchTag` in the Effect API.
+
+| Error | Fields | When |
+| --- | --- | --- |
+| `InvalidPairing` | `reason` | The SDK cannot read a pairing string. |
+| `HostUnreachable` | `hostId`, `detail` | No pairing for the host connects, or the connection was lost. |
+| `ExtensionTokenRejected` | `reason`: `malformed`, `unknown`, `revoked`, `missing` or `connection-bound` | The daemon does not accept the pairing's token. Pair again. |
+| `ProtocolMismatch` | `daemon`, `extension`, `update`: `"polaris"` or `"extension"` | The host's Polaris and this SDK share no protocol version. `update` names the side to update. |
+| `NotGranted` | `what`, `needed`, optional `reason` | The pairing's grant does not allow the request. `needed` names the missing grant. `needed` is `null` when no grant allows extensions to do it. |
+| `CommandRejected` | `commandId`, `reason` | The daemon refused the command. |
+| `NotFound` | `what`, `id` | The agent session or the approval no longer exists. |
+| `UnknownHost` | `hostId` | No pairing names that host. |
+| `VoiceError` | `reason`, `message` | The host could not transcribe. `reason` is `no-key`, `key-rejected`, `provider-failed`, `audio-failed`, `storage-failed`, `invalid-key` or `busy`. |
+| `AudioFailed` | `cause` | Promise API only: the audio iterable you passed to `transcribe` threw. |
+
+The Effect API groups the errors into these union types:
+
+| Type | Members |
+| --- | --- |
+| `ConnectError` | `HostUnreachable`, `ExtensionTokenRejected`, `ProtocolMismatch` |
+| `HostError` | `ConnectError`, `UnknownHost` |
+| `DispatchError` | `HostError`, `NotGranted`, `CommandRejected`, `NotFound` |
+| `TranscribeError` | `ConnectError`, `NotGranted`, `NotFound`, `VoiceError` |
+
+## Grants
+
+The daemon checks every request against the pairing's grant. The user chooses the grant when pairing, and cannot change it later.
+
+| Grant | In Settings | Allows |
+| --- | --- | --- |
+| `read` | Read | `subscribeHost`, `subscribeHosts`, `subscribeSession` |
+| `approve` | Approve | `respondToApproval` |
+| `turn` | Send turns | `sendTurn`, `interrupt`, `continue` |
+| `start` | Start agent sessions | `startSession` |
+| `voice` | Voice | `transcribe` |
+
+Some calls need `approve` as well, because an agent session that is not Supervised or Plan approves some actions on its own:
+
+- `startSession` with a `permissionMode` other than `plan` or `supervised`.
+- `sendTurn` and `continue` on an agent session whose mode is not `plan` or `supervised`.
+
+[Pairings and grants](/docs/extensions#pairings-and-grants) explains how the user pairs an extension. The `GrantKind` type also has `comment` and `settings`. Settings does not offer them for pairings.
+
+## Transports
+
+Every connection starts with a `hello` message. It presents the pairing's token and `SUPPORTED_PROTOCOL`, the protocol versions this SDK speaks.
+
+| Transport | Used for | Runtimes |
+| --- | --- | --- |
+| The daemon's socket | Pairings with `url: null` | Node.js and Bun |
+| The gateway, over a WebSocket | Pairings with a `ws://` or `wss://` `url` | Node.js, Bun, browsers and web views |
+
+- The socket is at `$POLARIS_HOME/daemon.sock`. Without `POLARIS_HOME`, that is `~/.polaris/daemon.sock`.
+- Over Tailscale, a host's gateway is at `wss://<host>.<tailnet>.ts.net/polaris/rpc`.
+- In a browser, the package loads its browser build. The browser build has only the gateway. A socket pairing fails there with `HostUnreachable`.
+
+To use your own transport, pass an `OpenTransport` to `createPolarisWith` or `openPolarisWith`:
+
+```ts
+type OpenTransport = (pairing: ParsedPairing) => Effect<ByteTransport, HostUnreachable, Scope>;
+```
+
+A `ByteTransport` has three members: `incoming`, a Stream of `Uint8Array`, `write(bytes)` and `close`. The SDK does not export the `ByteTransport` type by name. The simplest custom transport wraps one of the built-in transports, for example to log traffic. The Even G2 app does this.
+
+| Export | Signature |
+| --- | --- |
+| `openTransport` | An `OpenTransport`: the socket for pairings with `url: null`, the gateway for the others. |
+| `socketTransport` | `(path: string, hostId: string) => Effect<ByteTransport, HostUnreachable, Scope>`. Node.js and Bun only. |
+| `defaultSocketPath` | `() => string`. Node.js and Bun only. |
+| `webSocketTransport` | `(url: string, hostId: string) => Effect<ByteTransport, HostUnreachable, Scope>` |
+
+## Pairing strings
+
+| Export | Signature |
+| --- | --- |
+| `PAIRING_PREFIX` | `"polaris-pair:v1:"` |
+| `parsePairing` | `(text: string) => ParsedPairing`. Throws `InvalidPairing`. Ignores whitespace around the string. |
+| `decodePairing` | `(text: string) => Effect<ParsedPairing, InvalidPairing>` |
+| `encodePairing` | `(pairing: ParsedPairing) => string`. For tests and tools that make their own pairing strings. |
+| `mergeHosts` | `(pairings: ReadonlyArray<ParsedPairing>) => ReadonlyArray<HostEntry>`. Groups pairings by host, as `hosts` does. |
+
+A `ParsedPairing` has five fields:
+
+- `hostId` and `hostName`: the host.
+- `url`: the gateway address as a `string`, or `null` for the daemon's socket.
+- `token`: the pairing's secret, which starts with `pol_ext_`.
+- `name`: the name the user gave the extension.
+
+## Other exports
+
+| Export | What it is |
+| --- | --- |
+| `alwaysAllowable(request)` | Whether the daemon accepts `remember: true` from an extension for this request. |
+| `HARNESS_CATALOGUE`, `harnessEntry(kind)` | The harnesses Polaris can drive, with their product names. `harnessEntry` returns `undefined` for an unknown kind. |
+| `permissionModeFor(mode, capabilities)` | The mode that a daemon with these capabilities runs. Without `session.plan-mode`, `plan` becomes `supervised`. |
+| `VOICE_SAMPLE_RATE` | `16000`, the sample rate that `transcribe` expects. |
+| `SDK_VERSION` | This SDK's version. The SDK sends it as `clientVersion` when you give none. |
+| `SUPPORTED_PROTOCOL` | The protocol versions this SDK speaks, as `{ min, max }`. |
+| `SDK_CAPABILITIES` | The capabilities the SDK announces to the daemon when it connects. |
+
+### Types
+
+The package exports these types of its own:
+
+- The clients and their options: `PolarisClient`, `Polaris`, `PolarisOptions`, `HostEntry`.
+- Command inputs: `ApprovalResponse`, `StartSessionInput`, `SubscribeSessionOptions`.
+- Feed views: `HostView`, `SessionEntry`, `Session`, `SessionView`, `TurnEntry`, `StreamingText`, `Transcript`.
+- Pairings and transports: `ParsedPairing`, `OpenTransport`.
+- Error unions: `ConnectError`, `HostError`, `DispatchError`, `TranscribeError`.
+- `HarnessEntry`, an entry of `HARNESS_CATALOGUE`.
+
+The package also exports these types from the Polaris protocol: `AgentSession`, `ApprovalRequest`, `Capability`, `DesktopApp`, `GrantKind`, `HarnessKind`, `HostInfo`, `PermissionMode`, `SessionState`, `Turn`, `TurnItem` and `Workspace`.
+
+## Related pages
+
+- [Build an extension](/docs/sdk)
+- [MCP tool reference](/docs/mcp-reference)

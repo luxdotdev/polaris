@@ -1,0 +1,110 @@
+import { RaycastWindow } from "../../components/docs/diagrams/raycast-window";
+
+You are in your editor when an agent stops to ask for something. You open Raycast and type "login". The agent session is at the top under Needs You, with the command it wants to run. You press <Kbd>⌘⇧A</Kbd> to approve it and go back to your editor.
+
+The Polaris extension for Raycast puts the agent sessions of every paired host in the Raycast launcher on your Mac. From the keyboard, you can find an agent session, answer its approvals, send it a turn or start new work, without opening Polaris. Raycast is an [extension](/docs/extensions): it connects to the daemon on each host and can do only what its pairing allows.
+
+## Search agent sessions
+
+<Ui>Search Agent Sessions</Ui> is the main command. In the list, <Kbd>↑</Kbd> and <Kbd>↓</Kbd> move, <Kbd>⌘K</Kbd> opens the actions, and <Kbd>⌘⇧A</Kbd> approves. On the web page, the figure is a working copy of the command: click in its search field to try these keys.
+
+<RaycastWindow />
+
+The command groups agent sessions by what they need from you:
+
+1. **Needs You**: the agent waits for you, for example on an approval or a question.
+2. **Working**: a turn is running.
+3. **Idle**: the agent is between turns.
+4. **Archived**: shows only while you search.
+
+Each row shows the session state, the workspace, the host and when the last turn started. If you pair more than one host, a menu at the top filters the list by host.
+
+## Install the extension
+
+The extension is not in the Raycast Store yet. Each Polaris release on [GitHub](https://github.com/luxdotdev/polaris/releases) includes it as `polaris-raycast-<version>.zip`. You need Raycast and Node.js (with npm) on your Mac.
+
+<Steps>
+  <Step>Download `polaris-raycast-<version>.zip` from the latest release.</Step>
+  <Step>Unzip the file.</Step>
+  <Step>In a terminal, go to the `polaris-raycast` folder.</Step>
+  <Step>Run `npm install`.</Step>
+  <Step>Run `npm run dev`. Raycast opens and adds the Polaris commands. The commands stay in Raycast after you stop `npm run dev`.</Step>
+</Steps>
+
+## Pair it with your hosts
+
+Raycast needs one pairing for each host that you want to see. [Pair an extension](/docs/extensions#pair-an-extension) explains pairing in full.
+
+<Steps>
+  <Step>In the Polaris Desktop App, open <Ui>Settings → Extensions</Ui>.</Step>
+  <Step>On the host's card, choose <Ui>Pair an extension</Ui>.</Step>
+  <Step>In <Ui>Name</Ui>, type "Raycast".</Step>
+  <Step>Under <Ui>Allow it to</Ui>, choose <Ui>Read</Ui>, <Ui>Approve</Ui>, <Ui>Send turns</Ui> and <Ui>Start agent sessions</Ui>.</Step>
+  <Step>Choose <Ui>Pair</Ui>.</Step>
+  <Step>Choose <Ui>Copy</Ui> to copy the pairing string.</Step>
+  <Step>In Raycast, run <Ui>Hosts</Ui>.</Step>
+  <Step>Choose <Ui>Add Pairing</Ui> (<Kbd>⌘N</Kbd>).</Step>
+  <Step>Paste the pairing string and choose <Ui>Add Pairing</Ui>.</Step>
+</Steps>
+
+Repeat these steps for each host. Raycast keeps your pairing strings in its encrypted local storage on this Mac.
+
+With fewer grants, Raycast still works, but the daemon refuses the actions that the pairing does not allow. <Ui>Read</Ui> alone is enough to search agent sessions and workspaces.
+
+A host can have two pairings: one for its socket and one for its gateway. Raycast tries them in the order that you added them.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| Search Agent Sessions | Finds an agent session on any paired host. From the result, you can approve, deny, send a turn, interrupt, or open the agent session in Polaris. |
+| Pending Approvals | Lists every approval that waits for you on every host, oldest first, with what the agent wants to run. |
+| Search Workspaces | Finds a workspace. From the result, you can start an agent session in it or open it in Polaris. |
+| New Agent Session | Starts an agent session. You choose the workspace, the harness, the first turn, the permission mode and, optionally, a worktree branch. Text that you type after the command name becomes the first turn. |
+| Hosts | Lists your pairings with the connection state of each. Adds and removes pairings. |
+
+## Shortcuts
+
+These actions are on an agent session in Search Agent Sessions:
+
+| Action | Shortcut | Shows when |
+| --- | --- | --- |
+| Open in Polaris | <Kbd>↵</Kbd> | Always |
+| Send Turn | <Kbd>⌘T</Kbd> | No turn is running, no approval waits, and no worktree is being set up |
+| Approve (Answer, for a question) | <Kbd>⌘⇧A</Kbd> | An approval waits |
+| Deny | <Kbd>⌘⇧D</Kbd> | An approval waits |
+| Interrupt | <Kbd>⌘.</Kbd> | The agent session is starting, working or needs you |
+| Show Details | <Kbd>⌘D</Kbd> | Always |
+| Pin Session | <Kbd>⌘⇧P</Kbd> | Always |
+| Copy Session ID | <Kbd>⌘⇧C</Kbd> | Always |
+
+Pins stay in Raycast. They do not pin the agent session in Polaris.
+
+In Pending Approvals, <Ui>Always Approve</Ui> is <Kbd>⌥⌘⇧A</Kbd>. It shows only for approvals that an extension is allowed to remember. It never shows for questions or computer use.
+
+In Search Workspaces:
+
+| Action | Shortcut | Shows when |
+| --- | --- | --- |
+| New Agent Session | <Kbd>↵</Kbd> | Always |
+| Open in Polaris | <Kbd>⌘O</Kbd> | Always |
+| Show in Finder | None | The workspace is on this Mac |
+| Copy Path | <Kbd>⌘⇧.</Kbd> | Always |
+
+## Fix connection and grant problems
+
+If no paired host can be reached, a command shows the reason instead of its list. To see the connection state of each pairing, run <Ui>Hosts</Ui>. The states are Connected, Reconnecting, Needs attention and Offline.
+
+| Message | What to do |
+| --- | --- |
+| This pairing can't send turns (or another action) | The pairing does not have that grant. In Settings → Extensions, revoke the pairing. Pair Raycast again with the grant on, and add the new string in Hosts. |
+| Extensions can't do this | No grant allows this action. Do it in the Desktop App. |
+| This pairing was revoked | Pair Raycast again and add the new string in Hosts. |
+| Polaris doesn't know this pairing | Pair Raycast again and add the new string in Hosts. |
+| Polaris is too old for Raycast | Update Polaris on that host. |
+| Raycast's Polaris extension is too old | Install the extension from a newer release. |
+| Can't reach (host name) | Make sure that the host is on. If the host is not this Mac, make sure that remote access is on for the host and that Tailscale is connected. |
+
+<Callout kind="caution" title="Remove Pairing does not revoke a pairing">
+  <Ui>Remove Pairing</Ui> in Hosts only deletes the string from Raycast. To stop Raycast from acting on a host, revoke the pairing in Settings → Extensions.
+</Callout>

@@ -1,0 +1,960 @@
+Every agent session that Polaris starts gets a Polaris MCP server. This page lists each tool on that server: who has it, what it takes, what it returns, and how it fails. For what you can ask your agent to do with these tools, read [What your agent can do in Polaris](/docs/agent-tools). For the `polaris` command line, read the [CLI reference](/docs/cli).
+
+The tool names, limits and error codes on this page come from the daemon's code. An agent sees the same descriptions and input schemas when it lists the server's tools.
+
+## How an agent gets the server
+
+The daemon on each host runs one MCP endpoint for all of its agent sessions.
+
+- **Codex and other harnesses** connect over HTTP to `127.0.0.1` on the host. Each session gets its own URL with a random 256-bit token in it. Polaris passes the URL only through the harness's configuration. The daemon stores a hash of the token, never the token itself.
+- **Claude Code** gets the same tools in process, with no network hop.
+- **The token decides the role.** Polaris binds each token to one agent session, and to a constellation and attempt where they apply. The tools take no identity fields. A call that tries to name another session or role fails input validation.
+- **Revocation.** Polaris revokes a worker's token when its attempt is accepted, rejected or settled, when its session is archived, and when the constellation is archived. A lead's token is revoked when the lead hands over. A lead keeps its token after its constellation completes. See [Constellations](/docs/constellations).
+- **Limits.** The endpoint takes JSON requests up to 1 MiB. It refuses requests from a browser origin.
+
+A read-only session, such as a reviewer, gets no Polaris server. The exception is an inspector, which gets only [`verdict`](#inspector).
+
+## Catalogs
+
+The role of the session decides which tools it gets.
+
+| Catalog | Who gets it | Role tools |
+| --- | --- | --- |
+| Plain session | Every agent session that is not part of a constellation | The lead tools. Until `plan` starts a constellation, the other lead tools fail with `E-START-FIRST`. |
+| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `loop`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
+| Worker | The session that holds a task's attempt | `block`, `progress`, `waiting_on`, `ask`, `claim`, `propose`, `message`, `logbook_read`, `logbook_note`, `status` |
+| Inspector | A read-only session that checks one claim | `verdict` only |
+
+After its role tools, every catalog except the inspector's has the same shared tools:
+
+- `wait_for_command`, `notify`, `request_secret`
+- History: `sessions`, `search_history`, `read_history`, `origins`
+- Data: `data_sources`, `describe`, `query`, `execute`
+- `settings`
+- Traces: `traces`, `trace`, `span`, `trace_stats`, `trace_errors`, `trace_capture`, `trace_compare`, `compare`
+- `send_request`, `exposure`, `profile`
+- Vulnerabilities: `sweep_start`, `vulnerability_record`, `vulnerability_update`, `sweep_finish`, `vulnerabilities`, `vulnerabilities_import`
+- `visualize`, unless the Visuals setting was `off` when the session's harness opened
+
+Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop_view`. Polaris reads Developer Mode again each time it lists the tools, and again before and after each call.
+
+## All tools
+
+**Read-only** means the tool has the MCP `readOnlyHint` annotation. Claude Code and Codex run such a tool without asking, in plan mode too. **requestId** means the tool takes an idempotency key. See [Retries and requestId](#retries-and-requestid).
+
+| Tool | Group | Who has it | Read-only | requestId |
+| --- | --- | --- | --- | --- |
+| [`sessions`](#sessions) | History | All | No | No |
+| [`search_history`](#search_history) | History | All | No | No |
+| [`read_history`](#read_history) | History | All | No | No |
+| [`origins`](#origins) | History | All | Yes | No |
+| [`wait_for_command`](#wait_for_command) | Session | All | No | No |
+| [`notify`](#notify) | Session | All | No | Yes |
+| [`request_secret`](#request_secret) | Session | All | No | No |
+| [`visualize`](#visualize) | Session | All, unless Visuals is `off` | Yes | No |
+| [`settings`](#settings) | Settings | All | No | No |
+| [`profile`](#profile) | Profiles | All | No | No |
+| [`data_sources`](#data_sources) | Data | All | Yes | No |
+| [`describe`](#describe) | Data | All | Yes | No |
+| [`query`](#query) | Data | All | Yes | No |
+| [`execute`](#execute) | Data | All | No (destructive) | Yes |
+| [`traces`](#traces) | Traces | All | Yes | No |
+| [`trace`](#trace) | Traces | All | Yes | No |
+| [`span`](#span) | Traces | All | Yes | No |
+| [`trace_stats`](#trace_stats) | Traces | All | Yes | No |
+| [`trace_errors`](#trace_errors) | Traces | All | Yes | No |
+| [`trace_capture`](#trace_capture) | Traces | All | Yes | No |
+| [`trace_compare`](#trace_compare) | Traces | All | Yes | No |
+| [`compare`](#compare) | Traces | All | Yes | No |
+| [`send_request`](#send_request) | Requests | All | No (open world) | Yes |
+| [`exposure`](#exposure) | Exposure | All | No (open world) | No |
+| [`sweep_start`](#sweep_start) | Vulnerabilities | All | No | Yes |
+| [`vulnerability_record`](#vulnerability_record) | Vulnerabilities | All | No | Yes |
+| [`vulnerability_update`](#vulnerability_update) | Vulnerabilities | All | No | Yes |
+| [`sweep_finish`](#sweep_finish) | Vulnerabilities | All | No | Yes |
+| [`vulnerabilities`](#vulnerabilities) | Vulnerabilities | All | Yes | No |
+| [`vulnerabilities_import`](#vulnerabilities_import) | Vulnerabilities | All | No | Yes |
+| [`plan`](#plan) | Lead | Lead, plain | No | Yes |
+| [`dispatch`](#dispatch) | Lead | Lead, plain | No | Yes |
+| [`review`](#review) | Lead | Lead, plain | No | Yes |
+| [`answer`](#answer) | Lead | Lead, plain | No | Yes |
+| [`message`](#message-lead) | Lead, worker | Lead, plain, worker | No | Yes |
+| [`loop`](#loop) | Lead | Lead, plain | No | Yes |
+| [`set_state`](#set_state) | Lead | Lead, plain | No | Yes |
+| [`read_worker`](#read_worker) | Lead | Lead, plain | No | No |
+| [`status`](#status) | Lead, worker | Lead, plain, worker | No | No |
+| [`logbook_read`](#logbook_read) | Lead, worker | Lead, plain, worker | Yes | No |
+| [`logbook_note`](#logbook_note) | Lead, worker | Lead, plain, worker | No | Yes |
+| [`block`](#block) | Worker | Worker | No | Yes |
+| [`progress`](#progress) | Worker | Worker | No | Yes |
+| [`waiting_on`](#waiting_on) | Worker | Worker | No | Yes |
+| [`ask`](#ask) | Worker | Worker | No | Yes |
+| [`claim`](#claim) | Worker | Worker | No | Yes |
+| [`propose`](#propose) | Worker | Worker | No | Yes |
+| [`verdict`](#verdict) | Inspector | Inspector | No | No |
+| [`daemon_logs`](#daemon_logs) | Developer Mode | All, in Developer Mode | Yes | No |
+| [`desktop_view`](#desktop_view) | Developer Mode | All, in Developer Mode | Yes | No |
+
+"All" means plain sessions, leads and workers.
+
+## Results and errors
+
+A successful call returns one text block. Most tools end the text with a `Next:` line that suggests what to do next. Constellation tools also print `Revision:`, the graph revision after the call.
+
+A failed call sets `isError: true`. Its text lists each problem as `CODE: message` and `Fix: what to do`. The `structuredContent` has one of two shapes:
+
+| Tools | `structuredContent` on error |
+| --- | --- |
+| Constellation tools, session and history tools, `notify`, `request_secret`, `settings`, `visualize`, `exposure`, the vulnerability tools, the Developer Mode tools | `{ findings: [{ code, message, fix }], graph, revision }`. `graph` is the relevant slice of the constellation graph, or `null`. `revision` is `0` when there is no graph. |
+| Data, traces, `send_request`, `profile` | `{ code, message, fix }` |
+
+Constellation refusals list every finding from the batch. When a refusal has no graph of its own, Polaris adds the current graph slice from `status`. `logbook_read`, `logbook_note` and `verdict` never add a graph, so a refusal does not show what the caller may not read.
+
+Codes that any tool can return:
+
+| Code | Meaning |
+| --- | --- |
+| `E-INPUT` | The input does not match the tool's schema. Unknown fields are refused too. |
+| `E-SESSION` | The calling session is not on this host. |
+| `E-UNAVAILABLE`, `E-NOT-READY` | The service behind the tool is not running on this host. |
+
+## Retries and requestId
+
+Tools that change something take an optional `requestId`, 1 to 200 characters.
+
+- **With a `requestId`**, Polaris derives the command id from the session, the tool, the key and the input. A retry with the same key and the same input acts once, also after a daemon restart. It returns the current result.
+- **Without a `requestId`**, an identical call from the same session within five minutes reuses the earlier call's id, unless the earlier call was rejected. The same input after five minutes, or after a rejection, acts again.
+
+Reuse a `requestId` only for a call whose result you did not see.
+
+## History
+
+The history tools read every agent session on this host, so an agent can recover what compaction dropped and draw on past sessions. A session is named by its id, a unique id prefix of at least 6 characters, or its exact title.
+
+History errors: `E-NOT-FOUND` (no session matches), `E-AMBIGUOUS` (a name matches several sessions; it lists up to 5), `E-READ` (the history could not be read).
+
+### `sessions`
+
+Lists, starts, sends a turn to, or stops agent sessions on this host. The `verb` field picks the action.
+
+| `verb` | Fields | What it does |
+| --- | --- | --- |
+| `list` | `scope?`: `workspace` (default) or `host`. `query?`: text to match. `limit?`: 1–50, default 20. | Lists sessions, newest first. |
+| `start` | `prompt?`, `harness?`, `model?`, `effort?`, `serviceTier?`, `permissionMode?`, `placement?`, `cwd?`, `attachments?`, `workspaceId?` | Starts an agent session. It uses the caller's workspace and harness, and the host's session defaults, unless you override them. |
+| `send` | `sessionId`, `prompt`, `attachments?` | Sends a turn to a session. |
+| `stop` | `sessionId` | Interrupts a session's current turn. |
+
+- `placement` is `InPlace`, `NewWorktree { branch, baseRef }`, `ExistingWorktree { path }` or `ReviewCheckout { checkoutId }`.
+- `permissionMode` is `plan`, `supervised`, `auto-edits`, `auto` or `full-access`. A default mode never goes above the starting session's own mode.
+- Grant approvals apply. A session that an agent starts counts against that agent's limit on running sessions.
+- Errors: `E-SESSION-ACTION` (the action was refused; the message says why), `E-UNAVAILABLE`.
+
+### `search_history`
+
+Finds turns that contain every word of a query and returns one-line snippets with their turn numbers, newest first.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `query` | string | yes | Words to match, case-insensitive. Not a regular expression. |
+| `scope` | `session`, `workspace` or `host` | no | Default `session`: the caller's session, or the one `session` names. |
+| `session` | string | no | The session to search. |
+| `limit` | integer, 1–50 | no | Snippets to return. Default 20. |
+
+- It matches prompts, replies, steers, commands and their output, tool calls, file changes and plans.
+- It reads at most 2,000 turns and says when it stopped.
+- It skips earlier `search_history` and `read_history` calls, because they echo their own matches.
+
+### `read_history`
+
+Reads a session's turns as compact text: prompts, replies, commands with output tails, and file changes.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `session` | string | no | Default: the caller's session. |
+| `turns` | integer, 1–10 | no | How many turns. Default 2, or 1 with `turn`. |
+| `since` | integer, ≥ 1 | no | Start from this turn number, as `search_history` gives it. |
+| `turn` | string | no | A turn id, as `origins` gives it. Opens that turn in whichever session holds it, the caller's first. |
+
+The text is at most 16,000 characters.
+
+### `origins`
+
+Finds the agent sessions and turns on this host that wrote some lines or a commit.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | one of `path` or `commit` | A file, relative to the caller's checkout. |
+| `lines` | string | no | With `path`: `"10-24"` or `"12"`. Default: the whole file, at most 5,000 lines. |
+| `commit` | string | one of `path` or `commit` | A commit sha, 4–64 hex characters. |
+
+- The result lists each blame commit (short sha, subject, author, time, or `not committed`) with its lines.
+- Then it lists each session that wrote them: title, id, harness, session state, its lines, and its newest 5 turns with prompt and reply excerpts of 200 characters. It lists at most 10 sessions.
+- Lines a person wrote, or a session on another host wrote, have no origin.
+- Errors: `E-INPUT` (both or neither of `path` and `commit`, or a bad range), `E-NOT-FOUND`, `E-NOT-READY`.
+
+## Session tools
+
+### `wait_for_command`
+
+Waits until the session's background commands finish, so the agent does not poll them.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | no | The id of one background command. Default: all of them. |
+| `timeoutSeconds` | integer, 1–50 | no | Default 45. |
+
+It returns each finished command's exit and output tail, or what still runs at the timeout. The limit of 50 seconds stays under Codex's 60-second tool timeout. Call it again to keep waiting.
+
+### `notify`
+
+Sends the user a notification on the Desktop App and on linked devices.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `title` | string, 1–80 characters | yes | The notification's title. |
+| `body` | string, at most 400 characters | no | More detail. |
+| `requestId` | string | no | See [Retries and requestId](#retries-and-requestid). |
+
+- One notification per session every 30 seconds. A faster call fails with `E-RATE` and says when to try again.
+- If Polaris notified the user about this session in the last 30 seconds, for example for an approval or a question, the call is folded into that notification. The result says so.
+- It never changes the session state. Errors: `E-RATE`, `E-NOTIFY`, `E-SESSION`.
+
+### `request_secret`
+
+Asks the user for a secret in a private card and waits for the answer. The agent never sees the value. See [Give an agent a secret](/docs/approvals#give-an-agent-a-secret).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `label` | string, 1–80 characters | yes | The card's title. |
+| `reason` | string, 1–600 characters | yes | What the secret is for, and where to get it. |
+| `placeholder` | string, at most 80 characters | no | The input's placeholder. |
+| `timeoutSeconds` | integer, 10–3600 | no | How long to wait. Default 600. |
+| `delivery` | `file` | no | The only delivery today. |
+
+- **Saved**: the result gives the path of a file that the session's commands can read for 24 hours.
+- **Declined**, **timed out** or **cancelled**: the result says so, and nothing is saved.
+- Errors: `E-NO-TURN` (the session has no turn in flight), `E-SECRET`, `E-SESSION`.
+- Codex's timeout for Polaris tools is 3,660 seconds, so a request can wait the full hour.
+
+### `visualize`
+
+Shows an interactive visualization inline in the conversation. See [Visualizations](/docs/visualizations).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `title` | string, at most 120 characters | yes | The visualization's title. |
+| `html` | string, at most 128 KiB (UTF-8) | yes | A body fragment: no doctype, `<html>`, `<head>` or `<body>`. |
+| `replaces` | string | no | The id of an earlier visualization in this session, to revise it. |
+
+- The result is one text block with JSON: `{"id", "title", "bytes"}`. The daemon makes the id, `viz_<uuid>`, and keeps it across restarts.
+- Each problem is its own finding: `E-VISUAL-TOO-LARGE`, `E-VISUAL-EMPTY`, `E-VISUAL-TITLE`, `E-VISUAL-FULL-DOCUMENT`, `E-VISUAL-EXTERNAL-URL`, `E-VISUAL-NAVIGATION`, `E-VISUAL-VIEWPORT-UNITS`.
+- `E-VISUAL-REPLACES`: `replaces` names an id this session never got. `E-VISUAL-STORE`: the id could not be recorded.
+
+## Host and client settings
+
+### `settings`
+
+Lists, describes, reads or changes host and client settings. The `verb` field picks the action.
+
+| `verb` | Fields |
+| --- | --- |
+| `list` | `scope?`: `host` or `client` |
+| `describe` | `key`, `scope?` |
+| `get` | `key`, `scope?` |
+| `set` | `key`, `value`, `scope?`, `ifUnset?` |
+
+- The result is the setting or settings as JSON.
+- A change needs a grant approval for changing settings. Only the user can change a `userOnly` setting.
+- A client change needs a connected Desktop App, which offers Undo.
+- Errors: `NotGranted`, `E-SETTINGS`, `E-UNAVAILABLE`.
+
+## Profiles
+
+### `profile`
+
+Profiles a Node or Bun command, restarts a process that Polaris launched, attaches to a registered Node process, or reads a recording. Give exactly one of `command`, `process`, `attach` or `id`.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `command` | string array, 1–128 items, each at most 8,192 characters | one of four | An argv to run in the checkout. |
+| `waitSeconds` | integer, 1–120 | no | With `command` only. Default 30. It does not stop a long-running command. |
+| `process` | integer, ≥ 1 | one of four | The pid of a process Polaris's Profiles service launched, to restart under the profiler. |
+| `attach` | integer, ≥ 1 | one of four | The pid of a registered Node process. Needs the user's approval. |
+| `seconds` | integer, 1–30 | no | With `attach` only. Default 5. |
+| `id` | string | one of four | A recording to read. |
+
+- A finished recording returns a summary in text and `structuredContent`. A recording still in progress returns its status. The artifact is final when the process exits.
+- Unregistered processes are refused. The profiler opens no network port.
+- Errors: `E-INPUT`, `E-PROFILE-UNAVAILABLE`, and the Profiles service's own codes.
+
+## Data
+
+The data tools work on the data sources of the caller's checkout. They take no path and no connection URL. See [Data, Traces and Requests](/docs/data-traces-requests).
+
+- Results have aligned text and `structuredContent`. Each is capped at 16,000 characters by dropping whole rows from the end.
+- Polaris removes passwords and credential syntax from every result.
+- **Remote sources need the user's approval.** The call waits up to 55 seconds for it. If the user has not answered, the result is `{ pending: true, approvalId }`: call again after they answer. If the approval comes too late to run inside the 60-second budget, the result says it is approved and asks for a new call.
+
+| Code | Meaning |
+| --- | --- |
+| `E-DATA-UNKNOWN-SOURCE` | No data source by that name in this checkout. |
+| `E-DATA-UNREACHABLE` | The connection failed: refused, DNS or authentication. |
+| `E-DATA-DENIED` | The user denied the approval. Do not retry; ask the user. |
+| `E-DATA-READ-ONLY` | The database refused a write, or MySQL's allowlist refused a statement. |
+| `E-DATA-TIMEOUT` | The 30-second statement timeout fired. |
+| `E-DATA-SQL` | Any other database error, including more than one statement. |
+| `E-DATA-CANCELLED` | The query was cancelled. |
+
+### `data_sources`
+
+Lists the checkout's data sources by name, without credentials. It takes no input. Call it before `describe` or `query`.
+
+### `describe`
+
+Describes the schemas of a source, or a table's columns, indexes and constraints.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `source` | string | yes | A name from `data_sources`. |
+| `table` | string | no | The table to describe. |
+| `sample` | integer, 0–20 | no | Sample rows, read through the logged read-only path. |
+
+### `query`
+
+Runs one SQL statement in a read-only transaction.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `source` | string | yes | A name from `data_sources`. |
+| `sql` | string | yes | One statement. |
+| `params` | array | no | Bound parameters: null, boolean, string, number, or a tagged value (`Bytes`, `BigInt`, `Numeric`, `Json`, `Timestamp`). |
+| `limit` | integer, 1–200 | no | Default 200. |
+
+- The statement timeout is 30 seconds. Polaris records each query in the Query Log.
+- MySQL `SHOW`, `DESCRIBE` and `EXPLAIN` are refused. Use `describe` for metadata.
+
+### `execute`
+
+Previews one SQL write in a rolled-back transaction, then asks the user before it commits.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `source` | string | yes | A name from `data_sources`. |
+| `sql` | string, at most 32,000 characters | yes | One write statement. |
+| `params` | array, at most 10,000 items | no | As for `query`. |
+| `reason` | string, 1–4,000 characters | yes | Why, shown to the user. |
+| `requestId` | string | no | Reuse it with the same arguments to get the same approval or receipt, also after the turn ends. |
+
+- The result is `queryId`, the affected row count and `elapsedMs`.
+- A remote source also needs a remembered read approval and writes allowed. Otherwise the call fails with `E-DATA-DENIED` without asking.
+
+## Trace tools
+
+The trace tools read the traces that the caller's checkout sent to the host, through the host's trace store. They take no session or path.
+
+- `scope: "self"` reads Polaris's own traces instead, only while Developer Mode is on.
+- Trace ids are 8–32 lowercase hex characters, and span ids 8–16. A unique prefix of at least 8 characters works.
+- Windows go back at most a week (10,080 minutes), the store's retention.
+- Text results are capped at 16,000 characters. The text names what it folded or left out.
+
+| Code | Meaning |
+| --- | --- |
+| `E-TRACE-UNAVAILABLE` | Traces is not connected on this host, or `scope: "self"` without Developer Mode. |
+| `E-TRACE-NONE` | Nothing has reached the receiver for this checkout. The fix names the endpoint. |
+| `E-TRACE-NOT-FOUND` | No trace or span by that id in this checkout. |
+| `E-TRACE-AMBIGUOUS` | An id prefix matches more than one trace. |
+
+### `traces`
+
+Lists the checkout's traces, newest first.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `turn` | integer ≥ 1, `current` or `all` | no | Default `current`. |
+| `route` | string, at most 256 characters | no | A glob on the root route. |
+| `service` | string | no | Service name. |
+| `status` | `error` or `ok` | no | |
+| `minMs` | number, ≥ 0 | no | Minimum duration. |
+| `attributes` | up to 5 `{ key, value }` | no | A trace matches when one of its spans, among the newest 20,000, has them all. |
+| `limit` | integer, 1–50 | no | Default 20. |
+| `scope` | `checkout` or `self` | no | |
+
+### `trace`
+
+Summarises one trace as a tree, with errors, the critical path and repeated siblings collapsed.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | string | yes | Trace id or unique prefix. |
+| `focus` | `slow`, `errors` or `all` | no | Default `slow`. A span is slow with five earlier samples, over 20 ms and over three times their median. |
+| `scope` | `checkout` or `self` | no | |
+
+### `span`
+
+Reads one span in full: grouped attributes, events, the exception stack, the newest 20 logs, links and the code location. A database span names a matching data source; reading it never connects to the database.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `trace` | string | yes | Trace id or prefix. |
+| `span` | string | yes | Span id or prefix. |
+| `scope` | `checkout` or `self` | no | |
+
+### `trace_stats`
+
+Counts spans by name, service or both: count, errors, p50, p95 and max ms, the latest start, and an example trace and span.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `sinceMinutes` | integer, 1–10,080 | no | Default 60. |
+| `name` | string, at most 256 characters | no | Case-insensitive substring. |
+| `service` | string | no | |
+| `status` | `error` or `ok` | no | |
+| `attributes` | up to 5 `{ key, value }` | no | Equalities on span attributes. |
+| `by` | `name`, `service` or `both` | no | Default `both`. |
+| `byAttribute` | string | no | Group by one attribute's value. Alone unless `by` is given. |
+| `sort` | `count`, `errors` or `slow` | no | Default `count`. `slow` sorts by p95. |
+| `limit` | integer, 1–100 | no | Groups. Default 20. |
+| `scope` | `checkout` or `self` | no | |
+
+It reads at most the newest 20,000 matching spans.
+
+### `trace_errors`
+
+Groups error spans by fingerprint: the message's first line with ids, numbers, quoted text, paths and URLs replaced.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `sinceMinutes` | integer, 1–10,080 | no | Default 60. |
+| `name` | string, at most 256 characters | no | Case-insensitive substring. |
+| `service` | string | no | |
+| `limit` | integer, 1–100 | no | Fingerprints. Default 20. |
+| `scope` | `checkout` or `self` | no | |
+
+Each fingerprint has one raw example, its count, first and last seen, services, top span names, and the newest trace and span. It reads at most the newest 20,000 error spans.
+
+### `trace_capture`
+
+Blocks for a window, then returns every span that started in it, across all services, grouped by trace as trees.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `seconds` | integer, 1–300 | no | Default 30. Under Codex, stay below 50. |
+| `until` | string, 1–256 characters | no | Returns early once a span whose name contains this text has ended. |
+| `scope` | `checkout` or `self` | no | |
+
+It returns at most 500 spans. In Polaris's own traces, a Desktop App user action is a `polaris.action.<id>` root.
+
+### `trace_compare`
+
+Compares span groups (name and service) between two sides, `a` and `b`: count, error rate and p95. It lists groups that appeared, disappeared or changed by 10% or more, largest change first.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `a`, `b` | `{ sinceMinutes?, untilMinutes?, version? }` | no | A window in minutes ago (default the last 60), and/or a `service.version`. With a version, `sinceMinutes` defaults to a week. Without `a`, `b` is compared with the window of the same length just before it. |
+| `name` | string, at most 256 characters | no | Substring filter. |
+| `service` | string | no | |
+| `attributes` | up to 5 `{ key, value }` | no | |
+| `limit` | integer, 1–100 | no | Changes. Default 20. |
+| `scope` | `checkout` or `self` | no | |
+
+Counts compare as each side's share of spans, so windows of different lengths compare. Each side reads at most the newest 20,000 matching spans.
+
+### `compare`
+
+Compares route p50 and p95 timings, counts and the slowest new spans between two turns or two traces.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `a` | selector | no | Default `Baseline`: the earlier retained turns. |
+| `b` | selector | yes | |
+
+A selector is `{ _tag: "Turn", turnId }`, `{ _tag: "Turns", firstTurnId, lastTurnId }`, `{ _tag: "Trace", traceId }` or `{ _tag: "Baseline" }`. Fewer than three samples on either side means no baseline.
+
+## Requests
+
+### `send_request`
+
+Sends one HTTP request and returns the status, headers, body and the `traceId` of what it caused. Give a saved request or an inline one.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `file` | string | saved request | A `.http` file, relative to the checkout. |
+| `name` | string | saved request | The request's name in `file`. |
+| `method` | `GET`, `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` or `DELETE` | inline request | |
+| `url` | string | inline request | An absolute URL. `{{variables}}` resolve. |
+| `headers` | object of strings | no | Inline only. |
+| `body` | string | no | Inline only. |
+| `environment` | string | no | The `http-client.env.json` environment for `{{variables}}`. |
+| `requestId` | string | no | Reuse it with the same input to read a result you did not see. |
+
+- The result shows the first 16,000 characters of the body. Secret values are masked.
+- Polaris adds a `traceparent` header, so an instrumented server's spans join the returned trace.
+- Local servers get the request directly. A remote origin needs the user's approval. A pending result, `{ pending: true, approvalId, origin }`, means call again with the same input after they answer.
+- The send times out after 30 seconds.
+- Errors: `E-INPUT`, `E-ORIGIN-DENIED`, `E-SEND-REFUSED` (nothing listening), `E-SEND-TIMEOUT`, `E-SEND-FAILED`.
+
+## Exposure
+
+### `exposure`
+
+Lists what anyone can reach without signing in, for each service of the caller's checkout, and can probe one service's routes live. See [Exposure](/docs/exposure).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `service` | string | no | A service's id, such as `apps/api`. Without it, every service. |
+| `probe` | boolean | no | With `service`: send one GET without signing in to each of its read routes. |
+| `environment` | string | no | The `http-client.env.json` environment that holds the service's origin. |
+
+- Each service line gives its id, name, kind, frameworks and origin. Each route gives its method and path, whether the code requires sign-in (`required`, `public` or `unclear`) with the reason, and its handler as `file:line`.
+- A service's origin is its `<name>.origin` variable in the Requests environment, such as `api.origin`. Without one, Polaris infers `http://localhost:<port>`.
+- A probe never sends a write. Each route records one outcome: `open`, `sign-in`, `not-found`, `error` or `unreachable`. Probes go through Requests, so each one is in the Send Log with its trace.
+- A local server is probed directly. A remote origin needs the user's approval. A pending result, `{ pending: true, approvalId, origin }`, means call again with the same input after they answer.
+- A service whose scan stopped early says why its routes may be incomplete.
+- Errors: `E-INPUT` (`probe` without `service`), `E-NOT-FOUND` (no service by that id; the fix lists the ids), `E-NOT-READY`.
+
+## Vulnerabilities
+
+The vulnerability tools act on the caller's workspace, across all of its agent sessions and branches. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+
+- A vulnerability id is `V-<n>`, and a sweep id is `S-<n>`.
+- Severity is `critical`, `high`, `medium` or `low`. Critical means anyone, without signing in, takes control. Low means a hardening gap.
+- Without a `requestId`, a call repeats an identical one only inside the same sweep. The same scope or the same flaw in a later sweep acts again.
+- Each tool fails with `E-NOT-READY` when the host does not run Vulnerabilities, and `E-STORE` when a record could not be saved or read back.
+
+| Code | Meaning |
+| --- | --- |
+| `E-NO-SWEEP` | The session has no sweep running. Call `sweep_start` first. |
+| `E-SWEEP-RUNNING` | The session's sweep is still running. Finish it first. |
+| `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works. `sweep_start` closes it and starts a new one. |
+| `E-UNKNOWN` | No vulnerability or sweep by that id in this workspace. |
+| `E-NOT-OPEN` | The action needs an open vulnerability. |
+| `E-EMPTY` | An update with nothing to change. |
+| `E-CONTRADICTION` | `noLongerFinds` names a vulnerability that this sweep found. |
+| `E-FIXED`, `E-USER-ONLY` | A merge would reopen a fixed vulnerability that no later sweep found, or would undo the user's dismissal. |
+| `E-MERGED`, `E-SAME` | The vulnerability was already merged, or merges into itself. |
+| `E-SWEEP-INDEPENDENT` | Paired sweeps of a running review task found it. See [Paired sweeps](#paired-sweeps). |
+| `E-TOO-LARGE` | The workspace's list would grow past what Polaris keeps. |
+| `E-IMPORT` | The report could not be read or imported. |
+
+### `sweep_start`
+
+Starts a sweep: the agent's security pass over one part of the workspace. One sweep runs per session.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `scope` | string, 1–500 characters | yes | The part of the workspace, such as `apps/api` or `the auth routes`. |
+| `requestId` | string | no | See [Retries and requestId](#retries-and-requestid). |
+
+The result gives the sweep's id and the workspace's open vulnerabilities, at most 30, so the agent re-checks the ones in its scope instead of recording them twice.
+
+### `vulnerability_record`
+
+Records one flaw in the running sweep.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `title` | string, 1–200 characters | yes | |
+| `severity` | `critical`, `high`, `medium` or `low` | yes | |
+| `locations` | 1–20 locations | yes | Code: `{ path, startLine?, endLine? }`, with `path` relative to the workspace. A running service: `{ service, route? }`, such as `{ "service": "api", "route": "POST /login" }`. |
+| `description` | string, 1–8,000 characters | yes | |
+| `attackScenario` | string, 1–8,000 characters | yes | Who does what, and what they get. |
+| `suggestedFix` | string, 1–8,000 characters | no | |
+| `proof` | up to 10 proofs | no | A failing test `{ test, name? }`, a reproduction `{ command, output }` or a transcript excerpt `{ transcript }`. With proof the vulnerability is Proved; without, it is Reasoned. |
+| `cwe` | string | no | Such as `CWE-89`. |
+| `code` | string, 1–8,000 characters | no | The flagged code, verbatim. A later record of the same flaw matches it under another title. |
+| `known` | vulnerability id | no | The vulnerability this is, when the agent found it again. |
+| `requestId` | string | no | |
+
+- Polaris matches the record against the workspace's vulnerabilities. A match answers the existing id and credits this sweep, with its own severity beside the others.
+- A dismissed match stays dismissed. A fixed match reopens only when this sweep started after the sweep that confirmed its fix; otherwise the result says to record it again in a new sweep.
+
+### `vulnerability_update`
+
+Adds to a recorded vulnerability, or merges it into another.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | vulnerability id | yes | |
+| `proof` | up to 10 proofs | no | As for `vulnerability_record`. |
+| `suggestedFix` | string, 1–8,000 characters | no | |
+| `fix` | `{ commit?, note? }` | no | This session fixed it. `commit` is 7–64 hex characters. |
+| `proposeDismissal` | `{ reason, note }` | no | `reason` is `false-positive`, `wont-fix`, `used-in-tests` or `mitigated`. |
+| `commits` | up to 10 commit shas | no | Commits to link. |
+| `duplicateOf` | vulnerability id | no | Merges `id` into this one. Give it with `id` alone. |
+| `requestId` | string | no | |
+
+- A fix never makes a vulnerability Fixed. It stays open until a later sweep, on a different harness or model, no longer finds it.
+- Only the user dismisses. A proposal waits for the user, and the vulnerability stays open until then.
+- `duplicateOf` with any other field fails with `E-INPUT`.
+
+### `sweep_finish`
+
+Ends the running sweep and records its coverage.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `clean` | up to 200 strings | yes | What the agent checked and found nothing in: paths, services or areas. |
+| `notChecked` | up to 200 strings | yes | What in the scope it did not check. |
+| `noLongerFinds` | up to 200 vulnerability ids | no | Earlier open vulnerabilities in the scope that it looked for and no longer finds. |
+| `requestId` | string | no | |
+
+For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's.
+
+### `vulnerabilities`
+
+Reads the workspace's vulnerabilities, ranked by severity, then Proved before Reasoned, then the newest five sweeps.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `status` | `open`, `fixed`, `dismissed` or `all` | no | Default `open`. |
+| `path` | string | no | Keeps those with a location that contains it. |
+| `id` | vulnerability id | no | Opens one in full: description, attack scenario, evidence, fixes and who found it. |
+| `sweep` | sweep id | no | Opens one sweep's coverage. |
+| `limit` | integer, 1–100 | no | Default 30. |
+
+### `vulnerabilities_import`
+
+Imports a scanner's report as a finished sweep.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | yes | A SARIF 2.1.0 file, a Codex Security `findings.json`, or a Codex Security scan directory. Relative to the caller's working directory. |
+| `requestId` | string | no | |
+
+- The path must be in the workspace, the caller's working directory or the Codex Security scans.
+- Results that are already recorded are credited, not duplicated. Importing the same report again changes nothing.
+- Suppressions in the report become dismissal proposals for the user.
+- An imported sweep never makes a vulnerability Fixed.
+
+## Constellation lead tools
+
+A plain session has these tools too, so it can start a constellation with `plan`. Task ids are short, such as `A1`, and use only letters, digits, `-` and `_`. See [Constellations](/docs/constellations).
+
+- Every success returns a short summary, `Revision:` and `Next:`.
+- A worker placement is `{ host, selection?, base?, branch?, worktree? }` for a new worker, or `{ session }` for an existing one. `selection` is `{ harness?, model?, effort?, serviceTier? }`.
+- Edits and cancels need the current **task revision**. Reviews need the latest **attempt revision**. Read both with `status`.
+
+### `plan`
+
+Starts a constellation, and adds, edits or cancels tasks in one batch.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `operations` | array | yes | `Add { task }`, `Edit { taskId, revision, task }` or `Cancel { taskId, revision }`. Pass `[]` with `start`. |
+| `start` | `{ name, workspaceId, settings? }` | no | Starts the constellation. |
+| `resources` | array of `{ hostId, name, capacity, holdLimitMs? }` | no | Leases the tasks share. `capacity` ≥ 1. |
+| `requestId` | string | no | |
+
+- A task has `id`, `title`, `kind` (`task` or `gate`) and `brief`. Optional fields: `deps`, `area`, `criteria`, `group`, `parent`, `suggested` (a selection), `inspect { accept? }`, `loop` and `sweep`.
+- `loop { until, cap }` makes a parent a loop. See [Loops in a plan](#loops-in-a-plan).
+- `sweep { _tag: "Paired", scope, pairs }` makes a task a review that runs paired sweeps. See [Paired sweeps](#paired-sweeps).
+- An edit changes only the fields it gives. `null` or `[]` clears a field.
+- A task id with other characters fails with `E-TASK-ID`.
+
+### `dispatch`
+
+Starts workers on named tasks, or on all ready tasks.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `tasks` | array of `{ taskId, worker }` | no | Tasks and their placements. |
+| `defaultWorker` | placement | no | Dispatches every ready task to this placement. |
+| `requestId` | string | no | |
+
+### `review`
+
+Reviews a task's latest claim.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | yes | Short task id or worker session name. |
+| `revision` | integer | yes | The attempt revision from `status`. |
+| `action` | object | yes | One of the actions below. |
+| `requestId` | string | no | |
+
+| `action._tag` | Fields | What it does |
+| --- | --- | --- |
+| `Accept` | `mergedHead`, `receipts` | Merges the exact claimed head into the lead's branch. Refused on conflicts or a dirty checkout. |
+| `SendBack` | `reason`, `worker`, `mergeConflictBase?` | Starts a new attempt with this feedback and placement. |
+| `Stop` | `reason` | Stops the task. |
+| `HandUp` | `reason?` | Hands the claim to the user for review. |
+
+A receipt is `Verified { label, item }`, pointing to a tool call, or `Reported { label, text, command?, exitCode? }`. The lead cannot approve: only the user grants approval.
+
+### `answer`
+
+Answers a worker's question, or accepts or declines a proposal.
+
+| `action._tag` | Fields |
+| --- | --- |
+| `Question` | `task`, `questionId`, `text` |
+| `Proposal` | `proposalId`, `accept`, `reason` |
+
+Questions addressed to the user stay with the user. Also takes `requestId`.
+
+### `message` (lead)
+
+Steers one worker, or sends a note to all of them.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `to` | string | yes | Short task id, worker session name, or `all`. |
+| `text` | string | yes | The message. |
+| `requestId` | string | no | |
+
+A worker's `message` takes `to` as a peer's short task id only.
+
+### `set_state`
+
+Changes the constellation's state. Also takes `requestId`.
+
+| `action._tag` | Fields |
+| --- | --- |
+| `Pause`, `Resume`, `Complete`, `Archive` | none |
+| `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
+
+### `loop`
+
+Acts on a loop by its task id. See [Loops](/docs/loops).
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | yes | The loop's task id. |
+| `action` | object | yes | One of the actions below. |
+| `requestId` | string | no | |
+
+| `action._tag` | Fields | What it does |
+| --- | --- | --- |
+| `End` | `reason?` | Stops the loop from starting more rounds. |
+| `RaiseCap` | `cap` | Lets a capped loop run more rounds. The new cap must be higher. |
+| `Recheck` | none | Reads the exit condition again after a check that did not run. |
+| `HandUp` | `reason?` | Gives a stopped loop to the user. |
+
+Errors: `E-LOOP-UNKNOWN` (the task is not a loop), `E-LOOP-STATE` (the loop's state does not allow the action), `E-LOOP-CAP` (the cap is not higher), `E-LOOP-RUN` (an earlier run of the check is not confirmed ended).
+
+### Loops in a plan
+
+A loop is a parent whose children run again, round after round, until its exit condition holds or it reaches its round cap. Each round gives the children new attempts. The daemon checks the exit condition after each round.
+
+| `until._tag` | Fields | Holds when |
+| --- | --- | --- |
+| `Command` | `command` | The command exits 0 in the loop's checkout. |
+| `Count` | `of: { _tag: "OpenVulnerabilities", severity }`, `atMost` | The workspace's open vulnerabilities at that severity number at most `atMost`. |
+| `Checks` | none | Every check on the round's claims passes, and there is at least one. |
+
+`cap` is the number of rounds, at least 1. A loop's status is `running`, `exited`, `capped`, `unchecked` or `ended`. Tasks you add under a started loop are that round's fix tasks.
+
+| Code | Meaning |
+| --- | --- |
+| `E-LOOP-EMPTY` | The loop has no tasks. Add its children in the same plan. |
+| `E-LOOP-NESTED` | A loop sits inside another loop. Keep one loop per subtree. |
+| `E-LOOP-STARTED` | The parent's tasks already started. Declare or change a loop before its children start; after that, use `loop`. |
+| `E-LOOP-MOVE` | A task moves into or out of a loop after its rounds began. |
+| `E-LOOP-CLOSED` | The loop is not running, so it takes no new tasks. Raise its cap or recheck it first, or add the task outside it. |
+
+### `read_worker`
+
+Reads a worker's recent turns as compact text.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | yes | Short task id or worker session name. |
+| `turns` | integer, 1–10 | no | Default 2. |
+| `since` | integer, ≥ 1 | no | Page back from this turn number. |
+
+The text is at most 16,000 characters. It reads workers on the lead's host only. A worker on another host is `E-NOT-HERE`.
+
+### `status`
+
+Reads the graph as a tree, with claims, questions and ready tasks. Leads and workers both have it.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | no | That task and its subtree. An unknown id is `E-TASK-UNKNOWN`. |
+| `openOnly` | boolean | no | Hides done and canceled tasks. |
+| `since` | integer, ≥ 0 | no | A graph revision: one line per later event, then where things stand. |
+| `json` | boolean | no | Adds JSON: `tasks`, one entry per shown task with its state, revision and latest attempt (the attempt revision for review, the claim's head, branch, checks and `notDone`, and the inspection verdict), then the graph with each task's latest attempt and the one it follows. |
+
+Do not poll `status`: updates arrive as new turns.
+
+### `logbook_read`
+
+Reads a task's logbook: attempts, questions and answers, messages, claims, reviews and notes.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | no | Without it, every task's logbook, which only the lead may read. A worker names a task. |
+| `since` | integer | no | The cursor from an earlier read. |
+
+The result ends with the cursor for the next read. A worker reads its own task's logbook and those of the tasks it depends on.
+
+### `logbook_note`
+
+Writes a note on a task's logbook. A note is a record only and wakes no one.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | lead only | The task to note on. A worker's note goes on its own task. |
+| `text` | string | yes | The note. |
+| `requestId` | string | no | |
+
+A worker on a host other than the constellation's gets `E-NOT-HERE` from both logbook tools.
+
+## Constellation worker tools
+
+A worker's tools act on its own attempt. Each takes an optional `requestId`. A worker also has `message`, `status`, `logbook_read` and `logbook_note`, described above.
+
+### `block`
+
+Pauses the attempt until other tasks are accepted.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `on` | string array | yes | Task ids to wait for. `[]` waits for the lead. |
+| `reason` | string | yes | Why. The lead sees it. |
+
+Use `ask` for a decision or an answer.
+
+### `progress`
+
+Records a progress note, shown in the app.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `note` | string | yes | The note. |
+| `completed` | integer or null | no | Items done. |
+| `total` | integer or null | no | Items in all. |
+
+### `waiting_on`
+
+Says the attempt waits on background work before the worker ends its turn, so Polaris does not nudge it.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `what` | string | yes | What it waits on. |
+| `minutes` | integer, 1–60 | yes | About how long. |
+
+It clears when the next turn starts or the worker claims. If no turn starts by then, Polaris nudges the worker.
+
+### `ask`
+
+Asks the lead or the user a question.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `question` | `{ id, to, text, blocking }` | yes | `to` is `lead` or `user`. |
+
+### `claim`
+
+Submits the work for review.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `claim` | object | yes | `branch`, `head`, `commits`, `receipts`, `notDone`, `followups`, `questions`, `outsideArea` (`{ path, reason }`), `decisions`, `summary`. |
+
+In review, a worker can claim a new clean head on the same attempt. The new claim replaces the earlier one and needs a fresh review.
+
+### `propose`
+
+Proposes a new task for the lead to accept or decline.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | task definition | yes | As in `plan`'s `Add`. |
+
+## Paired sweeps
+
+Paired sweeps are sweeps of one scope by two or more agents, each on its own harness and model, and unaware of the others. They run as the workers of one review task in a constellation, so you can compare what each one found. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+
+The lead declares the review task in `plan` with `sweep`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `scope` | string, 1–500 characters | What every pair sweeps. |
+| `pairs` | 2–8 `{ harness, model, effort?, scope? }` | One worker per pair. A pair's `scope` is its part of the whole, when the task splits it. |
+
+Polaris declares one worker task per pair under the review task. Their parent, harness and model are fixed.
+
+| Code | Tool | Meaning |
+| --- | --- | --- |
+| `E-SWEEP-PAIR` | `plan` | A task is declared as a pair's worker task, or an edit changes a worker task's parent, harness or model. Only Polaris declares them. |
+| `E-SWEEP-GATE` | `plan` | A gate cannot run paired sweeps. |
+| `E-SWEEP-PAIRS` | `plan` | Fewer than 2 or more than 8 pairs. For one agent, declare an ordinary task. |
+| `E-SWEEP-CHILD` | `plan` | A task is nested under the review task. Its children are its pairs' worker tasks only. |
+| `E-SWEEP-INDEPENDENT` | `plan` | A pair's worker task would depend on another pair of the same review task. |
+| `E-SWEEP-WORKTREE` | `dispatch` | Two pairs would share a worktree, branch or session. Dispatch them without one, or give each its own. |
+
+While the review task runs, a pair's worker works alone. It sees nothing that only its sibling pairs found, and these calls are refused or narrowed:
+
+| Tool | What the worker gets |
+| --- | --- |
+| `vulnerabilities`, `sweep_start`, `vulnerability_record` | Only what it may see. Records only a sibling pair found are left out. |
+| `vulnerability_update` | `E-SWEEP-INDEPENDENT` on a vulnerability that another pair found alone, and on any merge of one that the running pairs found. |
+| `search_history`, `read_history`, `sessions list` | Its own session and its pair's earlier ones. Naming another session is `E-SWEEP-INDEPENDENT`. |
+| `sessions start`, `send`, `stop` | Refused with `E-SESSION-ACTION`: it cannot start, message or stop another session. |
+| `origins` | Counts the other sessions that wrote the lines, without their turns. |
+| `query`, `describe` on the daemon's own databases | `E-DATA-DENIED`. |
+| `scope: "self"` on the trace tools | `E-TRACE-UNAVAILABLE`. |
+| `daemon_logs`, `desktop_view` | `E-SWEEP-INDEPENDENT`. |
+
+Everything opens again when the review task settles.
+
+## Inspector
+
+### `verdict`
+
+An inspector's only tool. It records one verdict on the claim the inspector was started for.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `verdict` | `approve` or `send_back` | yes | `approve` passes the claim on. `send_back` returns it to the worker. |
+| `reason` | string | yes | For `send_back`, what must change. |
+
+A verdict on a claim that was replaced or already reviewed is refused. Codex runs `verdict` without asking.
+
+## Developer Mode tools
+
+These tools exist only while Developer Mode is on. A call made while it is off fails with `E-DEVELOPER-MODE`. A failed read is `E-INSPECTION`.
+
+### `daemon_logs`
+
+Reads recent lines from this host's daemon service logs.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `lines` | integer, 1–200 | no | Default 50. |
+| `stream` | `stdout` or `stderr` | no | Default `stdout`. |
+
+It reads at most the last 64 KiB and returns at most 12,000 characters, with credentials scrubbed.
+
+### `desktop_view`
+
+Reads a fresh snapshot of the connected Desktop App: window ids, titles, focus and bounds, and the visible text and controls. It takes no input.
+
+- It leaves out input values, drafts and hidden elements.
+- With several Desktop Apps, it reads the one that connected last.
+- The read expires after five seconds. The result is at most 16,000 characters.
+
+## Other tool servers
+
+Claude Code, Codex and ACP sessions also get up to three more MCP servers from the daemon. A read-only session gets none of them.
+
+| Server | What it does |
+| --- | --- |
+| `polaris_browser` | Drives a browser: open a page, snapshot it, click, type, read and take screenshots. |
+| `polaris_simulator` | Drives a phone simulator: launch apps, tap, swipe, type and take screenshots. |
+| `polaris_desktop` | Computer use on the host's native apps, through their accessibility trees. The user approves each app. |
+
+See [Browser, Simulator and Terminal](/docs/browser-simulator-terminal).
+
+## Related pages
+
+- [What your agent can do in Polaris](/docs/agent-tools)
+- [CLI reference](/docs/cli)
+- [Constellations](/docs/constellations)
+- [Data, Traces and Requests](/docs/data-traces-requests)
+- [Vulnerabilities and sweeps](/docs/vulnerabilities)
+- [Exposure](/docs/exposure)
+- [Loops](/docs/loops)
+- [Visualizations](/docs/visualizations)
+- [Approvals and Needs You](/docs/approvals)

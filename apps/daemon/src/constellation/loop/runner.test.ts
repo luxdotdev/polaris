@@ -22,6 +22,7 @@ import { acceptOf, claimOf, dispatchOf, F, firstRound, L, mapFix } from "./loop.
 import { loopOf, roundBasis } from "./model.ts";
 import { liveLoopProcessHost, type LoopProcessHost, startedOf } from "./process.ts";
 import { LoopRunner, loopRunnerLayer } from "./runner.ts";
+import { endOf, KILLED, lf, runUntil, shell } from "./shell.testing.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-run-")));
 
@@ -86,10 +87,15 @@ const settled = Effect.fnUntraced(function* (test: (loop: Loop) => boolean) {
 test("a complete Round's command runs once and its reading starts the next Round", async () => {
   const log = join(dir, "runs");
 
+  const command = shell(
+    `echo run >> ${log}; echo "31 errors"; exit 1`,
+    `echo run>>${log}&echo 31 errors&exit 1`
+  );
+
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(`echo run >> ${log}; echo "31 errors"; exit 1`, "auto");
+        yield* seed(command, "auto");
         const runner = yield* LoopRunner;
 
         // Every graph event refreshes: a second one while the command runs starts nothing.
@@ -101,7 +107,7 @@ test("a complete Round's command runs once and its reading starts the next Round
 
         expect(after.rounds[0]).toMatchObject({
           reading: {
-            command: `echo run >> ${log}; echo "31 errors"; exit 1`,
+            command,
             exitCode: 1,
             count: 31,
           },
@@ -111,7 +117,7 @@ test("a complete Round's command runs once and its reading starts the next Round
         // Round 2 has no accepted Attempt yet, so nothing is due and nothing runs again.
         yield* runner.refresh(CID);
         yield* Effect.promise(() => Bun.sleep(50));
-        expect(readFileSync(log, "utf8")).toBe("run\n");
+        expect(lf(readFileSync(log, "utf8"))).toBe("run\n");
       }).pipe(Effect.provide(world()))
     )
   );
@@ -179,7 +185,7 @@ test("a fix Task accepted while the command runs: that run is discarded and the 
   const log = join(dir, "fenced-runs");
   const go = join(dir, "fenced-go");
   // Each run says it started, waits to be let go, and passes.
-  const command = `echo run >> ${log}; while [ ! -f ${go} ]; do sleep 0.02; done; exit 0`;
+  const command = runUntil(log, go);
 
   await Effect.runPromise(
     Effect.scoped(
@@ -203,7 +209,7 @@ test("a fix Task accepted while the command runs: that run is discarded and the 
         yield* settled((l) => l.status === "exited");
 
         // The first run passed on the checkout as it was before the fix Task merged.
-        expect(readFileSync(log, "utf8")).toBe("run\nrun\n");
+        expect(lf(readFileSync(log, "utf8"))).toBe("run\nrun\n");
       }).pipe(Effect.provide(world()))
     )
   );
@@ -303,7 +309,7 @@ const settlements = Effect.gen(function* () {
 const killed = async (orphan: ReturnType<typeof leftBehind>) => {
   const ended = await Promise.race([orphan.exited, Bun.sleep(2000).then(() => "alive")]);
 
-  return ended === "alive" ? "alive" : orphan.signalCode;
+  return ended === "alive" ? "alive" : endOf(orphan);
 };
 
 test("a run an earlier Daemon left behind is killed before the unread Round is checked again", async () => {
@@ -327,7 +333,7 @@ test("a run an earlier Daemon left behind is killed before the unread Round is c
       )
     );
 
-    expect(await killed(orphan)).toBe("SIGKILL");
+    expect(await killed(orphan)).toBe(KILLED);
   } finally {
     orphan.kill("SIGKILL");
   }
@@ -398,7 +404,7 @@ test("an earlier run that can't be read stays recorded: a recheck waits, and a l
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          yield* seed(`echo run >> ${log}`, "auto");
+          yield* seed(shell(`echo run >> ${log}`, `echo run>>${log}`), "auto");
           yield* recorded(orphan.pid);
           const runner = yield* LoopRunner;
 
@@ -433,7 +439,7 @@ test("an earlier run that can't be read stays recorded: a recheck waits, and a l
       )
     );
 
-    expect(await killed(orphan)).toBe("SIGKILL");
+    expect(await killed(orphan)).toBe(KILLED);
     // The command ran once, after the earlier run was confirmed ended.
     expect((await Bun.file(log).text()).trim().split("\n")).toEqual(["run"]);
   } finally {
@@ -512,7 +518,7 @@ test.each([
       )
     );
 
-    expect(await killed(orphan)).toBe("SIGKILL");
+    expect(await killed(orphan)).toBe(KILLED);
   } finally {
     orphan.kill("SIGKILL");
   }
@@ -525,7 +531,7 @@ test("a Loop ended while its check runs: the run finishes unread and is settled"
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(`echo run >> ${log}; while [ ! -f ${go} ]; do sleep 0.02; done`, "auto");
+        yield* seed(runUntil(log, go), "auto");
         const runner = yield* LoopRunner;
 
         yield* runner.refresh(CID);

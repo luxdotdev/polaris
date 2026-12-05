@@ -1,0 +1,106 @@
+import { ReviewFindings } from "../../components/docs/diagrams/review-findings";
+
+An agent can change thirty files in ten minutes. If you read them from the top, the one line that matters can hide in file 24. Review starts from the other end: it shows the places most likely to be wrong first. Then you send the agent back, or accept the change.
+
+Review (<Kbd>⌘2</Kbd>) is where you judge a change before you accept it. The change can be the work of an agent session or an open pull request on GitHub. For each change, a Risk Summary ranks the places that most need your attention.
+
+## Review a change from start to end
+
+1. Read the **Overview** tab: your prompts, and the Walkthrough of what changed and why.
+2. Read the risk findings, from the most severe.
+3. Open the files around the findings in the **Files** tab.
+4. If you need to run the change, open a review checkout.
+5. Comment on the lines that are wrong and send the comments to the agent. If nothing is wrong, accept the change.
+
+## What waits in the review queue
+
+The queue on the left lists the changes that wait for your review, in these groups:
+
+| Group | What it holds |
+| --- | --- |
+| Review requested | Pull requests where someone asked for your review. |
+| Workers' claims | Claims from constellation workers. See [Constellations](/docs/constellations). |
+| Agent sessions ready | Agent sessions with changes that you have not accepted yet. |
+| Mine | Your own open pull requests. |
+| Other open | The other open pull requests of the repository. |
+| Reviewed | Changes that you already reviewed. This group starts folded. |
+
+To review a pull request that is not in the queue, choose <Ui>Review a PR by URL</Ui> at the bottom of the queue.
+
+## The tabs of a review
+
+A review opens on its **Overview** tab:
+
+- For a pull request, the Overview shows the description of the pull request and the Walkthrough.
+- For an agent session, the Overview shows your prompts and the Walkthrough.
+
+The Walkthrough is a short account of the change, written by the Reviewer agent. It says why the change was made, the few things to note, and where to look.
+
+The **Files** tab shows the diff. For an agent session, group the diff **By turn** or **By intent**. Sort the file list by **Intent** or by **Path**.
+
+Press <Kbd>⇧⌘]</Kbd> and <Kbd>⇧⌘[</Kbd> to move between the tabs.
+
+## How risk findings work
+
+A risk finding is one flagged place in the change. The Risk Summary lists the findings of a change, ranked by severity, then by confidence. Each finding has these fields:
+
+- **Source:** a rule, a classifier, or the agent that you chose as the Reviewer.
+- **Severity:** Critical, High, Medium or Low.
+- **Confidence:** how sure the source is, as a percentage. A finding under 50% confidence looks dimmed, unless it is Critical.
+- **Reason:** why the source flagged the place.
+- **Status:** Open, Dismissed or Resolved.
+
+Select a finding to read its reason and to see the file and the lines that it points to. The file list marks each file with the shape of its highest severity. Dismissed and Resolved findings collapse into their own groups. A Critical finding stays in the list even after you dismiss it.
+
+<ReviewFindings />
+
+<Callout kind="caution" title="An open Critical finding pauses accepting">
+  While a Critical finding is open, the accept button reads <Ui>Accept paused · 1 critical</Ui>. To accept anyway, open the accept menu and choose <Ui>Accept anyway, despite 1 critical</Ui>.
+</Callout>
+
+To choose the harness and the model of the Reviewer, open Settings → Reviewer. The Reviewer can use a different harness from the one that made the change.
+
+## Comment on a change
+
+<Steps>
+  <Step title="Select lines in the diff">Select one or more lines in the diff. Write your comment under them.</Step>
+  <Step title="Send the comments">For an agent session, choose <Ui>Send to session</Ui>. Polaris sends your comments to the agent as a new turn. For a pull request, choose <Ui>Submit review</Ui>, then choose Comment, Approve or Request changes.</Step>
+</Steps>
+
+Polaris posts the comments on a pull request to GitHub, as the GitHub account that you chose in Settings → GitHub accounts.
+
+## Accept the work of an agent session
+
+The accept button names the turns that it accepts, for example <Ui>Accept turns 22–24</Ui>. While the agent still works, the button reads <Ui>Accept after this turn</Ui>.
+
+<Steps>
+  <Step title="Open the accept panel">Click the accept button. The panel shows the commit message that Polaris drafted, and the branch for the commit.</Step>
+  <Step title="Edit the message">If you want, edit the commit message and choose the branch.</Step>
+  <Step title="Accept">Click the submit button, or press <Kbd>⌘↵</Kbd>.</Step>
+</Steps>
+
+The submit button says what accepting does. Polaris chooses the action from the repository and the branch:
+
+| Submit button | When Polaris offers it |
+| --- | --- |
+| <Ui>Commit, push and open PR</Ui> | The repository is on GitHub and the commit goes to a branch other than the default branch. |
+| <Ui>Commit and push</Ui> | The commit goes to the default branch, the remote is not on GitHub, or the agent session already has a pull request. |
+| <Ui>Commit</Ui> | The repository has no remote. |
+
+If a step fails, the button reads <Ui>Try again</Ui>. Polaris continues from the step that failed.
+
+To accept only the earlier turns, open the accept menu and choose <Ui>Accept through turn</Ui> with the turn number.
+
+## Run the change before you accept it
+
+A review checkout is a separate worktree on the host with the change under review. Use it to build and run the change without touching your own working tree. Open it from the checkout menu in the review header:
+
+- Choose <Ui>Open a terminal in the checkout</Ui> to run commands there.
+- Choose <Ui>Open in the editor</Ui> to read the code with language tools.
+
+A review checkout never inherits the trust of its workspace. Polaris does not run the repository's own tooling in the checkout until you trust it.
+
+## Next steps
+
+- [Constellations](/docs/constellations)
+- [Edit](/docs/edit)
