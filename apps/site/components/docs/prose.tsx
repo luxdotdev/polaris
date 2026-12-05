@@ -100,6 +100,7 @@ export function Code(props: ComponentPropsWithoutRef<"code">) {
 export function Pre(props: ComponentPropsWithoutRef<"pre">) {
   return (
     <pre
+      tabIndex={0}
       className="bg-site-card border-site-rule text-site-copy my-5 overflow-x-auto rounded-[10px] border px-4 py-3.5 font-mono text-[13.5px] leading-[22px] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[inherit]"
       {...props}
     />
@@ -108,7 +109,7 @@ export function Pre(props: ComponentPropsWithoutRef<"pre">) {
 
 export function Table(props: ComponentPropsWithoutRef<"table">) {
   return (
-    <div className="my-6 overflow-x-auto">
+    <div className="my-6 overflow-x-auto" role="region" aria-label="Table" tabIndex={0}>
       <table className="w-full border-collapse text-left text-[15px] leading-6" {...props} />
     </div>
   );
