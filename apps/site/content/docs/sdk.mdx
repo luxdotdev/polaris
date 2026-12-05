@@ -1,1 +1,372 @@
-This page is being written.
+import { SdkFeed } from "../../components/docs/diagrams/sdk-feed";
+
+An extension is your own program that watches and drives the agents on a Polaris host. A morning script that lists which agents waited for you overnight is an extension. So is a Stream Deck key that lights up when an agent needs you. You write one in TypeScript with the Polaris SDK.
+
+This guide builds a small extension called Standup, in one file, `standup.ts`. Standup does six things:
+
+1. It connects to a host.
+2. It lists the host's agent sessions.
+3. It follows one agent session until the agent stops working.
+4. It sends that agent session a turn.
+5. It answers the approvals that wait for you.
+6. It starts a new agent session.
+
+The [SDK reference](/docs/sdk-reference) lists every call, field and error.
+
+## Words this guide uses
+
+<Terms>
+  <Term name="Host">A machine where Polaris runs your agents: your Mac, a Linux server or a Raspberry Pi.</Term>
+  <Term name="Daemon">The Polaris program on a host. It runs the agents. Your extension connects to it.</Term>
+  <Term name="Agent session">One conversation with one coding agent, such as Claude Code or Codex, in one workspace. A workspace is a project folder on the host.</Term>
+  <Term name="Turn">One prompt you send to an agent session, and all the work the agent does to answer it.</Term>
+  <Term name="Approval">A question the agent asks before it acts, such as "May I run this command?". The agent waits until someone answers.</Term>
+  <Term name="Pairing">Your extension's link to one host. A pairing string carries the host's address and a secret token.</Term>
+  <Term name="Grant">What a pairing allows: `read`, `approve`, `turn`, `start` or `voice`. The daemon refuses every request outside the grant.</Term>
+</Terms>
+
+[Words](/docs/words) defines every Polaris term.
+
+<SdkFeed />
+
+## What you need
+
+- Node.js 22 or later, or Bun.
+- A host with Polaris 0.3.0 or later.
+- The Desktop App, to make a pairing.
+
+The SDK also runs in a browser or a web view, but only over a host's gateway. See [Run in a browser or a web view](#run-in-a-browser-or-a-web-view).
+
+## 1. Install the SDK
+
+<Steps>
+  <Step>Make a folder for the extension, and open a terminal in it.</Step>
+  <Step>Run `npm init -y` to make a `package.json`.</Step>
+  <Step>Run `npm pkg set type=module`. Standup uses top-level `await`, which needs an ES module.</Step>
+  <Step>Run `npm install @doellsoftware/polaris-sdk`.</Step>
+</Steps>
+
+```sh
+npm init -y
+npm pkg set type=module
+npm install @doellsoftware/polaris-sdk
+```
+
+The package bundles the Polaris protocol. Its only dependency is `effect`, which npm installs with it.
+
+## 2. Pair your extension
+
+Your extension acts on a host through a pairing. You make the pairing in the Desktop App.
+
+<Callout kind="warning" title="Keep the pairing string out of your code">
+  Do not commit the pairing string, log it or put it in a URL. Anyone who has the string can act on the host with its grant until you revoke the pairing.
+</Callout>
+
+To make a pairing for development:
+
+<Steps>
+  <Step>Open Settings → Extensions.</Step>
+  <Step>On the host's card, choose <Ui>Pair an extension</Ui>.</Step>
+  <Step>In <Ui>Name</Ui>, type "Standup".</Step>
+  <Step>Under <Ui>Allow it to</Ui>, choose <Ui>Read</Ui>, <Ui>Approve</Ui>, <Ui>Send turns</Ui> and <Ui>Start agent sessions</Ui>.</Step>
+  <Step>Choose <Ui>Pair</Ui>. Polaris shows a QR code and a pairing string that starts with `polaris-pair:v1:`.</Step>
+  <Step>Choose <Ui>Copy</Ui> to copy the pairing string. Polaris shows the string only once.</Step>
+  <Step>In your terminal, run `export POLARIS_PAIRING='<the pairing string>'`.</Step>
+</Steps>
+
+The line under the QR code tells you where your extension can run:
+
+- **Remote access is off.** The pairing uses the daemon's local socket. Your extension must run on the host itself.
+- **Remote access is on.** The pairing carries the host's gateway address. Your extension can run on any device on your Tailscale network (your tailnet).
+
+## 3. Run the file
+
+Put the code from steps 4 to 9 into `standup.ts`, in order. Then run it:
+
+```sh
+bun standup.ts            # with Bun
+npx tsx standup.ts        # with Node.js
+```
+
+To follow one agent session, add its ID: `bun standup.ts <sessionId>`. Without an ID, Standup follows the most recently updated agent session.
+
+## 4. Connect to the host
+
+`createPolaris` reads your pairing strings and returns a client. The client connects to a host the first time you use that host.
+
+```ts
+import { createPolaris, NotGranted, type TurnItem } from "@doellsoftware/polaris-sdk";
+
+const pairing = process.env.POLARIS_PAIRING;
+if (pairing === undefined) throw new Error("Set POLARIS_PAIRING to a pairing string");
+
+const polaris = await createPolaris({ pairings: [pairing], clientName: "Standup" });
+
+const host = polaris.hosts[0];
+if (host === undefined) throw new Error("The pairing names no host");
+
+const info = await polaris.connect(host.hostId);
+console.log(`${host.hostName}: Polaris ${info.daemonVersion} on ${info.platform}`);
+```
+
+- `clientName` is the name the host shows for your extension.
+- `pairings` takes one pairing string for each host.
+- `polaris.hosts` lists each host once, in the order of your pairings.
+- `connect` is optional. Every other call connects on first use.
+
+Output:
+
+```text
+Mac Studio: Polaris 0.12.3 on darwin-arm64
+```
+
+## 5. List the agent sessions
+
+A feed is an async iterator. A host feed first gives you the host's whole view. After that, it gives you a new view each time something on the host changes. To read the current state once, take the first view and leave the loop:
+
+```ts
+/** The first value of a feed. Returning from the loop closes the feed. */
+async function first<T>(feed: AsyncIterable<T>): Promise<T> {
+  for await (const value of feed) return value;
+  throw new Error("The feed ended before its first view");
+}
+
+const hostView = await first(polaris.subscribeHost(host.hostId));
+
+for (const { session, pendingApprovals } of hostView.sessions) {
+  const waiting = pendingApprovals.length > 0 ? ` (${pendingApprovals.length} waiting)` : "";
+  console.log(`${session.state.padEnd(10)} ${session.title}${waiting}`);
+}
+```
+
+Output:
+
+```text
+needs-you  Fix the flaky login test (1 waiting)
+working    Migrate the billing tables
+idle       Draft the release notes
+```
+
+A host view has three lists:
+
+- `hostView.sessions`: the agent sessions, most recently updated first. Archived agent sessions are not in this list.
+- `hostView.approvals`: every approval that waits for you, oldest first.
+- `hostView.workspaces`: the host's workspaces.
+
+`session.state` is the agent session's state, such as `working`, `needs-you` or `idle`. [Agent session states](/docs/session-states) explains each one.
+
+If the connection drops, the feed gives you its last view with `connected: false`. Then the feed reconnects and continues from the last change it received.
+
+## 6. Follow an agent session
+
+A session feed gives you one agent session in detail:
+
+- `view.session`: the agent session itself, with its current state.
+- `view.turns`: its latest turns, oldest first. Each turn has `items`, the steps the agent finished, such as a message or a command.
+- `view.pendingApprovals`: the approvals that wait for you in this agent session.
+- `view.streaming`: the text of items that the agent is still writing.
+
+This code prints each finished item once. It stops when the agent stops working.
+
+```ts
+const sessionId = process.argv[2] ?? hostView.sessions[0]?.session.id;
+if (sessionId === undefined) throw new Error("This host has no agent sessions");
+
+const describe = (item: TurnItem): string => {
+  switch (item._tag) {
+    case "AssistantMessage":
+      return item.text;
+    case "CommandExecution":
+      return `$ ${item.command}`;
+    default:
+      return item._tag;
+  }
+};
+
+const printed = new Set<string>();
+for await (const view of polaris.subscribeSession(host.hostId, sessionId, { turnLimit: 1 })) {
+  for (const item of view.turns.flatMap((entry) => entry.items)) {
+    if (printed.has(item.id)) continue;
+    printed.add(item.id);
+    console.log(describe(item));
+  }
+  if (view.session.state !== "starting" && view.session.state !== "working") break;
+}
+```
+
+`turnLimit` sets how many of the latest turns the first view holds. The default is 20. An item reaches `view.turns` when it finishes. `item._tag` names the kind of item, such as `AssistantMessage`, `CommandExecution` or `FileChange`.
+
+## 7. Send a turn
+
+`sendTurn` sends a prompt to an agent session that already exists.
+
+```ts
+try {
+  await polaris.sendTurn(host.hostId, sessionId, "Run the tests again");
+} catch (error) {
+  if (error instanceof NotGranted) console.error(`This pairing needs the ${error.needed} grant`);
+  else throw error;
+}
+```
+
+`sendTurn` resolves when the daemon accepts the turn. The agent's work then reaches you through the session feed.
+
+Two more calls act on a turn, with the same `turn` grant:
+
+- `interrupt(hostId, sessionId)` stops the running turn.
+- `continue(hostId, sessionId)` resumes a turn that stopped when the daemon restarted.
+
+If the pairing's grant does not allow a call, the call fails with `NotGranted`. `error.needed` names the missing grant. Your extension can then tell the user which grant to pair again with. A turn needs `turn`. If the agent session runs in a mode other than Supervised or Plan, a turn also needs `approve`, because that agent approves some actions on its own.
+
+## 8. Answer approvals
+
+This code reads the approvals that wait now and answers each one. It answers a question with the agent's first choice. It denies everything else, so that you decide those in Polaris.
+
+```ts
+const { approvals } = await first(polaris.subscribeHost(host.hostId));
+
+for (const approval of approvals) {
+  console.log(`${approval.kind}: ${approval.title}`);
+  const answer = approval.options[0];
+  const response =
+    approval.kind === "question" && answer !== undefined
+      ? { kind: "answer" as const, text: answer }
+      : { kind: "deny" as const, reason: "Answer this one in Polaris" };
+  await polaris.respondToApproval(host.hostId, approval.sessionId, approval.id, response);
+}
+```
+
+`approval.kind` says what the agent asks about, such as `command`, `file-change`, `tool` or `question`. `approval.title` is a one-line summary.
+
+There are three answers:
+
+| Answer | What it does |
+| --- | --- |
+| `{ kind: "allow" }` | Lets the agent go on. Add `remember: true` so that the harness stops asking for this kind of action. |
+| `{ kind: "deny", reason }` | Refuses. The agent reads the reason and tries another way. `reason` is optional. |
+| `{ kind: "answer", text }` | Answers a question. `approval.options` holds the choices the agent offered. |
+
+Before you send `remember: true`, call `alwaysAllowable(approval)`. If it returns `false`, the daemon refuses `remember` from an extension. This applies to questions, secret requests and computer-use approvals (`app`, `headed-input`).
+
+An answered approval is gone from `approvals` in the next view.
+
+## 9. Start an agent session
+
+`startSession` starts a new agent session in one of the host's workspaces. Change `"my-app"` to the name of a workspace on your host.
+
+```ts
+const workspace = hostView.workspaces.find((w) => w.name === "my-app");
+
+if (workspace !== undefined) {
+  const newId = await polaris.startSession(host.hostId, {
+    workspaceId: workspace.id,
+    harness: "claude",
+    prompt: "Fix the flaky login test",
+    worktree: { branch: "fix/login-flake" },
+  });
+  console.log(`Started agent session ${newId}`);
+}
+
+await polaris.close();
+```
+
+- `harness` is the coding agent to run. `HARNESS_CATALOGUE` lists the kinds: `claude`, `codex`, `opencode`, `antigravity`, `copilot` and `cursor`.
+- `worktree` starts the agent in a new git worktree on that branch. Without `worktree`, the agent works in the workspace folder itself.
+- `permissionMode` sets how much the agent may do without asking. The default is `supervised`, which asks before every action.
+- If `permissionMode` is anything other than `supervised` or `plan`, the call needs the `approve` grant as well as `start`.
+
+`startSession` resolves with the new agent session's ID.
+
+`close` ends every connection and every open feed. Call it last.
+
+## The Effect API
+
+If your extension uses [Effect](https://effect.website), call `openPolaris` instead of `createPolaris`. It returns the same client in Effect form:
+
+- Calls return Effects, not Promises.
+- Feeds are Streams, not async iterators.
+- Errors are typed, so `Effect.catchTag` can handle each one.
+- The connections close when the Scope closes.
+
+This program sends a turn to the most recently updated agent session, then logs each state change until the agent session is idle:
+
+```ts
+import { Effect, Option, Stream } from "effect";
+import { openPolaris } from "@doellsoftware/polaris-sdk";
+
+const program = Effect.gen(function* () {
+  const pairing = process.env.POLARIS_PAIRING;
+  if (pairing === undefined) return yield* Effect.die("Set POLARIS_PAIRING to a pairing string");
+
+  const polaris = yield* openPolaris({ pairings: [pairing], clientName: "Standup" });
+  const host = polaris.hosts[0];
+  if (host === undefined) return yield* Effect.die("The pairing names no host");
+
+  const first = yield* Stream.runHead(polaris.subscribeHost(host.hostId));
+  const sessionId = Option.getOrUndefined(first)?.sessions[0]?.session.id;
+  if (sessionId === undefined) return yield* Effect.die("This host has no agent sessions");
+
+  yield* polaris.sendTurn(host.hostId, sessionId, "Run the tests again").pipe(
+    Effect.catchTag("NotGranted", (error) => Effect.log(`needs the ${error.needed} grant`))
+  );
+
+  yield* polaris.subscribeSession(host.hostId, sessionId).pipe(
+    Stream.map((view) => view.session.state),
+    Stream.changes,
+    Stream.takeUntil((state) => state === "idle"),
+    Stream.runForEach((state) => Effect.log(`now ${state}`))
+  );
+});
+
+Effect.runPromise(Effect.scoped(program));
+```
+
+The SDK depends on Effect 4 (`effect@4.0.0-rc.118`). Use the same `effect` version in your extension.
+
+## Open an agent session in the Desktop App
+
+To show the user an agent session in the Desktop App, open this link:
+
+```text
+polaris://session/<hostId>/<sessionId>
+```
+
+Encode each ID with `encodeURIComponent`. The Raycast extension's <Ui>Open in Polaris</Ui> action uses this link.
+
+## Pairing strings in your extension
+
+A pairing string is `polaris-pair:v1:` followed by base64url-encoded JSON. The JSON has five fields:
+
+| Field | What it holds |
+| --- | --- |
+| `hostId` | The host's ID. |
+| `hostName` | The host's name. |
+| `url` | The host's gateway, such as `wss://<host>.<tailnet>.ts.net/polaris/rpc`. `null` means the daemon's local socket. |
+| `token` | The pairing's secret. It starts with `pol_ext_`. |
+| `name` | The name the user gave your extension when pairing it. |
+
+When the user pastes a pairing string, check it with `parsePairing` before you store it. `parsePairing` returns the fields above. If it cannot read the string, it throws `InvalidPairing`, and `error.reason` says why.
+
+Follow these rules for pairing strings:
+
+- Store pairing strings as secrets, such as in the system keychain.
+- Let users add several pairing strings, one for each host.
+- A host can have two pairings, for example one for its socket and one for its gateway. The SDK tries them in the order you pass them.
+
+If the user revokes a pairing, calls fail with `ExtensionTokenRejected` and `reason: "revoked"`. Ask the user to pair again.
+
+## Run in a browser or a web view
+
+In a browser or a web view, the package loads its browser build. The browser build connects only through a host's gateway. A pairing for the local socket fails there with `HostUnreachable`.
+
+The [Even G2 app](/docs/even-g2) works this way. It runs in the Even app's web view, and it refuses a socket pairing when the user adds one.
+
+## Ship your extension
+
+Package your extension the way its platform expects: an npm package, a Raycast extension, a Stream Deck plugin or a web app. Then follow these rules:
+
+- **Never ship a pairing string.** Each user pairs your extension with their own hosts. Give users a field to paste a pairing string, or a QR code scanner.
+- **Ask for the smallest grant.** Tell users which grants your extension needs, and why. A status display needs only `read`.
+- **Tell users how to fix each error.** For `NotGranted`, `ExtensionTokenRejected` and `HostUnreachable`, show a message that says what to do. The Raycast extension's messages are a good model.
+- **Handle version mismatches.** `ProtocolMismatch` has `update: "polaris"` when the host's Polaris is too old. It has `update: "extension"` when your extension's SDK is too old.
+- **Pin the SDK version** that you tested with. Before each release, test against a real host.

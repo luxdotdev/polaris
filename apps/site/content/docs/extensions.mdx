@@ -1,116 +1,105 @@
-An extension is a program outside Polaris that reads and drives your daemons through the Polaris SDK. Raycast and the Even Realities G2 glasses have extensions. You can also write your own.
+import { ExtensionReach } from "../../components/docs/diagrams/extension-reach";
 
-An extension can do only what you allow it.
+An agent on your Mac Studio wants to run the tests while you are in another app. You press a Raycast shortcut, read the command and approve it, without switching to Polaris. Later, on a walk, the same kind of request shows in your glasses, and you answer it out loud.
+
+Raycast and the glasses app are extensions. An extension is a program outside Polaris that reads and acts on your agent sessions. It talks to the daemon on each host: the Polaris process that runs your agents on that machine. An extension can do only what you allow it.
+
+## Extensions that ship with Polaris
+
+| Extension | What it does |
+| --- | --- |
+| [Raycast](/docs/raycast) | Search agent sessions, answer approvals, send turns and start agent sessions from the Raycast launcher on your Mac. |
+| [Even Realities G2](/docs/even-g2) | Show agent sessions on smart glasses. Approve requests and reply by voice. |
+
+You can also [build your own extension](/docs/sdk). Both extensions above use the public SDK, the npm package `@doellsoftware/polaris-sdk`.
+
+## How an extension reaches your hosts
+
+An extension connects to the daemon on a host, never to the Desktop App. As a result, an extension keeps working when the Desktop App is closed.
+
+An extension connects in one of two ways:
+
+- **The daemon's socket.** An extension on the host itself, like Raycast on your Mac, connects through a local socket. The socket needs no network setup.
+- **The host's gateway.** An extension on another device, like the glasses through your phone, connects over the network. The gateway needs remote access, which uses Tailscale. Turn it on in <Ui>Settings → Hosts</Ui>: open the host, then turn on <Ui>Tailscale</Ui> under <Ui>Remote access</Ui>. On the host, `polaris tailscale on` does the same.
+
+The figure shows three extensions paired with one host. Toggle a grant, or revoke a pairing, to see what the daemon allows and refuses.
+
+<ExtensionReach />
+
+The two extensions that ship with Polaris connect like this:
+
+| Extension | Where it runs | Route | Grants it needs |
+| --- | --- | --- | --- |
+| Raycast | On the host (your Mac) | Socket | `read`, `approve`, `turn`, `start` |
+| Even G2 glasses | On your phone | Gateway, over Tailscale | `read`, `approve`, `turn`, `voice` |
 
 ## Pairings and grants
 
 <Terms>
-  <Term name="Pairing">An extension's link to one host. You make it once and can revoke it at any time. An extension that sees several hosts has one pairing per host.</Term>
-  <Term name="Grant">What a pairing allows its extension to do. Anything outside its grants is refused.</Term>
+  <Term name="Pairing">An extension's link to one host. You make it once and can revoke it at any time. An extension that sees several hosts has one pairing for each host.</Term>
+  <Term name="Grant">What a pairing allows its extension to do. The daemon checks the grant on every request and refuses anything outside it.</Term>
 </Terms>
 
-| Grant | What it allows |
-| --- | --- |
-| `read` | See hosts, workspaces and agent sessions. |
-| `approve` | Answer approvals. |
-| `turn` | Send turns, interrupt and continue. |
-| `start` | Start agent sessions. A session that is not supervised also needs `approve`. |
-| `voice` | Transcribe speech with the host's key. |
+You choose the grant when you pair. A new pairing starts with <Ui>Read</Ui> only. Give an extension only what it needs.
 
-When an extension asks for something it was not granted, it gets a `NotGranted` error that names the missing grant.
+| Grant | Label in Settings | What it allows |
+| --- | --- | --- |
+| `read` | Read | See workspaces, agent sessions, turns and the approvals that wait for you. |
+| `approve` | Approve | Allow or deny approvals and answer questions. |
+| `turn` | Send turns | Send turns to existing agent sessions, interrupt them, and continue them. |
+| `start` | Start agent sessions | Start new agent sessions in the host's workspaces. |
+| `voice` | Voice | Turn speech into text with the host's Deepgram key. |
+
+Three rules apply on top of the table:
+
+- An agent session in a mode other than Supervised or Plan approves some actions on its own. To start such a session, an extension needs `approve` as well as `start`.
+- For the same reason, an extension needs `approve` as well as `turn` to send a turn to such a session, or to continue it.
+- An extension cannot always-allow computer use, and it cannot answer a request for a secret. Answer those in the Desktop App.
+
+When the daemon refuses a request, the extension gets one of two errors:
+
+- `NotGranted`: the grant does not allow the request. The error names the missing grant.
+- `ExtensionTokenRejected`: the pairing was revoked, or the host does not know it.
+
+You cannot change a grant after you pair. To give an extension more or less, revoke its pairing and pair it again.
 
 ## Pair an extension
 
-<Callout kind="caution" title="Treat a pairing string like a password">
-  Paste it only into the extension you are pairing. Anyone with the string can act on the host with its grants until you revoke it.
+Pair in the Desktop App. Each pairing is for one host. To use an extension on three hosts, pair it three times.
+
+<Callout kind="warning" title="Treat a pairing string like a password">
+  Paste it only into the extension you are pairing. Anyone who has the string can act on the host with its grant until you revoke it.
 </Callout>
 
 <Steps>
-  <Step>Open Settings → Extensions on the host's Desktop App.</Step>
-  <Step>Create a pairing and choose its grants.</Step>
-  <Step>Copy the pairing string. It starts with `polaris-pair:v1:`.</Step>
-  <Step>Paste it into the extension.</Step>
+  <Step>Open <Ui>Settings → Extensions</Ui>.</Step>
+  <Step>In the card for the host, choose <Ui>Pair an extension</Ui>.</Step>
+  <Step>In <Ui>Name</Ui>, type a name for the extension, such as "Raycast".</Step>
+  <Step>Under <Ui>Allow it to</Ui>, choose the grants that the extension needs.</Step>
+  <Step>Choose <Ui>Pair</Ui>. Polaris shows a QR code and a pairing string that starts with `polaris-pair:v1:`.</Step>
+  <Step>Give the string to the extension: scan the QR code with it, or choose <Ui>Copy</Ui> and paste the string into it.</Step>
+  <Step>Choose <Ui>Done</Ui>.</Step>
 </Steps>
 
-You can also pair from the command line with `polaris extension pair`.
+Polaris shows the pairing string only once. If you lose the string, revoke the pairing and make a new one.
 
-Removing a pairing inside an extension does not revoke it. Revoke it in Settings → Extensions.
+The line under the QR code tells you how the extension will connect:
 
-## Raycast
+- If remote access is off, the line says that only extensions on the host can connect, through its socket.
+- If remote access is on, the string carries the host's Tailscale address, and the line names it.
 
-The Raycast extension searches and drives agent sessions from Raycast.
+## See and revoke pairings
 
-<Steps>
-  <Step>In Polaris, open Settings → Extensions and copy a pairing.</Step>
-  <Step>In Raycast, run <Ui>Hosts</Ui>, then choose <Ui>Add Pairing</Ui>.</Step>
-  <Step>Paste the pairing. Add one pairing for each host.</Step>
-</Steps>
+<Ui>Settings → Extensions</Ui> lists the pairings of each host, with the grant and the last time each pairing was used.
 
-| Command | What it does |
-| --- | --- |
-| Search Agent Sessions | Lists sessions under Needs You, Working and Idle. |
-| Pending Approvals | Lists the approvals waiting for you. |
-| Search Workspaces | Finds a workspace on any paired host. |
-| New Agent Session | Starts an agent session. |
-| Hosts | Lists hosts and manages pairings. |
+To revoke a pairing, choose <Ui>Revoke</Ui> on its row. The daemon disconnects the extension at once, and its pairing string stops working.
 
-On an agent session:
-
-| Action | Shortcut |
-| --- | --- |
-| Open in Polaris | <Kbd>↵</Kbd> |
-| Send Turn | <Kbd>⌘T</Kbd> |
-| Approve | <Kbd>⌘⇧A</Kbd> |
-| Deny | <Kbd>⌘⇧D</Kbd> |
-| Interrupt | <Kbd>⌘.</Kbd> |
-| Show Details | <Kbd>⌘D</Kbd> |
-| Pin | <Kbd>⌘⇧P</Kbd> |
-| Copy Session ID | <Kbd>⌘⇧C</Kbd> |
-
-## Even Realities G2 glasses
-
-The G2 app shows your agent sessions on the glasses. It runs inside the Even app on your phone.
-
-The glasses reach your Mac over Tailscale. Set that up before you pair.
-
-<Callout kind="note" title="If the app shows only “Load failed”">
-  The phone cannot reach your Mac. Check that the phone is on Tailscale and that TCP port 443 to the Mac is allowed.
+<Callout kind="caution" title="Removing a pairing inside an extension does not revoke it">
+  The string stays valid on the host. Revoke it in Settings → Extensions.
 </Callout>
 
-<Steps>
-  <Step>Turn on remote access over Tailscale in Settings → Hosts, or run `polaris tailscale on`.</Step>
-  <Step>Put your phone on the same tailnet.</Step>
-  <Step>Open Settings → Extensions and create a pairing.</Step>
-  <Step>In the G2 app on your phone, scan the pairing's QR code or paste its string.</Step>
-</Steps>
+On the host, `polaris extension list` prints the same list in a terminal. Only the Desktop App can pair or revoke. As a result, an agent in a terminal cannot pair an extension for itself.
 
-On the glasses:
+## Build your own
 
-- Tap to open a screen or run an action.
-- Hold to speak a reply.
-- Double-tap to go back.
-
-Voice is transcribed with the host's key. Nothing is sent until you choose <Ui>Send</Ui>.
-
-## Write your own
-
-The SDK is the npm package `@doellsoftware/polaris-sdk`.
-
-```sh
-npm install @doellsoftware/polaris-sdk
-```
-
-It runs on Node 22 or later and on Bun. It connects through the local daemon's socket or a host's gateway. In a browser or a WebView, it uses the gateway only. It works with Polaris 0.3.0 or later.
-
-```ts
-import { createPolaris } from "@doellsoftware/polaris-sdk";
-
-const polaris = await createPolaris({
-  pairings: [process.env.POLARIS_PAIRING!],
-  clientName: "My extension",
-});
-```
-
-The client has `subscribeHost`, `respondToApproval`, `sendTurn`, `interrupt`, `continue`, `startSession`, `transcribe` and `close`. Each call needs the matching grant.
-
-Over Tailscale, a host's gateway is at `wss://<host>.<tailnet>.ts.net/polaris/rpc`.
+An extension can be a Raycast command, a menu bar app, a Stream Deck button, a Slack bot or a short script that prints what needs you. Install the SDK with `npm install @doellsoftware/polaris-sdk`. [Build an extension](/docs/sdk) walks you through it, and the [SDK reference](/docs/sdk-reference) lists every call.
