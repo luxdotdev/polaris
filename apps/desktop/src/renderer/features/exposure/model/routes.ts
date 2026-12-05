@@ -52,19 +52,27 @@ export interface ServiceCounts {
   /** Of those, how many a probe confirmed. */
   readonly confirmed: number;
   readonly differs: number;
-  /** Read routes with no probe answer yet: what "Probe n not yet probed" sends to. */
+  /** Reachable reads with no probe yet: the summary's "not yet probed" and the button's n. */
   readonly unprobed: number;
+  /** Reachable writes: never probed (only GET, HEAD and `*` are). */
+  readonly writes: number;
+  /** Reachable reads a probe answered without settling it (404, an error, no answer…). */
+  readonly unsettled: number;
 }
 
 export const countService = (service: ExposureService): ServiceCounts => {
   const routes = service.routes;
+  const open = routes.filter(reachable);
+  const unconfirmed = open.filter((r) => probed(r) !== "open");
 
   return {
     routes: routes.length,
-    open: routes.filter(reachable).length,
-    confirmed: routes.filter((r) => probed(r) === "open").length,
+    open: open.length,
+    confirmed: open.length - unconfirmed.length,
     differs: routes.filter(differs).length,
-    unprobed: routes.filter((r) => isRead(r) && r.probe === null).length,
+    unprobed: unconfirmed.filter((r) => isRead(r) && r.probe === null).length,
+    writes: unconfirmed.filter((r) => !isRead(r)).length,
+    unsettled: unconfirmed.filter((r) => isRead(r) && r.probe !== null).length,
   };
 };
 

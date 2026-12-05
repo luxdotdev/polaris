@@ -1,7 +1,13 @@
 /** The Exposure view end to end on the fixture api, recording the probes it asks for. */
 import "../../../test/dom.testing.ts";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ExposureService } from "@polaris/protocol";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
+import { requestsView } from "../../requests/index.ts";
+import { useSendLogView } from "../../requests/model/sendLogView.ts";
+import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
+import { fixtureSend } from "../../requests/preview/sendLogFixtures.ts";
+import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
 import { snapshot } from "../preview/fixtures.ts";
 import { mount } from "./mount.testing.tsx";
@@ -25,7 +31,10 @@ test("routes that differ from the code come first, say how in words, and carry t
   await waitFor(() => expect(within(first).getByText("High")).toBeTruthy());
   expect(within(second).queryByText("High")).toBeNull();
   expect(screen.getByTestId("exposure-summary").textContent).toBe(
-    "Anyone can reach 8 of 41 routes without signing in: 4 confirmed by a probe, 4 not yet. 2 routes behave differently from what the code implies."
+    "Anyone can reach 8 of 41 routes without signing in: 4 confirmed by a probe, 1 not yet probed and 3 writes (never probed). 2 routes behave differently from what the code implies."
+  );
+  expect(screen.getByTestId("exposure-probe-button").textContent).toContain(
+    "Probe 1 not yet probed"
   );
   expect(screen.getByTestId("exposure-signed-in").textContent).toContain(
     "24 refused a probe · 401 · 8 by the code only"
@@ -39,6 +48,9 @@ test("the probe button probes the open Service in the chosen environment, and ro
   await screen.findByText("Probe 1 not yet probed");
 
   fireEvent.click(await screen.findByText("staging"));
+  await waitFor(() =>
+    expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", false)
+  );
   fireEvent.click(screen.getByTestId("exposure-probe-button"));
 
   await waitFor(() =>
@@ -90,4 +102,104 @@ test("a Service with no routes says why nothing in it is reachable", async () =>
   expect((await screen.findByTestId("exposure-no-routes")).textContent).toContain(
     "No HTTP routes. It serves no requests"
   );
+});
+
+test("after switching environment, nothing is probed and no origin shows until that environment's snapshot arrives", async () => {
+  const api = fixtureExposureApi(snapshot(Date.now()), {
+    origins: { staging: "https://staging.example.test" },
+    held: ["staging"],
+  });
+
+  mount(api);
+  expect((await screen.findByTestId("exposure-origin-pill")).textContent).toContain(
+    "localhost:4000"
+  );
+
+  fireEvent.click(await screen.findByText("staging"));
+
+  await screen.findByTestId("exposure-origin-switching");
+  expect(screen.queryByTestId("exposure-origin-pill")).toBeNull();
+  expect(screen.queryByText("localhost:4000")).toBeNull();
+  expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", true);
+  expect(screen.queryByText("Probe again")).toBeNull();
+  fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+  fireEvent.click(screen.getByTestId("exposure-probe-button"));
+  expect(api.probes).toEqual([]);
+
+  api.release("staging");
+
+  const pill = await screen.findByTestId("exposure-origin-pill");
+
+  expect(pill.textContent).toContain("staging.example.test");
+  expect(pill.textContent).toContain("remote origin");
+  expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", false);
+  fireEvent.click(screen.getByTestId("exposure-probe-button"));
+  await waitFor(() =>
+    expect(api.probes).toEqual([{ service: "apps/api", environment: "staging" }])
+  );
+});
+
+test("'Open send in Requests' selects the probe's own Send in the agent session's send log", async () => {
+  const sendId = "a1b2c3d4";
+
+  const requests = fixtureRequestsApi({
+    sends: [
+      fixtureSend(
+        {
+          id: sendId,
+          minutesAgo: 4,
+          method: "GET",
+          url: "http://localhost:4000/admin/exports/1",
+          outcome: "ok",
+          status: 200,
+          durationMs: 38,
+        },
+        Date.now()
+      ),
+    ],
+  });
+
+  const probedBy = (s: ExposureService): ExposureService => ({
+    ...s,
+    routes: s.routes.map((r) => (r.probe === null ? r : { ...r, probe: { ...r.probe, sendId } })),
+  });
+
+  const shown = snapshot(Date.now());
+
+  const { navigation } = mount(
+    fixtureExposureApi({ ...shown, services: shown.services.map(probedBy) }),
+    { requests }
+  );
+
+  fireEvent.click(await screen.findByText("Open send in Requests"));
+
+  await waitFor(() => expect(navigation.current().mode).toBe("requests"));
+  expect(navigation.current()).toMatchObject({ hostKey: HOST, sessionId: SESSION });
+
+  const view = renderHook(() => useSendLogView({ hostKey: HOST, sessionId: SESSION }));
+
+  expect(view.result.current.selected).toBe(sendId);
+  expect(requestsView({ hostKey: HOST, sessionId: SESSION }).sidebar).toBe("send-log");
+});
+
+test("when the Host drops while open, the last routes stay dimmed as of their scan, with probing off", async () => {
+  const api = fixtureExposureApi(snapshot(Date.now(), undefined, Date.now() - 5 * 60_000));
+  const { store } = mount(api);
+
+  await screen.findByTestId("exposure-probe-button");
+
+  act(() => {
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({ ...h, status: { ...h.status, state: "offline" as const } })),
+    }));
+    api.drop();
+  });
+
+  const away = await screen.findByTestId("exposure-host-away");
+
+  expect(away.textContent).toContain("This is what it found 5m ago");
+  expect(screen.getByTestId("exposure-routes").className).toContain("opacity-(--opacity-dimmed)");
+  expect(screen.getAllByTestId("exposure-route").length).toBeGreaterThan(0);
+  expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
+  expect(screen.queryByTestId("exposure-probe-button")).toBeNull();
 });

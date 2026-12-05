@@ -21,11 +21,26 @@ export interface HeaderProps {
   readonly service: ExposureService;
   readonly probing: boolean;
   readonly probeError: string | null;
-  /** Null while probing is off: the Host is away. */
+  /** Null while probing is off: the Host is away, or the chosen environment hasn't answered. */
   readonly onProbe: (() => void) | null;
+  /** The chosen environment's snapshot hasn't arrived: the shown origin isn't its own. */
+  readonly switching: boolean;
 }
 
-const Origin = ({ service }: { readonly service: ExposureService }) => {
+const Origin = ({
+  service,
+  switching,
+}: {
+  readonly service: ExposureService;
+  readonly switching: boolean;
+}) => {
+  if (switching)
+    return (
+      <span className="text-caption text-text-subtle" data-testid="exposure-origin-switching">
+        Reading this environment’s origin…
+      </span>
+    );
+
   if (service.origin === null)
     return (
       <span className="text-caption text-text-subtle" data-testid="exposure-no-origin">
@@ -62,11 +77,19 @@ const Origin = ({ service }: { readonly service: ExposureService }) => {
 const probeLabel = (unprobed: number) =>
   unprobed === 0 ? "Probe again" : `Probe ${unprobed} not yet probed`;
 
-export const PanelHeader = ({ at, service, probing, probeError, onProbe }: HeaderProps) => {
+export const PanelHeader = ({
+  at,
+  service,
+  probing,
+  probeError,
+  onProbe,
+  switching,
+}: HeaderProps) => {
   const counts = countService(service);
   const branch = useBranch(at);
   const note = incompleteNote(service.incomplete);
-  const canProbe = onProbe !== null && service.origin !== null && service.routes.length > 0;
+  const shown = (onProbe !== null || switching) && service.origin !== null;
+  const canProbe = shown && service.routes.length > 0;
 
   const facts = [
     service.id,
@@ -84,12 +107,12 @@ export const PanelHeader = ({ at, service, probing, probeError, onProbe }: Heade
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Origin service={service} />
+          <Origin service={service} switching={switching} />
           {canProbe ? (
             <Button
               variant="primary"
-              onClick={onProbe}
-              disabled={probing}
+              onClick={onProbe ?? undefined}
+              disabled={probing || onProbe === null}
               data-testid="exposure-probe-button"
             >
               {probing ? "Probing…" : probeLabel(counts.unprobed)}
