@@ -5,6 +5,7 @@ import {
   ConstellationResult,
   MessageTarget,
   SessionId,
+  SetConstellationStateAction,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
@@ -45,7 +46,6 @@ const HOOK_INPUTS = {
   answer: { task: "A1", questionId: "base", text: "Use main" },
   escalate: { task: "A1", questionId: "base" },
   message_user: { kind: "decision", text: "Ship now?", options: [{ label: "Ship" }] },
-  request_handover: { summary: "The Lead's context is full" },
 } as const;
 
 test("the Navigator catalog has its own tools and no graph-editing tool", () => {
@@ -124,4 +124,27 @@ test("an attached hook receives the decoded input and the Navigator's binding", 
   expect(escalated.isError).not.toBe(true);
   expect(seen).toEqual([[HOOK_INPUTS.escalate, navigatorBinding]]);
   expect(answered.structuredContent?.findings?.[0]?.code).toBe("E-NAVIGATOR-PENDING");
+});
+
+test("request_handover submits the Lead handover as the Navigator, at the Lead's Turn boundary", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(navigatorBinding, fake.commands);
+
+  expect((await invoke(tools, "request_handover", { summary: "" })).isError).toBe(true);
+
+  const result = await invoke(tools, "request_handover", { summary: "The Lead's context is full" });
+
+  expect(result.isError).not.toBe(true);
+  expect(fake.calls.map((c) => [c.binding, c.command])).toEqual([
+    [
+      { kind: "session", sessionId: navigatorBinding.sessionId },
+      ConstellationCommand.cases.SetState.make({
+        constellationId: navigatorBinding.constellationId,
+        action: SetConstellationStateAction.cases.HandOver.make({
+          summary: "The Lead's context is full",
+          interrupt: false,
+        }),
+      }),
+    ],
+  ]);
 });

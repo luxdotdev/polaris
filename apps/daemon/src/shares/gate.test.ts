@@ -33,6 +33,7 @@ import {
   subjectOf,
   type TeammateRequest,
 } from "./gate.ts";
+import { isSessionShared } from "./shared.ts";
 import { targetsOf } from "./targets.ts";
 
 const HOST = "host-1";
@@ -310,8 +311,10 @@ const LEAD = SessionId.make("lead");
 
 const leadSession = patchSession(session, { id: LEAD });
 
+const NAVIGATOR = SessionId.make("navigator");
+
 /** A model with a Constellation led by `lead`, its Worker `s1`, and a session outside it. */
-const model = (): ReadModel => {
+const model = (navigatorSessionId: SessionId | null = null): ReadModel => {
   const record = (listed: typeof session) => ({
     session: listed,
     titleLocked: false,
@@ -320,8 +323,10 @@ const model = (): ReadModel => {
     subagents: new Map(),
   });
 
-  // SAFETY: the resolver reads only `graph.id` and `graph.leadSessionId` of a Constellation.
-  const constellation = { graph: { id: C1, leadSessionId: LEAD } } as ConstellationRecord;
+  // SAFETY: the resolver reads only the graph's id, Lead and Navigator of a Constellation.
+  const constellation = {
+    graph: { id: C1, leadSessionId: LEAD, navigatorSessionId },
+  } as ConstellationRecord;
 
   return {
     ...emptyModel,
@@ -330,6 +335,7 @@ const model = (): ReadModel => {
       [S1, record(workerSession)],
       [LEAD, record(leadSession)],
       [SessionId.make("alone"), record(session)],
+      [NAVIGATOR, record(patchSession(session, { id: NAVIGATOR }))],
     ]),
   };
 };
@@ -345,6 +351,34 @@ test("a session touches its Constellation as its Lead or as a Worker, and a Work
   expect(alone?.touch.constellationId).toBeNull();
   expect(await Effect.runPromise(targets.session(SessionId.make("gone")))).toBeNull();
   expect(await Effect.runPromise(targets.hasConstellation(C1))).toBe(true);
+});
+
+test("under a Navigator a Constellation's Share covers it, and the Lead is shared only through it", async () => {
+  const navigated = targetsOf(
+    Effect.sync(() => model(NAVIGATOR)),
+    () => Effect.succeed(null)
+  );
+
+  const plain = targetsOf(Effect.sync(model), () => Effect.succeed(null));
+
+  const graphShare = share({
+    target: ShareTarget.cases.Constellation.make({ constellationId: C1 }),
+  });
+
+  expect(await Effect.runPromise(navigated.session(NAVIGATOR))).toMatchObject({
+    touch: { sessionId: NAVIGATOR, constellationId: C1 },
+    navigated: false,
+  });
+  expect(await Effect.runPromise(navigated.session(LEAD))).toMatchObject({ navigated: true });
+  expect(await Effect.runPromise(navigated.session(S1))).toMatchObject({ navigated: false });
+  expect(await Effect.runPromise(plain.session(LEAD))).toMatchObject({ navigated: false });
+  expect(await Effect.runPromise(plain.session(NAVIGATOR))).toMatchObject({
+    touch: { constellationId: null },
+  });
+
+  for (const id of [NAVIGATOR, LEAD, S1])
+    expect(isSessionShared(model(NAVIGATOR), [graphShare], id, NOW)).toBe(true);
+  expect(isSessionShared(model(), [graphShare], NAVIGATOR, NOW)).toBe(false);
 });
 
 test.each(["missing", null] as const)(

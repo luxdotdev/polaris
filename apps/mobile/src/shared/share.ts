@@ -117,6 +117,7 @@ const isHostRefusal = Schema.is(HostRefusal);
 const REFUSED = {
   expiry: () => "A share lasts at most 30 days.",
   worker: () => "A worker's session is shared through its constellation.",
+  navigated: () => "A lead with a navigator is shared through its navigator.",
   invite: (host: string) =>
     `${host} couldn't confirm the invite with your Polaris account. Try again.`,
   "issuer-unreachable": (host: string) =>

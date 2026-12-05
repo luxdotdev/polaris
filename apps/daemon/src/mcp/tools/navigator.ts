@@ -1,6 +1,7 @@
 import {
   ConstellationCommand,
   MessageTarget,
+  SetConstellationStateAction,
   type AttemptId,
   type ConstellationRejected,
   type ConstellationResult,
@@ -52,8 +53,8 @@ export interface NavigatorHookContext {
 }
 
 /**
- * The Navigator tools whose effects other Tasks implement (ENG-1166): `answer` and `escalate`
- * (D4), `messageUser` (D5), `requestHandover` (D6). Each is pending until attached.
+ * The Navigator tools' effects (ENG-1166): `answer` and `escalate` (D4) and `messageUser` (D5)
+ * are pending until attached; `requestHandover` runs the Lead handover unless replaced.
  */
 export interface NavigatorHooks {
   readonly answer: (input: typeof NavigatorAnswer.Type, context: NavigatorHookContext) => Outcome;
@@ -80,11 +81,23 @@ const pending = (tool: string) => () =>
     )
   );
 
+/** The Navigator's handover is the Lead's own, at the Lead's next Turn boundary. */
+const requestHandover: NavigatorHooks["requestHandover"] = (input, context) =>
+  context.submit(
+    ConstellationCommand.cases.SetState.make({
+      constellationId: context.binding.constellationId,
+      action: SetConstellationStateAction.cases.HandOver.make({
+        summary: input.summary,
+        interrupt: false,
+      }),
+    })
+  );
+
 export const pendingNavigatorHooks: NavigatorHooks = {
   answer: pending("answer"),
   escalate: pending("escalate"),
   messageUser: pending("message_user"),
-  requestHandover: pending("request_handover"),
+  requestHandover,
 };
 
 const hooksByCommands = new WeakMap<ConstellationCommands, NavigatorHooks>();
@@ -148,7 +161,7 @@ export const navigatorTools = (
   ),
   define(
     "request_handover",
-    "Ask for a fresh Lead to take over the Constellation, with a summary for it. The new Lead nests under you.",
+    "Ask for a fresh Lead to take over the Constellation, with a summary of what it should know. The Lead hands over at its next Turn boundary, and the new Lead nests under you.",
     NavigatorHandover,
     (input) => hooks.requestHandover(input, context),
     { summary: "Handover requested.", mutates: true }

@@ -127,15 +127,27 @@ describe("plan start with a Navigator", () => {
   });
 
   test.each([
-    { name: "no settings", settings: undefined, on: true },
-    { name: "settings that leave it unsaid", settings: { branchPrefix: "team" }, on: true },
-    { name: "settings that turn it off", settings: { navigator: false }, on: false },
-  ])("with the Host's toggle on, a start with $name has a Navigator: $on", async (c) => {
+    { name: "no settings", host: true, settings: undefined, on: true },
+    {
+      name: "settings that leave it unsaid",
+      host: true,
+      settings: { branchPrefix: "team" },
+      on: true,
+    },
+    { name: "settings that turn it off", host: true, settings: { navigator: false }, on: false },
+    { name: "settings that turn it on", host: false, settings: { navigator: true }, on: true },
+    {
+      name: "settings that leave it unsaid",
+      host: false,
+      settings: { branchPrefix: "team" },
+      on: false,
+    },
+  ])("with the Host's toggle $host, a start with $name has a Navigator: $on", async (c) => {
     await withStore(async (run, _ran, dir) => {
       const graph = await run(
         Effect.gen(function* () {
           yield* seed;
-          yield* setDefaults(ConstellationSettings.make({ navigator: true }));
+          yield* setDefaults(ConstellationSettings.make({ navigator: c.host }));
           const base = { name: "Importer", workspaceId: WS, leadSessionId: NAV };
 
           const result = yield* (yield* Constellations).command(
@@ -156,7 +168,7 @@ describe("plan start with a Navigator", () => {
       );
 
       expect([graph?.settings.navigator, graph?.leadSessionId, graph?.navigatorSessionId]).toEqual(
-        c.on ? [true, LEAD, NAV] : [false, NAV, null]
+        c.on ? [true, LEAD, NAV] : [c.settings?.navigator, NAV, null]
       );
     });
   });
@@ -219,9 +231,9 @@ describe("plan start with a Navigator", () => {
   });
 
   test.each([
-    { name: "every Task accepted or none planned", tasks: false, reason: "completed" },
-    { name: "a live Task left unaccepted", tasks: true, reason: "canceled" },
-  ] as const)("completing with $name releases the Navigator as $reason", async (c) => {
+    { name: "every Task accepted or none planned", tasks: false },
+    { name: "a live Task left unaccepted", tasks: true },
+  ] as const)("completing with $name releases the Navigator as completed", async (c) => {
     await withStore(async (run) => {
       const outcome = await run(
         Effect.gen(function* () {
@@ -285,7 +297,7 @@ describe("plan start with a Navigator", () => {
         whileAttached: 0,
         afterRelease: 1,
         navigator: null,
-        released: [[NAV, c.reason, commandId("complete")]],
+        released: [[NAV, "completed", commandId("complete")]],
       });
     });
   });

@@ -312,14 +312,14 @@ const setState = (
   });
 };
 
-/** The attached Navigator may message the Lead, and nothing else in the graph (ADR 0122). */
+/** The attached Navigator may message the Lead or hand it over, and nothing else (ADR 0122). */
 const navigatorSteers = (
   command: ConstellationCommand,
   ctx: ConstellationContext,
   graph: Constellation
 ) =>
-  Predicate.isTagged(command, "Message") &&
-  Predicate.isTagged(command.target, "Lead") &&
+  ((Predicate.isTagged(command, "Message") && Predicate.isTagged(command.target, "Lead")) ||
+    (Predicate.isTagged(command, "SetState") && Predicate.isTagged(command.action, "HandOver"))) &&
   ctx.binding.kind === "session" &&
   ctx.binding.sessionId === graph.navigatorSessionId;
 

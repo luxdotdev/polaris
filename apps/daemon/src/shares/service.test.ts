@@ -102,11 +102,12 @@ const onHost = <A, E>(
       shares.bindTargets({
         session: (id) =>
           Effect.succeed(
-            id === S1 || id === "worker"
+            id === S1 || id === "worker" || id === "navigated-lead"
               ? {
                   touch: { sessionId: id, constellationId: null },
                   cwd: "/repo",
                   worker: id === "worker",
+                  navigated: id === "navigated-lead",
                 }
               : null
           ),
@@ -558,6 +559,11 @@ test("a Share is refused for a wrong capability, an unreachable or insecure issu
           target: ShareTarget.cases.Session.make({ sessionId: SessionId.make("worker") }),
         })
       ).toBe("worker");
+      expect(
+        yield* create({
+          target: ShareTarget.cases.Session.make({ sessionId: SessionId.make("navigated-lead") }),
+        })
+      ).toBe("navigated");
       expect(
         yield* create({
           target: ShareTarget.cases.Session.make({ sessionId: SessionId.make("gone") }),
