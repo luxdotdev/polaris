@@ -67,6 +67,9 @@ export class FakeClaude {
   /** `backgroundTasks` calls (undefined: every foreground task), and what the fake answers. */
   readonly backgrounded: Array<string | undefined> = [];
   backgroundReply: boolean | Error = true;
+  /** `cancel_async_message` uuids, and what the fake answers (false: already dequeued). */
+  readonly cancelledMessages: Array<string> = [];
+  cancelReply: boolean | Error = true;
   closed = false;
   /** How often the driver asked `get_usage`, and what the fake answers (a reply or a failure). */
   usageCalls = 0;
@@ -182,8 +185,17 @@ export class FakeClaude {
       },
     };
 
+    /** `cancel_async_message`: on the SDK's `Query`, though its types leave it out. */
+    const cancelAsyncMessage = async (uuid: string) => {
+      this.cancelledMessages.push(uuid);
+
+      if (this.cancelReply instanceof Error) throw this.cancelReply;
+
+      return this.cancelReply;
+    };
+
     // SAFETY: the driver calls only the members of `Query` that `FakeQuery` picks.
-    const query = fake as Query;
+    const query = Object.assign(fake as Query, { cancelAsyncMessage });
 
     return query;
   };
