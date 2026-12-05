@@ -8,27 +8,20 @@
  * account of the parent's conversation up to the fork point: each Turn's prompt
  * and the Harness's last reply, newest kept when the budget runs out. The Turn
  * the user sees keeps their own prompt; only the Harness gets the preamble.
+ * The history itself comes from the builder the Aside shares (`aside/builder.ts`).
  */
 import type { TurnItem } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { clip, fitNewest, omittedNote, turnBlock } from "../aside/builder.ts";
 
 /** Characters of earlier conversation to include, at most. */
 export const FORK_CONTEXT_BUDGET = 24_000;
-
-/** Characters of one prompt or reply, at most. */
-const PART_LIMIT = 2_000;
 
 export interface ForkedTurn {
   readonly prompt: string;
   /** The Harness's final reply, when it gave one. */
   readonly reply: string | null;
 }
-
-const clip = (text: string, limit = PART_LIMIT): string => {
-  const trimmed = text.trim();
-
-  return trimmed.length > limit ? `${trimmed.slice(0, limit - 1)}…` : trimmed;
-};
 
 /** The last assistant message of a Turn: what the Harness answered in the end. */
 export const finalReply = (items: ReadonlyArray<TurnItem> | undefined): string | null => {
@@ -51,27 +44,21 @@ export const forkPreamble = (options: {
   readonly ownWorktree: boolean;
   readonly prompt: string;
 }): string => {
-  const blocks: Array<string> = [];
-  let used = 0;
-  let omitted = 0;
+  const last = options.turns.length - 1;
 
-  for (let i = options.turns.length - 1; i >= 0; i--) {
-    const turn = options.turns[i]!;
+  const { kept, omitted } = fitNewest(
+    options.turns.length,
+    (newest) => {
+      const turn = options.turns[last - newest]!;
 
-    const block = [
-      `Turn ${i + 1}`,
-      `User: ${clip(turn.prompt) || "(no prompt recorded)"}`,
-      `Assistant: ${turn.reply === null ? "(no reply recorded)" : clip(turn.reply)}`,
-    ].join("\n");
-
-    if (used + block.length > FORK_CONTEXT_BUDGET && blocks.length > 0) {
-      omitted = i + 1;
-      break;
-    }
-
-    blocks.unshift(block);
-    used += block.length;
-  }
+      return turnBlock({
+        label: `Turn ${last - newest + 1}`,
+        prompt: turn.prompt,
+        reply: turn.reply,
+      });
+    },
+    FORK_CONTEXT_BUDGET
+  );
 
   const where = options.ownWorktree
     ? "The working directory is a new git worktree holding the files exactly as they were right after the last Turn below."
@@ -81,8 +68,8 @@ export const forkPreamble = (options: {
     `[Context from Polaris] This session is a fork of the session "${clip(options.parentTitle, 200)}". You have not seen its conversation, so here it is for context. ${where}`,
     "",
     "<earlier-conversation>",
-    ...(omitted > 0 ? [`(${omitted} earlier Turn${omitted === 1 ? "" : "s"} omitted)`, ""] : []),
-    blocks.join("\n\n"),
+    ...(omitted > 0 ? [...omittedNote(omitted), ""] : []),
+    kept.toReversed().join("\n\n"),
     "</earlier-conversation>",
     "",
     "The user's new request follows.",
