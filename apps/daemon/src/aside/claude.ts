@@ -5,8 +5,8 @@
 import { Effect, Option, Schema, Stream, type Scope } from "effect";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { launchArgv } from "../platform/cmdShim.ts";
-import { stopChild } from "../platform/processes.ts";
 import { childEnv } from "../service/childEnv.ts";
+import { ownedChild } from "./process.ts";
 import type { AsideJob } from "./runner.ts";
 
 const Event = Schema.Struct({
@@ -52,33 +52,29 @@ export const claudeAsideArgs = (job: Omit<AsideJob, "prompt">): string[] => [
   ...(job.effort === null ? [] : ["--effort", job.effort]),
 ];
 
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** The child's environment: no CLAUDE.md of any scope and no auto-memory, whatever the flags leave. */
+export const claudeAsideEnv = (source: Env = process.env) => ({
+  ...childEnv(source),
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+});
+
 const failure = (message: string) => new HarnessError({ harness: "claude", message });
 
-/** One print-mode request; closing the scope kills and reaps the process. */
+/** One print-mode request; closing the scope ends its process group and reaps it. */
 export const claudeAside = Effect.fn("aside.claude")(function* (
   binary: string,
   job: AsideJob,
   cwd: string,
   progress: (text: string) => Effect.Effect<void>
 ): Effect.fn.Return<string, HarnessError, Scope.Scope> {
-  const proc = yield* Effect.acquireRelease(
-    Effect.try({
-      try: () =>
-        Bun.spawn(launchArgv(binary, claudeAsideArgs(job)), {
-          cwd,
-          env: childEnv(),
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "ignore",
-        }),
-      catch: () => failure("Could not start Claude Code"),
-    }),
-    (child) =>
-      Effect.promise(async () => {
-        stopChild(child);
-        await child.exited;
-      })
-  );
+  const proc = yield* ownedChild(launchArgv(binary, claudeAsideArgs(job)), {
+    cwd,
+    env: claudeAsideEnv(),
+    harness: "claude",
+  });
 
   yield* Effect.tryPromise({
     try: async () => {

@@ -230,40 +230,57 @@ export const connectWebSocket = (
  * and connects to it; closing the scope ends the process. For one-off requests
  * that shouldn't start the shared, detached server.
  */
+/** The app-server's stdio as a wire; `stop` also ends the process when the connection closes. */
+const stdioWire = (
+  proc: Bun.Subprocess<"pipe", "pipe", "ignore">,
+  { onMessage, onClose }: WireEvents,
+  stop: boolean
+): Wire => {
+  void (async () => {
+    for await (const raw of readLines(proc.stdout)) {
+      const line = raw.trim();
+
+      if (line !== "") onMessage(line);
+    }
+
+    onClose(`codex app-server exited (${await proc.exited})`);
+  })();
+
+  return {
+    send: (raw) => {
+      void proc.stdin.write(`${raw}\n`);
+      void proc.stdin.flush();
+    },
+    close: () => {
+      void proc.stdin.end();
+
+      if (stop) stopChild(proc);
+    },
+  };
+};
+
 export const connectStdio = (
   codexPath: string
 ): Effect.Effect<RpcConnection, HarnessError, Scope.Scope> =>
-  makeConnection(({ onMessage, onClose }) =>
+  makeConnection((events) =>
     Effect.try({
-      try: (): Wire => {
-        const proc = Bun.spawn([codexPath, "app-server"], {
-          env: harnessEnv(),
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "ignore",
-        });
-
-        void (async () => {
-          for await (const raw of readLines(proc.stdout)) {
-            const line = raw.trim();
-
-            if (line !== "") onMessage(line);
-          }
-
-          onClose(`codex app-server exited (${await proc.exited})`);
-        })();
-
-        return {
-          send: (raw) => {
-            void proc.stdin.write(`${raw}\n`);
-            void proc.stdin.flush();
-          },
-          close: () => {
-            void proc.stdin.end();
-            stopChild(proc);
-          },
-        };
-      },
+      try: (): Wire =>
+        stdioWire(
+          Bun.spawn([codexPath, "app-server"], {
+            env: harnessEnv(),
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "ignore",
+          }),
+          events,
+          true
+        ),
       catch: (cause) => codexError("Failed to start codex app-server", cause),
     })
   );
+
+/** A connection over an app-server the caller started and ends itself (an Aside's, ADR 0125). */
+export const connectProcess = (
+  proc: Bun.Subprocess<"pipe", "pipe", "ignore">
+): Effect.Effect<RpcConnection, HarnessError, Scope.Scope> =>
+  makeConnection((events) => Effect.sync(() => stdioWire(proc, events, false)));

@@ -179,6 +179,20 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
     "features.hooks": false,
     web_search: "disabled",
     notify: [],
+    // No memory context or memory tools, and no project AGENTS.md (checked against 0.172.0).
+    "features.memories": false,
+    "memories.use_memories": false,
+    "memories.generate_memories": false,
+    "memories.dedicated_tools": false,
+    project_doc_max_bytes: 0,
+    "features.goals": false,
+    "features.image_generation": false,
+    "features.sleep_tool": false,
+    "features.tool_suggest": false,
+    "features.browser_use": false,
+    "features.browser_use_external": false,
+    "features.computer_use": false,
+    "features.in_app_browser": false,
     mcp_servers: Object.fromEntries(
       Object.keys(configured.config.mcp_servers ?? {}).map((name) => [name, { enabled: false }])
     ),

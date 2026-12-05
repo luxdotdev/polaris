@@ -29,6 +29,7 @@ import {
   Layer,
   Option,
   type Scope,
+  Semaphore,
 } from "effect";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { Availability } from "../harness/availability/Availability.ts";
@@ -157,6 +158,16 @@ const make = (options: AsidesOptions & AsideSeams) =>
     /** Where the session stood at each open Aside's last question (lost on a restart). */
     const marks = new Map<AsideId, AsideMark | null>();
     let runner: AsideRunner | undefined = options.runner;
+    /** One per session with an Aside: its ask, Stop and Clear take turns. */
+    const locks = new Map<SessionId, Semaphore.Semaphore>();
+
+    const serial = <A, E>(sessionId: SessionId, effect: Effect.Effect<A, E>) => {
+      const lock = locks.get(sessionId) ?? Semaphore.makeUnsafe(1);
+
+      locks.set(sessionId, lock);
+
+      return Semaphore.withPermit(lock, effect);
+    };
 
     const record = (events: (model: ReadModel) => ReadonlyArray<DomainEvent>) =>
       store
@@ -299,34 +310,51 @@ const make = (options: AsidesOptions & AsideSeams) =>
       const entryId = AsideEntryId.make(crypto.randomUUID());
       const fresh = AsideId.make(crypto.randomUUID());
       const askedAt = yield* now;
-      let asideId: AsideId | null = null;
 
-      // Under the commit lock: one open Aside, and one answer at a time in it.
-      yield* record((model) => {
-        const latest = model.sessions.get(sessionId);
+      // A cancelled RPC can't leave a committed question without its runner, nor Stop slip between.
+      const asideId = yield* serial(
+        sessionId,
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            let opened: AsideId | null = null;
 
-        if (latest === undefined) return [];
-        const open = openAside(asidesOf(latest));
+            // Under the commit lock: one open Aside, and one answer at a time in it.
+            yield* record((model) => {
+              const latest = model.sessions.get(sessionId);
 
-        if (answeringEntry(open) !== undefined) return [];
-        asideId = open?.id ?? fresh;
+              if (latest === undefined) return [];
+              const open = openAside(asidesOf(latest));
 
-        return [
-          DomainEvent.cases.AsideAsked.make({
-            sessionId,
-            asideId,
-            entryId,
-            question,
-            answeredBy: AsideAnswerer.make({ harness: by.harness, model: by.model }),
-            askedAt,
-          }),
-        ];
-      });
+              if (answeringEntry(open) !== undefined) return [];
+              opened = open?.id ?? fresh;
+
+              return [
+                DomainEvent.cases.AsideAsked.make({
+                  sessionId,
+                  asideId: opened,
+                  entryId,
+                  question,
+                  answeredBy: AsideAnswerer.make({ harness: by.harness, model: by.model }),
+                  askedAt,
+                }),
+              ];
+            });
+
+            if (opened === null) return null;
+            answering.start(sessionId, opened, entryId);
+            yield* FiberMap.run(
+              running,
+              sessionId,
+              Effect.interruptible(run(sessionId, opened, entryId, by))
+            );
+
+            return opened;
+          })
+        )
+      );
 
       if (asideId === null)
         return yield* refused("answering", "The last question is still being answered.");
-      answering.start(sessionId, asideId, entryId);
-      yield* FiberMap.run(running, sessionId, run(sessionId, asideId, entryId, by));
 
       return { asideId, entryId };
     });
@@ -346,27 +374,31 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
     const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {
       if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);
-      yield* stopEntry(sessionId, entryId);
+      yield* serial(sessionId, stopEntry(sessionId, entryId));
     });
 
-    const clear = Effect.fn("aside.clear")(function* (sessionId: SessionId) {
-      const session = (yield* store.model).sessions.get(sessionId);
+    const clearOpen = (sessionId: SessionId) =>
+      Effect.gen(function* () {
+        const session = (yield* store.model).sessions.get(sessionId);
+        const entry = session && answeringEntry(openAside(asidesOf(session)));
 
-      if (session === undefined) return yield* notFound(sessionId);
-      const entry = answeringEntry(openAside(asidesOf(session)));
+        if (entry !== undefined) yield* stopEntry(sessionId, entry.id);
+        const clearedAt = yield* now;
 
-      if (entry !== undefined) yield* stopEntry(sessionId, entry.id);
-      const clearedAt = yield* now;
+        yield* record((model) => {
+          const latest = model.sessions.get(sessionId);
+          const open = latest && openAside(asidesOf(latest));
 
-      yield* record((model) => {
-        const latest = model.sessions.get(sessionId);
-        const open = latest && openAside(asidesOf(latest));
+          if (open === undefined || answeringEntry(open) !== undefined) return [];
+          marks.delete(open.id);
 
-        if (open === undefined || answeringEntry(open) !== undefined) return [];
-        marks.delete(open.id);
-
-        return [DomainEvent.cases.AsideCleared.make({ sessionId, asideId: open.id, clearedAt })];
+          return [DomainEvent.cases.AsideCleared.make({ sessionId, asideId: open.id, clearedAt })];
+        });
       });
+
+    const clear = Effect.fn("aside.clear")(function* (sessionId: SessionId) {
+      if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);
+      yield* serial(sessionId, clearOpen(sessionId));
     });
 
     // A restart leaves no runner behind: what was being answered then has failed.

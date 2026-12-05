@@ -122,6 +122,8 @@ export interface WorldOptions {
   readonly timeout?: Duration.Input;
   /** Runs right after each live subscription opens, before its stream reads anything else. */
   readonly afterSubscribe?: () => Effect.Effect<void>;
+  /** Runs after each commit, before its caller goes on. */
+  readonly afterCommit?: () => Effect.Effect<void>;
 }
 
 /** The Aside service over a real Engine and store, with a fake runner and Harness driver. */
@@ -133,10 +135,11 @@ export const world = (options: WorldOptions): Layer.Layer<World> => {
     filename: options.filename,
     fakes: parts.fakes,
     drivers: [options.driver ?? parts.driver],
-    wrapStore: (store) =>
-      hook === undefined
-        ? store
-        : { ...store, subscribe: (o) => Effect.tap(store.subscribe(o), hook) },
+    wrapStore: (store) => ({
+      ...store,
+      subscribe: (o) => Effect.tap(store.subscribe(o), hook ?? (() => Effect.void)),
+      commit: (o) => Effect.tap(store.commit(o), options.afterCommit ?? (() => Effect.void)),
+    }),
   }).pipe(Layer.provideMerge(AsideAnswering.layer));
 
   return Asides.layerWith({

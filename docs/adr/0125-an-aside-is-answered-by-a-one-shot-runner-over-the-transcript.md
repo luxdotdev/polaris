@@ -38,3 +38,15 @@ fills the composer, carries an Aside into the conversation.
   index reads.
 - Asides are the owner's: only the user's own Clients (user and device access) are sent them.
   An Extension, a Teammate or an agent gets no Aside event, snapshot or delta.
+- Aside text is in the event log like every other event, so an agent can read it only through
+  Developer Mode's raw database access (Daemon Sources, ENG-714), which the owner opts into.
+- A prompt that starts with `/btw` is never a Turn: the Daemon refuses a `StartSession`,
+  `SendTurn`, `Steer` or `EditQueuedTurn` that carries one at decide time, whichever Client sent
+  it, so the question can't reach the session's Harness.
+- The Codex runner is contained, not tool-less (checked against Codex 0.172.0). Its memories and
+  the project's `AGENTS.md` are switched off, but the user's own global `~/.codex/AGENTS.md` still
+  reaches it, and Codex still advertises its code-mode `exec`, `collaboration` and
+  `request_user_input` tools, which no thread configuration removes. They are contained by the
+  read-only sandbox, approvals `never`, every server request refused and no MCP server: asked to
+  read a file in its own directory, the runner could not. Claude Code's runner has no tools and
+  loads no `CLAUDE.md`, memory or settings.

@@ -210,7 +210,22 @@ test("without a schema Codex answers in plain text on the same tool-less ephemer
     sandbox: "read-only",
     approvalPolicy: "never",
     baseInstructions: "Answer briefly.",
-    config: { "features.shell_tool": false, mcp_servers: { external: { enabled: false } } },
+    config: {
+      "features.shell_tool": false,
+      "features.unified_exec": false,
+      "features.multi_agent": false,
+      "features.hooks": false,
+      mcp_servers: { external: { enabled: false } },
+      // The user's memories and the project's AGENTS.md stay out, whatever their config enables.
+      "features.memories": false,
+      "memories.use_memories": false,
+      "memories.generate_memories": false,
+      "memories.dedicated_tools": false,
+      project_doc_max_bytes: 0,
+      "features.goals": false,
+      "features.computer_use": false,
+      "features.browser_use": false,
+    },
   });
   expect(server.requests("turn/start")[0]?.params).not.toHaveProperty("outputSchema");
 });

@@ -44,6 +44,7 @@ test("Claude answers an Aside in print mode with every tool, server, hook and se
   const { root, binary } = fake(`
 await Bun.write('input.txt', await Bun.stdin.text());
 await Bun.write('argv.json', JSON.stringify(process.argv.slice(2)));
+await Bun.write('env.json', JSON.stringify(process.env));
 const say = (o) => console.log(JSON.stringify(o));
 say({type:'stream_event',event:{type:'content_block_delta',delta:{type:'thinking_delta',thinking:'hm'}}});
 say({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:'Parsing '}}});
@@ -73,6 +74,11 @@ say({type:'result',subtype:'success',is_error:false,result:'Parsing files.'});
   expect(argv).not.toContain("--json-schema");
   expect(argv).not.toContain("--allowedTools");
   expect(argv).not.toContain("--effort");
+  // No CLAUDE.md of any scope and no auto-memory, whatever the user's settings say.
+  expect(await Bun.file(join(root, "env.json")).json()).toMatchObject({
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  });
 });
 
 test.each([
