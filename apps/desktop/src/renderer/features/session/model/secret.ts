@@ -146,25 +146,52 @@ export interface SecretPlaces {
 
 /**
  * Each Secret Request's place, from the call its Daemon names (ENG-1141): after that call, or a
- * Subagent's after its card; one naming none closes its Turn. A finished call no request names
- * makes the card of a request this feed never saw.
+ * Subagent's after its card. A request naming none (an older Daemon) pairs with its Turn's call
+ * of that label, else closes its Turn; a finished call left unpaired makes the card of a request
+ * this feed never saw.
  */
 export const secretPlaces = (
   views: ReadonlyArray<TurnView>,
   seen: ReadonlyArray<SettledSecret>,
   pending: ReadonlyArray<ApprovalRequest>
 ): SecretPlaces => {
-  const known = [...seen.map(({ request }) => request), ...pending];
+  const known = uniqueById([...seen.map(({ request }) => request), ...pending]);
   const named = new Set(known.flatMap(({ callId }) => (callId == null ? [] : [callId])));
+  const unnamed = known.filter(({ callId }) => callId == null);
+  const paired = new Map<string, string>();
 
   const replies = views.flatMap((view) =>
-    finishedCalls(view).flatMap((call) => (named.has(call.id) ? [] : [toolCard(view, call)]))
+    finishedCalls(view).flatMap((call) => {
+      if (named.has(call.id)) return [];
+      const request = unnamed.find((r) => !paired.has(r.id) && asked(view, call, r));
+
+      if (request === undefined) return [toolCard(view, call)];
+      paired.set(request.id, call.id);
+
+      return [];
+    })
   );
 
   const anchors = new Map<string, string>();
 
-  for (const { id, callId, subagentId } of [...known, ...replies.map((r) => r.request)])
-    if (callId != null) anchors.set(id, subagentId ?? callId);
+  for (const { id, callId, subagentId } of [...known, ...replies.map((r) => r.request)]) {
+    const call = callId ?? paired.get(id);
 
-  return { settled: [...seen, ...replies], anchors };
+    if (call != null) anchors.set(id, subagentId ?? call);
+  }
+
+  return { settled: [...uniqueSettled(seen), ...replies], anchors };
 };
+
+/** A request from a Daemon that names no call (before ENG-1141) asked by this call: same Turn,
+ * Subagent and label. Each request pairs with one call, in order, so equal labels stay apart. */
+const asked = ({ turn }: TurnView, call: FinishedCall, request: ApprovalRequest) =>
+  request.turnId === turn.id &&
+  (request.subagentId ?? null) === call.subagentId &&
+  request.title === call.label;
+
+const uniqueById = (requests: ReadonlyArray<ApprovalRequest>) =>
+  requests.filter((r, n) => requests.findIndex((other) => other.id === r.id) === n);
+
+const uniqueSettled = (seen: ReadonlyArray<SettledSecret>) =>
+  seen.filter((s, n) => seen.findIndex((other) => other.request.id === s.request.id) === n);

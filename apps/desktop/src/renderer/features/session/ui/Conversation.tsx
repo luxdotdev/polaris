@@ -8,7 +8,7 @@
 import { cn, reducedMotion } from "@polaris/ui";
 import { useVirtualizer, type Virtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Row } from "../model/conversation.ts";
+import { distinctRows, type Row } from "../model/conversation.ts";
 import { arrivedBelow, type JumpControl, tailOf, watchFollow } from "./follow.ts";
 import { JumpToLatest } from "./JumpToLatest.tsx";
 import { preloadMarkdown } from "./markdown/index.tsx";
@@ -96,7 +96,7 @@ const createPin = (
 
 export const Conversation = ({
   scrollKey,
-  rows,
+  rows: given,
   ctx,
   reveal = null,
   onRange,
@@ -104,6 +104,8 @@ export const Conversation = ({
   firstTurnId = null,
   jump,
 }: ConversationProps) => {
+  // Repeated keys stack stale rows in the virtualizer (ENG-1207); each key reaches it once.
+  const rows = useMemo(() => distinctRows(given), [given]);
   const anchor = useRef<Anchor | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restore = saved.get(scrollKey);

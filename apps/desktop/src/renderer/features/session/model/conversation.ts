@@ -449,7 +449,26 @@ export const conversationRows = ({
 
   for (const entry of outbox) rows.push({ kind: "outgoing", key: `outgoing:${entry.id}`, entry });
 
-  return rows;
+  return distinctRows(rows);
+};
+
+/**
+ * Each key once, the first row keeping it: the virtualizer and React place rows by key, and a
+ * repeated one leaves stale rows stacked over the list (ENG-1207).
+ */
+export const distinctRows = <R extends { readonly key: string }>(
+  rows: ReadonlyArray<R>
+): ReadonlyArray<R> => {
+  const seen = new Set<string>();
+
+  const kept = rows.filter((row) => {
+    if (seen.has(row.key)) return false;
+    seen.add(row.key);
+
+    return true;
+  });
+
+  return kept.length === rows.length ? rows : kept;
 };
 
 /** The row a shown Turn starts at (its summary, prompt or opening trigger); -1 when it isn't listed. */

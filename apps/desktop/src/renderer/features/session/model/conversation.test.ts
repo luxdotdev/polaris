@@ -537,14 +537,29 @@ describe("conversation rows", () => {
       });
     });
 
-    test("from a Daemon before ENG-1141: its card closes the Turn, hiding nothing", () => {
+    test("from a Daemon before ENG-1141: one card, after the call with its label (ENG-1207)", () => {
       const rows = conversationRows({
         turns: [view(0, [before, asked("s1", 2, "The user declined."), after])],
         approvals: [],
         settledSecrets: [{ request: secret("r1", null), outcome: "declined" }],
       });
 
-      expect(keyed(rows)).toEqual(["m0", "s1", "approval:tool:s1", "m1", "approval:r1"]);
+      expect(keyed(rows)).toEqual(["m0", "s1", "approval:r1", "m1"]);
+    });
+
+    test("before ENG-1141, two requests with one label pair with a call each", () => {
+      const rows = conversationRows({
+        turns: [
+          view(0, [asked("sA", 2, "The user declined."), asked("sB", 4, "Saved. In /tmp/b.")]),
+        ],
+        approvals: [],
+        settledSecrets: [
+          { request: secret("rA", null, 2), outcome: "declined" },
+          { request: secret("rB", null, 4), outcome: "provided" },
+        ],
+      });
+
+      expect(keyed(rows)).toEqual(["sA", "approval:rA", "sB", "approval:rB"]);
     });
   });
 
