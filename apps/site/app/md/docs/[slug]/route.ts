@@ -6,7 +6,10 @@ export function generateStaticParams() {
   return docPages.map((page) => ({ slug: page.slug }));
 }
 
-export async function GET(_request: Request, { params }: RouteContext<"/md/docs/[slug]">) {
+export async function GET(
+  _request: Request,
+  { params }: { readonly params: Promise<{ readonly slug: string }> }
+) {
   const { slug } = await params;
   const body = await docMarkdown(slug);
 
