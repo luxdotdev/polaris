@@ -18,6 +18,7 @@ import { pickCelestial } from "../../store/celestial.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
+import { takesTurn } from "../../engine/session.turns.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
@@ -191,12 +192,13 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       })
       .pipe(Effect.orDie);
 
-  const reusesWorktree = sameWorktree(input, existing);
+  // A Session mid-Turn (the Lead dispatching to itself) sets up at its Turn boundary instead.
+  const deferred = sameWorktree(input, existing) || midTurn(model, existing);
 
   const startupSetup =
-    input.task.kind !== "gate" && reusesWorktree ? yield* startupSetupIntent(input) : null;
+    input.task.kind !== "gate" && deferred ? yield* startupSetupIntent(input) : null;
 
-  if (input.task.kind !== "gate" && !reusesWorktree) {
+  if (input.task.kind !== "gate" && !deferred) {
     const setup = yield* (yield* WorktreeSetupService)
       .run(
         sessionId,
@@ -260,6 +262,12 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     endedAt: null,
   });
 });
+
+const midTurn = (model: ReadModel, session: AgentSession | undefined) => {
+  const record = session === undefined ? undefined : model.sessions.get(session.id);
+
+  return record !== undefined && !takesTurn(record);
+};
 
 const sameWorktree = (input: WorkerPreparation, session: AgentSession | undefined) =>
   session !== undefined &&
