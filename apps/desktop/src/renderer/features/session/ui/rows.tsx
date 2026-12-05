@@ -58,6 +58,8 @@ import { OutgoingMessage, Steered } from "./outgoing.tsx";
 import { SentBody } from "./sentBody.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
+import { WatchRunRow } from "./watchRun.tsx";
+import { Older } from "./older.tsx";
 import { LimitCard, type UsageLimit } from "./LimitCard.tsx";
 import { ComputerUseRequestCard } from "./ComputerUseRequestCard.tsx";
 import { SecretCard, SettledSecretCard } from "./SecretCard.tsx";
@@ -710,26 +712,6 @@ const FoldedTurn = ({ row, ctx }: { row: Extract<Row, { kind: "summary" }>; ctx:
     onToggle: () => ctx.onSetTurnOpen(row.turnId, true),
   }) ?? <Summary row={row} ctx={ctx} />;
 
-/** Opens the list while older Turns remain: they load as it comes into view. */
-const Older = ({ row, onRetry }: { row: Extract<Row, { kind: "older" }>; onRetry: () => void }) => (
-  <div
-    className="text-caption text-text-subtle flex h-8 items-center justify-center gap-2"
-    data-testid="older-turns"
-    data-state={row.state}
-  >
-    {row.state === "failed" ? (
-      <>
-        Couldn't load earlier turns
-        <Button variant="ghost" size="sm" onClick={onRetry}>
-          Try again
-        </Button>
-      </>
-    ) : (
-      "Loading earlier turns…"
-    )}
-  </div>
-);
-
 /** One row, by kind. */
 export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => {
   switch (row.kind) {
@@ -750,6 +732,8 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       );
     case "trigger":
       return <TriggerRow row={row} ctx={ctx} />;
+    case "watch":
+      return <WatchRunRow row={row} onToggle={(open) => ctx.onSetTurnOpen(row.key, open)} />;
     case "waiting":
       return (
         <Waiting waiting={row.waiting} harness={ctx.harness} onOpenSubagent={ctx.onOpenSubagent} />

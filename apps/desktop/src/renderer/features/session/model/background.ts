@@ -10,6 +10,7 @@ import {
   type SessionState,
   type TurnTrigger,
   harnessTriggered,
+  watchTriggered,
 } from "@polaris/protocol";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { type RosterRow, type SubagentRoster, subagentRoster } from "./subagents.ts";
@@ -117,6 +118,7 @@ const VERB: Readonly<Record<BackgroundTaskKind, string>> = {
 
 /** "2 subagents reported", "A command finished", "A subagent reported and 2 commands finished". */
 export const triggerPhrase = (trigger: TurnTrigger): string => {
+  if (watchTriggered(trigger)) return "Checked the lead";
   const counts = countKinds(harnessTriggered(trigger) ? trigger.tasks : []);
 
   const parts = (["subagent", "command"] as const).flatMap((kind) => {

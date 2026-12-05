@@ -5,7 +5,8 @@
  * (`turnGroups.ts`): a Turn the Harness started folds into the one before it.
  * Turns that were already there when the session was first shown start folded;
  * the latest one then and every Turn after it stay open until the user folds
- * them. Rows are cached per Turn view (`turnRows.ts`).
+ * them. Rows are cached per Turn view (`turnRows.ts`). A Navigator's Watch Turns fold into one
+ * row per run, unless Developer Mode is on (`watchRuns.ts`).
  */
 import type {
   Actor,
@@ -42,6 +43,7 @@ import {
 } from "./turnGroups.ts";
 import { noTitles, type SubagentTitles, subagentTitles } from "./subagentTitles.ts";
 import { partRows } from "./turnRows.ts";
+import { isWatchGroup, messagesToUser, type WatchRun, watchRun, watchRunKey } from "./watchRuns.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -165,6 +167,8 @@ export type Row =
       readonly key: string;
       readonly waiting: Waiting;
     }
+  /** A run of a Navigator's Watch Turns, folded into one disclosure (`watchRuns.ts`). */
+  | ({ readonly kind: "watch"; readonly key: string; readonly open: boolean } & WatchRun)
   /** Turns before the first one loaded: being fetched as the list reaches the top, or failed. */
   | { readonly kind: "older"; readonly key: string; readonly state: OlderState }
   /** Whatever the session's chrome closes the list with (a Claim card). */
@@ -328,6 +332,8 @@ export interface ConversationInput {
   readonly outbox?: ReadonlyArray<Outgoing>;
   /** What an Idle session waits on (`waitingFor`); it follows the last Turn. */
   readonly waiting?: Waiting | null;
+  /** Developer Mode: Watch Turns show in full instead of folded into a run. */
+  readonly developerMode?: boolean;
 }
 
 const approvalRow = (
@@ -342,6 +348,40 @@ const approvalRow = (
   wrote,
 });
 
+interface Placed {
+  readonly group: TurnGroup;
+  /** Its index among the session's groups. */
+  readonly n: number;
+}
+
+/** Runs of consecutive Watch Turns when they fold; every other shown Turn stands alone. */
+const runsOf = (groups: ReadonlyArray<TurnGroup>, fold: boolean) => {
+  const runs: Array<{ readonly watch: boolean; readonly members: Array<Placed> }> = [];
+
+  groups.forEach((group, n) => {
+    const watch = fold && isWatchGroup(group);
+    const last = runs.at(-1);
+
+    if (watch && last?.watch === true) last.members.push({ group, n });
+    else runs.push({ watch, members: [{ group, n }] });
+  });
+
+  return runs;
+};
+
+/** A folded run's rows: what the Navigator said to the user, in order. */
+const saidRows = (group: TurnGroup, latest: boolean): ReadonlyArray<Row> =>
+  messagesToUser(group).map(({ partId, item }, n) => ({
+    kind: "item",
+    key: `${partId}:said:${item.id}`,
+    turnId: group.id,
+    partId,
+    entry: { kind: "item", item },
+    lead: n === 0,
+    latest,
+    startedAt: null,
+  }));
+
 /** Every row, in order; pending approvals follow the Turn that asked, or close the list. */
 export const conversationRows = ({
   turns,
@@ -352,6 +392,7 @@ export const conversationRows = ({
   outbox = [],
   setup = null,
   waiting = null,
+  developerMode = false,
 }: ConversationInput): ReadonlyArray<Row> => {
   const rows: Array<Row> = setup === null ? [] : [{ kind: "setup", key: setup.id, setup }];
   const placed = new Set<string>();
@@ -362,8 +403,7 @@ export const conversationRows = ({
   const titles = subagentTitles(turns);
   const secrets = secretCards(turns, settledSecrets);
 
-  groups.forEach((group, n) => {
-    rows.push(...groupRows(group, open[n] ?? true, n === lastGroup, lastTurnId, titles));
+  const cardsFor = (group: TurnGroup) => {
     const ids = new Set(group.views.map((v) => v.turn.id));
 
     for (const { request, outcome } of secrets)
@@ -377,7 +417,33 @@ export const conversationRows = ({
       rows.push(approvalRow(request));
       placed.add(request.id);
     }
-  });
+  };
+
+  // A run of Watch Turns opens with its row; folded, it shows only what was said to the user.
+  const runOpen = (members: ReadonlyArray<Placed>): boolean => {
+    const run = watchRun(members.map((m) => m.group));
+    const key = watchRunKey(run.turnId);
+    const open = folds.chosen.get(key) ?? false;
+
+    rows.push({ kind: "watch", key, open, ...run });
+
+    return open;
+  };
+
+  for (const { watch, members } of runsOf(groups, !developerMode)) {
+    const full = !watch || runOpen(members);
+
+    for (const { group, n } of members) {
+      const latest = n === lastGroup;
+
+      rows.push(
+        ...(full
+          ? groupRows(group, open[n] ?? true, latest, lastTurnId, titles)
+          : saidRows(group, latest))
+      );
+      cardsFor(group);
+    }
+  }
 
   for (const request of approvals) if (!placed.has(request.id)) rows.push(approvalRow(request));
 

@@ -50,6 +50,7 @@ import { Transcript } from "./Transcript.tsx";
 import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { SendComments } from "../../comments/index.ts";
+import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
 
 /** The shell's session slot props (`app/slots.tsx`). */
 export interface SessionViewProps {
@@ -167,6 +168,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
 
   useForkRequest(key, () => canFork && startFork());
   const lead = useLeadConstellation(hostKey, sessionId) !== null;
+  const developerMode = useDeveloperModeOn();
 
   if (session === null) return <Placeholder>Loading the session…</Placeholder>;
   const harness: Harness | null = forkHarness;
@@ -180,6 +182,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     settledWrites: model.settledWrites ?? [],
     folds: ui.folds,
     outbox: ui.outbox,
+    developerMode,
     waiting: waitingFor(
       session,
       subagentRoster(model.turns),
