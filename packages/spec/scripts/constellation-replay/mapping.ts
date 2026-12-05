@@ -105,7 +105,10 @@ const questionKey = (attemptId: string, questionId: string) =>
 export const watchTurnKey = (turnId: string, sessionId: string) =>
   JSON.stringify([turnId, sessionId]);
 
-/** A question keeps its addressee in the kind: only one to the user may reach a Navigator. */
+/**
+ * A question keeps its addressee in the kind. The log does not say whether a question to the user
+ * fell back while the Navigator was away, so under a Navigator every one reads as routed to it.
+ */
 const notificationKind = (
   g: ReplayGroup,
   notification: import("../../../protocol/src/constellation/domain.ts").ConstellationNotification
@@ -115,7 +118,9 @@ const notificationKind = (
     Match.tag("Question", ({ attemptId, question }) => {
       g.questions.set(questionKey(attemptId, question.id), notification.id);
 
-      return question.to === "user" ? "user_question" : "question";
+      if (question.to !== "user") return "question";
+
+      return g.navigator === null ? "user_question" : "navigator_question";
     }),
     Match.orElse(() => "message")
   );

@@ -80,6 +80,8 @@ export interface Reference {
   /** Lead Turns that ended since the last Watch Turn, while a Navigator is attached. */
   unwatched: Set<string>;
   watched: Set<string>;
+  /** Questions to the user asked under a Navigator and not yet covered by a Watch Turn. */
+  routed: Set<string>;
   questions: Map<string, RefQuestion>;
 }
 
@@ -97,6 +99,7 @@ export const emptyReference = (): Reference => ({
   navigated: false,
   unwatched: new Set(),
   watched: new Set(),
+  routed: new Set(),
   questions: new Map(),
 });
 
@@ -134,8 +137,8 @@ export const referenceMayAnswer = (ref: Reference, question: RefQuestion, caller
 export const referenceMayApprove = (caller: RefCaller) => caller.kind === "user";
 
 /**
- * Where a question waits. `live` is false while the Navigator is Dormant, Failed or Limited:
- * a question to the user then falls back to the user, as it does without a Navigator.
+ * Where a question goes when it is asked. `live` is false while the Navigator is Dormant, Failed
+ * or Limited: a question to the user then falls back to the user and stays the user's.
  */
 export const referenceRoutedTo = (ref: Reference, question: RefQuestion, live: boolean) => {
   if (question.to === "lead") return "lead";
@@ -163,20 +166,29 @@ const attachNavigator = (ref: Reference, sessionId: string) => {
   ref.navigated = true;
 };
 
-const releaseNavigator = (ref: Reference, sessionId: string) => {
+/** The reason names the closing state; the wire's "canceled" is reserved and never emitted. */
+const releaseNavigator = (ref: Reference, sessionId: string, reason: string) => {
   if (ref.navigator !== sessionId) throw new Error("reference: released a session not attached");
 
-  if (OPEN.has(ref.state)) throw new Error("reference: Navigator released from an open graph");
+  if (reason !== ref.state) throw new Error("reference: release reason is not the closing state");
   ref.navigator = null;
   ref.unwatched.clear();
+  ref.routed.clear();
 };
 
-/** One Watch Turn takes the whole window: every Lead Turn that ended since the last one. */
+/**
+ * One Watch Turn takes the whole window: every Lead Turn that ended since the last one. With
+ * none, a question must be pending. The log cannot show one that fell back, so any counts.
+ */
 const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<string>) => {
   if (ref.navigator !== navigator) throw new Error("reference: Watch Turn without its Navigator");
 
-  if (turns.length === 0 || new Set(turns).size !== ref.unwatched.size)
+  if (turns.length === 0 && ref.routed.size === 0)
+    throw new Error("reference: a Watch Turn with nothing pending");
+
+  if (new Set(turns).size !== ref.unwatched.size)
     throw new Error("reference: a Watch Turn covers its whole window, once");
+  ref.routed.clear();
 
   for (const turn of turns) {
     if (!ref.unwatched.delete(turn)) throw new Error("reference: Lead Turn watched twice");
@@ -393,6 +405,9 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         if (Predicate.isTagged(e.notification.item, "Question")) {
           const { attemptId, question } = e.notification.item;
 
+          if (question.to === "user" && ref.navigator !== null)
+            ref.routed.add(questionKey(attemptId, question.id));
+
           ref.questions.set(questionKey(attemptId, question.id), {
             attemptId,
             id: question.id,
@@ -425,7 +440,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
       NavigatorAttached: (e) => attachNavigator(ref, e.sessionId),
-      NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId),
+      NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason),
       NavigatorWatched: (e) => watch(ref, e.navigatorSessionId, e.leadTurnIds),
       QuestionEscalated: (e) => escalate(ref, e.attemptId, e.questionId),
       LogbookNoted: () => {},

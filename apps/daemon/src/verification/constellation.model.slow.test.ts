@@ -6,7 +6,9 @@ import {
   AttemptId,
   ConstellationCommand,
   ConstellationEvent,
+  ConstellationNotification,
   ConstellationQuestion,
+  NotificationItem,
   PlanOperation,
   ReviewAction,
   SessionId,
@@ -14,6 +16,7 @@ import {
   WorkerPlacement,
   TaskDefinition,
   TaskId,
+  TurnId,
   type DomainEvent,
 } from "@polaris/protocol";
 import fc from "fast-check";
@@ -529,6 +532,7 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
   const graph = { constellationId: CID, revision: 1 };
   const E = ConstellationEvent.cases;
   const attached = E.NavigatorAttached.make({ ...graph, sessionId: NAVIGATOR });
+  const closed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
 
   const navigated = () => {
     const ref = emptyReference();
@@ -563,7 +567,7 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
     ]);
   });
 
-  test("a question to the user waits on a live Navigator, and on the user when it is away or has escalated", () => {
+  test("a question to the user goes to a live Navigator, and to the user when it is away or has escalated", () => {
     const ref = navigated();
 
     expect(referenceRoutedTo(ref, question("user", false), true)).toBe("navigator");
@@ -573,9 +577,7 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
     expect(referenceRoutedTo(ref, question("lead", false), true)).toBe("lead");
   });
 
-  test("the fold refuses a second Navigator, a Navigator that leads and a closed graph that keeps one", () => {
-    const closed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
-
+  test("the fold refuses a second Navigator, one that leads, a closed graph that keeps one and the reserved reason", () => {
     expect(() => foldReference(navigated(), [attached])).toThrow("a second Navigator");
     expect(() =>
       foldReference(emptyReference(), [E.NavigatorAttached.make({ ...graph, sessionId: LEAD })])
@@ -589,6 +591,42 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
       E.NavigatorReleased.make({ ...graph, sessionId: NAVIGATOR, reason: "completed" }),
     ]);
     expect(released.navigator).toBeNull();
+  });
+
+  test("a Watch Turn with no ended Lead Turn needs a question asked under the Navigator", () => {
+    const watched = E.NavigatorWatched.make({
+      ...graph,
+      navigatorSessionId: NAVIGATOR,
+      turnId: TurnId.make("watch"),
+      leadTurnIds: [],
+      steered: false,
+    });
+
+    const asked = E.NotificationQueued.make({
+      ...graph,
+      notification: new ConstellationNotification({
+        id: "n",
+        queuedAt: "2026-10-01T00:00:00.000Z",
+        item: NotificationItem.cases.Question.make({
+          attemptId: AttemptId.make("a"),
+          question: new ConstellationQuestion({ id: "q", to: "user", text: "?", blocking: false }),
+        }),
+      }),
+    });
+
+    expect(() => foldReference(navigated(), [watched])).toThrow("nothing pending");
+
+    const ref = navigated();
+
+    foldReference(ref, [asked, watched]);
+    expect(ref.routed.size).toBe(0);
+    expect(() => foldReference(ref, [watched])).toThrow("nothing pending");
+    expect(() =>
+      foldReference(navigated(), [
+        closed,
+        E.NavigatorReleased.make({ ...graph, sessionId: NAVIGATOR, reason: "canceled" }),
+      ])
+    ).toThrow("release reason is not the closing state");
   });
 
   // Stubs for dependents: D1 (attach, release), D3 (Watch Turns) and D4 (Navigator answers,

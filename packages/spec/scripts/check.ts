@@ -763,6 +763,7 @@ simulateWitnessed(
     "witnessNavigator",
     "witnessWatch",
     "witnessCatchUp",
+    "witnessQuestionWake",
     "witnessNavigatorAnswer",
     "witnessEscalationAnswered",
     "witnessNavigatorReleased",

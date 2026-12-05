@@ -143,7 +143,10 @@ const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true) => {
 
 const completed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
 
-const released = E.NavigatorReleased.make({ ...graph, sessionId: navigator, reason: "canceled" });
+const release = (reason: "completed" | "canceled") =>
+  E.NavigatorReleased.make({ ...graph, sessionId: navigator, reason });
+
+const released = release("completed");
 
 const asked = (to: "user" | "lead") =>
   E.NotificationQueued.make({
@@ -187,6 +190,11 @@ test("a Navigator replays as attached once, never the Lead, and released with th
   await expectVerdicts([
     ["released with the completion", trace([...navigated, batch([completed, released])]), true],
     ["a completion that keeps its Navigator", trace([...navigated, batch([completed])]), false],
+    [
+      "a release with the reserved reason canceled",
+      trace([...navigated, batch([completed, release("canceled")])]),
+      false,
+    ],
     [
       "a second Navigator",
       trace([...navigated, batch([E.NavigatorAttached.make({ ...graph, sessionId: worker })])]),
@@ -237,6 +245,16 @@ test("Watch Turns replay as one per window of ended Lead Turns", async () => {
         batch([completed, released]),
         batch(watch("watch-1", ["lead-1", "lead-2"])),
       ]),
+      false,
+    ],
+    [
+      "a Watch Turn for a question routed to the Navigator alone",
+      trace([...navigated, batch([began]), batch([asked("user")]), batch(watch("watch-1", []))]),
+      true,
+    ],
+    [
+      "a Watch Turn with nothing pending",
+      trace([...navigated, batch(watch("watch-1", []))]),
       false,
     ],
     [
