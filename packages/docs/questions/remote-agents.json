@@ -106,16 +106,16 @@
     ]
   },
   "run-your-own-gateway": {
-    "hash": "b7c4ceccd1f83d37",
+    "hash": "53d1597cc437d734",
     "questions": [
-      "self host the polaris gateway",
-      "keep remote agent traffic on my own servers",
-      "gateway environment variables",
-      "docker container for polaris mcp gateway",
-      "session wait times out behind proxy",
-      "can i run two gateway instances",
-      "use my own gateway in the desktop app",
-      "relay connection limit for gateway"
+      "host my own server for cloud agents to reach my machines",
+      "can i self host the gateway",
+      "what env vars does the gateway need",
+      "gateway docker container postgres setup",
+      "why do two gateway copies keep dropping connections",
+      "relay rejects my gateway after 32 connections",
+      "can i pick my own gateway in the desktop app",
+      "can the gateway operator see what my agents send"
     ]
   },
   "when-a-call-fails": {
