@@ -1,6 +1,21 @@
+import { VisualizationTour } from "../../components/docs/diagrams/visualization-tour";
+
 Some answers are hard to read as text: twelve benchmark numbers, a plan with steps that depend on each other, or a trade-off between three options. For these answers, the agent draws a visualization. You move a slider to see how a cost changes, or switch a tab to compare two designs, without asking another question.
 
-A visualization is an interactive page that the agent writes inside its reply, such as a chart, a diagram, or a calculator with sliders. It shows in the conversation, next to the text that explains it.
+A visualization is an interactive page that the agent writes inside its reply, such as a chart, a diagram, or a calculator with sliders. It shows in the conversation, with the text that explains it.
+
+## Examples
+
+The figure below is a working copy of the Desktop App. Each example is an agent session: your question, the files the agent read, its answer in words, and the visualization under the answer. The four examples are:
+
+- **Chart**: the monthly cost of database writes, with and without batching. A slider sets the number of jobs per minute.
+- **Diagram**: the path of a checkout request through the services, before and after a change.
+- **Comparison**: three ways to migrate a table, with the recommended option highlighted. A slider sets the table size.
+- **Plan**: a rollout in six steps, with the steps that are done and the current step.
+
+Choose an example above the window. On a wide screen, you can also select its session in the sidebar.
+
+<VisualizationTour />
 
 ## When an agent draws a visualization
 
@@ -18,7 +33,7 @@ While the agent writes a visualization, the conversation shows "Drawing ‹title
 ## Use a visualization in the conversation
 
 - Use its controls in place. Sliders, tabs and buttons work in the conversation.
-- To open the visualization at full size, press <Ui>Expand</Ui>. To return, press <Kbd>esc</Kbd> or <Ui>Close</Ui>.
+- To open the visualization over the whole window, press <Ui>Expand</Ui>. To return, press <Kbd>esc</Kbd> or <Ui>Close</Ui>. The controls keep their values when you expand and close.
 - When the agent revises a visualization, the old card reads "Revised below", and the new card follows.
 
 A visualization follows your light or dark theme.
