@@ -81,6 +81,7 @@ export const SHARE_RPCS = {
 export const SHARE_COMMANDS = {
   SendTurn: "turn",
   Steer: "turn",
+  RecallSteer: "turn",
   CancelQueuedTurn: "turn",
   ResumeQueue: "turn",
   EditQueuedTurn: "turn",

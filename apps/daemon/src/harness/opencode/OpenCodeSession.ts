@@ -7,7 +7,6 @@
  * the same session, so its Turns show up here too.
  */
 import { type ApprovalDecision, type Attachment, type RequestId } from "@polaris/protocol";
-import { steerItem } from "../userMessage.ts";
 import { type Cause, Deferred, Effect, Queue, Schema, type Scope, Stream } from "effect";
 import { statSync } from "node:fs";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
@@ -36,6 +35,7 @@ import {
 import * as P from "./protocol.ts";
 import { permissionsFor, sessionPermissions } from "./readOnly.ts";
 import { type OpenCodeServer, opencodeError } from "./Server.ts";
+import { OpenCodeSteers, recallFrom } from "./steers.ts";
 import { sessionTools } from "./tools.ts";
 import { translatorFor, type Translator } from "./translate.ts";
 
@@ -178,12 +178,19 @@ export const openSession = (
     const isTurnEnd = HarnessEvent.$is("TurnEnded");
     let turnEnded = false;
 
+    const offer = (event: HarnessEvent) => Queue.offerUnsafe(events, clock.stamp(event));
+    const steers = new OpenCodeSteers(offer, (event) => Queue.offerUnsafe(events, event));
+
     const emit = (event: HarnessEvent) => {
-      if (isTurnEnd(event)) turnEnded = true;
-      Queue.offerUnsafe(events, clock.stamp(event));
+      if (isTurnEnd(event)) {
+        turnEnded = true;
+        steers.end();
+      }
+
+      offer(event);
     };
 
-    const translator = translatorFor(cwd, emit, options.resumeCursor);
+    const translator = translatorFor(cwd, emit, options.resumeCursor, steers);
     const abort = new AbortController();
     let closing = false;
     let finished = false;
@@ -307,8 +314,7 @@ export const openSession = (
         model = wanted;
       });
 
-    const prompt = (body: P.PromptBody) => {
-      const id = newInboxId();
+    const prompt = (body: P.PromptBody, id = newInboxId()) => {
       translator.sending(id);
 
       return client.send("POST", `${sessionPath}/prompt`, { ...body, id }).pipe(Effect.asVoid);
@@ -349,19 +355,22 @@ export const openSession = (
         );
       });
 
-    const steer = (text: string, attachments: ReadonlyArray<Attachment> = []) =>
+    /** It shows in the Turn once OpenCode delivers it from the inbox (`steers.ts`). */
+    const steer = (text: string, attachments: ReadonlyArray<Attachment> = [], steerId?: string) =>
       Effect.gen(function* () {
         const active = translator.turn();
 
         if (active === null) return yield* opencodeError("No Turn is in progress to steer");
-        yield* prompt({ ...promptInput(text, attachments), delivery: "steer" });
-        emit(
-          HarnessEvent.ItemCompleted({
-            turnId: active.id,
-            item: steerItem(`steer:${crypto.randomUUID()}`, text, attachments),
-          })
+        const id = newInboxId();
+        steers.sent(id, { turnId: active.id, text, attachments, steerId, sentAt: clock.mark() });
+        yield* prompt({ ...promptInput(text, attachments), delivery: "steer" }, id).pipe(
+          Effect.tapError(() => Effect.sync(() => steers.unsent(id)))
         );
       });
+
+    const recallSteer = recallFrom(steers, (inboxId) =>
+      client.send("DELETE", `${sessionPath}/inbox/${encodeURIComponent(inboxId)}`)
+    );
 
     const respond = (requestId: RequestId, decision: ApprovalDecision) =>
       Effect.gen(function* () {
@@ -390,6 +399,7 @@ export const openSession = (
       events: Stream.fromQueue(events),
       sendTurn,
       steer,
+      recallSteer,
       interrupt: Effect.suspend(() =>
         translator.turn() === null
           ? Effect.void

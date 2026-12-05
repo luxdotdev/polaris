@@ -32,6 +32,8 @@ const ROOTS = [
   "session.created",
   "session.renamed",
   "session.inbox.enqueued",
+  "session.inbox.delivered",
+  "session.inbox.cancelled",
   "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",

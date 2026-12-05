@@ -33,6 +33,8 @@ export interface ShellJob {
   interrupted: boolean;
   /** Steers sent while it ran, for the Turn once the Harness has the command. */
   readonly steers: Array<{
+    /** Its `Steer`'s `commandId`, which `RecallSteer` names. */
+    readonly id: string;
     readonly text: string;
     readonly attachments: ReadonlyArray<Attachment>;
   }>;

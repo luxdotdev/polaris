@@ -9,12 +9,13 @@ import {
   type ConstellationId,
   type LogbookPage,
 } from "@polaris/protocol";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, SchemaIssue } from "effect";
 import { graphData } from "../../constellation/data.ts";
 import { encodeStatusTasks } from "../../constellation/statusJson.ts";
 import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
+import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import { CallCommandId, RequestId, splitRequestId, type Idempotency } from "./idempotency.ts";
 
 export interface ConstellationCommands {
@@ -206,8 +207,20 @@ export const withRequestId = (schema: ReturnType<typeof jsonSchema>) => ({
   },
 });
 
-export const inputRejection = (name: string) =>
-  rejection("E-INPUT", `Invalid input for ${name}`, "Use the fields in this tool's input schema.");
+/** An `E-INPUT` refusal naming each offending path in `input` and the shape it expects. */
+export const inputRejection = (
+  name: string,
+  error: Schema.SchemaError | SchemaIssue.Issue,
+  input: Schema.Json
+) => {
+  const { message, fix } = describeInputError(name, error, input);
+
+  return rejection("E-INPUT", message, fix);
+};
+
+/** A malformed `requestId`, refused at its own path. */
+export const requestIdRejection = (name: string, error: Schema.SchemaError, input: Schema.Json) =>
+  inputRejection(name, new SchemaIssue.Pointer(["requestId"], error.issue), input);
 
 /** Who calls, and the ids their mutating calls commit under. */
 export interface ToolCaller {
@@ -243,7 +256,7 @@ export const toolFactory = (
     run: (rest: typeof Schema.Json.Type) => Effect.Effect<A, ConstellationRejected>
   ) =>
     splitRequestId(input).pipe(
-      Effect.mapError(() => inputRejection(name)),
+      Effect.mapError((error) => requestIdRejection(name, error, input)),
       Effect.flatMap(({ requestId, rest }) => {
         if (caller === undefined) return run(rest);
         const call = caller.ids.begin(caller.sessionId, name, requestId, rest);
@@ -268,11 +281,18 @@ export const toolFactory = (
       readonly mutates?: boolean;
       /** A refusal carries its findings only, never a graph slice from the command or status. */
       readonly graphFree?: boolean;
+      /** A specific refusal for an input the schema rejects, such as a retired shape. */
+      readonly misuse?: (
+        input: typeof Schema.Json.Type,
+        error: Schema.SchemaError
+      ) => ConstellationRejected | null;
     } = {}
   ): BoundTool => {
     const run = (input: typeof Schema.Json.Type) =>
-      Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-        Effect.mapError(() => inputRejection(name)),
+      Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
+        Effect.mapError(
+          (error) => options.misuse?.(input, error) ?? inputRejection(name, error, input)
+        ),
         Effect.flatMap((decoded) =>
           execute(decoded).pipe(
             Effect.map((result) =>

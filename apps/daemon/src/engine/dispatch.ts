@@ -19,10 +19,11 @@ import {
   type ShareRole,
   RiskSummaryRef,
   type Sequence,
+  type SteerRecall,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Layer, Option, Predicate } from "effect";
+import { Clock, Context, Effect, Fiber, Layer, Option, Predicate } from "effect";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
@@ -33,6 +34,7 @@ import { decide } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
@@ -55,7 +57,10 @@ export interface DispatchInput {
 
 export type Dispatch = (
   input: DispatchInput
-) => Effect.Effect<{ readonly sequence: Sequence | null }, CommandRejected | NotFound | NotGranted>;
+) => Effect.Effect<
+  { readonly sequence: Sequence | null; readonly recall?: SteerRecall },
+  CommandRejected | NotFound | NotGranted
+>;
 
 const probePath = (path: string) => {
   try {
@@ -117,6 +122,10 @@ const make = Effect.gen(function* () {
 
     return registered === undefined || !earns ? Effect.void : startTrust.value.record(registered);
   };
+
+  const recalls = new RecallAnswers();
+  /** Steers whose reaction hasn't handed them to the Harness yet, by their `commandId`. */
+  const steering = new Map<CommandId, Fiber.Fiber<void>>();
 
   const resolveAttachments = (commandId: CommandId, command: Command) =>
     Effect.gen(function* () {
@@ -330,21 +339,34 @@ const make = Effect.gen(function* () {
       yield* trustAtStart(input, ctx.actor, result.envelopes);
 
       const reaction = react({
+        commandId,
         command,
         result,
         before: before ?? result.model,
         attachments: ctx.attachments,
       }).pipe(
-        Effect.catchCause((cause) => Effect.logError(`reacting to ${command._tag} failed`, cause))
+        Effect.catchCause((cause) => Effect.logError(`reacting to ${command._tag} failed`, cause)),
+        Effect.ensuring(Effect.sync(() => steering.delete(commandId)))
       );
 
-      yield* Effect.forkIn(
+      const fiber = yield* Effect.forkIn(
         sessionId === null ? reaction : rt.serially(sessionId)(reaction),
         rt.engineScope
       );
+
+      if (Predicate.isTagged(command, "Steer")) steering.set(commandId, fiber);
     }
 
-    return { sequence: result.sequence };
+    if (!Predicate.isTagged(command, "RecallSteer")) return { sequence: result.sequence };
+
+    if (CommitResult.$is("Committed")(result))
+      recalls.set(commandId, yield* recallWithin(rt, steering.get(command.steerId), command));
+
+    const recall = recalls.get(commandId);
+
+    return recall === undefined
+      ? { sequence: result.sequence }
+      : { sequence: result.sequence, recall };
   });
 
   const dispatchAuthorized: Dispatch = (input) => {
