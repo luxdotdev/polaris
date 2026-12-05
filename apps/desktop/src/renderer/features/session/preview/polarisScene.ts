@@ -270,8 +270,8 @@ export const polarisTools = (): SessionModel => {
           )
         ),
       ]),
-      view(turn(s.id, 8, "Check the Lead's tools read in words", "completed"), [...idCalls(call)]),
-      view(turn(s.id, 9, "Sweep sign-in and sessions", "working"), [
+      view(turn(s.id, 9, "Check the Lead's tools read in words", "completed"), [...idCalls(call)]),
+      view(turn(s.id, 10, "Sweep sign-in and sessions", "working"), [
         ...vulnerabilityCalls(call),
         call("w11", "polaris.wait_for_command", '{"timeoutSeconds":45}', null, "running"),
       ]),
