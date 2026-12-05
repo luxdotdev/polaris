@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { byHost, type HostUsage, scopeOf } from "./byHost.ts";
+import { type Limit, limitRows } from "./planLimits.ts";
+import { type Bucket, pricedEstimate, usageSummary } from "./usage.ts";
+
+const NOW = Date.parse("2026-09-30T15:00:00Z");
+
+const bucket = (hour: string, input: number, usd: number): Bucket => ({
+  hour,
+  harness: "claude",
+  model: "opus-5",
+  sessionId: null,
+  tokens: { input, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0, cacheWrite1h: 0 },
+  reportedCost: null,
+  longContext: [],
+  estimate: { estimatedUsd: usd, unpricedTokens: 0 },
+});
+
+const limit = (usedPercent: number, observedAt: string): Limit => ({
+  harness: "claude",
+  kind: "five-hour",
+  scope: null,
+  windowMinutes: 300,
+  usedPercent,
+  status: "ok",
+  resetsAt: "2026-09-30T16:48:00Z",
+  observedAt,
+  plan: "max",
+  weeklyPerSession: null,
+});
+
+/** The Mac Studio's reading is older; the Linux VM's newer one wins across All hosts. */
+const HOSTS: ReadonlyArray<HostUsage> = [
+  {
+    key: "mac",
+    buckets: [bucket("2026-09-29T12:00:00Z", 4_000, 2), bucket("2026-09-30T09:00:00Z", 1_000, 1)],
+    limits: [limit(10, "2026-09-30T14:00:00Z")],
+    indexing: false,
+  },
+  {
+    key: "vm",
+    // The 90-day-old bucket is outside a 7-day range.
+    buckets: [bucket("2026-09-30T10:00:00Z", 2_000, 0.5), bucket("2026-07-01T10:00:00Z", 9_000, 9)],
+    limits: [limit(20, "2026-09-30T14:20:00Z")],
+    indexing: true,
+  },
+];
+
+const tokensOf = (key: string | null) =>
+  usageSummary({ buckets: scopeOf(HOSTS, key).buckets, days: 7, now: NOW }).tokens;
+
+const leftOf = (key: string | null) =>
+  limitRows(scopeOf(HOSTS, key).limits, NOW, new Set())[0]?.windows[0]?.left;
+
+describe("scopeOf", () => {
+  test("one Host narrows the totals, the Plan Limits and indexing to that Host", () => {
+    expect(tokensOf(null)).toBe(7_000);
+    expect(tokensOf("mac")).toBe(5_000);
+    expect(leftOf(null)).toBe("80% left");
+    expect(leftOf("mac")).toBe("90% left");
+    expect(scopeOf(HOSTS, "mac").indexing).toBe(false);
+    expect(scopeOf(HOSTS, null).indexing).toBe(true);
+  });
+
+  test("a Host that no longer reports Usage falls back to All hosts", () => {
+    expect(scopeOf(HOSTS, "gone").hostCount).toBe(2);
+    expect(tokensOf("gone")).toBe(7_000);
+  });
+});
+
+describe("byHost", () => {
+  test("one row per Host for the range, most tokens first, summing to All hosts", () => {
+    const rows = byHost({ hosts: HOSTS, days: 7, now: NOW, estimate: pricedEstimate });
+
+    const all = usageSummary({
+      buckets: scopeOf(HOSTS, null).buckets,
+      days: 7,
+      now: NOW,
+      estimate: pricedEstimate,
+    });
+
+    expect(rows.map((r) => [r.key, r.tokens, r.cost.usd])).toEqual([
+      ["mac", 5_000, 3],
+      ["vm", 2_000, 0.5],
+    ]);
+    expect(rows.reduce((n, r) => n + r.tokens, 0)).toBe(all.tokens);
+    expect(rows.reduce((n, r) => n + r.cost.usd, 0)).toBe(all.cost.usd);
+  });
+});
