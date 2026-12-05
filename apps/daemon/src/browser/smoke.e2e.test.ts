@@ -18,7 +18,7 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Scope, Stream } from "effect";
-import { BrowserMcp } from "../harness/browser/index.ts";
+import { BrowserMcp, browserSessionName } from "../harness/browser/index.ts";
 import { makeClaudeDriver } from "../harness/claude/ClaudeDriver.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { AgentBrowser } from "../install/agentBrowser/index.ts";
@@ -164,7 +164,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!available) return;
   await run(["close"], "polaris-smoke-drive").catch(() => undefined);
-  await run(["close"], `polaris-${claudeSession}`).catch(() => undefined);
+  await run(["close"], browserSessionName(claudeSession)).catch(() => undefined);
   await Effect.runPromise(Scope.close(scope, Exit.void));
   await server?.stop(true);
 
@@ -236,6 +236,35 @@ smoke(
 
     // The other session's tab (smoke-1) was never attached.
     expect(electronLog.some((line) => line.startsWith("DRIVING smoke-1 "))).toBe(false);
+  },
+  120_000
+);
+
+smoke(
+  "agent-browser eval runs scripts as the console does, through the relay (ENG-1158)",
+  async () => {
+    await hostDesktop();
+    const { url } = await Effect.runPromise(relay.issue(mine));
+
+    const evaluated = (script: string) =>
+      run(["--cdp", url, "eval", script], "polaris-smoke-drive");
+
+    const output = async (script: string) => {
+      const result = await evaluated(script);
+      expect(result).toMatchObject({ exitCode: 0 });
+
+      return result.stdout.trim();
+    };
+
+    expect(await output("const n = 1; n + 1")).toBe("2");
+    expect(await output("const n = 5; n * 10")).toBe("50");
+    expect(await output("await new Promise((r) => setTimeout(() => r(42), 10))")).toBe("42");
+    expect(await output("Promise.resolve(7)")).toBe("7");
+    expect(JSON.parse(await output("(async () => ({ ok: n }))()"))).toEqual({ ok: 5 });
+
+    const rejected = await evaluated("Promise.reject(new Error('nope'))");
+    expect(rejected.exitCode).not.toBe(0);
+    expect(`${rejected.stdout}\n${rejected.stderr}`).toContain("nope");
   },
   120_000
 );
