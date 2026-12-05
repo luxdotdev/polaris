@@ -1,0 +1,12 @@
+/* Every scroller's bar, as the docs site's: thin, no track, a faint thumb while the pointer is over it. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  *:hover,
+  *:focus-within {
+    scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
+  }
+}

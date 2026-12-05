@@ -2,26 +2,37 @@
  * Start a sweep (Paper V5's card, the header's button, "Sweep what's unchecked"): what to sweep,
  * which runner, then a new agent session in the Workspace directory with the sweep prompt.
  */
-import type { Sweep } from "@polaris/protocol";
 import {
-  Button,
-  ChevronDownIcon,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@polaris/ui";
+  DEFAULT_PERMISSION_MODE,
+  type HarnessKind,
+  permissionModeFor,
+  type PermissionMode,
+  type Sweep,
+} from "@polaris/protocol";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@polaris/ui";
 import { useMemo, useState } from "react";
-import { Placement } from "../../../commands.ts";
+import { Commands, newSessionId, Placement } from "../../../commands.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
-import { startAgent } from "../../traces/ui/setup/actions.ts";
+import {
+  defaultHarness,
+  HarnessChip,
+  type HarnessOption,
+  lastUsedOf,
+  type ModelChoice,
+  NoHarnessChip,
+  useAvailability,
+} from "../../harness/index.ts";
+import { send } from "../../session/dispatch.ts";
+import { hasCapability, useHost } from "../../session/hooks.ts";
+import { permissionModesOn, startingMode } from "../../session/model/intent.ts";
+import { withSavedModels } from "../../settings/index.ts";
+import { useHostSessionDefaults } from "../../settings/store.ts";
 import { sweepPrompt, WHOLE_WORKSPACE } from "../model/coverage.ts";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
-import { defaultRunner, type RunnerChoice, runnerChoices } from "../model/start.ts";
-import { Hue, KICKER } from "./bits.tsx";
+import { runnerChoices, type SweepRunner, sweepRunner } from "../model/start.ts";
+import { KICKER } from "./bits.tsx";
+
+type Models = Readonly<Partial<Record<string, ModelChoice | null>>>;
 
 const useRunnerChoices = (at: VulnerabilitiesAt) => {
   const model = useApp((s) => s.hostModels[at.hostKey]);
@@ -39,33 +50,40 @@ const useRunnerChoices = (at: VulnerabilitiesAt) => {
   );
 };
 
-const RunnerPicker = ({
-  choices,
-  picked,
-  onPick,
-}: {
-  readonly choices: ReadonlyArray<RunnerChoice>;
-  readonly picked: RunnerChoice;
-  readonly onPick: (choice: RunnerChoice) => void;
-}) => (
-  <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button data-testid="sweep-runner">
-        <Hue harness={picked.harness} />
-        {picked.key}
-        <ChevronDownIcon size={12} />
-      </Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="start">
-      {choices.map((c) => (
-        <DropdownMenuItem key={c.key} onSelect={() => onPick(c)}>
-          <Hue harness={c.harness} />
-          {c.key}
-        </DropdownMenuItem>
-      ))}
-    </DropdownMenuContent>
-  </DropdownMenu>
-);
+/** The Host's default Harness for a Sweep when this Workspace has no session yet. */
+const useFallbackHarness = (hostKey: string, options: ReadonlyArray<HarnessOption>) => {
+  const sessions = useApp((s) => s.hostModels[hostKey]?.sessions);
+
+  return defaultHarness(
+    options,
+    lastUsedOf([...(sessions?.values() ?? [])].map(({ session }) => session))
+  );
+};
+
+/** The mode a Sweep starts in: its template session's, else what a new session would get. */
+const usePermissionMode = (
+  hostKey: string,
+  runner: SweepRunner | null,
+  options: ReadonlyArray<HarnessOption>
+): PermissionMode => {
+  const host = useHost(hostKey);
+  const defaults = useHostSessionDefaults(hostKey);
+
+  if (runner === null) return DEFAULT_PERMISSION_MODE;
+
+  if (runner.template !== null) return runner.template.permissionMode;
+  const capabilities = host?.status.capabilities ?? [];
+  const option = options.find((o) => o.kind === runner.harness);
+
+  return startingMode({
+    wanted: permissionModeFor(
+      defaults[runner.harness]?.permissionMode ?? DEFAULT_PERMISSION_MODE,
+      capabilities
+    ),
+    offered: permissionModesOn(capabilities, option?.permissionModes),
+    harnessName: option?.name ?? runner.harness,
+  }).mode;
+};
 
 type Started = { readonly kind: "started" } | { readonly kind: "failed" } | null;
 
@@ -82,28 +100,50 @@ export const StartSweepForm = ({
 }) => {
   const choices = useRunnerChoices(at);
   const { startNewSessionIn } = useShellActions();
+  const host = useHost(at.hostKey);
+  const { options, loading } = useAvailability(at.hostKey);
+  const fallback = useFallbackHarness(at.hostKey, options);
+  const defaults = useHostSessionDefaults(at.hostKey);
   const [scope, setScope] = useState(initialScope);
-  const [picked, setPicked] = useState<RunnerChoice | null>(null);
+  const [harness, setHarness] = useState<HarnessKind | null>(null);
+  const [models, setModels] = useState<Models>({});
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState<Started>(null);
-  const runner = picked ?? defaultRunner(choices, sweeps);
+
+  const runner = sweepRunner({
+    choices,
+    sweeps,
+    picked: harness,
+    models,
+    saved: withSavedModels<Models>({}, defaults),
+    fallback,
+  });
+
+  const permissionMode = usePermissionMode(at.hostKey, runner, options);
 
   const start = async () => {
     if (runner === null) return startNewSessionIn(at.hostKey, at.workspaceId);
     setBusy(true);
 
-    const sessionId = await startAgent(
-      {
-        hostKey: at.hostKey,
+    const ok = await send(
+      at.hostKey,
+      Commands.StartSession({
+        sessionId: newSessionId(),
         workspaceId: at.workspaceId,
-        session: runner.template,
+        harness: runner.harness,
         placement: Placement.InPlace(),
-      },
-      sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim())
+        permissionMode,
+        model: runner.model?.model ?? null,
+        effort: runner.model?.effort ?? null,
+        serviceTier: runner.model?.serviceTier ?? null,
+        prompt: sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim()),
+        attachments: [],
+      }),
+      "Couldn't start the agent session"
     );
 
     setBusy(false);
-    setStarted(sessionId === null ? { kind: "failed" } : { kind: "started" });
+    setStarted({ kind: ok ? "started" : "failed" });
   };
 
   return (
@@ -120,11 +160,19 @@ export const StartSweepForm = ({
       </label>
       <div className="flex items-center gap-2">
         {runner === null ? (
-          <span className="text-caption text-text-subtle">
-            No agent session in this workspace yet: start one, and ask it to sweep.
-          </span>
+          <NoHarnessChip loading={loading} />
         ) : (
-          <RunnerPicker choices={choices} picked={runner} onPick={setPicked} />
+          <HarnessChip
+            key={runner.harness}
+            hostKey={at.hostKey}
+            harness={runner.harness}
+            model={runner.model?.model ?? null}
+            effort={runner.model?.effort ?? null}
+            serviceTier={runner.model?.serviceTier ?? null}
+            fastAvailable={hasCapability(host, "session.service-tier")}
+            onModel={(next) => setModels({ ...models, [runner.harness]: next })}
+            harnesses={{ onPick: (o) => setHarness(o.kind), verb: (o) => o.name }}
+          />
         )}
         <Button
           variant="primary"
