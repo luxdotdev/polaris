@@ -221,6 +221,15 @@ test("messages relay compact in both directions; the relay's own messages never 
   await until(() => desktop.received.length >= 2, "the agent's command");
   expect(desktop.received[1]).toEqual({ id: 1, method: "Target.getTargets" });
 
+  // agent_browser_eval's scripts run as the console runs them: redeclarations and top-level await.
+  agent.socket.send('{"id":2,"method":"Runtime.evaluate","params":{"expression":"const a = 1"}}');
+  await until(() => desktop.received.length >= 3, "the agent's evaluate");
+  expect(desktop.received[2]).toEqual({
+    id: 2,
+    method: "Runtime.evaluate",
+    params: { expression: "const a = 1", replMode: true },
+  });
+
   const reply = encodeCdpMessage({ id: 1, result: { targetInfos: [] } });
 
   const tabs = encodeCdpMessage({
@@ -269,7 +278,7 @@ test("messages relay compact in both directions; the relay's own messages never 
     id: 7,
     error: { code: -32000, message: "Polaris.* is reserved" },
   });
-  expect(desktop.received).toHaveLength(2);
+  expect(desktop.received).toHaveLength(3);
 
   desktop.close();
   const closed = await agent.closed;

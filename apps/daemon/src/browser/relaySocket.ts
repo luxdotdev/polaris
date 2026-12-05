@@ -75,6 +75,21 @@ const TabsReport = Schema.Struct({ tabs: Schema.Array(RememberedTab) });
 
 const decodeTabsReport = Schema.decodeUnknownOption(TabsReport);
 
+const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
+
+/**
+ * The agent's `Runtime.evaluate` in REPL mode, as the DevTools console runs it: `eval` scripts
+ * may redeclare a `const` an earlier one declared and use top-level `await` (ENG-1158).
+ */
+export const asReplEvaluate = (message: CdpMessage): CdpMessage => {
+  if (message.method !== "Runtime.evaluate") return message;
+  const params = decodeParams(message.params);
+
+  if (Option.isNone(params) || "replMode" in params.value) return message;
+
+  return { ...message, params: { ...params.value, replMode: true } };
+};
+
 const errorReply = (id: CdpMessage["id"], message: string): CdpMessage => ({
   id: id ?? null,
   error: { code: -32000, message },
@@ -123,7 +138,8 @@ export class RelaySocket {
       return;
     }
 
-    const message = parseCdpMessage(data);
+    const parsed = parseCdpMessage(data);
+    const message = parsed === null ? null : asReplEvaluate(parsed);
 
     if (message === null) {
       this.socket.send(JSON.stringify(errorReply(null, "Message must be a CDP message")));
