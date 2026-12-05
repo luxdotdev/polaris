@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  applyAsideDelta,
   AsideEntryId,
   type AsideRefused,
   type NotFound,
@@ -63,7 +64,7 @@ const watch = (capabilities: ReadonlyArray<Capability> = ALL) =>
 /** What the stream said about Asides, in order: each event's tag and each delta's text. */
 const asideItems = (seen: ReadonlyArray<SessionStreamItem>) =>
   seen.flatMap((item) => {
-    if (Predicate.isTagged(item, "AsideDelta")) return [`delta:${item.text}`];
+    if (Predicate.isTagged(item, "AsideDelta")) return [`delta:${item.offset}:${item.text}`];
 
     return Predicate.isTagged(item, "Event") && item.envelope.event._tag.startsWith("Aside")
       ? [item.envelope.event._tag]
@@ -107,8 +108,8 @@ test("an answer streams to the session as it is written and is committed whole",
 
   expect(asideItems(seen)).toEqual([
     "AsideAsked",
-    "delta:It is ",
-    "delta:parsing.",
+    "delta:0:It is ",
+    "delta:6:parsing.",
     "AsideAnswered",
   ]);
   expect(all).toHaveLength(1);
@@ -159,7 +160,7 @@ const answerParts = (seen: ReadonlyArray<SessionStreamItem>) =>
     if (Predicate.isTagged(item, "Snapshot"))
       return (item.asides ?? []).flatMap((a) => a.entries.map((e) => [e.status, e.answer]));
 
-    if (Predicate.isTagged(item, "AsideDelta")) return [item.text];
+    if (Predicate.isTagged(item, "AsideDelta")) return [`${item.offset}:${item.text}`];
 
     return Predicate.isTagged(item, "Event") &&
       Predicate.isTagged(item.envelope.event, "AsideAnswered")
@@ -167,7 +168,17 @@ const answerParts = (seen: ReadonlyArray<SessionStreamItem>) =>
       : [item._tag];
   });
 
-test("a Client that subscribes mid-answer gets an empty answering entry, the whole text so far, then only new text", async () => {
+/** The answer a Client holds after folding the stream's deltas, as D and E do. */
+const folded = (seen: ReadonlyArray<SessionStreamItem>) =>
+  seen.reduce(
+    (answer, item) =>
+      Predicate.isTagged(item, "AsideDelta")
+        ? applyAsideDelta(answer, item.offset, item.text)
+        : answer,
+    ""
+  );
+
+test("a Client that subscribes mid-answer gets an empty answering entry, the text so far at offset 0, then each new piece at its offset", async () => {
   const fake = twoStep();
 
   const seen = await run(
@@ -193,13 +204,13 @@ test("a Client that subscribes mid-answer gets an empty answering entry, the who
   expect(answerParts(seen)).toEqual([
     ["answering", ""],
     "Synchronized",
-    "Half ",
-    "way",
+    "0:Half ",
+    "5:way",
     "answered:Half way",
   ]);
 });
 
-test("text written while a Client is subscribing reaches it once, in the text so far", async () => {
+test("a piece written while a Client is subscribing, sent in the text so far and again live, doesn't double", async () => {
   const fake = twoStep();
   const armed = { on: false };
 
@@ -235,9 +246,11 @@ test("text written while a Client is subscribing reaches it once, in the text so
   expect(answerParts(seen)).toEqual([
     ["answering", ""],
     "Synchronized",
-    "Half way",
+    "0:Half way",
+    "5:way",
     "answered:Half way",
   ]);
+  expect(folded(seen)).toBe("Half way");
 });
 
 test("a Client that didn't announce the capability is sent nothing of an Aside", async () => {

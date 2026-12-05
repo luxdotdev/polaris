@@ -56,7 +56,7 @@ export const RESTARTED = "The Host restarted before the answer finished. Ask aga
 export const TIMED_OUT = "The answer took too long and was stopped. Ask again.";
 
 export interface AsidesOptions {
-  /** Default: the real runners, loaded on the first question. */
+  /** Default: the real runners, or the scripted one under `POLARIS_BENCH_HARNESS=1`. */
   readonly runner?: AsideRunner;
   readonly timeout?: Duration.Input;
 }
@@ -65,6 +65,14 @@ export interface AsidesOptions {
 export interface AsideSeams {
   readonly settings: Effect.Effect<SuggestedReplySettings>;
 }
+
+/** Loaded on the first question: the real runners, or the scripted one under `POLARIS_BENCH_HARNESS=1`. */
+const defaultRunner = () =>
+  Effect.promise(async () =>
+    process.env.POLARIS_BENCH_HARNESS === "1"
+      ? (await import("./bench.ts")).benchAside
+      : (await import("./live.ts")).liveAside
+  );
 
 const refused = (reason: AsideRefused["reason"], message: string) =>
   new AsideRefused({ reason, message });
@@ -219,7 +227,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
       Effect.gen(function* () {
         const prompt = yield* promptFor(sessionId, asideId, entryId);
 
-        runner ??= (yield* Effect.promise(() => import("./live.ts"))).liveAside;
+        runner ??= yield* defaultRunner();
         const dir = yield* scratch;
 
         return yield* runner(

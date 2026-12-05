@@ -49,7 +49,7 @@ export type LiveItem =
       readonly asideId: AsideId;
       readonly entryId: AsideEntryId;
       readonly text: string;
-      /** Characters of the answer written before `text`, so a stream can tell what it already sent. */
+      /** Characters of the answer written before `text` (`applyAsideDelta`). */
       readonly offset: number;
     };
 

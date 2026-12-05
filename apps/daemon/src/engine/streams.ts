@@ -3,7 +3,7 @@
  * the model's sequence as the cut: a snapshot (or a replay of the events after
  * the Client's sequence) up to the cut, `Synchronized`, then live items after it.
  */
-import { type Answering, AsideAnswering } from "../aside/answering.ts";
+import { AsideAnswering } from "../aside/answering.ts";
 import { asidesOf } from "../store/asides.ts";
 import { commentsOf } from "../store/comments.ts";
 import { queueOf } from "../store/queuedTurns.ts";
@@ -303,25 +303,14 @@ const make = (
       });
     });
 
-  /**
-   * One stage rather than a filter and a map: this runs for every Delta. `sent` is the answer
-   * text already sent after `Synchronized`: a live `AsideDelta` inside it is not sent again.
-   */
+  // One stage rather than a filter and a map: this runs for every Delta.
   const liveSessionItem =
-    (cut: Sequence, sent: Answering | undefined) =>
+    (cut: Sequence) =>
     (item: LiveItem): Result.Result<SessionStreamItem, void> => {
       if (Predicate.isTagged(item, "Event")) {
         return item.envelope.sequence > cut
           ? Result.succeed(SessionStreamItem.cases.Event.make({ envelope: item.envelope }))
           : Result.failVoid;
-      }
-
-      if (Predicate.isTagged(item, "AsideDelta")) {
-        const { sessionId: _session, offset, ...delta } = item;
-
-        return sent?.entryId === item.entryId && offset < sent.text.length
-          ? Result.failVoid
-          : Result.succeed(delta);
       }
 
       const { sessionId: _, ...ephemeral } = item;
@@ -378,15 +367,16 @@ const make = (
           }
         }
 
-        // The whole answer so far of an entry still answering; live deltas carry only new text.
+        // The whole answer so far at offset 0; a live piece the Client then gets again lands
+        // on the same characters (`applyAsideDelta`), so nothing doubles.
         const answering = capabilities.includes("session.asides")
           ? asides?.current(sessionId)
           : undefined;
 
         if (answering !== undefined && answering.text !== "")
-          head.push(SessionStreamItem.cases.AsideDelta.make(answering));
+          head.push(SessionStreamItem.cases.AsideDelta.make({ ...answering, offset: 0 }));
 
-        const liveItems = subscription.pipe(Stream.filterMap(liveSessionItem(cut, answering)));
+        const liveItems = subscription.pipe(Stream.filterMap(liveSessionItem(cut)));
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
       })

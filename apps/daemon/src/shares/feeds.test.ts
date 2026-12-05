@@ -95,6 +95,7 @@ test("a Teammate's session feed never shows the owner's Asides", async () => {
       asideId: ids.asideId,
       entryId: ids.entryId,
       text: "No",
+      offset: 0,
     }),
     event(DomainEvent.cases.AsideAnswered.make({ ...ids, answer: "No.", endedAt: at }), 3),
     event(DomainEvent.cases.AsideCleared.make({ ...ids, clearedAt: at }), 4),
