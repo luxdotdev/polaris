@@ -70,6 +70,7 @@ import {
   VulnerabilitiesSubscriptionInputs,
 } from "./vulnerabilitiesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
+import { SessionRequestInputs } from "./sessionContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
 import { SecretRequestInputs } from "./secretContract.ts";
 import { GitHubRequestInputs, GitHubSubscriptionInputs } from "./githubContract.ts";
@@ -668,6 +669,7 @@ export const RequestInputs = {
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,
   ...VoiceRequestInputs,
+  ...SessionRequestInputs,
   ...BrowserRequestInputs,
   ...SecretRequestInputs,
   ...DataRequestInputs,

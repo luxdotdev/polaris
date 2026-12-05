@@ -72,6 +72,7 @@ import { setDataOutputShown } from "../../data/output/index.ts";
 import { setTracesOutputShown } from "../../traces/output/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
+import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
@@ -236,6 +237,7 @@ const SCENE_NAMES = [
   ...SHARING_SCENES,
   ...SECURITY_SCENES,
   ...SITE_SCENES,
+  ...ASIDE_SCENES,
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
@@ -721,7 +723,11 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
     scene === "security-new" ||
     scene === "security-denied";
 
-  const shown = isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))];
+  const aside = prepareAsideScene(scene, { hostKey: HOST, workspaceId }, store, (extra) =>
+    stateFor([...models, extra])
+  );
+
+  const shown = aside ?? (isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))]);
 
   standInBridge(bridgeFor(scene));
   previewPlatform(scene);

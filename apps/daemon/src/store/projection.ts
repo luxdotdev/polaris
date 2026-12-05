@@ -32,6 +32,7 @@ import {
 import { Effect, Predicate, Schema } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { emptyResources, foldResources } from "../resources/model.ts";
+import { asideEventRows, withLoggedAsides } from "./asides.ts";
 import { commentsOf } from "./comments.ts";
 import { queueOf } from "./queuedTurns.ts";
 import { constellationOf } from "./constellation.ts";
@@ -422,6 +423,11 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   SessionBackgroundTasksChanged: (event) => sessionRow(event.sessionId),
   SessionNotified: () => () => Effect.void,
   SessionBackgroundCommandFailed: () => () => Effect.void,
+  AsideAsked: () => () => Effect.void,
+  AsideAnswered: () => () => Effect.void,
+  AsideFailed: () => () => Effect.void,
+  AsideStopped: () => () => Effect.void,
+  AsideCleared: () => () => Effect.void,
   TurnStarted:
     ({ turn }) =>
     (target) =>
@@ -659,6 +665,8 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
 
     if (Predicate.isTagged(limitEvent, "HostSessionStartLimitChanged"))
       model = { ...model, sessionStartLimit: limitEvent.limit };
+
+    model = withLoggedAsides(model, (yield* asideEventRows(sql)).map(decodeEventRow));
 
     // Constellations fold from the log; a later WorkspaceRemoved drops them again.
     const graphEvents = yield* graphEventRows(sql);

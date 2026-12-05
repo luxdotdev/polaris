@@ -2,7 +2,7 @@
  * The rail's Tools block (Paper R1, R2): the session's Browser and Simulator with what they
  * show now, dimmed while idle. Each opens the panel on its tab.
  */
-import { cn, GlobeIcon, hueVar, MobileIcon, type TintHue } from "@polaris/ui";
+import { ChatIcon, cn, GlobeIcon, hueVar, MobileIcon, type TintHue } from "@polaris/ui";
 import type { SessionId } from "@polaris/protocol";
 import type { ReactNode } from "react";
 import { useBrowserUi } from "../../../browser/index.ts";
@@ -14,6 +14,9 @@ import { pickBrowser } from "../browser.ts";
 import { setOutputOpen } from "../open.ts";
 import { pickSimulator } from "../simulator.ts";
 import { ROW, Section, Slot } from "./parts.tsx";
+import { showAside, useAsideTabVisible } from "../../aside/index.ts";
+import { asideView } from "../../aside/model.ts";
+import { useSession } from "../../hooks.ts";
 
 interface ToolProps {
   readonly hostKey: string;
@@ -152,9 +155,29 @@ const SimulatorRow = ({ hostKey, sessionId, harness, away }: ToolProps) => {
   );
 };
 
+/** The session's Aside: whether it's answering, how many questions, and the last. */
+const AsideRow = ({ hostKey, sessionId, harness, away }: ToolProps) => {
+  const { open, answering } = asideView(useSession(hostKey, sessionId).asides ?? []);
+  const entries = open?.entries ?? [];
+
+  return (
+    <ToolRow
+      icon={<ChatIcon size={14} />}
+      name="Aside"
+      state={answering === null ? plural(entries.length, "question") : "answering"}
+      detail={entries.at(-1)?.question.split("\n")[0] ?? null}
+      idle={away || entries.length === 0}
+      onOpen={() => showAside(hostKey, sessionId)}
+      dot={answering === null ? null : <AgentDot harness={harness} label="Answering" />}
+      testId="output-rail-aside"
+    />
+  );
+};
+
 export const ToolsBlock = (props: ToolProps) => (
   <Section label="Tools">
     <BrowserRow {...props} />
     <SimulatorRow {...props} />
+    {useAsideTabVisible(props.hostKey, props.sessionId) ? <AsideRow {...props} /> : null}
   </Section>
 );

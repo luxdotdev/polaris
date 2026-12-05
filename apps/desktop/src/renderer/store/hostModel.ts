@@ -434,6 +434,12 @@ const fold = (event: DomainEvent): Fold =>
       VulnerabilityFixed: () => unchanged,
       VulnerabilitiesMerged: () => unchanged,
       // Comments (ADR 0113) are folded once the Desktop App announces `session.comments`.
+      // Asides reach only the session's feed, not the Host stream.
+      AsideAsked: () => unchanged,
+      AsideAnswered: () => unchanged,
+      AsideFailed: () => unchanged,
+      AsideStopped: () => unchanged,
+      AsideCleared: () => unchanged,
       CommentAdded: () => unchanged,
       CommentEdited: () => unchanged,
       CommentResolved: () => unchanged,

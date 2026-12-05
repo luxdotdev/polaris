@@ -52,7 +52,7 @@ import { SqlClient, type SqlError } from "effect/sql";
 import { paths } from "../paths.ts";
 import type { ServiceError } from "../services.ts";
 import { StartupGraphIndex, startupSessions } from "./startupSessions.ts";
-import { type EphemeralItem, LiveHub, LiveItem } from "./hub.ts";
+import { type EphemeralItem, type InFlight, LiveHub, LiveItem } from "./hub.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
@@ -160,6 +160,8 @@ export class EventStore extends Context.Service<
       readonly filter?: (item: LiveItem) => boolean;
     }) => Effect.Effect<Stream.Stream<LiveItem>, never, Scope.Scope>;
     readonly publishEphemeral: (item: EphemeralItem) => Effect.Effect<void>;
+    /** The session's live output its Turn in flight has not committed yet (`hub.ts`), or null. */
+    readonly inFlight: (sessionId: SessionId) => Effect.Effect<InFlight | null>;
     /** Live subscribers right now (for tests and diagnostics). */
     readonly subscriberCount: Effect.Effect<number>;
     /**
@@ -407,6 +409,7 @@ export class EventStore extends Context.Service<
           ),
         subscribe: (options) => hub.subscribe(options),
         publishEphemeral: (item) => Effect.sync(() => hub.publish(item)),
+        inFlight: (sessionId) => Effect.sync(() => hub.inFlight(sessionId)),
         subscriberCount: Effect.sync(() => hub.size),
         readEvents,
         readConstellationEvents: (options) =>

@@ -4,6 +4,7 @@
  * Nothing runs at idle: an answer older than `STALE_MS` is served as is and
  * read again in the background, and `refresh` reads again before answering.
  * Concurrent askers share one listing; a failed listing is never cached.
+ * `/btw` is added to each answer while an Aside can be answered (ADR 0125), outside the cache.
  */
 import {
   type HarnessKind,
@@ -13,8 +14,13 @@ import {
   type ListHarnessCommands,
   NotFound,
 } from "@polaris/protocol";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Option } from "effect";
+import { withAsideCommand } from "../aside/command.ts";
+import { asideAvailable } from "../aside/rules.ts";
+import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { HarnessRegistry } from "../services.ts";
+import { isInlineHarness } from "../suggestedReply/rules.ts";
+import { Availability } from "./availability/Availability.ts";
 
 export const STALE_MS = 60_000;
 
@@ -63,7 +69,33 @@ const fetchCommands = (harness: HarnessKind, cwd: string) =>
 /** `harness.commands` with its cache. */
 export const commandLists = Effect.gen(function* () {
   const registry = yield* HarnessRegistry;
+  const preference = yield* Effect.serviceOption(SuggestedReplyPreference);
+  const availability = yield* Effect.serviceOption(Availability);
   const cache = new Map<string, Entry>();
+
+  /** Whether a session on `harness` can ask an Aside now: its own runner, or a ready fallback. */
+  const asides = (harness: HarnessKind) =>
+    isInlineHarness(harness)
+      ? Effect.succeed(true)
+      : Option.isNone(preference) || Option.isNone(availability)
+        ? Effect.succeed(false)
+        : Effect.zipWith(
+            preference.value.current,
+            availability.value.get("when-stale"),
+            (settings, report) => asideAvailable(harness, settings, report)
+          );
+
+  const withAside = (listing: HarnessCommands, mayAsk: boolean) =>
+    Effect.map(
+      mayAsk ? asides(listing.harness) : Effect.succeed(false),
+      (available) =>
+        new HarnessCommands({
+          harness: listing.harness,
+          cwd: listing.cwd,
+          commands: [...withAsideCommand(listing.commands, available)],
+          fetchedAt: listing.fetchedAt,
+        })
+    );
 
   const read = (harness: HarnessKind, cwd: string) =>
     fetchCommands(harness, cwd).pipe(Effect.provideService(HarnessRegistry, registry));
@@ -121,11 +153,14 @@ export const commandLists = Effect.gen(function* () {
     const entry = refresh && !cacheOnly ? undefined : cache.get(key);
 
     if (entry === undefined)
-      return cacheOnly ? yield* notListed(harness) : yield* yield* fresh(key, harness, cwd);
+      return cacheOnly
+        ? yield* notListed(harness)
+        : yield* withAside(yield* yield* fresh(key, harness, cwd), true);
 
     if (!cacheOnly && (yield* Clock.currentTimeMillis) - entry.at > STALE_MS)
       yield* revalidate(key, entry, harness, cwd);
 
-    return yield* entry.listing;
+    // A caller without user access can't ask an Aside, so its answer lists none.
+    return yield* withAside(yield* entry.listing, !cacheOnly);
   });
 });

@@ -382,6 +382,7 @@ that obtains prepared-statement column metadata without executing a probe.
 
 While Developer Mode is effective, `daemonSources.ts` lists every regular `POLARIS_HOME/*.sqlite`
 file at request time (no watcher; nothing runs while off) as `Daemon · <file>`, `foundIn.kind: "daemon"`.
+They hold the event log, so everything committed is readable there, Asides' text included (ADR 0125).
 They are listed in the Polaris Workspace's checkouts, or in every checkout when there is none.
 They are Remote and never take the checkout path rule: `filePolicy` and `require` read them by kind.
 Writes, execute, labels, removal and access changes are refused with E-DATA-READ-ONLY. Reads use

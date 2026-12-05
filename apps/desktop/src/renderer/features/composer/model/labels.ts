@@ -11,6 +11,7 @@ const ACTIONS: Readonly<Record<PolarisAction, string>> = {
   fast: "Toggle fast mode (higher usage cost)",
   diff: "Show this turn's changes",
   usage: "Open usage",
+  aside: "Ask an aside without interrupting",
 };
 
 export const describe = (option: CommandOption): string =>

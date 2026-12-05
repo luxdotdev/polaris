@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { NotFound, SlashCommand } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { join } from "node:path";
+import { type HarnessKind, NotFound, SlashCommand } from "@polaris/protocol";
+import { Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { HarnessRegistry, ServiceError } from "../services.ts";
+import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
+import { tempDir } from "../platform/tempDir.testing.ts";
+import { report } from "../suggestedReply/testing.ts";
+import { Availability } from "./availability/Availability.ts";
 import { makeBenchDriver } from "./bench/BenchDriver.ts";
 import { commandLists, STALE_MS } from "./CommandLists.ts";
 import { HarnessError, type HarnessDriver } from "./HarnessDriver.ts";
@@ -64,8 +69,64 @@ const counting = () => {
   return { driver, state };
 };
 
+/** What the driver listed; Polaris's own `/btw` has its tests below. */
 const names = (result: { readonly commands: ReadonlyArray<SlashCommand> }) =>
-  result.commands.map((c) => c.name);
+  result.commands.filter((c) => c.action !== "aside").map((c) => c.name);
+
+/** The handler as the Daemon builds it: with the Suggested Reply preference and the Harness report. */
+const withFallbacks = (drivers: ReadonlyArray<HarnessDriver>, ready: ReadonlyArray<HarnessKind>) =>
+  Effect.runSync(
+    commandLists.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          withDrivers(drivers),
+          SuggestedReplyPreference.layer(join(tempDir("polaris-commands-"), "none.json")),
+          Layer.succeed(Availability)(
+            Availability.of({ get: () => Effect.succeed(report(...ready)), changes: Stream.empty })
+          )
+        )
+      )
+    )
+  );
+
+describe("/btw in harness.commands", () => {
+  const listed = (result: { readonly commands: ReadonlyArray<SlashCommand> }) =>
+    result.commands.filter((c) => c.name === "btw").map((c) => [c.run, c.action, c.argumentHint]);
+
+  test("a Harness with its own runner lists it once, as Polaris's Aside, among the commands", async () => {
+    const codex: HarnessDriver = {
+      ...makeBenchDriver("codex"),
+      listCommands: () => Effect.succeed([command("btw"), command("compact"), command("zed")]),
+    };
+
+    const result = await Effect.runPromise(
+      handlerFor([codex])({ harness: "codex", cwd: "/repo", refresh: false })
+    );
+
+    expect(result.commands.map((c) => c.name)).toEqual(["btw", "compact", "zed"]);
+    expect(listed(result)).toEqual([["polaris", "aside", "<question>"]]);
+  });
+
+  test("a Harness without one lists it only while a Suggested Reply fallback is ready", async () => {
+    const opencode = makeBenchDriver("opencode");
+    const ask = { harness: "opencode", cwd: "/repo", refresh: false };
+
+    expect(listed(await Effect.runPromise(withFallbacks([opencode], ["claude"])(ask)))).toEqual([
+      ["polaris", "aside", "<question>"],
+    ]);
+    expect(listed(await Effect.runPromise(withFallbacks([opencode], [])(ask)))).toEqual([]);
+    // No preference or report to read: nothing says a fallback could answer.
+    expect(listed(await Effect.runPromise(handlerFor([opencode])(ask)))).toEqual([]);
+  });
+
+  test("a caller served the cache alone is never offered it", async () => {
+    const list = handlerFor([makeBenchDriver("codex")]);
+    const ask = { harness: "codex", cwd: "/repo", refresh: false };
+
+    expect(listed(await Effect.runPromise(list(ask)))).toHaveLength(1);
+    expect(listed(await Effect.runPromise(list(ask, true)))).toEqual([]);
+  });
+});
 
 describe("harness.commands", () => {
   test("answers with the driver's list for the directory", async () => {
@@ -76,6 +137,7 @@ describe("harness.commands", () => {
     expect(result).toMatchObject({ harness: "codex", cwd: "/repo" });
     expect(result.commands.map((c) => [c.name, c.run])).toEqual([
       ["bench-skill", "text"],
+      ["btw", "polaris"],
       ["compact", "text"],
       ["model", "polaris"],
     ]);
@@ -100,7 +162,7 @@ describe("harness.commands", () => {
       handlerFor([silent])({ harness: "codex", cwd: "/repo", refresh: false })
     );
 
-    expect(result.commands).toEqual([]);
+    expect(names(result)).toEqual([]);
   });
 
   test("cached per directory; refresh reads again; a failure isn't cached", async () => {

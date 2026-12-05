@@ -48,6 +48,8 @@ export const CLAUDE_BUILTINS = new Map<string, Builtin>(
     usage: polaris("usage"),
     cost: polaris("usage"),
     stats: polaris("usage"),
+    // Claude Code's own side question; Polaris lists its Aside under the name (`aside/command.ts`).
+    btw: HIDDEN,
     ...Object.fromEntries(
       [
         "advisor",
