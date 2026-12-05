@@ -16,6 +16,9 @@ This page lists these features. For each one, it gives a request that you can ty
 | "Make Codex start new sessions with high effort" | The agent [reads or changes a setting](#read-or-change-a-setting). | Every agent session, after a grant |
 | "Profile the test suite and tell me what is slow" | The agent [records a CPU profile](#profile-slow-code) and reads its slowest functions. | Every agent session |
 | "Check the rows the migration wrote" | The agent [queries the databases, reads traces or sends requests](#data-traces-and-requests). | Every agent session |
+| "Sweep this workspace for security flaws" | The agent [runs a sweep and records vulnerabilities](#sweep-for-vulnerabilities). | Every agent session |
+| "What can anyone reach without signing in?" | The agent [reads each service's exposure](#check-what-anyone-can-reach) and can probe its routes. | Every agent session |
+| "Fix until no open High is left" | A lead [runs a loop](#fix-until-a-check-passes) of fix rounds until the condition holds. | Every agent session, as a lead |
 | "Show the plan as a chart" | The agent draws a [visualization](/docs/visualizations) in the conversation. | Every agent session, unless Visuals is off |
 | "Lead a constellation for this change" | The agent becomes a lead and [runs a constellation](#run-a-constellation). | Every agent session |
 
@@ -156,6 +159,18 @@ These tools have their own views in the app. The agent uses them when you ask:
 - **Traces**: "Find out why this request is slow." The agent reads the traces of your app, span by span. See [Traces](/docs/data-traces-requests#traces-follow-a-request-through-your-app).
 - **Requests**: "Call the endpoint and show me the response." The agent sends an HTTP request from the host. See [Requests](/docs/data-traces-requests#requests-send-http-requests-from-the-host).
 
+## Sweep for vulnerabilities
+
+Ask, for example: "Sweep apps/api for security flaws." The agent starts a sweep, records each vulnerability with its severity, its location and its evidence, and finishes with what it checked and what it did not. A flaw that is already recorded is credited, not recorded twice. The agent can also import a SARIF or Codex Security report: "Import the Semgrep results." A fix stays open until a later sweep, on a different harness or model, no longer finds it. Only you dismiss a vulnerability. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+
+## Check what anyone can reach
+
+Ask, for example: "What can anyone reach without signing in?" The agent lists each service's routes, whether the code requires sign-in, and the handler behind each one. Ask it to probe a service, and it sends one request without signing in to each read route, never a write. A remote origin needs your approval. See [Exposure](/docs/exposure).
+
+## Fix until a check passes
+
+Ask a lead, for example: "Fix until no open High is left," or "Fix until lint passes, at most 5 rounds." The lead plans a loop: its fix tasks run round after round until the daemon's check holds or the round cap stops it. The lead can end the loop early, and the lead or you can raise the cap. See [Loops](/docs/loops).
+
 ## Run a constellation
 
 Ask any agent session: "Lead a constellation for this change." The agent becomes the lead. It plans the tasks, dispatches each task to a worker, reads a worker's recent turns, and reviews each claim before the work merges. Each worker reports its progress, asks the lead or you questions, and writes notes in its task's logbook. See [Constellations](/docs/constellations).
@@ -166,5 +181,7 @@ Ask any agent session: "Lead a constellation for this change." The agent becomes
 - [Approvals and Needs You](/docs/approvals)
 - [Constellations](/docs/constellations)
 - [Visualizations](/docs/visualizations)
+- [Vulnerabilities and sweeps](/docs/vulnerabilities)
+- [Loops](/docs/loops)
 - [MCP reference](/docs/mcp-reference)
 - [Command-line reference](/docs/cli)
