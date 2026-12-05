@@ -18,7 +18,7 @@ export const metadata: Metadata = pageMetadata({
 });
 
 const start = [
-  { slug: "tour", time: "6 min read" },
+  { slug: "tldr", time: "2 min read" },
   { slug: "install", time: "5 min" },
   { slug: "first-session", time: "10 min" },
 ] as const;

@@ -15,6 +15,21 @@ export const docGroups: readonly DocGroup[] = [
     title: "Start here",
     pages: [
       {
+        slug: "tldr",
+        title: "Polaris in two minutes",
+        description:
+          "Set up in three steps, start a constellation, and the features you reach by asking your agent.",
+        keywords: [
+          "tldr",
+          "quick start",
+          "summary",
+          "constellation",
+          "mcp",
+          "tools",
+          "cheat sheet",
+        ],
+      },
+      {
         slug: "tour",
         title: "A day with Polaris",
         description:
