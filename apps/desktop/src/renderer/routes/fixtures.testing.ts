@@ -48,6 +48,8 @@ export interface SessionSpec {
 
 export interface WorkspaceSpec {
   readonly id: string;
+  /** The Workspace's name; its id when absent. */
+  readonly name?: string;
   readonly sessions?: ReadonlyArray<SessionSpec>;
   readonly hidden?: boolean;
   readonly isGitRepo?: boolean;
@@ -63,7 +65,7 @@ export const hostModel = (workspaces: ReadonlyArray<WorkspaceSpec>): HostModel =
         new Workspace({
           id: WorkspaceId.make(w.id),
           path: `/code/${w.id}`,
-          name: w.id,
+          name: w.name ?? w.id,
           isGitRepo: w.isGitRepo ?? true,
           worktreeRoot: `/code/${w.id}.worktrees`,
           hidden: w.hidden ?? false,

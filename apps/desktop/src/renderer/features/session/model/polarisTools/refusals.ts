@@ -81,6 +81,21 @@ const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]>
     /^The (?:Lead's|lead) checkout(?: at \S+)? has uncommitted changes on \S+: (.+)$/,
     (m) => `The lead's checkout has uncommitted changes in ${m[1]}`,
   ],
+  [
+    /^The Claim names \S+ at (\S+); \S+ is at (\S+)$/,
+    (m) => `The Claim names ${m[1]}, but its branch is at ${m[2]}`,
+  ],
+  [/^The lead branch \S+ no longer exists$/, () => "The lead branch no longer exists"],
+  [/^The lead branch \S+ is checked out at /, () => "The lead branch is checked out elsewhere"],
+  [/^The lead checkout at \S+ is not on a branch$/, () => "The lead checkout isn't on a branch"],
+  [
+    /^The lead checkout at \S+ already has a merge in progress/,
+    () => "The lead checkout already has a merge in progress",
+  ],
+  [
+    /^\S+ holds a directory git doesn't know as a worktree$/,
+    () => "A directory git doesn't know is where the worktree goes",
+  ],
   [/^No session matches /, () => "No session matches"],
   [/^Task \S+ has no active worker$/, () => "No active worker"],
   [/^git .*worktree add /, () => "Couldn't create the worktree"],

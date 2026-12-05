@@ -16,6 +16,8 @@ export interface Segment {
   readonly severity?: Severity;
   /** A session id or worker ref: shown as the session's title where the row's Host knows it. */
   readonly session?: string;
+  /** Workspace ids: shown as "‹names› set" where the row's Host knows every one, else `text`. */
+  readonly workspaces?: ReadonlyArray<string>;
 }
 
 /** A Vulnerability a well lists: id, Severity badge (none when the reply didn't say), title. */

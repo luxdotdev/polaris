@@ -1,7 +1,7 @@
 /** What a Polaris tool row opens to: the call's well, a refusal's fix, the raw call. */
 import { JsonText } from "../json.tsx";
 import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon, SeverityBadge } from "@polaris/ui";
-import { useOpenSession, useSessionTitle } from "./target.ts";
+import { useOpenSession, useSessionTitle, useWorkspaceNames } from "./target.ts";
 import type {
   CheckMark,
   FieldRow,
@@ -32,11 +32,14 @@ const segmentClass = (segment: Segment) =>
     segment.tone === "faint" && "text-text-faint"
   );
 
-/** A segment's text; a session it names reads as its title where the Host knows it. */
+/** A segment's text; a session or Workspaces it names read by name where the Host knows them. */
 const SegmentText = ({ segment }: { readonly segment: Segment }) => {
   const title = useSessionTitle(segment.session);
+  const workspaces = useWorkspaceNames(segment.workspaces);
 
   if (title !== null) return <span className="truncate">{title}</span>;
+
+  if (workspaces !== null) return <span className="truncate">{workspaces} set</span>;
 
   return <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>;
 };

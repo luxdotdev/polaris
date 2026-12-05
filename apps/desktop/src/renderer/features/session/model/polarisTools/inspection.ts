@@ -4,7 +4,7 @@
  */
 import { Match, Predicate, type Schema } from "effect";
 import { row } from "./data.ts";
-import { sessionSegment } from "./ids.ts";
+import { scrubIds, sessionSegment } from "./ids.ts";
 import type {
   DaemonLogsInput,
   DocsInput,
@@ -77,44 +77,62 @@ export const desktopView = () =>
 
 const isJsonArray = (value: Schema.Json): value is Schema.JsonArray => Array.isArray(value);
 
+const ID_KEY =
+  /^(?:ws_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{16,}$/i;
+
 /** A setting's value in words: "Codex · gpt-6.1-sol", "on", "default", or an object's keys. */
-const settingValue = (value: Schema.Json | undefined): string => {
-  if (value === undefined || value === null) return "default";
+const settingValue = (key: string | undefined, value: Schema.Json | undefined): Segment => {
+  if (value === undefined || value === null) return { text: "default" };
 
-  if (Predicate.isBoolean(value)) return value ? "on" : "off";
+  if (Predicate.isBoolean(value)) return { text: value ? "on" : "off" };
 
-  if (Predicate.isString(value)) return value === "" ? "nothing" : value;
+  if (Predicate.isString(value))
+    return { text: value === "" ? "nothing" : clip(scrubIds(value), 60) };
 
-  if (Predicate.isNumber(value)) return String(value);
+  if (Predicate.isNumber(value)) return { text: String(value) };
 
-  if (isJsonArray(value)) return count(value.length, "item");
+  if (isJsonArray(value)) return { text: count(value.length, "item") };
 
-  return objectWords(value);
+  return objectWords(key ?? "", value);
 };
 
+/** A map keyed by ids, as its Workspaces by name (resolved on the Host) or a count. */
+const idMap = (key: string, ids: ReadonlyArray<string>): Segment =>
+  /workspace/i.test(key)
+    ? { text: `${count(ids.length, "Workspace")} set`, workspaces: ids }
+    : { text: `${count(ids.length, "entry", "entries")} set` };
+
 /** An object value: its harness by name and its plain fields in order, else its keys. */
-const objectWords = (value: Schema.JsonObject) => {
+const objectWords = (key: string, value: Schema.JsonObject): Segment => {
   const entries = Object.entries(value);
 
-  const plain = entries.flatMap(([key, field]) => {
-    if (key === "harness" && Predicate.isString(field)) return [harnessName(field)];
+  if (entries.length === 0) return { text: "nothing" };
 
-    return Predicate.isString(field) || Predicate.isNumber(field) ? [String(field)] : [];
+  if (entries.some(([field]) => ID_KEY.test(field)))
+    return idMap(
+      key,
+      entries.map(([field]) => field)
+    );
+
+  const plain = entries.flatMap(([field, item]) => {
+    if (field === "harness" && Predicate.isString(item)) return [harnessName(item)];
+
+    return Predicate.isString(item) || Predicate.isNumber(item) ? [String(item)] : [];
   });
 
-  if (plain.length === entries.length && plain.length > 0) return plain.join(" · ");
+  const words =
+    plain.length === entries.length
+      ? plain.join(" · ")
+      : `${entries.map(([field]) => field).join(", ")} set`;
 
-  return entries.length === 0 ? "nothing" : `${entries.map(([key]) => key).join(", ")} set`;
+  return { text: clip(scrubIds(words), 60) };
 };
 
 export const settings = ({ verb = "list", key, value: set }: typeof SettingsInput.Type) => {
   const subject = key === undefined ? null : { text: key, mono: true };
 
   if (verb === "set")
-    return row(["Setting", "Set", "set"], subject, [
-      { text: "to" },
-      { text: clip(settingValue(set), 60) },
-    ]);
+    return row(["Setting", "Set", "set"], subject, [{ text: "to" }, settingValue(key, set)]);
 
   if (verb === "get")
     return row(["Reading the setting", "Read the setting", "read the setting"], subject);

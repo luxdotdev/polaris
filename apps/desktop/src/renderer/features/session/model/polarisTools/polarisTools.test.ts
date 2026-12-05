@@ -119,7 +119,7 @@ describe("polarisToolView", () => {
           content: [
             {
               type: "text",
-              text: "E-REVISION: Attempt changed\nFix: Read status and review the current Claim.\nRevision: 12\nNext: Apply these fixes and retry.",
+              text: "E-REVISION: Attempt changed\nFix: Read status and retry with the current Attempt revision.\nRevision: 12\nNext: Apply these fixes and retry.",
             },
           ],
           isError: true,
@@ -134,7 +134,7 @@ describe("polarisToolView", () => {
     expect(view.refusal).toEqual({
       code: "E-REVISION",
       message: "Attempt changed",
-      fix: "Read status and review the current Claim.",
+      fix: "Read status and retry with the current Attempt revision.",
     });
     expect(view.reply).toBe("Nothing changed · revision 12");
   });
@@ -568,12 +568,17 @@ describe("no raw ids outside Show raw", () => {
       '{"harness":"codex","limits":{"turns":3}}',
       "Set constellation.inspector to harness, limits set",
     ],
+    [
+      '{"6f1c2b9e-4d3a-4e8b-9c7d-1a2b3c4d5e6f":{"kind":"on-archive"},"0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d":{"kind":"never"}}',
+      "Set attachments.workspaces to 2 Workspaces set",
+    ],
+    ['{"9f8e7d6c5b4a39281706f5e4d3c2b1a0":{"on":true}}', "Set harness.overrides to 1 entry set"],
   ])("a setting's value reads in words, never JSON (%s)", (value, expected) => {
-    const view = call(
-      "mcp__polaris__settings",
-      `{"verb":"set","key":"constellation.inspector","value":${value}}`,
-      { text: value }
-    );
+    const key = expected.split(" ")[1] ?? "";
+
+    const view = call("mcp__polaris__settings", `{"verb":"set","key":"${key}","value":${value}}`, {
+      text: value,
+    });
 
     expect(line(view)).toBe(expected);
   });
@@ -588,18 +593,32 @@ describe("no raw ids outside Show raw", () => {
       "Make this request from inside a Turn",
     ],
     [
-      "E-CLAIM-HEAD: The Claim does not match the Attempt branch and its current head\nFix: Claim the committed head on polaris/665690aa/F4-rows.",
-      "Commit, then claim the branch's current head",
+      "E-CLAIM-HEAD: The Claim names polaris/665690aa/F4-rows at 2f187da; polaris/665690aa/F4-rows is at 9c1e0b4\nFix: Claim branch polaris/665690aa/F4-rows with head 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b (or an unambiguous prefix of it) once it holds your work.",
+      "Commit your work, then claim the branch's current head",
+    ],
+    [
+      "E-LEAD-BRANCH: The lead branch lucas/eng-1127-usability no longer exists\nFix: Recreate lucas/eng-1127-usability at the integrated work, then accept again.",
+      "Recreate the lead branch at the integrated work, then accept again",
+    ],
+    [
+      "E-INPUT: Invalid input for review: action.reason is missing; expected a string.\nFix: Add action.reason: a string. The tool's input schema lists every field.",
+      "Add action.reason: a string.",
+    ],
+    [
+      "E-REVISION: Attempt changed\nFix: Review the Claim at 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b, then retry with revision 7.",
+      "Review the current Claim, then retry",
     ],
     [
       "E-TRACE-NONE: No traces have reached this checkout\nFix: Set up tracing in Traces (⌘5). Export to http://127.0.0.1:4318/otlp/9f2c.",
       "Set up tracing in Traces (⌘5)",
     ],
     ["E-NEW: Something\nFix: Call some_new_tool { a, b } again.", null],
+    ["E-NEW: Something\nFix: Switch to release/2026-12 and retry.", null],
   ])("a refusal's fix reads in words, without tool names or branches (%#)", (text, fix) => {
     const view = call("mcp__polaris__review", "{}", { text }, "failed");
 
     expect(view.refusal?.fix ?? null).toBe(fix);
+    expect(view.refusal?.message).not.toMatch(/polaris\/|lucas\/|[0-9a-f]{40}/);
   });
 
   test.each([

@@ -121,3 +121,58 @@ test("a session a history search names opens from the row, on the row's Host", (
   expect(opened).toEqual([{ hostKey: "pi", sessionId: SessionId.make("s-abc") }]);
   expect(screen.getByText("it was a race")).not.toBeNull();
 });
+
+test("a setting keyed by Workspace ids reads their names, never the ids", () => {
+  const polaris = "6f1c2b9e-4d3a-4e8b-9c7d-1a2b3c4d5e6f";
+  const dcai = "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hostModels: {
+      pi: hostModel([
+        { id: polaris, name: "polaris" },
+        { id: dcai, name: "dcai" },
+      ]),
+    },
+  }));
+
+  const value = { [polaris]: { kind: "on-archive" }, [dcai]: { kind: "never" } };
+
+  const view = polarisToolView(
+    TurnItem.cases.ToolCall.make({
+      id: "s1",
+      name: "mcp__polaris__settings",
+      input: { verb: "set", key: "attachments.workspaces", value },
+      output: "Set attachments.workspaces.\nNext: Continue.",
+      status: "completed",
+    })
+  );
+
+  if (view === null) throw new Error("settings is a Polaris tool");
+
+  const screen = render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <SessionTargetContext.Provider
+          value={{ hostKey: "pi", sessionId: SessionId.make("s-lead") }}
+        >
+          <PolarisTool id="s1" view={view} hue="claude" />
+        </SessionTargetContext.Provider>
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  expect(screen.getByText("polaris, dcai set")).not.toBeNull();
+  expect(screen.container.innerHTML).not.toMatch(/6f1c2b9e|0a9b8c7d/);
+});
