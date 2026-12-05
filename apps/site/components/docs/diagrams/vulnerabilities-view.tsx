@@ -464,7 +464,7 @@ export function VulnerabilitiesView() {
               <SweepDetail key="detail" s={s} />,
             ]
       }
-      footer={{ status: "devbox · all branches" }}
+      footer={{ status: "localhost · all branches" }}
     />
   );
 }
