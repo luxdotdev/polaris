@@ -1,9 +1,9 @@
 /** The site as Markdown for agents: each docs page, the docs index, the home page, llms.txt and the 404. */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pageMarkdown } from "@polaris/docs/markdown";
 import { type DocPage, docGroups, docPages, findDoc } from "../../components/docs/pages";
 import { links, repo, site } from "../../components/links";
-import { mdxToMarkdown } from "./mdx";
 
 export const sdkPackage = "@doellsoftware/polaris-sdk";
 
@@ -17,32 +17,14 @@ export const docMarkdownUrl = (slug: string): string => `${docUrl(slug)}.md`;
 export const docSourcePath = (slug: string, root = defaultRoot()): string =>
   join(root, "content/docs", `${slug}.mdx`);
 
-const footer = [
-  "---",
-  "",
-  `Polaris docs: ${site.origin}/docs. Every page as Markdown: ${site.origin}/llms.txt.`,
-].join("\n");
-
 /** One docs page as Markdown, from its MDX source; undefined when the slug isn't in the registry. */
 export async function docMarkdown(slug: string, root = defaultRoot()): Promise<string | undefined> {
   const doc = findDoc(slug);
 
   if (!doc) return undefined;
   const source = await readFile(docSourcePath(slug, root), "utf8");
-  const body = mdxToMarkdown(source, { origin: site.origin });
 
-  return [
-    `# ${doc.page.title}`,
-    "",
-    `> ${doc.page.description}`,
-    "",
-    `Section: ${doc.group}. Web page: ${docUrl(slug)}`,
-    "",
-    body,
-    "",
-    footer,
-    "",
-  ].join("\n");
+  return pageMarkdown({ ...doc.page, group: doc.group }, source, site.origin);
 }
 
 const pageLine = (page: DocPage): string =>

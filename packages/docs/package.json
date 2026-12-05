@@ -1,0 +1,29 @@
+{
+  "name": "@polaris/docs",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pages": "./src/pages.ts",
+    "./markdown": "./src/markdown/index.ts",
+    "./build": "./src/build.ts"
+  },
+  "scripts": {
+    "build": "bun scripts/build-bundle.ts",
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts"
+  },
+  "dependencies": {
+    "effect": "4.0.0-rc.118",
+    "remark-gfm": "4.0.1",
+    "remark-mdx": "3.1.1",
+    "remark-parse": "11.0.0",
+    "remark-stringify": "11.0.0",
+    "unified": "11.0.5"
+  },
+  "devDependencies": {
+    "@types/mdast": "4.0.4"
+  }
+}

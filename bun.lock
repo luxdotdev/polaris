@@ -235,6 +235,7 @@
         "@mdx-js/loader": "3.1.1",
         "@mdx-js/react": "3.1.1",
         "@next/mdx": "16.3.8",
+        "@polaris/docs": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/ui": "workspace:*",
         "@vercel/analytics": "2.0.1",
@@ -248,15 +249,10 @@
         "react-dom": "19.3.0",
         "react-email": "6.11.0",
         "remark-gfm": "4.0.1",
-        "remark-mdx": "3.1.1",
-        "remark-parse": "11.0.0",
-        "remark-stringify": "11.0.0",
-        "unified": "11.0.5",
       },
       "devDependencies": {
         "@react-email/ui": "6.11.0",
         "@tailwindcss/postcss": "4.3.3",
-        "@types/mdast": "4.0.4",
         "@types/mdx": "2.0.14",
         "@types/node": "26.6.3",
         "@types/react": "19.3.0",
@@ -315,6 +311,21 @@
       },
       "devDependencies": {
         "@polaris/accounts": "workspace:*",
+      },
+    },
+    "packages/docs": {
+      "name": "@polaris/docs",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.0.0-rc.118",
+        "remark-gfm": "4.0.1",
+        "remark-mdx": "3.1.1",
+        "remark-parse": "11.0.0",
+        "remark-stringify": "11.0.0",
+        "unified": "11.0.5",
+      },
+      "devDependencies": {
+        "@types/mdast": "4.0.4",
       },
     },
     "packages/lint-config": {
@@ -1444,6 +1455,8 @@
     "@polaris/daemon": ["@polaris/daemon@workspace:apps/daemon"],
 
     "@polaris/desktop": ["@polaris/desktop@workspace:apps/desktop"],
+
+    "@polaris/docs": ["@polaris/docs@workspace:packages/docs"],
 
     "@polaris/even-g2": ["@polaris/even-g2@workspace:extensions/even-g2"],
 
