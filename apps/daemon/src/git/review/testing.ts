@@ -118,6 +118,14 @@ export const publishPullRequest = async (
   return head;
 };
 
+const ownGlobal = process.env.GIT_CONFIG_GLOBAL;
+
+/** Puts back the global config `userClone` replaced: call it in the file's `afterAll`. */
+export const forgetHostRewrites = () => {
+  if (ownGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = ownGlobal;
+};
+
 /** The Host's global config, which the latest forge's file is: Polaris refuses a repository's own rewrites. */
 const hostRewrites = (forge: Forge, extra: Record<string, string> = {}) => {
   const path = join(forge.root, "host.gitconfig");

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { forgetHostRewrites } from "./testing.ts";
 import { gitText, resolveCommit } from "../git.ts";
 import { commitAll, HEAVY_GIT_MS, removeTempDirSettled, write } from "../testing.ts";
 import { fetchPullRequest } from "./fetch.ts";
@@ -13,6 +14,8 @@ import {
   pushMain,
   userClone,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 const cleanup: Array<string> = [];
 

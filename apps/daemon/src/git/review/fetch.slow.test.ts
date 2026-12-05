@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { forgetHostRewrites } from "./testing.ts";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ReviewCheckoutBlocker } from "@polaris/protocol";
@@ -20,6 +21,8 @@ import {
   pushMainCommits,
   userClone,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 // Each test runs tens of real gits: past bun's 5 s default on a loaded runner (as commit.slow.test.ts).
 setDefaultTimeout(15_000);
