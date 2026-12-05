@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AsideAnswerer,
   AsideEvent,
+  applyAsideDelta,
   asideBringInText,
   foldAsideEvent,
   openAside,
@@ -84,4 +85,12 @@ test("bringing an entry in quotes its question and answer, trimmed", () => {
   expect(asideBringInText({ question: " why X? ", answer: "Because Y.\n" })).toBe(
     "From an aside:\n\nQ: why X?\n\nA: Because Y."
   );
+});
+
+test("a delta resent from offset 0 replaces the text, and one past the end is dropped", () => {
+  const held = applyAsideDelta("Because", 7, " the");
+
+  expect(held).toBe("Because the");
+  expect(applyAsideDelta(held, 0, "Because the ")).toBe("Because the ");
+  expect(applyAsideDelta(held, 20, "late")).toBe("Because the");
 });

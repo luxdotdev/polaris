@@ -191,6 +191,13 @@ export const foldAsideEvent = (
 export const openAside = (asides: ReadonlyArray<Aside>): Aside | undefined =>
   asides.find((aside) => aside.clearedAt === null);
 
+/**
+ * An entry's answer with a live `AsideDelta` applied: its text replaces whatever sat from
+ * `offset` on. A delta past the end leaves a gap, so it is dropped until a resend at 0 fills it.
+ */
+export const applyAsideDelta = (answer: string, offset: number, text: string): string =>
+  offset > answer.length ? answer : answer.slice(0, offset) + text;
+
 /** The composer text "Bring into session" fills in for an entry; the user edits and sends it. */
 export const asideBringInText = (entry: Pick<AsideEntry, "question" | "answer">): string =>
   `From an aside:\n\nQ: ${entry.question.trim()}\n\nA: ${entry.answer.trim()}`;

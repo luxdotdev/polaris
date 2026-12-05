@@ -231,12 +231,18 @@ export const SessionStreamItem = Schema.TaggedUnion({
    */
   ItemProgress: { turnId: TurnId, item: TurnItem, subagentId: addedNullable(SubagentId) },
   /**
-   * Answer text for an Aside entry still `answering`, appended to `AsideEntry.answer`. Like
-   * `Delta`: live-only, not persisted, not sequenced; the entry's `AsideAnswered`, `AsideFailed`
-   * or `AsideStopped` carries the whole text. Right after `Synchronized` the Daemon sends the text
-   * so far of an entry still answering. Sent only to Clients that announced `session.asides`.
+   * Answer text for an Aside entry still `answering`, placed at `offset` in `AsideEntry.answer`
+   * (see `applyAsideDelta`), so a resent piece never doubles. Like `Delta`: live-only, not
+   * persisted, not sequenced; the entry's `AsideAnswered`, `AsideFailed` or `AsideStopped`
+   * carries the whole text. Right after `Synchronized` the Daemon sends the text so far of an
+   * entry still answering at offset 0. Sent only to Clients that announced `session.asides`.
    */
-  AsideDelta: { asideId: AsideId, entryId: AsideEntryId, text: Schema.String },
+  AsideDelta: {
+    asideId: AsideId,
+    entryId: AsideEntryId,
+    offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    text: Schema.String,
+  },
   Synchronized: { sequence: Sequence },
 });
 
