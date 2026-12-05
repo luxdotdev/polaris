@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { AsideAnswerer, AsideEntryId } from "@polaris/protocol";
 import { Effect } from "effect";
-import { openThread, type ThreadController, type ThreadState } from "../thread/controller.ts";
+import {
+  ASIDE_BUSY,
+  openThread,
+  type ThreadController,
+  type ThreadState,
+} from "../thread/controller.ts";
 import {
   type FakeHost,
   makeFakeHost,
@@ -10,7 +15,6 @@ import {
   turn,
 } from "../thread/daemon.testing.ts";
 import { daemonThreadSource } from "../thread/source.ts";
-import { askFromComposer } from "./controller.ts";
 import {
   answererLine,
   asideCommand,
@@ -53,11 +57,6 @@ const withThread = (
     )
   );
 
-const composerOf = (thread: ThreadController) => ({
-  text: () => thread.get().text,
-  type: thread.type,
-});
-
 const view = (thread: ThreadController) => asideView(thread.get().fold?.asides ?? []);
 
 describe("/btw in the thread composer", () => {
@@ -71,21 +70,22 @@ describe("/btw in the thread composer", () => {
     expect(asideCommand(text)).toBeNull()
   );
 
-  test("mid-Turn, it asks the Aside and sends nothing to the session", () =>
+  test("mid-Turn, Send asks the Aside and sends nothing to the session", () =>
     withThread((host, thread) =>
       Effect.gen(function* () {
         thread.type("/btw what does the migration touch?");
-        expect(askFromComposer(composerOf(thread), thread.asides)).toBe(true);
+        expect(yield* Effect.promise(() => thread.submit())).toBe(false);
         expect(thread.get().text).toBe("");
+        expect(thread.asides.get().shown).toBe(1);
 
         yield* until(thread, () => view(thread).answering !== null);
         yield* host.answerAside("Only the ", "streaming");
         yield* until(thread, () => view(thread).answering?.answer === "Only the ");
         yield* host.answerAside("sessions table.");
+        yield* until(thread, () => view(thread).open?.entries[0]?.status === "answered");
 
         const entry = view(thread).open?.entries[0];
-        yield* until(thread, () => view(thread).open?.entries[0]?.status === "answered");
-        expect(view(thread).open?.entries[0]?.answer).toBe("Only the sessions table.");
+        expect(entry?.answer).toBe("Only the sessions table.");
         expect(entry?.question).toBe("what does the migration touch?");
         expect(host.commands).toEqual([]);
         expect(thread.get().steers).toEqual([]);
@@ -93,13 +93,65 @@ describe("/btw in the thread composer", () => {
       })
     ));
 
+  test("Queue while Working asks the Aside and leaves the queue empty", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        thread.type("/btw x");
+        expect(thread.queue()).toBe(false);
+        yield* until(thread, () => view(thread).answering !== null);
+
+        expect(host.asked).toEqual(["x"]);
+        expect(thread.get().queued).toEqual([]);
+        expect(thread.get().text).toBe("");
+        expect(host.commands).toEqual([]);
+      })
+    ));
+
   test("other text is left for the session", () =>
     withThread((host, thread) =>
       Effect.sync(() => {
         thread.type("Run the migration");
-        expect(askFromComposer(composerOf(thread), thread.asides)).toBe(false);
-        expect(thread.get().text).toBe("Run the migration");
+        expect(thread.queue()).toBe(true);
+        expect(thread.get().queued.map((q) => q.text)).toEqual(["Run the migration"]);
         expect(host.asked).toEqual([]);
+        expect(thread.asides.get().shown).toBe(0);
+      })
+    ));
+
+  test.each([
+    ["an ask is still on its way", "held"],
+    ["the last question is still answering", "answering"],
+  ])("while %s, a second /btw keeps its text and says why", (_label, kind) =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        if (kind === "held") host.holdAsides();
+        thread.type("/btw first");
+        thread.queue();
+
+        if (kind === "answering") yield* until(thread, () => view(thread).answering !== null);
+        else yield* until(thread, () => thread.asides.get().asking);
+
+        thread.type("/btw second");
+        expect(thread.queue()).toBe(false);
+        expect(thread.get().text).toBe("/btw second");
+        expect(thread.get().error).toBe(ASIDE_BUSY);
+        expect(thread.get().queued).toEqual([]);
+
+        yield* host.releaseAsides();
+        yield* until(thread, () => !thread.asides.get().asking);
+        expect(host.asked).toEqual(["first"]);
+      })
+    )
+  );
+
+  test("a /btw the Host refuses comes back to the composer", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        host.refuseNextAside("no-runner");
+        thread.type("/btw why?");
+        thread.queue();
+        yield* until(thread, () => thread.get().text === "/btw why?");
+        expect(thread.asides.get().failure?.refused).toBe("no-runner");
       })
     ));
 });

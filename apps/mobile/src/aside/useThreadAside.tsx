@@ -1,6 +1,6 @@
 /**
- * The thread's Aside: the sheet's open state, `/btw` from the composer, the header's way back to
- * the open Aside, and Bring into session, which fills the composer and sends nothing.
+ * The thread's Aside: the sheet, opened by `/btw` from the composer (the thread controller asks)
+ * or the header's way back, and Bring into session, which fills the composer and sends nothing.
  */
 import type { AsideEntry, HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
@@ -11,18 +11,16 @@ import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import type { ThreadController } from "../thread/controller.ts";
 import type { SessionFold } from "../thread/fold.ts";
 import { AsideSheet } from "./AsideSheet.tsx";
-import { askFromComposer, type AsideState } from "./controller.ts";
+import type { AsideState } from "./controller.ts";
 import { asideView, bringInto } from "./model.ts";
 
 export interface ThreadAside {
-  /** Send in the thread composer: true when it was `/btw`, which this asks and opens. */
-  readonly intercept: () => boolean;
-  /** The header's entry point while the session has an open Aside. */
+  /** The header's entry point while the session has any Aside, open or cleared. */
   readonly pill: ReactNode;
   readonly sheet: ReactNode;
 }
 
-const idle: AsideState = { draft: "", asking: false, failure: null };
+const idle: AsideState = { draft: "", asking: false, failure: null, shown: 0 };
 
 const noSubscribe = () => () => {};
 
@@ -32,31 +30,24 @@ export const useThreadAside = (
   context: { readonly host: string; readonly away: boolean; readonly harness: HarnessKind }
 ): ThreadAside => {
   const styles = useStyles();
-  const [open, setOpen] = useState(false);
   const asides = controller?.asides ?? null;
   const state = useSyncExternalStore(asides?.subscribe ?? noSubscribe, () => asides?.get() ?? idle);
   const view = useMemo(() => asideView(fold?.asides ?? []), [fold?.asides]);
-
-  const intercept = () => {
-    if (controller === null) return false;
-    const composer = { text: () => controller.get().text, type: controller.type };
-    const asked = askFromComposer(composer, controller.asides);
-
-    if (asked) setOpen(true);
-
-    return asked;
-  };
+  // Open by the pill, or by a `/btw` the sheet hasn't shown since it last closed.
+  const [held, setHeld] = useState({ pill: false, seen: state.shown });
+  const open = held.pill || state.shown > held.seen;
+  const close = () => setHeld({ pill: false, seen: state.shown });
 
   const bringIn = (entry: AsideEntry) => {
     controller?.type(bringInto(controller.get().text, entry));
-    setOpen(false);
+    close();
   };
 
   const pill =
-    view.open === null ? null : (
+    (fold?.asides.length ?? 0) === 0 ? null : (
       <Pressable
         style={styles.pill}
-        onPress={() => setOpen(true)}
+        onPress={() => setHeld({ pill: true, seen: state.shown })}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel="Open the aside"
@@ -81,11 +72,11 @@ export const useThreadAside = (
         onStop={(entry) => void asides.stop(entry.id)}
         onClear={() => void asides.clear()}
         onBringIn={bringIn}
-        onClose={() => setOpen(false)}
+        onClose={close}
       />
     );
 
-  return { intercept, pill, sheet };
+  return { pill, sheet };
 };
 
 const useStyles = themedStyles((colours) => ({

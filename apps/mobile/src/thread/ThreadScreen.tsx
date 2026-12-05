@@ -610,8 +610,6 @@ export const ThreadScreen = ({
               voice={voice}
               onSend={() => {
                 voice?.release();
-
-                if (aside.intercept()) return;
                 const sent = attachments.submission();
                 const steers = steersAttachmentsFor(hostId, session.harness);
                 void controller?.submit(sent.attachments, steers).then((taken) => {

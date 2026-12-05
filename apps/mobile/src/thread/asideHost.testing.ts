@@ -13,7 +13,7 @@ import {
   SessionStreamItem,
   openAside,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { appendAsideDelta, foldAsides } from "./asideFold.ts";
 
 type AsideRefusal = AsideRefused["reason"];
@@ -30,6 +30,9 @@ export interface FakeAsides {
   ) => Effect.Effect<void>;
   /** The open Aside's Harness and Model when answering; the session's own by default. */
   readonly answerWith: (answerer: AsideAnswerer) => void;
+  /** Holds `aside.ask`'s answers until `releaseAsides`. */
+  readonly holdAsides: () => void;
+  readonly releaseAsides: () => Effect.Effect<void>;
 }
 
 interface Feed {
@@ -48,6 +51,7 @@ export const fakeAsides = (feed: Feed) => {
   let answerer = new AsideAnswerer({ harness: "claude", model: null });
   let count = 0;
   const asked: Array<string> = [];
+  let gate: Deferred.Deferred<void> | null = null;
 
   const answering = () => {
     const open = openAside(asides);
@@ -81,7 +85,7 @@ export const fakeAsides = (feed: Feed) => {
 
   const handlers = {
     "aside.ask": ({ question }: { readonly question: string }) =>
-      Effect.suspend(() => {
+      Effect.andThen(gate === null ? Effect.void : Deferred.await(gate), () => {
         const refused = refusal ?? (answering() === null ? null : "answering");
         refusal = null;
 
@@ -166,6 +170,16 @@ export const fakeAsides = (feed: Feed) => {
     answerWith: (next) => {
       answerer = next;
     },
+    holdAsides: () => {
+      gate = Deferred.makeUnsafe<void>();
+    },
+    releaseAsides: () =>
+      Effect.suspend(() => {
+        const held = gate;
+        gate = null;
+
+        return held === null ? Effect.void : Effect.asVoid(Deferred.succeed(held, undefined));
+      }),
   };
 
   return { handlers, controls };
