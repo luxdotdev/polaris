@@ -1,4 +1,5 @@
 export {
+  attachNavigatorHooks,
   attachSessionTools,
   attachVisualizations,
   constellationTools,

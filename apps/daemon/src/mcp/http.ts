@@ -3,6 +3,7 @@ import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
 import { Engine } from "../engine/Engine.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
+import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
 import { Effect, Option, Schema } from "effect";
@@ -13,6 +14,7 @@ import {
   type CatalogOptions,
   type ConstellationCommands,
   type LeadStarted,
+  attachNavigatorHooks,
   attachSessionTools,
   attachVisualizations,
   availableConstellationTools,
@@ -185,6 +187,17 @@ const attachControl = (
       });
   });
 
+/** The Navigator's `message_user` asks through the Engine (ADR 0122). */
+const attachMessageUser = (commands: ConstellationCommands) =>
+  Effect.gen(function* () {
+    const engine = yield* Effect.serviceOption(Engine);
+
+    if (Option.isSome(engine))
+      attachNavigatorHooks(commands, {
+        messageUser: messageUserHook(commands, engine.value.askUser),
+      });
+  });
+
 const inspectionToolsFromContext = (commands: ConstellationCommands) =>
   Effect.gen(function* () {
     const mode = yield* Effect.serviceOption(DeveloperModeState);
@@ -261,6 +274,7 @@ export const mcpHttp = (
     if (Option.isSome(store) && notifications !== null) {
       const sessions = sessionTools(store.value, notifications, requestSecret);
       yield* attachControl(sessions, store.value, sessionDefaults);
+      yield* attachMessageUser(commands);
 
       Object.assign(sessions, {
         settings: yield* settingsAccessAt(hostSettingsPath),
