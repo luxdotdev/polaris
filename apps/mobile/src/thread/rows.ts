@@ -21,6 +21,7 @@ import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
 import { runKind, runSummary, toolLabel } from "./steps.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
+import { foldWatchTurns } from "./watch.ts";
 
 /** What a finished Turn's long-press menu needs (MX-J). */
 export interface TurnFacts {
@@ -118,6 +119,8 @@ export type ThreadRow = RowBase &
         readonly first: boolean;
         readonly last: boolean;
       }
+    /** A run of Watch Turns folded to one line (ADR 0122); its `message_user` replies follow. */
+    | { readonly kind: "watch"; readonly summary: string; readonly open: boolean }
     | { readonly kind: "error"; readonly text: string }
     /** A `visualize` call: its own card, never folded into a run (DESIGN.md, Visualizations). */
     | { readonly kind: "visualization"; readonly visualization: Visualization }
@@ -507,11 +510,19 @@ const cachedOpen = (entry: TurnEntry, expanded: ReadonlySet<string>) => {
   return rows;
 };
 
-/** Oldest first, every Turn open; a run opens when its row's key is in `expanded`. */
+/**
+ * Oldest first, every Turn open; a run, or a run of Watch Turns, opens when its row's key is in
+ * `expanded`. Developer Mode (`unfold`) shows Watch Turns in full.
+ */
 export const threadRows = (
   turns: ReadonlyArray<TurnEntry>,
-  expanded: ReadonlySet<string>
-): ReadonlyArray<ThreadRow> => turns.flatMap((entry) => cachedOpen(entry, expanded));
+  expanded: ReadonlySet<string>,
+  unfold = false
+): ReadonlyArray<ThreadRow> => {
+  const rowsOf = (entry: TurnEntry) => cachedOpen(entry, expanded);
+
+  return unfold ? turns.flatMap(rowsOf) : foldWatchTurns(turns, expanded, rowsOf);
+};
 
 /** Steers, then queued follow-ups, still on their way, oldest first, for the thread's foot. */
 const waitingOf = (entry: OutgoingSend) =>

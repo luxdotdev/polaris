@@ -59,6 +59,8 @@ export interface ConstellationRow {
   readonly hostName: string;
   readonly constellation: ConstellationListing;
   readonly lead: Session | null;
+  /** The Navigator the Lead nests under (ADR 0122), while the Constellation runs; else null. */
+  readonly navigator: SessionRow | null;
   readonly since: number;
   readonly stale: boolean;
 }
@@ -179,8 +181,23 @@ const sessionRow = ({ host, entry, workspaceName }: Placed): SessionRow => {
 const needsYou = (placed: Placed) =>
   placed.entry.pendingApprovals.length > 0 || placed.entry.session.state === "needs-you";
 
+/** A running Constellation's Navigator, when this Host lists it; a finished one's is a plain row. */
+const navigatorOf = (
+  host: HomeHost,
+  constellation: ConstellationListing,
+  placed: ReadonlyArray<Placed>
+): SessionRow | null => {
+  const id = constellation.navigatorSessionId ?? null;
+
+  if (id === null || constellation.state === "completed") return null;
+  const found = placed.find((p) => p.host.hostId === host.hostId && p.entry.session.id === id);
+
+  return found === undefined ? null : sessionRow(found);
+};
+
 const constellationRows = (
   hosts: ReadonlyArray<HomeHost>,
+  placed: ReadonlyArray<Placed>,
   inWorkspace: (host: HomeHost, workspaceId: string) => boolean
 ): ReadonlyArray<ConstellationRow> =>
   hosts.flatMap((host) =>
@@ -188,6 +205,8 @@ const constellationRows = (
       if (constellation.state === "archived" || !inWorkspace(host, constellation.workspaceId))
         return [];
       const lead = host.followed.state.sessions.get(constellation.leadSessionId)?.session ?? null;
+      const navigator = navigatorOf(host, constellation, placed);
+      const leadSince = Date.parse(lead?.updatedAt ?? constellation.createdAt);
 
       return [
         {
@@ -197,7 +216,11 @@ const constellationRows = (
           hostName: shortHostName(host.name),
           constellation,
           lead,
-          since: Date.parse(lead?.updatedAt ?? constellation.createdAt),
+          navigator,
+          since: Math.max(
+            leadSince,
+            navigator === null ? leadSince : Date.parse(navigator.session.updatedAt)
+          ),
           stale: host.connection !== "connected",
         },
       ];
@@ -251,17 +274,24 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
   const inWorkspace = (host: HomeHost, workspaceId: string) =>
     workspace === null || host.followed.state.workspaces.get(workspaceId)?.name === workspace;
 
-  const constellations = constellationRows(hosts, inWorkspace);
+  const constellations = constellationRows(hosts, placed, inWorkspace);
 
-  const leads = new Set(
-    constellations.map((row) => `${row.hostId}/${row.constellation.leadSessionId}`)
+  const nested = new Set(
+    constellations.flatMap((row) => [
+      `${row.hostId}/${row.constellation.leadSessionId}`,
+      ...(row.navigator === null ? [] : [row.navigator.key]),
+    ])
   );
 
-  const isLead = (p: Placed) => leads.has(`${p.host.hostId}/${p.entry.session.id}`);
+  const isNested = (p: Placed) => nested.has(`${p.host.hostId}/${p.entry.session.id}`);
 
-  // A Constellation worker is reached through its Lead's row; only its Needs You is listed (ENG-586).
+  // A worker is reached through its Lead's row, and a Lead through its Navigator's (ENG-586,
+  // ADR 0122); only their Needs You is listed apart.
   const needing = shown.filter(needsYou).map(sessionRow);
-  const rest = shown.filter((p) => !needsYou(p) && !isLead(p) && !isWorkerSession(p.entry.session));
+
+  const rest = shown.filter(
+    (p) => !needsYou(p) && !isNested(p) && !isWorkerSession(p.entry.session)
+  );
 
   const working = [
     ...constellations.filter((row) => ACTIVE_CONSTELLATION.has(row.constellation.state)),

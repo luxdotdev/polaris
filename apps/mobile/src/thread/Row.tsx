@@ -75,6 +75,32 @@ const Run = ({
   );
 };
 
+/** Watch Turns folded to one quiet line with a chevron (ADR 0122); tapping shows them in full. */
+const Watch = ({
+  row,
+  onToggle,
+}: {
+  readonly row: Extract<ThreadRow, { kind: "watch" }>;
+  readonly onToggle: (key: string) => void;
+}) => {
+  const styles = useStyles();
+
+  return (
+    <Pressable
+      style={styles.watch}
+      onPress={() => onToggle(row.key)}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: row.open }}
+      accessibilityLabel={row.summary}
+    >
+      <Text style={styles.quiet} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {row.summary}
+      </Text>
+      <Text style={[styles.chevron, row.open ? styles.chevronOpen : null]}>›</Text>
+    </Pressable>
+  );
+};
+
 /** What a tapped step or finding puts in focus, for the iPhone Duo's second half (D6). */
 export interface ThreadFocus {
   readonly key: string;
@@ -522,6 +548,8 @@ const RowView = ({
       return <Text style={[styles.message, styles.error]}>{row.text}</Text>;
     case "run":
       return <Run row={row} onToggle={onToggle} />;
+    case "watch":
+      return <Watch row={row} onToggle={onToggle} />;
     case "visualization":
       return (
         <VisualizationCard
@@ -581,6 +609,7 @@ const makeStyles = (colours: MobileColours) =>
     turnEnd: { marginBottom: TURN_GAP },
     receipt: { ...mobileType.index, color: colours.textFaint },
     quiet: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 6 },
+    watch: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 32 },
     error: { color: colours.failedText, paddingHorizontal: 6, marginBottom: ITEM_GAP },
     well: {
       backgroundColor: colours.panel,
