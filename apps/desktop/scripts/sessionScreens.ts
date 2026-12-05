@@ -80,6 +80,8 @@ const SHOT_SCENES = new Map([
   ["subagent-follow", "subagents"],
   ["recall-steer", "steer-recall"],
   ["recall-steer-gone", "steer-withdraw"],
+  ["fan-out-plan", "fan-out"],
+  ["constellation-menu", "fan-out"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -279,6 +281,24 @@ const openTranscriptShot = async (page: Page, scene: string) => {
   }
 };
 
+/** The fan-out suggestion's "Plan constellation": `/constellation` lands in the draft (ENG-1138). */
+const planFromFanOut = async (page: Page) => {
+  if ((await page.locator(".composer-chip").count()) === 0)
+    await page.getByTestId("fanout-plan").click();
+  await page.locator(".composer-chip").first().waitFor();
+};
+
+/** `/con` in the composer: the menu offers `/constellation` (ENG-1138). */
+const constellationMenu = async (page: Page) => {
+  const input = page.locator('[data-testid="composer-input"]:visible');
+
+  await input.click();
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("/con");
+  await page.getByTestId("command-menu").waitFor();
+};
+
 /** Shots opened by one step. */
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["jump", scrollAway],
@@ -289,6 +309,8 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["subagent-follow", subagentFollow],
   ["recall-steer", recallSteer],
   ["recall-steer-gone", recallSteer],
+  ["fan-out-plan", planFromFanOut],
+  ["constellation-menu", constellationMenu],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */

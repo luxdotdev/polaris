@@ -55,6 +55,7 @@ import {
   workspaceId,
   worktree,
 } from "./fixtures.ts";
+import { fanOut } from "./fanOutScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -186,6 +187,7 @@ const SCENES = {
   steer,
   attachments,
   subagents,
+  "fan-out": fanOut,
   background,
   order,
   polaris: polarisTools,
@@ -216,6 +218,7 @@ const SCENE_NAMES = [
   "steer",
   "attachments",
   "subagents",
+  "fan-out",
   "background",
   "order",
   "polaris",

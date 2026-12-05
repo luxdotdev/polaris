@@ -19,7 +19,8 @@ export type Notice =
   | { readonly kind: "todo"; readonly list: TodoList }
   | { readonly kind: "queued"; readonly entries: ReadonlyArray<Outgoing> }
   | { readonly kind: "context"; readonly share: number }
-  | { readonly kind: "limited"; readonly resetsAt: string | null };
+  | { readonly kind: "limited"; readonly resetsAt: string | null }
+  | { readonly kind: "fanout"; readonly subagents: number };
 
 export interface NoticeInput {
   readonly approvals: ReadonlyArray<ApprovalRequest>;
@@ -35,6 +36,8 @@ export interface NoticeInput {
   readonly resetsAt: string | null;
   /** The session's Subagents with their moons (`subagentRoster`), for a Subagent's request. */
   readonly subagents?: ReadonlyArray<{ readonly id: string; readonly index: number }>;
+  /** The Turn fanned out to this many Subagents and may become a Constellation (`fanOut`). */
+  readonly fanOut?: number | null;
 }
 
 const moonOf = (request: ApprovalRequest, input: NoticeInput) =>
@@ -65,6 +68,7 @@ export const notices = (input: NoticeInput): ReadonlyArray<Notice> => {
     queued.length === 0 ? null : { kind: "queued" as const, entries: queued },
     share === null ? null : { kind: "context" as const, share },
     input.limited ? { kind: "limited" as const, resetsAt: input.resetsAt } : null,
+    input.fanOut == null ? null : { kind: "fanout" as const, subagents: input.fanOut },
   ].filter((n) => n !== null);
 };
 

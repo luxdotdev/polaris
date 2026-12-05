@@ -34,3 +34,5 @@ export { SentText } from "./ui/SentText.tsx";
 export { mayNameCommand } from "./model/sent.ts";
 
 export { ensureCommands, useKnownCommands } from "./live.ts";
+
+export { planDraft, withConstellationEntry } from "./model/constellation.ts";
