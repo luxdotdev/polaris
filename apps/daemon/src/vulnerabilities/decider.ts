@@ -29,6 +29,8 @@ import {
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { decideImport } from "./import/decide.ts";
+import { overBudget } from "./listSize.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding {
@@ -206,6 +208,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       sessionId: agent.sessionId,
       harness: agent.harness,
       model: agent.model,
+      source: null,
       scope,
       coverage: null,
       found: [],
@@ -409,6 +412,7 @@ const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
           note: command.note,
           by: actor,
           at: d.at,
+          imported: null,
         }),
       }),
     ];
@@ -572,12 +576,20 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
     ];
   });
 
+/** `decision`, refused when the list after it would pass what a feed's snapshot carries. */
+const bounded = (d: Deciding, decision: Decision): Decision =>
+  Effect.flatMap(decision, (decided) => {
+    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE");
+
+    return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
+  });
+
 /** Decide one command. Pure: the same book, caller and command give the same events. */
 export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
   VulnerabilityCommand.$match(command, {
     StartSweep: (c) => startSweep(d, c),
-    Record: (c) => record(d, c),
-    Update: (c) => update(d, c),
+    Record: (c) => bounded(d, record(d, c)),
+    Update: (c) => bounded(d, update(d, c)),
     FinishSweep: (c) => finishSweep(d, c),
     Dismiss: (c) => dismiss(d, c),
     Reopen: (c) => reopen(d, c),
@@ -590,4 +602,5 @@ export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
           )
         : merge(d, c),
     LinkFinding: (c) => linkFinding(d, c),
+    Import: (c) => decideImport(d, c.report),
   });
