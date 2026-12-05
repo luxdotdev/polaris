@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
-import { executableOf } from "./executable.ts";
+import { launchPath, restartReason } from "./AppServer.ts";
+import { appServerExecutable, executableOf } from "./executable.ts";
 
 const cleanup: Array<string> = [];
 
@@ -64,5 +65,87 @@ describe("the app-server's binary", () => {
 
   test("is unknown when the process is gone", () => {
     expect(executableOf(40, fakeProc())).toBeNull();
+  });
+});
+
+const onMac = test.skipIf(process.platform !== "darwin");
+
+/** A live process tree, killed after the test; its state file names the top process. */
+const recorded = (argv: ReadonlyArray<string>) => {
+  const dir = fakeProc();
+  const child = Bun.spawn([...argv], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  const stateFile = join(dir, "codex-app-server.json");
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      pid: child.pid,
+      version: null,
+      codexPath: argv[0],
+      socketPath: "/s",
+      startedAt: 0,
+    })
+  );
+
+  return { stateFile, kill: () => child.kill("SIGKILL") };
+};
+
+/** Polls until the tree has started its children: `ps` sees them only once they exec. */
+const settled = async (read: () => string | null, expected: string) => {
+  for (let tries = 0; tries < 50 && read() !== expected; tries += 1) await Bun.sleep(20);
+
+  return read();
+};
+
+// ENG-1163: on macOS Codex's fs helper re-runs its own binary under Seatbelt; unreadable, every thread failed.
+describe("the app-server's binary on macOS", () => {
+  onMac("is the recorded process's own binary", async () => {
+    const server = recorded(["/bin/sleep", "30"]);
+
+    try {
+      expect(
+        await settled(() => appServerExecutable(server.stateFile, "darwin"), "/bin/sleep")
+      ).toBe("/bin/sleep");
+    } finally {
+      server.kill();
+    }
+  });
+
+  onMac("is the app-server child a launcher starts, not the launcher", async () => {
+    const server = recorded(["/bin/zsh", "-c", "(exec -a app-server /bin/sleep 30) & wait"]);
+
+    try {
+      expect(
+        await settled(() => appServerExecutable(server.stateFile, "darwin"), "/bin/sleep")
+      ).toBe("/bin/sleep");
+    } finally {
+      server.kill();
+    }
+  });
+});
+
+describe("starting Codex", () => {
+  posixLinks("goes by the real path, since Codex's sandbox can re-run only that", () => {
+    const dir = realpathSync(fakeProc());
+    const real = join(dir, "codex");
+    writeFileSync(real, "");
+    symlinkSync(real, join(dir, "link"));
+
+    expect(launchPath(join(dir, "link"))).toBe(real);
+  });
+
+  posixLinks("replaces an idle server a link started, once", () => {
+    const dir = realpathSync(fakeProc());
+    writeFileSync(join(dir, "codex"), "");
+    symlinkSync(join(dir, "codex"), join(dir, "link"));
+    const state = { pid: 1, version: "1.0.0", socketPath: "/s", startedAt: 0, sanitizedEnv: true };
+
+    expect(restartReason({ ...state, codexPath: join(dir, "link") }, "1.0.0")).not.toBeNull();
+    expect(
+      restartReason(
+        { ...state, codexPath: join(dir, "link"), launchedBy: join(dir, "codex") },
+        "1.0.0"
+      )
+    ).toBeNull();
+    expect(restartReason({ ...state, codexPath: join(dir, "codex") }, "1.0.0")).toBeNull();
   });
 });
