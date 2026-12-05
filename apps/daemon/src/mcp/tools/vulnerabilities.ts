@@ -3,6 +3,7 @@
  * `vulnerability_update`, `sweep_finish` and `vulnerabilities`, over the calling session's Workspace.
  */
 import {
+  rankVulnerabilities,
   type CommandId,
   type ConstellationRejected,
   type NotFound,
@@ -11,11 +12,14 @@ import {
   SweepCoverage,
   SweepId,
   type Vulnerability,
+  type VulnerabilityDraft,
   VulnerabilityId,
   type VulnerabilityRefused,
   VulnerabilityStatus,
+  VulnerabilityToolView,
 } from "@polaris/protocol";
 import { Effect, Match, Schema } from "effect";
+import { textHeld } from "../../constellation/sweeps/index.ts";
 import type { ServiceError } from "../../services.ts";
 import {
   listed,
@@ -57,6 +61,19 @@ import {
   UpdateInput,
   updateKind,
 } from "./vulnerabilitiesInput.ts";
+import {
+  detailFields,
+  firstEntries,
+  outcomeViews,
+  refusedView,
+  rowView,
+  standingOf,
+  sweepFields,
+  sweepView,
+  withView,
+} from "./vulnerabilitiesView.ts";
+
+const View = VulnerabilityToolView.cases;
 
 const START =
   'Start a Sweep: your security pass over one part of this workspace. Call it before looking for flaws; scope names the part ("the auth routes", "apps/api"). It answers the Sweep\'s id and the Open Vulnerabilities already recorded here, so you re-check the ones in your scope instead of recording them twice. One Sweep runs per session; end it with sweep_finish.';
@@ -72,6 +89,9 @@ const FINISH =
 
 const QUERY =
   "Read this workspace's Vulnerabilities, ranked by severity, then Proved before Reasoned. status is open (default), fixed, dismissed or all; path keeps those with a location containing it; id opens one in full (description, attack scenario, evidence, fixes, who found it); sweep opens one Sweep's coverage. Read it before fixing a flaw, and before a Sweep to see what is known.";
+
+const IMPORT =
+  "Import a scanner's report as a finished Sweep: a SARIF 2.1.0 file (Semgrep, CodeQL, any emitter), a Codex Security findings.json, or a Codex Security scan directory (~/.codex/state/plugins/codex-security/scans/<repo>/<scan>). path is in this workspace, your working directory or the Codex Security scans; relative to your working directory. Results already recorded are credited, not duplicated; importing the same report again changes nothing. Suppressions become dismissal proposals for the user. An imported Sweep never makes a Vulnerability Fixed.";
 
 const DEFAULT_LIMIT = 30;
 
@@ -133,6 +153,14 @@ const epochOf = (sessions: SessionTools, caller: ToolCaller, epoch: Epoch) => {
   );
 };
 
+/** A refusal as the agent reads it, with its findings in the view for Clients. */
+const refusedWithView = <R>(effect: Effect.Effect<McpToolResult, ConstellationRejected, R>) =>
+  effect.pipe(
+    Effect.catchTag("ConstellationRejected", (error) =>
+      Effect.succeed(withView(errorResult(error), refusedView(error)))
+    )
+  );
+
 /** A tool that commits: its command id comes from the call, so a retry acts once. */
 const committing = <S extends Schema.Decoder<unknown>>(
   tool: {
@@ -167,7 +195,7 @@ const committing = <S extends Schema.Decoder<unknown>>(
             return run(decoded, call.id).pipe(Effect.tapError(() => Effect.sync(call.rejected)));
           })
         ),
-        Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
+        refusedWithView
       )
     ),
 });
@@ -193,7 +221,7 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
           return text(["That Sweep has finished.", "Next: Call sweep_start for a new one."]);
         const open = listed(book).filter((v) => v.status === "open");
 
-        return text([
+        const said = text([
           `Sweep ${sweep.id} started on ${sweep.scope} (${runner(sweep)}).`,
           ...(open.length === 0
             ? ["No Open Vulnerabilities are recorded in this workspace."]
@@ -203,6 +231,15 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
               ]),
           "Next: Record each flaw with vulnerability_record (known for one listed here), then call sweep_finish with what you checked and which of these you no longer find.",
         ]);
+
+        return withView(
+          said,
+          View.SweepStarted.make({
+            sweep: sweepView(sweep),
+            open: firstEntries(rankVulnerabilities(open), DEFAULT_LIMIT).map(rowView),
+            openTotal: open.length,
+          })
+        );
       })
   );
 
@@ -225,18 +262,43 @@ const standing = (v: Vulnerability): ReadonlyArray<string> => {
     : [];
 };
 
-const recorded = (book: VulnerabilityBook, v: Vulnerability, caller: ToolCaller) => {
+const recorded = (
+  book: VulnerabilityBook,
+  v: Vulnerability,
+  caller: ToolCaller,
+  draft: VulnerabilityDraft
+) => {
   const sweep = runningSweep(book, caller.sessionId);
   const first = v.credits[0]?.sweepId;
+  const isNew = first !== undefined && first === sweep?.id;
 
-  return text([
-    first !== undefined && first === sweep?.id
+  const said = text([
+    isNew
       ? `Recorded ${v.id}.`
       : `Already recorded as ${v.id}, first found by Sweep ${first ?? "?"}; your Sweep is credited too.`,
-    oneLine(v),
+    // Its own words when the stored text is another pair's, held from it (ENG-1102).
+    isNew && textHeld(v)
+      ? oneLine({
+          id: v.id,
+          severity: v.severity,
+          status: v.status,
+          evidence: draft.evidence,
+          locations: draft.locations,
+          title: draft.title,
+        })
+      : oneLine(v),
     ...standing(v),
     `Next: Add proof with vulnerability_update { id: "${v.id}", proof } when you have it, and keep sweeping.`,
   ]);
+
+  return withView(
+    said,
+    View.Recorded.make({
+      vulnerability: rowView(v),
+      standing: standingOf(v, isNew),
+      firstFoundBy: first ?? null,
+    })
+  );
 };
 
 const record = (caller: ToolCaller, sessions: SessionTools) =>
@@ -263,7 +325,7 @@ const record = (caller: ToolCaller, sessions: SessionTools) =>
 
         return v === undefined
           ? yield* rejection("E-STORE", "The record couldn't be read back", "Call vulnerabilities.")
-          : recorded(book, v, caller);
+          : recorded(book, v, caller, draft);
       })
   );
 
@@ -282,19 +344,22 @@ const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
 };
 
 const updated = (v: Vulnerability, input: typeof UpdateInput.Type) =>
-  text([
-    `Updated ${v.id}.`,
-    oneLine(v),
-    ...(input.fix === undefined
-      ? []
-      : [
-          `Your fix is recorded. ${v.id} stays Open until a later Sweep on a different harness or model no longer finds it.`,
-        ]),
-    ...(input.proposeDismissal === undefined
-      ? []
-      : ["Your proposal to dismiss it is recorded; the user decides. It stays Open until then."]),
-    "Next: Continue.",
-  ]);
+  withView(
+    text([
+      `Updated ${v.id}.`,
+      oneLine(v),
+      ...(input.fix === undefined
+        ? []
+        : [
+            `Your fix is recorded. ${v.id} stays Open until a later Sweep on a different harness or model no longer finds it.`,
+          ]),
+      ...(input.proposeDismissal === undefined
+        ? []
+        : ["Your proposal to dismiss it is recorded; the user decides. It stays Open until then."]),
+      "Next: Continue.",
+    ]),
+    View.Updated.make({ vulnerability: rowView(v) })
+  );
 
 const update = (caller: ToolCaller, sessions: SessionTools) =>
   committing(
@@ -317,7 +382,10 @@ const update = (caller: ToolCaller, sessions: SessionTools) =>
 
           const into = yield* named(book, kind.into);
 
-          return text([`Merged ${input.id} into ${into.id}.`, oneLine(into), "Next: Continue."]);
+          return withView(
+            text([`Merged ${input.id} into ${into.id}.`, oneLine(into), "Next: Continue."]),
+            View.Merged.make({ from: input.id, into: rowView(into) })
+          );
         }
 
         const book = yield* tools
@@ -351,9 +419,7 @@ const untouched = (
   asked.flatMap((id) => {
     const v = resolveVulnerability(book, id);
 
-    return v === undefined || kept.includes(v.id)
-      ? []
-      : [`${v.id}: was not Open when your Sweep finished; nothing changed`];
+    return v === undefined || kept.includes(v.id) ? [] : [v.id];
   });
 
 const finish = (caller: ToolCaller, sessions: SessionTools) =>
@@ -388,11 +454,67 @@ const finish = (caller: ToolCaller, sessions: SessionTools) =>
             "Call vulnerabilities."
           );
 
+        const left = untouched(book, noLongerFinds, sweep.noLongerFound);
+
+        return withView(
+          text([
+            `Sweep ${sweep.id} finished: found ${sweep.found.length}, no longer finds ${sweep.noLongerFound.length}, made ${sweep.fixed.length} Fixed.`,
+            ...outcomes(book, sweep),
+            ...left.map((id) => `${id}: was not Open when your Sweep finished; nothing changed`),
+            "Next: Report what you found; the user decides what to dismiss.",
+          ]),
+          View.SweepFinished.make({
+            sweep: sweepView(sweep),
+            ...outcomeViews(book, sweep, left),
+          })
+        );
+      })
+  );
+
+const ImportInput = Schema.Struct({
+  path: Line.annotate({
+    description: "A .sarif or findings.json file, or a Codex Security scan directory.",
+  }),
+});
+
+const importTool = (caller: ToolCaller, sessions: SessionTools) =>
+  committing(
+    { name: "vulnerabilities_import", description: IMPORT, schema: ImportInput, epoch: "none" },
+    caller,
+    sessions,
+    (input, id) =>
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+
+        const done = yield* tools
+          .importReport(caller.sessionId, id, input.path)
+          .pipe(Effect.mapError(failed));
+
+        const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
+        const sweep = done.sweep;
+
+        if (done.alreadyImported)
+          return text([
+            `This report was imported before as Sweep ${sweep.id}; nothing changed.`,
+            `Next: Read it with vulnerabilities { sweep: "${sweep.id}" }.`,
+          ]);
+
+        const proposed = listed(book).filter(
+          (v) => sweep.found.includes(v.id) && v.proposedDismissal?.sessionId === caller.sessionId
+        );
+
         return text([
-          `Sweep ${sweep.id} finished: found ${sweep.found.length}, no longer finds ${sweep.noLongerFound.length}, made ${sweep.fixed.length} Fixed.`,
-          ...outcomes(book, sweep),
-          ...untouched(book, noLongerFinds, sweep.noLongerFound),
-          "Next: Report what you found; the user decides what to dismiss.",
+          `Imported as Sweep ${sweep.id} (${runner(sweep)}): ${done.recorded.length} new, ${done.foundAgain.length} found again, ${done.skipped} results skipped (not a failure, or no location), ${sweep.noLongerFound.length} no longer found.`,
+          ...listing(
+            sweep.found.flatMap((vid) => resolveVulnerability(book, vid) ?? []),
+            DEFAULT_LIMIT
+          ),
+          ...(proposed.length === 0
+            ? []
+            : [
+                `Suppressed in the report, proposed for dismissal: ${proposed.map((v) => v.id).join(", ")}.`,
+              ]),
+          "Next: Check the new ones in the code; prove or fix them with vulnerability_update.",
         ]);
       })
   );
@@ -424,7 +546,7 @@ const overview = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
     .toSorted((a, b) => recordNumber(b.id) - recordNumber(a.id))
     .slice(0, 5);
 
-  return text([
+  const said = text([
     found.length === 0
       ? `No ${status === "all" ? "" : `${status} `}Vulnerabilities match in this workspace.`
       : `${found.length} ${status === "all" ? "" : `${status} `}Vulnerabilities, highest severity first:`,
@@ -434,27 +556,52 @@ const overview = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
       : [`Sweeps, newest first (${book.sweeps.size}):`, ...sweeps.map(sweepLine)]),
     'Next: Open one with vulnerabilities { id: "V-1" }, or a Sweep with { sweep: "S-1" }.',
   ]);
+
+  return withView(
+    said,
+    View.Listed.make({
+      status,
+      vulnerabilities: firstEntries(rankVulnerabilities(found), input.limit ?? DEFAULT_LIMIT).map(
+        rowView
+      ),
+      total: found.length,
+      sweeps: sweeps.map(sweepView),
+      sweepsTotal: book.sweeps.size,
+    })
+  );
 };
 
 const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
   ...sessionTool("vulnerabilities", QUERY, QueryInput, (input) =>
-    Effect.gen(function* () {
-      const tools = yield* access(sessions);
-      const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
+    refusedWithView(
+      Effect.gen(function* () {
+        const tools = yield* access(sessions);
+        const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
 
-      if (input.id !== undefined) return text(detail(yield* named(book, input.id)));
+        if (input.id !== undefined) {
+          const v = yield* named(book, input.id);
 
-      if (input.sweep === undefined) return overview(book, input);
-      const sweep = book.sweeps.get(input.sweep);
+          return withView(
+            text(detail(v)),
+            View.Detail.make({ vulnerability: rowView(v), fields: detailFields(v) })
+          );
+        }
 
-      return sweep === undefined
-        ? yield* rejection(
-            "E-UNKNOWN",
-            `${input.sweep} is not a Sweep of this workspace`,
-            "Call vulnerabilities to list the Sweeps that ran here."
-          )
-        : text(sweepDetail(sweep));
-    })
+        if (input.sweep === undefined) return overview(book, input);
+        const sweep = book.sweeps.get(input.sweep);
+
+        return sweep === undefined
+          ? yield* rejection(
+              "E-UNKNOWN",
+              `${input.sweep} is not a Sweep of this workspace`,
+              "Call vulnerabilities to list the Sweeps that ran here."
+            )
+          : withView(
+              text(sweepDetail(sweep)),
+              View.SweepDetail.make({ sweep: sweepView(sweep), fields: sweepFields(sweep) })
+            );
+      })
+    )
   ),
   annotations: { readOnlyHint: true },
 });
@@ -469,4 +616,5 @@ export const vulnerabilityTools = (
   update(caller, sessions),
   finish(caller, sessions),
   query(caller, sessions),
+  importTool(caller, sessions),
 ];

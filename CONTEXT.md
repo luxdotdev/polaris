@@ -361,6 +361,10 @@ _Avoid_: Theoretical, unconfirmed
 One agent's security pass over a named part of a Workspace, recording the Vulnerabilities it found and its coverage: what it checked and found nothing in, and what it did not check.
 _Avoid_: Audit, scan (that is a scanner's own run), security review
 
+**Paired Sweeps**:
+Sweeps of one scope by two or more agents, each on its own Harness and Model and unaware of the others, run as the workers of one Constellation review Task so that what each found can be compared: found by both, found by one, and where they gave different Severities.
+_Avoid_: Cross-check, second opinion, ensemble
+
 **Vulnerabilities**:
 The view for the selected Workspace's Vulnerabilities and Sweeps, across all of its Agent Sessions and branches; hidden unless the user turns it on.
 _Avoid_: Security tab, findings view
@@ -467,7 +471,7 @@ An iOS Simulator or Android Emulator on the Agent Session's Host, shown live in 
 _Avoid_: Emulator, device (that is a Linked Device), Preview (that is the Markdown or diff preview), device panel, mirror
 
 **View Preset**:
-A named set of top-level views (Minimal, Full-stack, Security) that fills in the user's visible views once; changing any view afterwards makes them Custom. Hiding a view never takes its tools from agents.
+A named set of top-level views (Minimal, Full-stack, Security, All-in) that fills in the user's visible views once; changing any view afterwards makes them Custom. Hiding a view never takes its tools from agents.
 _Avoid_: Mode, profile, layout
 
 **Developer Mode**:

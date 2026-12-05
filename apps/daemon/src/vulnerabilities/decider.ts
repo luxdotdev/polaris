@@ -10,8 +10,10 @@ import {
   DomainEvent,
   reopensFixed,
   Sweep,
+  SweepCoverage,
   SweepCredit,
   SweepId,
+  type SweepPairing,
   Vulnerability,
   VulnerabilityFix,
   VulnerabilityId,
@@ -20,12 +22,15 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import { hidesVulnerability, type PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
   resolveVulnerability,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { decideImport } from "./import/decide.ts";
+import { overBudget } from "./listSize.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding {
@@ -33,6 +38,8 @@ export interface Deciding {
   readonly workspaceId: WorkspaceId;
   readonly caller: VulnerabilityCaller;
   readonly at: string;
+  /** The caller's place in paired Sweeps, from the graphs the same lock holds (ENG-1102). */
+  readonly paired: PairedSweeps;
 }
 
 type Decision = Effect.Effect<ReadonlyArray<DomainEvent>, VulnerabilityRefused>;
@@ -75,16 +82,32 @@ export const runningSweep = (book: VulnerabilityBook, sessionId: Agent["sessionI
     (sweep) => sweep.sessionId === sessionId && sweep.endedAt === null
   );
 
+/** Two pairings name one pair's worker Task; two Sweeps of no pair are the same too. */
+const samePair = (a: SweepPairing | null | undefined, b: SweepPairing | null) =>
+  a == null || b === null
+    ? (a ?? null) === b
+    : a.constellationId === b.constellationId && a.taskId === b.taskId && a.worker === b.worker;
+
+/** The session's running Sweep, unless it was started for a pair the session no longer works. */
 const sweepOf = (d: Deciding, agent: Agent) => {
   const sweep = runningSweep(d.book, agent.sessionId);
 
-  return sweep === undefined
-    ? refuse(
-        "E-NO-SWEEP",
-        "This agent session has no Sweep running",
-        "Call sweep_start with the part of the workspace you are checking, then record."
-      )
-    : Effect.succeed(sweep);
+  if (sweep === undefined)
+    return refuse(
+      "E-NO-SWEEP",
+      "This agent session has no Sweep running",
+      "Call sweep_start with the part of the workspace you are checking, then record."
+    );
+
+  return samePair(sweep.pairing, d.paired.pairing)
+    ? Effect.succeed(sweep)
+    : refuse(
+        "E-SWEEP-ABANDONED",
+        sweep.pairing == null
+          ? `Sweep ${sweep.id} was started before this session became a pair of ${d.paired.pairing?.taskId ?? "paired Sweeps"}`
+          : `Sweep ${sweep.id} was started for ${sweep.pairing.worker}, which this session no longer works`,
+        "Call sweep_start: it closes that Sweep and starts one for what you work on now."
+      );
 };
 
 const unknown = (id: VulnerabilityId) =>
@@ -94,12 +117,39 @@ const unknown = (id: VulnerabilityId) =>
     "Call vulnerabilities to list the ones recorded here."
   );
 
-/** The record `id` names, following a merge; a refusal when the Workspace has none. */
-const existing = (book: VulnerabilityBook, id: VulnerabilityId) => {
-  const found = resolveVulnerability(book, id);
+/**
+ * The record `id` names, following a merge; a refusal when the Workspace has none. One only
+ * the caller's sibling pairs found is not there for it either.
+ */
+const existing = (d: Deciding, id: VulnerabilityId) => {
+  const found = resolveVulnerability(d.book, id);
 
-  return found === undefined ? unknown(id) : Effect.succeed(found);
+  return found === undefined || hidesVulnerability(d.paired.visibility, d.book, found)
+    ? unknown(id)
+    : Effect.succeed(found);
 };
+
+/** The running review Tasks whose paired Sweeps found `v`. */
+const runningReviews = (d: Deciding, v: Vulnerability) => [
+  ...new Set(
+    v.credits.flatMap((credit) => {
+      const sweep = d.book.sweeps.get(credit.sweepId);
+
+      return sweep?.pairing != null && d.paired.running(sweep) ? [sweep.pairing.taskId] : [];
+    })
+  ),
+];
+
+/** Every Sweep that found `v` is a side of a running review Task, and none is the caller's pair. */
+const anotherPairsAlone = (d: Deciding, v: Vulnerability) =>
+  v.credits.length > 0 &&
+  v.credits.every((credit) => {
+    const sweep = d.book.sweeps.get(credit.sweepId);
+
+    return (
+      sweep !== undefined && d.paired.running(sweep) && !samePair(sweep.pairing, d.paired.pairing)
+    );
+  });
 
 const statusName = (v: Vulnerability) => v.status[0]?.toUpperCase() + v.status.slice(1);
 
@@ -116,12 +166,36 @@ const mustBeOpen = (v: Vulnerability, doing: string) =>
 
 // ── Sweeps ──────────────────────────────────────────────────────────────────
 
+/**
+ * The running Sweeps a new one replaces: the session's own, started for another pair or none,
+ * and any other session's for the pair's worker Task this session works now.
+ */
+const abandoned = (d: Deciding, agent: Agent) =>
+  [...d.book.sweeps.values()].filter(
+    (sweep) =>
+      sweep.endedAt === null &&
+      (sweep.sessionId === agent.sessionId ||
+        (d.paired.pairing !== null &&
+          sweep.pairing != null &&
+          samePair(sweep.pairing, d.paired.pairing)))
+  );
+
+const ABANDONED = "everything: the Sweep was closed unfinished when its session's Attempt ended";
+
+const closed = (d: Deciding, sweep: Sweep) =>
+  events.SweepFinished.make({
+    workspaceId: d.workspaceId,
+    sweepId: sweep.id,
+    coverage: new SweepCoverage({ clean: [], notChecked: [ABANDONED] }),
+    noLongerFound: [],
+  });
+
 const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "run a Sweep");
     const running = runningSweep(d.book, agent.sessionId);
 
-    if (running !== undefined)
+    if (running !== undefined && samePair(running.pairing, d.paired.pairing))
       return yield* refuse(
         "E-SWEEP-RUNNING",
         `Sweep ${running.id} (${running.scope}) is still running in this agent session`,
@@ -134,6 +208,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       sessionId: agent.sessionId,
       harness: agent.harness,
       model: agent.model,
+      source: null,
       scope,
       coverage: null,
       found: [],
@@ -141,9 +216,13 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       fixed: [],
       startedAt: d.at,
       endedAt: null,
+      pairing: d.paired.pairing,
     });
 
-    return [events.SweepStarted.make({ sweep })];
+    return [
+      ...abandoned(d, agent).map((left) => closed(d, left)),
+      events.SweepStarted.make({ sweep }),
+    ];
   });
 
 /** The Open records `ids` name, once each; one this Sweep found itself contradicts it. */
@@ -152,7 +231,7 @@ const noLongerFound = (d: Deciding, sweep: Sweep, ids: ReadonlyArray<Vulnerabili
     const targets = new Map<VulnerabilityId, Vulnerability>();
 
     for (const id of ids) {
-      const target = yield* existing(d.book, id);
+      const target = yield* existing(d, id);
 
       if (sweep.found.includes(target.id))
         return yield* refuse(
@@ -194,8 +273,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     const agent = yield* agentOnly(d.caller, "record a Vulnerability");
     const sweep = yield* sweepOf(d, agent);
 
-    const target =
-      known === null ? byFingerprint(d.book, fingerprints) : yield* existing(d.book, known);
+    const target = known === null ? byFingerprint(d.book, fingerprints) : yield* existing(d, known);
 
     if (target !== undefined)
       return [
@@ -240,15 +318,29 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     return [events.VulnerabilityRecorded.make({ vulnerability })];
   });
 
+/** What an agent may not do to a record a running review Task's pairs are still finding. */
+const stillSweeping = (d: Deciding, v: Vulnerability, rule: string) => {
+  const reviews = runningReviews(d, v).join(", ");
+
+  return refuse(
+    "E-SWEEP-INDEPENDENT",
+    `${v.id} was found by ${reviews}'s paired Sweeps, which are still running; ${rule} until ${reviews} settles`,
+    `Leave ${v.id} as it is and say what you would change; the user, or anyone once ${reviews} settles, can do it.`
+  );
+};
+
 const addsSomething = (c: Of<"Update">) =>
   c.evidence !== null || c.suggestedFix !== null || c.fix !== null || c.links.length > 0;
 
 const update = (d: Deciding, command: Of<"Update">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "update a Vulnerability");
-    const target = yield* existing(d.book, command.vulnerabilityId);
+    const target = yield* existing(d, command.vulnerabilityId);
     const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
     const decided: Array<DomainEvent> = [];
+
+    if (anotherPairsAlone(d, target))
+      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
 
     if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
 
@@ -308,7 +400,7 @@ const PROPOSE =
 const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
   Effect.gen(function* () {
     const actor: Actor = yield* userOnly(d.caller, "dismiss a Vulnerability", PROPOSE);
-    const target = yield* existing(d.book, command.vulnerabilityId);
+    const target = yield* existing(d, command.vulnerabilityId);
     yield* mustBeOpen(target, "dismissing");
 
     return [
@@ -320,6 +412,7 @@ const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
           note: command.note,
           by: actor,
           at: d.at,
+          imported: null,
         }),
       }),
     ];
@@ -333,7 +426,7 @@ const reopen = (d: Deciding, command: Of<"Reopen">): Decision =>
       "Record it in a Sweep if you find it again; a Dismissed one stays Dismissed until the user reopens it."
     );
 
-    const target = yield* existing(d.book, command.vulnerabilityId);
+    const target = yield* existing(d, command.vulnerabilityId);
 
     if (target.status === "dismissed")
       return [
@@ -398,9 +491,17 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
   Effect.gen(function* () {
     const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
     const from = d.book.vulnerabilities.get(command.from);
-    const into = yield* existing(d.book, command.into);
+    const into = yield* existing(d, command.into);
 
-    if (from === undefined) return yield* unknown(command.from);
+    if (from === undefined || hidesVulnerability(d.paired.visibility, d.book, from))
+      return yield* unknown(command.from);
+
+    // Merged by an agent, two pairs' different finds would read as one both found.
+    const sweeping =
+      sessionId === null ? undefined : [from, into].find((v) => runningReviews(d, v).length > 0);
+
+    if (sweeping !== undefined)
+      return yield* stillSweeping(d, sweeping, "only the user merges what its pairs found");
 
     if (from.mergedInto !== null)
       return yield* refuse(
@@ -442,7 +543,7 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
         "Name the Vulnerability in your reply; the review of the fixing change links it."
       );
 
-    const target = yield* existing(d.book, command.vulnerabilityId);
+    const target = yield* existing(d, command.vulnerabilityId);
 
     if (target.status === "dismissed")
       return yield* refuse(
@@ -475,12 +576,20 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
     ];
   });
 
+/** `decision`, refused when the list after it would pass what a feed's snapshot carries. */
+const bounded = (d: Deciding, decision: Decision): Decision =>
+  Effect.flatMap(decision, (decided) => {
+    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE");
+
+    return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
+  });
+
 /** Decide one command. Pure: the same book, caller and command give the same events. */
 export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
   VulnerabilityCommand.$match(command, {
     StartSweep: (c) => startSweep(d, c),
-    Record: (c) => record(d, c),
-    Update: (c) => update(d, c),
+    Record: (c) => bounded(d, record(d, c)),
+    Update: (c) => bounded(d, update(d, c)),
     FinishSweep: (c) => finishSweep(d, c),
     Dismiss: (c) => dismiss(d, c),
     Reopen: (c) => reopen(d, c),
@@ -493,4 +602,5 @@ export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
           )
         : merge(d, c),
     LinkFinding: (c) => linkFinding(d, c),
+    Import: (c) => decideImport(d, c.report),
   });

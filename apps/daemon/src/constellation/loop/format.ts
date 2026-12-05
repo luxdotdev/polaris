@@ -91,13 +91,18 @@ const statusText = (loop: Loop) =>
     Match.exhaustive
   );
 
-/** The Lead's status lines for a Loop: its Round, condition, last reading and what it waits on. */
-export const loopStatusLines = (loop: Loop): ReadonlyArray<string> => {
+/**
+ * The status lines for a Loop: its Round, condition, last reading and what it waits on. `held`:
+ * the reader is a pair of running paired Sweeps, and the Loop's readings are not its to read.
+ */
+export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string> => {
   const last = loop.rounds.findLast((r) => r.reading !== null);
 
   const lines = [
     `  Loop · round ${loop.round} of ${loop.cap} · ${conditionText(loop.until)}${statusText(loop)}`,
   ];
+
+  if (held) return [...lines, "  Its readings are held from you until your paired Sweeps settle."];
 
   if (last !== undefined)
     lines.push(

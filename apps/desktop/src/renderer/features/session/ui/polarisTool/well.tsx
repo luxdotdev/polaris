@@ -1,6 +1,6 @@
 /** What a Polaris tool row opens to: the call's well, a refusal's fix, the raw call. */
 import { JsonText } from "../json.tsx";
-import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon } from "@polaris/ui";
+import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon, SeverityBadge } from "@polaris/ui";
 import { useOpenSession } from "./target.ts";
 import type {
   CheckMark,
@@ -9,6 +9,7 @@ import type {
   PolarisToolView,
   Refusal,
   Segment,
+  VulnerabilityLine,
   Well,
 } from "../../model/polarisTools/index.ts";
 
@@ -43,7 +44,11 @@ export const Segments = ({
       {segments.map((segment, i) => (
         <span key={i} className="flex min-w-0 items-center gap-1.5">
           {segment.hue === undefined ? null : <HueDot kind={segment.hue} />}
-          <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>
+          {segment.severity === undefined ? (
+            <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>
+          ) : (
+            <SeverityBadge severity={segment.severity} />
+          )}
         </span>
       ))}
     </span>
@@ -177,6 +182,66 @@ const History = ({ well }: { readonly well: Extract<Well, { kind: "history" }> }
     </div>
   ));
 
+/** A record in a list: fixed slots for the id and the badge, so the titles line up. */
+const VulnerabilityRow = ({ line }: { readonly line: VulnerabilityLine }) => (
+  <div className="text-caption flex min-w-0 items-start gap-2" data-vulnerability={line.id}>
+    <span className="text-code-inline text-text-default flex h-5 w-10 shrink-0 items-center font-mono">
+      {line.id}
+    </span>
+    {line.severity === null ? null : (
+      <span className="flex w-[74px] shrink-0">
+        <SeverityBadge severity={line.severity} />
+      </span>
+    )}
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="text-text-default flex h-5 items-center">
+        <span className="truncate" title={line.title}>
+          {line.title}
+        </span>
+      </span>
+      {line.note.length === 0 ? null : (
+        <span className="text-text-subtle wrap-anywhere">
+          {line.note.map((segment, i) => (
+            <span key={i} className={segmentClass(segment)}>
+              {segment.text}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  </div>
+);
+
+const Vulnerabilities = ({
+  well,
+}: {
+  readonly well: Extract<Well, { kind: "vulnerabilities" }>;
+}) => (
+  <>
+    <Rows rows={well.rows} />
+    {well.prose.map((row, i) => (
+      <div key={i} className="flex min-w-0 items-baseline gap-2">
+        <span className={LABEL}>{row.label}</span>
+        <span
+          className={cn(
+            "text-caption text-text-default min-w-0 wrap-anywhere whitespace-pre-wrap",
+            row.mono === true && "text-code-inline font-mono"
+          )}
+        >
+          {row.text}
+        </span>
+      </div>
+    ))}
+    {well.heading === null ? null : (
+      <span className="text-caption text-text-subtle pt-1">{well.heading}</span>
+    )}
+    {well.lines.map((line) => (
+      <VulnerabilityRow key={line.id} line={line} />
+    ))}
+    {well.more === null ? null : <span className="text-caption text-text-faint">{well.more}</span>}
+  </>
+);
+
 export const WellBody = ({ well, from }: { readonly well: Well; readonly from: string | null }) => {
   switch (well.kind) {
     case "fields":
@@ -195,6 +260,8 @@ export const WellBody = ({ well, from }: { readonly well: Well; readonly from: s
       return <Turns well={well} />;
     case "history":
       return <History well={well} />;
+    case "vulnerabilities":
+      return <Vulnerabilities well={well} />;
   }
 };
 

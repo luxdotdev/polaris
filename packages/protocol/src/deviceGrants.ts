@@ -343,6 +343,7 @@ export const DEVICE_RPCS = {
   "vulnerabilities.dismiss": "local",
   "vulnerabilities.reopen": "local",
   "vulnerabilities.merge": "local",
+  "vulnerabilities.import": "local",
   "requests.watch": "local",
   "requests.save": "local",
   "requests.send": "local",
@@ -352,6 +353,8 @@ export const DEVICE_RPCS = {
   "requests.send.get": "local",
   "requests.curl.parse": "local",
   "requests.curl.format": "local",
+  "exposure.watch": "local",
+  "exposure.probe": "local",
   // The owner shares from their phone too (DESIGN.md "Shared Sessions", Mobile v1).
   "shares.create": "device",
   "shares.renew": "device",

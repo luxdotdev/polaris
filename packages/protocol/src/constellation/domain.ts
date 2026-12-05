@@ -252,6 +252,39 @@ export class Loop extends Schema.Class<Loop>("ConstellationLoop")({
   handedUpReason: Schema.NullOr(Schema.String),
 }) {}
 
+/** A Sweep's scope as a Task names it; as long as one of `VULNERABILITY_LIMITS.line`. */
+const SweepScope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500));
+
+/** One side of paired Sweeps: the Harness and Model its worker runs on. */
+export const SweepPair = Schema.Struct({
+  harness: HarnessKind,
+  model: ModelId.check(Schema.isMinLength(1)),
+  effort: Schema.optionalKey(ReasoningEffort),
+  /** This pair's part of the scope, when the Task partitions it; absent for all of it. */
+  scope: Schema.optionalKey(SweepScope),
+});
+
+export type SweepPair = typeof SweepPair.Type;
+
+/**
+ * Paired Sweeps (ENG-1088): one review Task, several workers sweeping independently, each on
+ * its own Harness and Model, so what they found can be compared (`sweepAgreements`).
+ */
+export const TaskSweep = Schema.TaggedUnion({
+  /** The review Task the Lead declares; the Daemon declares one worker Task per pair under it. */
+  Paired: { scope: SweepScope, pairs: Schema.Array(SweepPair) },
+  /** One pair's worker Task under the review Task `of`. Only the Daemon declares it. */
+  Pair: {
+    of: TaskId,
+    scope: SweepScope,
+    harness: HarnessKind,
+    model: ModelId,
+    effort: Schema.NullOr(ReasoningEffort),
+  },
+});
+
+export type TaskSweep = typeof TaskSweep.Type;
+
 export class TaskDefinition extends Schema.Class<TaskDefinition>("TaskDefinition")({
   id: TaskId,
   title: Schema.NonEmptyString,
@@ -266,6 +299,8 @@ export class TaskDefinition extends Schema.Class<TaskDefinition>("TaskDefinition
   inspect: optionalNullable(TaskInspection),
   /** Makes this Parent a Loop (ADR 0122): its children run Round after Round until `until` holds. */
   loop: optionalNullable(LoopDefinition),
+  /** Set on a paired Sweeps review Task and on its workers' Tasks; an Edit never changes it. */
+  sweep: optionalNullable(TaskSweep),
 }) {}
 
 /**

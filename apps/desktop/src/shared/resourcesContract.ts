@@ -4,12 +4,14 @@
  */
 import {
   DeclareHostResource,
+  type HostResourcesSnapshot,
   GetHostResources,
   ReleaseHostResource,
   RemoveHostResource,
   SetHostWorkerCap,
 } from "@polaris/protocol";
 import { Schema } from "effect";
+import type { Plain } from "./api.ts";
 
 const HostKey = Schema.String.check(Schema.isMinLength(1));
 
@@ -25,3 +27,8 @@ export const ResourceRequestInputs = {
 } as const;
 
 export type ResourceMethod = keyof typeof ResourceRequestInputs;
+
+/** Every Host resource request answers with the Host's whole resources snapshot. */
+export type ResourceRequestOutputs = {
+  readonly [M in ResourceMethod]: Plain<HostResourcesSnapshot>;
+};

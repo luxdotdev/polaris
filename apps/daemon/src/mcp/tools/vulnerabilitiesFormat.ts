@@ -15,10 +15,18 @@ import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
 
 const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
 
-export const runner = (on: { readonly harness: string; readonly model: string | null }) =>
-  `${on.harness} · ${on.model ?? "model not known"}`;
+export const runner = (on: {
+  readonly harness: string | null;
+  readonly model: string | null;
+  readonly source?: Sweep["source"];
+}) => {
+  if (on.source !== undefined && on.source !== null)
+    return `imported from ${on.source.tool}${on.source.version === null ? "" : ` ${on.source.version}`}`;
 
-const where = (location: VulnerabilityLocation) =>
+  return `${on.harness ?? "no harness"} · ${on.model ?? "model not known"}`;
+};
+
+export const where = (location: VulnerabilityLocation) =>
   VulnerabilityLocation.match(location, {
     Code: ({ path, lines }) => {
       if (lines === null) return path;
@@ -30,11 +38,13 @@ const where = (location: VulnerabilityLocation) =>
     Route: ({ service, route }) => (route === null ? service : `${service} ${route}`),
   });
 
-const evidenceName = (v: Vulnerability) =>
+type Shown = Pick<Vulnerability, "id" | "severity" | "evidence" | "status" | "locations" | "title">;
+
+const evidenceName = (v: Pick<Vulnerability, "evidence">) =>
   Predicate.isTagged(v.evidence, "Proved") ? "Proved" : "Reasoned";
 
 /** `V-3 · High · Proved · Open · src/api/search.ts:10-14 · SQL injection in the search route`. */
-export const oneLine = (v: Vulnerability) =>
+export const oneLine = (v: Shown) =>
   [
     v.id,
     capital(v.severity),
@@ -49,12 +59,21 @@ export const dismissalLine = (v: Vulnerability) => {
   if (v.dismissal === null) return null;
   const note = v.dismissal.note === null ? "" : `: ${v.dismissal.note}`;
 
-  return `Dismissed by the user as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
+  const by =
+    v.dismissal.imported === null
+      ? "the user"
+      : `the user's import of a ${v.dismissal.imported.tool} suppression`;
+
+  return `Dismissed by ${by} as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
 };
 
 /** Why a Sweep that no longer finds an Open Vulnerability left it Open. */
 export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
   Match.value(check).pipe(
+    Match.when(
+      "imported",
+      () => "this Sweep is an imported report, which never confirms a fix; an agent's Sweep must"
+    ),
     Match.when(
       "no-fix",
       () =>
@@ -90,14 +109,14 @@ export const outcomes = (book: VulnerabilityBook, sweep: Sweep) =>
     return [`${id}: stays Open; ${check === "verified" ? "it was found again" : stillOpen(check)}`];
   });
 
-const attachment = (item: EvidenceAttachment) =>
+export const attachment = (item: EvidenceAttachment) =>
   EvidenceAttachment.match(item, {
     Test: ({ path, name }) => `  test ${path}${name === null ? "" : ` (${name})`}`,
     Repro: ({ command, output }) => `  $ ${command}\n${output}`,
     Transcript: ({ excerpt }) => `  transcript: ${excerpt}`,
   });
 
-const link = (item: VulnerabilityLink) =>
+export const link = (item: VulnerabilityLink) =>
   VulnerabilityLink.match(item, {
     Session: ({ sessionId }) => `session ${sessionId}`,
     Commit: ({ sha }) => `commit ${sha}`,

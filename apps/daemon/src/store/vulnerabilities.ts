@@ -116,6 +116,7 @@ const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
     sessionId: sweep.sessionId,
     harness: sweep.harness,
     model: sweep.model,
+    source: sweep.source,
     scope: sweep.scope,
     coverage: sweep.coverage,
     found: sweep.found,
@@ -123,6 +124,7 @@ const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
     fixed: sweep.fixed,
     startedAt: sweep.startedAt,
     endedAt: sweep.endedAt,
+    pairing: sweep.pairing,
     ...patch,
   });
 

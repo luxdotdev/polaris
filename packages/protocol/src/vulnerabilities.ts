@@ -5,6 +5,7 @@
  */
 import { Predicate, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { ConstellationId, TaskId } from "./constellation/domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
 import { Actor } from "./extensions.ts";
 import { HarnessKind } from "./harnesses.ts";
@@ -19,7 +20,7 @@ import {
   VulnerabilityId,
   WorkspaceId,
 } from "./ids.ts";
-import { ModelId } from "./models.ts";
+import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
 
 export const VULNERABILITIES_CAPABILITY = "vulnerabilities";
@@ -156,11 +157,23 @@ export class DismissalProposal extends Schema.Class<DismissalProposal>("Dismissa
   at: Timestamp,
 }) {}
 
+/** A suppression in an imported report the user's import dismissed by (ENG-1087). */
+export class ImportedDismissal extends Schema.Class<ImportedDismissal>("ImportedDismissal")({
+  /** The tool that wrote the report, as its driver names itself (`Semgrep`, `CodeQL`). */
+  tool: Schema.String,
+  /** The suppression's justification; null when it gave none. */
+  justification: Schema.NullOr(Schema.String),
+  /** The Sweep the import was recorded as. */
+  sweepId: SweepId,
+}) {}
+
 export class Dismissal extends Schema.Class<Dismissal>("Dismissal")({
   reason: DismissalReason,
   note: Schema.NullOr(Schema.String),
   by: Actor,
   at: Timestamp,
+  /** Set when the user's import dismissed it from a suppression, not the user by hand. */
+  imported: addedNullable(ImportedDismissal),
 }) {}
 
 /** What a Vulnerability points at: the sessions that worked on it, commits, and Risk Findings. */
@@ -233,14 +246,55 @@ export class SweepCoverage extends Schema.Class<SweepCoverage>("SweepCoverage")(
   notChecked: CoverageList,
 }) {}
 
-/** One agent's security pass over a named part of a Workspace (CONTEXT.md: Sweep). */
+/** The report an imported Sweep was read from (ENG-1087). */
+export class SweepSource extends Schema.Class<SweepSource>("SweepSource")({
+  /** The tool that wrote it, as its driver names itself (`Semgrep`, `CodeQL`, `Codex Security`). */
+  tool: Schema.String,
+  version: Schema.NullOr(Schema.String),
+  /** SARIF's `automationDetails.id` or Codex Security's scan id: a run of one kind of analysis. */
+  category: Schema.NullOr(Schema.String),
+  /** `sarif` or `codex-security`. */
+  format: Schema.Literals(["sarif", "codex-security"]),
+  /** sha256 of what was read: the same report imported again is recognised. */
+  digest: Schema.String,
+}) {}
+
+/**
+ * The paired Sweeps a Sweep belongs to (ENG-1088): its session was the worker of one pair of
+ * a Constellation review Task when it started. The Daemon stamps it; it is never agent input.
+ */
+export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
+  constellationId: ConstellationId,
+  /** The review Task that named the pairs. */
+  taskId: TaskId,
+  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
+  worker: TaskId,
+  /** The Harness and Model the review Task named for this pair. */
+  harness: HarnessKind,
+  model: ModelId,
+  /** How many pairs the review Task was running when this Sweep started. */
+  pairs: Schema.Int,
+  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
+  partitioned: Schema.Boolean,
+}) {}
+
+/**
+ * One security pass over a named part of a Workspace (CONTEXT.md: Sweep): an agent's, or a
+ * scanner's report imported into it (`source`).
+ */
 export class Sweep extends Schema.Class<Sweep>("Sweep")({
   id: SweepId,
   workspaceId: WorkspaceId,
-  sessionId: SessionId,
-  /** The Harness and Model the session ran on when the Sweep started. */
-  harness: HarnessKind,
+  /** The agent session that swept or imported; null for the user's import. */
+  sessionId: Schema.NullOr(SessionId),
+  /**
+   * The Harness and Model the session ran on when the Sweep started; null for an import,
+   * whose scanner is no Harness.
+   */
+  harness: Schema.NullOr(HarnessKind),
   model: Schema.NullOr(ModelId),
+  /** Set for an imported report; an imported Sweep never makes a Vulnerability Fixed. */
+  source: addedNullable(SweepSource),
   /** The part of the Workspace it covers, as the agent named it. */
   scope: Schema.String,
   /** Null until it finishes. */
@@ -254,6 +308,8 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   startedAt: Timestamp,
   /** Null while it runs. */
   endedAt: Schema.NullOr(Timestamp),
+  /** Set when it is one side of paired Sweeps (`sweepAgreements`); null for any other Sweep. */
+  pairing: optionalNullable(SweepPairing),
 }) {}
 
 // ── Rules ───────────────────────────────────────────────────────────────────
@@ -335,6 +391,7 @@ export const compareModels = (
 
 /**
  * Whether `sweep`, which no longer finds `vulnerability`, makes it Fixed:
+ * - `imported`: the Sweep is an imported report, which confirms no fix;
  * - `no-fix`: no fix is recorded since it was last found;
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
@@ -344,6 +401,7 @@ export const compareModels = (
  */
 export const FixCheck = Schema.Literals([
   "verified",
+  "imported",
   "no-fix",
   "not-later",
   "same-harness-and-model",
@@ -353,6 +411,8 @@ export const FixCheck = Schema.Literals([
 export type FixCheck = typeof FixCheck.Type;
 
 export const checkFix = (vulnerability: Vulnerability, sweep: Sweep): FixCheck => {
+  if (sweep.source !== null || sweep.harness === null) return "imported";
+
   const fixes = standingFixes(vulnerability);
 
   if (fixes.length === 0) return "no-fix";
@@ -551,13 +611,39 @@ export const MergeVulnerabilities = Rpc.make("vulnerabilities.merge", {
   error: ChangeErrors,
 });
 
+/** What an import did; `sweep` is the Sweep it was recorded as (ENG-1087). */
+export class VulnerabilityImport extends Schema.Class<VulnerabilityImport>("VulnerabilityImport")({
+  sweep: Sweep,
+  /** The same report was imported before, as `sweep`: nothing changed. */
+  alreadyImported: Schema.Boolean,
+  /** New records. */
+  recorded: Schema.Array(VulnerabilityId),
+  /** Records the report found again, credited to `sweep`. */
+  foundAgain: Schema.Array(VulnerabilityId),
+  /** Dismissed from the report's suppressions. */
+  dismissed: Schema.Array(VulnerabilityId),
+  /** Results left out: not a failure, or without a location. */
+  skipped: Schema.Int,
+}) {}
+
+/**
+ * Import a SARIF 2.1.0 report or a Codex Security scan at `path` on the Host as a Sweep: the
+ * user only. A path is a `.sarif`/`.json` file or a Codex Security scan directory.
+ */
+export const ImportVulnerabilities = Rpc.make("vulnerabilities.import", {
+  payload: { ...Change, path: Line },
+  success: VulnerabilityImport,
+  error: ChangeErrors,
+});
+
 export class VulnerabilityRpcs extends RpcGroup.make(
   ListVulnerabilities,
   ReadVulnerability,
   WatchVulnerabilities,
   DismissVulnerability,
   ReopenVulnerability,
-  MergeVulnerabilities
+  MergeVulnerabilities,
+  ImportVulnerabilities
 ) {}
 
 /** Every Vulnerability RPC: the SDK's Client leaves them out, as none is open to Extensions. */
@@ -568,4 +654,5 @@ export const VULNERABILITY_RPC_TAGS = [
   "vulnerabilities.dismiss",
   "vulnerabilities.reopen",
   "vulnerabilities.merge",
+  "vulnerabilities.import",
 ] as const satisfies ReadonlyArray<RpcGroup.Rpcs<typeof VulnerabilityRpcs>["_tag"]>;

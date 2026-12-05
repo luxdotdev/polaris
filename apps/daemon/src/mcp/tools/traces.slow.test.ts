@@ -6,6 +6,15 @@ import { context, makeSpan, NOW, turn, withStoredTools } from "./traces.testing.
 import { traceTools } from "./traces.ts";
 import { unavailableSessions } from "../sessions/index.ts";
 import { TEST_SESSION } from "../../traces/testing.ts";
+import { hostRecordsHeld } from "../../constellation/sweeps/index.ts";
+import {
+  graphsOf,
+  ONE,
+  SR1,
+  SR2,
+  sweeping,
+  withAccepted,
+} from "../../constellation/sweeps/testing.ts";
 import { SELF_CHECKOUT } from "../../traces/self/scope.ts";
 import { WorkspaceId } from "@polaris/protocol";
 
@@ -462,6 +471,42 @@ test("Polaris's own traces are readable with scope self only from the Polaris Wo
     expect(
       (await f.tool("trace").call({ id: TRACE_ID, scope: "self" })).structuredContent?.code
     ).toBe("E-TRACE-NOT-FOUND");
+  }));
+
+test("a pair's worker of running paired Sweeps reads no Self-Trace, by scope or by id; its checkout's traces stay", () =>
+  withStoredTools(async (f) => {
+    const selfTrace = "5".repeat(32);
+    await f.ingest([makeSpan(1)]);
+    await f.ingest(
+      [makeSpan(7, undefined, "polaris.rpc.traces.get", 2, 0, selfTrace)],
+      "polaris-daemon",
+      SELF_CHECKOUT
+    );
+    f.setDeveloperMode(true);
+    expect(text(await f.tool("trace").call({ id: selfTrace }))).toContain("polaris.rpc.traces.get");
+
+    // The session is ONE, the worker of SR-1 while SR's pairs sweep.
+    f.setHeld(hostRecordsHeld(graphsOf(sweeping()), ONE, "Polaris's own traces"));
+
+    const listed = await f.tool("traces").call({ scope: "self" });
+
+    expect(listed.structuredContent?.code).toBe("E-TRACE-UNAVAILABLE");
+    expect(listed.structuredContent?.message).toBe(
+      "This session is a pair of SR's paired Sweeps and works alone until SR settles: it can't read Polaris's own traces."
+    );
+    expect((await f.tool("trace").call({ id: selfTrace })).structuredContent?.code).toBe(
+      "E-TRACE-NOT-FOUND"
+    );
+    expect(
+      (await f.tool("span").call({ trace: selfTrace, span: sid(7) })).structuredContent?.code
+    ).toBe("E-TRACE-NOT-FOUND");
+    expect(text(await f.tool("traces").call({ turn: "all" }))).toContain(TRACE_ID.slice(0, 8));
+
+    // Once SR settles the rule answers null, and the Self-Traces read again.
+    f.setHeld(hostRecordsHeld(graphsOf(withAccepted(sweeping(), [SR1, SR2])), ONE, "traces"));
+    expect((await f.tool("traces").call({ scope: "self" })).structuredContent?.traces).toHaveLength(
+      1
+    );
   }));
 
 test("an empty checkout points at scope self while Developer Mode is on", () =>

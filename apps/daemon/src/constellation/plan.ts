@@ -13,6 +13,7 @@ import { GraphDecision } from "./decision.ts";
 import { cancelBlockTarget } from "./blocked.ts";
 import { latestAttempt } from "./projections.ts";
 import { cancelSubtrees, effectiveDeps, validateParents } from "./parents.ts";
+import { pairTasks, validateSweepAdd, validateSweeps } from "./sweeps/index.ts";
 import { waitCycleKey, waitCycleMessage, waitGraph, waitPath } from "./waitGraph.ts";
 
 const validateWaitCycles = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
@@ -51,6 +52,7 @@ export const validateTaskId = (d: GraphDecision, id: string, fix: string) => {
 export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   validateParents(d, tasks);
   validateLoops(d, tasks);
+  validateSweeps(d, tasks);
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks.filter((t) => !t.canceled)) {
@@ -80,6 +82,22 @@ export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   }
 
   validateWaitCycles(d, tasks);
+};
+
+/** Add a Task and, for a paired Sweeps review Task, its pairs' worker Tasks (`sweeps/`). */
+const declare = (d: GraphDecision, candidate: Map<TaskId, Task>, task: Task) => {
+  validateSweepAdd(d, task);
+  candidate.set(task.id, task);
+
+  for (const worker of pairTasks(task)) {
+    if (candidate.has(worker.id))
+      d.reject(
+        "E-TASK-EXISTS",
+        `Task ${worker.id}, the id of one of ${task.id}'s worker Tasks, already exists`,
+        `Declare the review Task under an id other than ${task.id}.`
+      );
+    else candidate.set(worker.id, worker);
+  }
 };
 
 const suggestedId = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, "-");
@@ -119,8 +137,11 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
             `Edit ${id} at revision ${current.revision}.`
           );
         else {
-          added.add(id);
-          candidate.set(id, new Task({ ...taskData(task), revision: 0, canceled: false }));
+          const declared = new Task({ ...taskData(task), revision: 0, canceled: false });
+
+          declare(d, candidate, declared);
+
+          for (const each of [declared, ...pairTasks(declared)]) added.add(each.id);
         }
       },
       Edit: ({ task, revision }) => {
@@ -201,8 +222,14 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
       Add: ({ task }) => {
         const next = declarations.get(task.id);
 
-        if (next !== undefined)
-          d.emit(ConstellationEvent.cases.TaskDeclared.make({ ...d.fields(), task: next }));
+        // A pair's worker Task is emitted as the candidate holds it: stamped with its Round.
+        for (const declared of next === undefined ? [] : [next, ...pairTasks(next)])
+          d.emit(
+            ConstellationEvent.cases.TaskDeclared.make({
+              ...d.fields(),
+              task: declarations.get(declared.id) ?? declared,
+            })
+          );
       },
       Edit: ({ taskId }) => {
         const old = d.record.graph.tasks.find((task) => task.id === taskId);

@@ -511,6 +511,7 @@ export const c1Record = (
           loop: null,
           group: B,
           parent: null,
+          sweep: null,
         },
         at: ago(2),
       },

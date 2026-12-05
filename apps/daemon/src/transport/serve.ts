@@ -6,6 +6,7 @@ import { lazySuggestedReplies } from "../suggestedReply/lazy.ts";
 import { lazyData, lazyDataHandlers } from "./lazyData.ts";
 import { lazyTraces, lazyTraceHandlers } from "./lazyTraces.ts";
 import { lazyRequestHandlers, lazyRequests } from "./lazyRequests.ts";
+import { lazyExposure, lazyExposureHandlers } from "./lazyExposure.ts";
 import {
   ComputerUseLoads,
   lazyComputerUse,
@@ -230,10 +231,19 @@ export const engineServices = Layer.mergeAll(
   Layer.provideMerge(EventStore.layerLive)
 );
 
-/** Origins and Vulnerabilities each serve their RPCs and their MCP tools from one service. */
-const daemonServices = Layer.mergeAll(lazyReviewer, Origins.layer, Vulnerabilities.layer).pipe(
-  Layer.provideMerge(engineServices)
-);
+/** One set of search indexes and tree watches, shared by files.*, requests.watch and exposure.watch. */
+const fileSearch = FileSearchLive();
+
+/**
+ * Origins follows checkpoints and loads on first use; its RPCs and the MCP `origins` tool share it.
+ * Exposure and Vulnerabilities each serve their RPCs and their MCP tools from one service.
+ */
+const daemonServices = Layer.mergeAll(
+  lazyReviewer,
+  Origins.layer,
+  Vulnerabilities.layer,
+  lazyExposure.pipe(Layer.provide(fileSearch))
+).pipe(Layer.provideMerge(engineServices));
 
 /** Host-address and Browser streams (ENG-613); `HostPresence` comes from the transport. */
 const byteStreamHandlers = Layer.merge(ByteStreamRpcsLive, hostingSlot.bind).pipe(
@@ -244,14 +254,12 @@ const byteStreamHandlers = Layer.merge(ByteStreamRpcsLive, hostingSlot.bind).pip
   )
 );
 
-/** One set of search indexes and tree watches, shared by files.* and requests.watch. */
-const fileSearch = FileSearchLive();
-
 /** Every real handler layer the Daemon mounts. Compose new modules' layers here. */
 export const daemonHandlers = Layer.mergeAll(
   lazyDataHandlers,
   lazyTraceHandlers,
   lazyRequestHandlers.pipe(Layer.provide(fileSearch)),
+  lazyExposureHandlers,
   lazyPreviewHandlers,
   PredictionCapabilityLive,
   PredictionServerLive,
@@ -334,6 +342,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "traces.profiles.attach",
   "traces.self",
   "requests",
+  "exposure",
   ...(livePreview() ? [PREVIEW_CAPABILITY] : []),
   "constellation",
   "constellation.defaults",
