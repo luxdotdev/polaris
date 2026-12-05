@@ -1011,13 +1011,12 @@ module constellations {
     | _ => true
   })
   val navigatorIsNotLead = view.navigator < 0 or view.navigator != view.lead
-  // The Navigator is released with the change that completes or archives, named after it, and only then.
+  // The Navigator is released in the decision that completes or archives, named after the state
+  // it closed in, and only then: no decision leaves a closed Constellation with its Navigator.
   val navigatorReleasedAtTheEnd = (open(view.state) or view.navigator < 0) and log.indices().forall(i => match log[i].kind {
     | NavigatorReleased(p) => { val before = foldEvents(log.slice(0, i));
-        before.navigator >= 0 and p.session == before.navigator and i > 0 and (match log[i - 1].kind {
-          | ConstellationStateChanged(s) => not(open(s)) and p.reason == releaseReason(s)
-          | _ => false
-        }) }
+        before.navigator >= 0 and p.session == before.navigator
+        and not(open(before.state)) and p.reason == releaseReason(before.state) }
     | _ => true
   })
   // Exactly one Watch Turn per window: it starts a Turn on the attached Navigator and covers every
