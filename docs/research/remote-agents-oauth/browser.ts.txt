@@ -1,0 +1,73 @@
+import { CookieJar } from "../../src/testing/harness.ts";
+
+/**
+ * The person's browser: follows redirects between the Account Server and the fake GitHub, keeps
+ * the Account Server's cookies, and stops at the first page or at a redirect to anywhere else.
+ */
+export const browser = (accounts: string, github: string) => {
+  const jar = new CookieJar();
+
+  const request = async (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("accept", "text/html");
+
+    if (url.startsWith(accounts)) headers.set("cookie", jar.header());
+
+    const response = await fetch(url, { ...init, headers, redirect: "manual" });
+
+    if (url.startsWith(accounts)) jar.keep(response);
+
+    return response;
+  };
+
+  const follow = async (start: string, first: RequestInit = {}) => {
+    let url = start;
+    let init = first;
+    const visited: Array<string> = [];
+
+    for (let hop = 0; hop < 12; hop++) {
+      visited.push(new URL(url).origin + new URL(url).pathname);
+      const response = await request(url, init);
+      const location = response.headers.get("location");
+
+      if (response.status < 300 || response.status >= 400 || location === null) {
+        return { url, response, visited };
+      }
+
+      url = new URL(location, url).toString();
+      init = {};
+
+      if (!url.startsWith(accounts) && !url.startsWith(github)) {
+        return { url, response, visited };
+      }
+    }
+
+    throw new Error(`too many redirects from ${start}`);
+  };
+
+  /** Opens an authorization URL and answers the consent page, if one is shown. */
+  const authorize = async (authorizationUrl: string, answer: "accept" | "deny" = "accept") => {
+    const landed = await follow(authorizationUrl);
+
+    if (!new URL(landed.url).pathname.startsWith("/oauth/consent")) {
+      return { ...landed, consented: false };
+    }
+
+    const answered = await follow(landed.url, {
+      method: "POST",
+      headers: { origin: accounts, "content-type": "application/x-www-form-urlencoded" },
+      body: `action=${answer}`,
+    });
+
+    return {
+      url: answered.url,
+      response: answered.response,
+      visited: [...landed.visited, ...answered.visited],
+      consented: true,
+    };
+  };
+
+  return { follow, authorize };
+};
+
+export type Browser = ReturnType<typeof browser>;

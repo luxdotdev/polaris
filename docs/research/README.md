@@ -36,3 +36,4 @@ The original `research/*` branches remain.
 - [bun-child-process-lost-exit.md](bun-child-process-lost-exit.md): draft upstream report for `node:child_process` losing a child's exit under load, with rates on Bun 1.3.13 and 1.4.3 (ENG-357, 2026-10-17).
 - [bun-fs-watch-linux.md](bun-fs-watch-linux.md): draft upstream reports for the two Linux `fs.watch` bugs behind ADR 0046 and ADR 0047 (2026-10-14).
 - [computer-use-spike.md](computer-use-spike.md): agent-desktop under the macOS Daemon: TCC identity, prompts, overlay, headless actions, ScreenCaptureKit cost, Linux status ([ENG-846](https://linear.app/luxdev/issue/ENG-846), 2026-11-09).
+- [remote-agents-oauth.md](remote-agents-oauth.md): Claude's connector and the MCP SDK client through Better Auth's `mcp()` and `cimd()` on the Account Server, tokens bound to the Polaris Gateway; config, gaps and risks ([ENG-1184](https://linear.app/luxdev/issue/ENG-1184), 2026-12-05).
