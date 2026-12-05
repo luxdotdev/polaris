@@ -756,6 +756,21 @@ simulateWitnessed(
   "leaseStep"
 );
 
+// A Navigator's Watch Turns, answers and release need it attached first (ADR 0122).
+simulateWitnessed(
+  "current_constellations",
+  [
+    "witnessNavigator",
+    "witnessWatch",
+    "witnessCatchUp",
+    "witnessNavigatorAnswer",
+    "witnessEscalationAnswered",
+    "witnessNavigatorReleased",
+  ],
+  "constellations.qnt",
+  "navigatorStep"
+);
+
 simulateWitnessed(
   "constellation_delivery_relay",
   ["witnessReconnectAck", "witnessRetry"],

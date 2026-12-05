@@ -1,0 +1,291 @@
+import { setDefaultTimeout, test } from "bun:test";
+import {
+  Attempt,
+  AttemptCause,
+  AttemptId,
+  Constellation,
+  ConstellationId,
+  ConstellationNotification,
+  ConstellationQuestion,
+  ConstellationSettings,
+  NotificationItem,
+  Task,
+  TaskId,
+} from "../../../protocol/src/constellation/domain.ts";
+import { MessageTarget } from "../../../protocol/src/constellation/commands.ts";
+import { Turn } from "../../../protocol/src/domain.ts";
+import { DomainEvent } from "../../../protocol/src/events.ts";
+import { HostId, SessionId, TurnId, WorkspaceId } from "../../../protocol/src/ids.ts";
+import { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
+import type { ConstellationTrace } from "./index.ts";
+import { expectVerdicts } from "./harness.testing.ts";
+
+const host = HostId.make("lead-host");
+
+const lead = SessionId.make("lead");
+
+const navigator = SessionId.make("navigator");
+
+const worker = SessionId.make("worker");
+
+const constellationId = ConstellationId.make("graph");
+
+const attemptId = AttemptId.make("attempt");
+
+const E = DomainEvent.cases;
+
+const time = "2026-10-01T00:00:00Z";
+
+const graph = { constellationId, revision: 1 };
+
+const task = new Task({
+  id: TaskId.make("A"),
+  title: "A",
+  brief: "Build A",
+  kind: "task",
+  inspect: {},
+  revision: 1,
+  canceled: false,
+});
+
+const attached = E.NavigatorAttached.make({ ...graph, sessionId: navigator });
+
+const started = [
+  E.ConstellationStarted.make({
+    ...graph,
+    constellation: new Constellation({
+      id: constellationId,
+      workspaceId: WorkspaceId.make("workspace"),
+      hostId: host,
+      leadSessionId: lead,
+      name: "Graph",
+      state: "planning",
+      revision: 0,
+      settings: new ConstellationSettings({ navigator: true }),
+      tasks: [],
+      attempts: [],
+      pendingNotifications: [],
+      createdAt: time,
+      updatedAt: time,
+    }),
+  }),
+];
+
+const running = [
+  E.TaskDeclared.make({ ...graph, task }),
+  E.ConstellationStateChanged.make({ ...graph, state: "running" }),
+];
+
+const began = E.AttemptStarted.make({
+  ...graph,
+  attempt: new Attempt({
+    id: attemptId,
+    taskId: task.id,
+    revision: 1,
+    cause: AttemptCause.cases.Initial.make({}),
+    by: lead,
+    sessionId: worker,
+    hostId: host,
+    worktree: "/temp/A",
+    branch: "polaris/graph/A",
+    base: "base",
+    state: "working",
+    claimedAt: null,
+    approvedByUserAt: null,
+    handedUpAt: null,
+    handedUpReason: null,
+    nudgedAt: null,
+    startedAt: time,
+  }),
+});
+
+const turn = (id: string, sessionId: SessionId, trigger: TurnTrigger | null = null) =>
+  new Turn({
+    id: TurnId.make(id),
+    sessionId,
+    index: 1,
+    prompt: "",
+    trigger,
+    attachments: [],
+    model: null,
+    effort: null,
+    status: "working",
+    checkpointBefore: null,
+    checkpointAfter: null,
+    startedAt: time,
+    endedAt: null,
+  });
+
+const leadTurnEnded = (id: string) => E.TurnEnded.make({ turn: turn(id, lead) });
+
+/** A Watch Turn as it is committed: the Turn begins on the Navigator with the event that records it. */
+const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true) => {
+  const leadTurnIds = leadTurns.map((t) => TurnId.make(t));
+
+  const recorded = E.NavigatorWatched.make({
+    ...graph,
+    navigatorSessionId: navigator,
+    turnId: TurnId.make(id),
+    leadTurnIds,
+    steered: false,
+  });
+
+  const trigger = TurnTrigger.cases.WatchTurn.make({
+    constellationId,
+    leadTurnIds,
+    sinceRevision: 1,
+  });
+
+  return begins
+    ? [E.TurnStarted.make({ turn: turn(id, navigator, trigger) }), recorded]
+    : [recorded];
+};
+
+const completed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
+
+const released = E.NavigatorReleased.make({ ...graph, sessionId: navigator, reason: "canceled" });
+
+const asked = (to: "user" | "lead") =>
+  E.NotificationQueued.make({
+    ...graph,
+    notification: new ConstellationNotification({
+      id: "q",
+      queuedAt: time,
+      item: NotificationItem.cases.Question.make({
+        attemptId,
+        question: new ConstellationQuestion({ id: "q1", to, text: "Which base?", blocking: true }),
+      }),
+    }),
+  });
+
+const answer = (by: "user" | "lead" | "navigator") =>
+  E.OperatorMessageSent.make({
+    ...graph,
+    id: `answer-${by}`,
+    authority: "conversation",
+    target: MessageTarget.cases.Worker.make({ attemptId }),
+    text: "main",
+    questionId: "q1",
+    by,
+  });
+
+const escalated = E.QuestionEscalated.make({ ...graph, attemptId, questionId: "q1" });
+
+const batch = (events: ReadonlyArray<DomainEvent>) => ({ hostId: host, events });
+
+const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
+  version: 1,
+  ownerHostId: host,
+  batches,
+});
+
+const navigated = [batch([...started, attached]), batch(running)];
+
+setDefaultTimeout(600_000);
+
+test("a Navigator replays as attached once, never the Lead, and released with the end", async () => {
+  await expectVerdicts([
+    ["released with the completion", trace([...navigated, batch([completed, released])]), true],
+    ["a completion that keeps its Navigator", trace([...navigated, batch([completed])]), false],
+    [
+      "a second Navigator",
+      trace([...navigated, batch([E.NavigatorAttached.make({ ...graph, sessionId: worker })])]),
+      false,
+    ],
+    [
+      "a handover to the Navigator",
+      trace([
+        ...navigated,
+        batch([
+          E.LeadChanged.make({ ...graph, from: lead, to: navigator, summary: "", requestId: null }),
+        ]),
+      ]),
+      false,
+    ],
+  ]);
+});
+
+test("Watch Turns replay as one per window of ended Lead Turns", async () => {
+  const ended = batch([leadTurnEnded("lead-1"), leadTurnEnded("lead-2")]);
+
+  await expectVerdicts([
+    [
+      "one Watch Turn for two Lead Turns",
+      trace([...navigated, ended, batch(watch("watch-1", ["lead-1", "lead-2"]))]),
+      true,
+    ],
+    [
+      "two Watch Turns in one window",
+      trace([
+        ...navigated,
+        ended,
+        batch(watch("watch-1", ["lead-1"])),
+        batch(watch("watch-2", ["lead-2"])),
+      ]),
+      false,
+    ],
+    [
+      "a Watch Turn that never began",
+      trace([...navigated, ended, batch(watch("watch-1", ["lead-1", "lead-2"], false))]),
+      false,
+    ],
+    [
+      "a Watch Turn after release",
+      trace([
+        ...navigated,
+        ended,
+        batch([completed, released]),
+        batch(watch("watch-1", ["lead-1", "lead-2"])),
+      ]),
+      false,
+    ],
+    [
+      "Lead Turns that ended without a Navigator",
+      trace([batch(started), batch(running), ended]),
+      true,
+    ],
+  ]);
+});
+
+test("answers replay against who may answer a question", async () => {
+  const open = (to: "user" | "lead") => [...navigated, batch([began]), batch([asked(to)])];
+
+  await expectVerdicts([
+    [
+      "the Navigator answers a question to the user",
+      trace([...open("user"), batch([answer("navigator")])]),
+      true,
+    ],
+    [
+      "the user answers what the Navigator escalated",
+      trace([...open("user"), batch([escalated]), batch([answer("user")])]),
+      true,
+    ],
+    [
+      "the Navigator answers what it escalated",
+      trace([...open("user"), batch([escalated]), batch([answer("navigator")])]),
+      false,
+    ],
+    [
+      "the Lead answers a question to the user",
+      trace([...open("user"), batch([answer("lead")])]),
+      false,
+    ],
+    [
+      "the Navigator answers a question to the Lead",
+      trace([...open("lead"), batch([answer("navigator")])]),
+      false,
+    ],
+    [
+      "a Navigator's answer without a Navigator",
+      trace([
+        batch(started),
+        batch(running),
+        batch([began]),
+        batch([asked("user")]),
+        batch([answer("navigator")]),
+      ]),
+      false,
+    ],
+  ]);
+});
