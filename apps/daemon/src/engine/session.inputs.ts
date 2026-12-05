@@ -70,6 +70,8 @@ export const eventSchemas = {
       takesAttachments: Schema.Boolean,
     })
   ),
+  /** `RecallSteer`: it commits nothing; the reactor asks the Harness what became of the steer. */
+  "turn.recall": Nothing,
   "turn.interrupt": standard(Schema.Struct(At)),
   "background.stop": standard(
     Schema.Struct({
@@ -174,10 +176,18 @@ export const eventSchemas = {
         Schema.NullOr(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String) }))
       ),
       barred: Schema.optionalKey(Barred),
+      /** The Harness already recorded an Error item in this Turn, so a failure adds none. */
+      errorRecorded: Schema.optionalKey(Schema.Boolean),
       ...At,
     })
   ),
-  "harness.exited": standard(Schema.Struct({ error: Schema.NullOr(Schema.String), ...At })),
+  "harness.exited": standard(
+    Schema.Struct({
+      error: Schema.NullOr(Schema.String),
+      errorRecorded: Schema.optionalKey(Schema.Boolean),
+      ...At,
+    })
+  ),
   "harness.resumed": Nothing,
   "terminal.closed": standard(Schema.Struct(At)),
   "idle.timeout": standard(
@@ -258,7 +268,15 @@ export const normalizedInput = (input: SessionInput, at: string) => {
   if (input.type === "turns.accept")
     return { ...input, userTurnNumber: input.userTurnNumber ?? null };
 
+  if (input.type === "harness.exited")
+    return { ...input, errorRecorded: input.errorRecorded ?? false };
+
   return input.type === "harness.turnEnded"
-    ? { ...input, limit: input.limit ?? null, barred: input.barred ?? [] }
+    ? {
+        ...input,
+        limit: input.limit ?? null,
+        barred: input.barred ?? [],
+        errorRecorded: input.errorRecorded ?? false,
+      }
     : input;
 };

@@ -10,11 +10,13 @@ import { HarnessKind } from "./harnesses.ts";
 import { CommentAnchor } from "./comments.ts";
 import {
   AttachmentId,
+  CommandId,
   CommentId,
   RequestId,
   ReviewCheckoutId,
   RiskFindingId,
   RiskSummaryId,
+  Sequence,
   SessionId,
   TurnId,
   VerdictId,
@@ -107,6 +109,12 @@ export const Command = Schema.TaggedUnion({
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(AttachmentId)),
   },
+  /**
+   * Take back a steer the agent hasn't read yet (capability `session.recall-steer`). `steerId`
+   * is the `commandId` its `Steer` was dispatched with. It commits nothing: `dispatch` answers
+   * with `recall`, `withdrawn` or `taken-in` (`SteerRecall`). Refused with no Turn in flight.
+   */
+  RecallSteer: { sessionId: SessionId, steerId: CommandId },
   /**
    * Stop the Turn in flight. Recorded at once as `InterruptRequested` (`Turn.interruptRequestedAt`);
    * a Harness that doesn't end the Turn within a short grace is closed and the Turn ends Interrupted.
@@ -250,3 +258,21 @@ export const Command = Schema.TaggedUnion({
 });
 
 export type Command = typeof Command.Type;
+
+/**
+ * What became of a recalled steer (`RecallSteer`). `withdrawn`: the Harness dropped it and
+ * the agent never reads it. `taken-in`: it was too late, or the Harness can't take a steer
+ * back; the agent reads it, or already has, and its Turn shows it as a `UserMessage` item.
+ */
+export const SteerRecall = Schema.Literals(["withdrawn", "taken-in"]);
+
+export type SteerRecall = typeof SteerRecall.Type;
+
+/** What `dispatch` answers once the command's intent is recorded. */
+export const DispatchAck = Schema.Struct({
+  sequence: Schema.NullOr(Sequence),
+  /** `RecallSteer` only: what became of the steer. Absent when a retried recall's answer is gone. */
+  recall: Schema.optionalKey(SteerRecall),
+});
+
+export type DispatchAck = typeof DispatchAck.Type;

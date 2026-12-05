@@ -1,4 +1,4 @@
-export { Availability, type AvailabilityOptions } from "./Availability.ts";
+export { Availability, type AvailabilityOptions, HarnessSignIn } from "./Availability.ts";
 
 export { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 

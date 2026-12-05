@@ -253,6 +253,9 @@ export const referenceDecide = (v: View, command: Command, device: string): Refe
       Retry: () => decideAfter(v, "failed"),
       RespondToApproval: (c) => decideRespond(v, c.requestId, device),
       Interrupt: () => decideInterrupt(v),
+      // It commits nothing: the answer rides the ack. Refused where no steer can be waiting.
+      RecallSteer: () =>
+        workingTurnOf(v) === undefined || v.state === "in-terminal" ? "reject" : [],
       ArchiveSession: () => decideArchive(v),
       UnarchiveSession: () => (v.state === "archived" ? ["state:dormant"] : "reject"),
       AcceptTurns: (c) => decideAccept(v, c.throughTurnId),

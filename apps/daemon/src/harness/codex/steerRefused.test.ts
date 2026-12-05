@@ -301,3 +301,47 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
   ]);
   expect(ended).toMatchObject({ status: "completed" });
 });
+
+test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and its Turn shows it", async () => {
+  let connection: FakeConnection | null = null;
+
+  const { server, run } = runEngine(
+    scripted((request, conn) => {
+      connection = conn;
+
+      if (request.method === "turn/start") {
+        conn.reply({ turn: turn("t1") });
+        started(conn, "t1");
+      }
+
+      if (request.method === "turn/steer") conn.reply({ turnId: "t1" });
+    }),
+    (server) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const steerId = cid("steer");
+
+        yield* waitUntil(() => server.requests("turn/start").length === 1, 5000);
+        yield* engine.dispatch({
+          commandId: steerId,
+          command: Command.cases.Steer.make({ sessionId, text: "also lint", attachments: [] }),
+          deviceLabel: "test",
+        });
+        const answer = yield* dispatch(Command.cases.RecallSteer.make({ sessionId, steerId }));
+
+        completed(connection!, "t1");
+        yield* waitFor(idle, 5000, "the Turn ends");
+
+        return { answer, found: yield* items(1) };
+      })
+  );
+
+  const { answer, found } = await run;
+
+  expect(answer.recall).toBe("taken-in");
+  expect(server.requests("turn/steer")).toHaveLength(1);
+  expect(found.map(({ item }) => [item._tag, "text" in item && item.text])).toEqual([
+    ["UserMessage", "also lint"],
+  ]);
+  expect(refusedIn(found)).toEqual([]);
+});

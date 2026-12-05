@@ -174,6 +174,19 @@ describe("session machine", () => {
       expect(steer(run(["start"]), false)).toBe("claude does not support steering");
     });
 
+    test("recalling a steer needs a Turn in flight, outside the terminal", () => {
+      const recall = (snapshot: ModelSnapshot) =>
+        decideSession(record(snapshot), { type: "turn.recall" });
+
+      expect(recall(run(["start"]))).toMatchObject({ rejection: null, events: [] });
+      expect(recall(run(["start", "complete"])).rejection).toBe(
+        "there is no Turn in flight to recall a steer from"
+      );
+      expect(recall(run(["start", "complete", "openTerminal", "terminalTurn"])).rejection).toBe(
+        "there is no Turn in flight to recall a steer from"
+      );
+    });
+
     test("Continue only for an Interrupted Turn", () => {
       expect(refusal(run(["start", "complete"]), "continue")).toBe(
         "there is no Interrupted Turn to continue"
