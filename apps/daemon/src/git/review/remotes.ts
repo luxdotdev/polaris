@@ -8,6 +8,7 @@ import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../../platform/executable.ts";
 import type { RepoRef } from "@polaris/protocol";
 import { runGitRaw } from "../git.ts";
+import { shellQuote } from "../safeConfig/index.ts";
 
 export type Transport = "ssh" | "https" | "other";
 
@@ -144,7 +145,7 @@ export const pickFetchSource = async (repoPath: string, repo: RepoRef): Promise<
 };
 
 /**
- * The ssh command git would use (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`)
+ * The ssh command git would use (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `GIT_SSH`, else `ssh`)
  * with BatchMode appended; `repositoryOwn` (git the user asked for, as sync): the repository's own
  * `core.sshCommand` counts too. A Review fetch passes false (ADR 0124).
  */
@@ -160,7 +161,9 @@ export const batchSshCommand = async (
 
   const own = configured.code === 0 ? decoder.decode(configured.stdout).trim() : "";
 
-  const base = fromEnv !== "" ? fromEnv : own === "" ? "ssh" : own;
+  const program = process.env.GIT_SSH?.trim() ?? "";
+  const fallback = program === "" ? "ssh" : shellQuote(program);
+  const base = fromEnv !== "" ? fromEnv : own === "" ? fallback : own;
 
   return `${base} -o BatchMode=yes -o ConnectTimeout=15`;
 };

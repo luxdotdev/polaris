@@ -30,6 +30,7 @@ import {
   repositoryEnv,
   repositoryOverrides,
 } from "./settings.ts";
+import { protocolEnv, transportOverrides } from "./transport.ts";
 
 export {
   globalOptions,
@@ -41,11 +42,14 @@ export {
   repositoryEnv,
   repositoryOverrides,
   safeArgs,
+  shellQuote,
 } from "./settings.ts";
 
 export { GitLazyFetchUnsupported, NO_LAZY_FETCH } from "./lazyFetch.ts";
 
 export { hostSigning, type Signing } from "./signing.ts";
+
+export { ALLOWED_PROTOCOLS, transportOverrides } from "./transport.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -240,12 +244,13 @@ export const safeConfigEnv = async (
   options: { readonly args?: ReadonlyArray<string> } = {}
 ) => {
   const listing = await listingFor(cwd, options.args ?? [], base);
-  const overrides = repositoryOverrides(listing);
+  const overrides = [...repositoryOverrides(listing, base), ...transportOverrides(listing, base)];
   await refuseLazyFetch(listing, base);
 
   return {
     ...configEnv([...FIXED, ...HOST_SETTINGS, ...overrides], base),
     ...repositoryEnv(listing, base),
+    ...protocolEnv(base),
     ...NO_LAZY_FETCH,
   };
 };
