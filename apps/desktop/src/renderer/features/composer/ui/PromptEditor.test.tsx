@@ -49,10 +49,12 @@ const Composer = ({
   search,
   sent,
   history,
+  pending,
 }: {
   search: MentionSearch;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
+  pending?: (() => string | null) | undefined;
 }) => {
   const [value, setValue] = useState("");
   const draft = useRef("");
@@ -82,6 +84,7 @@ const Composer = ({
         onPicked={() => undefined}
         mentions={search}
         history={history}
+        pending={pending}
       />
     </div>
   );
@@ -127,11 +130,12 @@ const press = async (key: string) => {
 
 const mount = async (
   search: MentionSearch = fakeIndex(),
-  history?: () => ReadonlyArray<string>
+  history?: () => ReadonlyArray<string>,
+  pending?: () => string | null
 ) => {
   const sent: Array<string> = [];
 
-  render(<Composer search={search} sent={sent} history={history} />);
+  render(<Composer search={search} sent={sent} history={history} pending={pending} />);
   await act(async () => undefined);
 
   return sent;
@@ -268,5 +272,32 @@ describe("↑/↓ through what was sent (ENG-903)", () => {
     expect(input().textContent).toBe("now the docs");
     await press("ArrowUp");
     expect(input().textContent).toBe("fix the flaky test");
+  });
+});
+
+describe("↑ in the empty prompt takes back a queued message first (ENG-1134)", () => {
+  test("the queued message wins over history, and only from the empty prompt", async () => {
+    const queue = ["queued follow-up"];
+    const take = jest.fn(() => queue.shift() ?? null);
+
+    await mount(fakeIndex(), () => ["sent before"], take);
+    await type("draft");
+    await press("ArrowUp");
+    expect(take).not.toHaveBeenCalled();
+    expect(input().textContent).toBe("sent before");
+
+    await act(async () => editor().update(() => $getRoot().clear(), { discrete: true }));
+    await press("ArrowUp");
+    expect(input().textContent).toBe("queued follow-up");
+  });
+
+  test("with nothing queued, ↑ walks history as before", async () => {
+    await mount(
+      fakeIndex(),
+      () => ["sent before"],
+      () => null
+    );
+    await press("ArrowUp");
+    expect(input().textContent).toBe("sent before");
   });
 });

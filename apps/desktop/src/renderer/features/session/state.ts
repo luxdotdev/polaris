@@ -10,6 +10,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type Folds, noFolds } from "./model/conversation.ts";
 import type { Outgoing } from "./model/outbox.ts";
+import type { Recallable } from "./model/recall.ts";
 
 export interface StagedAttachment {
   readonly id: AttachmentId;
@@ -48,6 +49,8 @@ export interface SessionUi {
   readonly attachments: ReadonlyArray<StagedAttachment>;
   /** Steers and queued follow-ups (⌘↵) not in the conversation yet (`model/outbox.ts`). */
   readonly outbox: ReadonlyArray<Outgoing<StagedAttachment>>;
+  /** The waiting message ↑ took into the draft to edit (`model/recall.ts`); null when none. */
+  readonly recall: Recallable | null;
   /** The open question card's progress, shared with the composer, which answers its question. */
   readonly question: { readonly requestId: string; readonly progress: QuestionProgress } | null;
 }
@@ -63,6 +66,7 @@ const EMPTY: SessionUi = {
   draftStatus: null,
   attachments: [],
   outbox: [],
+  recall: null,
   question: null,
 };
 
@@ -73,6 +77,9 @@ const store = createStore<UiState>(() => ({}));
 export const uiKey = (hostKey: string, sessionId: string) => `${hostKey}\u0000${sessionId}`;
 
 export const useSessionUi = (key: string): SessionUi => useStore(store, (s) => s[key] ?? EMPTY);
+
+/** The session's UI state now, for handlers that must not read a stale render. */
+export const readSessionUi = (key: string): SessionUi => store.getState()[key] ?? EMPTY;
 
 export const patchSessionUi = (key: string, patch: (ui: SessionUi) => Partial<SessionUi>) =>
   store.setState((s) => {

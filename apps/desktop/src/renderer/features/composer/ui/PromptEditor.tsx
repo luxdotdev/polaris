@@ -61,6 +61,11 @@ export interface PromptEditorProps {
   readonly onPicked: (option: CommandOption) => void;
   /** What the user sent here, oldest first, for ↑/↓ (`sentMessages`); read only when they're pressed. */
   readonly history?: (() => ReadonlyArray<string>) | undefined;
+  /**
+   * ↑ in the empty prompt, ahead of history: takes a message still waiting to send for editing
+   * and returns its text; null leaves ↑ to history.
+   */
+  readonly pending?: (() => string | null) | undefined;
   /** Shell mode: the draft is a command, set in mono. */
   readonly mono?: boolean | undefined;
   /** The `@` picker's file search in the session's directory; unset, `@` is just text. */
@@ -278,6 +283,10 @@ export default function PromptEditor(props: PromptEditorProps) {
         },
       },
       recall: (toward) => {
+        const empty = cursor.current.at === null && handle.read().draft.text === "";
+        const taken = toward === -1 && empty ? (latest.current.props.pending?.() ?? null) : null;
+
+        if (taken !== null) return taken;
         const entries = latest.current.props.history?.() ?? NO_HISTORY;
         const step = stepHistory(entries, cursor.current, toward, handle.read().draft.text);
 

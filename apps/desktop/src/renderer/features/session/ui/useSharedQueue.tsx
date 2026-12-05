@@ -39,6 +39,8 @@ export interface SharedQueue {
     | null;
   /** The queued Turns above the draft. */
   readonly view: React.ReactNode;
+  /** Who is looking, for which queued Turns are theirs. */
+  readonly viewer: QueueViewer;
 }
 
 export const useSharedQueue = (
@@ -75,6 +77,7 @@ export const useSharedQueue = (
 
   return {
     view,
+    viewer,
     queue: shared
       ? (text, attachments) =>
           void send(
