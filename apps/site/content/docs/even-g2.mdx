@@ -1,1 +1,91 @@
-This page is being written.
+import { G2Hud } from "../../components/docs/diagrams/g2-hud";
+
+You are walking to get coffee. A line of green text appears at the edge of your view: "1 needs you". You tap the glasses, read that Claude Code wants to run the login tests, and tap again to approve. On the way back, the release notes agent asks a question. You hold the touchpad, say "add the upgrade steps and keep it short", and choose <Ui>Send</Ui>. Your phone stays in your pocket.
+
+The Polaris app for Even Realities G2 glasses shows your agent sessions in front of your eyes. You see what needs you, answer approvals and reply by voice, with your hands free. The app is an [extension](/docs/extensions): it reaches the daemon on each host over Tailscale and can do only what its pairing allows.
+
+## Try it
+
+On the web page, the figure shows what the glasses show, in the app's own words. Its buttons act as the touchpad. Open the agent session that needs you and approve it, or open the idle one and hold to speak a reply.
+
+<G2Hud />
+
+## Screens and gestures
+
+The touchpad has three gestures: tap, hold and double-tap.
+
+| Screen | What it shows | Gestures |
+| --- | --- | --- |
+| Sessions | Every agent session on your paired hosts: Needs You first, then Working, then Idle, then the rest. | Tap to open an agent session. Double-tap to leave the app. The app asks before it closes. |
+| Session | The title, the session state and the host. Below them, the oldest approval or the agent's last reply. | Tap for the actions. Hold to speak a reply. Double-tap to go back. |
+| Actions | The actions you can take now. | Tap to run an action. Double-tap to go back. |
+| Voice | Your words as the host hears them. When you stop, <Ui>Send</Ui>, <Ui>Retry</Ui> and <Ui>Cancel</Ui>. | Let go or tap to stop speaking. Tap to choose. Double-tap to cancel. |
+
+The actions depend on the agent session:
+
+| When | Actions |
+| --- | --- |
+| An approval waits | <Ui>Approve</Ui>, <Ui>Deny</Ui> and <Ui>Interrupt</Ui>. |
+| A question waits | Each of its answers, then <Ui>Speak an answer</Ui>, <Ui>Deny</Ui> and <Ui>Interrupt</Ui>. |
+| Computer use waits for approval | <Ui>Allow once</Ui>, <Ui>Deny</Ui> and <Ui>Interrupt</Ui>. The glasses cannot always-allow an app. |
+| A turn is running | <Ui>Interrupt</Ui>. |
+| The agent is between turns | <Ui>Reply: Go ahead</Ui>, <Ui>Reply: Run the tests</Ui>, <Ui>Reply: Summarize where you are</Ui> and <Ui>Speak a reply</Ui>. |
+| A turn was interrupted, or stopped at a usage limit | <Ui>Continue</Ui>, then the replies. |
+
+If a new approval arrives while the app is open, the app shows it at once. If you are speaking, the app waits until you finish.
+
+## Reply by voice
+
+1. On the Session screen, hold the touchpad.
+2. Speak. Your words appear as the host hears them.
+3. Let go to stop.
+4. Choose <Ui>Send</Ui>, <Ui>Retry</Ui> or <Ui>Cancel</Ui>.
+
+Nothing reaches the agent until you choose <Ui>Send</Ui>. If a question was open when you started to speak, your words answer the question. Otherwise, your words become a new turn.
+
+The host turns speech into text with its own Deepgram key, and the key never leaves the host. Before you use voice, add the key in the Desktop App, in <Ui>Settings → Voice</Ui>.
+
+The glasses open their own menu when you tap and then hold. To speak without that menu, tap for the actions and choose <Ui>Speak a reply</Ui>. Tap again when you finish.
+
+## Set up the glasses app
+
+The glasses app runs inside the Even app on your phone. The phone reaches the host over Tailscale, so the app also works away from home.
+
+You need:
+
+- Even Realities G2 glasses, paired with the Even app on your phone.
+- Tailscale on the host and on your phone, signed in to the same tailnet.
+- The Polaris app from Even Hub's beta channel. Accept the tester invitation, then install Polaris from the Even app.
+
+<Steps>
+  <Step>In the Desktop App, open <Ui>Settings → Hosts</Ui> and open the host.</Step>
+  <Step>Under <Ui>Remote access</Ui>, turn on <Ui>Tailscale</Ui>. On the host, `polaris tailscale on` does the same.</Step>
+  <Step>On the phone, connect Tailscale.</Step>
+  <Step>In the Desktop App, open <Ui>Settings → Extensions</Ui>.</Step>
+  <Step>On the host's card, choose <Ui>Pair an extension</Ui>.</Step>
+  <Step>In <Ui>Name</Ui>, type "Even G2".</Step>
+  <Step>Under <Ui>Allow it to</Ui>, choose <Ui>Read</Ui>, <Ui>Approve</Ui>, <Ui>Send turns</Ui> and <Ui>Voice</Ui>.</Step>
+  <Step>Choose <Ui>Pair</Ui>. The line under the QR code must say that the pairing reaches the host through remote access.</Step>
+  <Step>On the phone, open Polaris in the Even app.</Step>
+  <Step>Choose <Ui>Scan QR code</Ui> and scan the code in the Desktop App. To paste the pairing string instead, paste it into the text field and choose <Ui>Pair</Ui>.</Step>
+</Steps>
+
+The phone page then lists the host with its connection state, for example "Connected · 4 agent sessions". The glasses show the agent sessions of that host. To add another host, pair the app with that host in the same way.
+
+The phone cannot use a pairing that you made while remote access was off, so the app refuses that pairing. Turn on remote access and pair again.
+
+<Callout kind="caution" title="Unpair on the phone does not revoke a pairing">
+  <Ui>Unpair</Ui> only deletes the string from the phone. To stop the app from acting on a host, revoke the pairing in Settings → Extensions.
+</Callout>
+
+## Fix a host that the glasses cannot reach
+
+If the phone page shows "Load failed", the phone cannot reach the host. The phone's web view gives no other detail.
+
+Check these items:
+
+- Tailscale is connected on the phone.
+- The access rules of your tailnet let the phone reach the host on TCP port 443.
+- Remote access is still on for the host. On the host, `polaris tailscale status` shows the state and names any problem.
+
+When the phone app comes back from the background, it opens its connections again. If a recording was cut off, the Voice screen offers <Ui>Retry</Ui>.

@@ -186,8 +186,8 @@ export const docGroups: readonly DocGroup[] = [
       {
         slug: "mobile-link",
         title: "Link your phone",
-        description: "Pair the Mobile App with your hosts once, through the Polaris Relay.",
-        keywords: ["link a device", "pair", "relay", "qr"],
+        description: "Link the Mobile App to your hosts once, through the Polaris Relay.",
+        keywords: ["link a device", "pair", "relay", "qr", "unlink"],
       },
       {
         slug: "mobile-home",
@@ -224,8 +224,8 @@ export const docGroups: readonly DocGroup[] = [
         slug: "extensions",
         title: "Extensions",
         description:
-          "Polaris is not only an app. Extensions bring your agents into the tools you already use, and you can build your own.",
-        keywords: ["extensions", "pairing", "grants", "integrations"],
+          "Bring your agents into the tools you already use, decide what each one may do, and build your own.",
+        keywords: ["extensions", "pairing", "grants", "revoke", "integrations", "remote access"],
       },
       {
         slug: "raycast",
@@ -245,8 +245,8 @@ export const docGroups: readonly DocGroup[] = [
         slug: "sdk",
         title: "Build an extension",
         description:
-          "Write your own extension with @polaris/sdk: pair, follow agent sessions and send commands.",
-        keywords: ["sdk", "@polaris/sdk", "build", "typescript", "quickstart"],
+          "Write your own extension with the Polaris SDK: pair it, follow agent sessions, send turns and answer approvals.",
+        keywords: ["sdk", "@doellsoftware/polaris-sdk", "npm", "build", "typescript", "quickstart"],
       },
       {
         slug: "sdk-reference",
