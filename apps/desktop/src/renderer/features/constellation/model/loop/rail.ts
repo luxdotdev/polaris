@@ -24,12 +24,10 @@ const STATE: Readonly<Record<AttemptState, TaskState>> = {
 const unrun = (state: TaskState): TaskState => (state === "ready" ? "ready" : "waiting");
 
 /**
- * The row as it stands in Round `round`: its Attempts in that Round, the last one's state. A
- * row whose latest Attempt is that Round's is already it; one with none there reads waiting.
+ * The row as it stood in an earlier Round `round`: its Attempts in that Round, the last one's
+ * state; one with none there reads waiting. The current Round's rows are the projections.
  */
 export const roundRow = (row: TaskRow, round: number, ctx: TaskContext): TaskRow => {
-  if (row.attempt?.round === round) return row;
-
   const id = row.task.id;
 
   const history: ReadonlyArray<AttemptData> = (ctx.attempts.get(id) ?? []).filter(

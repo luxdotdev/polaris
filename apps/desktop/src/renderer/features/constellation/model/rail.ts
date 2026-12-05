@@ -401,36 +401,47 @@ const leafEntry =
     ];
   };
 
-/** A Loop's children as Round `round` has them: fixed children and that Round's fix Tasks. */
-const atRound = (node: Node, round: number, ctx: TaskContext): Node => {
+const withChildren = (node: Node, children: ReadonlyArray<Node>): Node => ({
+  ...node,
+  children,
+  leaves: node.container
+    ? children.flatMap((c) => c.leaves)
+    : [node.row, ...children.flatMap((c) => c.leaves)],
+});
+
+/**
+ * A Loop's Tasks as Round `round` has them, at any depth: fixed Tasks and that Round's fix
+ * Tasks. `past` rebuilds each leaf from that Round's Attempts; the current Round's are projected.
+ */
+const atRound = (node: Node, round: number, ctx: TaskContext, past: boolean): Node => {
   const all = node.rounds ?? node.children;
 
   const children = all
     .filter((c) => inRound(c.row.task, round))
-    .map((c) => (c.container ? c : leafAt(c, round, ctx)));
+    .map((c) => {
+      if (c.container) return atRound(c, round, ctx, past);
 
-  return { ...node, rounds: all, children, leaves: children.flatMap((c) => c.leaves) };
+      return past ? leafAt(c, round, ctx) : c;
+    });
+
+  return { ...withChildren(node, children), rounds: all };
 };
 
 const loopFor = (record: ConstellationRecord, taskId: string) =>
-  (record.constellation.loops ?? []).find((l) => l.taskId === taskId && l.status !== "ended");
+  (record.constellation.loops ?? []).find((l) => l.taskId === taskId);
 
 /** Every Loop in the tree at its current Round, so tallies and counts read that Round. */
 const currentRounds = (node: Node, record: ConstellationRecord, ctx: TaskContext): Node => {
   const loop = loopFor(record, node.row.task.id);
 
-  if (loop !== undefined) return atRound(node, loop.round, ctx);
+  if (loop !== undefined) return atRound(node, loop.round, ctx, false);
 
   if (node.children.length === 0) return node;
-  const children = node.children.map((c) => currentRounds(c, record, ctx));
 
-  return {
-    ...node,
-    children,
-    leaves: node.container
-      ? children.flatMap((c) => c.leaves)
-      : [node.row, ...children.flatMap((c) => c.leaves)],
-  };
+  return withChildren(
+    node,
+    node.children.map((c) => currentRounds(c, record, ctx))
+  );
 };
 
 const leafAt = (node: Node, round: number, ctx: TaskContext): Node => {
@@ -449,7 +460,7 @@ const loopOf = (node: Node, emit: Emit) => {
   const attempts = emit.record.constellation.attempts.filter((a) => ids.has(a.taskId));
   const view = loopView(loop, emit.options.rounds?.get(task.id), attempts);
 
-  return { node: view.earlier ? atRound(node, view.shown, emit.ctx) : node, view };
+  return { node: view.earlier ? atRound(node, view.shown, emit.ctx, true) : node, view };
 };
 
 const parentEntry =

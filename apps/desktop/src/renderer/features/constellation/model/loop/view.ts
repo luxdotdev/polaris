@@ -34,7 +34,9 @@ export interface LoopView {
   /** The Round the stepper shows: the current one unless the user stepped back. */
   readonly shown: number;
   readonly earlier: boolean;
+  /** At most `PIPS` pips around the shown Round; `elided` says which ends were cut. */
   readonly pips: ReadonlyArray<Pip>;
+  readonly elided: { readonly before: boolean; readonly after: boolean };
   readonly chip: { readonly parts: ReadonlyArray<ChipPart>; readonly met: boolean };
   /** "· not met" after the chip: the shown reading did not hold and the Loop is stopped. */
   readonly notMet: boolean;
@@ -138,9 +140,21 @@ const roundOf = (loop: LoopData, round: number) => loop.rounds.find((r) => r.rou
 const readRound = (loop: LoopData, round: number) =>
   loop.rounds.findLast((r) => r.round <= round && r.reading !== null);
 
-const pipsOf = (loop: LoopData, shown: number): ReadonlyArray<Pip> =>
-  Array.from({ length: loop.cap }, (_, n): Pip => {
-    const round = n + 1;
+/** The most pips a stepper draws; a longer Loop shows the ones around the shown Round. */
+export const PIPS = 7;
+
+/** The first and last Round the stepper draws a pip for, never more than `PIPS`. */
+const pipWindow = (cap: number, shown: number) => {
+  const first = Math.max(1, Math.min(shown - Math.floor(PIPS / 2), cap - PIPS + 1));
+
+  return { first, last: Math.min(cap, first + PIPS - 1) };
+};
+
+const pipsOf = (loop: LoopData, shown: number) => {
+  const { first, last } = pipWindow(loop.cap, shown);
+
+  const pips = Array.from({ length: last - first + 1 }, (_, n): Pip => {
+    const round = first + n;
 
     if (round === shown) return "shown";
 
@@ -149,17 +163,19 @@ const pipsOf = (loop: LoopData, shown: number): ReadonlyArray<Pip> =>
     return loop.status === "exited" || loop.status === "ended" ? "skipped" : "left";
   });
 
-const listed = (rounds: ReadonlyArray<number>) =>
-  rounds.length <= 2
-    ? rounds.join(" and ")
-    : `${rounds.slice(0, -1).join(", ")} and ${rounds.at(-1) ?? ""}`;
+  return { pips, elided: { before: first > 1, after: last < loop.cap } };
+};
 
+/** "round 5", "rounds 4 and 5", "rounds 4 to 9": the Rounds after `round`, up to the cap. */
 const skippedText = (loop: LoopData) => {
-  const left = Array.from({ length: loop.cap - loop.round }, (_, n) => loop.round + 1 + n);
+  const from = loop.round + 1;
+  const left = loop.cap - loop.round;
 
-  if (left.length === 0) return null;
+  if (left <= 0) return null;
 
-  return `${left.length === 1 ? "round" : "rounds"} ${listed(left)} not needed`;
+  if (left === 1) return `round ${from} not needed`;
+
+  return `rounds ${from} ${left === 2 ? "and" : "to"} ${loop.cap} not needed`;
 };
 
 const asideOf = (loop: LoopData, shown: number, read: LoopRoundData | undefined) => {
@@ -290,7 +306,7 @@ export const loopView = (
     cap: loop.cap,
     shown,
     earlier,
-    pips: pipsOf(loop, shown),
+    ...pipsOf(loop, shown),
     chip: { parts: conditionParts(loop.until, met), met },
     notMet: shownReading?.met === false && (earlier || stopped),
     reading:

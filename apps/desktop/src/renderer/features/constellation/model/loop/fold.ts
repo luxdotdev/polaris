@@ -1,6 +1,7 @@
 /**
  * The Loop fold on the Client (ADR 0122): each Loop's Rounds, readings and status from its
- * events, as the Daemon's `constellation/loop/fold.ts` folds them. Pure.
+ * events, as the Daemon's `constellation/loop/fold.ts` folds them; each status is the one its
+ * event names. Pure.
  */
 import type { ConstellationEvent, LoopStatus } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
@@ -26,24 +27,6 @@ export type LoopEvent = Extract<
   Plainly<ConstellationEvent>,
   { readonly _tag: (typeof LOOP_TAGS)[number] }
 >;
-
-type Input = "NextRound" | "Exit" | "Cap" | "Uncheck" | "RaiseCap" | "Recheck" | "End" | "HandUp";
-
-/** The Loop machine's transitions (`engine/loop.ts`); a missing input leaves the status. */
-const NEXT: Readonly<Record<LoopStatus, Partial<Record<Input, LoopStatus>>>> = {
-  running: {
-    NextRound: "running",
-    Exit: "exited",
-    Cap: "capped",
-    Uncheck: "unchecked",
-    RaiseCap: "running",
-    End: "ended",
-  },
-  capped: { RaiseCap: "running", End: "ended", HandUp: "capped" },
-  unchecked: { Recheck: "running", RaiseCap: "unchecked", End: "ended", HandUp: "unchecked" },
-  exited: {},
-  ended: {},
-};
 
 const openRound = (round: number, at: string): LoopRoundData => ({
   round,
@@ -89,16 +72,18 @@ export const syncLoops = (c: ConstellationData, at: string): ConstellationData =
   return { ...c, loops };
 };
 
-const inputOf = (event: LoopEvent): Input | null =>
+/**
+ * The status an event says the Loop reached: the Daemon's machine decided it, so the Client
+ * reads it off the event. A raised cap from a stop is followed by its LoopRoundStarted.
+ */
+const reached = (event: LoopEvent): LoopStatus | null =>
   Match.value(event).pipe(
     Match.tags({
-      LoopRoundStarted: (): Input => "NextRound",
-      LoopExited: (): Input => "Exit",
-      LoopStopped: (e): Input => (e.cause === "cap" ? "Cap" : "Uncheck"),
-      LoopCapRaised: (): Input => "RaiseCap",
-      LoopRecheckRequested: (): Input => "Recheck",
-      LoopEnded: (): Input => "End",
-      LoopHandedUp: (): Input => "HandUp",
+      LoopRoundStarted: (): LoopStatus => "running",
+      LoopRecheckRequested: (): LoopStatus => "running",
+      LoopExited: (): LoopStatus => "exited",
+      LoopStopped: (e): LoopStatus => (e.cause === "cap" ? "capped" : "unchecked"),
+      LoopEnded: (): LoopStatus => "ended",
     }),
     Match.orElse(() => null)
   );
@@ -171,8 +156,7 @@ export const foldLoop = (c: ConstellationData, event: LoopEvent): ConstellationD
   const loop = loopsOf(c).find((l) => l.taskId === event.taskId);
 
   if (loop === undefined) return c;
-  const input = inputOf(event);
-  const status = input === null ? loop.status : (NEXT[loop.status][input] ?? loop.status);
+  const status = reached(event) ?? loop.status;
   // A hand-up belongs to the stop it was made in: leaving that stop clears it.
   const waiting = status === "capped" || status === "unchecked";
 

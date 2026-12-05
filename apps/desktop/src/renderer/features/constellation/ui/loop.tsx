@@ -81,6 +81,9 @@ const Step = ({
   </button>
 );
 
+/** Rounds the stepper has no pip for, past the ones it draws. */
+const Elided = () => <span className="text-micro text-text-faint leading-none">…</span>;
+
 /** "‹ Round 3 of 5 ●●●○○ ›": `[` and `]` step it too. */
 const Stepper = ({ view, on }: { readonly view: LoopView; readonly on: LoopHandlers }) => (
   <span
@@ -96,10 +99,12 @@ const Stepper = ({ view, on }: { readonly view: LoopView; readonly on: LoopHandl
     <span className="text-caption text-text-strong tabular font-medium whitespace-nowrap">
       Round {view.shown} of {view.cap}
     </span>
-    <span className="flex items-center gap-[3px]" aria-hidden>
+    <span className="flex items-center gap-[3px]" aria-hidden data-testid="loop-pips">
+      {view.elided.before ? <Elided /> : null}
       {view.pips.map((pip, n) => (
         <span key={n} className={cn("box-border size-1.5 rounded-full", PIP[pip])} />
       ))}
+      {view.elided.after ? <Elided /> : null}
     </span>
     <Step
       dir="on"
