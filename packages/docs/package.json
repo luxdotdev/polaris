@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./pages": "./src/pages.ts",
     "./markdown": "./src/markdown/index.ts",
-    "./build": "./src/build.ts"
+    "./build": "./src/build.ts",
+    "./bundle.json": "./dist/docs-bundle.json"
   },
   "scripts": {
     "build": "bun scripts/build-bundle.ts",
