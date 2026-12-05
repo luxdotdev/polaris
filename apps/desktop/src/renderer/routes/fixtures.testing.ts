@@ -40,12 +40,16 @@ export interface SessionSpec {
   readonly id: string;
   readonly state: SessionState;
   readonly createdAt?: string;
+  /** The session's title; its id when absent. */
+  readonly title?: string;
   /** A Constellation worker's session, as the Daemon marks it. */
   readonly worker?: boolean;
 }
 
 export interface WorkspaceSpec {
   readonly id: string;
+  /** The Workspace's name; its id when absent. */
+  readonly name?: string;
   readonly sessions?: ReadonlyArray<SessionSpec>;
   readonly hidden?: boolean;
   readonly isGitRepo?: boolean;
@@ -61,7 +65,7 @@ export const hostModel = (workspaces: ReadonlyArray<WorkspaceSpec>): HostModel =
         new Workspace({
           id: WorkspaceId.make(w.id),
           path: `/code/${w.id}`,
-          name: w.id,
+          name: w.name ?? w.id,
           isGitRepo: w.isGitRepo ?? true,
           worktreeRoot: `/code/${w.id}.worktrees`,
           hidden: w.hidden ?? false,
@@ -77,7 +81,7 @@ export const hostModel = (workspaces: ReadonlyArray<WorkspaceSpec>): HostModel =
               id: SessionId.make(s.id),
               workspaceId: WorkspaceId.make(w.id),
               harness: "claude",
-              title: s.id,
+              title: s.title ?? s.id,
               cwd: `/code/${w.id}`,
               worktreeId: null,
               state: s.state,

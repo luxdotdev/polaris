@@ -1,6 +1,7 @@
 /** The small phrases every Polaris row is built from: counts, workers, quotes, checks. */
 import { harnessEntry } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { sessionSegment } from "./ids.ts";
 import type { Receipt, Worker } from "./inputs.ts";
 import type { CheckMark, Segment } from "./types.ts";
 
@@ -27,7 +28,7 @@ export const workerSegments = (worker: typeof Worker.Type | undefined): Readonly
   if (worker === undefined) return [];
 
   if (worker.session !== undefined)
-    return [{ text: "in its session" }, { text: worker.session, mono: true }];
+    return [{ text: "in its session" }, sessionSegment(worker.session)];
   const harness = worker.selection?.harness;
 
   const parts = [

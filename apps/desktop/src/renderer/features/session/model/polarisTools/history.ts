@@ -6,6 +6,7 @@ import type { ReadHistoryInput, SearchHistoryInput, SessionsInput } from "./inpu
 import { clock, transcriptTurns } from "./lead.ts";
 import type { ToolResult } from "./result.ts";
 import type { Built, HistoryRow, Segment, SessionRef } from "./types.ts";
+import { isSessionId, sessionSegment } from "./ids.ts";
 import { count, quote } from "./words.ts";
 
 // `sessionLine` in the Daemon's mcp/sessions/history.ts.
@@ -20,14 +21,17 @@ const SESSIONS = /^(\d+) sessions/;
 
 const READ = /^Session (\S+)$/;
 
-const titled = (id: string, title: string): SessionRef => ({ id, title: title || "Untitled" });
+const titled = (id: string, title: string | null): SessionRef => ({
+  id,
+  title: title === "" ? "Untitled" : title,
+});
 
 const where = (scope: string | undefined, session: string | undefined): Segment => {
   if (scope === "host") return { text: "on this host" };
 
   if (scope === "workspace") return { text: "in this workspace" };
 
-  return { text: session === undefined ? "in this session" : `in ${session}` };
+  return session === undefined ? { text: "in this session" } : { text: "in" };
 };
 
 const sessionRow = (line: string): HistoryRow | null => {
@@ -98,11 +102,23 @@ export const searchHistory = (
     head: {
       verbs: ["Searching history for", "Searched history for", "search history for"],
       subject: quote(query),
-      detail: [where(scope, session)],
+      detail: [where(scope, session), ...(session === undefined ? [] : [sessionSegment(session)])],
       caption,
     },
     well: historyWell(rowsOf(result, hitRow)),
     links: [],
+  };
+};
+
+/** The session `read_history` read: by the id Polaris resolved, titled as the agent named it. */
+const namedSession = (session: string, result: ToolResult | null) => {
+  const id = READ.exec(result?.summary ?? "")?.[1] ?? (isSessionId(session) ? session : undefined);
+
+  if (id === undefined) return { id, segment: sessionSegment(session) };
+
+  return {
+    id,
+    segment: isSessionId(session) ? sessionSegment(id) : { text: session, session: id },
   };
 };
 
@@ -112,17 +128,21 @@ export const readHistory = (
 ): Built => {
   const which = since === undefined ? `last ${count(turns, "Turn")}` : `Turns from ${since}`;
   const parsed = result === null ? [] : transcriptTurns(result.body);
-  const id = READ.exec(result?.summary ?? "")?.[1];
+  const named = session === undefined ? undefined : namedSession(session, result);
 
   return {
     head: {
       verbs: ["Reading", "Read", "read"],
-      subject: { text: `${session ?? "this session"}'s ${which}` },
-      detail: [],
+      subject: named?.segment ?? { text: "this session" },
+      detail: [{ text: `· ${which}` }],
       caption: null,
     },
     well: parsed.length === 0 ? null : { kind: "turns", turns: parsed },
     links: [],
-    sessions: id === undefined || session === undefined ? [] : [titled(id, session)],
+    sessions:
+      named?.id === undefined || session === undefined
+        ? []
+        : [titled(named.id, isSessionId(session) ? null : session)],
+    reply: null,
   };
 };

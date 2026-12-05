@@ -13,7 +13,13 @@ import { type PolarisToolView, withBanner } from "../../model/polarisTools/index
 // The glyph alone: the Constellation feature's index imports the session feature.
 import { ConstellationMark } from "../../../constellation/ui/glyphs.tsx";
 import { Segments, RawBody, RefusalBody, WellBody } from "./well.tsx";
-import { useOpenSession, useOpenVulnerabilities, useSessionTarget } from "./target.ts";
+import {
+  useOpenSession,
+  useOpenVulnerabilities,
+  useSessionTarget,
+  useSessionTitle,
+} from "./target.ts";
+import type { SessionRef } from "../../model/polarisTools/index.ts";
 
 export { SessionTargetContext } from "./target.ts";
 
@@ -53,6 +59,23 @@ const useNotice = (view: PolarisToolView) => {
   return { banner, from };
 };
 
+/** "Open ‹title›" for a session the row read; "Open session" while its Host has no title. */
+const OpenSession = ({
+  session,
+  onOpen,
+}: {
+  readonly session: SessionRef;
+  readonly onOpen: (id: string) => void;
+}) => {
+  const title = useSessionTitle(session.id) ?? session.title;
+
+  return (
+    <Button variant="ghost" size="sm" onClick={() => onOpen(session.id)}>
+      {title === null ? "Open session" : `Open ${title}`}
+    </Button>
+  );
+};
+
 const Foot = ({
   view,
   raw,
@@ -78,21 +101,12 @@ const Foot = ({
         </Button>
       ))}
       {sessions.map((session) => (
-        <Button
-          key={session.id}
-          variant="ghost"
-          size="sm"
-          title={session.id}
-          onClick={() => openSession?.(session.id)}
-        >
-          Open {session.title}
-        </Button>
+        <OpenSession key={session.id} session={session} onOpen={(id) => openSession?.(id)} />
       ))}
       {link === null || openVulnerabilities === null ? null : (
         <Button
           variant="ghost"
           size="sm"
-          title={link.id ?? undefined}
           onClick={() => openVulnerabilities(link.id)}
           data-testid="polaris-tool-open-vulnerabilities"
         >
