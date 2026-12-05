@@ -1,1 +1,149 @@
-This page is being written.
+import { PhoneHome } from "../../components/docs/diagrams/phone-home";
+
+Home is the first screen of the Mobile App. It lists the agent sessions on every linked host in one list, with the agent sessions that need you at the top. An agent session is one conversation with one agent. You can answer most requests on Home without opening the agent session.
+
+For example, you open the app on the bus. The first line says "2 need you · 2 working · lucas-rpi reconnecting". Under it, a raised card shows the first request: the billing migration on devbox wants to run `bun run db:migrate`. You tap <Ui>Approve</Ui>, and the card shows the next request, a question. You tap one of its answers, and nothing needs you.
+
+## How Home is ordered
+
+Home puts agent sessions in three groups, in this order:
+
+1. **Needs You.** A raised card at the top, with one waiting agent session at a time, oldest first. Its title counts the agent sessions that wait, for example "Needs you · 1 of 2". To see the next one, swipe the card sideways, or tap the next-up row under the card. Dots beside the title show your place.
+2. **Working.** Agent sessions that are in the middle of a turn, and constellations that are running or paused. A turn is one round of work: your message and everything the agent does in reply. The celestial of a working agent session moves.
+3. **Recent.** All other agent sessions and constellations, newest first, up to 30. Older agent sessions are only in the list in the Desktop App.
+
+Needs You is the state of an agent session that waits for you: for an approval, an answer or a secret. A celestial is the planet, star or moon that identifies each agent session. A constellation is a group of agent sessions that work on one plan. Home shows a constellation as one row. The workers of a constellation appear on Home only when they need you.
+
+Above the groups, Home shows these items:
+
+- **The summary line** counts the agent sessions that need you and that are working. It also names a host that is not connected, for example "2 need you · 3 working · lucas-rpi reconnecting".
+- **The Needs You badge** in the header shows the same count. Tap it to open the Needs You inbox. See [Answer from anywhere](/docs/mobile-attention).
+- **The hosts pill**, for example "3 hosts", opens Hosts.
+- **The workspace chips** show only the agent sessions in one workspace. Tap <Ui>All workspaces</Ui> to show every agent session again.
+
+<PhoneHome />
+
+## What each row shows
+
+Each row shows the celestial of the agent session, its title, and one meta line. The meta line starts with the most important fact, then adds the turn number and the host. The meta line names the host only when you have more than one host.
+
+The following table lists how the meta line starts, and what it means:
+
+| The meta line starts with | It means |
+| --- | --- |
+| Wants to run a command, Wants to change files, Wants to use a tool, Wants to use an app | The agent waits for your approval. The rest of the line shows the request. |
+| Asks | The agent waits for your answer to a question. |
+| Asks for a secret | The agent waits for a secret, such as an API key. |
+| Needs you | The agent waits for you, and the request is in the conversation. |
+| The start of the agent's latest reply | The agent is working. |
+| Ready to review | A turn ended, and you have not accepted it yet. |
+| Idle | The agent finished and waits for your next message. |
+| Failed | The last turn ended with an error. The rest of the line shows the error. |
+| At its usage limit | The harness stopped at a usage limit of your plan. |
+| In the terminal | You moved the agent session into a terminal on the Mac. |
+| Dormant · resumes on reply | The harness stopped. Your next message starts it again. |
+
+The harness is the agent program that runs the agent session, such as Claude Code.
+
+If a host is not connected, its rows dim. A dimmed row shows the last state that the phone knew. You cannot act on a dimmed row until the host connects again.
+
+For each state, see [agent session states](/docs/session-states).
+
+## Answer a request from Home
+
+The Needs You card lets you answer without opening the agent session. The card shows different buttons for each kind of request:
+
+| Request | What the card shows |
+| --- | --- |
+| A command, a file change or a tool | The first lines of the request, then <Ui>Approve</Ui>, <Ui>Always here</Ui> and <Ui>Deny</Ui> |
+| A question with choices | A button for each choice, and <Ui>Reply…</Ui> to type your own answer |
+| A question without choices | <Ui>Answer…</Ui>, which opens the agent session |
+| A secret request | <Ui>Open to answer</Ui> |
+
+<Ui>Always here</Ui> approves the request and remembers the approval, so the agent does not ask again for the same thing. You type a secret only in its card inside the agent session, never on Home.
+
+If a command is longer than 4 lines or 280 characters, the card shows <Ui>Review it in the agent session</Ui> instead of the buttons. Open the agent session and read the whole command before you answer.
+
+## The long-press menu
+
+To open the menu of a row, press and hold the row. The menu has the same items as the right-click menu in the Desktop App, without the items that need the Mac, such as the terminal or the editor.
+
+The following table lists the menu items for each kind of row:
+
+| Row | Menu items |
+| --- | --- |
+| An agent session | <Ui>Open agent session</Ui>, <Ui>Open review</Ui> (when it has turns to review), <Ui>Pin to top</Ui>, <Ui>Rename…</Ui>, <Ui>Archive</Ui>, <Ui>Copy agent session ID</Ui> |
+| An agent session that waits for an approval | The items above, and <Ui>Approve</Ui>, <Ui>Always here</Ui> and <Ui>Deny</Ui> |
+| An agent session that failed | The items above, and <Ui>Retry</Ui> |
+| An agent session that a daemon restart interrupted | The items above, and <Ui>Continue</Ui> |
+| A constellation | <Ui>Open constellation</Ui>, <Ui>Open review</Ui>, <Ui>Pause</Ui>, <Ui>Resume</Ui>, <Ui>Complete</Ui> or <Ui>Archive</Ui> (as its state allows), and <Ui>Copy agent session ID</Ui> for the lead |
+| A host, in Hosts | <Ui>New agent session on</Ui> the host when it is connected, or <Ui>Retry now</Ui> when it is not |
+
+## Read a conversation
+
+To open the conversation of an agent session, tap its row. The conversation is the same as in the Desktop App:
+
+- The agent's words are on the open background.
+- Tool runs, such as commands and file reads, are in separate boxes.
+- Each finished turn ends with a short receipt line.
+- A visualization shows as a card. Tap the card to open it full screen.
+- When a turn ends, a <Ui>Review</Ui> pill appears in the header. The pill opens the review of that turn.
+
+Above the composer, chips suggest a next step when one applies:
+
+- <Ui>Open review</Ui> appears when the latest turn has finished.
+- <Ui>Fix the critical finding</Ui> appears while a review has an open critical finding. The chip puts a message in the composer. You send it.
+
+To copy the text of a finished turn, press and hold the turn, then tap <Ui>Copy</Ui>. <Ui>Fork from here</Ui> is in the same menu, but works only in the Desktop App for now.
+
+Your draft follows the agent session between clients. If you start a message in the Desktop App and then open the same agent session on the phone, the draft is in the composer.
+
+## When a host disconnects
+
+If a host disconnects while you read, the conversation shows the last state that the phone knew, and when. For example, the header shows "Working · as of 11:42". Above the composer, "Reconnecting to lucas-rpi…" has a <Ui>Retry now</Ui> button.
+
+You can still send messages. A message that you send waits, with "Queued · sends when lucas-rpi is back" under it. The phone sends the message when the host connects again.
+
+If the phone cannot reach any host, Home shows "Can't reach your hosts" with the host's own error and a <Ui>See hosts</Ui> button. Polaris continues to try to connect.
+
+## Hosts
+
+To open Hosts, open Settings and tap <Ui>Hosts</Ui>, or tap the hosts pill on Home. Hosts lists each host with its connection state, round-trip time and route, for example "via Polaris Relay". The list has two groups:
+
+- **Needs a look:** hosts that are reconnecting, offline or need attention
+- **Connected:** hosts that work normally
+
+Tap a host to see its details:
+
+- The connection state, and for how long, for example "Connected for 2h"
+- The round-trip time and the route
+- The number of agent sessions
+- The last failure, if there is one
+- A <Ui>Notifications</Ui> switch for notifications from that host
+- <Ui>Unlink this iPhone from</Ui> the host. See [Link your phone](/docs/mobile-link).
+
+You cannot change the route of a host or fix a host from the phone. Use the Desktop App. See [connection states](/docs/connection-states).
+
+## Agent sessions that teammates share with you
+
+When a teammate shares an agent session with you, Home shows a <Ui>Shared with you</Ui> group. The group lists:
+
+- Each new invite, with <Ui>Open</Ui> and <Ui>Decline</Ui>
+- The agent sessions that others share with you, grouped by owner, with your role
+
+To receive invites, add a Polaris account:
+
+<Steps>
+  <Step>Open Settings.</Step>
+  <Step>Under <Ui>Polaris accounts</Ui>, tap <Ui>Add Polaris account</Ui>.</Step>
+  <Step>Choose <Ui>Polaris Cloud</Ui>, or <Ui>Use your own server</Ui> if your team runs one.</Step>
+  <Step>Sign in with GitHub.</Step>
+</Steps>
+
+See [shared sessions](/docs/shared-sessions).
+
+## Related pages
+
+- [Answer from anywhere](/docs/mobile-attention)
+- [Start and steer agent sessions](/docs/mobile-sessions)
+- [Agent session states](/docs/session-states)
