@@ -1,5 +1,5 @@
 /** Session authority and immutable Starter identity (ADR 0119). */
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import { PairingId, SessionId } from "./ids.ts";
 import { Grant } from "./extensions.ts";
 
@@ -8,6 +8,8 @@ export const Starter = Schema.TaggedUnion({
   AgentSession: { sessionId: SessionId },
   Extension: { pairingId: PairingId },
   Cli: {},
+  /** A Remote Agent through a Polaris Gateway (ADR 0124); read as `User` without `actor.remote-agent`. */
+  RemoteAgent: { clientId: Schema.String, name: Schema.String },
 });
 
 export type Starter = typeof Starter.Type;
@@ -36,3 +38,11 @@ export const GrantApproval = Schema.Struct({
 });
 
 export const GrantScope = Schema.Literals(["session", "workspace"]);
+
+const USER_STARTER = Starter.cases.User.make({});
+
+/** The Starter as a Client with `capabilities` decodes it: a Remote Agent is `User` without `actor.remote-agent`. */
+export const starterFor = (starter: Starter, capabilities: ReadonlyArray<string>): Starter =>
+  Predicate.isTagged(starter, "RemoteAgent") && !capabilities.includes("actor.remote-agent")
+    ? USER_STARTER
+    : starter;

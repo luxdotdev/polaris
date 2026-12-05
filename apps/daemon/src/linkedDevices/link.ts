@@ -49,6 +49,8 @@ export type Admission =
   | { readonly kind: "link"; readonly complete: () => void }
   /** A peer that is no Linked Device: a Teammate's device (`RelayGuests`). */
   | { readonly kind: "guest"; readonly guestId: string }
+  /** The Polaris Gateway's Host link while Remote Agents are on (`GatewayPeer`). */
+  | { readonly kind: "gateway" }
   | null;
 
 export interface RelayLinkOptions {
@@ -63,6 +65,8 @@ export interface RelayLinkOptions {
   readonly serve: (session: DeviceSession, deviceId: string) => void;
   /** A guest's new session; without it a guest's session is ended. */
   readonly serveGuest?: ((session: DeviceSession, guestId: string) => void) | undefined;
+  /** The gateway's new session; without it a gateway's session is ended. */
+  readonly serveGateway?: ((session: DeviceSession) => void) | undefined;
   /** A device's session ended, whoever ended it. */
   readonly ended?: (session: DeviceSession) => void;
   readonly onConnectedChange: (connected: boolean) => void;
@@ -320,7 +324,7 @@ export class RelayLink {
     replied.catch(() => undefined);
 
     // A new session replaces the one in its slot; a guest's other identities keep theirs.
-    const slot = admitted.kind === "device" ? "device" : `guest ${admitted.guestId}`;
+    const slot = admitted.kind === "guest" ? `guest ${admitted.guestId}` : admitted.kind;
     this.sessions.get(source)?.get(slot)?.end();
 
     const session = new DeviceSession(source, accepted.session, {
@@ -340,6 +344,8 @@ export class RelayLink {
     this.sessions.set(source, held);
 
     if (admitted.kind === "device") this.options.serve(session, admitted.deviceId);
+    else if (admitted.kind === "gateway")
+      (this.options.serveGateway ?? ((open: DeviceSession) => open.end()))(session);
     else if (this.options.serveGuest === undefined) session.end();
     else this.options.serveGuest(session, admitted.guestId);
   }

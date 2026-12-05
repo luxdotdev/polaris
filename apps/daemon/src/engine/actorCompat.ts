@@ -5,6 +5,10 @@
 import {
   type Actor,
   actorFor,
+  type AgentSession,
+  SessionSummary,
+  type Starter,
+  starterFor,
   type Capability,
   type Comment,
   DomainEvent,
@@ -16,11 +20,20 @@ import {
   TurnDetail,
   TurnPage,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
 import { patchComment } from "../store/comments.ts";
-import { patchQueuedTurn, patchTurn } from "../store/patch.ts";
+import { patchQueuedTurn, patchSession, patchTurn } from "../store/patch.ts";
 
-type Rewrite = (actor: Actor) => Actor;
+interface Rewrite {
+  (actor: Actor): Actor;
+  readonly starter: (starter: Starter) => Starter;
+}
+
+/** `session` with its Starter rewritten; the same value when it doesn't change. */
+const sessionFor = (session: AgentSession, rewrite: Rewrite): AgentSession => {
+  const starter = rewrite.starter(session.starter);
+
+  return starter === session.starter ? session : patchSession(session, { starter });
+};
 
 const commentFor = (comment: Comment, rewrite: Rewrite): Comment => {
   const author = rewrite(comment.author);
@@ -58,10 +71,19 @@ const eventFor = (event: DomainEvent, rewrite: Rewrite): DomainEvent => {
   return DomainEvent.matchOrElse(
     event,
     {
-      SessionCreated: (e) =>
-        same(e.actor) || e.actor == null
+      SessionCreated: (e) => {
+        const session = sessionFor(e.session, rewrite);
+        const starter = rewrite.starter(e.starter);
+
+        return (same(e.actor) || e.actor == null) && session === e.session && starter === e.starter
           ? e
-          : DomainEvent.cases.SessionCreated.make({ ...e, actor: rewrite(e.actor) }),
+          : DomainEvent.cases.SessionCreated.make({
+              ...e,
+              session,
+              starter,
+              actor: e.actor == null ? e.actor : rewrite(e.actor),
+            });
+      },
       TurnStarted: (e) => {
         const turn = turnFor(e.turn, rewrite);
 
@@ -131,12 +153,14 @@ const envelopeFor = (envelope: EventEnvelope, rewrite: Rewrite): EventEnvelope =
 
 /** Whether a Client with `capabilities` decodes every Actor variant. */
 const decodesEveryActor = (capabilities: ReadonlyArray<Capability>) =>
-  capabilities.includes("actor.linked-device") && capabilities.includes("actor.teammate");
+  capabilities.includes("actor.linked-device") &&
+  capabilities.includes("actor.teammate") &&
+  capabilities.includes("actor.remote-agent");
 
-const rewriteFor =
-  (capabilities: ReadonlyArray<Capability>): Rewrite =>
-  (actor) =>
-    actorFor(actor, capabilities);
+const rewriteFor = (capabilities: ReadonlyArray<Capability>): Rewrite =>
+  Object.assign((actor: Actor) => actorFor(actor, capabilities), {
+    starter: (starter: Starter) => starterFor(starter, capabilities),
+  });
 
 /** Identity (null) for Clients that decode every Actor. */
 export const actorHostItemsFor = (capabilities: ReadonlyArray<Capability>) => {
@@ -144,9 +168,30 @@ export const actorHostItemsFor = (capabilities: ReadonlyArray<Capability>) => {
   const rewrite = rewriteFor(capabilities);
 
   return (item: HostStreamItem): HostStreamItem =>
-    Predicate.isTagged(item, "Event")
-      ? HostStreamItem.cases.Event.make({ envelope: envelopeFor(item.envelope, rewrite) })
-      : item;
+    HostStreamItem.matchOrElse(
+      item,
+      {
+        Event: (e) =>
+          HostStreamItem.cases.Event.make({ envelope: envelopeFor(e.envelope, rewrite) }),
+        Snapshot: (s) =>
+          HostStreamItem.cases.Snapshot.make({
+            ...s,
+            sessions: s.sessions.map((summary) => {
+              const session = sessionFor(summary.session, rewrite);
+
+              return session === summary.session
+                ? summary
+                : new SessionSummary({
+                    session,
+                    pendingApprovals: summary.pendingApprovals,
+                    lastTurnPreview: summary.lastTurnPreview,
+                    subagents: summary.subagents,
+                  });
+            }),
+          }),
+      },
+      () => item
+    );
 };
 
 /** Identity (null) for Clients that decode every Actor: a `session.turns` page's Turn authors. */
@@ -176,6 +221,7 @@ export const actorSessionItemsFor = (capabilities: ReadonlyArray<Capability>) =>
         Snapshot: (s) =>
           SessionStreamItem.cases.Snapshot.make({
             ...s,
+            session: sessionFor(s.session, rewrite),
             turns: s.turns.map((detail) => detailFor(detail, rewrite)),
             comments: s.comments.map((comment) => commentFor(comment, rewrite)),
             queuedTurns: s.queuedTurns.map((queued) => queuedFor(queued, rewrite)),

@@ -163,8 +163,8 @@ Next: session {host: "studio", session: "a1b2c3d4", wait: 45} holds until it fin
 
 Description, as served: *Read an agent session on one of the user's hosts: its state and the
 end of its transcript. With wait (up to 45 seconds) the call holds until the session stops
-working. With reply it first sends the session a new turn; replying to a session you did not
-start asks the user for approval. You can never answer an approval yourself.*
+working. With reply it first sends the session a new turn; you can reply only to sessions you
+started. You can never answer an approval yourself.*
 
 Annotations: `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: true`. Reading
 needs `read`; `reply` needs `turn`. Input (`SessionToolInput`):
@@ -206,17 +206,15 @@ Next: session {session: "a1b2c3d4", reply: "…"} sends it more work.
 | Dormant | `… is Dormant (idle 3 d); a reply wakes it.` | `reply`. |
 | Archived | `… is archived.` | Read only; delegate new work. |
 
-A `reply` to a session this Remote Agent did not start is held for an Approval (allow once
-only; ADR 0119). The call waits for the user up to `wait` seconds, then answers, without
-`isError`:
+A `reply` to a session this Remote Agent did not start is refused in v1, and nothing is sent:
 
 ```
-Waiting for the user to approve your reply to 5c4d3e2f on studio (started by someone else). Nothing was sent yet.
-Next: call session again with the same reply and requestId after they answer.
+5c4d3e2f was not started by you; only the user can send it a turn
+Fix: Delegate a new session, or ask the user to send it.
 ```
 
-`structuredContent`: `{host, session, pending}`; `pending: true` only for that held reply. The
-card stays open; a retry reuses it, and a call after approval sends the Turn.
+An Approval for it needs a Turn-less Approval in the Agent Session machine (ENG-1192); until
+then `structuredContent.pending` is always `false`.
 
 ### Errors
 
@@ -242,7 +240,7 @@ Every error is `{code, message, fix}`. Messages below are shown with example nam
 | `E-SESSION-BUSY` | Host | `a1b2c3d4 is Working; a reply would interrupt nothing and was not sent` | `Call session with wait: 45, then reply once it is Idle.` |
 | `E-NEEDS-USER` | Host | `a1b2c3d4 is waiting for the user's approval; a reply cannot answer it` | `Tell the user to answer in Polaris, then call again.` |
 | `E-SESSION-CLOSED` | Host | `a1b2c3d4 is archived` (or `open in the user's terminal`) | `Delegate new work instead.` |
-| `E-DENIED` | Host | `The user declined your reply to 5c4d3e2f` | `Do not retry; ask the user what they want.` |
+| `E-NOT-GRANTED` | Host | `5c4d3e2f was not started by you; only the user can send it a turn` | `Delegate a new session, or ask the user to send it.` |
 | `E-RATE` | gateway | `Over 60 calls a minute` | `Wait 20 s and call again.` |
 | `E-GATEWAY` | gateway | `Polaris could not reach its relay` | `Call again in a minute.` |
 
@@ -353,8 +351,9 @@ and changeable after (`remoteAgents.setGrant`). The default is all three
 | `start` | `delegate` | `E-NOT-GRANTED` |
 | `turn` | `session` with `reply` to a session whose Starter is this same Remote Agent (same `clientId`) | `E-NOT-GRANTED` |
 
-- A `reply` to **any other** session (the user's, another Remote Agent's, an Extension's)
-  raises an Approval in that session, each time, allow once only: never remembered.
+- A `reply` to **any other** session (the user's, another Remote Agent's, an Extension's) is
+  refused with `E-NOT-GRANTED` in v1. Holding it for an Approval, allow once only, waits on a
+  Turn-less Approval in the Agent Session machine (ENG-1192).
 - **Never grantable**: answering Approvals, secrets and Secret Requests, settings and Host
   Settings, Comments, voice, new authority (pairing, linking, Shares, routes), terminals,
   files, git. They stay user-only (ADR 0100, 0114); no tool reaches them.

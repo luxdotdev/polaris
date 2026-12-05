@@ -50,6 +50,7 @@ const target = { device: {}, registration: {} } as PushTarget;
 const relay = (woken: Array<PushMessage>) =>
   RelayRoute.of({
     status: unused,
+    linkInfo: unused,
     enable: () => unused,
     setUrl: () => unused,
     disable: unused,

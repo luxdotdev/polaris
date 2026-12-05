@@ -14,6 +14,7 @@ import { Effect, Schedule, Stream } from "effect";
 import { awaitReady, cleanup, connect, createTempDir } from "../daemon.ts";
 import { registerWorkspace, settle, startSession, waitUntil, watchSession } from "../drive.ts";
 import { smallRepo } from "../fixtures.ts";
+import { idleRemoteAgentsOption } from "../idleExtras.ts";
 import { startSampler } from "../sampler.ts";
 import { cpu, type Metric, memory, rss, type Scenario, throughput } from "../types.ts";
 
@@ -84,9 +85,13 @@ export const idle: Scenario = {
             )
           : 0;
 
+      const remoteAgents = yield* idleRemoteAgentsOption;
+
       // Restart onto the same store: the sessions come back Dormant.
       const daemon = yield* ctx.launch({ home });
       yield* awaitReady(daemon);
+
+      yield* remoteAgents.on(daemon);
       const sampler = yield* ctx.sample(daemon, 500);
       const metrics: Record<string, Metric> = {};
 
@@ -99,6 +104,7 @@ export const idle: Scenario = {
         ...(liveActivities === 0
           ? []
           : [`${liveActivities} Live Activity registered (Relay route off); no work`]),
+        ...remoteAgents.notes,
       ];
 
       yield* Effect.scoped(

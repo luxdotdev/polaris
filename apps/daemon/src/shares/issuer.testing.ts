@@ -62,6 +62,11 @@ interface Invite {
   readonly waiters: Set<() => void>;
 }
 
+/** A JWT's claims as a test writes them; an undefined claim is left out. */
+export type JwtClaims = Readonly<
+  Record<string, string | number | ReadonlyArray<string> | undefined>
+>;
+
 export interface FakeIssuer {
   /** The issuer URL: `https://accounts.test` in process, the loopback origin over HTTP. */
   readonly issuer: string;
@@ -80,6 +85,11 @@ export interface FakeIssuer {
     personId: string,
     noiseKey: string,
     options?: StatementOptions
+  ) => Promise<string>;
+  /** Any JWT with `claims`, as this issuer signs (or, `forged`, as an outsider would). */
+  readonly jwt: (
+    claims: JwtClaims,
+    header?: { readonly typ?: string; readonly alg?: string; readonly forged?: boolean }
   ) => Promise<string>;
   /** Whether a Host ended the Invite's capability (`DELETE`). */
   readonly revoked: (inviteId: string) => boolean;
@@ -124,6 +134,24 @@ export const startFakeIssuer = async (
     };
 
     const signed = `${b64(JSON.stringify({ alg: given.alg ?? "EdDSA", kid: by.kid }))}.${b64(JSON.stringify(claims))}`;
+
+    const signature = await crypto.subtle.sign(
+      { name: "Ed25519" },
+      by.keys.privateKey,
+      new TextEncoder().encode(signed)
+    );
+
+    return `${signed}.${b64(new Uint8Array(signature))}`;
+  };
+
+  const jwt = async (
+    claims: JwtClaims,
+    header: { readonly typ?: string; readonly alg?: string; readonly forged?: boolean } = {}
+  ) => {
+    const by = header.forged === true ? outsider : signer;
+    const typ = header.typ === undefined ? {} : { typ: header.typ };
+
+    const signed = `${b64(JSON.stringify({ alg: header.alg ?? "EdDSA", kid: by.kid, ...typ }))}.${b64(JSON.stringify(claims))}`;
 
     const signature = await crypto.subtle.sign(
       { name: "Ed25519" },
@@ -240,6 +268,7 @@ export const startFakeIssuer = async (
       [...invite.waiters].forEach((wake) => wake());
     },
     statement,
+    jwt,
     revoked: (inviteId) => invites.get(inviteId)?.revoked ?? false,
     rotate: async () => {
       signer = await makeSigner(`k${Date.now()}`);

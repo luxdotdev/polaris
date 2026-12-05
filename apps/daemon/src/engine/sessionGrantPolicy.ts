@@ -1,6 +1,7 @@
 /** Session Grants and Starter accounting, decided against the committed model (ADR 0119). */
 import {
   accessFor,
+  type Actor,
   type Command,
   type DomainEvent,
   type GrantKind,
@@ -240,4 +241,33 @@ export const startLimitRefusal = (
   return ids.some((id) => runningStartedBy(model, id) > limit)
     ? "Stop sessions before lowering the start limit below the number already running."
     : null;
+};
+
+/**
+ * What a Remote Agent may decide (ADR 0124): start a session as its own Starter, and send a
+ * Turn to a session it started. Anything else is the user's; a reply to another's session
+ * needs the user until a Turn-less Approval exists (ENG-1192).
+ */
+export const remoteAgentRefusal = (
+  model: ReadModel,
+  command: Command,
+  actor: Actor,
+  starter: Starter | undefined
+): string | null => {
+  if (!Predicate.isTagged(actor, "RemoteAgent")) return null;
+
+  if (Predicate.isTagged(command, "StartSession"))
+    return Predicate.isTagged(starter, "RemoteAgent") && starter.clientId === actor.clientId
+      ? null
+      : "A Remote Agent starts sessions only as their Starter.";
+
+  if (Predicate.isTagged(command, "SendTurn")) {
+    const target = model.sessions.get(command.sessionId)?.session.starter;
+
+    return Predicate.isTagged(target, "RemoteAgent") && target.clientId === actor.clientId
+      ? null
+      : "A Remote Agent sends Turns only to sessions it started; only the user can send this one.";
+  }
+
+  return "Only the user can do this; Remote Agents start sessions and reply to their own.";
 };
