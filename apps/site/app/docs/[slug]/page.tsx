@@ -2,6 +2,7 @@ import type { MDXModule } from "mdx/types";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DocsMobileBar } from "../../../components/docs/mobile-bar";
+import { PageActions } from "../../../components/docs/page-actions";
 import { OnThisPage } from "../../../components/docs/on-this-page";
 import { docPages, findDoc } from "../../../components/docs/pages";
 import { DocsSidebar } from "../../../components/docs/sidebar";
@@ -73,12 +74,15 @@ export default async function DocPage({ params }: Params) {
           <DocsSidebar />
         </aside>
         <main className="max-w-[720px] min-w-0 grow pt-8 pb-24 lg:pt-12">
-          <p className="text-site-kicker hidden gap-2 text-[13px] leading-[18px] lg:flex">
-            <span>{doc.group}</span>
-            <span aria-hidden="true">/</span>
-            <span className="text-site-link">{doc.page.title}</span>
-          </p>
-          <header className="flex flex-col gap-3.5 lg:mt-6">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-site-kicker hidden gap-2 text-[13px] leading-[18px] lg:flex">
+              <span>{doc.group}</span>
+              <span aria-hidden="true">/</span>
+              <span className="text-site-link">{doc.page.title}</span>
+            </p>
+            <PageActions slug={slug} title={doc.page.title} />
+          </div>
+          <header className="mt-5 flex flex-col gap-3.5 lg:mt-6">
             <h1 className="text-text-strong text-[34px] leading-10 tracking-[-0.02em] text-balance lg:text-[44px] lg:leading-[50px]">
               {doc.page.title}
             </h1>
