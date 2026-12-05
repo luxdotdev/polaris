@@ -1,1 +1,176 @@
-This page is being written.
+import { FixCheck } from "../../components/docs/diagrams/fix-check";
+import { PairedSweeps } from "../../components/docs/diagrams/paired-sweeps";
+import { VulnerabilitiesView } from "../../components/docs/diagrams/vulnerabilities-view";
+import { VulnerabilityStatus } from "../../components/docs/diagrams/vulnerability-status";
+
+When an agent looks for security flaws in your code, its notes usually end up in a markdown file. The next agent can't tell which flaws are still there, which were fixed, or who checked the fix. In Polaris, an agent checks your code in a sweep, and every flaw it finds becomes a vulnerability: a record in the workspace, with its evidence, that outlives the agent session. A fix counts only when a different agent no longer finds the flaw.
+
+## What a sweep is
+
+A sweep is one agent's security pass over one part of a workspace, for example "the auth routes" or `apps/api`. The agent starts the sweep, records each flaw it finds, and finishes with its coverage:
+
+- **Checked, found nothing**: the parts it checked and found clean.
+- **Not checked**: the parts in scope it didn't get to.
+
+The next sweep reads the coverage, so it knows where to look. When a sweep starts, it also gets the workspace's open vulnerabilities, so the agent re-checks them instead of recording them twice.
+
+Each vulnerability has evidence of one of two kinds:
+
+<Terms>
+  <Term name="Proved">Something shows the flaw happening: a failing test, a command and its output, or part of a transcript.</Term>
+  <Term name="Reasoned">The agent argues the flaw from the code alone. A failing test or a reproduction would make it Proved.</Term>
+</Terms>
+
+Each vulnerability also has a severity: Critical, High, Medium or Low, the same names as in [Review](/docs/review). It is weighed by who can reach the flaw. Critical means that anyone can take control without signing in, and Low means a hardening gap.
+
+## Start a sweep
+
+<Steps>
+  <Step>Open the Vulnerabilities view and select the workspace.</Step>
+  <Step>Choose <Ui>Start a sweep</Ui> in the header.</Step>
+  <Step>Under <Ui>What to sweep</Ui>, name the part. Leave it empty to sweep the whole workspace.</Step>
+  <Step>Pick the harness and model to run it. The list holds the ones this workspace's agent sessions already use. The default is one other than the last sweep's, so its re-check can confirm a fix that the last sweep's runner made.</Step>
+  <Step>Choose <Ui>Start a sweep</Ui>. Polaris starts a new agent session in the workspace directory with the sweep prompt. The sweep shows under Sweeps once it starts.</Step>
+</Steps>
+
+You can also ask any agent session to sweep, for example "run a security sweep of the upload routes". Agents in any session can record a vulnerability.
+
+## The Vulnerabilities view
+
+Vulnerabilities shows one workspace's vulnerabilities and sweeps, on every branch. It is part of the **Security** and **All-in** view presets: press <Kbd>⌘4</Kbd> under Security, or <Kbd>⌘7</Kbd> under All-in. To add it to another preset, use **Settings → Views**. When it is hidden, open it from the command palette with "Go to Vulnerabilities".
+
+<VulnerabilitiesView />
+
+The sidebar has a switch between **Vulnerabilities** and **Sweeps**, a filter, and facets.
+
+### The list
+
+The list ranks vulnerabilities by severity, then by evidence: Proved before Reasoned. Each row shows the severity, the title, the first location, the evidence, and the sweeps that found it, for example `S2 + S5`. Filter by **Status**, **Evidence**, **Severity** and **Sweep** in the sidebar, or type part of a title or path. The list starts on Open, and says how many the status filter hides, with <Ui>Show all</Ui>.
+
+Under **Fixed**, a second group, "Fix recorded · waiting for another model", lists the open vulnerabilities that have a fix that no later sweep has confirmed yet.
+
+### The detail
+
+Select a row to open the vulnerability:
+
+- **Title and description**, with the severity, the evidence, the status and the ID, for example `V-7`.
+- <Ui>Open the fix session</Ui>, when an agent recorded a fix, and <Ui>Dismiss</Ui>.
+- **Evidence**: the failing test, the reproduction, or the transcript. Reasoned evidence shows the attack scenario.
+- **Locations**: each file and line. Select one to open it in Edit.
+- **Found by**: each sweep that found it, with its harness, model and the severity it gave. When sweeps disagree, the detail says so, for example "The sweeps disagree: S2 rated it High, S5 rated it Critical. It shows the highest, Critical."
+- **Fix**: the session that fixed it, its branch and commit, and what still has to happen: "It becomes Fixed only once a later sweep, on a harness or model other than codex · gpt-6.1, no longer finds it."
+- **History**, once it is Fixed or Dismissed: who found it, each fix, and each later sweep that no longer found it, with whether that re-check counted and why.
+
+### The Sweeps tab
+
+The Sweeps tab lists every sweep, newest first. Filter by **State** (Running or Done) and **Model**. Select a sweep to see:
+
+- Its scope, its harness and model, and <Ui>Open session</Ui>.
+- **Coverage**: a bar of the parts it checked and found nothing, checked and found, and didn't check.
+- **Found**: each vulnerability, with the severity this sweep gave it.
+- **Not checked** and **Checked, found nothing**: the paths.
+
+The sidebar's **No sweep has checked** lists the parts that a sweep didn't check and no later sweep did. <Ui>Sweep what's unchecked</Ui> starts a sweep of exactly those parts.
+
+## Status: Open, Fixed, Dismissed
+
+Each vulnerability has one of three statuses. The daemon decides every change.
+
+<VulnerabilityStatus />
+
+- **Open**: the flaw stands. Every new vulnerability starts Open.
+- **Fixed**: only a later sweep sets it, when it no longer finds the flaw. That sweep must have started after the fix was recorded, and it must run on a different harness, or on the same harness with a model that is known to be different. An agent that fixes a flaw records the fix, but the vulnerability stays Open until then.
+- **Dismissed**: only you dismiss, with a reason: False positive, Won't fix, Used in tests, or Mitigated. An agent can only propose a dismissal. The proposal shows on the vulnerability, for example "S3 proposes dismissing it as Used in tests", with <Ui>Dismiss as Used in tests</Ui> and <Ui>Another reason</Ui>.
+
+A few more rules:
+
+- **Severity is the highest any sweep gave.** Each sweep keeps the severity it gave, and the vulnerability shows the highest. A later sweep or a merge never lowers it.
+- **You reopen a Dismissed vulnerability.** A sweep that finds it again is credited, but it stays Dismissed.
+- **A Fixed vulnerability reopens only from a sweep.** If a sweep that started after the confirming sweep finds it again, it is Open again: the fix didn't hold. You can't reopen a Fixed one by hand.
+
+### When a re-check counts
+
+Pick the harness and model of the fix and of the later sweep:
+
+<FixCheck />
+
+Polaris fails closed when it can't tell two models apart. An unknown model never counts as different:
+
+- A session set to the harness's default model, or to `auto`, has an unknown model.
+- An alias without a version, such as `opus`, may name the same model as a versioned one.
+- A dated build, such as `claude-opus-5-5-20261101`, is the same model as `claude-opus-5-5`.
+
+<Callout kind="note" title="Confirm a Claude Code fix from another harness">
+  Claude Code sessions are usually set to an alias, so today a fix made in Claude Code is confirmed by a sweep on another harness, such as Codex.
+</Callout>
+
+## What an agent's work looks like in the conversation
+
+Each vulnerability tool leaves a card in the agent's conversation. The card reads what Polaris decided, not the agent's own text:
+
+| Tool | Card |
+| --- | --- |
+| `sweep_start` | "Started sweep" and the scope. It opens to the open vulnerabilities to re-check. |
+| `vulnerability_record` | "Recorded V-12", the severity, Proved or Reasoned, and the title. When the flaw was known, the card says so: already recorded, fix didn't hold, stays fixed, or stays dismissed. |
+| `vulnerability_update` | "Recorded a fix for V-9 · open until confirmed", "Proposed dismissing V-9 · False positive · you decide", "Merged V-9 into V-4", or "Updated V-9" and what it added. |
+| `sweep_finish` | "Finished sweep", how many parts it checked and didn't check. It opens to each vulnerability it no longer finds: fixed, confirmed by this sweep, or stays open. |
+| `vulnerabilities` | "Read vulnerabilities" and the filter, opening to the ranked list. |
+
+<Ui>Open in Vulnerabilities</Ui> on a card opens the record in the view. <Ui>Show raw</Ui> shows the tool's input and answer.
+
+## Import SARIF and Codex Security results
+
+An agent can import a scanner's report with the `vulnerabilities_import` tool. Ask it, for example "import the Semgrep results in `out/semgrep.sarif`". It reads:
+
+- **SARIF 2.1.0** from any tool, such as Semgrep or CodeQL. Each failing result becomes a vulnerability, with its location, its CWE and its rule's text. The severity comes from the result's `security-severity` (9.0 and up is Critical, 7.0 High, 4.0 Medium, lower is Low), else the tool's severity word, else the level (`error` is High, `warning` Medium, `note` Low).
+- **Codex Security**: a `findings.json`, or a scan directory. In a directory, Polaris reads `findings.json`, else `exports/results.sarif`. The scan's `coverage.json` becomes the sweep's coverage.
+
+The report must be in the workspace, in the agent's working directory, or in the Codex Security scans. Polaris doesn't follow a symlink to it.
+
+An import becomes one finished sweep:
+
+- A result that matches a recorded vulnerability credits it instead of adding a second record. A match reopens a Fixed vulnerability, as any sweep does.
+- Importing the same report again changes nothing.
+- A suppression in the report becomes a dismissal proposal. You decide.
+- **An imported sweep never confirms a fix.** A pattern matcher can stop flagging code that was only reshaped to avoid the pattern, and a Codex Security report doesn't name the harness it ran on. Neither is the independent check that Fixed needs. So a scanner that no longer reports a flaw leaves it Open.
+
+### Import limits
+
+Polaris refuses a report whole when it is too large or malformed, and the refusal names the field. Nothing is cut short.
+
+| Limit | Value |
+| --- | --- |
+| One file | 32 MiB |
+| Results in a report | 5,000 |
+| Vulnerabilities from one import | 1,000 |
+| Locations in one result | 20 |
+| Coverage entries | 200 |
+| Fingerprints in one result | 16, of at most 256 characters each |
+| Tool name, version or category | 128 characters |
+| The workspace's whole list | 8 MiB, counting the records already there |
+
+## Paired sweeps in a constellation
+
+One sweep can miss a flaw that another model would find. In a [constellation](/docs/constellations), the lead can declare a review task with paired sweeps: two to eight pairs sweep the same scope, each on its own harness and model. Each pair is a worker task under the review task, in its own worktree.
+
+The pairs sweep independently. While the review task runs, a pair doesn't see what only the other pairs found: their records, their credits and severities, their claims, or their sessions. The pairs can't message each other. When the same flaw is found by two pairs, it is still one record, credited to both.
+
+When every pair's claim is accepted, the review settles and the hold lifts. You and the lead see everything all the time. The lead's status then compares the pairs: what every pair found, what only one pair found, and where they gave different severities.
+
+<PairedSweeps />
+
+If the lead gave each pair a different part of the scope, a flaw that only one pair found is expected, not a disagreement.
+
+## Limits
+
+- You can't record a vulnerability by hand yet. A vulnerability enters through an agent's sweep or an import.
+- The Desktop App has no import button. Ask an agent to import a report.
+- A sweep keeps the model that its session had when the sweep started, even if you change the session's model while it runs.
+- Paired sweeps hold back what the daemon serves an agent, not the disk. A worker with a shell could read another pair's worktree. Its brief tells it to stay out.
+
+## Related pages
+
+- [Security work](/docs/security)
+- [Constellations](/docs/constellations)
+- [Review changes](/docs/review)
+- [What your agent can do in Polaris](/docs/agent-tools)
