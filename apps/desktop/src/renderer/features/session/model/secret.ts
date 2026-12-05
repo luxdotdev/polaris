@@ -2,7 +2,13 @@
  * A Secret Request (ADR 0089) as the Desktop App shows it: never approved, only answered with a
  * value on `secret.provide` or declined. Pure, so it is tested.
  */
-import { ApprovalRequest, RequestId, SECRET_MAX_BYTES } from "@polaris/protocol";
+import {
+  ApprovalRequest,
+  RequestId,
+  SECRET_MAX_BYTES,
+  type SubagentId,
+  type TurnItem,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
 import type { SecretOutcome, SettledSecret, TurnView } from "../../../store/sessionModel.ts";
@@ -78,29 +84,36 @@ export const secretLine = (label: string) => `Asking for a secret · ${label}`;
 /** A Secret Request known only from its call's reply: `tool:` and the call's id. */
 const TOOL_PREFIX = "tool:";
 
-/** A finished `request_secret` call and how Polaris's reply says it ended. */
+/** A finished `request_secret` call, whose Subagent made it, and how Polaris's reply says it ended. */
 interface FinishedCall {
   readonly id: string;
+  readonly subagentId: SubagentId | null;
   readonly label: string;
   readonly outcome: SecretOutcome;
   readonly startedAt: string | null;
 }
 
+const finishedIn = (items: ReadonlyArray<TurnItem>, subagentId: SubagentId | null) =>
+  items.flatMap((item): Array<FinishedCall> => {
+    const ending = Predicate.isTagged(item, "ToolCall") ? secretEnding(item) : null;
+
+    return ending === null
+      ? []
+      : [{ id: item.id, subagentId, ...ending, startedAt: item.startedAt }];
+  });
+
 const finished = new WeakMap<TurnView, ReadonlyArray<FinishedCall>>();
 
-/** A Turn's finished calls that asked, in order; cached per Turn view. */
+/** A Turn's finished calls that asked, its own then its Subagents'; cached per Turn view. */
 const finishedCalls = (view: TurnView): ReadonlyArray<FinishedCall> => {
   const hit = finished.get(view);
 
   if (hit !== undefined) return hit;
 
-  const calls = view.items.flatMap((item): Array<FinishedCall> => {
-    const ending = Predicate.isTagged(item, "ToolCall") ? secretEnding(item) : null;
-
-    return ending === null
-      ? []
-      : [{ id: item.id, label: ending.label, outcome: ending.outcome, startedAt: item.startedAt }];
-  });
+  const calls = [
+    ...finishedIn(view.items, null),
+    ...view.subagents.flatMap(({ subagent, items }) => finishedIn(items, subagent.id)),
+  ];
 
   finished.set(view, calls);
 
@@ -118,6 +131,7 @@ const toolCard = ({ turn }: TurnView, call: FinishedCall): SettledSecret => ({
     options: [],
     questions: [],
     callId: call.id,
+    subagentId: call.subagentId,
     openedAt: call.startedAt ?? turn.startedAt,
   }),
   outcome: call.outcome,
@@ -130,13 +144,10 @@ export interface SecretPlaces {
   readonly anchors: ReadonlyMap<string, string>;
 }
 
-const labelKey = (turnId: string, label: string) => `${turnId}\u0000${label}`;
-
 /**
  * Each Secret Request's place, from the call its Daemon names (ENG-1141): after that call, or a
- * Subagent's after its card. One naming none (a Daemon before ENG-1141) closes its Turn. A call's
- * reply makes the card of a request this feed never saw, unless a request names that call (or,
- * naming none, shares its label in that Turn).
+ * Subagent's after its card; one naming none closes its Turn. A finished call no request names
+ * makes the card of a request this feed never saw.
  */
 export const secretPlaces = (
   views: ReadonlyArray<TurnView>,
@@ -144,31 +155,16 @@ export const secretPlaces = (
   pending: ReadonlyArray<ApprovalRequest>
 ): SecretPlaces => {
   const known = [...seen.map(({ request }) => request), ...pending];
-  const named = new Set<string>();
-  const unnamed = new Set<string>();
-  const anchors = new Map<string, string>();
-
-  for (const request of known) {
-    const { callId, subagentId } = request;
-
-    if (callId == null) {
-      unnamed.add(labelKey(request.turnId, request.title));
-      continue;
-    }
-
-    named.add(callId);
-    anchors.set(request.id, subagentId ?? callId);
-  }
+  const named = new Set(known.flatMap(({ callId }) => (callId == null ? [] : [callId])));
 
   const replies = views.flatMap((view) =>
-    finishedCalls(view).flatMap((call) =>
-      named.has(call.id) || unnamed.has(labelKey(view.turn.id, call.label))
-        ? []
-        : [toolCard(view, call)]
-    )
+    finishedCalls(view).flatMap((call) => (named.has(call.id) ? [] : [toolCard(view, call)]))
   );
 
-  for (const { request } of replies) anchors.set(request.id, request.callId ?? "");
+  const anchors = new Map<string, string>();
+
+  for (const { id, callId, subagentId } of [...known, ...replies.map((r) => r.request)])
+    if (callId != null) anchors.set(id, subagentId ?? callId);
 
   return { settled: [...seen, ...replies], anchors };
 };

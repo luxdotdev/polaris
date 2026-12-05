@@ -21,7 +21,12 @@ export interface SecretRequestInput {
   readonly timeoutMs: number;
   /** The call that asks: the id its Harness gave (Claude Code's `claudecode/toolUseId`), and
    * its arguments, to find it among the session's running items when there's no id. */
-  readonly call: { readonly id: string | null; readonly arguments: Schema.Json };
+  readonly call: {
+    readonly id: string | null;
+    readonly arguments: Schema.Json;
+    /** OpenCode's calling session (`ai.opencode/sessionID`): its MCP calls name no call id. */
+    readonly caller: string | null;
+  };
 }
 
 export const TIMED_OUT = "The request timed out";

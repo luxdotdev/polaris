@@ -8,10 +8,12 @@ import type { Progress } from "./runtime.ts";
 
 type ToolCall = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
-/** What the MCP call says about itself: the Harness's id for it, when it gives one. */
+/** What the MCP call says about itself: its Harness's id for it, or (OpenCode) the caller. */
 export interface AskingCall {
   readonly id: string | null;
   readonly arguments: Schema.Json;
+  /** OpenCode's calling session: the Turn's own or a Subagent's (`ai.opencode/sessionID`). */
+  readonly caller: string | null;
 }
 
 export interface SecretCall {
@@ -38,50 +40,74 @@ const canonical = (value: Schema.Json): string => {
   return `{${fields.map(([key, field]) => `${JSON.stringify(key)}:${canonical(field)}`).join(",")}}`;
 };
 
+/** The first `request_secret` call with these exact arguments not yet taken (Codex, ACP). */
+const byArguments = (
+  items: ReadonlyArray<Progress>,
+  args: Schema.Json,
+  taken: ReadonlySet<string>
+) => {
+  const wanted = canonical(args);
+
+  return items.find(
+    ({ item }) =>
+      Predicate.isTagged(item, "ToolCall") &&
+      !taken.has(item.id) &&
+      asksForSecret(item) &&
+      Option.exists(decodeJson(item.input), (input) => canonical(input) === wanted)
+  );
+};
+
 /**
- * The running call that asks: the one with the Harness's id, else the first `request_secret` call
- * with these exact arguments that no other open request has taken.
+ * OpenCode calls MCP tools from code its `execute` call runs, so the card goes with the latest
+ * running `execute` of the caller: a Subagent (its session id) or the Turn itself.
  */
+const byCaller = (items: ReadonlyArray<Progress>, caller: string) => {
+  const scope = items.some(({ subagentId }) => subagentId === caller) ? caller : null;
+
+  return items.findLast(
+    ({ item, subagentId }) =>
+      Predicate.isTagged(item, "ToolCall") && item.name === "execute" && subagentId === scope
+  );
+};
+
+/** The running call that asks: by the Harness's id, else by caller (OpenCode), else by arguments. */
 export const findSecretCall = (
   items: ReadonlyMap<string, Progress> | undefined,
   call: AskingCall,
   taken: ReadonlySet<string>
 ): Progress | undefined => {
-  const wanted = canonical(call.arguments);
+  const running = [...(items?.values() ?? [])];
 
-  for (const progress of items?.values() ?? []) {
-    const { item } = progress;
+  if (call.id !== null) return running.find(({ item }) => item.id === call.id);
 
-    if (!Predicate.isTagged(item, "ToolCall") || taken.has(item.id)) continue;
-
-    if (
-      call.id === null
-        ? asksForSecret(item) &&
-          Option.exists(decodeJson(item.input), (input) => canonical(input) === wanted)
-        : item.id === call.id
-    )
-      return progress;
-  }
-
-  return undefined;
+  return call.caller === null
+    ? byArguments(running, call.arguments, taken)
+    : byCaller(running, call.caller);
 };
 
 const STEP_MS = 50;
 
 const STEPS = 40;
 
-/** Waits up to 2 s for the call's item, which a Harness may report just after the MCP call. */
+/**
+ * Waits up to 2 s for the call's item, which a Harness may report just after the MCP call, and
+ * reserves it in `taken` as it finds it, so no other request takes it.
+ */
 export const secretCall = (
   items: () => ReadonlyMap<string, Progress> | undefined,
   call: AskingCall,
-  taken: () => ReadonlySet<string>
+  taken: () => Set<string>
 ): Effect.Effect<SecretCall> => {
   const look = (left: number): Effect.Effect<SecretCall> =>
     Effect.suspend(() => {
-      const found = findSecretCall(items(), call, taken());
+      const reserved = taken();
+      const found = findSecretCall(items(), call, reserved);
 
-      if (found !== undefined)
+      if (found !== undefined) {
+        reserved.add(found.item.id);
+
         return Effect.succeed({ callId: found.item.id, subagentId: found.subagentId });
+      }
 
       return left === 0
         ? Effect.succeed({ callId: call.id, subagentId: null })

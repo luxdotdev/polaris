@@ -95,8 +95,19 @@ const make = (
 ): SecretRequests["Service"] => {
   /** Open requests and the file each one's value goes to. */
   const open = new Map<RequestId, { readonly sessionId: SessionId; readonly path: string }>();
-  /** The call each open request names, so a second request with the same arguments takes another. */
-  const calls = new Map<RequestId, string>();
+  /** Calls each session's requests named, held until their items complete (leave progress). */
+  const reserved = new Map<SessionId, Set<string>>();
+
+  /** The session's reservations, those whose items completed dropped. */
+  const taken = (sessionId: SessionId): Set<string> => {
+    const ids = reserved.get(sessionId) ?? new Set<string>();
+    const running = rt.progress.get(sessionId);
+
+    for (const id of ids) if (running?.has(id) !== true) ids.delete(id);
+    reserved.set(sessionId, ids);
+
+    return ids;
+  };
 
   const pending = (sessionId: SessionId, requestId: RequestId) =>
     Effect.map(
@@ -155,10 +166,9 @@ const make = (
     const asking = yield* secretCall(
       () => rt.progress.get(sessionId),
       input.call,
-      () => new Set(calls.values())
+      () => taken(sessionId)
     );
 
-    if (asking.callId !== null) calls.set(requestId, asking.callId);
     const openedAt = yield* rt.now;
 
     const opened = yield* rt.signal(sessionId, {
@@ -214,12 +224,7 @@ const make = (
           Effect.tap((outcome) =>
             Predicate.isTagged(outcome, "Saved") ? Effect.void : files.discard(path)
           ),
-          Effect.ensuring(
-            Effect.sync(() => {
-              open.delete(requestId);
-              calls.delete(requestId);
-            })
-          )
+          Effect.ensuring(Effect.sync(() => open.delete(requestId)))
         );
       }),
     provide: Effect.fn("SecretRequests.provide")(

@@ -69,9 +69,9 @@ const outcomeText = (outcome: SecretOutcome, seconds: number) =>
       ),
   });
 
-/** The call's id when the Harness names it: Claude Code does, in each call's `_meta`. */
-const toolUseId = (meta: McpCallMeta): string | null =>
-  Option.getOrNull(decodeId(meta["claudecode/toolUseId"]));
+/** A `_meta` field naming the call (Claude Code's `claudecode/toolUseId`) or its caller (OpenCode). */
+const metaId = (meta: McpCallMeta, key: string): string | null =>
+  Option.getOrNull(decodeId(meta[key]));
 
 /** Every binding: a private card on the user's desktop and phone, waited on. */
 export const requestSecretTool = (sessionId: SessionId, sessions: SessionTools) =>
@@ -88,7 +88,11 @@ export const requestSecretTool = (sessionId: SessionId, sessions: SessionTools) 
           reason: input.reason,
           placeholder: input.placeholder ?? null,
           timeoutMs: seconds * 1000,
-          call: { id: toolUseId(meta), arguments: input },
+          call: {
+            id: metaId(meta, "claudecode/toolUseId"),
+            arguments: input,
+            caller: metaId(meta, "ai.opencode/sessionID"),
+          },
         })
         .pipe(
           Effect.mapError(() =>

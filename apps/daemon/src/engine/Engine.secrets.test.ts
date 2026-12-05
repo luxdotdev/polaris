@@ -28,7 +28,7 @@ import {
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { Engine, SecretOutcome } from "./Engine.ts";
+import { Engine, SecretOutcome, type SecretRequestInput } from "./Engine.ts";
 import {
   cid,
   engineLayer,
@@ -93,14 +93,15 @@ const running = (
   sessionId: SessionId,
   id: string,
   input: Schema.Json = ASKED,
-  subagentId: SubagentId | null = null
+  subagentId: SubagentId | null = null,
+  name = "polaris.request_secret"
 ) => {
   const harness = driver.latest(sessionId)!;
 
   const item = TurnItem.cases.ToolCall.make({
     id,
     startedAt: null,
-    name: "polaris.request_secret",
+    name,
     input,
     output: null,
     status: "running",
@@ -118,7 +119,7 @@ const running = (
 /** Starts a Secret Request in the background; resolves with it once it is pending. */
 const askFor = (
   sessionId: SessionId,
-  call: { readonly id: string | null; readonly arguments: Schema.Json },
+  asked: Partial<SecretRequestInput["call"]>,
   timeoutMs = 60_000
 ) =>
   Effect.gen(function* () {
@@ -126,7 +127,12 @@ const askFor = (
     const before = (yield* waitFor(() => true)).sessions.get(sessionId)?.pending.size ?? 0;
 
     const fiber = yield* engine
-      .requestSecret(sessionId, { ...ASKED, placeholder: null, timeoutMs, call })
+      .requestSecret(sessionId, {
+        ...ASKED,
+        placeholder: null,
+        timeoutMs,
+        call: { id: null, arguments: ASKED, caller: null, ...asked },
+      })
       .pipe(Effect.forkScoped);
 
     const model = yield* waitFor((m) => (m.sessions.get(sessionId)?.pending.size ?? 0) > before);
@@ -140,7 +146,7 @@ const ask = (driver: Driver, sessionId: SessionId, timeoutMs = 60_000) =>
   Effect.suspend(() => {
     running(driver, sessionId, `call-${crypto.randomUUID()}`);
 
-    return askFor(sessionId, { id: null, arguments: ASKED }, timeoutMs);
+    return askFor(sessionId, {}, timeoutMs);
   });
 
 const respond = (sessionId: SessionId, requestId: RequestId, decision: ApprovalDecision) =>
@@ -456,8 +462,8 @@ describe("Secret Requests", () => {
           running(driver, S, "other", { label: "GitHub token", reason: "For gh" });
           running(driver, S, "first", { reason: ASKED.reason, label: ASKED.label });
           running(driver, S, "second", ASKED);
-          const one = yield* askFor(S, { id: null, arguments: ASKED });
-          const two = yield* askFor(S, { id: null, arguments: ASKED });
+          const one = yield* askFor(S, {});
+          const two = yield* askFor(S, {});
 
           return [one.request.callId, two.request.callId];
         })
@@ -478,7 +484,7 @@ describe("Secret Requests", () => {
           running(driver, S, "toolu_a", ASKED);
           running(driver, S, "toolu_b", ASKED, subagent);
 
-          return (yield* askFor(S, { id: "toolu_b", arguments: ASKED })).request;
+          return (yield* askFor(S, { id: "toolu_b" })).request;
         })
       );
 
@@ -486,6 +492,53 @@ describe("Secret Requests", () => {
         callId: "toolu_b",
         subagentId: subagent,
       });
+    });
+
+    test("a call stays taken after its request ends, until its item completes", async () => {
+      const { layer, driver } = setup();
+      const S = SessionId.make("secret-call-reserved");
+
+      const named = await run(
+        layer,
+        Effect.gen(function* () {
+          yield* startWorking(S);
+          running(driver, S, "first");
+          const one = yield* askFor(S, {});
+          yield* respond(S, one.requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
+          yield* Fiber.join(one.fiber);
+          running(driver, S, "second");
+
+          return [one.request.callId, (yield* askFor(S, {})).request.callId];
+        })
+      );
+
+      expect(named).toEqual(["first", "second"]);
+    });
+
+    test.each<[string, string, { callId: string; subagentId: SubagentId | null }]>([
+      ["the Turn's own", "ses_main", { callId: "exec-main", subagentId: null }],
+      [
+        "a Subagent's",
+        "ses_child",
+        { callId: "exec-child", subagentId: SubagentId.make("ses_child") },
+      ],
+    ])("OpenCode: %s caller names its running execute call", async (_, caller, expected) => {
+      const { layer, driver } = setup();
+      const S = SessionId.make(`secret-call-opencode-${caller}`);
+
+      const request = await run(
+        layer,
+        Effect.gen(function* () {
+          yield* startWorking(S);
+          running(driver, S, "exec-old", { code: "1" }, null, "execute");
+          running(driver, S, "exec-main", { code: "2" }, null, "execute");
+          running(driver, S, "exec-child", { code: "3" }, SubagentId.make("ses_child"), "execute");
+
+          return (yield* askFor(S, { caller })).request;
+        })
+      );
+
+      expect({ callId: request.callId, subagentId: request.subagentId }).toEqual(expected);
     });
   });
 });
