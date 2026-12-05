@@ -80,6 +80,7 @@ import { Aside, AsideRpcs } from "./aside.ts";
 import { SessionTerminalCommand } from "./sessionTerminal.ts";
 import { Comment } from "./comments.ts";
 import { QueuedTurn } from "./queuedTurns.ts";
+import { RemoteAgentRouteRpcs } from "./remoteAgents.ts";
 import { ShareRpcs } from "./shares.ts";
 import { LinkedDeviceRpcs } from "./linkedDevices.ts";
 import { VoiceRpcs } from "./voice.ts";
@@ -793,7 +794,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(GitWriteRpcs, GitWatchRpcs, GitLogRpcs, CommitMessageRpcs, OriginRpcs)
   .merge(ExtensionRpcs, RemoteAccessRpcs, LinkedDeviceRpcs, VoiceRpcs, RestartRpcs)
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
-  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs)
+  .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs, RemoteAgentRouteRpcs)
   .merge(BrowserStackRpcs, DeveloperModeRpcs, SelfTraceRpcs, SimulatorRpcs, RequestsRpcs)
   .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs, ExposureRpcs, VulnerabilityRpcs);
 

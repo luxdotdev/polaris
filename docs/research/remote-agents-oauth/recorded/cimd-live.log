@@ -1,0 +1,85 @@
+
+== Discovery
+PASS  gateway answers a call without a token with 401 and an RFC 9728 challenge
+      Bearer resource_metadata="http://localhost:PORT/.well-known/oauth-protected-resource/mcp", scope="polaris:remote offline_access"
+PASS  Account Server publishes RFC 8414 metadata at the root well-known path
+      {"issuer":"http://127.0.0.1:PORT","authorization_endpoint":"http://127.0.0.1:PORT/api/auth/oauth2/authorize","token_endpoint":"http://127.0.0.1:PORT/api/auth/oauth2/token","client_id_metadata_document_supported":true,"code_challenge_methods_supported":["S256"],"grant_types_supported":["authorization_code","refresh_token"],"scopes_supported":["polaris:remote","offline_access"],"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post","private_key_jwt"],"authorization_response_iss_parameter_supported":true}
+PASS  only the root RFC 8414 path needs routing to Better Auth
+      {"/.well-known/oauth-authorization-server":200,"/.well-known/openid-configuration":404,"/api/auth/.well-known/oauth-authorization-server":404,"/api/auth/.well-known/openid-configuration":404,"/.well-known/oauth-protected-resource/mcp":200}
+PASS  metadata offers only the code and refresh grants
+      ["authorization_code","refresh_token"]
+PASS  metadata advertises CIMD
+PASS  metadata does not advertise dynamic registration
+      undefined
+
+== MCP TypeScript SDK client (CIMD)
+PASS  SDK discovers the Account Server from the gateway and starts authorization
+      {"client_id":"https://agent.polaris-spike.dev/oauth/client.json","resource":"http://localhost:PORT/mcp","scope":"polaris:remote offline_access","code_challenge_method":"S256"}
+PASS  SDK uses its metadata URL as client_id, without registering
+PASS  SDK binds the request to the gateway (RFC 8707 resource)
+PASS  person signs in through GitHub, consents, and lands on the client's redirect with a code
+      http://127.0.0.1:PORT/api/auth/oauth2/authorize -> http://127.0.0.1:PORT/oauth/sign-in -> http://127.0.0.1:PORT/login/oauth/authorize -> http://127.0.0.1:PORT/api/auth/callback/github -> http://127.0.0.1:PORT/oauth/consent -> http://127.0.0.1:PORT/oauth/consent
+PASS  the Account Server fetched the client's metadata document
+PASS  SDK trades the code for tokens
+      {"token_type":"Bearer","expires_in":900,"scope":"polaris:remote offline_access","refresh_token":"present"}
+PASS  access token is a JWT for the gateway only, from the Account Server, for 15 minutes
+      {"sub":"aooogaXbSdcR0ZBEZpa2rzCTg6WwQgRL","aud":"http://localhost:PORT/mcp","client_id":"https://agent.polaris-spike.dev/oauth/client.json","azp":"https://agent.polaris-spike.dev/oauth/client.json","scope":"polaris:remote offline_access","sid":"pTRGHUC6Z66GNuemC12R2mKWBqnSXMma","iss":"http://127.0.0.1:PORT","iat":1796492228,"exp":1796493128,"jti":"DIZT7zAtu7UexXozdKf3ulo36TjN-iR8"}
+PASS  SDK client calls a gateway tool; the gateway sees the person and the client
+      {"sub":"aooogaXbSdcR0ZBEZpa2rzCTg6WwQgRL","client":"https://agent.polaris-spike.dev/oauth/client.json","aud":"http://localhost:PORT/mcp"}
+
+== Refresh
+PASS  a refresh token yields a new access token for the gateway and rotates
+      {"status":200,"expires_in":900}
+PASS  a refresh without `resource` still can't produce a token for another audience
+      {"status":200,"token":"jwt","aud":"http://localhost:PORT/mcp","acceptedByGateway":true}
+PASS  a rotated refresh token replayed later is handled
+      {"status":200,"note":"mcp() keeps a 30 s replay window; see the findings"}
+
+== Claude connector (its real CIMD, flow driven by hand)
+PASS  Claude's document passes the mcp-2026-07-28 profile and its callback gets a code
+      {"landed":"https://claude.ai/api/mcp/auth_callback","params":["code","state","iss"],"error":"","consentShown":true,"visited":"http://127.0.0.1:PORT/api/auth/oauth2/authorize -> http://127.0.0.1:PORT/oauth/consent -> http://127.0.0.1:PORT/oauth/consent"}
+PASS  Claude trades the code as a public client (PKCE, no secret) for a gateway token
+      {"status":200,"expires_in":900,"scope":"polaris:remote offline_access"}
+PASS  the gateway accepts Claude's token and names Claude as the client
+      {"sub":"aooogaXbSdcR0ZBEZpa2rzCTg6WwQgRL","client":"https://claude.ai/oauth/mcp-oauth-client-metadata","aud":"http://localhost:PORT/mcp"}
+PASS  a redirect URI that isn't in Claude's document is refused, with no redirect to it
+      {"status":200,"at":"/api/auth/error"}
+PASS  a request for any resource but the gateway is refused
+      {"status":302,"error":"invalid_target"}
+
+== Claude Code (its real CIMD, loopback redirect on a random port)
+PASS  Claude Code's portless loopback redirect matches a request with a port
+      {"landed":"http://localhost:PORT/callback","status":302,"error":""}
+PASS  without `offline_access` in the request there is no refresh token
+      {"status":200,"scope":"polaris:remote"}
+
+== Consent memory, revocation, session end
+PASS  a second connection by the same person and client skips the consent page
+      {"consentShown":false}
+PASS  refresh after the person's browser session is gone
+      {"status":200}
+PASS  a revoked refresh token (RFC 7009) is refused with invalid_grant
+      {"revoke":200,"refresh":400,"error":"invalid_grant"}
+PASS  the access token issued before revocation still works until it expires
+      {"note":"the gateway verifies JWTs offline; ADR 0124's 15-minute bound"}
+PASS  what the flows left in the database
+      {"oauth_client":"3","oauth_resource":"1","oauth_client_resource":"3","oauth_consent":"3","oauth_refresh_token":"3","oauth_access_token":"0"}
+
+== What the gateway refuses
+PASS  a token with a broken signature is refused
+PASS  refusing consent returns access_denied to the client
+      {"landed":"https://agent.polaris-spike.dev/callback","error":"access_denied"}
+
+== Fetching Claude's real documents under Bun (--live)
+PASS  @better-auth/cimd/node's transport, as shipped (informational)
+      connect ECONNREFUSED 2607:6bc0::10:443
+PASS  Claude: fetched by the spike's pinned transport, valid, equal to the recorded copy
+      {"status":200,"valid":true}
+PASS  Claude Code: fetched by the spike's pinned transport, valid, equal to the recorded copy
+      {"status":200,"valid":true}
+PASS  the spike's transport refuses a loopback metadata URL
+      metadata hostname must resolve only to public-routable addresses
+
+gateway accepted 16 calls
+
+35 passed, 0 failed

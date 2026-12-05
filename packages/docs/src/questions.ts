@@ -306,6 +306,10 @@ export const questions: readonly Question[] = [
     answers: ["even-g2#reply-by-voice"],
   },
   {
+    question: "add polaris as a connector in claude.ai",
+    answers: ["remote-agents#connect-claude"],
+  },
+  {
     question: "write my own plugin in typescript",
     answers: ["sdk#", "extensions#build-your-own", "sdk#1-install-the-sdk"],
   },

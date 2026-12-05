@@ -1,0 +1,71 @@
+/** What the Remote binding reads and calls on this Host; tests give fakes at this boundary. */
+import type {
+  AgentSession,
+  HarnessKind,
+  RemoteAgentIdentity,
+  RemoteAgentRouteConfig,
+  RemoteSessionRef,
+  Starter,
+} from "@polaris/protocol";
+import { Predicate } from "effect";
+import type { Engine } from "../../engine/Engine.ts";
+import type { EventStore } from "../../store/EventStore.ts";
+import type { SessionDefaultsFor } from "../sessions/control.ts";
+import type { Idempotency } from "../tools/idempotency.ts";
+
+export interface RemoteHarness {
+  readonly kind: HarnessKind;
+  /** Installed and signed in. */
+  readonly ready: boolean;
+  /** Why it is not ready, for `E-HARNESS-UNAVAILABLE`. */
+  readonly status: string;
+}
+
+export interface RemotePorts {
+  readonly store: EventStore["Service"];
+  readonly dispatch: Engine["Service"]["dispatch"];
+  /** Every Harness this Host knows, in the order the Host lists them. */
+  readonly harnesses: () => import("effect").Effect.Effect<ReadonlyArray<RemoteHarness>>;
+  /** A Harness's Model ids as cached here; empty when none were listed yet. */
+  /** `ask`: list them from the Harness when none are cached, which may start its program. */
+  readonly models: (
+    harness: HarnessKind,
+    ask: boolean
+  ) => import("effect").Effect.Effect<ReadonlyArray<string>>;
+  readonly defaults: SessionDefaultsFor;
+  readonly idempotency: Idempotency;
+  /** This Daemon's release. */
+  readonly version: string;
+}
+
+/** One request, as admission resolved it. */
+export interface RemoteCaller {
+  readonly agent: RemoteAgentIdentity;
+  readonly config: RemoteAgentRouteConfig;
+}
+
+/** The key a Remote Agent's command ids hash under: issuer, person and client. */
+export const callerKey = ({ agent, config }: RemoteCaller) =>
+  `remote:${config.account.issuer}|${config.account.personId}|${agent.clientId}` as const;
+
+/** Whether `starter` is this same Remote Agent: its client id, never its name. */
+export const startedBy = (starter: Starter, agent: Pick<RemoteAgentIdentity, "clientId">) =>
+  Predicate.isTagged(starter, "RemoteAgent") && starter.clientId === agent.clientId;
+
+/** The name `session` takes: the first 8 characters of the id after its `session_` prefix. */
+export const sessionName = (session: Pick<AgentSession, "id">) =>
+  session.id.replace(/^session_/, "").slice(0, 8);
+
+export const sessionRef = (
+  session: AgentSession,
+  workspace: string,
+  agent: RemoteAgentIdentity
+): RemoteSessionRef => ({
+  name: sessionName(session),
+  title: session.title,
+  workspace,
+  harness: session.harness,
+  state: session.state,
+  yours: startedBy(session.starter, agent),
+  since: session.updatedAt,
+});

@@ -17,6 +17,7 @@ import {
 import {
   type AcceptedInvite,
   type AcceptingDevice,
+  type AccountRemoteAgent,
   AccountsError,
   type CreatedInvite,
   type Me,
@@ -341,6 +342,15 @@ const make = Effect.fn("Accounts.make")(function* (input: AccountsInput) {
     /** A 15-minute statement binding this person to the device whose relay key is `noiseKey`. */
     statementFor: (id: string, noiseKey: string): Effect.Effect<string, AccountsError> =>
       withToken(id, (server, token) => server.statement(token, noiseKey)),
+    /** A registration token for the gateway whose resource is `resource` (ADR 0124). */
+    registrationFor: (id: string, resource: string): Effect.Effect<string, AccountsError> =>
+      withToken(id, (server, token) => server.registration(token, resource)),
+    /** The Remote Agents the person let in, newest use first. */
+    remoteAgents: (id: string): Effect.Effect<ReadonlyArray<AccountRemoteAgent>, AccountsError> =>
+      withToken(id, (server, token) => server.remoteAgents(token)),
+    /** Cuts one Remote Agent off on every Host within 15 minutes. */
+    removeRemoteAgent: (id: string, agentId: string): Effect.Effect<void, AccountsError> =>
+      withToken(id, (server, token) => server.removeRemoteAgent(token, agentId)),
     person: (id: string, login: string): Effect.Effect<Person, AccountsError> =>
       withToken(id, (server, token) => server.person(token, login)),
     invites: (id: string): Effect.Effect<ReadonlyArray<PendingInvite>, AccountsError> =>

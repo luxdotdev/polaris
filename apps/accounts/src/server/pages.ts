@@ -4,11 +4,11 @@ import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { finishPending, signInRequestOf, startPending } from "../signIn/index.ts";
 
-const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const html = (title: string, body: string, status = 200) =>
+export const html = (title: string, body: string, status = 200) =>
   new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.4rem .9rem;margin-right:.5rem}</style></head><body>${body}</body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.4rem .9rem;margin-right:.5rem}ul{padding:0;list-style:none}li{margin:1rem 0}.subtle{color:GrayText}</style></head><body>${body}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }
   );
 
@@ -29,10 +29,30 @@ const cookieOf = (request: Request, name: string) =>
     .map((part) => part.trim().split("="))
     .find(([key]) => key === name)?.[1];
 
-/** Starts GitHub sign-in in the browser, returning to `callbackURL` on this server afterwards. */
-const startSignIn = async (auth: Auth, request: Request, callbackURL: string) => {
+interface SignInBody {
+  provider: "github";
+  callbackURL: string;
+  errorCallbackURL: string;
+  /** A signed authorization request `mcp()` resumes after GitHub. */
+  oauth_query?: string;
+}
+
+/**
+ * Starts GitHub sign-in in the browser, returning to `callbackURL` on this server afterwards; with
+ * `oauthQuery` (a signed authorization request), Better Auth resumes that authorization instead.
+ */
+export const startSignIn = async (
+  auth: Auth,
+  request: Request,
+  callbackURL: string,
+  oauthQuery?: string
+) => {
+  const body: SignInBody = { provider: "github", callbackURL, errorCallbackURL: "/sign-in/failed" };
+
+  if (oauthQuery !== undefined) body.oauth_query = oauthQuery;
+
   const started = await auth.api.signInSocial({
-    body: { provider: "github", callbackURL, errorCallbackURL: "/sign-in/failed" },
+    body,
     headers: request.headers,
     asResponse: true,
   });

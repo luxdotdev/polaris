@@ -19,7 +19,7 @@ import {
   decideTurnAccess,
   teammateCommandRefusal,
   type Grant,
-  type NotGranted,
+  NotGranted,
   DomainEvent,
   isKnownHarness,
   NotFound,
@@ -49,6 +49,7 @@ import {
   startBudgetRefusal,
   startLimitRefusal,
   wakingBudgetRefusal,
+  remoteAgentRefusal,
 } from "./sessionGrantPolicy.ts";
 import { userTurn } from "./session.turns.ts";
 import { reviewDeciders } from "./review.ts";
@@ -565,6 +566,14 @@ const compactSession = (d: Deciding, command: CommandOf<"CompactSession">): Deci
 const onSession = (d: Deciding, sessionId: SessionId, input: SessionInput): Decision =>
   d.withSession(sessionId, (record) => d.lifecycle(record, input));
 
+const remoteAgentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext) => {
+  const reason = remoteAgentRefusal(model, command, ctx.actor, ctx.starter);
+
+  return reason === null
+    ? null
+    : new NotGranted({ what: `dispatch:${command._tag}`, needed: null, reason });
+};
+
 /** Whether a sent Turn's sender holds `approve`: a Teammate's from their Share, never by default. */
 const sendsWithApprove = (ctx: DecideContext): boolean => {
   const granted = ctx.extensionGrant?.includes("approve");
@@ -582,7 +591,8 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
 
   const refusal =
     decideTurnAccess(ctx.extensionGrant ?? null, command, mode) ??
-    (Predicate.isTagged(ctx.actor, "Teammate") ? teammateCommandRefusal(command) : null);
+    (Predicate.isTagged(ctx.actor, "Teammate") ? teammateCommandRefusal(command) : null) ??
+    remoteAgentNotGranted(model, command, ctx);
 
   if (refusal !== null) return Effect.fail(refusal);
   const d = deciding(model, ctx);

@@ -8,6 +8,9 @@ const contentDir = join(import.meta.dirname, "../../../apps/site/content/docs");
 
 let bundle: DocsBundle;
 
+// Building the whole bundle takes over the 5 s hook default on a loaded CI runner.
+const BUILD_TIMEOUT_MS = 20_000;
+
 beforeAll(async () => {
   const json = await buildBundle({
     contentDir,
@@ -18,7 +21,7 @@ beforeAll(async () => {
   });
 
   bundle = loadBundle(JSON.stringify(json));
-});
+}, BUILD_TIMEOUT_MS);
 
 const key = (result: { readonly slug: string; readonly anchor: string }) =>
   `${result.slug}#${result.anchor}`;

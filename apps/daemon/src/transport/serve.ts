@@ -68,6 +68,7 @@ import { RulesLive } from "../rules/index.ts";
 import { WorktreeTrackerLive } from "../git/WorktreeTracker.ts";
 import { Availability, AvailabilityRpcsLive } from "../harness/availability/index.ts";
 import { HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
+import { RemoteAgentServing } from "../remoteAgents/serve.ts";
 import { latestRolloutLimits, PlanLimitReporter } from "../harness/limits/index.ts";
 import { HarnessRegistryLive } from "../harness/registry.ts";
 import { BrowserMcp } from "../harness/browser/index.ts";
@@ -299,6 +300,7 @@ export const daemonHandlers = Layer.mergeAll(
   AttachmentRpcsLive,
   HarnessRpcsLive,
   AvailabilityRpcsLive,
+  RemoteAgentServing,
   UsageRpcsLive,
   ReviewReadRpcsLive,
   lazyAcceptHandlers,
@@ -361,6 +363,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "remote-access",
   "host.restart",
   "linked-devices",
+  "remote-agents",
   "linked-devices.presence",
   "linked-devices.relay-url",
   "shares",
