@@ -3,7 +3,9 @@
  * Screenshots of the Orchestrator's chrome (panels on a ground, the horizon) on fixtures
  * (`#preview/<scene>`) in Moonlit, Midnight and light, every density, at 1280×720 and 1440×900.
  *
- *   node scripts/chromeScreens.ts --out <dir> [--build] [--scenes session,new]
+ *   node scripts/chromeScreens.ts --out <dir> [--build] [--scenes session,new] [--context <selector>]
+ *
+ * `--context` also shoots the right-click menu of the element it selects (`-menu.png`).
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +29,8 @@ if (args.includes("--build"))
   spawnSync("bun", [join(APP_DIR, "scripts/build.ts"), "--no-app"], { stdio: "inherit" });
 
 const scenes = (option("--scenes") ?? "session").split(",");
+
+const context = option("--context");
 
 const densities = (option("--densities") ?? "calm,balanced,compact").split(",");
 
@@ -96,6 +100,16 @@ try {
 
           await page.screenshot({ path });
           console.log(`screens: ${path}`);
+
+          if (context !== null) {
+            await page.locator(context).first().click({ button: "right" });
+            await page.getByRole("menu").first().waitFor();
+            // Let the menu's open fade finish.
+            await page.waitForTimeout(300);
+            await page.screenshot({ path: path.replace(/\.png$/, "-menu.png") });
+            await page.keyboard.press("Escape");
+            await page.getByRole("menu").first().waitFor({ state: "detached" });
+          }
         }
       }
     }

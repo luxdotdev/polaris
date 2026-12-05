@@ -3,7 +3,15 @@
  * Checkpoints snapshot the repository, and `Origins` blames and matches them through real git.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   Command,
@@ -494,6 +502,47 @@ describe("Origins", () => {
       })
     );
   }, 30_000);
+  test("a missing Workspace's sessions wait out the backfill and finish once it returns", async () => {
+    const repo = await makeRepo();
+    const away = `${repo}.away`;
+    const filename = join(tempDir(), "state.sqlite");
+    let turnId: TurnId | undefined;
+
+    await run(
+      setup(repo, filename, false),
+      Effect.gen(function* () {
+        const workspace = yield* registerWorkspace(repo);
+        turnId = yield* agentTurn(workspace, sid, "total", false);
+      })
+    );
+
+    renameSync(repo, away);
+
+    await run(
+      setup(repo, filename),
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const workspace = [...(yield* store.model).workspaces.values()][0]!;
+
+        expect(yield* (yield* Origins).backfillFinished).toBe(0);
+        expect(yield* store.origins.backfillDone).toBe(false);
+        expect((yield* store.model).workspaces.get(workspace.id)?.missing).toBe(true);
+
+        // The folder returns; the next action in the Workspace notices, and the backfill resumes.
+        renameSync(away, repo);
+        yield* dispatch(
+          Command.cases.SetWorkspaceHidden.make({ workspaceId: workspace.id, hidden: true })
+        );
+        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false, 3000);
+        yield* waitIndexed(sid, turnId!);
+
+        for (let i = 0; i < 300 && !(yield* store.origins.backfillDone); i++)
+          yield* Effect.sleep("10 millis");
+        expect(yield* store.origins.backfillDone).toBe(true);
+      })
+    );
+  }, 30_000);
+
   test("an Origin's Turn carries the number the conversation shows for it", async () => {
     const repo = await makeRepo();
     const claude = fakeClaude(repo);

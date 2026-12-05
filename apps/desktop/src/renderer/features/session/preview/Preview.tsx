@@ -13,6 +13,7 @@ import {
   Sequence,
   UsageStreamItem,
   Workspace,
+  WorkspaceId,
   Worktree,
   type SessionId,
 } from "@polaris/protocol";
@@ -232,6 +233,7 @@ const SCENE_NAMES = [
   "no-host",
   "windows",
   "data-output",
+  "missing-workspace",
   ...WORST_SCENES,
   ...WORST_CONVERSATION_SCENES,
   ...SHARING_SCENES,
@@ -559,7 +561,8 @@ const bridgeFor = (scene: Scene): PolarisApi => ({
 const stateFor = (
   models: ReadonlyArray<SessionModel>,
   windows = false,
-  folder = workspace
+  folder = workspace,
+  others: ReadonlyArray<Workspace> = []
 ): AppState => {
   return {
     ...initialState,
@@ -568,7 +571,7 @@ const stateFor = (
       [HOST]: {
         ...modelFromSnapshot({
           sequence: Sequence.make(90),
-          workspaces: [windows ? windowsWorkspace : folder],
+          workspaces: [windows ? windowsWorkspace : folder, ...others],
           worktrees: [windows ? windowsWorktree : worktree],
           sessions: models.flatMap((m) =>
             m.session === null
@@ -611,7 +614,7 @@ const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
 
 /** `windows` shows the default session, on "This PC". */
 const modelScene = (scene: Scene): Scene => {
-  if (scene === "windows") return "session";
+  if (scene === "windows" || scene === "missing-workspace") return "session";
 
   if (scene === "security") return "markdown";
 
@@ -623,6 +626,18 @@ const modelScene = (scene: Scene): Scene => {
 const previewPlatform = (scene: Scene) => {
   if (scene === "windows") setClientPlatform("win32");
 };
+
+/** A Workspace whose folder was deleted on its Host (ENG-1152). */
+const missingWorkspace = new Workspace({
+  id: WorkspaceId.make("w-next"),
+  name: "next.js",
+  path: "/Users/lucas/code/next.js",
+  isGitRepo: true,
+  worktreeRoot: "/Users/lucas/code/next.js.worktrees",
+  hidden: false,
+  registeredAt: workspace.registeredAt,
+  missing: true,
+});
 
 /** The fixture store; for the Teammate's scene, the shown session moves to the owner's Host. */
 const sceneState = (
@@ -644,7 +659,13 @@ const sceneState = (
       })
     : workspace;
 
-  const base = stateFor(scene.startsWith("new-docs") ? [] : models, scene === "windows", folder);
+  const base = stateFor(
+    scene.startsWith("new-docs") ? [] : models,
+    scene === "windows",
+    folder,
+    scene === "missing-workspace" ? [missingWorkspace] : []
+  );
+
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   return scene === "shared-teammate" && shown !== undefined
