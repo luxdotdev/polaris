@@ -10,6 +10,7 @@ import {
   Composer,
   type Harness,
   harnessHue,
+  HarnessPicker,
   harnessTextVar,
   Kbd,
   PlusIcon,
@@ -168,6 +169,9 @@ export function AppWindow({
               <Composer
                 harness={session.harness}
                 model="Opus 5.5"
+                picker={
+                  <HarnessPicker harness={session.harness} model="Opus 5.5" celestial="ringed" />
+                }
                 sendDisabled
                 input={<span className="text-body text-text-faint py-px">Ask for a change</span>}
               />

@@ -1,6 +1,15 @@
 "use client";
 
-import { Button, cn, Composer, Kbd, Kicker, SegmentedControl, StateIcon } from "@polaris/ui";
+import {
+  Button,
+  cn,
+  Composer,
+  HarnessPicker,
+  Kbd,
+  Kicker,
+  SegmentedControl,
+  StateIcon,
+} from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { CLAUDE_TILE_WASH, InstrumentFigure, WellBody } from "./instrument";
 
@@ -186,6 +195,7 @@ export function SteerOrQueue() {
           <Composer
             harness="claude"
             model="Opus 5.5"
+            picker={<HarnessPicker harness="claude" model="Opus 5.5" celestial="ringed" working />}
             working={{ elapsed: turn === 5 ? "4s" : "42s" }}
             strip={mode === "queue" && phase === "sent" ? <QueuedStrip /> : undefined}
             readOnly
