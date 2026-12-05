@@ -85,6 +85,8 @@ export const eventCapability = (event: DomainEvent): Capability | null =>
       AttemptRecoveryContinued: needs("constellation"),
       LoopChecked: needs("constellation.loops"),
       LoopCheckStarted: needs("constellation.loops"),
+      LoopCheckSpawned: needs("constellation.loops"),
+      LoopCheckSettled: needs("constellation.loops"),
       LoopRoundStarted: needs("constellation.loops"),
       LoopExited: needs("constellation.loops"),
       LoopStopped: needs("constellation.loops"),

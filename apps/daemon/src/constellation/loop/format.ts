@@ -166,6 +166,8 @@ export const loopEventLine = (e: LoopEvent): string =>
       LoopChecked: (x) =>
         `${x.taskId}: round ${x.round} checked · ${readingText(x.reading)}${x.met ? " · met" : ""}.`,
       LoopCheckStarted: (x) => `${x.taskId}: round ${x.round} check started.`,
+      LoopCheckSpawned: (x) => `${x.taskId}: round ${x.round} check running.`,
+      LoopCheckSettled: (x) => `${x.taskId}: round ${x.round} check run settled (${x.outcome}).`,
       LoopRoundStarted: (x) => `${x.taskId}: round ${x.round} started.`,
       LoopExited: (x) => `${x.taskId}: exited after round ${x.round}.`,
       LoopStopped: (x) =>

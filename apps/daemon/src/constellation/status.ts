@@ -394,6 +394,8 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
     LoopChecked: loopEventLine,
     LoopCheckStarted: () => null,
+    LoopCheckSpawned: () => null,
+    LoopCheckSettled: () => null,
     LoopRoundStarted: loopEventLine,
     LoopExited: loopEventLine,
     LoopStopped: loopEventLine,

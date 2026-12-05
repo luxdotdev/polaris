@@ -60,7 +60,7 @@ export const seenLoops = (
     : graph.loops;
 
 /**
- * A graph event as the caller may read it. A held Loop's check and its run are not sent (null);
+ * A graph event as the caller may read it. A held Loop's check and its runs are not sent (null);
  * its end and its hand-up are, without the reason the Lead or the user gave.
  */
 export const seenLoopEvent = (
@@ -74,6 +74,10 @@ export const seenLoopEvent = (
         visibility.hidesLoopReadings(graph, Predicate.isTagged(e.reading, "Count")) ? null : e,
       // Only a command check has a run.
       LoopCheckStarted: (e): ConstellationEvent | null =>
+        visibility.hidesLoopReadings(graph, false) ? null : e,
+      LoopCheckSpawned: (e): ConstellationEvent | null =>
+        visibility.hidesLoopReadings(graph, false) ? null : e,
+      LoopCheckSettled: (e): ConstellationEvent | null =>
         visibility.hidesLoopReadings(graph, false) ? null : e,
       LoopEnded: (e): ConstellationEvent | null =>
         visibility.hidesLoopReadings(graph, false)

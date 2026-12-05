@@ -357,6 +357,8 @@ const fold = (event: DomainEvent): Fold =>
       AttemptRecoveryContinued: () => same,
       LoopChecked: () => same,
       LoopCheckStarted: () => same,
+      LoopCheckSpawned: () => same,
+      LoopCheckSettled: () => same,
       LoopRoundStarted: () => same,
       LoopExited: () => same,
       LoopStopped: () => same,

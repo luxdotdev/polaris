@@ -7,13 +7,14 @@ import {
   type CountSource,
   ExitCondition,
   type Loop,
+  type LoopCheckProcess,
   LoopReading,
   type PermissionMode,
   SEVERITY_RANK,
   type Severity,
 } from "@polaris/protocol";
-import { Context, Effect } from "effect";
-import { type LoopProcess, startLoopCommand } from "./process.ts";
+import { Context, Effect, Exit } from "effect";
+import { type LoopProcessHost, startLoopCommand } from "./process.ts";
 import { summarize } from "./summary.ts";
 
 export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
@@ -60,6 +61,8 @@ export interface LoopCheckService {
   /** The count, or null when this Daemon has no source for it. */
   readonly count: (graph: Constellation, of: CountSource) => Effect.Effect<CountReading | null>;
   readonly timeoutMs: number;
+  /** How a restart reads this Host's processes and boot; this Host's own when absent. */
+  readonly processes?: LoopProcessHost;
 }
 
 /** What a check reads the Host through; without the composed layer no command ever runs. */
@@ -108,14 +111,17 @@ export type CommandCheck =
 export interface CommandHooks<E = never, R = never> {
   /** The Lead right now, or `superseded` when the Loop no longer waits on this check. */
   readonly lead: Effect.Effect<LeadSession | undefined | "superseded", E, R>;
-  /** Records the started process and the head it runs at; false when it may not go on. */
-  readonly started: (run: LoopProcess, head: string | null) => Effect.Effect<boolean, E, R>;
+  /** Records the run and the head it will run at, before anything is spawned; false: don't. */
+  readonly starting: (head: string | null) => Effect.Effect<boolean, E, R>;
+  /** Records the run's process while it is held; false when the run is no longer the Round's. */
+  readonly spawned: (process: LoopCheckProcess) => Effect.Effect<boolean, E, R>;
 }
 
 /** No fold behind the check: the Lead is as given and nothing records the run. */
 export const unhooked = (lead: LeadSession | undefined): CommandHooks => ({
   lead: Effect.succeed(lead),
-  started: () => Effect.succeed(true),
+  starting: () => Effect.succeed(true),
+  spawned: () => Effect.succeed(true),
 });
 
 const read = (reading: LoopReading, head: string | null = null): CommandCheck => ({
@@ -126,7 +132,8 @@ const read = (reading: LoopReading, head: string | null = null): CommandCheck =>
 
 /**
  * Runs a Loop's command. Who may run it is read twice: before the checkout is prepared, which
- * can wait, and again with nothing between that read and the spawn.
+ * can wait, and again right before the run is recorded. The run is recorded before anything is
+ * spawned, and its process before the command is let run (`startLoopCommand` holds it).
  */
 export const checkCommand = Effect.fnUntraced(function* <E, R>(
   graph: Constellation,
@@ -156,16 +163,22 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
   const late = modeRefusal(now) ?? (trusted ? null : UNTRUSTED);
 
   if (late !== null) return read(notRun(command, late));
+
+  // A refused, failed or interrupted record ends here: nothing has been spawned.
+  if (!(yield* hooks.starting(head))) return { kind: "superseded" } satisfies CommandCheck;
   const run = startLoopCommand({ command, cwd: cwd.path, timeoutMs: checks.timeoutMs });
 
   if ("failed" in run) return read(notRun(command, run.failed));
   const stop = Effect.promise(() => run.stop());
+  const { pid, pgid, started, boot } = run;
 
-  if (!(yield* hooks.started(run, head))) {
-    yield* stop;
+  // The process waits: unless its record commits, it is ended having run nothing.
+  const recorded = yield* hooks
+    .spawned({ pid, pgid, started, boot })
+    .pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) && exit.value ? Effect.void : stop)));
 
-    return { kind: "superseded" } satisfies CommandCheck;
-  }
+  if (!recorded) return { kind: "superseded" } satisfies CommandCheck;
+  run.release();
 
   const ran = yield* Effect.promise(() => run.result).pipe(Effect.onInterrupt(() => stop));
 

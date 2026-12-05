@@ -10,6 +10,7 @@ import {
   type HarnessKind,
   PlanOperation,
   SessionId,
+  type TaskDefinition,
   type Turn,
   WorkerPlacement,
   Workspace,
@@ -119,7 +120,8 @@ export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<
 
 export const setup = Effect.fnUntraced(function* (
   settings: ConstellationSettings = ConstellationSettings.make({}),
-  workerHarness: HarnessKind = "codex"
+  workerHarness: HarnessKind = "codex",
+  tasks: ReadonlyArray<TaskDefinition> = [task()]
 ) {
   const store = yield* EventStore;
   yield* store.commit({
@@ -151,7 +153,7 @@ export const setup = Effect.fnUntraced(function* (
     C.Plan.make({
       constellationId: CID,
       start: { workspaceId: WS, name: "Build", leadSessionId: LEAD, settings },
-      operations: [PlanOperation.cases.Add.make({ task: task() })],
+      operations: tasks.map((t) => PlanOperation.cases.Add.make({ task: t })),
     })
   );
   yield* graphs.command(

@@ -2,7 +2,14 @@
  * The Loop fold (ADR 0122): a Loop's Round counter, readings and status are these events folded,
  * and its status is always the Loop machine's state. Nothing is kept outside the event log.
  */
-import { Constellation, type ConstellationEvent, Loop, LoopRound, Task } from "@polaris/protocol";
+import {
+  Constellation,
+  type ConstellationEvent,
+  Loop,
+  type LoopCheckRun,
+  LoopRound,
+  Task,
+} from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { type LoopInput, loopTransition } from "../../engine/loop.ts";
 import { declaredTaskData, graphData } from "../data.ts";
@@ -13,6 +20,8 @@ export type LoopEvent = Extract<
     _tag:
       | "LoopChecked"
       | "LoopCheckStarted"
+      | "LoopCheckSpawned"
+      | "LoopCheckSettled"
       | "LoopRoundStarted"
       | "LoopExited"
       | "LoopStopped"
@@ -75,6 +84,8 @@ const input = (event: LoopEvent): LoopInput | null =>
     Match.tagsExhaustive({
       LoopChecked: () => null,
       LoopCheckStarted: () => null,
+      LoopCheckSpawned: () => null,
+      LoopCheckSettled: () => null,
       LoopRoundStarted: (): LoopInput => ({ type: "NextRound" }),
       LoopExited: (): LoopInput => ({ type: "Exit" }),
       LoopStopped: (e): LoopInput => ({ type: e.cause === "cap" ? "Cap" : "Uncheck" }),
@@ -101,6 +112,19 @@ const patchRound = (loop: Loop, round: number, patch: Partial<typeof LoopRound.T
       : r
   );
 
+/** Changes the run `at.runId` of Round `at.round`, or drops it (`null`); another run is left. */
+const patchRun = (
+  loop: Loop,
+  at: { readonly round: number; readonly runId: string },
+  patch: Partial<LoopCheckRun> | null
+) => {
+  const run = loop.rounds.find((r) => r.round === at.round)?.run;
+
+  return run == null || run.id !== at.runId
+    ? loop.rounds
+    : patchRound(loop, at.round, { run: patch === null ? null : { ...run, ...patch } });
+};
+
 const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
   Match.value(event).pipe(
     Match.tagsExhaustive({
@@ -115,6 +139,8 @@ const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
         }),
       }),
       LoopCheckStarted: (e) => ({ rounds: patchRound(loop, e.round, { run: e.run }) }),
+      LoopCheckSpawned: (e) => ({ rounds: patchRun(loop, e, { process: e.process }) }),
+      LoopCheckSettled: (e) => ({ rounds: patchRun(loop, e, null) }),
       LoopRoundStarted: (e) => ({
         round: e.round,
         rounds: [...loop.rounds.filter((r) => r.round !== e.round), openRound(e.round, e.at)],

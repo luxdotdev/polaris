@@ -359,6 +359,8 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   AttemptRecoveryContinued: () => () => Effect.void,
   LoopChecked: () => () => Effect.void,
   LoopCheckStarted: () => () => Effect.void,
+  LoopCheckSpawned: () => () => Effect.void,
+  LoopCheckSettled: () => () => Effect.void,
   LoopRoundStarted: () => () => Effect.void,
   LoopExited: () => () => Effect.void,
   LoopStopped: () => () => Effect.void,

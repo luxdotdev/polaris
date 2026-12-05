@@ -23,7 +23,9 @@ import {
   FailureKind,
   HostResource,
   LoopBasis,
+  LoopCheckProcess,
   LoopCheckRun,
+  LoopCheckSettlement,
   LoopReading,
   LoopStop,
   ResourceLease,
@@ -241,10 +243,15 @@ export const constellationEventFields = {
     runId: Schema.NullOr(Schema.String),
   },
   /**
-   * The Daemon started a command check for `round`. `replaces` names the Round's earlier run it
-   * settled first, so one Round never has two live runs.
+   * The Daemon is about to run a command check for `round`: recorded before anything is spawned,
+   * so `run.process` is null. `replaces` names the Round's earlier run it settled first, so one
+   * Round never has two live runs.
    */
   LoopCheckStarted: { ...loop, run: LoopCheckRun, replaces: Schema.NullOr(Schema.String) },
+  /** The run's process exists and is recorded; the command runs only after this is committed. */
+  LoopCheckSpawned: { ...loop, runId: Schema.NonEmptyString, process: LoopCheckProcess },
+  /** A run nothing read is over: a restart or the end of its Loop settled it (`outcome`). */
+  LoopCheckSettled: { ...loop, runId: Schema.NonEmptyString, outcome: LoopCheckSettlement },
   /** Round `round` began: the Loop's children are ready for new Attempts. Round 1 is implicit. */
   LoopRoundStarted: loop,
   /** The exit condition held after `round`: the Loop is done. */
