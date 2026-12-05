@@ -29,13 +29,16 @@ import {
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { runningSweep } from "../../vulnerabilities/decider.ts";
 import { fingerprintsOf, locationKey } from "../../vulnerabilities/fingerprint.ts";
+import { inputDecodeOptions } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { splitRequestId } from "./idempotency.ts";
 import { sessionTool, text } from "./session.ts";
 import {
   errorResult,
+  inputRejection,
   jsonSchema,
   rejection,
+  requestIdRejection,
   withRequestId,
   type BoundTool,
   type McpToolResult,
@@ -124,14 +127,6 @@ const access = (sessions: SessionTools) =>
     ? Effect.fail(notReady)
     : Effect.succeed(sessions.vulnerabilities);
 
-/** The schema's own words, so the agent can fix the field it got wrong. */
-const invalid = (name: string, error: Schema.SchemaError) =>
-  rejection(
-    "E-INPUT",
-    `Invalid input for ${name}: ${error.message.slice(0, 400)}`,
-    "Use the fields in this tool's input schema."
-  );
-
 /**
  * Which of the session's Sweeps a call belongs to, so the same input in a later Sweep is a
  * new call and not a retry: `finished` for starting one, `latest` for work inside one.
@@ -179,13 +174,15 @@ const committing = <S extends Schema.Decoder<unknown>>(
   call: (input) =>
     Effect.runPromise(
       splitRequestId(input).pipe(
+        Effect.mapError((error) => requestIdRejection(tool.name, error, input)),
         Effect.flatMap(({ requestId, rest }) =>
           Effect.map(
-            Schema.decodeUnknownEffect(tool.schema)(rest, { onExcessProperty: "error" }),
+            Schema.decodeUnknownEffect(tool.schema)(rest, inputDecodeOptions).pipe(
+              Effect.mapError((error) => inputRejection(tool.name, error, rest))
+            ),
             (decoded) => ({ decoded, requestId, rest })
           )
         ),
-        Effect.mapError((error) => invalid(tool.name, error)),
         Effect.flatMap(({ decoded, requestId, rest }) =>
           Effect.flatMap(epochOf(sessions, caller, tool.epoch), (epoch) => {
             // An explicit key stands alone: its id is a pure function of the key and input.

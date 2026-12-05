@@ -484,12 +484,12 @@ test("ending a Loop starts no new Round and it then reads as a plain parent", ()
 });
 
 test("a check the Daemon could not run stops the Loop until the Lead rechecks it", () => {
-  const stopped = check(round(looped(lint)), ran(null, "workspace is not trusted on this host"));
+  const stopped = check(round(looped(lint)), ran(null, "it did not finish"));
 
   expect(loopOf(stopped.graph, L)).toMatchObject({ round: 1, status: "unchecked" });
   expect(state(stopped, L)).toBe("blocked");
   expect(lastNote(stopped)).toBe(
-    "L: its check did not run after round 1. Round 1 read: not run: workspace is not trusted on this host. Fix the cause and recheck it with loop, or end it; hand it up if the user should decide."
+    "L: its check did not run after round 1. Round 1 read: not run: it did not finish. Fix the cause and recheck it with loop, or end it; hand it up if the user should decide."
   );
   expect(checkDue(stopped.graph, loopOf(stopped.graph, L)!)).toBe(false);
 

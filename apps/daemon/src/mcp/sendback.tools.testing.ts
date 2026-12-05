@@ -1,7 +1,7 @@
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
+import type { claimInputOf } from "./tools/claimInput.testing.ts";
 import { expect } from "bun:test";
 import { join } from "node:path";
-import type { Claim } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { McpBinding } from "./binding.ts";
 import type { ConstellationCommands } from "./tools.ts";
@@ -9,14 +9,15 @@ import { FriendlyReview } from "./tools/inputs.ts";
 import { McpTokens } from "./tokens.ts";
 import { mcpHttp } from "./http.ts";
 
-interface ToolInput {
-  claim?: Claim;
-  task?: string;
-  revision?: number;
-  action?: typeof FriendlyReview.Type;
-  json?: boolean;
-  text?: string;
-}
+type ToolInput =
+  | {
+      task?: string;
+      revision?: number;
+      action?: typeof FriendlyReview.Type;
+      json?: boolean;
+      text?: string;
+    }
+  | ReturnType<typeof claimInputOf>;
 
 const ToolResponse = Schema.Struct({
   result: Schema.Struct({

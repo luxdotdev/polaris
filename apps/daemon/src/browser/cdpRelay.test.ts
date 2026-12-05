@@ -271,6 +271,20 @@ test("messages relay compact in both directions; the relay's own messages never 
   });
   expect(desktop.received).toHaveLength(2);
 
+  // agent_browser_eval runs in REPL mode; the relay awaits a promise it ends with, out of sight.
+  agent.socket.send(
+    '{"id":8,"method":"Runtime.evaluate","params":{"expression":"const a = 1; Promise.resolve(a)","awaitPromise":true,"returnByValue":true}}'
+  );
+  await until(() => desktop.received.length >= 3, "the agent's evaluate");
+  expect(desktop.received[2]).toMatchObject({ id: 8, params: { replMode: true } });
+  desktop.write(encodeCdpMessage({ id: 8, result: { result: { type: "object", objectId: "p" } } }));
+  await until(() => desktop.received.length >= 4, "the relay's follow-up");
+  const followUp = desktop.received[3]!;
+  expect(followUp).toMatchObject({ method: "Runtime.callFunctionOn", params: { objectId: "p" } });
+  desktop.write(encodeCdpMessage({ id: followUp.id ?? null, result: { result: { value: 1 } } }));
+  await until(() => agent.messages.length >= 5, "the evaluate's answer");
+  expect(agent.messages[4]).toEqual({ id: 8, result: { result: { value: 1 } } });
+
   desktop.close();
   const closed = await agent.closed;
   expect(closed.code).toBe(1000);
