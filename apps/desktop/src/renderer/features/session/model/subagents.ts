@@ -8,7 +8,7 @@ import { Option, Predicate, Schema } from "effect";
 import type { Subagent, TurnItem } from "@polaris/protocol";
 import type { SubagentView, TurnView } from "../../../store/sessionModel.ts";
 import { completedItemView, type ItemView, liveItemView } from "./items.ts";
-import { withLiveWell, wellPlan } from "./liveWell.ts";
+import { withLiveWell } from "./liveWell.ts";
 import { type Entry, groupItems, toolActivity } from "./runs.ts";
 
 export interface SubagentCard {
@@ -101,7 +101,7 @@ export const subagentCard = (view: SubagentView, call: ToolCall | undefined): Su
     id: view.subagent.id,
     subagent: view.subagent,
     task: taskOf(call),
-    entries: withLiveWell(groupItems([...shown, ...live]), working, wellPlan([...done, ...live])),
+    entries: withLiveWell(groupItems([...shown, ...live]), working),
     report,
     activity: working ? activityOf(live, done) : null,
   };

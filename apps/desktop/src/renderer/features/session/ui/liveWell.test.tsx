@@ -47,7 +47,7 @@ const writing: ItemView = {
 const step = (text: string, status: PlanStep["status"]): PlanStep => ({
   text,
   status,
-  detail: status === "in-progress" ? "Writing the third variant" : null,
+  detail: status === "in-progress" ? "variant 3 of 4" : null,
 });
 
 const ctx = { hue: "claude" as const, onOpenDiff: () => {} };
@@ -61,7 +61,7 @@ const view = (patch: Partial<LiveWellView>): LiveWellView => ({
   ...patch,
 });
 
-test("with a plan: its step count, the steps done, the current step raised with its diff, then the rest", () => {
+test("with a plan: its step count, the steps done, the current call raised on one line with its diff, then the rest", () => {
   const { getByTestId, container } = render(
     <LiveWell
       ctx={ctx}
@@ -74,6 +74,7 @@ test("with a plan: its step count, the steps done, the current step raised with 
             step("Write index.html", "in-progress"),
             step("Publish the prototype", "pending"),
           ],
+          meta: [null, "4 files", null, null],
         },
       })}
     />
@@ -84,8 +85,11 @@ test("with a plan: its step count, the steps done, the current step raised with 
   expect(within(well).getByTestId("well-head").textContent).toContain("STEP 3 · OF 4");
   const raised = getByTestId("well-current");
 
-  expect(raised.textContent).toContain("Writing the third variant");
-  expect(raised.textContent).toContain("Editing index.html");
+  // One line, as in X-D: the call, then the step's detail and the counts.
+  expect(within(raised).getAllByTestId("well-current-call")).toHaveLength(1);
+  expect(raised.querySelector(".h-row")?.textContent).toBe(
+    "Editing index.htmlvariant 3 of 4+78−12"
+  );
   expect(
     [...within(raised).getByTestId("well-diff").querySelectorAll("code")].map((c) => c.textContent)
   ).toEqual([
@@ -97,7 +101,7 @@ test("with a plan: its step count, the steps done, the current step raised with 
   expect(container.querySelectorAll("[data-testid=well-call]")).toHaveLength(0);
   expect([...container.querySelectorAll("[data-step]")].map((s) => s.textContent)).toEqual([
     "Move ENG-177 to In Progress",
-    "Read the notes",
+    "Read the notes4 files",
     "Publish the prototype",
   ]);
 });
@@ -115,4 +119,38 @@ test("without a plan the last few calls stack over the current one, and the summ
   fireEvent.click(getByTestId("well-head"));
   expect(queryAllByTestId("well-call")).toHaveLength(0);
   expect(getAllByTestId("command")).toHaveLength(5);
+});
+
+const broke = (id: string): ItemView => ({
+  kind: "command",
+  id,
+  live: false,
+  command: `bun test ${id}`,
+  output: "error: 1 failed\n",
+  exitCode: 1,
+  status: "failed",
+});
+
+test("with only failed calls the summary still opens every one, the first included", () => {
+  const { getByTestId, getAllByTestId } = render(
+    <LiveWell
+      ctx={ctx}
+      well={view({
+        id: "f1",
+        summary: "4 calls failed",
+        finished: ["f1", "f2", "f3", "f4"].map(broke),
+        current: [],
+      })}
+    />
+  );
+
+  const head = getByTestId("well-head");
+
+  expect(head.textContent).toBe("4 calls failed");
+  expect(getAllByTestId("well-call")).toHaveLength(3);
+  fireEvent.click(head);
+  expect(
+    getAllByTestId("command").map((row) => row.textContent?.includes("bun test f1"))
+  ).toContain(true);
+  expect(getAllByTestId("command")).toHaveLength(4);
 });

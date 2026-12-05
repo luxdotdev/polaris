@@ -14,7 +14,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { completedItemView, type ItemView, liveItemView } from "../model/items.ts";
-import { withLiveWell, wellPlan } from "../model/liveWell.ts";
+import { withLiveWell } from "../model/liveWell.ts";
 import { groupItems } from "../model/runs.ts";
 import { subagentCard } from "../model/subagents.ts";
 import { EntryView, SubagentTranscript } from "./entries.tsx";
@@ -62,16 +62,26 @@ const tests = I.CommandExecution.make({
   status: "running",
 });
 
-const plan = I.Plan.make({
-  id: "plan",
-  steps: [
-    { text: "Move ENG-177 to In Progress", status: "completed", detail: null },
-    { text: "Read the Orchestrator notes and mock data", status: "completed", detail: null },
-    { text: "Write the four variants", status: "in-progress", detail: "Writing variant 3 of 4" },
-    { text: "Publish the prototype as an artifact", status: "pending", detail: null },
-  ],
-  explanation: null,
-});
+type StepStatus = "pending" | "in-progress" | "completed";
+
+const STEPS = [
+  "Move ENG-177 to In Progress",
+  "Read the Orchestrator notes and mock data",
+  "Write the four variants",
+  "Publish the prototype as an artifact",
+];
+
+/** The plan as the agent rewrites it, with step `doing` in progress. */
+const planAt = (doing: number) =>
+  I.Plan.make({
+    id: `plan${doing}`,
+    steps: STEPS.map((text, n) => {
+      const status: StepStatus = n < doing ? "completed" : n === doing ? "in-progress" : "pending";
+
+      return { text, status, detail: n === 2 ? "variant 3 of 4" : null };
+    }),
+    explanation: null,
+  });
 
 const prose = I.AssistantMessage.make({
   id: "m0",
@@ -85,10 +95,12 @@ const live = (item: TurnItem, output = "") => liveItemView(item.id, { item, text
 const planned: ReadonlyArray<ItemView> = [
   ...done([
     prose,
-    plan,
+    planAt(1),
     read("r1", "docs/orchestrator.md"),
-    read("r2", "mock/sessions.json"),
-    run("c1", "linear issue move ENG-177"),
+    read("r2", "docs/orchestrator-notes.md"),
+    read("r4", "mock/sessions.json"),
+    read("r5", "mock/hosts.json"),
+    planAt(2),
   ]),
   live(writing),
 ];
@@ -103,7 +115,7 @@ const plain: ReadonlyArray<ItemView> = [
 ];
 
 const entries = (items: ReadonlyArray<ItemView>, working: boolean) =>
-  withLiveWell(groupItems(items), working, wellPlan(items));
+  withLiveWell(groupItems(items), working);
 
 const subagent = (status: "working" | "completed") =>
   subagentCard(

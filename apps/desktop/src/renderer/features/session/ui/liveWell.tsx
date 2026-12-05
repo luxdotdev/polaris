@@ -13,10 +13,11 @@ import {
   LiveDither,
   PixelFailedIcon,
 } from "@polaris/ui";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { type ItemView, outputTail, type PlanStep } from "../model/items.ts";
 import {
+  callFailed,
   callLine,
   feedWell,
   isRunning,
@@ -41,14 +42,6 @@ export interface LiveWellContext {
 }
 
 const SLOT = "flex w-4 shrink-0 justify-center";
-
-const failedCall = (item: ItemView) =>
-  (item.kind === "command" &&
-    (item.status === "failed" ||
-      item.status === "declined" ||
-      (item.exitCode !== null && item.exitCode !== 0))) ||
-  ((item.kind === "tool" || item.kind === "files") &&
-    (item.status === "failed" || item.status === "declined"));
 
 const LineText = ({ item, strong }: { readonly item: ItemView; readonly strong: boolean }) => {
   const { verb, subject, mono } = callLine(item);
@@ -93,7 +86,7 @@ const Counts = ({ item }: { readonly item: ItemView }) => {
 /** A finished call in a plan-less stack. */
 const FinishedCall = ({ item }: { readonly item: ItemView }) => (
   <div className="h-row gap-row-x flex shrink-0 items-center px-2.5" data-testid="well-call">
-    <DoneMark failed={failedCall(item)} />
+    <DoneMark failed={callFailed(item)} />
     <LineText item={item} strong={false} />
     <Counts item={item} />
   </div>
@@ -167,20 +160,29 @@ const CallBody = ({ item }: { readonly item: ItemView }) => {
   }
 };
 
-/** A call running now: its line in `text-strong` (or under the step), then its diff or tail. */
+const Meta = ({ text }: { readonly text: string }) => (
+  <span title={text} className="text-caption text-text-subtle max-w-[40%] shrink-0 truncate">
+    {text}
+  </span>
+);
+
+/** A call running now, one line as in X-D: what it does, then the step's detail and its counts. */
 const CurrentCall = ({
   item,
   hue,
-  underStep,
+  meta,
 }: {
   readonly item: ItemView;
   readonly hue: Hue;
-  readonly underStep: boolean;
+  readonly meta: string | null;
 }) => (
   <div className="flex flex-col" data-testid="well-current-call">
     <div className="h-row gap-row-x flex shrink-0 items-center px-2.5">
-      <span className={SLOT}>{underStep ? null : <LiveMark hue={hue} />}</span>
-      <LineText item={item} strong={!underStep} />
+      <span className={SLOT}>
+        <LiveMark hue={hue} />
+      </span>
+      <LineText item={item} strong />
+      {meta === null ? null : <Meta text={meta} />}
       <Counts item={item} />
       {item.kind === "command" && isRunning(item) ? <BackgroundAction itemId={item.id} /> : null}
     </div>
@@ -210,7 +212,7 @@ const Raised = ({
     data-testid="well-current"
   >
     {hue === null ? null : <LiveDither harness={hue} active className="-z-10" />}
-    {step === null ? null : (
+    {step === null || calls.length > 0 ? null : (
       <div className="h-row gap-row-x flex shrink-0 items-center px-2.5">
         <span className={SLOT}>
           <LiveMark hue={hue} />
@@ -220,26 +222,40 @@ const Raised = ({
         </span>
       </div>
     )}
-    {calls.map((item) => (
-      <CurrentCall key={item.id} item={item} hue={hue} underStep={step !== null} />
+    {calls.map((item, n) => (
+      <CurrentCall
+        key={item.id}
+        item={item}
+        hue={hue}
+        meta={n === 0 && step !== null ? (step.detail ?? step.text) : null}
+      />
     ))}
   </div>
 );
 
-const PlanStepRow = ({ step }: { readonly step: PlanStep }) => (
-  <div className="h-row gap-row-x flex shrink-0 items-center px-2.5" data-step={step.status}>
-    {step.status === "completed" ? (
-      <DoneMark failed={false} />
-    ) : (
-      <span className={SLOT}>
-        <span className="border-text-faint size-[7px] rounded-full border" />
+const PlanStepRow = memo(function PlanStepRow({
+  step,
+  meta,
+}: {
+  readonly step: PlanStep;
+  readonly meta: string | null;
+}) {
+  return (
+    <div className="h-row gap-row-x flex shrink-0 items-center px-2.5" data-step={step.status}>
+      {step.status === "completed" ? (
+        <DoneMark failed={false} />
+      ) : (
+        <span className={SLOT}>
+          <span className="border-text-faint size-[7px] rounded-full border" />
+        </span>
+      )}
+      <span title={step.text} className="text-body text-text-subtle min-w-0 flex-1 truncate">
+        {step.text}
       </span>
-    )}
-    <span title={step.text} className="text-body text-text-subtle min-w-0 flex-1 truncate">
-      {step.text}
-    </span>
-  </div>
-);
+      {meta === null ? null : <Meta text={meta} />}
+    </div>
+  );
+});
 
 /** With a plan: the steps done, the current one raised with the running calls, the rest. */
 const Steps = ({
@@ -266,7 +282,7 @@ const Steps = ({
       {plan.steps.map((step, n) => (
         <Fragment key={`${n}:${step.text}`}>
           {n === at && raised ? lift : null}
-          {n === doing ? null : <PlanStepRow step={step} />}
+          {n === doing ? null : <PlanStepRow step={step} meta={plan.meta[n] ?? null} />}
         </Fragment>
       ))}
       {at === plan.steps.length && raised ? lift : null}
@@ -301,6 +317,59 @@ const Head = ({
   );
 };
 
+/** The finished calls: all of them under the open summary, else the plan-less stack. */
+const SettledCalls = memo(function SettledCalls({
+  finished,
+  open,
+  stack,
+  hue,
+  onOpenDiff,
+  onOpenFile,
+}: {
+  readonly finished: ReadonlyArray<ItemView>;
+  readonly open: boolean;
+  /** No plan: the last few calls stack while the summary is closed. */
+  readonly stack: boolean;
+  readonly hue: Hue;
+  readonly onOpenDiff: () => void;
+  readonly onOpenFile: ((path: string) => void) | undefined;
+}) {
+  if (open)
+    return (
+      <div className="border-hairline mx-2.5 my-1 flex flex-col gap-1.5 border-l pl-3.5">
+        {finished.map((item) => (
+          <Item
+            key={item.id}
+            item={item}
+            hue={hue}
+            onOpenDiff={onOpenDiff}
+            onOpenFile={onOpenFile}
+          />
+        ))}
+      </div>
+    );
+
+  return stack
+    ? stackedCalls(finished).map((item) => <FinishedCall key={item.id} item={item} />)
+    : null;
+});
+
+/**
+ * Callbacks that keep their identity while the row hands in new ones each render, so the
+ * settled part skips the deltas that only stream the running call.
+ */
+const useStableContext = (ctx: LiveWellContext) => {
+  const latest = useRef(ctx);
+
+  useLayoutEffect(() => {
+    latest.current = ctx;
+  });
+  const onOpenDiff = useCallback(() => latest.current.onOpenDiff(), []);
+  const openFile = useCallback((path: string) => latest.current.onOpenFile?.(path), []);
+
+  return { onOpenDiff, onOpenFile: ctx.onOpenFile === undefined ? undefined : openFile };
+};
+
 /** The well itself, from its view; the conversation's rows and Output's Subagent tab draw it. */
 export const LiveWell = ({
   well,
@@ -311,7 +380,8 @@ export const LiveWell = ({
 }) => {
   const key = `well:${well.id}`;
   const [open, setOpen] = useState(() => initialOpen(key));
-  const showHead = well.summary !== null || well.plan !== null;
+  const { onOpenDiff, onOpenFile } = useStableContext(ctx);
+  const showHead = well.finished.length > 0 || well.plan !== null;
 
   const toggle = () => {
     chooseCollapse(key, !open);
@@ -324,28 +394,18 @@ export const LiveWell = ({
       data-testid="live-well"
     >
       {showHead ? <Head well={well} open={open} onToggle={toggle} /> : null}
-      {open ? (
-        <div className="border-hairline mx-2.5 my-1 flex flex-col gap-1.5 border-l pl-3.5">
-          {well.finished.map((item) => (
-            <Item
-              key={item.id}
-              item={item}
-              hue={ctx.hue}
-              onOpenDiff={ctx.onOpenDiff}
-              onOpenFile={ctx.onOpenFile}
-            />
-          ))}
-        </div>
-      ) : null}
+      <SettledCalls
+        finished={well.finished}
+        open={open}
+        stack={well.plan === null}
+        hue={ctx.hue}
+        onOpenDiff={onOpenDiff}
+        onOpenFile={onOpenFile}
+      />
       {well.plan === null ? (
-        <>
-          {open
-            ? null
-            : stackedCalls(well).map((item) => <FinishedCall key={item.id} item={item} />)}
-          {well.current.length === 0 ? null : (
-            <Raised step={null} calls={well.current} hue={ctx.hue} />
-          )}
-        </>
+        well.current.length === 0 ? null : (
+          <Raised step={null} calls={well.current} hue={ctx.hue} />
+        )
       ) : (
         <Steps plan={well.plan} calls={well.current} hue={ctx.hue} />
       )}

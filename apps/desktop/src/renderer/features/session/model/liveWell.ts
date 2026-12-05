@@ -17,6 +17,7 @@ import {
   liveItemView,
   type PlanStep,
 } from "./items.ts";
+import { plural } from "./format.ts";
 import { type Entry, groupItems, runKind, runSummary, toolLabel } from "./runs.ts";
 
 /** Finished calls a plan-less well stacks above the current one. */
@@ -26,15 +27,21 @@ export interface WellPlan {
   readonly steps: ReadonlyArray<PlanStep>;
   /** One-based, for the kicker: the step in progress, else the next pending one. */
   readonly step: number;
+  /** Per step, what its finished calls did ("4 files"); null when none are known to be its. */
+  readonly meta: ReadonlyArray<string | null>;
 }
 
-export interface LiveWellView {
-  /** The first call's id: stable while later calls join. */
-  readonly id: string;
-  /** The finished calls in words ("Read 3 files, ran 4 commands"); null before any succeeded. */
-  readonly summary: string | null;
+/** The finished part of a well: the same objects while only the running calls change. */
+export interface Settled {
   /** Calls that ended, oldest first: failed ones included. */
   readonly finished: ReadonlyArray<ItemView>;
+  /** The finished calls in words ("Read 3 files, ran 4 commands, 1 call failed"); null before any. */
+  readonly summary: string | null;
+}
+
+export interface LiveWellView extends Settled {
+  /** The first call's id: stable while later calls join. */
+  readonly id: string;
   /** Calls running now, raised. */
   readonly current: ReadonlyArray<ItemView>;
   /** The agent's latest plan; null when it keeps none. */
@@ -100,20 +107,130 @@ const currentStep = (steps: ReadonlyArray<PlanStep>): number => {
   return next === -1 ? steps.length : next + 1;
 };
 
-/** The latest plan among items, as the well draws it; null when there is none or it is empty. */
-export const wellPlan = (items: ReadonlyArray<ItemView>): WellPlan | null => {
+type PlanItem = Extract<ItemView, { kind: "plan" }>;
+
+const latestPlan = (items: ReadonlyArray<ItemView>): PlanItem | null => {
   const plan = items.findLast((item) => item.kind === "plan");
 
-  if (plan?.kind !== "plan" || plan.steps.length === 0) return null;
+  return plan?.kind === "plan" && plan.steps.length > 0 ? plan : null;
+};
 
-  return { steps: plan.steps, step: currentStep(plan.steps) };
+const doingText = (plan: PlanItem | null) =>
+  plan?.steps.find((step) => step.status === "in-progress")?.text ?? null;
+
+/**
+ * Each finished call's step: the one in progress in the latest plan before it (a plan the
+ * agent rewrites mid-Turn moves the calls after it to its new step).
+ */
+const callsByStep = (ordered: ReadonlyArray<ItemView>, before: PlanItem | null) => {
+  const byStep = new Map<string, Array<ItemView>>();
+  let step = doingText(before);
+
+  for (const item of ordered) {
+    if (item.kind === "plan") step = doingText(item);
+    else if (step !== null && isCall(item) && !isRunning(item))
+      byStep.set(step, [...(byStep.get(step) ?? []), item]);
+  }
+
+  return byStep;
+};
+
+const planCache = new WeakMap<PlanItem, { readonly settled: Settled; readonly plan: WellPlan }>();
+
+/** The plan as the well draws it, the same object while the plan and finished calls hold. */
+const planOf = (
+  plan: PlanItem,
+  settled: Settled,
+  ordered: ReadonlyArray<ItemView>,
+  before: PlanItem | null
+): WellPlan => {
+  const hit = planCache.get(plan);
+
+  if (hit?.settled === settled) return hit.plan;
+  const byStep = callsByStep(ordered, before);
+
+  const shown: WellPlan = {
+    steps: plan.steps,
+    step: currentStep(plan.steps),
+    meta: plan.steps.map((step) =>
+      step.status === "completed" ? stepMeta(byStep.get(step.text) ?? []) : null
+    ),
+  };
+
+  planCache.set(plan, { settled, plan: shown });
+
+  return shown;
 };
 
 /** "STEP 3 · OF 4" (DESIGN.md, Instrument touches). */
 export const stepKicker = (plan: WellPlan): string => `STEP ${plan.step} · OF ${plan.steps.length}`;
 
-const summaryOf = (finished: ReadonlyArray<ItemView>): string | null =>
-  finished.some((item) => runKind(item) !== null) ? runSummary(finished) : null;
+/** A call that ended badly: failed, declined, or a command with a non-zero exit. */
+export const callFailed = (item: ItemView): boolean => {
+  if (!isCall(item)) return false;
+
+  if (item.status === "failed" || item.status === "declined") return true;
+
+  return item.kind === "command" && item.exitCode !== null && item.exitCode !== 0;
+};
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const summaryOf = (finished: ReadonlyArray<ItemView>): string | null => {
+  const failures = finished.filter(callFailed).length;
+  const ok = finished.some((item) => runKind(item) !== null) ? runSummary(finished) : null;
+  const failed = failures === 0 ? null : `${plural(failures, "call")} failed`;
+
+  if (ok === null) return failed === null ? null : capitalize(failed);
+
+  return failed === null ? ok : `${ok}, ${failed}`;
+};
+
+const EMPTY: Settled = { finished: [], summary: null };
+
+/** Keyed by the first finished call, which stays the same object while the well grows. */
+const settledCache = new WeakMap<ItemView, Settled>();
+
+const sameCalls = (a: ReadonlyArray<ItemView>, b: ReadonlyArray<ItemView>) =>
+  a.length === b.length && a.every((item, n) => item === b[n]);
+
+/** The finished part, reused while a delta only moves the running calls. */
+export const settle = (finished: ReadonlyArray<ItemView>): Settled => {
+  const first = finished[0];
+
+  if (first === undefined) return EMPTY;
+  const hit = settledCache.get(first);
+
+  if (hit !== undefined && sameCalls(hit.finished, finished)) return hit;
+  const settled = { finished, summary: summaryOf(finished) };
+
+  settledCache.set(first, settled);
+
+  return settled;
+};
+
+/** What a step's finished calls did, in a word: "4 files", "3 commands", "5 calls". */
+export const stepMeta = (calls: ReadonlyArray<ItemView>): string | null => {
+  if (calls.length === 0) return null;
+  const kinds = new Set(calls.map(runKind));
+  const [only] = kinds;
+
+  if (kinds.size === 1 && (only === "read" || only === "edit")) {
+    const files = new Set(
+      calls.flatMap((c) => {
+        if (c.kind === "files") return c.changes.map((change) => change.path);
+
+        return c.kind === "tool" ? [c.file?.path ?? c.id] : [c.id];
+      })
+    );
+
+    return plural(files.size, "file");
+  }
+
+  return kinds.size === 1 && only === "shell"
+    ? plural(calls.length, "command")
+    : plural(calls.length, "call");
+};
 
 /** The tail of entries the well takes: from the last one that breaks it, then live thinking. */
 const tailStart = (entries: ReadonlyArray<Entry>) => {
@@ -132,14 +249,22 @@ const tailStart = (entries: ReadonlyArray<Entry>) => {
   return { from, to };
 };
 
+/** Items in order across entries: a run's own, else the entry's item. */
+const itemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ItemView> =>
+  entries.flatMap((entry) => {
+    if (entry.kind === "run") return entry.items;
+
+    return entry.kind === "item" ? [entry.item] : [];
+  });
+
 /**
  * A working Turn's or Subagent's entries with the calls since it last spoke gathered into one
- * well; unchanged when it isn't working or has made no call since.
+ * well; unchanged when it isn't working or has made no call since. The finished part keeps its
+ * objects across deltas that only stream the running calls (`settle`).
  */
 export const withLiveWell = (
   entries: ReadonlyArray<Entry>,
-  working: boolean,
-  plan: WellPlan | null
+  working: boolean
 ): ReadonlyArray<Entry> => {
   if (!working) return entries;
   const { from, to } = tailStart(entries);
@@ -148,16 +273,18 @@ export const withLiveWell = (
   const first = calls[0];
 
   if (first === undefined) return entries;
-  const finished = calls.filter((call) => !isRunning(call));
+  const ordered = itemsOf(tail);
+  const settled = settle(calls.filter((call) => !isRunning(call)));
+  const before = latestPlan(itemsOf(entries.slice(0, from)));
+  const plan = latestPlan(ordered) ?? before;
 
   const well: Entry = {
     kind: "well",
     well: {
       id: first.id,
-      summary: summaryOf(finished),
-      finished,
+      ...settled,
       current: calls.filter(isRunning),
-      plan,
+      plan: plan === null ? null : planOf(plan, settled, ordered, before),
     },
   };
 
@@ -168,8 +295,8 @@ export const withLiveWell = (
 };
 
 /** The well's finished calls as a plan-less stack shows them: the last few. */
-export const stackedCalls = (well: LiveWellView): ReadonlyArray<ItemView> =>
-  well.finished.slice(-STACKED_CALLS);
+export const stackedCalls = (finished: ReadonlyArray<ItemView>): ReadonlyArray<ItemView> =>
+  finished.slice(-STACKED_CALLS);
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
@@ -227,7 +354,7 @@ export const feedWell = (feed: WellFeed): LiveWellView | null => {
         : liveItemView(entry.id, entry.live)
     );
 
-  const entries = withLiveWell(groupItems(items), feedWorking(feed), wellPlan(items));
+  const entries = withLiveWell(groupItems(items), feedWorking(feed));
   const well = entries.findLast((entry) => entry.kind === "well");
 
   return well?.kind === "well" ? well.well : null;
