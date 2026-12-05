@@ -2,7 +2,7 @@
  * An Agent Session's Asides (ADR 0125) as the renderer folds them: the snapshot's list, each
  * `Aside*` event through the protocol's `foldAsideEvent`, and the live `AsideDelta` text.
  */
-import { type Aside, foldAsideEvent, type DomainEvent } from "@polaris/protocol";
+import { applyAsideDelta, type Aside, foldAsideEvent, type DomainEvent } from "@polaris/protocol";
 import { Match } from "effect";
 import type { Plain } from "./plain.ts";
 
@@ -23,10 +23,15 @@ export const foldAsides = (asides: Asides, event: DomainEvent): Asides =>
     Match.orElse(() => asides)
   );
 
-/** An `AsideDelta`: text appended to an entry still answering; any other entry is left alone. */
+/** An `AsideDelta`: text placed at its offset in an entry still answering; others are left alone. */
 export const withAsideDelta = (
   asides: Asides,
-  delta: { readonly asideId: string; readonly entryId: string; readonly text: string }
+  delta: {
+    readonly asideId: string;
+    readonly entryId: string;
+    readonly offset: number;
+    readonly text: string;
+  }
 ): Asides => {
   const aside = asides.find((a) => a.id === delta.asideId);
   const entry = aside?.entries.find((e) => e.id === delta.entryId);
@@ -36,7 +41,7 @@ export const withAsideDelta = (
   const grown = {
     id: entry.id,
     question: entry.question,
-    answer: entry.answer + delta.text,
+    answer: applyAsideDelta(entry.answer, delta.offset, delta.text),
     answeredBy: entry.answeredBy,
     status: entry.status,
     error: entry.error,

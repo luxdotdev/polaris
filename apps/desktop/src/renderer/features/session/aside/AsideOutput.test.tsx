@@ -157,6 +157,30 @@ describe("Output's Aside tab", () => {
     expect(bridge.sent("aside.ask").map((s) => s.question)).toEqual(["Why the retry?"]);
   });
 
+  test("a /btw the Host refuses reports it unaccepted, so the composer keeps its draft", async () => {
+    const { screen, bridge, hostKey } = mount([]);
+
+    bridge.refuse("aside.ask", { code: "AsideRefused", message: "no-runner" });
+
+    const accepted = await act(() =>
+      askFromComposer({ hostKey, sessionId, hostLabel: hostKey }, "Why the retry?")
+    );
+
+    expect([accepted, screen.getByTestId("aside-refusal").textContent]).toEqual([
+      false,
+      "No harness on this host can answer an aside",
+    ]);
+  });
+
+  test("once the open Aside is cleared, the tab stays, empty, with the cleared one in history", () => {
+    const { screen } = mount([aside("a1", [entry("e1")], true)]);
+
+    expect([
+      screen.getByTestId("aside-empty") !== null,
+      screen.getByTestId("aside-history").textContent?.includes("1"),
+    ]).toEqual([true, true]);
+  });
+
   test("a refused question says why and comes back into the composer", async () => {
     const { screen, bridge } = mount([]);
 

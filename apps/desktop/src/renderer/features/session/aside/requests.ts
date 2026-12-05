@@ -29,13 +29,18 @@ export const showAside = (hostKey: string, sessionId: string) => {
   setOutputOpen(key, true);
 };
 
-/** Asks in the open Aside; a refused question goes back into the tab's composer with why. */
-export const askAside = async (target: AsideTarget, question: string) => {
+/**
+ * Asks in the open Aside. The tab's composer is emptied while asking; a refused question goes
+ * back into it (`restore`) with why. `/btw` keeps its own draft instead.
+ */
+export const askAside = async (target: AsideTarget, question: string, restore = true) => {
   const key = keyOf(target);
   const text = question.trim();
 
   if (text === "" || asideUi(key).asking) return false;
-  patchAsideUi(key, { asking: true, refusal: null, viewing: null, draft: "" });
+  const draft = restore ? "" : asideUi(key).draft;
+
+  patchAsideUi(key, { asking: true, refusal: null, viewing: null, draft });
 
   const result = await polaris().request("aside.ask", {
     hostKey: target.hostKey,
@@ -47,7 +52,7 @@ export const askAside = async (target: AsideTarget, question: string) => {
     key,
     result.ok
       ? { asking: false }
-      : { asking: false, refusal: refused(target, result.error), draft: text }
+      : { asking: false, refusal: refused(target, result.error), draft: restore ? text : draft }
   );
 
   return result.ok;
@@ -57,7 +62,7 @@ export const askAside = async (target: AsideTarget, question: string) => {
 export const askFromComposer = (target: AsideTarget, question: string) => {
   showAside(target.hostKey, target.sessionId);
 
-  return askAside(target, question);
+  return askAside(target, question, false);
 };
 
 export const stopAside = async (target: AsideTarget, entryId: AsideEntryId) => {

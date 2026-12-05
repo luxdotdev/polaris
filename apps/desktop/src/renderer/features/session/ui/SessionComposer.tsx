@@ -32,6 +32,7 @@ import { patchSessionUi, questionProgress, setQuestionProgress, useSessionUi } f
 import { typedStep } from "../model/question.ts";
 import type { OutboxActions } from "../outbox.ts";
 import { askFromComposer, showAside } from "../aside/index.ts";
+import { sendRoute } from "../model/sendRoute.ts";
 import {
   asideQuestion,
   offeredReply,
@@ -195,8 +196,25 @@ export const SessionComposer = (props: SessionComposerProps) => {
     (staged) => patchSessionUi(uiKey, (u) => ({ attachments: [...u.attachments, staged] }))
   );
 
+  /** `/btw`, shell mode or another owner first; true when the draft went there. */
+  const routed = (key: "enter" | "queue"): boolean => {
+    const route = sendRoute(
+      { elsewhere: chrome.composer !== undefined, shell: shell.active, aside },
+      key
+    );
+
+    if (route.kind === "elsewhere" && chrome.composer !== undefined)
+      submitElsewhere(chrome.composer.onSubmit);
+
+    if (route.kind === "shell") shell.submit();
+
+    if (route.kind === "aside") ask(route.question);
+
+    return route.kind !== "turn";
+  };
+
   const queue = () => {
-    if (shell.active) return shell.submit();
+    if (routed("queue")) return;
 
     if (!canQueue(mode) || (ui.draft.trim() === "" && ui.attachments.length === 0)) return;
 
@@ -207,11 +225,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
   };
 
   const submit = () => {
-    if (chrome.composer !== undefined) return submitElsewhere(chrome.composer.onSubmit);
-
-    if (shell.active) return shell.submit();
-
-    if (aside !== null) return ask(aside);
+    if (routed("enter")) return;
 
     if (mode.kind === "queue") return queue();
 
@@ -238,14 +252,17 @@ export const SessionComposer = (props: SessionComposerProps) => {
     });
   };
 
+  /** The draft stays until the Host takes the question; a refusal shows in the Aside tab. */
   const ask = (question: string) => {
-    patchSessionUi(uiKey, () => ({ draft: "" }));
+    const kept = ui.draft;
 
     if (question === "") return showAside(hostKey, session.id);
     void askFromComposer(
       { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
       question
-    );
+    ).then((ok) => {
+      if (ok) patchSessionUi(uiKey, ({ draft }) => ({ draft: draft === kept ? "" : draft }));
+    });
   };
 
   /** A typed answer fills the question card's current question: "next" moves on, else it sends. */

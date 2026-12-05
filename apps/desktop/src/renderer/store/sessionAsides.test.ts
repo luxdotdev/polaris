@@ -42,8 +42,8 @@ const snapshot = (asides: ReadonlyArray<Aside>) =>
 const event = (n: number, e: DomainEvent) =>
   SessionStreamItem.cases.Event.make({ envelope: envelope(n, e) });
 
-const delta = (text: string, entry = entryId) =>
-  SessionStreamItem.cases.AsideDelta.make({ asideId, entryId: entry, text });
+const delta = (offset: number, text: string, entry = entryId) =>
+  SessionStreamItem.cases.AsideDelta.make({ asideId, entryId: entry, offset, text });
 
 const asked = event(
   2,
@@ -64,8 +64,8 @@ describe("a session's Aside in the renderer", () => {
     const streaming = applySessionItems(emptySessionModel, [
       snapshot([]),
       asked,
-      delta("Because "),
-      delta("the socket drops."),
+      delta(0, "Because "),
+      delta(8, "the socket drops."),
     ]);
 
     expect([entryOf(streaming)?.status, entryOf(streaming)?.answer]).toEqual([
@@ -84,7 +84,7 @@ describe("a session's Aside in the renderer", () => {
           endedAt: at,
         })
       ),
-      delta(" late"),
+      delta(25, " late"),
     ]);
 
     expect([entryOf(done)?.status, entryOf(done)?.answer]).toEqual([
@@ -102,7 +102,7 @@ describe("a session's Aside in the renderer", () => {
       entries: [answering],
     });
 
-    const model = applySessionItems(emptySessionModel, [snapshot([open]), delta("So far")]);
+    const model = applySessionItems(emptySessionModel, [snapshot([open]), delta(0, "So far")]);
 
     expect(entryOf(model)?.answer).toBe("So far");
   });
@@ -116,22 +116,34 @@ describe("a session's Aside in the renderer", () => {
       entries: [answering],
     });
 
-    const before = applySessionItems(emptySessionModel, [snapshot([open]), delta("Because ")]);
+    const before = applySessionItems(emptySessionModel, [snapshot([open]), delta(0, "Because ")]);
 
     const after = applySessionItems(before, [
       snapshot([open]),
       SessionStreamItem.cases.Synchronized.make({ sequence: seq(1) }),
-      delta("Because the socket"),
-      delta(" drops."),
+      delta(0, "Because the socket"),
+      delta(18, " drops."),
     ]);
 
     expect(entryOf(after)?.answer).toBe("Because the socket drops.");
   });
 
+  test("a piece resent after a resume replaces from its offset; one past the end is dropped", () => {
+    const model = applySessionItems(emptySessionModel, [
+      snapshot([]),
+      asked,
+      delta(0, "Because "),
+      delta(0, "Because the socket"),
+      delta(40, "gap"),
+    ]);
+
+    expect(entryOf(model)?.answer).toBe("Because the socket");
+  });
+
   test("a delta for an entry the model doesn't know changes nothing", () => {
     const model = applySessionItems(emptySessionModel, [snapshot([]), asked]);
 
-    expect(applySessionItems(model, [delta("stray", AsideEntryId.make("other"))])).toBe(model);
+    expect(applySessionItems(model, [delta(0, "stray", AsideEntryId.make("other"))])).toBe(model);
   });
 
   test("clearing keeps the Aside, closed, and a later question opens another", () => {
