@@ -7,6 +7,7 @@ import { lazyData, lazyDataHandlers } from "./lazyData.ts";
 import { lazyTraces, lazyTraceHandlers } from "./lazyTraces.ts";
 import { lazyRequestHandlers, lazyRequests } from "./lazyRequests.ts";
 import { lazyExposure, lazyExposureHandlers } from "./lazyExposure.ts";
+import { lazyVulnerabilities, lazyVulnerabilityHandlers } from "./lazyVulnerabilities.ts";
 import {
   ComputerUseLoads,
   lazyComputerUse,
@@ -55,8 +56,6 @@ import { FilesRpcsLive } from "../files/FilesRpcs.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { GitRpcsLive } from "../git/GitRpcs.ts";
 import { OriginRpcsLive, Origins } from "../origins/service.ts";
-import { VulnerabilityRpcsLive } from "../vulnerabilities/rpc.ts";
-import { Vulnerabilities } from "../vulnerabilities/service.ts";
 import { ReviewCheckoutGitLive } from "../git/ReviewCheckoutGit.ts";
 import { ReviewReadRpcsLive } from "../review/ReviewRpcs.ts";
 import { ReviewerPolicyLive } from "../reviewer/policy.ts";
@@ -241,7 +240,7 @@ const fileSearch = FileSearchLive();
 const daemonServices = Layer.mergeAll(
   lazyReviewer,
   Origins.layer,
-  Vulnerabilities.layer,
+  lazyVulnerabilities,
   lazyExposure.pipe(Layer.provide(fileSearch))
 ).pipe(Layer.provideMerge(engineServices));
 
@@ -286,7 +285,7 @@ export const daemonHandlers = Layer.mergeAll(
   FilesRpcsLive.pipe(Layer.provide(fileSearch)),
   GitRpcsLive,
   OriginRpcsLive,
-  VulnerabilityRpcsLive,
+  lazyVulnerabilityHandlers,
   AttachmentRpcsLive,
   HarnessRpcsLive,
   AvailabilityRpcsLive,

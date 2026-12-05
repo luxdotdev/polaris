@@ -14,7 +14,6 @@ import {
   SessionPlacement,
 } from "@polaris/protocol";
 import { Effect, Schema, Struct } from "effect";
-import { pairingVisibility } from "../../constellation/sweeps/index.ts";
 import type { Engine } from "../../engine/Engine.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 
@@ -106,6 +105,10 @@ export const sessionControl =
 
       // A pair's worker of running paired Sweeps works alone (ENG-1102): another session
       // would carry its sibling pairs' work to it, or its own to them.
+      const { pairingVisibility } = yield* Effect.promise(
+        () => import("../../constellation/sweeps/visibility.ts")
+      );
+
       const { sides, hidesSession } = pairingVisibility(model.constellations, caller);
       const reviews = sides.map((side) => side.review).join(", ");
 

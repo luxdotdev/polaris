@@ -50,6 +50,27 @@ test("Daemon startup does not import voice or the Tailscale side of Remote Acces
   ]);
 });
 
+test("Daemon startup imports only the interfaces of Vulnerabilities, Exposure and paired Sweeps", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `await import(${JSON.stringify(join(import.meta.dir, "serve.ts"))});
+     console.log(JSON.stringify(Object.keys(require.cache).map(path => path.replaceAll("\\\\", "/")).filter(path => /\\/apps\\/daemon\\/src\\/(vulnerabilities|exposure|constellation\\/sweeps)\\//.test(path))));`,
+    ],
+    { stdout: "pipe", stderr: "pipe" }
+  );
+
+  const output = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  const imported = Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(output));
+  expect(
+    imported
+      .map((path) => path.split("/apps/daemon/src/")[1] ?? path)
+      .toSorted((a, b) => a.localeCompare(b))
+  ).toEqual(["exposure/service.ts", "vulnerabilities/service.ts"]);
+});
+
 const rpcs = RpcGroup.make(
   Rpc.make("test.read", { success: Schema.String }),
   Rpc.make("test.watch", { success: Schema.String, stream: true })
