@@ -126,13 +126,16 @@ export const forgetHostRewrites = () => {
   else process.env.GIT_CONFIG_GLOBAL = ownGlobal;
 };
 
+/** git config reads `\\` and `"` as escapes, so a Windows path keeps its separators only escaped. */
+const configQuoted = (text: string) => text.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
 /** The Host's global config, which the latest forge's file is: Polaris refuses a repository's own rewrites. */
 const hostRewrites = (forge: Forge, extra: Record<string, string> = {}) => {
   const path = join(forge.root, "host.gitconfig");
   const rewrites = { [BASE_URL]: forge.base, [FORK_URL]: forge.fork, ...extra };
 
   const text = Object.entries(rewrites)
-    .map(([from, to]) => `[url "${to}"]\n\tinsteadOf = ${from}\n`)
+    .map(([from, to]) => `[url "${configQuoted(to)}"]\n\tinsteadOf = "${configQuoted(from)}"\n`)
     .join("");
 
   write(forge.root, "host.gitconfig", text);
