@@ -358,7 +358,7 @@ export const REMOTE_CATALOG = {
   },
   session: {
     description:
-      "Read an agent session on one of the user's hosts: its state and the end of its transcript. With wait (up to 45 seconds) the call holds until the session stops working. With reply it first sends the session a new turn; replying to a session you did not start asks the user for approval. You can never answer an approval yourself.",
+      "Read an agent session on one of the user's hosts: its state and the end of its transcript. With wait (up to 45 seconds) the call holds until the session stops working. With reply it first sends the session a new turn; you can reply only to sessions you started. You can never answer an approval yourself.",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
 } as const;

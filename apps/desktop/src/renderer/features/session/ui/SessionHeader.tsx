@@ -51,6 +51,7 @@ export const startedBy = (starter: SessionData["starter"]) =>
     Cli: () => "Started by the CLI",
     AgentSession: (s) => `Started by session ${s.sessionId}`,
     Extension: (s) => `Started by extension ${s.pairingId}`,
+    RemoteAgent: (s) => `Started by ${s.name}`,
   });
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
