@@ -10,6 +10,7 @@ import {
   Command,
   type CommandId,
   CommandRejected,
+  DomainEvent,
   type NotFound,
   type NotGranted,
   type Grant,
@@ -34,6 +35,7 @@ import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
 export interface DispatchInput {
   readonly commandId: CommandId;
@@ -90,6 +92,31 @@ const make = Effect.gen(function* () {
   const { store } = rt;
   const book = yield* Effect.serviceOption(ShareBook);
   const pairings = yield* Effect.serviceOption(PairingBook);
+  const startTrust = yield* Effect.serviceOption(WorkspaceStartTrust);
+
+  /** A Workspace the user's Client created or cloned is trusted before its ack (ADR 0124). */
+  const trustAtStart = (
+    input: DispatchInput,
+    actor: Actor,
+    envelopes: ReadonlyArray<{ readonly event: DomainEvent }>
+  ) => {
+    const { command } = input;
+
+    if (Option.isNone(startTrust) || !Predicate.isTagged(command, "RegisterWorkspace"))
+      return Effect.void;
+
+    const registered = envelopes
+      .map((e) => e.event)
+      .find(DomainEvent.isAnyOf(["WorkspaceRegistered"]))?.workspace;
+
+    const earns = startsTrusted({
+      origin: command.origin,
+      actor,
+      agentSessionId: input.agentSessionId,
+    });
+
+    return registered === undefined || !earns ? Effect.void : startTrust.value.record(registered);
+  };
 
   const resolveAttachments = (commandId: CommandId, command: Command) =>
     Effect.gen(function* () {
@@ -299,6 +326,8 @@ const make = Effect.gen(function* () {
 
       if (sessionId !== null && result.envelopes.length > 0)
         yield* rt.touchIdle(sessionId) ?? Effect.void;
+
+      yield* trustAtStart(input, ctx.actor, result.envelopes);
 
       const reaction = react({
         command,

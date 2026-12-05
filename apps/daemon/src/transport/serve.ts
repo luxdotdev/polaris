@@ -40,6 +40,7 @@ import { ConstellationHarness } from "../constellation/composition/attachments.t
 import { lazyConstellationHandlers, lazyHostResources } from "./lazy.ts";
 import { installDebugHooks, reportStartupModules } from "../debug.ts";
 import { Engine } from "../engine/Engine.ts";
+import { WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { authorizeSessionActor } from "../engine/sessionActor.ts";
 import { EngineRpcHandlers } from "../engine/rpc.ts";
 import { VisualsRpcHandlers } from "../visuals/index.ts";
@@ -180,7 +181,9 @@ export const dataServices = lazyData;
 export const traceServices = lazyTraces.pipe(Layer.provide(ReviewerPolicyLive));
 
 /** The Engine, and the Polaris fallback for Suggested Replies, loaded once they're on (ENG-886). */
-const engine = lazySuggestedReplies.pipe(Layer.provideMerge(Engine.layer));
+const engine = lazySuggestedReplies.pipe(
+  Layer.provideMerge(Engine.layer.pipe(Layer.provide(WorkspaceStartTrust.layer)))
+);
 
 export const engineServices = Layer.mergeAll(
   computerUseBindings.pipe(Layer.provideMerge(engine)),

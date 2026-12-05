@@ -40,11 +40,25 @@ migration (the user base is small and known).
 
 ## Workspaces Polaris creates or clones
 
-_Reserved for ENG-1127's follow-up: Workspaces Polaris creates or clones start trusted._
+A Workspace Polaris creates (Open folder's new folder) or clones (Review's "Clone on…") for the
+user starts trusted on that Host (ENG-1129). The user just made it, so asking them to trust it
+protects nothing.
+
+- `RegisterWorkspace` carries an optional `origin`: `created`, `cloned` or `existing` (the default).
+  The Client that made the directory says so; the Daemon cannot tell on its own.
+- The Daemon records Trust at registration, before the ack, only when the origin is `created` or
+  `cloned` and the command comes from the user's own Client (a Client with user access, not an
+  Agent Session). An Agent Session, an Extension, a Linked Device or a Teammate claiming either
+  origin registers the directory normally, untrusted, without failing.
+- A directory the user registers as it is (`existing`) stays undecided, so the Editor asks.
+- The record is the one the Editor's Trust prompt writes, in the Daemon's private `language-trust`
+  directory. A Workspace that already has a record keeps it.
+- Older Daemons drop the unknown key and register the directory untrusted, so no capability gates it.
 
 ## Consequences
 
 - A newly registered, untrusted Workspace can be dispatched to, reviewed and traced at once.
-- The Editor's Trust prompt is the only place a user meets Trust.
+- The Editor's Trust prompt is the only place a user meets Trust, and never for a Workspace
+  Polaris created or cloned for them.
 - The Trust requirements in ADR 0056 (Review fetch), ADR 0067 (setup and checks) and ADR 0122 (Loop
   checks) are superseded.

@@ -43,8 +43,21 @@ export const SessionPlacement = Schema.TaggedUnion({
 
 export type SessionPlacement = typeof SessionPlacement.Type;
 
+/**
+ * How a registered directory came to be: Polaris `created` or `cloned` it for the user, or it
+ * was `existing`. Older Daemons drop the key and register it as existing (ADR 0124).
+ */
+export const WorkspaceOrigin = Schema.Literals(["created", "cloned", "existing"]);
+
+export type WorkspaceOrigin = typeof WorkspaceOrigin.Type;
+
 export const Command = Schema.TaggedUnion({
-  RegisterWorkspace: { path: Schema.String, name: Schema.NullOr(Schema.String) },
+  RegisterWorkspace: {
+    path: Schema.String,
+    name: Schema.NullOr(Schema.String),
+    /** Absent means `existing`. */
+    origin: Schema.optionalKey(WorkspaceOrigin),
+  },
   SetWorktreeSetup: { workspaceId: WorkspaceId, setup: Schema.NullOr(WorktreeSetup) },
   SetWorkspaceHidden: { workspaceId: WorkspaceId, hidden: Schema.Boolean },
   RemoveWorkspace: { workspaceId: WorkspaceId },
