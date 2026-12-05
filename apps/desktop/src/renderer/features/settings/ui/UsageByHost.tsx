@@ -117,7 +117,9 @@ const Row = ({
     <span className={`${MONO} w-16`} data-testid="host-tokens">
       {compactTokens(spend.tokens)}
     </span>
-    <span className={`${MONO} text-text-strong w-[72px] font-medium`}>{costLabel(spend.cost)}</span>
+    <span className={`${MONO} text-text-strong w-[110px] font-medium`}>
+      {costLabel(spend.cost)}
+    </span>
   </button>
 );
 
@@ -155,7 +157,7 @@ export const UsageByHost = ({
           <span className={`${HEAD} w-[260px] shrink-0`}>Host</span>
           <span className={`${HEAD} flex-1`}>Share of tokens</span>
           <span className={`${HEAD} w-16 text-right`}>Tokens</span>
-          <span className={`${HEAD} w-[72px] text-right`}>Cost</span>
+          <span className={`${HEAD} w-[110px] text-right`}>Cost</span>
         </div>
         {rows.map((spend) => {
           const host = labelOf(spend.key);
