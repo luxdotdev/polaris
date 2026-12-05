@@ -1,0 +1,72 @@
+import type { BetterAuthOptions } from "better-auth";
+import { getAuthTables } from "better-auth/db";
+import { boolean, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+/** The tables `mcp()` adds to the Account Server's schema; ENG-1184 turns these into a migration. */
+export const OAUTH_MODELS = [
+  "oauthClient",
+  "oauthResource",
+  "oauthClientResource",
+  "oauthRefreshToken",
+  "oauthAccessToken",
+  "oauthConsent",
+  "oauthClientAssertion",
+] as const;
+
+const snake = (name: string) => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+
+const SQL_TYPES: Readonly<Record<string, string>> = {
+  string: "text",
+  number: "integer",
+  boolean: "boolean",
+  date: "timestamptz",
+  json: "jsonb",
+  "string[]": "text[]",
+  "number[]": "integer[]",
+};
+
+const columnOf = (type: string, name: string) => {
+  switch (type) {
+    case "number":
+      return integer(name);
+    case "boolean":
+      return boolean(name);
+    case "date":
+      return timestamp(name, { withTimezone: true });
+    case "json":
+      return jsonb(name);
+    case "string[]":
+      return text(name).array();
+    default:
+      return text(name);
+  }
+};
+
+/**
+ * Drizzle tables and their `create table` statements for the OAuth provider's models, derived
+ * from Better Auth's own table description so the spike can't drift from the installed plugin.
+ */
+export const oauthTables = (options: BetterAuthOptions) => {
+  const described = getAuthTables(options);
+  const tables: Record<string, ReturnType<typeof pgTable>> = {};
+  const ddl: Array<string> = [];
+
+  for (const model of OAUTH_MODELS) {
+    const fields = Object.entries(described[model]?.fields ?? {});
+    const columns: Record<string, ReturnType<typeof columnOf>> = {};
+    const lines = ["id text primary key"];
+
+    for (const [name, field] of fields) {
+      const type = typeof field.type === "string" ? field.type : "string";
+      columns[name] = columnOf(type, snake(name));
+      lines.push(
+        `${snake(name)} ${SQL_TYPES[type] ?? "text"}${field.required === false ? "" : " not null"}${field.unique === true ? " unique" : ""}`
+      );
+    }
+
+    tables[model] = pgTable(snake(model), { id: text("id").primaryKey(), ...columns });
+    ddl.push(`create table ${snake(model)} (${lines.join(", ")})`);
+  }
+
+  return { tables, ddl };
+};

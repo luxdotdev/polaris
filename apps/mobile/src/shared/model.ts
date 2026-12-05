@@ -68,6 +68,7 @@ export const bylineOf = (actor: Actor, viewer: Viewer): Byline =>
       viewer.kind === "teammate" && viewer.personId === a.personId
         ? { label: "You", initials: initialsOf(a.name) }
         : { label: a.name, initials: initialsOf(a.name) },
+    RemoteAgent: (a) => ({ label: `from ${a.name}`, initials: "" }),
   });
 
 /** A Comment's author: as a byline, without "from" for an Extension. */

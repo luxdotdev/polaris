@@ -45,6 +45,7 @@ export const actorName = (actor: Actor, viewer: ActorViewer): string =>
     Extension: (a) => a.name,
     LinkedDevice: (a) => a.name,
     Teammate: (a) => teammateName(a, viewer),
+    RemoteAgent: (a) => a.name,
   });
 
 /** The prompt's author slot: a Teammate or the owner by name, an Extension or device as "from …". */
@@ -54,6 +55,7 @@ export const turnAuthorLabel = (actor: Actor, viewer: ActorViewer): string =>
     Extension: (a) => `from ${a.name}`,
     LinkedDevice: (a) => `from ${a.name}`,
     Teammate: (a) => teammateName(a, viewer),
+    RemoteAgent: (a) => `from ${a.name}`,
   });
 
 /** The UI's Turn number for a Turn id ("turn 25"), or null for one not loaded. */

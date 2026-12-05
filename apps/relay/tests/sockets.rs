@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ed25519_dalek::{Signer, SigningKey};
+use polaris_relay::addresses;
 use polaris_relay::config::Config;
 use polaris_relay::events::Events;
 use polaris_relay::server::{Relay, listen};
@@ -458,6 +459,68 @@ async fn sockets_that_have_not_upgraded_are_bounded_and_one_that_leaves_makes_ro
     timeout(WAIT, first.read_to_string(&mut reply)).await.unwrap().unwrap();
     assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
     assert!(healthz().await.starts_with("HTTP/1.1 200 OK"));
+}
+
+/// Upgrades a socket claiming `forwarded_for`; the socket and the reply's status line.
+async fn upgrade_from(port: u16, forwarded_for: &str) -> (TcpStream, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let request = format!(
+        "GET /v1 HTTP/1.1\r\nHost: relay\r\nX-Forwarded-For: {forwarded_for}, 10.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut head = vec![0u8; 12];
+    timeout(WAIT, stream.read_exact(&mut head)).await.unwrap().unwrap();
+
+    (stream, String::from_utf8(head).unwrap())
+}
+
+/// How many sockets one forwarded address gets upgraded, up to 10, keeping them open.
+async fn upgrades_from(port: u16, forwarded_for: &str, open: &mut Vec<TcpStream>) -> usize {
+    for count in 0..10 {
+        let (stream, status) = upgrade_from(port, forwarded_for).await;
+
+        if status != "HTTP/1.1 101" {
+            assert_eq!(status, "HTTP/1.1 429", "{forwarded_for} after {count}");
+
+            return count;
+        }
+
+        open.push(stream);
+    }
+
+    10
+}
+
+#[tokio::test]
+async fn a_gateway_address_behind_the_proxy_takes_its_own_socket_cap() {
+    let relay = start(|config| {
+        config.trust_proxy = true;
+        config.gate.max_connections_per_ip = 2;
+        config.gate.gateways = addresses::parse_list("203.0.113.0/24").unwrap();
+        config.gate.max_connections_per_gateway = 5;
+    });
+    let mut open = Vec::new();
+
+    assert_eq!(upgrades_from(relay.port, "203.0.113.9", &mut open).await, 5);
+    assert_eq!(upgrades_from(relay.port, "198.51.100.1", &mut open).await, 2);
+
+    // A gateway's socket that closes makes room for one more.
+    drop(open.remove(0));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(upgrades_from(relay.port, "203.0.113.9", &mut open).await, 1);
+}
+
+#[tokio::test]
+async fn a_forwarded_gateway_address_counts_for_nothing_when_the_proxy_is_not_trusted() {
+    let relay = start(|config| {
+        config.gate.max_connections_per_ip = 2;
+        config.gate.gateways = addresses::parse_list("203.0.113.0/24").unwrap();
+        config.gate.max_connections_per_gateway = 5;
+    });
+    let mut open = Vec::new();
+
+    // Every socket is counted under 127.0.0.1, which is not a gateway.
+    assert_eq!(upgrades_from(relay.port, "203.0.113.9", &mut open).await, 2);
 }
 
 #[tokio::test]

@@ -48,7 +48,7 @@ export class Pairing extends Schema.Class<Pairing>("Pairing")({
 /**
  * Who sent a command: a token-less Client (the Desktop App), a paired Extension, a Linked
  * Device over the Polaris Relay, or a Teammate acting through a Share (ADR 0112). Clients
- * without `actor.linked-device` or `actor.teammate` read that variant as Client.
+ * without `actor.linked-device`, `actor.teammate` or `actor.remote-agent` read that variant as Client.
  */
 export const Actor = Schema.TaggedUnion({
   Client: {},
@@ -56,6 +56,8 @@ export const Actor = Schema.TaggedUnion({
   LinkedDevice: { deviceId: LinkedDeviceId, name: Schema.String },
   /** `name` is the person's display name when they acted; `personId` is their issuer's. */
   Teammate: { shareId: ShareId, personId: PersonId, name: Schema.String },
+  /** A Remote Agent (ADR 0124): `clientId` is its token's `azp`, `name` for people only. */
+  RemoteAgent: { clientId: Schema.String, name: Schema.String },
 });
 
 export type Actor = typeof Actor.Type;
@@ -72,6 +74,9 @@ export const actorFor = (actor: Actor, capabilities: ReadonlyArray<Capability>):
 
   if (Predicate.isTagged(actor, "Teammate"))
     return capabilities.includes("actor.teammate") ? actor : CLIENT_ACTOR;
+
+  if (Predicate.isTagged(actor, "RemoteAgent"))
+    return capabilities.includes("actor.remote-agent") ? actor : CLIENT_ACTOR;
 
   return actor;
 };

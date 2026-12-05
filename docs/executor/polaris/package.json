@@ -1,0 +1,10 @@
+{
+  "name": "polaris",
+  "description": "Start and follow coding agent sessions on your own machines through the Polaris Gateway.",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "apps": "0.0.1-beta.148"
+  }
+}

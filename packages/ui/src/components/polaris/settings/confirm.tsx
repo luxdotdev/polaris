@@ -30,6 +30,7 @@ export interface SettingsConfirmRowProps {
   readonly disabledReason?: string;
   /** Other row actions beside the danger button ("Unhide"). */
   readonly children?: ReactNode;
+  readonly className?: string | undefined;
 }
 
 /**
@@ -47,6 +48,7 @@ export function SettingsConfirmRow({
   onConfirm,
   disabledReason,
   children,
+  className,
 }: SettingsConfirmRowProps) {
   const [asking, setAsking] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -65,7 +67,10 @@ export function SettingsConfirmRow({
 
   if (!asking)
     return (
-      <div data-slot="settings-confirm-row" className={cn("flex items-center gap-3", ROW_PAD)}>
+      <div
+        data-slot="settings-confirm-row"
+        className={cn("flex items-center gap-3", ROW_PAD, className)}
+      >
         {leading}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-body text-text-default truncate">{title}</span>
@@ -100,7 +105,7 @@ export function SettingsConfirmRow({
         event.stopPropagation();
         stop();
       }}
-      className={cn("bg-failed-text/4 flex items-center gap-3", ROW_PAD)}
+      className={cn("bg-failed-text/4 flex items-center gap-3", ROW_PAD, className)}
     >
       {leading}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -62,6 +62,7 @@ import {
 import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { DiagnosticsRequestInputs } from "./diagnosticsContract.ts";
+import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
 import { ExposureRequestInputs, ExposureSubscriptionInputs } from "./exposureContract.ts";
@@ -665,6 +666,7 @@ export const RequestInputs = {
   ...ResourceRequestInputs,
   ...RemoteAccessRequestInputs,
   ...DiagnosticsRequestInputs,
+  ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,
   ...VoiceRequestInputs,

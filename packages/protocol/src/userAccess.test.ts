@@ -91,6 +91,7 @@ const READ_ONLY = [
   "profiles.watch",
   "relayRoute.status",
   "remoteAccess.status",
+  "remoteAgents.status",
   "requests.curl.parse",
   "requests.send.get",
   "requests.sendLog.page",

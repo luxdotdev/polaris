@@ -154,6 +154,8 @@ const make = Effect.fn("DesktopAccounts.make")(function* (input: DesktopAccounts
 
   return {
     view,
+    /** The internet `fetch` Account work uses, for the gateway calls that go with it. */
+    fetch: input.fetch,
     signIn: (server?: string) => signIn(server ?? POLARIS_CLOUD_ACCOUNTS_URL),
     signInWithCode: (server?: string) => signInWithCode(server ?? POLARIS_CLOUD_ACCOUNTS_URL),
     cancel,

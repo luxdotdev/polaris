@@ -14,6 +14,7 @@ import {
   PresenceRpcs,
   PushRegistrationError,
   RemoteAccessRpcs,
+  RemoteAgentRouteRpcs,
   ResourceError,
   ResourceRpcs,
   RestartError,
@@ -32,6 +33,7 @@ import { deviceOf } from "../../linkedDevices/connection.ts";
 import { RelayRoute } from "../../linkedDevices/route.ts";
 import { HostPresence } from "../../presence/index.ts";
 import { RemoteAccessControl } from "../../remoteAccess/service.ts";
+import { RemoteAgentRoute } from "../../remoteAgents/route.ts";
 import { teammateOf } from "../../shares/connection.ts";
 import { ShareNotifications } from "../../shares/notifications.ts";
 import { lazyShareHandlers } from "../lazyShares.ts";
@@ -168,6 +170,16 @@ const restartDefaults = RestartRpcs.toLayer({
   "host.prepareRestart": () => Effect.fail(new RestartError({ message: notYet("Restart") })),
 });
 
+// Remote Agents' route (ADR 0124): status for any token-less Client, the rest user-only.
+const remoteAgentDefaults = RemoteAgentRouteRpcs.toLayer({
+  "remoteAgents.status": () => Effect.flatMap(RemoteAgentRoute, (route) => route.status),
+  "remoteAgents.enable": (config) =>
+    Effect.flatMap(RemoteAgentRoute, (route) => route.enable(config)),
+  "remoteAgents.disable": () => Effect.flatMap(RemoteAgentRoute, (route) => route.disable),
+  "remoteAgents.setGrant": ({ grant, permissionMode }) =>
+    Effect.flatMap(RemoteAgentRoute, (route) => route.setGrant(grant, permissionMode)),
+});
+
 // Token-less Clients only: the Relay route and Linked Devices (ADR 0083).
 const linkedDeviceDefaults = LinkedDeviceRpcs.toLayer({
   "relayRoute.status": () => Effect.flatMap(RelayRoute, (route) => route.status),
@@ -266,6 +278,7 @@ export const hostDefaults = (options: DefaultOptions) =>
     restartDefaults,
     diagnosticsDefaults,
     linkedDeviceDefaults,
+    remoteAgentDefaults,
     presenceDefaults,
     HostStatsRpcs.toLayer({ "host.stats.watch": unsupportedFeed("host.stats") }),
     voiceDefaults,

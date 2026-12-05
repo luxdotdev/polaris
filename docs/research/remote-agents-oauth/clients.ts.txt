@@ -1,0 +1,117 @@
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import type {
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
+
+/** Claude's connector, as published at its `client_id` URL (fetched 2026-12-05). */
+export const CLAUDE_CONNECTOR = {
+  client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+  client_name: "Claude",
+  client_uri: "https://claude.ai",
+  redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+  grant_types: [
+    "authorization_code",
+    "refresh_token",
+    "urn:ietf:params:oauth:grant-type:jwt-bearer",
+  ],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+} as const;
+
+/** Claude Code's client, as published at its `client_id` URL (fetched 2026-12-05). */
+export const CLAUDE_CODE = {
+  client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+  client_name: "Claude Code",
+  client_uri: "https://claude.ai",
+  redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"],
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+} as const;
+
+/** A client built on the MCP TypeScript SDK that hosts its own metadata document. */
+export const SDK_CLIENT = {
+  client_id: "https://agent.polaris-spike.dev/oauth/client.json",
+  client_name: "Spike SDK client",
+  client_uri: "https://agent.polaris-spike.dev",
+  redirect_uris: ["https://agent.polaris-spike.dev/callback"],
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+} as const;
+
+const DOCUMENTS: ReadonlyArray<{ readonly client_id: string }> = [
+  CLAUDE_CONNECTOR,
+  CLAUDE_CODE,
+  SDK_CLIENT,
+];
+
+/**
+ * The spike's public internet: answers a client's `client_id` URL with its document. Production
+ * uses `fetchClientMetadataResource` from `@better-auth/cimd/node`, which refuses loopback.
+ */
+export const fakeInternet = () => {
+  const fetched: Array<string> = [];
+
+  const fetchClientMetadataResource = async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    fetched.push(url);
+    const document = DOCUMENTS.find((d) => d.client_id === url);
+
+    return document === undefined
+      ? new Response("not found", { status: 404 })
+      : Response.json(document, { headers: { "cache-control": "public, max-age=300" } });
+  };
+
+  return { fetched, fetchClientMetadataResource };
+};
+
+/** The SDK's `OAuthClientProvider`, kept in memory; `metadataUrl` makes it a CIMD client. */
+export const memoryProvider = (options: {
+  readonly redirectUrl: string;
+  readonly metadataUrl?: string;
+  readonly name: string;
+}) => {
+  const state: {
+    client?: OAuthClientInformationMixed;
+    tokens?: OAuthTokens;
+    verifier?: string;
+    authorizationUrl?: string;
+    registered: boolean;
+  } = { registered: false };
+
+  const clientMetadata: OAuthClientMetadata = {
+    client_name: options.name,
+    redirect_uris: [options.redirectUrl],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+
+  const provider: OAuthClientProvider = {
+    redirectUrl: options.redirectUrl,
+    clientMetadata,
+    ...(options.metadataUrl === undefined ? {} : { clientMetadataUrl: options.metadataUrl }),
+    clientInformation: () => state.client,
+    saveClientInformation: (client) => {
+      state.client = client;
+      // The SDK saves a CIMD client too; only a `client_secret`-less id it was issued is DCR.
+      state.registered = client.client_id !== options.metadataUrl;
+    },
+    tokens: () => state.tokens,
+    saveTokens: (tokens) => {
+      state.tokens = tokens;
+    },
+    redirectToAuthorization: (url) => {
+      state.authorizationUrl = url.toString();
+    },
+    saveCodeVerifier: (verifier) => {
+      state.verifier = verifier;
+    },
+    codeVerifier: () => state.verifier ?? "",
+  };
+
+  return { provider, state };
+};

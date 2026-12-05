@@ -61,14 +61,15 @@
     ]
   },
   "pairing-vs-linked-device-vs-share-vs-user-access": {
-    "hash": "245ea37eda199109",
+    "hash": "f7f4195a0ac052bb",
     "questions": [
-      "how is pairing different from linking my phone",
-      "ways to give someone else access to my host",
-      "share a session with a teammate vs connect raycast",
-      "second mac asking for access to host",
-      "phone vs extension vs another desktop app access",
-      "who can reach my machines and how"
+      "difference between pairing and linking",
+      "what is user access",
+      "how do i give a teammate access to one session",
+      "why does my second laptop need approval to connect",
+      "is my iphone paired or linked",
+      "ways other apps and people can reach my machine",
+      "how is claude on the web different from an extension"
     ]
   },
   "grant-vs-permission-mode": {

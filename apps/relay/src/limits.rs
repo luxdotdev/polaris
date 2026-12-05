@@ -1,7 +1,9 @@
 //! Abuse limits: token buckets for rates and a per-address gate on connections.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
+use crate::addresses::AddressRange;
 use crate::wire::Address;
 
 /// Refills `per_second` tokens a second up to `burst`; `take` fails without spending when short.
@@ -33,12 +35,26 @@ impl TokenBucket {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct GateLimits {
     pub max_connections: usize,
     pub max_connections_per_ip: usize,
     pub connects_per_second_per_ip: f64,
     pub connect_burst_per_ip: f64,
+    /// Gateway addresses, capped at `max_connections_per_gateway` instead of `…_per_ip`.
+    pub gateways: Vec<AddressRange>,
+    pub max_connections_per_gateway: usize,
+}
+
+impl GateLimits {
+    /// The socket cap for one address: a gateway's own, or the per-address one.
+    fn cap(&self, ip: &str) -> usize {
+        let gateway = ip
+            .parse::<IpAddr>()
+            .is_ok_and(|address| self.gateways.iter().any(|range| range.contains(address)));
+
+        if gateway { self.max_connections_per_gateway } else { self.max_connections_per_ip }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +81,7 @@ impl Refusal {
 
 struct IpState {
     open: usize,
+    cap: usize,
     bucket: TokenBucket,
 }
 
@@ -86,10 +103,11 @@ impl ConnectionGate {
             return Some(Refusal::RelayFull);
         }
 
-        let limits = self.limits;
+        let limits = &self.limits;
 
         let state = self.ips.entry(ip.to_owned()).or_insert_with(|| IpState {
             open: 0,
+            cap: limits.cap(ip),
             bucket: TokenBucket::new(
                 limits.connects_per_second_per_ip,
                 limits.connect_burst_per_ip,
@@ -97,7 +115,7 @@ impl ConnectionGate {
             ),
         });
 
-        if state.open >= limits.max_connections_per_ip {
+        if state.open >= state.cap {
             return Some(Refusal::TooManyConnections);
         }
 
@@ -191,6 +209,8 @@ mod tests {
             max_connections_per_ip: 10,
             connects_per_second_per_ip: 1.0,
             connect_burst_per_ip: 2.0,
+            gateways: Vec::new(),
+            max_connections_per_gateway: 10,
         });
 
         assert_eq!(gate.admit("a", 0.0), None);
@@ -210,6 +230,8 @@ mod tests {
             max_connections_per_ip: 2,
             connects_per_second_per_ip: 100.0,
             connect_burst_per_ip: 100.0,
+            gateways: Vec::new(),
+            max_connections_per_gateway: 2,
         });
 
         assert_eq!(gate.admit("a", 0.0), None);
@@ -221,6 +243,45 @@ mod tests {
         gate.release("b");
         gate.sweep();
         assert_eq!(gate.connections(), 2);
+    }
+
+    #[test]
+    fn a_gateway_address_takes_its_own_cap_and_every_other_address_keeps_the_usual_one() {
+        let mut gate = ConnectionGate::new(GateLimits {
+            max_connections: 100,
+            max_connections_per_ip: 2,
+            connects_per_second_per_ip: 100.0,
+            connect_burst_per_ip: 100.0,
+            gateways: crate::addresses::parse_list("203.0.113.0/24,2001:db8::7").unwrap(),
+            max_connections_per_gateway: 5,
+        });
+        let opened = |gate: &mut ConnectionGate, ip: &str| {
+            (0..10).take_while(|_| gate.admit(ip, 0.0).is_none()).count()
+        };
+
+        assert_eq!(opened(&mut gate, "203.0.113.9"), 5);
+        assert_eq!(gate.admit("203.0.113.9", 0.0), Some(Refusal::TooManyConnections));
+        assert_eq!(opened(&mut gate, "2001:db8::7"), 5);
+        assert_eq!(opened(&mut gate, "203.0.114.9"), 2);
+        assert_eq!(opened(&mut gate, "2001:db8::8"), 2);
+        assert_eq!(opened(&mut gate, "not an address"), 2);
+    }
+
+    #[test]
+    fn a_gateway_is_still_held_to_the_connect_rate_and_the_relay_total() {
+        let mut gate = ConnectionGate::new(GateLimits {
+            max_connections: 4,
+            max_connections_per_ip: 1,
+            connects_per_second_per_ip: 1.0,
+            connect_burst_per_ip: 3.0,
+            gateways: crate::addresses::parse_list("10.0.0.1").unwrap(),
+            max_connections_per_gateway: 50,
+        });
+
+        assert!((0..3).all(|_| gate.admit("10.0.0.1", 0.0).is_none()));
+        assert_eq!(gate.admit("10.0.0.1", 0.0), Some(Refusal::ConnectingTooFast));
+        assert_eq!(gate.admit("10.0.0.1", 1000.0), None);
+        assert_eq!(gate.admit("10.0.0.1", 5000.0), Some(Refusal::RelayFull));
     }
 
     #[test]

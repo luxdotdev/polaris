@@ -1,0 +1,229 @@
+import { cimd } from "@better-auth/cimd";
+import { mcp } from "@better-auth/mcp";
+import { betterAuth } from "better-auth";
+import type { BetterAuthOptions } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { bearer } from "better-auth/plugins/bearer";
+import { deviceAuthorization } from "better-auth/plugins/device-authorization";
+import { jwt } from "better-auth/plugins/jwt";
+import { sql } from "drizzle-orm";
+import { Redacted } from "effect";
+import { githubHost, githubProvider } from "../../src/auth/github.ts";
+import { AUTH_BASE_PATH, STATEMENT_TTL } from "../../src/auth/index.ts";
+import type { AccountsConfig } from "../../src/config.ts";
+import { migrateDatabase, openDatabase } from "../../src/db/index.ts";
+import * as schema from "../../src/db/schema.ts";
+import { startFakeGitHub } from "../../src/testing/fakeGitHub.ts";
+import { freshDatabase } from "../../src/testing/postgres.ts";
+import { oauthTables } from "./tables.ts";
+
+const DAY = 60 * 60 * 24;
+
+/** ADR 0124: revoking one Remote Agent cuts it within its 15-minute access token. */
+export const ACCESS_TOKEN_TTL_S = 15 * 60;
+
+/** The one scope the gateway asks for; `offline_access` is what earns a refresh token. */
+export const GATEWAY_SCOPE = "polaris:remote";
+
+export interface SpikeOptions {
+  /** The gateway's MCP endpoint: the RFC 8707 resource every token is bound to. */
+  readonly resource: string;
+  /** Stands in for the public internet when the Account Server fetches a client's CIMD. */
+  readonly fetchClientMetadataResource: (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ) => Promise<Response>;
+  /** Also turns on open dynamic client registration (RFC 7591), to compare with CIMD. */
+  readonly dynamicRegistration?: boolean;
+}
+
+/** `authFor`'s options plus the two plugins under test; the rest is copied from `src/auth`. */
+const optionsFor = (config: AccountsConfig, spike: SpikeOptions) =>
+  ({
+    appName: "Polaris",
+    baseURL: config.origin,
+    basePath: AUTH_BASE_PATH,
+    secret: Redacted.value(config.secret),
+    trustedOrigins: [...config.trustedOrigins],
+    telemetry: { enabled: false },
+    user: {
+      additionalFields: {
+        login: { type: "string", required: true },
+        githubId: { type: "string", required: true },
+        primaryEmail: { type: "string", required: true },
+        commitEmail: { type: "string", required: false, input: false },
+      },
+    },
+    account: { accountLinking: { enabled: false } },
+    socialProviders: { github: githubProvider(config.github) },
+    disabledPaths: ["/update-user", "/change-email", "/token"],
+    plugins: [
+      bearer(),
+      jwt({
+        disableSettingJwtHeader: true,
+        jwks: {
+          keyPairConfig: { alg: "EdDSA", crv: "Ed25519" },
+          rotationInterval: 30 * DAY,
+          gracePeriod: 7 * DAY,
+        },
+        jwt: { issuer: config.origin, audience: config.origin, expirationTime: STATEMENT_TTL },
+      }),
+      deviceAuthorization({ verificationUri: "/device", expiresIn: "15m", interval: "5s" }),
+      mcp({
+        loginPage: "/oauth/sign-in",
+        consentPage: "/oauth/consent",
+        resource: spike.resource,
+        scopes: [GATEWAY_SCOPE, "offline_access"],
+        grantTypes: ["authorization_code", "refresh_token"],
+        accessTokenExpiresIn: ACCESS_TOKEN_TTL_S,
+        refreshTokenExpiresIn: 30 * DAY,
+        allowDynamicClientRegistration: spike.dynamicRegistration === true,
+        allowUnauthenticatedClientRegistration: spike.dynamicRegistration === true,
+        // Without "infer", a registration with a loopback redirect and no `application_type` fails.
+        clientRegistrationDefaultApplicationType: "infer",
+      }),
+      cimd({
+        fetchClientMetadataResource: spike.fetchClientMetadataResource,
+        metadataProfile: "mcp-2026-07-28",
+      }),
+    ],
+  }) satisfies BetterAuthOptions;
+
+const page = (body: string) =>
+  new Response(`<!doctype html><title>Polaris</title>${body}`, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+
+const redirect = (location: string, from?: Response) => {
+  const headers = new Headers({ location, "cache-control": "no-store" });
+
+  for (const cookie of from?.headers.getSetCookie() ?? []) headers.append("set-cookie", cookie);
+
+  return new Response(null, { status: 302, headers });
+};
+
+/**
+ * The Account Server with `mcp()` and `cimd()` added, on a local port and a fresh database,
+ * signing people in through the fake GitHub. Mirrors `startAccounts` in `src/testing/harness.ts`.
+ */
+export const startSpikeAccounts = async (spike: SpikeOptions) => {
+  const github = startFakeGitHub();
+  const database = await freshDatabase();
+  const { db, close } = openDatabase(database.url);
+  await migrateDatabase(db);
+
+  let handle: (request: Request) => Promise<Response> = async () =>
+    new Response(null, { status: 503 });
+
+  const http = Bun.serve({ port: 0, fetch: (request) => handle(request) });
+  const origin = `http://127.0.0.1:${http.port}`;
+
+  const config: AccountsConfig = {
+    origin,
+    databaseUrl: Redacted.make(database.url),
+    secret: Redacted.make(
+      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
+    ),
+    github: {
+      clientId: github.clientId,
+      clientSecret: Redacted.make(github.clientSecret),
+      webUrl: github.url,
+      apiUrl: `${github.url}/api/v3`,
+    },
+    port: http.port ?? 0,
+    trustedOrigins: [],
+  };
+
+  const options = optionsFor(config, spike);
+  const oauth = oauthTables(options);
+
+  for (const statement of oauth.ddl) await db.execute(sql.raw(statement));
+
+  const auth = betterAuth({
+    ...options,
+    database: drizzleAdapter(db, { provider: "pg", schema: { ...schema, ...oauth.tables } }),
+    plugins: [githubHost(config.github, db), ...options.plugins],
+  });
+
+  /** `/oauth/sign-in`: GitHub, carrying the signed authorization request so it resumes after. */
+  const signIn = async (request: Request, url: URL) => {
+    const started = await auth.api.signInSocial({
+      body: {
+        provider: "github",
+        callbackURL: "/oauth/signed-in",
+        errorCallbackURL: "/sign-in/failed",
+        oauth_query: url.search.slice(1),
+      },
+      headers: request.headers,
+      asResponse: true,
+    });
+
+    const body: unknown = await started.json();
+
+    if (typeof body !== "object" || body === null || !("url" in body)) {
+      return new Response("sign-in did not start", { status: 500 });
+    }
+
+    return redirect(String(body.url), started);
+  };
+
+  /** `/oauth/consent`: names the client and its redirect host; a POST records the answer. */
+  const consent = async (request: Request, url: URL) => {
+    if (request.method !== "POST") {
+      const clientId = url.searchParams.get("client_id") ?? "";
+
+      return page(
+        `<h1>Let this agent use your Hosts?</h1><p id="client">${clientId.replace(/[&<>"']/g, "")}</p><p id="scope">${url.searchParams.get("scope") ?? ""}</p><form method="post"><button name="action" value="accept">Allow</button><button name="action" value="deny">Refuse</button></form>`
+      );
+    }
+
+    if (request.headers.get("origin") !== origin) return new Response(null, { status: 403 });
+
+    const action = new URLSearchParams(await request.text()).get("action");
+
+    const answered = await auth.api.oauth2Consent({
+      body: { accept: action === "accept", oauth_query: url.search.slice(1) },
+      headers: request.headers,
+      asResponse: true,
+    });
+
+    const body: unknown = await answered.json();
+
+    if (typeof body !== "object" || body === null || !("url" in body)) {
+      return Response.json(body, { status: answered.status });
+    }
+
+    return redirect(String(body.url), answered);
+  };
+
+  handle = async (request) => {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith(AUTH_BASE_PATH) || url.pathname.startsWith("/.well-known/")) {
+      return auth.handler(request);
+    }
+
+    if (url.pathname === "/oauth/sign-in") return signIn(request, url);
+
+    if (url.pathname === "/oauth/consent") return consent(request, url);
+
+    return new Response("not found", { status: 404 });
+  };
+
+  return {
+    origin,
+    issuer: origin,
+    jwksUrl: `${origin}${AUTH_BASE_PATH}/jwks`,
+    github,
+    auth,
+    db,
+    stop: async () => {
+      await http.stop(true);
+      await close();
+      await github.stop();
+      await database.drop();
+    },
+  };
+};
+
+export type SpikeAccounts = Awaited<ReturnType<typeof startSpikeAccounts>>;
