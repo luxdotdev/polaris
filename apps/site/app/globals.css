@@ -249,3 +249,20 @@
     }
   }
 }
+
+/* A thin scrollbar in the page's colours, shown while the pointer is over the scroller. */
+@utility docs-scroll {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 150ms;
+
+  &:hover,
+  &:focus-within {
+    scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
+  }
+}
+
+html {
+  scrollbar-color: color-mix(in oklab, var(--color-text-strong) 18%, transparent) transparent;
+}

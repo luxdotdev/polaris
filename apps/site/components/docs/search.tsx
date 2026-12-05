@@ -182,7 +182,7 @@ export function DocsSearch({ variant }: { readonly variant: "bar" | "hero" | "ic
             className="text-text-strong placeholder:text-site-kicker h-14 grow bg-transparent text-[16px] outline-none"
           />
         </div>
-        <ul className="max-h-[60vh] overflow-y-auto p-2">
+        <ul className="docs-scroll max-h-[60vh] overflow-y-auto p-2">
           {results.length === 0 ? (
             <li className="text-site-muted px-3 py-6 text-center text-[14px]">
               No page matches “{query}”. Try one word, such as “approve” or “ssh”.
