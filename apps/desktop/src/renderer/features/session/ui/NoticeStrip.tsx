@@ -31,9 +31,14 @@ export interface NoticeStripProps {
   readonly working:
     | {
         readonly elapsed: ReactNode;
-        readonly onStop: () => void;
+        /** Absent once Stop is on its way, so a second press isn't invited. */
+        readonly onStop?: (() => void) | undefined;
         readonly label?: ReactNode;
         readonly detail?: ReactNode;
+        /** Names the line for the dither's bloom ("stopping"). */
+        readonly status?: string | undefined;
+        /** "Force stop", for a Turn whose Stop ran out of grace (`interruptUnconfirmedAt`). */
+        readonly onForceStop?: (() => void) | undefined;
       }
     | undefined;
   /** A queued follow-up back into the draft. */
@@ -132,18 +137,41 @@ const Approval = ({
   );
 };
 
-const Working = ({ props, more }: { props: NoticeStripProps; more: ReactNode }) =>
-  props.working === undefined ? null : (
+const Working = ({ props, more }: { props: NoticeStripProps; more: ReactNode }) => {
+  const working = props.working;
+
+  if (working === undefined) return null;
+  const force = working.onForceStop;
+
+  return (
     <WorkingStrip
       harness={props.harness}
-      elapsed={props.working.elapsed}
-      onStop={props.working.onStop}
-      detail={props.working.detail}
-      trailing={more}
+      elapsed={working.elapsed}
+      onStop={working.onStop}
+      status={working.status}
+      detail={working.detail}
+      trailing={
+        <>
+          {more}
+          {force === undefined ? null : (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-tree-row px-row-x relative rounded-full"
+              title={`Restarts ${harnessHue(props.harness).name}; its other sessions are interrupted`}
+              onClick={force}
+              data-testid="force-stop"
+            >
+              Force stop
+            </Button>
+          )}
+        </>
+      }
     >
-      {props.working.label}
+      {working.label}
     </WorkingStrip>
   );
+};
 
 const Queued = ({ count, more }: { readonly count: number; readonly more: ReactNode }) => (
   <div className={ROW} data-testid="notice-queued">

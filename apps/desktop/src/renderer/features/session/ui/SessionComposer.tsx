@@ -6,7 +6,7 @@
 import type { Command, RequestId, SessionId } from "@polaris/protocol";
 import { useState } from "react";
 import { turnNumber } from "../model/turnGroups.ts";
-import { type Harness, harnessHue, sessionCelestial } from "@polaris/ui";
+import { type Harness, sessionCelestial } from "@polaris/ui";
 import { Commands } from "../../../commands.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
@@ -24,7 +24,6 @@ import {
   canQueue,
   type ComposerMode,
   composerMode,
-  interruptCommand,
   openQuestion,
   placeholderFor,
   submitCommand,
@@ -41,7 +40,7 @@ import {
   useMentionSearch,
   withConstellationEntry,
 } from "../../composer/index.ts";
-import { RotatingVerb, useWorkingVerbs } from "../verbs/index.ts";
+import { useWorkingVerbs } from "../verbs/index.ts";
 import { type ComposerCommands, DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
 import { useModelChange } from "./useModelChange.ts";
@@ -51,6 +50,7 @@ import { useRecall } from "./useRecall.ts";
 import { useSubagentPicker } from "./SubagentPicker.tsx";
 import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
+import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
@@ -133,6 +133,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const lastTurn = model.turns.at(-1)?.turn ?? null;
   const isWorking = lastTurn?.status === "working";
   const elapsed = useElapsed(lastTurn?.startedAt ?? null, isWorking);
+  const stopper = useStop(hostKey, session.id, model.turns.at(-1));
 
   const verbs = useWorkingVerbs({
     hostKey,
@@ -306,20 +307,15 @@ export const SessionComposer = (props: SessionComposerProps) => {
     });
   };
 
-  const stop = () => {
-    const interrupt = interruptCommand(session.id, lastTurn?.status ?? null);
-
-    if (interrupt !== null) void send(hostKey, interrupt, "Couldn't stop");
-  };
-
   const working =
     isWorking && session.state === "working"
-      ? {
+      ? workingStrip({
+          stop: stopper,
+          harness,
+          verbs,
           elapsed: formatElapsed(elapsed),
-          detail: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
-          onStop: stop,
-          label: <RotatingVerb verbs={verbs} spoken={`${harnessHue(harness).name} is working`} />,
-        }
+          running: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
+        })
       : undefined;
 
   const roster = subagentRoster(model.turns);
@@ -421,7 +417,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           draft={recall.caption ?? draftCaption(ui.draft, ui.draftStatus)}
         />
       }
-      onEscape={isWorking ? stop : shell.escape}
+      onEscape={isWorking ? stopper.stop : shell.escape}
       shell={shell.cue}
       attachments={ui.attachments}
       uploads={uploads}

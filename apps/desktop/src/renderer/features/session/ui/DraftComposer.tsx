@@ -61,7 +61,7 @@ export interface DraftComposerProps {
   readonly working?:
     | {
         readonly elapsed: ReactNode;
-        readonly onStop: () => void;
+        readonly onStop?: (() => void) | undefined;
         readonly label?: ReactNode;
         readonly detail?: ReactNode;
       }
