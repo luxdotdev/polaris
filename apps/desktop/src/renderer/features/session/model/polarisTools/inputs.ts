@@ -23,8 +23,16 @@ export const Worker = Schema.Struct({
   session: opt(Str),
 });
 
+/** A Loop's exit condition, as `plan` declares it (ADR 0122). */
+export const Until = Schema.TaggedUnion({
+  Command: { command: opt(Str) },
+  Count: { of: opt(Schema.Struct({ severity: opt(Str) })), atMost: opt(Schema.Number) },
+  Checks: {},
+});
+
 export const TaskDef = Schema.Struct({
   id: opt(Str),
+  loop: opt(Schema.NullOr(Schema.Struct({ until: opt(Until), cap: opt(Schema.Number) }))),
   title: opt(Str),
   kind: opt(Str),
   deps: opt(Schema.NullOr(Schema.Array(Str))),
@@ -77,6 +85,18 @@ export const AnswerInput = Schema.Struct({
 });
 
 export const MessageInput = Schema.Struct({ to: opt(Str), text: opt(Str) });
+
+export const LoopInput = Schema.Struct({
+  task: opt(Str),
+  action: opt(
+    Schema.TaggedUnion({
+      End: { reason: opt(Schema.NullOr(Str)) },
+      RaiseCap: { cap: opt(Schema.Number) },
+      Recheck: {},
+      HandUp: { reason: opt(Schema.NullOr(Str)) },
+    })
+  ),
+});
 
 export const SetStateInput = Schema.Struct({
   action: opt(

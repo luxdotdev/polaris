@@ -148,7 +148,14 @@ export const Filters = ({
 /** A row's own keys, each a keycap and what it does. */
 export type RowKeys = ReadonlyArray<readonly [key: string, label: string]>;
 
-export const KeyHints = ({ last }: { readonly last: RowKeys }) => (
+export const KeyHints = ({
+  last,
+  loops = false,
+}: {
+  readonly last: RowKeys;
+  /** The rail has a Loop: `[` and `]` step its Rounds. */
+  readonly loops?: boolean;
+}) => (
   // One line in a narrow panel: fold and tab give way first, nothing wraps.
   <div className="text-caption text-text-subtle border-hairline flex h-9 shrink-0 items-center gap-5 overflow-hidden border-t px-4 whitespace-nowrap *:shrink-0">
     <span>
@@ -168,5 +175,10 @@ export const KeyHints = ({ last }: { readonly last: RowKeys }) => (
         <Kbd variant="plain">{key}</Kbd> {label}
       </span>
     ))}
+    {loops ? (
+      <span className="@max-[40rem]:hidden">
+        <Kbd variant="plain">[ ]</Kbd> earlier or later round
+      </span>
+    ) : null}
   </div>
 );
