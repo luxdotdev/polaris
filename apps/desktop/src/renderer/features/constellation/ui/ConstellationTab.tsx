@@ -390,7 +390,12 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         picker={{
           led,
           harness: facts.lead.harness,
-          onPick: (id) => showConstellation(actions.key, id),
+          onPick: (id) =>
+            showConstellation(
+              actions.key,
+              id,
+              led.map((l) => l.id)
+            ),
         }}
       />
       {rail.large ? (

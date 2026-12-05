@@ -5,7 +5,7 @@
 import type { MessageAuthority } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Filter, ReceiptResult, WorkerFacts } from "./model/index.ts";
+import type { Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
 
 /** What the Lead's Intent column shows instead of the Lead: a worker, or a handover. */
 export type Focus =
@@ -52,7 +52,7 @@ export interface LeadUi {
   readonly review: { readonly attemptId: string; readonly mode: ReviewMode } | null;
   readonly draft: MessageDraft | null;
   /** The Constellation the user picked in the header's selector; null shows the default. */
-  readonly shown: string | null;
+  readonly shown: ShownPick | null;
 }
 
 const EMPTY: LeadUi = {
@@ -87,12 +87,12 @@ export const patchLeadUi = (key: string, patch: (ui: LeadUi) => Partial<LeadUi>)
   });
 
 /** Shows another of the Lead's Constellations; focus, filters and open menus belong to the old one. */
-export const showConstellation = (key: string, id: string) =>
+export const showConstellation = (key: string, id: string, known: Iterable<string>) =>
   patchLeadUi(key, (ui) =>
-    ui.shown === id
+    ui.shown?.id === id
       ? {}
       : {
-          shown: id,
+          shown: { id, known: new Set(known) },
           focus: null,
           selected: null,
           folds: new Map(),
