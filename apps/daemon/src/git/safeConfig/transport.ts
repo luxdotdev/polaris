@@ -161,7 +161,10 @@ export const PROTOCOL_ENV = { GIT_ALLOW_PROTOCOL: ALLOWED_PROTOCOLS, GIT_LFS_SKI
 const REWRITE = /^url\..+\.(insteadof|pushinsteadof)$/;
 
 /** Commands that reach a remote, where a rewrite picks the server. */
-const NETWORK = new Set(["fetch", "pull", "push", "ls-remote", "clone", "remote", "lfs"]);
+const NETWORK = new Set(["fetch", "pull", "push", "ls-remote", "clone", "lfs"]);
+
+/** `git remote` subcommands that contact a remote (`get-url`, `add`, `-v` don't). */
+const REMOTE_NETWORK = new Set(["update", "prune", "show", "set-head"]);
 
 /** A repository rewrites remote URLs in its own config, which nothing can clear. */
 export class GitUrlRewriteRefused extends Error {
@@ -176,9 +179,11 @@ export class GitUrlRewriteRefused extends Error {
 
 /** Rejects network git when the repository's own config rewrites URLs: an empty value can't clear them. */
 export const refuseUrlRewrite = (entries: ReadonlyArray<Entry>, args: ReadonlyArray<string>) => {
-  const command = args[globalOptions(args).length];
+  const i = globalOptions(args).length;
+  const command = args[i] ?? "";
+  const remote = command === "remote" && REMOTE_NETWORK.has(args[i + 1] ?? "");
 
-  if (command === undefined || !NETWORK.has(command)) return;
+  if (!NETWORK.has(command) && !remote) return;
 
   if (entries.some((e) => isRepository(e) && REWRITE.test(e.key))) throw new GitUrlRewriteRefused();
 };

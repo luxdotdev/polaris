@@ -14,6 +14,7 @@ import {
   contributor,
   createForge,
   FORK_URL,
+  mapToBase,
   publishPullRequest,
   pushMain,
   pushMainCommits,
@@ -142,7 +143,7 @@ describe("fetchPullRequest", () => {
     const user = await userClone(forge, { remoteUrl: FORK_URL });
     cleanup.push(user);
     await gitText(user, ["remote", "add", "upstream", "git@github.com:acme/app.git"]);
-    await gitText(user, ["config", `url.${forge.base}.insteadOf`, "git@github.com:acme/app.git"]);
+    mapToBase(forge, "git@github.com:acme/app.git");
 
     expect(await pickFetchSource(user, BASE_REPO)).toEqual({
       source: "upstream",
@@ -216,7 +217,6 @@ describe("fetchPullRequest", () => {
     const user = await userClone(forge, { remoteUrl: "git@github.com:acme/app.git" });
     const bin = tempDir("polaris-ssh-");
     cleanup.push(user, bin);
-    await gitText(user, ["config", "--unset-all", `url.${forge.base}.insteadOf`]);
     const own = fakeSsh(bin, "repo-ssh");
     const host = fakeSsh(bin, "host-ssh");
     await gitText(user, ["config", "core.sshCommand", `${own.command} -o UserOwnOption=yes`]);
