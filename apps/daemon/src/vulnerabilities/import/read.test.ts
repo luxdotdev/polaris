@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  closeSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -11,9 +12,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { Effect, Result } from "effect";
+import { posixTest } from "../../platform/testing.ts";
 import { loadImport } from "./index.ts";
 import { FIXTURES, log } from "./import.testing.ts";
+import { AGENT_ON_WINDOWS, openChecked } from "./read.ts";
 import { IMPORT_LIMITS } from "./report.ts";
+
+const agentTest = posixTest(
+  "agent imports read beneath their roots through POSIX openat (ENG-1118)"
+);
 
 let dir = "";
 
@@ -129,7 +136,7 @@ describe("an import is refused whole", () => {
     expect(await refusal("many.sarif")).toContain(`at most ${IMPORT_LIMITS.records}`);
   });
 
-  test("a path outside the roots an agent may read", async () => {
+  agentTest("a path outside the roots an agent may read", async () => {
     const inside = join(dir, "inside");
     mkdirSync(inside);
     cpSync(join(FIXTURES, "semgrep.sarif"), join(dir, "outside.sarif"));
@@ -138,7 +145,7 @@ describe("an import is refused whole", () => {
     expect(await refusal("inside/../outside.sarif", [inside])).toContain("outside");
   });
 
-  test("a scan directory whose exports, or a file in it, lead outside the roots", async () => {
+  agentTest("a scan directory whose exports, or a file in it, lead outside the roots", async () => {
     const scans = join(dir, "scans");
     const elsewhere = join(dir, "elsewhere");
     mkdirSync(join(scans, "scan"), { recursive: true });
@@ -162,7 +169,7 @@ describe("an import is refused whole", () => {
     expect(await refusal(join(scans, "via", "findings.json"), [scans])).toContain("symlink");
   });
 
-  test("a root a user's symlink redirects, at it or above it, allows nothing", async () => {
+  agentTest("a root a user's symlink redirects, at it or above it, allows nothing", async () => {
     const elsewhere = join(dir, "elsewhere");
     mkdirSync(elsewhere);
     cpSync(join(FIXTURES, "semgrep.sarif"), join(elsewhere, "report.sarif"));
@@ -177,6 +184,20 @@ describe("an import is refused whole", () => {
     symlinkSync(sep, join(dir, "home"));
     const redirected = join(dir, "home", elsewhere);
     expect(await refusal(join(redirected, "report.sarif"), [redirected])).toContain("outside");
+  });
+
+  test.if(process.platform === "win32")("an agent's import, on a Windows Host", async () => {
+    cpSync(join(FIXTURES, "semgrep.sarif"), join(dir, "semgrep.sarif"));
+
+    expect(await refusal("semgrep.sarif", [dir])).toContain(AGENT_ON_WINDOWS);
+  });
+
+  test("without O_NOFOLLOW (Windows), a symlink at the name is refused and a file is opened", () => {
+    cpSync(join(FIXTURES, "semgrep.sarif"), join(dir, "real.sarif"));
+    symlinkSync(join(dir, "real.sarif"), join(dir, "link.sarif"));
+
+    expect(() => openChecked(join(dir, "link.sarif"))).toThrow("link.sarif is a symlink");
+    closeSync(openChecked(join(dir, "real.sarif")));
   });
 
   test("nothing at the path", async () => {

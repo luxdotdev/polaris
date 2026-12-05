@@ -1,22 +1,42 @@
-/** Where a report's paths are in the Workspace, and the short digests imports key on. */
-import { isAbsolute, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+/**
+ * Where a report's paths are in the Workspace, and the short digests imports key on. Paths are
+ * worked on with `/` whatever the Host: a report written on Windows imports on macOS, and back.
+ */
+import { posix } from "node:path";
 
-/** `file:///w/src/a.ts` or `src%20x/a.ts` as a path; the text itself when it isn't a URI. */
+const DRIVE = /^\/?([A-Za-z]):(?=\/|$)/;
+
+/** `C:\w\a.ts`, `/C:/w/a.ts` or `/w/a.ts` with `/` and an upper-case drive: `C:/w/a.ts`. */
+const slashed = (path: string) =>
+  path.replaceAll("\\", "/").replace(DRIVE, (_, drive: string) => `${drive.toUpperCase()}:`);
+
+/** `slashed` with a drive or UNC path rooted at `/`, so `posix` treats it as absolute. */
+const rooted = (path: string) => (DRIVE.test(path) ? `/${path}` : path);
+
+const unrooted = (path: string) => (DRIVE.test(path) ? path.replace(/^\//, "") : path);
+
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
+/** `file:///w/src/a.ts`, `file:///C:/w/a.ts` or `src%20x/a.ts` as a path with `/`. */
 const pathOfUri = (uri: string): string => {
   if (/^file:/i.test(uri)) {
     try {
-      return fileURLToPath(uri);
+      const url = new URL(uri);
+      const path = decoded(url.pathname);
+
+      return slashed(url.hostname === "" ? path : `//${url.hostname}${path}`);
     } catch {
       return uri;
     }
   }
 
-  try {
-    return decodeURIComponent(uri);
-  } catch {
-    return uri;
-  }
+  return slashed(decoded(uri));
 };
 
 /**
@@ -24,15 +44,17 @@ const pathOfUri = (uri: string): string => {
  * resolved against its base when the report names one; an absolute one outside `root` as is.
  */
 export const workspacePath = (uri: string, base: string | null, root: string | null): string => {
-  const path = pathOfUri(uri);
-  const based = base === null || isAbsolute(path) ? path : join(pathOfUri(base), path);
+  const path = rooted(pathOfUri(uri));
 
-  if (!isAbsolute(based)) return based.replaceAll("\\", "/").replace(/^\.\//, "");
+  const based =
+    base === null || posix.isAbsolute(path) ? path : posix.join(rooted(pathOfUri(base)), path);
 
-  if (root === null) return based;
-  const inside = relative(root, based);
+  if (!posix.isAbsolute(based)) return based.replace(/^\.\//, "");
 
-  return inside === "" || inside.startsWith("..") || isAbsolute(inside) ? based : inside;
+  if (root === null) return unrooted(based);
+  const inside = posix.relative(rooted(slashed(root)), based);
+
+  return inside === "" || inside.startsWith("..") ? unrooted(based) : inside;
 };
 
 /** A short sha256 of `parts`, for fingerprints built from text. */
