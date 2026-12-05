@@ -132,13 +132,16 @@ const knownPaths = (model: ReadModel, workspace: Workspace | undefined) =>
   listed(worktreesOf(model, workspace).map((w) => w.path));
 
 /** The checkout that holds `cwd`, when it's no Worktree or Workspace Polaris knows. */
-const unrecorded = (model: ReadModel, checkout: Checkout, chosen: Workspace | undefined) => {
+const unrecorded = (model: ReadModel, checkout: Checkout, around: Workspace | undefined) => {
   const owner = repoWorkspace(model, checkout);
+  const workspace = around ?? owner;
 
   return refuse(
     "cwd",
-    `is in git checkout ${checkout.toplevel}, which isn't a Worktree Polaris knows`,
-    `a directory in one of ${(chosen ?? owner)?.name ?? "its Workspace"}'s Worktrees: ${knownPaths(model, chosen ?? owner)}`,
+    owner === undefined
+      ? "is in a folder that is its own git checkout, not a Worktree of a Workspace on this Host"
+      : `is in a git worktree of Workspace ${owner.name} that Polaris doesn't know`,
+    `a directory in one of ${workspace?.name ?? "its Workspace"}'s Worktrees: ${knownPaths(model, workspace)}`,
     owner?.id ?? null
   );
 };
@@ -176,7 +179,7 @@ const fromCwd = (
           "is in no Workspace or Worktree on this Host",
           `a directory inside a registered Workspace or one of its Worktrees: ${listed(visible(model).map((w) => w.path))}`
         )
-      : unrecorded(model, checkout, chosen);
+      : unrecorded(model, checkout, chosen ?? workspace);
 
   if (workspace === undefined)
     return refuse(

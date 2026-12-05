@@ -51,30 +51,45 @@ const dir = (path: string) => {
  */
 const calls = (
   inputs: (paths: Paths) => ReadonlyArray<typeof Schema.Json.Type>,
-  options: { readonly concurrent?: boolean; readonly twin?: boolean } = {}
+  options: {
+    readonly concurrent?: boolean;
+    readonly twin?: boolean;
+    /** The caller's Grant is refused. */
+    readonly deny?: boolean;
+  } = {}
 ) => {
   const root = tempDir();
   const repo = dir(fakeRepo(root));
+  const twin = dir(fakeRepo(join(root, "twin")));
 
   const paths = {
     repo,
     known: dir(join(`${repo}.worktrees`, "known")),
     late: dir(join(root, "by-hand")),
     nested: dir(join(repo, "nested", "feature")),
+    vendored: dir(join(repo, "vendor", "lib")),
+    twinLate: dir(join(root, "twin-by-hand")),
     outside: dir(join(root, "elsewhere")),
   };
 
-  // git's answer for a directory: the deepest checkout holding it, all of this one repository.
-  const checkouts = [paths.repo, paths.known, paths.late, paths.nested];
+  // git's answer for a directory: the deepest checkout holding it, and that checkout's repository.
+  const checkouts = [
+    { toplevel: repo, repo },
+    { toplevel: paths.known, repo },
+    { toplevel: paths.late, repo },
+    { toplevel: paths.nested, repo },
+    { toplevel: paths.vendored, repo: paths.vendored },
+    { toplevel: twin, repo: twin },
+    { toplevel: paths.twinLate, repo: twin },
+  ];
 
   const probe: CheckoutProbe = (path) =>
-    Effect.sync(() => {
-      const top = checkouts
-        .filter((checkout) => path === checkout || path.startsWith(`${checkout}${sep}`))
-        .sort((a, b) => b.length - a.length)[0];
-
-      return top === undefined ? null : { toplevel: top, repo };
-    });
+    Effect.sync(
+      () =>
+        checkouts
+          .filter(({ toplevel }) => path === toplevel || path.startsWith(`${toplevel}${sep}`))
+          .sort((a, b) => b.toplevel.length - a.toplevel.length)[0] ?? null
+    );
 
   let detections = 0;
 
@@ -84,6 +99,7 @@ const calls = (
     { path: repo, branch: "main", head: "h0", isMain: true },
     { path: paths.known, branch: "known-branch", head: "h1", isMain: false },
   ]);
+  fakes.worktrees.set(twin, [{ path: twin, branch: "main", head: "t0", isMain: true }]);
 
   const layer = engineLayer({
     filename: join(root, "state.sqlite"),
@@ -107,10 +123,7 @@ const calls = (
           yield* engine.dispatch({
             commandId: cid(),
             deviceLabel: "test",
-            command: Command.cases.RegisterWorkspace.make({
-              path: dir(fakeRepo(join(root, "twin"))),
-              name: "polaris",
-            }),
+            command: Command.cases.RegisterWorkspace.make({ path: twin, name: "polaris" }),
           });
 
         const workspace = [...(yield* store.model).workspaces.values()].find(
@@ -163,6 +176,10 @@ const calls = (
           { path: paths.late, branch: "late-branch", head: "h2", isMain: false },
           { path: paths.nested, branch: "nested-branch", head: "h3", isMain: false },
         ]);
+        fakes.worktrees.set(twin, [
+          ...(fakes.worktrees.get(twin) ?? []),
+          { path: paths.twinLate, branch: "twin-branch", head: "t1", isMain: false },
+        ]);
 
         const counted = {
           ...engine,
@@ -171,6 +188,11 @@ const calls = (
               Effect.andThen(Effect.sleep("30 millis")),
               Effect.andThen(engine.detectWorktrees(workspace))
             ),
+          authorizeSessionAction:
+            options.deny === true
+              ? () =>
+                  Effect.fail(new NotGranted({ what: "dispatch:StartSession", needed: "start" }))
+              : engine.authorizeSessionAction,
         };
 
         const tool = sessionsTool(CALLER, {
@@ -178,7 +200,7 @@ const calls = (
           control: sessionControl(store, counted, undefined, probe),
         });
 
-        return yield* Effect.forEach(
+        const results = yield* Effect.forEach(
           inputs(paths),
           (input) =>
             Effect.gen(function* () {
@@ -203,12 +225,24 @@ const calls = (
             }),
           { concurrency: options.concurrent === true ? "unbounded" : 1 }
         );
+
+        const recorded = [...(yield* store.model).worktrees.values()].map((w) => w.path);
+
+        return { results, recorded };
       }).pipe(Effect.provide(layer))
     )
-  ).then((results) => ({ paths, results, detections }));
+  ).then(({ results, recorded }) => ({ paths, results, detections, recorded }));
 };
 
-type Paths = { repo: string; known: string; late: string; nested: string; outside: string };
+type Paths = {
+  repo: string;
+  known: string;
+  late: string;
+  nested: string;
+  vendored: string;
+  twinLate: string;
+  outside: string;
+};
 
 const existing = (path: string) => SessionPlacement.cases.ExistingWorktree.make({ path });
 
@@ -247,6 +281,17 @@ describe("sessions start runs where it's told", () => {
 
     expect(results.map((r) => r.cwd)).toEqual([paths.nested, paths.nested, paths.nested]);
     expect(results[0]!.text).toContain("on branch nested-branch");
+  });
+
+  test("a miss records only the Workspace its repository belongs to", async () => {
+    const { paths, results, recorded } = await calls(
+      (p) => [{ verb: "start", prompt: "Work", cwd: p.late }],
+      { twin: true }
+    );
+
+    expect(results[0]!.cwd).toBe(paths.late);
+    expect(recorded).toContain(paths.late);
+    expect(recorded).not.toContain(paths.twinLate);
   });
 
   test("concurrent misses record the Workspace's worktrees once", async () => {
@@ -319,6 +364,29 @@ describe("a refused start names the field and the shape it takes", () => {
       expect(result.text).toMatch(
         /^E-INPUT: Invalid input for sessions: workspaceId matches 2 Workspaces with that name\.\nFix: Send workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
       );
+  });
+
+  test("a folder that is its own git checkout inside the Workspace is refused without echoing it", async () => {
+    const { paths, results, detections } = await calls((p) => [
+      { verb: "start", prompt: "Work", cwd: dir(join(p.vendored, "src")) },
+    ]);
+
+    expect(results[0]!.text.split("\n")[0]).toBe(
+      "E-INPUT: Invalid input for sessions: cwd is in a folder that is its own git checkout, not a Worktree of a Workspace on this Host."
+    );
+    expect(results[0]!.text).not.toContain(paths.vendored);
+    expect(detections).toBe(0);
+  });
+
+  test("a refused Grant records no worktrees", async () => {
+    const { paths, results, detections, recorded } = await calls(
+      (p) => [{ verb: "start", prompt: "Work", cwd: p.late }],
+      { deny: true }
+    );
+
+    expect(results[0]!.text).toStartWith("E-NOT-GRANTED:");
+    expect(detections).toBe(0);
+    expect(recorded).not.toContain(paths.late);
   });
 
   test("input the schema refuses", async () => {
