@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { ReplEvaluate } from "./replEvaluate.ts";
 
-const evaluate = (id: number, params: { readonly replMode?: boolean } = {}) => ({
+const evaluate = (
+  id: number,
+  params: { readonly replMode?: boolean; readonly objectGroup?: string } = {}
+) => ({
   id,
   method: "Runtime.evaluate",
   sessionId: "tab",
@@ -34,6 +37,7 @@ test("a script ending in a promise is finished with the agent's awaitPromise and
       params: {
         objectId: "p1",
         functionDeclaration: "function () { return this; }",
+        objectGroup: "",
         awaitPromise: true,
         returnByValue: true,
       },
@@ -55,6 +59,13 @@ test("a script ending in a promise is finished with the agent's awaitPromise and
     toAgent: null,
     toDesktop: [],
   });
+});
+
+test("a handle the agent keeps outlives the relay's group: in the agent's group, or in none", () => {
+  const repl = new ReplEvaluate();
+  repl.outgoing(evaluate(1, { objectGroup: "mine" }));
+  const followUp = repl.incoming({ id: 1, result: { result: { objectId: "o" } } }).toDesktop[0];
+  expect(followUp?.params).toMatchObject({ objectGroup: "mine" });
 });
 
 test("a thrown script reaches the agent as is and its handles are released", () => {

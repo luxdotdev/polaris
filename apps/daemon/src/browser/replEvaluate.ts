@@ -130,7 +130,13 @@ export class ReplEvaluate {
       return value === undefined ? [] : [[key, value] as const];
     });
 
-    const params = { objectId, functionDeclaration: RETURN_THIS, ...Object.fromEntries(wanted) };
+    // Unnamed, its handle would join the relay's group and die with it: "" keeps it ungrouped.
+    const params = {
+      objectId,
+      functionDeclaration: RETURN_THIS,
+      objectGroup: "",
+      ...Object.fromEntries(wanted),
+    };
 
     return {
       toAgent: null,
