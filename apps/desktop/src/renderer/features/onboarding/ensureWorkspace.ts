@@ -23,6 +23,8 @@ export interface EnsureInput {
   readonly store: Pick<AppStore, "getState" | "subscribe">;
   /** How long to wait for the Workspace to reach the feed. */
   readonly timeoutMs?: number;
+  /** Docs links always use the home directory, even when other Workspaces exist. */
+  readonly homeOnly?: boolean;
 }
 
 const failed = (reason: string): Ensured => ({ ok: false, reason });
@@ -113,7 +115,7 @@ export const createEnsureWorkspace = (input: EnsureInput): EnsureWorkspace => {
     const model = state.hostModels[hostKey];
     const first = model === undefined ? undefined : shownWorkspaces(model)[0];
 
-    if (first !== undefined) return { ok: true, workspaceId: first.id };
+    if (!input.homeOnly && first !== undefined) return { ok: true, workspaceId: first.id };
 
     const home = host?.status.host?.homeDir ?? null;
 

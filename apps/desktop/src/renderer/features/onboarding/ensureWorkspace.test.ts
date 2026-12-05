@@ -46,7 +46,12 @@ const homeWorkspace = (hidden: boolean) =>
   });
 
 /** A store for one Host and a Daemon that applies RegisterWorkspace / SetWorkspaceHidden. */
-const setup = (model: HostModel, host: HostView = connected(), refuse = false) => {
+const setup = (
+  model: HostModel,
+  host: HostView = connected(),
+  refuse = false,
+  homeOnly = false
+) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: [host],
@@ -82,7 +87,7 @@ const setup = (model: HostModel, host: HostView = connected(), refuse = false) =
     },
   };
 
-  return { store, sent, ensure: createEnsureWorkspace({ api, store, timeoutMs: 200 }) };
+  return { store, sent, ensure: createEnsureWorkspace({ api, store, timeoutMs: 200, homeOnly }) };
 };
 
 describe("ensureWorkspace", () => {
@@ -107,6 +112,25 @@ describe("ensureWorkspace", () => {
 
     expect(await ensure("local")).toEqual({ ok: true, workspaceId: WorkspaceId.make("polaris") });
     expect(sent).toHaveLength(0);
+  });
+
+  test("docs register home even when a project Workspace exists", async () => {
+    const { ensure, sent } = setup(hostModel([{ id: "polaris" }]), connected(), false, true);
+
+    expect(await ensure("local")).toEqual({ ok: true, workspaceId: WorkspaceId.make("ws_home") });
+    expect(sent).toEqual([Commands.RegisterWorkspace({ path: HOME, name: "home" })]);
+  });
+
+  test("docs reuse an existing home by path even beside a project", async () => {
+    const { ensure, sent } = setup(
+      withWorkspace(hostModel([{ id: "polaris" }]), homeWorkspace(false)),
+      connected(),
+      false,
+      true
+    );
+
+    expect(await ensure("local")).toEqual({ ok: true, workspaceId: WorkspaceId.make("ws_home") });
+    expect(sent).toEqual([]);
   });
 
   test("a Host that isn't connected can't say where home is", async () => {

@@ -3,6 +3,8 @@ import { deepLinkArg, parseDeepLink } from "./deepLink.ts";
 
 describe("parseDeepLink", () => {
   test.each([
+    ["polaris://docs/install", { target: "docs", slug: "install" }],
+    ["polaris://docs/first%2Dsession/", { target: "docs", slug: "first-session" }],
     ["polaris://session/h1/s1", { target: "session", hostId: "h1", sessionId: "s1" }],
     ["polaris://workspace/h1/w1", { target: "workspace", hostId: "h1", workspaceId: "w1" }],
     ["polaris://session/h1/s1/", { target: "session", hostId: "h1", sessionId: "s1" }],
@@ -16,6 +18,13 @@ describe("parseDeepLink", () => {
   });
 
   test.each([
+    ["polaris://docs/no-such-page", "unknown docs page"],
+    ["polaris://docs/Install", "unknown docs page"],
+    ["polaris://docs/install?prompt=send", "unexpected query or fragment"],
+    ["polaris://docs/install#send", "unexpected query or fragment"],
+    ["polaris://docs/install/extra", "not a session or workspace link"],
+    ["polaris://docs/%2e%2e", "unknown docs page"],
+    ["polaris://docs/a%2Fb", "not a session or workspace link"],
     ["https://session/h1/s1", "not a polaris:// link"],
     ["not a url", "not a polaris:// link"],
     ["polaris://session/h1/s1?approve=1", "unexpected query or fragment"],
