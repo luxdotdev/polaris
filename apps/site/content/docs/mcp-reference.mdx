@@ -837,6 +837,8 @@ Give `branch`, `checkout`, or both. `retarget` moves no commits and never stashe
 
 Errors: `E-RETARGET-BRANCH` (the branch does not exist), `E-RETARGET-CHECKOUT` (the path is not a checkout of the repository, is a worktree Polaris manages for a task or a constellation, or is not the checkout the lead started in; retarget the branch instead, or ask the user), `E-RETARGET-DETACHED` (the checkout is not on a branch; pass `branch` too), `E-LEAD-BRANCH-BUSY` (another checkout holds the branch; choose another branch, or ask the user).
 
+An accept refused with `E-LEAD-CHECKOUT` means the recorded checkout is no longer a checkout of the lead's repository; `retarget` back to the checkout you started in.
+
 When an accept is refused with `E-LEAD-DIRTY`, the lead checkout has uncommitted changes, and the error lists them. Don't stash or discard them: they may be the user's. Commit them if they are yours, ask the user, or create a branch from the lead branch and `retarget` to it, so the merge happens in a worktree Polaris owns.
 
 ### `set_state`

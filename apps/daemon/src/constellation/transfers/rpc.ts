@@ -11,7 +11,7 @@ import { gitText, resolveCommit } from "../../git/git.ts";
 import { isUserCaller } from "../rpc.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { leadPathOf } from "../leadCheckout.ts";
+import { ownLeadPath } from "../leadCheckout.ts";
 import { TransferStorage } from "./storage.ts";
 import { ConstellationOutbox, assignmentAttempt } from "./outbox.ts";
 import { ConstellationBranchStatus } from "./branches.ts";
@@ -104,7 +104,9 @@ export const ConstellationTransferHandlers = ConstellationTransferRpcs.toLayer(
       const repoPath =
         graph === undefined
           ? undefined
-          : leadPathOf(graph, model.sessions.get(graph.leadSessionId)?.session.cwd);
+          : yield* Effect.promise(() =>
+              ownLeadPath(graph, model.sessions.get(graph.leadSessionId)?.session.cwd)
+            );
 
       if (graph === undefined || graph.hostId !== hostId || repoPath === undefined)
         return yield* transferError("E-OWNER", "The owning Lead checkout is unavailable", true);

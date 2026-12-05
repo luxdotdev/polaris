@@ -4,7 +4,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationPreparation, ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
-import { currentBranch, leadPathOf } from "../leadCheckout.ts";
+import { currentBranch, verifiedLeadPath } from "../leadCheckout.ts";
 import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
 import { finding, refusal } from "../decision.ts";
@@ -169,17 +169,16 @@ const retargeted = Effect.fnUntraced(function* (
   const refuse = (e: import("@polaris/protocol").ConstellationTransferError) =>
     refusal(record, [finding(e.code, e.message, e.fix ?? "Check the repository, then retry.")]);
 
-  // The Lead's own checkout is the one its session started in, whatever was retargeted since.
+  // The Lead's own checkout, where its session started: the anchor for its repository.
   const started = model.sessions.get(record.graph.leadSessionId)?.session.cwd;
-  const leadPath = leadPathOf(record.graph, started);
 
-  if (leadPath === undefined)
+  if (started === undefined)
     return yield* refuse(transferError("E-LEAD", "The Lead checkout is unavailable"));
 
   const by: RetargetCaller =
     binding.kind === "user" ? { kind: "user" } : { kind: "lead", checkout: started };
 
-  const target = yield* gitOperation(() => leadTarget(record.graph, leadPath, command, by)).pipe(
+  const target = yield* gitOperation(() => leadTarget(record.graph, started, command, by)).pipe(
     Effect.mapError(refuse)
   );
 
@@ -197,13 +196,15 @@ const acceptedChecks = Effect.fnUntraced(function* (
   storage: TransferStorage["Service"],
   store: EventStore["Service"]
 ) {
-  const leadPath = leadPathOf(
-    record.graph,
-    model.sessions.get(record.graph.leadSessionId)?.session.cwd
+  // Checked at each merge: a recorded checkout may have been swapped since the retarget.
+  const leadPath = yield* gitOperation(() =>
+    verifiedLeadPath(record.graph, model.sessions.get(record.graph.leadSessionId)?.session.cwd)
   );
 
   if (leadPath === undefined)
     return yield* transferError("E-LEAD", "The Lead checkout is unavailable");
+
+  if (leadPath instanceof ConstellationTransferError) return yield* leadPath;
 
   const trailers = yield* sessionTrailers(store, attempt.sessionId, null).pipe(
     Effect.orElseSucceed((): ReadonlyArray<string> => [])

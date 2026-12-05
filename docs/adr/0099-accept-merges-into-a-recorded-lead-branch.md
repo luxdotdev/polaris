@@ -69,6 +69,18 @@ tool): a `branch`, a `checkout`, or both. No Desktop App control sends it for th
   checkout only to the user or to the Lead that started in it; a Polaris-managed holder gets
   no such offer.
 
+- **Repository identity.** The Lead session's own checkout is the anchor for its repository;
+  a recorded checkout is never trusted as one. At the retarget, and again before every merge
+  and before new work is based on it, the checkout's git common directory (resolved through
+  symlinks) must be the anchor's, and the anchor's own worktree list must hold it
+  (`foreignCheckout` in `constellation/leadCheckout.ts`). A path that merely resolves to the
+  same place, such as a symlink swapped in for another clone, is refused: `E-RETARGET-CHECKOUT`
+  at the retarget, `E-LEAD-CHECKOUT` at Accept, with the fix of retargeting back to the Lead's
+  own checkout. Reads and cleanup fall back to the Lead's own checkout instead of refusing.
+- **One step at a time.** A retarget is a review step (`inspection/fence.ts`, ADR 0119): it
+  waits for an Accept or a verdict that is preparing its merge, and they wait for it, so a
+  merge and its record always name the same target.
+
 The runtime's preparation reads git (`constellation/transfers/retarget.ts`) and the pure
 decider records `LeadTargetChanged` (capability `constellation.retarget`); the same target
 again records nothing. A retarget moves no commits. Work accepted earlier stays on the old

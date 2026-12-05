@@ -53,7 +53,8 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   a stash, `E-LEAD-DETACHED`, `E-LEAD-MERGING`),
   a deleted lead branch (`E-LEAD-BRANCH`), the lead branch checked out in another
   session's checkout (`E-LEAD-BRANCH-BUSY`), an unknown directory at the lead worktree's path
-  (`E-LEAD-WORKTREE`),
+  (`E-LEAD-WORKTREE`), a recorded lead checkout that is no longer a checkout of the Lead's
+  repository (`E-LEAD-CHECKOUT`),
   a merge commit `commit.gpgSign` asks to sign that can't be signed with the Host's own
   signing settings or whose signing failed (`E-MERGE-SIGN`, ADR 0068), or an unfetched head (`E-GIT`). The decider checks the head against the Claim and resolves
   every verified reference. SendBack

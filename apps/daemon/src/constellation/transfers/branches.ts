@@ -9,7 +9,7 @@ import { constellationRef } from "../../git/constellationBundles.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { gitOperation } from "../worktrees.ts";
-import { leadPathOf } from "../leadCheckout.ts";
+import { ownLeadPath } from "../leadCheckout.ts";
 
 type Update = Extract<ConstellationStreamItem, { _tag: "BranchFetched" }>;
 
@@ -48,8 +48,9 @@ export class ConstellationBranchStatus extends Context.Reference<BranchStatusSer
           const model = yield* store.model;
 
           const repo =
-            leadPathOf(graph, model.sessions.get(graph.leadSessionId)?.session.cwd) ??
-            model.workspaces.get(graph.workspaceId)?.path;
+            (yield* Effect.promise(() =>
+              ownLeadPath(graph, model.sessions.get(graph.leadSessionId)?.session.cwd)
+            )) ?? model.workspaces.get(graph.workspaceId)?.path;
 
           const result = new Set<AttemptId>();
 

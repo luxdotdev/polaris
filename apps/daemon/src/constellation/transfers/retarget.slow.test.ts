@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
+import {
+  Attempt,
+  Constellation,
+  ConstellationSettings,
+  ConstellationTransferError,
+} from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
 import {
@@ -21,7 +26,7 @@ import { commitAll, makeRepo, removeTempDir, write } from "../../git/testing.ts"
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { ConstellationEvent } from "@polaris/protocol";
 import { graphData } from "../data.ts";
-import { leadPathOf, leadWorktreePath } from "../leadCheckout.ts";
+import { leadPathOf, leadWorktreePath, verifiedLeadPath } from "../leadCheckout.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { leadTarget, type RetargetCaller, type RetargetRequest } from "./retarget.ts";
 import { TransferStorage } from "./storage.ts";
@@ -80,6 +85,8 @@ const withRepo = (body: (s: Fixture) => Promise<void>) => async () => {
     removeTempDir(`${s.root}.worktrees`);
     removeTempDir(`${s.root}-other`);
     removeTempDir(`${s.root}-other.worktrees`);
+    removeTempDir(`${s.root}-moved`);
+    removeTempDir(`${s.root}-clone`);
   }
 };
 
@@ -103,8 +110,7 @@ const retarget = async (
   request: RetargetRequest,
   by = lead(s)
 ) => {
-  const cwd = leadPathOf(record.graph, s.root) ?? s.root;
-  const target = await leadTarget(record.graph, cwd, request, by);
+  const target = await leadTarget(record.graph, s.root, request, by);
 
   if (target instanceof Error) throw target;
 
@@ -126,10 +132,16 @@ const retarget = async (
 const accept = (s: Fixture, record: ConstellationRecord) =>
   Effect.runPromise(
     Effect.gen(function* () {
+      const leadPath = yield* Effect.promise(() => verifiedLeadPath(record.graph, s.root));
+
+      if (leadPath === undefined) return yield* Effect.die("the fixture has a lead checkout");
+
+      if (leadPath instanceof ConstellationTransferError) return yield* leadPath;
+
       return yield* (yield* ConstellationWorktrees).mergeClaim(
         record.graph,
         s.attempt,
-        leadPathOf(record.graph, s.root) ?? s.root,
+        leadPath,
         s.head
       );
     }).pipe(
@@ -256,6 +268,49 @@ test(
     expect(await accept(s, home.record)).toMatchObject({ ok: { merged: true } });
     expect(readFileSync(join(s.root, "work.txt"), "utf8")).toBe("worker\n");
     expect(existsSync(join(other, "work.txt"))).toBe(false);
+  }),
+  GIT_WORK_MS
+);
+
+test(
+  "a recorded checkout swapped for a symlink to another clone is refused at Accept and at retarget; the clone is untouched",
+  withRepo(async (s) => {
+    const other = `${s.root}-other`;
+    const clone = `${s.root}-clone`;
+    await gitText(s.root, ["worktree", "add", "-q", "-b", "integration", other, "main"]);
+
+    const next = await retarget(s, s.record, { branch: null, checkout: other }, USER);
+
+    // Another clone with the same branch and the claimed commit, put where the checkout was.
+    await gitText(s.root, ["clone", "-q", "--branch", "integration", s.root, clone]);
+    await gitText(clone, ["fetch", "-q", "origin", "polaris/A"]);
+    const before = await rev(clone, "HEAD");
+    renameSync(other, `${s.root}-moved`);
+    symlinkSync(clone, other);
+
+    const swapped = await accept(s, next.record);
+
+    expect(swapped).toMatchObject({ error: { code: "E-LEAD-CHECKOUT" } });
+    expect("error" in swapped && swapped.error.message).toContain(
+      "is not a checkout of the Lead's repository"
+    );
+    expect(await rev(clone, "HEAD")).toBe(before);
+    expect(existsSync(join(clone, "work.txt"))).toBe(false);
+    expect(await rev(s.root, "refs/heads/integration")).not.toBe(s.head);
+
+    // Naming the swapped path again is refused too, for the user as for the Lead.
+    expect((await refusedWith(s, { branch: null, checkout: other }, USER)).code).toBe(
+      "E-RETARGET-CHECKOUT"
+    );
+    expect((await refusedWith(s, { branch: null, checkout: clone }, USER)).code).toBe(
+      "E-RETARGET-CHECKOUT"
+    );
+
+    // The way on the refusal gives: back to the Lead's own checkout.
+    const home = await retarget(s, next.record, { branch: null, checkout: s.root });
+
+    expect(await accept(s, home.record)).toMatchObject({ ok: { merged: true } });
+    expect(await rev(clone, "HEAD")).toBe(before);
   }),
   GIT_WORK_MS
 );

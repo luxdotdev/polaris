@@ -2,7 +2,7 @@
  * The checkout that holds a Constellation's lead branch: where Accept merges and a Gate runs.
  * Never the Workspace root's current branch unless that is the lead branch (docs/adr/0099).
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { type Constellation, ConstellationTransferError } from "@polaris/protocol";
 import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
@@ -21,9 +21,68 @@ export const leadWorktreePath = (leadPath: string, constellationId: string) => {
 export const leadRef = (graph: Constellation) =>
   graph.leadBranch === undefined ? "HEAD" : `refs/heads/${graph.leadBranch}`;
 
-/** The Lead's checkout: the one a retarget recorded, else the Lead session's own directory. */
+/**
+ * The Lead's checkout as recorded: a retarget's, else the Lead session's own directory.
+ * Unchecked: git work goes through `verifiedLeadPath`.
+ */
 export const leadPathOf = (graph: Constellation, sessionCwd: string | undefined) =>
   graph.leadCheckout ?? sessionCwd;
+
+/** A checkout's repository: its git common directory, resolved through every symlink. */
+const repositoryOf = async (path: string) => {
+  try {
+    return realpathSync.native(
+      await gitText(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    );
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Why `path` is not a checkout of the repository `repo` is in, or null when it is one: the
+ * same git common directory, and listed by that repository as a worktree. A path that only
+ * resolves to the same place, such as a symlink to another clone, is refused.
+ */
+export const foreignCheckout = async (repo: string, path: string) => {
+  const [mine, theirs] = await Promise.all([repositoryOf(repo), repositoryOf(path)]);
+
+  const member =
+    mine !== null &&
+    mine === theirs &&
+    (await listWorktrees(repo)).some((w) => samePath(w.path, path));
+
+  return member
+    ? null
+    : new ConstellationTransferError({
+        code: "E-LEAD-CHECKOUT",
+        message: `The lead checkout at ${path} is not a checkout of the Lead's repository at ${repo}`,
+        retryable: false,
+        fix: `Restore it as a worktree of that repository, or retarget with checkout ${repo}; nothing was merged or changed.`,
+      });
+};
+
+/**
+ * The Lead's checkout for git work, checked each time: a recorded checkout must still belong
+ * to the repository the Lead's session is in (ADR 0099). Undefined when the session's is unknown.
+ */
+export const verifiedLeadPath = async (
+  graph: Constellation,
+  sessionCwd: string | undefined
+): Promise<string | undefined | ConstellationTransferError> => {
+  const recorded = graph.leadCheckout;
+
+  if (recorded === undefined || sessionCwd === undefined) return sessionCwd;
+
+  return (await foreignCheckout(sessionCwd, recorded)) ?? recorded;
+};
+
+/** For reads and cleanup: the verified checkout, else the Lead session's own repository. */
+export const ownLeadPath = async (graph: Constellation, sessionCwd: string | undefined) => {
+  const path = await verifiedLeadPath(graph, sessionCwd).catch(() => sessionCwd);
+
+  return path instanceof ConstellationTransferError ? sessionCwd : path;
+};
 
 /** The branch the Lead's checkout is on, recorded when a graph starts; null when detached. */
 export const currentBranch = async (leadPath: string) => (await gitStatus(leadPath)).branch;

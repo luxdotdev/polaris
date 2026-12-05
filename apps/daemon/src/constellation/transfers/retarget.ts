@@ -7,7 +7,7 @@ import { type Constellation, ConstellationTransferError, type TaskId } from "@po
 import { resolveCommit } from "../../git/git.ts";
 import { mergedInto } from "../../git/constellationBundles.ts";
 import { listWorktrees, samePath } from "../../git/WorktreeTracker.ts";
-import { leadWorktreePath } from "../leadCheckout.ts";
+import { foreignCheckout, leadPathOf, leadWorktreePath } from "../leadCheckout.ts";
 
 export interface LeadTarget {
   readonly branch: string;
@@ -58,11 +58,12 @@ const unmergedTasks = async (graph: Constellation, repo: string, branch: string)
 type WorktreeInfo = Awaited<ReturnType<typeof listWorktrees>>[number];
 
 /** The checkout a retarget names, or why it can't be the target: unknown, Polaris's, or not the caller's. */
-const namedCheckout = (
+const namedCheckout = async (
+  repo: string,
   worktrees: ReadonlyArray<WorktreeInfo>,
   named: string,
   by: RetargetCaller
-): WorktreeInfo | ConstellationTransferError => {
+): Promise<WorktreeInfo | ConstellationTransferError> => {
   const known = listed(worktrees.map((w) => w.path));
 
   if (!isAbsolute(named))
@@ -74,7 +75,8 @@ const namedCheckout = (
 
   const checkout = worktrees.find((w) => samePath(w.path, named));
 
-  if (checkout === undefined)
+  // Listed by the Lead's repository and in its git directory: a path that resolves there is not enough.
+  if (checkout === undefined || (await foreignCheckout(repo, checkout.path)) !== null)
     return refused(
       "E-RETARGET-CHECKOUT",
       `${named} is not a checkout of the Lead's repository`,
@@ -101,13 +103,13 @@ const namedCheckout = (
 };
 
 /**
- * The lead target a retarget asks for, or why git can't hold it. `leadPath` is the Lead's
- * checkout now; a named checkout must be a worktree of the same repository, and the Lead may
- * name only its own.
+ * The lead target a retarget asks for, or why git can't hold it. `repo` is the Lead session's
+ * own checkout, the anchor for its repository; a named checkout must be a worktree of that
+ * repository, and the Lead may name only its own.
  */
 export const leadTarget = async (
   graph: Constellation,
-  leadPath: string,
+  repo: string,
   request: RetargetRequest,
   by: RetargetCaller
 ): Promise<LeadTarget | ConstellationTransferError> => {
@@ -118,9 +120,9 @@ export const leadTarget = async (
       "Pass branch, checkout, or both."
     );
 
-  const worktrees = await listWorktrees(leadPath);
+  const worktrees = await listWorktrees(repo);
   const named = request.checkout;
-  const checkout = named === null ? undefined : namedCheckout(worktrees, named, by);
+  const checkout = named === null ? undefined : await namedCheckout(repo, worktrees, named, by);
 
   if (checkout instanceof ConstellationTransferError) return checkout;
 
@@ -133,14 +135,14 @@ export const leadTarget = async (
       "Pass the branch to merge into as well, or check one out there first."
     );
 
-  if ((await resolveCommit(leadPath, `refs/heads/${branch}`)) === null)
+  if ((await resolveCommit(repo, `refs/heads/${branch}`)) === null)
     return refused(
       "E-RETARGET-BRANCH",
       `The branch ${branch} does not exist in the Lead's repository`,
       `Create it first (git branch ${branch} <start>), then retarget again.`
     );
 
-  const target = checkout?.path ?? leadPath;
+  const target = checkout?.path ?? leadPathOf(graph, repo) ?? repo;
   const holder = worktrees.find((w) => w.branch === branch);
 
   // Accept merges where the branch is checked out only when that is the lead's own or Polaris's.
@@ -160,6 +162,6 @@ export const leadTarget = async (
   return {
     branch,
     checkout: checkout?.path ?? null,
-    unmerged: await unmergedTasks(graph, leadPath, branch),
+    unmerged: await unmergedTasks(graph, repo, branch),
   };
 };
