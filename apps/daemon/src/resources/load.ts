@@ -24,12 +24,27 @@ export const hostLoad = Effect.map(
 /** How often worker waiters held back by load look again; only runs while one is held. */
 export const LOAD_RECHECK_MS = 5000;
 
-/**
- * The worker cap at this load: the full cap up to one runnable process per core, then shrunk
- * in proportion (load twice the cores halves it), never below one so work still moves.
- */
-export const capUnderLoad = (cap: number, load: number, cores: number): number => {
-  if (cores <= 0 || load <= cores) return cap;
+/** Load per core below which a shrunk cap is restored; it shrinks only above 1.0, so it can't flap. */
+export const LOAD_RESTORE = 0.85;
 
-  return Math.max(1, Math.min(cap, Math.floor((cap * cores) / load)));
+export interface LoadCap {
+  readonly cap: number;
+  readonly shrunk: boolean;
+}
+
+/**
+ * The worker cap at this load. It shrinks once load passes the cores, in proportion (twice the
+ * cores halves it) and by at least one slot, never below one; it is restored below `LOAD_RESTORE`.
+ */
+export const capUnderLoad = (
+  cap: number,
+  load: number,
+  cores: number,
+  shrunk: boolean
+): LoadCap => {
+  const under = cores > 0 && (shrunk ? load >= cores * LOAD_RESTORE : load > cores);
+
+  if (!under) return { cap, shrunk: false };
+
+  return { cap: Math.max(1, Math.min(cap - 1, Math.floor((cap * cores) / load))), shrunk: true };
 };

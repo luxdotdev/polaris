@@ -9,7 +9,19 @@ import {
   ResourceError,
   type SessionId,
 } from "@polaris/protocol";
-import { Deferred, Effect, Latch, Layer, Option, Predicate, Semaphore, Stream } from "effect";
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Latch,
+  Layer,
+  Option,
+  Predicate,
+  Semaphore,
+  Stream,
+} from "effect";
 import { paths } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { loadHostInfo } from "../transport/hostInfo.ts";
@@ -77,13 +89,19 @@ export const resourcesLayer = Layer.effect(
     const defaultCap = Math.max(1, Math.floor(availableParallelism() / 3));
     const workerCap = () => model.resources.get(WORKERS_RESOURCE)?.capacity ?? defaultCap;
     const load = yield* hostLoad;
-    // Open while a worker waiter is held back by load alone: the recheck loop then runs.
-    const loadHeld = Latch.makeUnsafe(false);
+    const layerScope = yield* Effect.scope;
+    // The recheck forks from whichever fiber pumped; it sleeps on the Layer's own clock.
+    const clock = yield* Clock.Clock;
+    let shrunk = false;
+    // The pending recheck while a worker waiter is held back by load alone; none otherwise.
+    let recheck: Fiber.Fiber<void> | null = null;
 
     const capNow = () => {
       const { load: current, cores } = load.sample();
+      const next = capUnderLoad(workerCap(), current, cores, shrunk);
+      shrunk = next.shrunk;
 
-      return capUnderLoad(workerCap(), current, cores);
+      return next.cap;
     };
 
     const serialized = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -144,16 +162,35 @@ export const resourcesLayer = Layer.effect(
       return !Predicate.isTagged(result, "Committed") || result.envelopes.length === decided.length;
     });
 
-    const pumpWorkers = Effect.fn("HostResources.pumpWorkers")(function* () {
-      loadHeld.closeUnsafe();
+    const pumpWorkers = Effect.fn("HostResources.pumpWorkers")(function* (): Effect.fn.Return<
+      void,
+      ResourceError
+    > {
+      yield* grantWorkers();
+      const held = workerWaiters.size > 0 && workers.size < workerCap() && shrunk;
 
+      if (held && recheck === null) {
+        recheck = yield* clock.sleep(Duration.millis(LOAD_RECHECK_MS)).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              recheck = null;
+
+              return serialized(pumpWorkers());
+            })
+          ),
+          Effect.catch((error) => Effect.logWarning(error.message)),
+          Effect.forkIn(layerScope)
+        );
+      } else if (!held && recheck !== null) {
+        const pendingRecheck = recheck;
+        recheck = null;
+        yield* Fiber.interrupt(pendingRecheck);
+      }
+    });
+
+    const grantWorkers = Effect.fn("HostResources.grantWorkers")(function* () {
       for (const [sessionId, deferred] of workerWaiters) {
-        if (workers.size >= workerCap()) break;
-
-        if (workers.size >= capNow()) {
-          loadHeld.openUnsafe();
-          break;
-        }
+        if (workers.size >= workerCap() || workers.size >= capNow()) break;
 
         const requestId = workerRequests.get(sessionId);
 
@@ -394,15 +431,6 @@ export const resourcesLayer = Layer.effect(
         yield* active.await;
         yield* Effect.sleep(1000);
         yield* serialized(check()).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
-      }
-    }).pipe(Effect.forkScoped);
-    yield* Effect.gen(function* () {
-      while (true) {
-        yield* loadHeld.await;
-        yield* Effect.sleep(LOAD_RECHECK_MS);
-        yield* serialized(pumpWorkers()).pipe(
-          Effect.catch((error) => Effect.logWarning(error.message))
-        );
       }
     }).pipe(Effect.forkScoped);
 

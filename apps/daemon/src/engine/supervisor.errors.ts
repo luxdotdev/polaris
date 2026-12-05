@@ -1,35 +1,20 @@
-import type { SessionId, TurnItem } from "@polaris/protocol";
-import { Predicate } from "effect";
+import type { TurnId } from "@polaris/protocol";
+import { Effect, Predicate } from "effect";
+import type { EventStore } from "../store/EventStore.ts";
+
+/** Daemon-recorded Error items (a Failed Turn's own, a refused steer's): not the Harness's reason. */
+const DAEMON_ITEM = /^(failure|refusal|refused):/;
 
 /**
- * The Turns whose Harness recorded an Error item itself, so the Session machine adds no
- * Daemon one when the Turn fails (ENG-1154). Held per session until the Turn or Harness ends.
+ * Whether the Harness already recorded an Error item in this Turn, read from the stored items
+ * so it holds across a Daemon restart and a Continue (ENG-1154). Unknown counts as none.
  */
-export class HarnessErrorItems {
-  private readonly turns = new Map<SessionId, Set<string>>();
+export const harnessRecordedError = (store: EventStore["Service"], turnId: TurnId) =>
+  Effect.gen(function* () {
+    const { sequence } = yield* store.model;
+    const items = yield* store.readTurnItems({ turnIds: [turnId], upTo: sequence });
 
-  saw(sessionId: SessionId, turnId: string, item: TurnItem) {
-    if (!Predicate.isTagged(item, "Error")) return;
-    const turns = this.turns.get(sessionId) ?? new Set<string>();
-    turns.add(turnId);
-    this.turns.set(sessionId, turns);
-  }
-
-  /** Whether the Turn had one; forgets it, as the Turn has ended. */
-  takeTurn(sessionId: SessionId, turnId: string): boolean {
-    const turns = this.turns.get(sessionId);
-    const had = turns?.delete(turnId) === true;
-
-    if (turns?.size === 0) this.turns.delete(sessionId);
-
-    return had;
-  }
-
-  /** Whether the Turn still in flight had one, as its Harness exits; forgets the session. */
-  takeSession(sessionId: SessionId): boolean {
-    const had = (this.turns.get(sessionId)?.size ?? 0) > 0;
-    this.turns.delete(sessionId);
-
-    return had;
-  }
-}
+    return (items.get(turnId) ?? []).some(
+      (item) => Predicate.isTagged(item, "Error") && !DAEMON_ITEM.test(item.id)
+    );
+  }).pipe(Effect.orElseSucceed(() => false));

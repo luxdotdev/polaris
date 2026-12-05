@@ -51,7 +51,7 @@ import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
-import { HarnessErrorItems } from "./supervisor.errors.ts";
+import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
 
@@ -79,7 +79,6 @@ const make = (
 ): Supervisor["Service"] => {
   const { store, live, progress } = rt;
   const patchBudgets = new TurnPatchBudgets();
-  const errorItems = new HarnessErrorItems();
   // A live secret printed by a command never reaches the log or a Client (ADR 0089).
   const redact = secrets.files.redact;
   const redactText = secrets.files.redactText;
@@ -299,7 +298,6 @@ const make = (
       ItemCompleted: (e) =>
         Effect.suspend(() => {
           progress.get(sessionId)?.delete(e.item.id);
-          errorItems.saw(sessionId, e.turnId, e.item);
 
           return rt.recordFor(sessionId, () => [
             DomainEvent.cases.TurnItemCompleted.make({
@@ -469,7 +467,8 @@ const make = (
         checkpoint: after,
         limit: yield* limitOf(sessionId, event, at),
         barred: yield* queueAccess(store, shares, pairings, sessionId),
-        errorRecorded: errorItems.takeTurn(sessionId, event.turnId),
+        errorRecorded:
+          event.status === "failed" && (yield* harnessRecordedError(store, event.turnId)),
         at,
       });
 
@@ -512,7 +511,12 @@ const make = (
       rt.dropProgress(sessionId);
       yield* rt.cancelIdle(sessionId);
       yield* Scope.close(entry.scope, Exit.void);
-      const errorRecorded = errorItems.takeSession(sessionId);
+      const record = (yield* store.model).sessions.get(sessionId);
+      const working = record && workingTurn(record);
+
+      const errorRecorded =
+        error !== null && working !== undefined && (yield* harnessRecordedError(store, working.id));
+
       yield* rt.signal(sessionId, { type: "harness.exited", error, errorRecorded, at });
     });
 
