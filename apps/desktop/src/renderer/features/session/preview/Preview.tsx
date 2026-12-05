@@ -56,6 +56,7 @@ import {
   worktree,
 } from "./fixtures.ts";
 import { fanOut } from "./fanOutScene.ts";
+import { didntStop, stopping } from "./stoppingScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -188,6 +189,8 @@ const SCENES = {
   attachments,
   subagents,
   "fan-out": fanOut,
+  stopping,
+  "didnt-stop": didntStop,
   background,
   order,
   polaris: polarisTools,
