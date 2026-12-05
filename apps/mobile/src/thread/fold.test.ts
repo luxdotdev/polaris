@@ -253,6 +253,29 @@ describe("asides", () => {
       "Because the cache."
     ));
 
+  test("a resubscribe drops the live text it held: the text so far arrives once, not doubled", () => {
+    const reopened = SessionStreamItem.cases.Snapshot.make({
+      ...opened,
+      sequence: Sequence.make(2),
+    });
+
+    expect(
+      answerOf(fold(opened, delta("Because "), reopened, delta("Because the "), delta("cache.")))
+    ).toBe("Because the cache.");
+  });
+
+  test("a delta for an entry the feed doesn't hold is ignored", () => {
+    const stray = SessionStreamItem.cases.AsideDelta.make({
+      asideId: answering.id,
+      entryId: AsideEntryId.make("e-unknown"),
+      text: "stray",
+    });
+
+    const state = fold(opened, stray);
+
+    expect(state?.asides[0]?.entries.map((entry) => entry.answer)).toEqual([""]);
+  });
+
   test("the ending event's text replaces the deltas, and a late delta adds nothing", () => {
     const answered = event(
       2,
