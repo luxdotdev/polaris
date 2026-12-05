@@ -2,27 +2,31 @@ import {
   Claim,
   ConstellationCommand,
   ReviewAction,
-  type Attempt,
   type ConstellationRejected,
   type HostId,
 } from "@polaris/protocol";
-import { Effect, Predicate, Struct } from "effect";
+import { type Duration, Effect, Predicate, Struct } from "effect";
 import { gitText, runGitRaw } from "../git/git.ts";
+import { interruptibleGit } from "../git/interrupt.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import type { ReadModel } from "../store/model.ts";
 import { finding, refusal } from "./decision.ts";
+
+/** How long a short head's lookup may hold the review fence or the outbox before it is refused. */
+export const HEAD_LOOKUP_DEADLINE: Duration.Input = "5 seconds";
 
 /** git abbreviates to at least 4 hex digits; a full SHA-1 or SHA-256 name needs no lookup. */
 const isShortSha = (value: string) =>
   /^[0-9a-f]{4,63}$/i.test(value) && value.length !== 40 && value.length !== 64;
 
+/** Whether `head` is the commit a short `value` names, as an earlier lookup resolved it. */
+const expands = (head: string | undefined, value: string): head is string =>
+  head !== undefined && isShortSha(value) && head.startsWith(value.toLowerCase());
+
 const decoder = new TextDecoder();
 
 /** Every commit in the repository at `cwd` whose name starts with `prefix`. */
-export const commitsWithPrefix = async (
-  cwd: string,
-  prefix: string
-): Promise<ReadonlyArray<string>> => {
+const commitsWithPrefix = async (cwd: string, prefix: string): Promise<ReadonlyArray<string>> => {
   const listed = await runGitRaw(cwd, ["rev-parse", `--disambiguate=${prefix.toLowerCase()}`]);
   const objects = decoder.decode(listed.stdout).split("\n").filter(Boolean);
 
@@ -39,66 +43,94 @@ export const commitsWithPrefix = async (
   });
 };
 
-/** What a short head names: one commit, several, or nothing git knows (left as given). */
+/** What a short head names: one commit, several, nothing git knows (left as given), or no answer in time. */
 export type HeadResolution =
   | { readonly head: string }
-  | { readonly ambiguous: ReadonlyArray<string> };
+  | { readonly ambiguous: ReadonlyArray<string> }
+  | { readonly timedOut: true };
 
-/** Expands an unambiguous short SHA to its commit; anything else is returned as given. */
-export const resolveHead = async (cwd: string, value: string): Promise<HeadResolution> => {
-  if (!isShortSha(value)) return { head: value };
-  const commits = await commitsWithPrefix(cwd, value).catch((): ReadonlyArray<string> => []);
+/**
+ * Expands an unambiguous short SHA to its commit; anything else is returned as given. The lookup
+ * is interruptible: past `deadline` its git is killed and the answer is `timedOut`.
+ */
+export const resolveHead = (
+  cwd: string,
+  value: string,
+  deadline: Duration.Input = HEAD_LOOKUP_DEADLINE
+): Effect.Effect<HeadResolution> => {
+  if (!isShortSha(value)) return Effect.succeed({ head: value });
 
-  if (commits.length > 1) return { ambiguous: commits };
-
-  return { head: commits[0] ?? value };
+  return interruptibleGit({
+    try: () => commitsWithPrefix(cwd, value),
+    catch: () => "unreadable" as const,
+  }).pipe(
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.map((commits): HeadResolution =>
+      commits.length > 1 ? { ambiguous: commits } : { head: commits[0] ?? value }
+    ),
+    Effect.timeoutOrElse({
+      duration: deadline,
+      orElse: () => Effect.succeed({ timedOut: true } as const),
+    })
+  );
 };
 
-const ambiguous = (
+const refused = (
   record: ConstellationRecord | undefined,
-  field: string,
   value: string,
-  candidates: ReadonlyArray<string>
+  resolved: Exclude<HeadResolution, { readonly head: string }>
 ) =>
   refusal(record, [
-    finding(
-      "E-HEAD-AMBIGUOUS",
-      `${field} ${value} matches ${candidates.length} commits: ${candidates.join(", ")}`,
-      `Use a longer prefix or the full SHA (git rev-parse HEAD).`
-    ),
+    "ambiguous" in resolved
+      ? finding(
+          "E-HEAD-AMBIGUOUS",
+          `head ${value} matches ${resolved.ambiguous.length} commits: ${resolved.ambiguous.join(", ")}`,
+          "Use a longer prefix or the full SHA (git rev-parse HEAD)."
+        )
+      : finding(
+          "E-HEAD-TIMEOUT",
+          `Looking up head ${value} in the worker's repository did not finish in time`,
+          "Claim with the full SHA from git rev-parse HEAD; it needs no lookup."
+        ),
   ]);
+
+const withHead = (command: Extract<ConstellationCommand, { _tag: "WorkerClaim" }>, head: string) =>
+  head === command.claim.head
+    ? command
+    : ConstellationCommand.cases.WorkerClaim.make({
+        ...command,
+        claim: Claim.make(Struct.assign(command.claim, { head })),
+      });
 
 /** A WorkerClaim with its short head expanded in the worker's worktree. */
 export const resolveClaimHead = Effect.fnUntraced(function* (
   worktree: string,
   command: Extract<ConstellationCommand, { _tag: "WorkerClaim" }>,
-  record?: ConstellationRecord
+  record?: ConstellationRecord,
+  deadline: Duration.Input = HEAD_LOOKUP_DEADLINE
 ): Effect.fn.Return<typeof command, ConstellationRejected> {
-  const resolved = yield* Effect.promise(() => resolveHead(worktree, command.claim.head));
+  const resolved = yield* resolveHead(worktree, command.claim.head, deadline);
 
-  if ("ambiguous" in resolved)
-    return yield* ambiguous(record, "head", command.claim.head, resolved.ambiguous);
+  if (!("head" in resolved)) return yield* refused(record, command.claim.head, resolved);
 
-  if (resolved.head === command.claim.head) return command;
-
-  return ConstellationCommand.cases.WorkerClaim.make({
-    ...command,
-    claim: Claim.make(Struct.assign(command.claim, { head: resolved.head })),
-  });
+  return withHead(command, resolved.head);
 });
 
-/** An Accept's mergedHead, expanded when it is a prefix of the Claim's head it must equal. */
-const acceptedHead = (attempt: Attempt | undefined, mergedHead: string) => {
-  const head = attempt?.claim?.head;
-
-  return head !== undefined && isShortSha(mergedHead) && head.startsWith(mergedHead.toLowerCase())
-    ? head
-    : mergedHead;
-};
+/**
+ * A retried worker request as it was stored: a WorkerClaim whose short head the stored one
+ * expands takes the stored head, so the retry matches without asking git again.
+ */
+export const asStored = (stored: ConstellationCommand, given: ConstellationCommand) =>
+  Predicate.isTagged(stored, "WorkerClaim") &&
+  Predicate.isTagged(given, "WorkerClaim") &&
+  expands(stored.claim.head, given.claim.head)
+    ? withHead(given, stored.claim.head)
+    : given;
 
 /**
- * Expands short SHAs before a command is decided: a local worker's claimed head in its worktree,
- * an Accept's mergedHead against the Claim. A remote worker's Host expands its own Claim.
+ * Expands short SHAs before a command is decided: a local worker's claimed head in its worktree
+ * (or as its recorded Claim already has it), an Accept's mergedHead against the Claim. A remote
+ * worker's Host expands its own Claim.
  */
 export const resolveHeads = Effect.fnUntraced(function* (
   model: ReadModel,
@@ -109,20 +141,25 @@ export const resolveHeads = Effect.fnUntraced(function* (
 
   if (record === undefined || !("attemptId" in input)) return input;
   const attempt = record.graph.attempts.find((a) => a.id === input.attemptId);
+  const claimed = attempt?.claim?.head;
 
-  if (Predicate.isTagged(input, "WorkerClaim"))
+  if (Predicate.isTagged(input, "WorkerClaim")) {
+    if (expands(claimed, input.claim.head)) return withHead(input, claimed);
+
     return attempt?.hostId === hostId
       ? yield* resolveClaimHead(attempt.worktree, input, record)
       : input;
+  }
 
-  if (!Predicate.isTagged(input, "Review") || !Predicate.isTagged(input.action, "Accept"))
+  if (
+    !Predicate.isTagged(input, "Review") ||
+    !Predicate.isTagged(input.action, "Accept") ||
+    !expands(claimed, input.action.mergedHead)
+  )
     return input;
-  const mergedHead = acceptedHead(attempt, input.action.mergedHead);
-
-  if (mergedHead === input.action.mergedHead) return input;
 
   return ConstellationCommand.cases.Review.make({
     ...input,
-    action: ReviewAction.cases.Accept.make({ ...input.action, mergedHead }),
+    action: ReviewAction.cases.Accept.make({ ...input.action, mergedHead: claimed }),
   });
 });

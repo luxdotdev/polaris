@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { constants, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AttemptId, ConstellationRejected } from "@polaris/protocol";
-import { Effect } from "effect";
+import { type Duration, Effect } from "effect";
 import { gitText } from "../git/git.ts";
 import { C, CID, report } from "../engine/constellation.testing.ts";
 import { resolveClaimHead, resolveHead } from "./heads.ts";
@@ -29,6 +29,20 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
+const resolve = (value: string) => Effect.runPromise(resolveHead(repo, value));
+
+const claimAt = (worktree: string, head: string, deadline?: Duration.Input) =>
+  resolveClaimHead(
+    worktree,
+    C.WorkerClaim.make({
+      constellationId: CID,
+      attemptId: AttemptId.make("a1"),
+      claim: report("main", head),
+    }),
+    undefined,
+    deadline
+  );
+
 const sharedPrefix = () => {
   const byPrefix = Map.groupBy(commits, (c) => c.slice(0, 4));
   const pair = [...byPrefix.values()].find((group) => group.length > 1);
@@ -41,13 +55,13 @@ const sharedPrefix = () => {
 test("an unambiguous short SHA expands to its commit", async () => {
   const head = commits[0]!;
 
-  expect(await resolveHead(repo, head.slice(0, 10))).toEqual({ head });
-  expect(await resolveHead(repo, head.slice(0, 10).toUpperCase())).toEqual({ head });
+  expect(await resolve(head.slice(0, 10))).toEqual({ head });
+  expect(await resolve(head.slice(0, 10).toUpperCase())).toEqual({ head });
 });
 
 test("a prefix several commits share is ambiguous and names them", async () => {
   const { prefix, pair } = sharedPrefix();
-  const resolved = await resolveHead(repo, prefix);
+  const resolved = await resolve(prefix);
 
   expect("ambiguous" in resolved ? [...resolved.ambiguous].sort() : resolved).toEqual(
     [...pair].sort()
@@ -56,41 +70,45 @@ test("a prefix several commits share is ambiguous and names them", async () => {
 
 test("a full SHA, a branch name or an unknown prefix is left for the decider", async () => {
   for (const value of [commits[0]!, "main", "0000000"])
-    expect(await resolveHead(repo, value)).toEqual({ head: value });
+    expect(await resolve(value)).toEqual({ head: value });
 });
 
 test("an ambiguous claimed head is refused naming the candidate commits", async () => {
   const { prefix, pair } = sharedPrefix();
-
-  const claim = (head: string) =>
-    Effect.runPromise(
-      resolveClaimHead(
-        repo,
-        C.WorkerClaim.make({
-          constellationId: CID,
-          attemptId: AttemptId.make("a1"),
-          claim: report("main", head),
-        })
-      ).pipe(Effect.flip)
-    );
-
-  const refused = await claim(prefix);
+  const refused = await Effect.runPromise(claimAt(repo, prefix).pipe(Effect.flip));
 
   expect(refused).toBeInstanceOf(ConstellationRejected);
   expect(refused.findings[0]?.code).toBe("E-HEAD-AMBIGUOUS");
 
   for (const candidate of pair) expect(refused.findings[0]?.message).toContain(candidate);
 
-  const expanded = await Effect.runPromise(
-    resolveClaimHead(
-      repo,
-      C.WorkerClaim.make({
-        constellationId: CID,
-        attemptId: AttemptId.make("a1"),
-        claim: report("main", pair[0]!.slice(0, 12)),
-      })
-    )
-  );
+  const expanded = await Effect.runPromise(claimAt(repo, pair[0]!.slice(0, 12)));
 
   expect(expanded.claim.head).toBe(pair[0]!);
+});
+
+test("a lookup that stalls is refused by its deadline and its git is killed", async () => {
+  const stalled = mkdtempSync(join(tmpdir(), "polaris-heads-stall-"));
+
+  try {
+    await gitText(stalled, ["init", "-q"]);
+    // git blocks opening a FIFO for its object alternates until a writer comes: a real stall.
+    const fifo = join(stalled, ".git", "objects", "info", "alternates");
+
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+
+    const started = performance.now();
+
+    const refused = await Effect.runPromise(
+      claimAt(stalled, "abcd123", "300 millis").pipe(Effect.flip)
+    );
+
+    expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
+    expect(refused.findings[0]?.fix).toContain("git rev-parse HEAD");
+    expect(performance.now() - started).toBeLessThan(3_000);
+    // With no git left reading the FIFO, a non-blocking writer cannot open it.
+    expect(() => openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)).toThrow(/ENXIO/);
+  } finally {
+    rmSync(stalled, { recursive: true, force: true });
+  }
 });
