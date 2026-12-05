@@ -95,6 +95,7 @@ import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
+import type { ExposureRequestOutputs, ExposureSubscriptionItems } from "./exposureContract.ts";
 import type {
   VulnerabilitiesRequestOutputs,
   VulnerabilitiesSubscriptionItems,
@@ -444,6 +445,7 @@ export interface RequestOutputs
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
     VulnerabilitiesRequestOutputs,
+    ExposureRequestOutputs,
     VoiceRequestOutputs,
     SecretRequestOutputs,
     DataRequestOutputs,
@@ -618,7 +620,8 @@ export interface SubscriptionItems
     SimulatorSubscriptionItems,
     RequestsSubscriptionItems,
     ComputerUseSubscriptionItems,
-    VulnerabilitiesSubscriptionItems {
+    VulnerabilitiesSubscriptionItems,
+    ExposureSubscriptionItems {
   "prediction.complete": PredictionFeedItem;
   "prediction.edit": EditPredictionFeedItem;
   "prediction.managed.watch": import("@polaris/protocol").ManagedServerStatus;
