@@ -2,12 +2,13 @@ import { HistorySearch } from "../../components/docs/diagrams/history-search";
 
 Every agent session gets Polaris's own tools. Some of them have no button in the app: you reach them only when you ask the agent in plain words. You do not need the names of the tools. The agent knows them, and picks the right one from your request.
 
-This page lists these features. For each one, it gives a request that you can type, what happens, and the limits. For the exact inputs of each tool, see the [MCP reference](/docs/mcp-reference).
+This page lists these features. For each one, it gives a request that you can type, what happens, and the limits. For the exact inputs of each tool, see the [Polaris MCP tool reference](/docs/mcp-reference).
 
 ## What you can ask for
 
 | Ask the agent… | What happens | Who can |
 | --- | --- | --- |
+| "How do I add a remote host in Polaris?" | The agent [searches the Polaris docs](#ask-how-polaris-works) for instructions. | Plain sessions, leads and workers |
 | "What did we decide about the retry backoff last week?" | The agent [searches earlier agent sessions](#search-earlier-agent-sessions) and reads the turn that matches. | Every agent session |
 | "Why does this function retry five times?" | The agent [finds the agent session that wrote the code](#find-out-why-code-was-written), and the request behind it. | Every agent session |
 | "Start a Codex session to write the migration in the api workspace" | The agent [starts another agent session](#ask-an-agent-to-start-another-agent-session) and gives it the prompt. | Every agent session, after a grant |
@@ -18,6 +19,27 @@ This page lists these features. For each one, it gives a request that you can ty
 | "Check the rows the migration wrote" | The agent [queries the databases, reads traces or sends requests](#data-traces-and-requests). | Every agent session |
 | "Show the plan as a chart" | The agent draws a [visualization](/docs/visualizations) in the conversation. | Every agent session, unless Visuals is off |
 | "Lead a constellation for this change" | The agent becomes a lead and [runs a constellation](#run-a-constellation). | Every agent session |
+
+## Ask how Polaris works
+
+Ask your agent a question about Polaris, for example:
+
+- "How do I add a remote host?"
+- "Why did this agent session stop to ask me?"
+- "How do I use the Polaris CLI to start an agent session?"
+
+The agent uses `docs` to find relevant sections, with links to the source pages.
+It can also read a page by its slug, such as `remote-hosts`.
+The tool reads the docs bundled with your daemon, so it works offline.
+The first line names the Polaris version those docs describe.
+
+Plain sessions, leads and workers get this tool. Inspectors do not.
+A reply includes up to five matching sections and at most 8,000 characters.
+If the reply is cut, ask a narrower question or read the linked page.
+The [Polaris MCP tool reference](/docs/mcp-reference#docs) lists the inputs and errors.
+
+Outside Polaris, add the public [Docs MCP Server](/docs/mcp-reference#docs-mcp-server) to your coding agent.
+It reads only the docs and cannot access your hosts.
 
 ## Search earlier agent sessions
 
@@ -104,7 +126,7 @@ polaris session start "Write the migration for the invoices table" --harness cod
 
 Name the harness with `--harness`. The new agent session uses the workspace of the agent that ran the command. To choose another, add `--workspace-id`. If you leave out the prompt, the CLI reads it from standard input.
 
-The command works only inside an agent session. From your own terminal, the daemon refuses it, because a terminal holds no user access. Start one yourself in the Desktop App. See [Command-line reference](/docs/cli) for every flag.
+The command works only inside an agent session. From your own terminal, the daemon refuses it, because a terminal holds no user access. Start one yourself in the Desktop App. See [Polaris CLI reference](/docs/cli) for every flag.
 
 Limits:
 
@@ -166,5 +188,5 @@ Ask any agent session: "Lead a constellation for this change." The agent becomes
 - [Approvals and Needs You](/docs/approvals)
 - [Constellations](/docs/constellations)
 - [Visualizations](/docs/visualizations)
-- [MCP reference](/docs/mcp-reference)
-- [Command-line reference](/docs/cli)
+- [Polaris MCP tool reference](/docs/mcp-reference)
+- [Polaris CLI reference](/docs/cli)
