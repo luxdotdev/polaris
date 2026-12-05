@@ -42,7 +42,7 @@ const route = (
           outcome: probe[0],
           status: probe[1],
           url: `${ORIGIN}${path.replaceAll(/:[a-z]+/gi, "1")}`,
-          sendId: `send-${path}`,
+          sendId: `send${path.replaceAll(/[^a-z0-9]+/gi, "-")}`,
           at: minutes(now, 4),
         },
 });

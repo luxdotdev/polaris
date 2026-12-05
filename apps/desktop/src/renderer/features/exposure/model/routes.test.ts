@@ -50,7 +50,7 @@ test("the filter matches path, handler file or exact method, and keeps the code'
   expect(groupRoutes(routes, "app.ts").open).toHaveLength(3);
 });
 
-test("counts what's open, what a probe confirmed, and only unprobed reads as left to probe", () => {
+test("the summary's 'not yet probed' is the button's n: reachable reads, never writes", () => {
   const service: ExposureService = {
     id: "apps/api",
     name: "api",
@@ -74,8 +74,16 @@ test("counts what's open, what a probe confirmed, and only unprobed reads as lef
 
   const counts = countService(service);
 
-  expect(counts).toEqual({ routes: 6, open: 4, confirmed: 2, differs: 2, unprobed: 2 });
+  expect(counts).toEqual({
+    routes: 6,
+    open: 4,
+    confirmed: 2,
+    differs: 2,
+    unprobed: 1,
+    writes: 1,
+    unsettled: 0,
+  });
   expect(summary(counts)).toBe(
-    "Anyone can reach 4 of 6 routes without signing in: 2 confirmed by a probe, 2 not yet. 2 routes behave differently from what the code implies."
+    "Anyone can reach 4 of 6 routes without signing in: 2 confirmed by a probe, 1 not yet probed and 1 write (never probed). 2 routes behave differently from what the code implies."
   );
 });

@@ -16,6 +16,8 @@ import { resetViews } from "../model/store.ts";
 import { exposureAppState, HOST } from "../preview/appState.ts";
 import type { FixtureApi } from "../preview/fixtureApi.ts";
 import { exportsVulnerability, LEDGER } from "../preview/fixtures.ts";
+import { type RequestsApi, RequestsLayer } from "../../requests/index.ts";
+import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { ExposureMode } from "./ExposureMode.tsx";
 
 afterEach(() => {
@@ -24,7 +26,10 @@ afterEach(() => {
 });
 
 /** Ledger selected with no session chosen, as after picking the Workspace in its bar. */
-export const mount = (api: FixtureApi, options: { readonly offline?: boolean } = {}) => {
+export const mount = (
+  api: FixtureApi,
+  options: { readonly offline?: boolean; readonly requests?: RequestsApi } = {}
+) => {
   const store = createStore<AppState>(() => exposureAppState(options));
 
   const connection: Connection = {
@@ -49,12 +54,16 @@ export const mount = (api: FixtureApi, options: { readonly offline?: boolean } =
       value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
     >
       <TooltipProvider>
-        <VulnerabilitiesLayer api={vulnerabilities}>
-          <ExposureLayer api={api}>
-            <ExposureMode />
-          </ExposureLayer>
-        </VulnerabilitiesLayer>
+        <RequestsLayer api={options.requests ?? fixtureRequestsApi()}>
+          <VulnerabilitiesLayer api={vulnerabilities}>
+            <ExposureLayer api={api}>
+              <ExposureMode />
+            </ExposureLayer>
+          </VulnerabilitiesLayer>
+        </RequestsLayer>
       </TooltipProvider>
     </AppProvider>
   );
+
+  return { store, navigation };
 };

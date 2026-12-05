@@ -38,17 +38,30 @@ const useHostConnection = (hostKey: string) => {
   return { epoch, connected };
 };
 
+/** A snapshot with the environment it was scanned in: origins differ between environments. */
+export type SnapshotState =
+  | { readonly status: "loading" }
+  | {
+      readonly status: "ready";
+      readonly value: ExposureSnapshot;
+      readonly environment: string | null;
+    }
+  | { readonly status: "failed"; readonly error: IpcError };
+
+/** Whether `state` is the chosen environment's: only then may its origins show or be probed. */
+export const isCurrent = (state: SnapshotState, environment: string | null) =>
+  state.status === "ready" && state.environment === environment;
+
 /**
  * The checkout's Services, live. The watch ends with the connection and opens again on each new
- * epoch; one that fails while the Host is away keeps the last snapshot, shown as of its scan.
+ * epoch. Once a snapshot has arrived, an ending watch keeps it, shown as of its scan, whichever
+ * of the stream's end and the Host's state comes first; it fails only with nothing to show.
+ * After an environment switch the last snapshot stays, tagged with its own environment.
  */
-export const useExposureSnapshot = (
-  at: ExposureAt,
-  environment: string | null
-): Loaded<ExposureSnapshot> => {
+export const useExposureSnapshot = (at: ExposureAt, environment: string | null): SnapshotState => {
   const api = useExposureApi();
   const { epoch, connected } = useHostConnection(at.hostKey);
-  const [state, setState] = useState<Loaded<ExposureSnapshot>>(LOADING);
+  const [state, setState] = useState<SnapshotState>(LOADING);
   const away = useRef(!connected);
   const { hostKey, workspaceId, sessionId } = at;
 
@@ -58,9 +71,10 @@ export const useExposureSnapshot = (
 
   useEffect(() => {
     return api.watch({ hostKey, workspaceId, sessionId }, environment, {
-      next: (value) => setState({ status: "ready", value }),
+      next: (value) => setState({ status: "ready", value, environment }),
       end: (error) => {
-        if (error !== null && !away.current) setState({ status: "failed", error });
+        if (error === null || away.current) return;
+        setState((last) => (last.status === "ready" ? last : { status: "failed", error }));
       },
     });
   }, [api, hostKey, workspaceId, sessionId, environment, epoch]);

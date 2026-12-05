@@ -69,20 +69,25 @@ export const differsLine = (route: ExposureRoute) => {
   return `Code: ${SIGN_IN[route.signIn]} · Probe: ${answer}`;
 };
 
+/** "4 confirmed by a probe, 1 not yet probed and 3 writes (never probed)". */
+const breakdown = (c: ServiceCounts) => {
+  const parts = [
+    `${c.confirmed} confirmed by a probe`,
+    c.unprobed === 0 ? null : `${c.unprobed} not yet probed`,
+    c.unsettled === 0 ? null : `${c.unsettled} probed without a clear answer`,
+    c.writes === 0 ? null : `${plural(c.writes, "write")} (never probed)`,
+  ].filter((p) => p !== null);
+
+  const last = parts.pop();
+
+  return parts.length === 0 ? (last ?? "") : `${parts.join(", ")} and ${last}`;
+};
+
 /** The panel's sentence: what anyone can reach, how much a probe confirmed, what differs. */
 export const summary = (c: ServiceCounts): string => {
   if (c.routes === 0) return "No routes in the code, so nothing here is reachable from outside.";
   const reach = `Anyone can reach ${c.open} of ${plural(c.routes, "route")} without signing in`;
-  const pending = c.open - c.confirmed;
-
-  const how =
-    c.open === 0
-      ? ""
-      : pending === 0
-        ? `: all confirmed by a probe`
-        : c.confirmed === 0
-          ? `: none confirmed by a probe yet`
-          : `: ${c.confirmed} confirmed by a probe, ${pending} not yet`;
+  const how = c.open === 0 ? "" : `: ${breakdown(c)}`;
 
   const differ =
     c.differs === 0

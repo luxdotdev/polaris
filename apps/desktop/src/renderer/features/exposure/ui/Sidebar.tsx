@@ -103,9 +103,11 @@ const Services = ({
 const Origins = ({
   at,
   service,
+  current,
 }: {
   readonly at: ExposureAt;
   readonly service: ExposureService;
+  readonly current: boolean;
 }) => {
   const view = useExposureView(at);
   const environments = useEnvironments(at);
@@ -116,7 +118,7 @@ const Origins = ({
       <h2 className={`${KICKER} px-2.5 pt-3 pb-1`}>Origins · {service.name}</h2>
       {choices.map((env) => {
         const chosen = env === view.environment;
-        const origin = chosen ? service.origin : null;
+        const origin = chosen && current ? service.origin : null;
         const local = origin === null ? env === null : isLocalOrigin(origin);
 
         return (
@@ -158,10 +160,13 @@ export const ExposureSidebar = ({
   at,
   snapshot,
   selected,
+  current,
 }: {
   readonly at: ExposureAt;
   readonly snapshot: ExposureSnapshot | null;
   readonly selected: ExposureService | null;
+  /** The snapshot is the chosen environment's; until then no origin shows. */
+  readonly current: boolean;
 }) => {
   const view = useExposureView(at);
   const services = snapshot?.services ?? [];
@@ -188,7 +193,7 @@ export const ExposureSidebar = ({
         {services.length === 0 ? null : (
           <Services at={at} services={services} selected={selected?.id ?? null} />
         )}
-        {selected === null ? null : <Origins at={at} service={selected} />}
+        {selected === null ? null : <Origins at={at} service={selected} current={current} />}
       </div>
     </aside>
   );

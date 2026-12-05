@@ -3,21 +3,17 @@
  * reach without signing in, per Service of the selected Agent Session's checkout. The sidebar on
  * the ground over the horizon, then one panel: header, routes beside the open route, status bar.
  */
-import {
-  type ExposureService,
-  type ExposureSnapshot,
-  SendLookup,
-  type Vulnerability,
-} from "@polaris/protocol";
+import { type ExposureService, type ExposureSnapshot, type Vulnerability } from "@polaris/protocol";
 import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
-import { loadSend, useRequestsApi } from "../../requests/index.ts";
+import { useRequestsApi } from "../../requests/index.ts";
 import { polaris } from "../../bridge.ts";
-import { useExposureSnapshot, useProbe } from "../data/hooks.tsx";
+import { isCurrent, useExposureSnapshot, useProbe } from "../data/hooks.tsx";
+import { openProbeSend } from "../data/openSend.ts";
 import { useLinkedVulnerabilities } from "../data/vulnerabilities.ts";
 import { groupRoutes, routeKey } from "../model/routes.ts";
 import { sessionFor } from "../model/session.ts";
@@ -52,7 +48,7 @@ const useHost = (hostKey: string) => {
 };
 
 const useActions = (at: ExposureAt) => {
-  const { setMode, openSettings } = useShellActions();
+  const { setMode, openSettings, selectSession } = useShellActions();
   const openInEditor = useOpenInEditor();
   const requests = useRequestsApi();
   const cwd = useApp((s) => s.hostModels[at.hostKey]?.sessions.get(at.sessionId)?.session.cwd);
@@ -68,9 +64,9 @@ const useActions = (at: ExposureAt) => {
         line,
       }),
     openSend: (id: string) =>
-      void requests.getSend(session, SendLookup.cases.ById.make({ id })).then((result) => {
-        if (!result.ok) return;
-        loadSend(session, result.value);
+      void openProbeSend(requests, session, id).then((send) => {
+        if (send === null) return;
+        selectSession(session);
         setMode("requests");
       }),
     openVulnerability: (v: Vulnerability) =>
@@ -157,12 +153,18 @@ const Body = ({
   );
 };
 
-const ServicePanel = ({ at, service, away }: ServicePanelProps) => {
+const ServicePanel = ({
+  at,
+  service,
+  away,
+  current,
+}: ServicePanelProps & { readonly current: boolean }) => {
   const view = useExposureView(at);
   const probe = useProbe(at);
   const actions = useActions(at);
   const probing = view.probing.includes(service.id);
-  const onProbe = away || service.origin === null ? null : () => void probe(service.id);
+  const off = away || !current || service.origin === null;
+  const onProbe = off ? null : () => void probe(service.id);
 
   useProbeKey(probing ? null : onProbe);
 
@@ -174,6 +176,7 @@ const ServicePanel = ({ at, service, away }: ServicePanelProps) => {
         probing={probing}
         probeError={view.probeError[service.id] ?? null}
         onProbe={onProbe}
+        switching={!current}
       />
       {service.routes.length === 0 ? (
         <NoRoutes service={service} onOpenFolder={() => actions.openLocation(service.id, null)} />
@@ -187,9 +190,11 @@ const ServicePanel = ({ at, service, away }: ServicePanelProps) => {
 const Panel = ({
   at,
   snapshot,
+  current,
 }: {
   readonly at: ExposureAt;
   readonly snapshot: ExposureSnapshot;
+  readonly current: boolean;
 }) => {
   const view = useExposureView(at);
   const host = useHost(at.hostKey);
@@ -214,7 +219,7 @@ const Panel = ({
       {service === undefined ? (
         <NoServices workspace={workspace} />
       ) : (
-        <ServicePanel at={at} service={service} away={host.away} />
+        <ServicePanel at={at} service={service} away={host.away} current={current} />
       )}
     </>
   );
@@ -224,6 +229,7 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
   const view = useExposureView(at);
   const loaded = useExposureSnapshot(at, view.environment);
   const snapshot = loaded.status === "ready" ? loaded.value : null;
+  const current = isCurrent(loaded, view.environment);
   const selected = snapshot?.services.find((s) => s.id === view.service) ?? snapshot?.services[0];
 
   if (loaded.status === "failed")
@@ -239,11 +245,20 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="exposure-mode">
       <div className="relative isolate flex min-h-0 shrink-0 flex-col">
-        <ExposureSidebar at={at} snapshot={snapshot} selected={selected ?? null} />
+        <ExposureSidebar
+          at={at}
+          snapshot={snapshot}
+          selected={selected ?? null}
+          current={current}
+        />
         <Horizon />
       </div>
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
-        {snapshot === null ? <div className="flex-1" /> : <Panel at={at} snapshot={snapshot} />}
+        {snapshot === null ? (
+          <div className="flex-1" />
+        ) : (
+          <Panel at={at} snapshot={snapshot} current={current} />
+        )}
         <ExposureStatusBar at={at} />
       </section>
     </div>
