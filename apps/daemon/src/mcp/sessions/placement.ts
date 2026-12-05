@@ -107,12 +107,12 @@ const workspaceNamed = (
   return matches.length > 1
     ? refuse(
         "workspaceId",
-        `${matches.length} Workspaces are named "${reference}"`,
+        `matches ${matches.length} Workspaces with that name`,
         `one of their ids: ${named(matches)}`
       )
     : refuse(
         "workspaceId",
-        `no Workspace "${reference}" on this Host`,
+        "matches no Workspace on this Host",
         `a Workspace id or name: ${named(visible(model))}`
       );
 };
@@ -132,17 +132,12 @@ const knownPaths = (model: ReadModel, workspace: Workspace | undefined) =>
   listed(worktreesOf(model, workspace).map((w) => w.path));
 
 /** The checkout that holds `cwd`, when it's no Worktree or Workspace Polaris knows. */
-const unrecorded = (
-  model: ReadModel,
-  cwd: string,
-  checkout: Checkout,
-  chosen: Workspace | undefined
-) => {
+const unrecorded = (model: ReadModel, checkout: Checkout, chosen: Workspace | undefined) => {
   const owner = repoWorkspace(model, checkout);
 
   return refuse(
     "cwd",
-    `${cwd} is in git checkout ${checkout.toplevel}, which isn't a Worktree Polaris knows`,
+    `is in git checkout ${checkout.toplevel}, which isn't a Worktree Polaris knows`,
     `a directory in one of ${(chosen ?? owner)?.name ?? "its Workspace"}'s Worktrees: ${knownPaths(model, chosen ?? owner)}`,
     owner?.id ?? null
   );
@@ -178,22 +173,22 @@ const fromCwd = (
     return repoWorkspace(model, checkout) === undefined && workspace === undefined
       ? refuse(
           "cwd",
-          `${cwd} is in no Workspace or Worktree on this Host`,
+          "is in no Workspace or Worktree on this Host",
           `a directory inside a registered Workspace or one of its Worktrees: ${listed(visible(model).map((w) => w.path))}`
         )
-      : unrecorded(model, cwd, checkout, chosen);
+      : unrecorded(model, checkout, chosen);
 
   if (workspace === undefined)
     return refuse(
       "cwd",
-      `${cwd} is in no Workspace or Worktree on this Host`,
+      "is in no Workspace or Worktree on this Host",
       `a directory inside a registered Workspace or one of its Worktrees: ${listed(visible(model).map((w) => w.path))}`
     );
 
   if (chosen !== undefined && workspace.id !== chosen.id)
     return refuse(
       "cwd",
-      `${cwd} is in Workspace ${workspace.name}, not ${chosen.name}`,
+      `is in Workspace ${workspace.name}, not ${chosen.name}`,
       `a directory inside ${chosen.path} or its Worktrees, or leave workspaceId out`
     );
 
@@ -214,7 +209,7 @@ const existingWorktree = (
 
   return refuse(
     "placement.path",
-    `${path} isn't a Worktree${owner === undefined ? "" : ` of Workspace ${owner.name}`} on this Host`,
+    `isn't the top directory of a Worktree${owner === undefined ? "" : ` of Workspace ${owner.name}`} on this Host`,
     `the top directory of one of its Worktrees: ${knownPaths(model, owner)}, or placement { _tag: "NewWorktree", branch, baseRef } for a new one`,
     checkout != null && same(checkout.toplevel, path)
       ? (repoWorkspace(model, checkout)?.id ?? null)
@@ -275,7 +270,7 @@ export const placeStart = (
     const owner = model.workspaces.get(worktree.success.workspaceId);
 
     if (owner === undefined)
-      return refuse("placement.path", `${placement.path} has no Workspace`, "a Worktree path");
+      return refuse("placement.path", "is a Worktree with no Workspace", "a Worktree path");
 
     return inWorktree(owner, worktree.success);
   }
@@ -283,7 +278,11 @@ export const placeStart = (
   const target = workspace ?? model.workspaces.get(own.workspaceId);
 
   if (target === undefined)
-    return refuse("workspaceId", "your Workspace is gone from this Host", "a Workspace id or name");
+    return refuse(
+      "workspaceId",
+      "is unset and your Workspace is gone from this Host",
+      "a Workspace id or name"
+    );
 
   return placed(target, placement ?? SessionPlacement.cases.InPlace.make({}));
 };

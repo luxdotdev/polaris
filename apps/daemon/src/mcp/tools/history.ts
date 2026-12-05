@@ -1,4 +1,4 @@
-import { SendInput, SessionControlInput, StartInput, StopInput } from "../sessions/control.ts";
+import { SessionControlInput } from "../sessions/control.ts";
 import {
   compactCommandTool,
   type CommandRejected,
@@ -11,7 +11,6 @@ import {
 /** Every binding's history tools: `sessions`, `search_history`, `read_history` and `origins`. */
 import { Effect, Match, Schema } from "effect";
 import type { StartRefusal } from "../sessions/placement.ts";
-import { fieldRejection } from "./inputIssue.ts";
 import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { rejection, type BoundTool } from "./shared.ts";
@@ -69,27 +68,6 @@ const ListInput = Schema.Struct({
 
 const SessionInput = Schema.Union([ListInput, SessionControlInput]);
 
-const VERBS = { list: ListInput, start: StartInput, send: SendInput, stop: StopInput } as const;
-
-const Verb = Schema.Struct({
-  verb: Schema.optionalKey(Schema.Literals(["list", "start", "send", "stop"])),
-});
-
-/** Decodes against the one verb's schema, so a refusal names that verb's field rather than the union's. */
-const decodeSessions = (input: typeof Schema.Json.Type) =>
-  Schema.decodeUnknownEffect(Verb)(input, { onExcessProperty: "ignore" }).pipe(
-    Effect.mapError((error) => fieldRejection("sessions", Verb, input, error)),
-    Effect.flatMap(({ verb }) => {
-      const schema = VERBS[verb ?? "list"];
-
-      return Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-        Effect.mapError((error) =>
-          fieldRejection(`sessions ${verb ?? "list"}`, schema, input, error)
-        )
-      );
-    })
-  );
-
 const ACTION_FIX = {
   start: "Change what the reason names and start again.",
   send: "If it is working, wait for its Turn to end (read_history shows it) and send again, or stop it first.",
@@ -103,7 +81,11 @@ const actionRefusal = (
 ) =>
   Match.value(error).pipe(
     Match.tag("StartRefusal", ({ field, problem, expected }) =>
-      rejection("E-INPUT", `sessions start: ${field}: ${problem}`, `Give ${field} as ${expected}.`)
+      rejection(
+        "E-INPUT",
+        `Invalid input for sessions: ${field} ${problem}.`,
+        `Send ${field} as ${expected}.`
+      )
     ),
     Match.tag("NotFound", ({ what, id }) =>
       rejection(
@@ -144,38 +126,32 @@ const sessionCommands = defineCommands(DaemonRpcs)
 
 export const sessionsTool = (caller: SessionId, sessions: SessionTools): BoundTool => ({
   ...compactCommandTool("sessions", DESCRIBE_SESSIONS, sessionCommands),
-  call: sessionTool(
-    "sessions",
-    DESCRIBE_SESSIONS,
-    SessionInput,
-    (input) => {
-      if (Schema.is(SessionControlInput)(input)) {
-        if (sessions.control === undefined)
-          return Effect.fail(
-            rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
-          );
-
-        return sessions.control(caller, input).pipe(
-          Effect.map((body) => text([body])),
-          Effect.mapError((error) => actionRefusal(input.verb, error))
+  call: sessionTool("sessions", DESCRIBE_SESSIONS, SessionInput, (input) => {
+    if (Schema.is(SessionControlInput)(input)) {
+      if (sessions.control === undefined)
+        return Effect.fail(
+          rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
         );
-      }
 
-      return sessions
-        .listSessions(caller, {
-          scope: input.scope ?? "workspace",
-          query: input.query ?? null,
-          limit: input.limit ?? 20,
-        })
-        .pipe(
-          Effect.mapError(() => readFailed),
-          Effect.flatMap(
-            answer(caller, "Search one with search_history, or read it with read_history.")
-          )
-        );
-    },
-    decodeSessions
-  ).call,
+      return sessions.control(caller, input).pipe(
+        Effect.map((body) => text([body])),
+        Effect.mapError((error) => actionRefusal(input.verb, error))
+      );
+    }
+
+    return sessions
+      .listSessions(caller, {
+        scope: input.scope ?? "workspace",
+        query: input.query ?? null,
+        limit: input.limit ?? 20,
+      })
+      .pipe(
+        Effect.mapError(() => readFailed),
+        Effect.flatMap(
+          answer(caller, "Search one with search_history, or read it with read_history.")
+        )
+      );
+  }).call,
 });
 
 export const searchHistoryTool = (caller: SessionId, sessions: SessionTools): BoundTool =>

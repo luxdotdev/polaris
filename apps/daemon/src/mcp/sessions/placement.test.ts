@@ -273,21 +273,35 @@ describe("a refused start names the field and the shape it takes", () => {
     ]);
 
     expect(results.every((r) => r.isError && r.cwd === null)).toBe(true);
-    expect(results[0]!.text).toContain(`placement.path: ${paths.outside} isn't a Worktree`);
-    expect(results[0]!.text).toContain(paths.known);
-    expect(results[1]!.text).toContain(`cwd: ${paths.outside} is in no Workspace or Worktree`);
-    expect(results[1]!.text).toContain(paths.repo);
-    expect(results[2]!.text).toContain('workspaceId: no Workspace "dcai"');
-    expect(results[2]!.text).toContain("polaris (");
+    expect(results.map((r) => r.text.split("\n")[0])).toEqual([
+      "E-INPUT: Invalid input for sessions: placement.path isn't the top directory of a Worktree on this Host.",
+      "E-INPUT: Invalid input for sessions: cwd is in no Workspace or Worktree on this Host.",
+      "E-INPUT: Invalid input for sessions: workspaceId matches no Workspace on this Host.",
+    ]);
+    // The fix lists what this Host has, never the value that was sent.
+    expect(results[0]!.text).toContain(
+      `Fix: Send placement.path as the top directory of one of its Worktrees: ${paths.repo}, ${paths.known},`
+    );
+    expect(results[1]!.text).toContain(
+      `Fix: Send cwd as a directory inside a registered Workspace or one of its Worktrees: ${paths.repo}.`
+    );
+    expect(results[2]!.text).toMatch(
+      /Fix: Send workspaceId as a Workspace id or name: polaris \(\S+\)\./
+    );
+    expect(results.some((r) => r.text.includes(paths.outside) || r.text.includes("dcai"))).toBe(
+      false
+    );
   });
 
   test("an ExistingWorktree path inside a Worktree isn't that Worktree", async () => {
-    const { paths, results } = await calls((p) => [
+    const { results } = await calls((p) => [
       { verb: "start", prompt: "Work", placement: existing(dir(join(p.known, "src"))) },
     ]);
 
     expect(results[0]!.isError).toBe(true);
-    expect(results[0]!.text).toContain(`placement.path: ${paths.known}${sep}src isn't a Worktree`);
+    expect(results[0]!.text).toContain(
+      "placement.path isn't the top directory of a Worktree of Workspace polaris"
+    );
   });
 
   test("a name two Workspaces share is refused with both ids", async () => {
@@ -300,10 +314,11 @@ describe("a refused start names the field and the shape it takes", () => {
     );
 
     expect(results.every((r) => r.isError && r.cwd === null)).toBe(true);
-    expect(results[0]!.text).toMatch(
-      /^E-INPUT: sessions start: workspaceId: 2 Workspaces are named "polaris"\nFix: Give workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
-    );
-    expect(results[1]!.text).toContain('2 Workspaces are named "POLARIS"');
+
+    for (const result of results)
+      expect(result.text).toMatch(
+        /^E-INPUT: Invalid input for sessions: workspaceId matches 2 Workspaces with that name\.\nFix: Send workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
+      );
   });
 
   test("input the schema refuses", async () => {
@@ -317,10 +332,10 @@ describe("a refused start names the field and the shape it takes", () => {
     ]);
 
     expect(results.map((r) => r.text.split("\n").slice(0, 2).join("\n"))).toEqual([
-      'E-INPUT: sessions start: placement.path is missing\nFix: Give placement.path as string; placement takes { _tag: "ExistingWorktree", path: string }.',
-      'E-INPUT: sessions start: placement is invalid\nFix: Give placement as { _tag: "InPlace" } | { _tag: "NewWorktree", branch: string, baseRef: string | null } | { _tag: "ExistingWorktree", path: string } | { _tag: "ReviewCheckout", checkoutId: string }.',
-      "E-INPUT: sessions start: workdir isn't a field here\nFix: Remove workdir. Fields: sessionId, workspaceId, harness, placement, permissionMode, model, effort, serviceTier, prompt, attachments, cwd, verb.",
-      "E-INPUT: sessions send: sessionId is invalid\nFix: Give sessionId as string.",
+      "E-INPUT: Invalid input for sessions: placement.path is missing; expected a string.\nFix: Add placement.path: a string. The tool's input schema lists every field.",
+      'E-INPUT: Invalid input for sessions: placement._tag got a string of 8 characters; expected one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout".\nFix: Set placement._tag to one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout". The tool\'s input schema lists every field.',
+      "E-INPUT: Invalid input for sessions: workdir is not a field here; expected one of the fields sessionId?, workspaceId?, harness?, placement?, permissionMode?, model?, effort?, serviceTier?, prompt, attachments?, cwd?, verb.\nFix: Remove workdir; the fields here are sessionId?, workspaceId?, harness?, placement?, permissionMode?, model?, effort?, serviceTier?, prompt, attachments?, cwd?, verb. The tool's input schema lists every field.",
+      "E-INPUT: Invalid input for sessions: sessionId got a number; expected a string.\nFix: Send sessionId as a string. The tool's input schema lists every field.",
     ]);
   });
 });
