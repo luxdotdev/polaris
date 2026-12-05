@@ -1,0 +1,58 @@
+import { ViewPresets } from "../../components/docs/diagrams/view-presets";
+
+The title bar holds a switch with one tab for each view: Orchestrate, Review, Edit and the others. You choose which views sit there in Settings → Views. A view preset fills in the views for a kind of work, and you can change any view after that.
+
+Views are a setting of this Mac. Each Mac you use keeps its own.
+
+## The presets
+
+| Preset | Views in the title bar |
+| --- | --- |
+| Minimal | Orchestrate and Edit |
+| Full-stack (the default) | Orchestrate, Review, Edit, Data, Traces and Requests |
+| Security | Orchestrate, Review, Edit, Vulnerabilities and Exposure |
+| All-in | Every view |
+
+Choose Security for audit work: it adds [Vulnerabilities](/docs/vulnerabilities) and [Exposure](/docs/exposure), and leaves out Data, Traces and Requests. See [Security work in Polaris](/docs/security).
+
+A preset fills in the views once. When you turn a view on or off after that, the views become **Custom**. The Custom tile says what changed, for example "From Security, plus Traces". To go back, choose <Ui>Reset to Security</Ui> under the views, or choose any preset.
+
+Orchestrate is always shown. Its switch is locked.
+
+## Try it
+
+Choose a preset, or turn views on and off. The title bar and its shortcuts change with your choice. To see a hidden view opened from a link, choose <Ui>Open</Ui> at the foot of the figure.
+
+<ViewPresets />
+
+## Shortcuts follow the title bar
+
+<Kbd>⌘1</Kbd> to <Kbd>⌘8</Kbd> go to the views by their position in the title bar, from left to right. They are not fixed to a view. For example:
+
+- Under Full-stack, Data is <Kbd>⌘4</Kbd>.
+- Under Security, Vulnerabilities is <Kbd>⌘4</Kbd> and Exposure is <Kbd>⌘5</Kbd>.
+- Under Minimal, Edit is <Kbd>⌘2</Kbd>.
+
+A hidden view has no shortcut. Settings → Views shows each view's current shortcut, or a dash when it has none. Buttons such as <Ui>Open in Data</Ui> show the same number, or no number while the view is hidden.
+
+On Windows, use <Kbd>Alt+1</Kbd> to <Kbd>Alt+8</Kbd>.
+
+## Open a hidden view
+
+A hidden view is still one step away. You can open it from:
+
+- a link, such as <Ui>Open in Vulnerabilities</Ui> on a route in Exposure;
+- the command palette (<Kbd>⇧⌘P</Kbd>), for example <Ui>Go to Exposure</Ui>;
+- the View menu.
+
+While the view is open, its tab sits at the end of the title bar with a dashed outline and no shortcut. When you go to another view, the dashed tab goes away. Your views don't change. To keep the view in the title bar, turn it on in Settings → Views.
+
+## Hiding a view never takes tools from agents
+
+Views change only what you see. An agent can still use every tool and every MCP server when its view is hidden. For example, under Minimal an agent can still query a database, read traces, send requests and record vulnerabilities. To control what agents can do, use [approvals](/docs/approvals) and the permissions of each harness.
+
+## Next steps
+
+- [Security work in Polaris](/docs/security)
+- [Settings](/docs/settings)
+- [Keyboard shortcuts](/docs/keyboard)

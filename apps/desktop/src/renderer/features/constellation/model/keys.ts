@@ -2,6 +2,7 @@
  * The tab's keys (DESIGN.md, Keys): ↑↓ move, ↵ focus, ←→ fold, tab next that needs you,
  * a / s accept or send back a Claim, m message the lead, / filter, esc back to the Lead.
  */
+import type { WellPart } from "./loop/index.ts";
 import type { RailRow } from "./rail.ts";
 import type { TaskRow } from "./task.ts";
 
@@ -17,6 +18,8 @@ export type KeyAction =
   | { readonly kind: "next-needs-you" }
   | { readonly kind: "message-lead" }
   | { readonly kind: "filter" }
+  /** `[` and `]`: the selected Loop's stepper shows an earlier or a later Round. */
+  | { readonly kind: "round"; readonly loop: string; readonly by: -1 | 1 }
   | { readonly kind: "back" };
 
 const selectable = (row: RailRow) => row.kind !== "note";
@@ -87,13 +90,31 @@ const right = (row: RailRow | undefined): KeyAction | null => {
     : null;
 };
 
+/** The Loop a row belongs to: the Loop's own row, or a row in its well. */
+const loopAt = (row: RailRow | undefined, wells: ReadonlyMap<string, WellPart>) => {
+  if (row?.kind === "parent" && row.loop !== null) return row.task.id;
+
+  return row === undefined ? null : (wells.get(row.key)?.loop ?? null);
+};
+
+const round = (
+  row: RailRow | undefined,
+  wells: ReadonlyMap<string, WellPart>,
+  by: -1 | 1
+): KeyAction | null => {
+  const loop = loopAt(row, wells);
+
+  return loop === null ? null : { kind: "round", loop, by };
+};
+
 const reviewable = (row: RailRow | undefined): row is TaskRow =>
   row?.kind === "task" && row.projection.state === "review" && row.attempt !== null;
 
 export const railKey = (
   key: string,
   rows: ReadonlyArray<RailRow>,
-  selected: string | null
+  selected: string | null,
+  wells: ReadonlyMap<string, WellPart> = new Map()
 ): KeyAction | null => {
   const at = selected === null ? -1 : rows.findIndex((r) => r.key === selected);
   const row = rows[at];
@@ -121,6 +142,10 @@ export const railKey = (
       return { kind: "filter" };
     case "Escape":
       return { kind: "back" };
+    case "[":
+      return round(row, wells, -1);
+    case "]":
+      return round(row, wells, 1);
     default:
       return null;
   }

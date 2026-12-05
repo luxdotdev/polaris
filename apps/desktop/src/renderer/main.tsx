@@ -6,6 +6,7 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
 import { arcadeCommands } from "./features/arcade/index.ts";
+import { connectModelGate } from "./features/harness/index.ts";
 import { onNeedsYouEvent } from "./features/needs-you/index.ts";
 import { bannerEntry, recordBanner } from "./features/session/index.ts";
 import { applyAppearance } from "./appearance.ts";
@@ -40,6 +41,8 @@ installCrashReporting();
 const api = traceRequests(window.polaris);
 
 const connection = connect(api);
+
+connectModelGate(connection.store);
 
 const storage = (() => {
   try {
@@ -140,6 +143,12 @@ const tracesPreview = location.hash.startsWith("#traces/");
 
 // `#requests/<scene>`: Requests on fixtures (features/requests/preview).
 const requestsPreview = location.hash.startsWith("#requests/");
+
+// `#vulnerabilities/<scene>`: Vulnerabilities on fixtures (features/vulnerabilities/preview).
+const vulnerabilitiesPreview = location.hash.startsWith("#vulnerabilities/");
+
+// `#exposure/<scene>`: Exposure on fixtures (features/exposure/preview).
+const exposurePreview = location.hash.startsWith("#exposure/");
 
 // `#computer-use/<scene>`: computer use's cards on fixtures (features/computer-use/preview).
 const computerUsePreview = location.hash.startsWith("#computer-use/");
@@ -286,6 +295,22 @@ if (root !== null && preview) {
 } else if (root !== null && requestsPreview) {
   void import("./features/requests/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountRequestsPreview(
+      root,
+      location.hash,
+      settingsStore.getState().appearance
+    );
+  });
+} else if (root !== null && vulnerabilitiesPreview) {
+  void import("./features/vulnerabilities/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountVulnerabilitiesPreview(
+      root,
+      location.hash,
+      settingsStore.getState().appearance
+    );
+  });
+} else if (root !== null && exposurePreview) {
+  void import("./features/exposure/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountExposurePreview(
       root,
       location.hash,
       settingsStore.getState().appearance

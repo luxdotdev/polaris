@@ -49,6 +49,8 @@ import type { PickedApp } from "../../shared/computerUseContract.ts";
 import { computerUseHandlers } from "./computerUse.ts";
 import { linkedDevicesHandlers } from "./linkedDevices.ts";
 import { userAccessHandlers } from "./userAccess.ts";
+import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
+import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
 import { browserHandlers } from "../browser/ipc.ts";
 import { simulatorHandlers } from "../simulator/ipc.ts";
@@ -65,6 +67,7 @@ import { publishDirty, savedAll } from "../editorDirty.ts";
 import type { AppUpdates } from "../updates/index.ts";
 import type { DesktopRelayDevice } from "../relayDevice.ts";
 import type { PredictionBridge } from "../prediction/bridge.ts";
+import { DEFAULT_VIEWS } from "../../shared/views.ts";
 
 /** What the handlers need from the app outside the Client runtime. */
 export interface RequestContext {
@@ -312,6 +315,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
   ...userAccessHandlers,
+  ...vulnerabilitiesHandlers,
+  ...exposureHandlers,
   ...voiceHandlers,
   ...browserHandlers(ctx.browser),
   ...secretHandlers,
@@ -338,6 +343,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
       return {
         ...appearanceOf(settings),
         keybindings: settings.keybindings ?? {},
+        views: settings.views ?? DEFAULT_VIEWS,
         sessionDefaults: {},
         sessions: sessionPrefsOf(settings),
         version: ctx.appVersion,

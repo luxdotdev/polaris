@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { HARNESS_CATALOGUE, HarnessUnavailable, NotFound } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { HarnessRegistry, ServiceError } from "../services.ts";
 import { makeBenchDriver } from "./bench/BenchDriver.ts";
 import type { HarnessDriver } from "./HarnessDriver.ts";
@@ -32,6 +32,34 @@ const failure = (harness: string, drivers: ReadonlyArray<HarnessDriver>) =>
   Effect.runPromise(handlerFor(drivers)({ harness, refresh: false }).pipe(Effect.flip));
 
 describe("harness.models", () => {
+  test("a listing cached for one account is asked again once the Harness account changes", async () => {
+    let account = "a";
+    let listings = 0;
+    const bench = makeBenchDriver("codex");
+
+    const driver: HarnessDriver = {
+      ...bench,
+      accountKey: Effect.sync(() => account),
+      listModels: Effect.sync(() => {
+        listings += 1;
+      }).pipe(Effect.andThen(bench.listModels ?? Effect.succeed([]))),
+    };
+
+    const handler = handlerFor([driver]);
+
+    const ask = (cacheOnly = false) =>
+      Effect.runPromiseExit(handler({ harness: "codex", refresh: false }, cacheOnly));
+
+    await ask();
+    await ask();
+    expect(listings).toBe(1);
+
+    account = "b";
+    expect(Exit.isFailure(await ask(true))).toBe(true);
+    await ask();
+    expect(listings).toBe(2);
+  });
+
   test("answers with the driver's Models and whether it switches mid-session", async () => {
     const result = await Effect.runPromise(
       handlerFor([makeBenchDriver("codex")])({ harness: "codex", refresh: false })

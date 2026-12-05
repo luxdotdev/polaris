@@ -9,6 +9,8 @@ import { useOnboardingState, Welcome } from "../features/onboarding/index.ts";
 import { DataMode } from "../features/data/index.ts";
 import { TracesMode } from "../features/traces/index.ts";
 import { RequestsMode } from "../features/requests/index.ts";
+import { VulnerabilitiesMode } from "../features/vulnerabilities/index.ts";
+import { ExposureMode } from "../features/exposure/index.ts";
 import { EditMode } from "../features/editor/explorer/index.ts";
 import { Arcade } from "../features/arcade/index.ts";
 import { CommandPalette } from "../features/palette/index.ts";
@@ -31,6 +33,8 @@ const MODE_VIEWS = {
   data: DataMode,
   traces: TracesMode,
   requests: RequestsMode,
+  vulnerabilities: VulnerabilitiesMode,
+  exposure: ExposureMode,
 } as const;
 
 /** Review: the subject open (`routes/review.ts`), or the pull request list. */
@@ -71,7 +75,14 @@ const Body = () => {
 
   if (mode === "review") return <Review key="review" />;
 
-  if (mode === "edit" || mode === "data" || mode === "traces" || mode === "requests") {
+  if (
+    mode === "edit" ||
+    mode === "data" ||
+    mode === "traces" ||
+    mode === "requests" ||
+    mode === "vulnerabilities" ||
+    mode === "exposure"
+  ) {
     const View = MODE_VIEWS[mode];
 
     return (

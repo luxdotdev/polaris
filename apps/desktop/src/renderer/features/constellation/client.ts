@@ -6,6 +6,7 @@ import {
   type ConstellationAnswer,
   type ConstellationDispatch,
   type ConstellationLogbookNote,
+  type ConstellationLoop,
   type ConstellationMessage,
   type ConstellationReview,
   type ConstellationSetState,
@@ -34,6 +35,8 @@ export type NoteInput = Without<Rpc.Payload<typeof ConstellationLogbookNote>>;
 
 export type SetStateInput = Without<Rpc.Payload<typeof ConstellationSetState>>;
 
+export type LoopInput = Without<Rpc.Payload<typeof ConstellationLoop>>;
+
 export type Outcome =
   | { readonly ok: true; readonly summary: string }
   | {
@@ -50,6 +53,8 @@ export interface ConstellationClient {
   readonly answer: (hostKey: string, input: AnswerInput & WithId) => Promise<Outcome>;
   readonly message: (hostKey: string, input: MessageInput & WithId) => Promise<Outcome>;
   readonly setState: (hostKey: string, input: SetStateInput & WithId) => Promise<Outcome>;
+  /** End a Loop or raise its Round cap. */
+  readonly loop: (hostKey: string, input: LoopInput & WithId) => Promise<Outcome>;
   /** A note on a Task's Logbook: record only, delivered to no one. */
   readonly note: (hostKey: string, input: NoteInput & WithId) => Promise<Outcome>;
   /** Sent to the worker's Host, where its startup runs. */
@@ -68,6 +73,7 @@ type Method =
   | "constellation.answer"
   | "constellation.message"
   | "constellation.set_state"
+  | "constellation.loop"
   | "constellation.logbook.note"
   | "constellation.worker.start";
 
@@ -89,6 +95,7 @@ const IPC: ConstellationClient = {
   answer: viaIpc("constellation.answer"),
   message: viaIpc("constellation.message"),
   setState: viaIpc("constellation.set_state"),
+  loop: viaIpc("constellation.loop"),
   note: viaIpc("constellation.logbook.note"),
   startWorker: viaIpc("constellation.worker.start"),
 };
@@ -131,6 +138,8 @@ export const constellationCommands = {
     run(title, (commandId) => installed.message(hostKey, { ...input, commandId })),
   setState: (hostKey: string, input: SetStateInput, title: string) =>
     run(title, (commandId) => installed.setState(hostKey, { ...input, commandId })),
+  loop: (hostKey: string, input: LoopInput, title: string) =>
+    run(title, (commandId) => installed.loop(hostKey, { ...input, commandId })),
   note: (hostKey: string, input: NoteInput, title: string) =>
     run(title, (commandId) => installed.note(hostKey, { ...input, commandId })),
   startWorker: (hostKey: string, input: StartWorkerInput, title: string) =>

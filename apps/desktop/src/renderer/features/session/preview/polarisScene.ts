@@ -3,6 +3,7 @@ import { TurnItem } from "@polaris/protocol";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import type { ToolInput } from "../model/items.ts";
 import { model, session, turn, view } from "./fixtures.ts";
+import { type RecordedOutput, vulnerabilityCalls } from "./vulnerabilityCalls.ts";
 
 const I = TurnItem.cases;
 
@@ -57,7 +58,7 @@ export const polarisTools = (): SessionModel => {
     id: string,
     name: string,
     input: string,
-    output: string | null,
+    output: RecordedOutput,
     status: Status = "completed"
   ) =>
     I.ToolCall.make({
@@ -129,7 +130,7 @@ export const polarisTools = (): SessionModel => {
           text: "B1 is accepted; B3 went back with the dirty-Claim case.",
         }),
       ]),
-      view(turn(s.id, 8, "Claim B1", "working"), [
+      view(turn(s.id, 8, "Claim B1", "completed"), [
         call("w1", "mcp__polaris__claim", CLAIM, recorded("Claim recorded for review.", 10)),
         call(
           "w2",
@@ -189,6 +190,9 @@ export const polarisTools = (): SessionModel => {
             "Fold this into your next update, or notify again in 12s."
           )
         ),
+      ]),
+      view(turn(s.id, 9, "Sweep sign-in and sessions", "working"), [
+        ...vulnerabilityCalls(call),
         call("w11", "polaris.wait_for_command", '{"timeoutSeconds":45}', null, "running"),
       ]),
     ],

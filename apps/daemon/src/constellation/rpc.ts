@@ -107,6 +107,8 @@ export const ConstellationRpcHandlers = ConstellationRpcs.toLayer(
         ),
       "constellation.set_state": ({ commandId, ...payload }, { client }) =>
         graphs.command(caller(client.annotations), commandId, C.SetState.make(payload)),
+      "constellation.loop": ({ commandId, ...payload }, { client }) =>
+        graphs.command(caller(client.annotations), commandId, C.Loop.make(payload)),
       "constellation.worker.block": ({ commandId, ...payload }, { client }) =>
         graphs.command(caller(client.annotations), commandId, C.WorkerBlock.make(payload)),
       "constellation.worker.claim": ({ commandId, ...payload }, { client }) =>

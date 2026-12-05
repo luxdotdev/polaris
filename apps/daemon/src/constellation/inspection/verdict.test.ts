@@ -7,10 +7,13 @@ import {
   CommandId,
   type ConstellationCommand,
   DomainEvent,
+  ExitCondition,
   PlanOperation,
   ReviewAction,
   type SessionId,
   SetConstellationStateAction,
+  TaskDefinition,
+  TaskId,
   HostId,
   ToolCallReference,
   Turn,
@@ -94,9 +97,13 @@ const attempts = Effect.gen(function* () {
 });
 
 /** A Claim held by an Inspection on a marked Task, with or without the Accept grant. */
-const held = Effect.fnUntraced(function* (accept: boolean, claim: Claim = report()) {
+const held = Effect.fnUntraced(function* (
+  accept: boolean,
+  claim: Claim = report(),
+  tasks?: ReadonlyArray<TaskDefinition>
+) {
   const graphs = yield* Constellations;
-  yield* setup();
+  yield* setup(undefined, "codex", tasks);
   yield* graphs.command(
     { kind: "session", sessionId: LEAD },
     commandId(),
@@ -152,43 +159,44 @@ const verifiedClaim = new Claim({
 });
 
 /** The command the receipt names, as the Daemon recorded it in a Turn of this Host. */
-const recordCheck = Effect.flatMap(EventStore, (store) =>
-  store.commit({
-    commandId: commandId(),
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.TurnStarted.make({
-          turn: new Turn({
-            id: CHECK.turnId,
+const recordCheck = (exitCode = 0) =>
+  Effect.flatMap(EventStore, (store) =>
+    store.commit({
+      commandId: commandId(),
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.TurnStarted.make({
+            turn: new Turn({
+              id: CHECK.turnId,
+              sessionId: LEAD,
+              index: 0,
+              prompt: "check",
+              attachments: [],
+              model: null,
+              effort: null,
+              status: "working",
+              checkpointBefore: null,
+              checkpointAfter: null,
+              startedAt: AT,
+              endedAt: null,
+            }),
+          }),
+          DomainEvent.cases.TurnItemCompleted.make({
             sessionId: LEAD,
-            index: 0,
-            prompt: "check",
-            attachments: [],
-            model: null,
-            effort: null,
-            status: "working",
-            checkpointBefore: null,
-            checkpointAfter: null,
-            startedAt: AT,
-            endedAt: null,
+            turnId: CHECK.turnId,
+            subagentId: null,
+            item: TurnItem.cases.CommandExecution.make({
+              id: CHECK.itemId,
+              command: "bun test",
+              cwd: "/tmp",
+              output: "pass",
+              exitCode,
+              status: "completed",
+            }),
           }),
-        }),
-        DomainEvent.cases.TurnItemCompleted.make({
-          sessionId: LEAD,
-          turnId: CHECK.turnId,
-          subagentId: null,
-          item: TurnItem.cases.CommandExecution.make({
-            id: CHECK.itemId,
-            command: "bun test",
-            cwd: "/tmp",
-            output: "pass",
-            exitCode: 0,
-            status: "completed",
-          }),
-        }),
-      ]),
-  })
-);
+        ]),
+    })
+  );
 
 const verdict = Effect.fnUntraced(function* (kind: "approve" | "send_back", accept: boolean) {
   const inspection = yield* held(accept);
@@ -259,7 +267,7 @@ test("a granted approval of a Claim with a Verified receipt resolves it as a Lea
   const [attempt] = await w.run(
     Effect.gen(function* () {
       const inspection = yield* held(true, verifiedClaim);
-      yield* recordCheck;
+      yield* recordCheck();
       yield* approve(inspection);
 
       return yield* attempts;
@@ -268,6 +276,45 @@ test("a granted approval of a Claim with a Verified receipt resolves it as a Lea
 
   expect(runtime.merged).toEqual(["head"]);
   expect(attempt).toMatchObject({ state: "accepted", evidence: "verified" });
+});
+
+test("in a checks Loop a granted approval of a Claim whose recorded check failed merges, and the Loop reads the failure", async () => {
+  const L = TaskId.make("L");
+  const runtime = recording(false);
+  const w = world(":memory:", { runtime: runtime.layer });
+
+  const graph = await w.run(
+    Effect.gen(function* () {
+      const inspection = yield* held(true, verifiedClaim, [
+        new TaskDefinition({
+          id: L,
+          title: "Until the checks pass",
+          brief: "",
+          kind: "task",
+          loop: { until: ExitCondition.cases.Checks.make({}), cap: 3 },
+        }),
+        new TaskDefinition({ id: A, title: "A", brief: "Run A", kind: "task", parent: L }),
+      ]);
+
+      yield* recordCheck(1);
+      yield* approve(inspection);
+
+      return (yield* (yield* EventStore).model).constellations.get(CID)!.graph;
+    })
+  );
+
+  // The failed check is this Round's finding, not a reason to keep the Claim from the Lead branch.
+  expect(runtime.merged).toEqual(["head"]);
+  expect(graph.attempts[0]).toMatchObject({
+    state: "accepted",
+    failedChecks: ["tests"],
+    inspection: { mergeRefusal: null },
+  });
+  expect(graph.loops[0]).toMatchObject({
+    status: "running",
+    round: 2,
+    rounds: [{ met: false, reading: { failed: ["A: tests"] } }, {}],
+  });
 });
 
 test("a granted approval whose Verified receipt names no recorded command merges nothing and goes to the Lead", async () => {

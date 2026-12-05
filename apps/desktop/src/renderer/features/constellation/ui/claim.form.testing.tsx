@@ -18,6 +18,7 @@ installConstellationClient({
   answer: refuse,
   message: refuse,
   setState: refuse,
+  loop: refuse,
   note: refuse,
   startWorker: refuse,
 });

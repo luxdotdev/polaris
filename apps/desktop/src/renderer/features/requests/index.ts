@@ -16,4 +16,10 @@ export { openNewDraft, openRequest, requestsView, useRequestsView } from "./mode
 
 export { loadSend } from "./model/resend.ts";
 
+export { openSend } from "./model/sendLogView.ts";
+
+export { setSidebarView } from "./model/store.ts";
+
+export { NEW_REQUEST_FILE } from "./model/draft.ts";
+
 export type { RequestsSlotProps, SendPaneProps } from "./ui/slots.ts";

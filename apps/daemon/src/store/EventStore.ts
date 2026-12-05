@@ -30,6 +30,7 @@ import {
   type Turn,
   TurnId,
   type TurnItem,
+  type VulnerabilityRefused,
   type Worktree,
 } from "@polaris/protocol";
 import {
@@ -111,7 +112,12 @@ export type CommitResult =
 /** Constructors and matchers for `CommitResult`. */
 export const CommitResult = Data.taggedEnum<CommitResult>();
 
-export type Rejection = CommandRejected | NotFound | NotGranted | ConstellationRejected;
+export type Rejection =
+  | CommandRejected
+  | NotFound
+  | NotGranted
+  | ConstellationRejected
+  | VulnerabilityRefused;
 
 export interface CommitOptions<E extends Rejection> {
   /** Internal queued inputs retry a busy Session; successful receipts still deduplicate by commandId. */

@@ -41,6 +41,8 @@ export interface LeadUi {
   readonly folds: ReadonlyMap<string, boolean>;
   readonly filter: Filter;
   readonly query: string;
+  /** The Round each Loop's stepper shows, by its Task id; absent shows the current one. */
+  readonly rounds: ReadonlyMap<string, number>;
   readonly tab: LeadTab;
   /** The Stats popover is open. */
   readonly stats: boolean;
@@ -59,6 +61,7 @@ const EMPTY: LeadUi = {
   folds: new Map(),
   filter: "all",
   query: "",
+  rounds: new Map(),
   tab: "constellation",
   stats: false,
   menu: null,
@@ -93,6 +96,7 @@ export const showConstellation = (key: string, id: string) =>
           focus: null,
           selected: null,
           folds: new Map(),
+          rounds: new Map(),
           filter: "all",
           query: "",
           stats: false,
