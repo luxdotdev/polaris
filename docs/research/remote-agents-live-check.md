@@ -11,13 +11,32 @@ claude.ai ──HTTPS──▶ trycloudflare ──▶ Gateway :local ──ws�
 Postgres: a throwaway cluster under /tmp/pl-live-*. Nothing on Railway or Polaris Cloud.
 ```
 
-The Daemon is `apps/daemon/src/main.testing.ts` with a fresh `/tmp/pl-sdk-*` POLARIS_HOME,
-file secrets (never the Keychain) and the scripted Harness (`POLARIS_BENCH_HARNESS=1`). It is
-never your running Daemon, and no real Harness or model runs. Its one Workspace, `polaris`, is a
-fresh git repository in the rig's directory, not this checkout.
+The Daemon is `apps/daemon/src/main.testing.ts` with a fresh short `/tmp` POLARIS_HOME and
+file secrets (never the Keychain). It is never your running Daemon. Its one Workspace, `polaris`,
+is a small scratch repository in the rig's directory, not this checkout: `src/redirect.ts` sends
+a person back after sign-in, with an open-redirect bug (`//evil.example` passes), and
+`src/redirect.test.ts`, whose one failing test is that bug. So "Fix the redirect" means
+something.
 
 The code is in `apps/gateway/src/live/`: `rig.ts` starts and stops it, `check.ts` is the MCP SDK
-client check.
+client check, `daemon.ts` the throwaway Daemon, `scratch.ts` the Workspace.
+
+## Which Harness
+
+`rig.ts start` takes `--harness scripted` (the default) or `--harness real`.
+
+| Mode | The Daemon runs | Use it for | Costs |
+|---|---|---|---|
+| `scripted` | The scripted bench Harness (`POLARIS_BENCH_HARNESS=1`, in a `/tmp/pl-sdk-*` home): its text is timestamps padded with `x`, plus a `bun test` and a file change. | `check.ts` and any run that checks the route, sign-in, Grants and refusals. | Nothing. |
+| `real` | The Host's installed Harnesses (Claude Code at least), in a `/tmp/pl-rig-*` home, using your own sign-ins as any Daemon does: Claude Code finds its login itself (`~/.claude`, `CLAUDE_CONFIG_DIR`, the Keychain). Polaris never reads or copies a key (ADR 0001, 0079). | Showing real transcripts in claude.ai: delegate "Fix the redirect" and watch a real fix. | **Your model usage**: every delegated or replied Turn is a real Turn on your plan or key. |
+
+In real mode the Daemon's environment drops the caller's `POLARIS_*` and Claude Code session
+variables (a rig started from inside an agent session still gets a clean Daemon), but keeps
+`CLAUDE_CONFIG_DIR` and the `POLARIS_CLAUDE`/`POLARIS_CODEX`/`POLARIS_OPENCODE` binary overrides.
+Sessions start with the Host's default permission mode, so a real Harness may stop for an
+approval that only the Desktop App can answer; this rig has no Desktop App, so keep real-mode
+prompts to reading and small edits, or expect `needs the user`. `rig.ts user-session` also starts a real Turn
+in real mode.
 
 ## Needs
 
@@ -37,7 +56,8 @@ client check.
      bun apps/gateway/src/live/rig.ts start
    ```
 
-   It prints the Account Server and gateway URLs (new ones every start), for example:
+   Add `--harness real` to see real transcripts in claude.ai (it spends your model usage; see
+   "Which Harness"). It prints the Account Server and gateway URLs (new ones every start), for example:
 
    ```
    Account Server (issuer): https://<words>.trycloudflare.com
@@ -71,7 +91,7 @@ and anyone else gets `E-NOT-ADMITTED`.
 |---|---|---|
 | hosts | "List my Polaris hosts." | `studio`, online, Workspace `polaris`. |
 | delegate | "Delegate 'Fix the redirect' to the polaris workspace, no worktree." | A session name, `yours: true`. |
-| session wait | "Follow that session until it's done." | `… on studio is Idle`, the transcript with the prompt. The scripted Harness answers with filler text, a `bun test` and a file change. |
+| session wait | "Follow that session until it's done." | `… on studio is Idle`, the transcript with the prompt. The scripted Harness answers with filler text, a `bun test` and a file change; a real one with its own work on `src/redirect.ts`. |
 | session reply | "Reply 'Also add a test' and wait." | A second Turn with that prompt, Idle again. |
 | refusal | First run `bun apps/gateway/src/live/rig.ts user-session`, then: "List my hosts, and reply 'Do more' to the session that isn't mine." | `hosts` lists it with `yours: false`; the reply fails `E-NOT-GRANTED: … was not started by you; only the user can send it a turn`, and nothing is sent. |
 | route off | Run `bun apps/gateway/src/live/rig.ts off`, then: "Reply 'One more' to my session." | `E-HOST-OFFLINE: studio is offline, or remote agents were turned off there`. |
@@ -86,6 +106,11 @@ bun apps/gateway/src/live/rig.ts start --fake-github   # leave running
 bun apps/gateway/src/live/check.ts                     # in another terminal
 bun apps/gateway/src/live/rig.ts stop
 ```
+
+With `--harness real` added to `start`, `check.ts` instead delegates one short read-only prompt
+("In one sentence, what is the bug in src/redirect.ts? Don't change any files."), waits for it,
+checks that the real answer is about the redirect, then turns the route off. It skips the reply
+and the user's session to spend one Turn of usage.
 
 With `--fake-github` the Account Server signs people in through the test suite's fake GitHub
 (local, consents at once as `ada`), so `check.ts` signs in by itself. Everything else is the
@@ -106,6 +131,30 @@ pass  session wait ends Idle with the prompt
 pass  session reply sends a Turn
 pass  hosts lists the user's session as not yours
 pass  a reply to the user's session is refused
+pass  route off cuts the agent with E-HOST-OFFLINE
+
+All checks passed.
+```
+
+Run on 2026-12-05 with `--harness real` (Claude Code, the user's own login): the session's
+transcript was Claude's real answer, and `stop` again left nothing behind.
+
+```
+pass  the gateway's 401 starts sign-in
+pass  consent ends at the client's redirect with a code
+pass  hosts lists studio online
+pass  delegate starts a real session
+
+af5a6612 on studio is Idle: it finished 0 s ago.
+
+# Bug in src/redirect.ts · claude
+
+## Turn 1 · completed · started 2026-12-05T19:05:27.414Z
+Prompt: In one sentence, what is the bug in src/redirect.ts? Don't change any files.
+Tool Read (completed)
+Assistant: It's an open redirect: `next.startsWith("/")` also lets through protocol-relative URLs like `//evil.com` (and `/\evil.com`, which browsers treat the same way), so after sign-in the user can be sent to another site (`src/redirect.ts:6`).
+
+pass  the real Harness answers about the redirect
 pass  route off cuts the agent with E-HOST-OFFLINE
 
 All checks passed.
