@@ -1,101 +1,132 @@
 {
   "": {
-    "hash": "776e8c07c5faebeb",
+    "hash": "91f797ab7988d584",
     "questions": [
-      "use claude from my phone to code on my computer",
-      "let a cloud agent run tasks on my mac",
-      "how do i control my coding agent remotely",
-      "what is mcp.polaris.lux.dev",
-      "can claude on the web start a session on my machine",
-      "how does claude reach my laptop from outside my network",
-      "who runs the gateway and does it go through the relay"
+      "use claude on my phone to run code on my mac",
+      "let a cloud agent work on my computer",
+      "what is the polaris gateway",
+      "can claude.ai start a coding session on my machine",
+      "control polaris from chatgpt or claude web",
+      "remote mcp server for polaris",
+      "does the gateway see my data"
     ]
   },
   "what-a-remote-agent-can-do": {
-    "hash": "18ea616941da36d1",
+    "hash": "35f6c04872399e83",
     "questions": [
-      "what can claude do on my host",
-      "which tools does the remote agent get",
-      "can the cloud agent approve commands for me",
-      "can a remote agent read my files or secrets",
-      "how do i see which sessions were started by claude",
-      "does it wait for the agent to finish a task",
-      "can claude send follow-up messages to any session",
-      "start a task on a new branch from a remote agent"
+      "what tools does claude get when connected to polaris",
+      "can claude approve commands for me",
+      "can a cloud agent read my files or terminal",
+      "can claude reply to sessions i started myself",
+      "how do i tell which session claude started",
+      "how long does the agent wait for a session to finish",
+      "start a session in a new worktree from claude"
     ]
   },
-  "before-you-connect-an-agent": {
-    "hash": "2192d56d436ff293",
+  "turn-remote-agents-on-for-a-host": {
+    "hash": "9b058d346f346170",
     "questions": [
-      "how to enable remote access on my machine",
-      "claude can't see my host, why",
-      "turn on remote agents setting",
-      "does the agent work when my computer is asleep",
-      "is my prompt data visible to polaris cloud",
-      "how do i keep remote agent traffic private",
-      "choose what the cloud agent is allowed to do",
-      "where is remote access in settings"
+      "enable claude access to my mac",
+      "where is the remote agents switch",
+      "do i need a polaris cloud account for claude connector",
+      "stuck on connecting after turning on remote agents",
+      "does polaris cloud store my prompts",
+      "sign in with github to allow cloud agents",
+      "keep my traffic off polaris servers"
+    ]
+  },
+  "what-remote-agents-may-do": {
+    "hash": "8d56b21ca3810ce5",
+    "questions": [
+      "stop claude from starting new sessions",
+      "what permission mode do cloud agent sessions use",
+      "E-NOT-GRANTED error",
+      "only let claude read sessions not send messages",
+      "make agent sessions from claude run in plan mode",
+      "do claude sessions show in needs you",
+      "change remote agent permissions while it is on"
     ]
   },
   "connect-claude": {
-    "hash": "a272e00cd3169fd3",
+    "hash": "708b8f7f573551c6",
     "questions": [
-      "add polaris to claude as a connector",
-      "how to hook up claude code to polaris over http",
-      "claude custom connector url",
-      "sign in to polaris from claude",
-      "test that claude can see my hosts",
-      "claude mcp add command for polaris",
-      "allow claude with github login"
+      "add polaris as a custom connector in claude",
+      "claude code mcp add polaris",
+      "polaris mcp url for claude",
+      "what to put in oauth client id field",
+      "check claude is connected to my machines",
+      "claude says no host allows remote agents",
+      "sign in to polaris from claude desktop"
     ]
   },
   "connect-executor": {
-    "hash": "f2b5639fc91a43dd",
+    "hash": "5645c4a0aa99fec7",
     "questions": [
-      "how do i hook up executor to my polaris machines",
-      "add polaris to executor app catalog",
-      "executor sign in with github not working",
-      "can my cloud agent in executor see my hosts",
-      "polaris not in executor catalog, what url do i use",
-      "does executor ask me for approval before running things on my machine",
-      "self-hosted executor can't log in to polaris",
-      "what is the mcp url for polaris"
+      "use polaris with executor",
+      "polaris app not in executor catalog",
+      "self hosted executor cant sign in to polaris",
+      "does executor ask for approvals too",
+      "client id metadata document executor",
+      "install polaris tools in executor"
     ]
   },
   "signing-in-and-tokens": {
-    "hash": "f0a249fd32288f3e",
+    "hash": "d0be65b8f8014530",
     "questions": [
-      "how long does an agent stay signed in",
-      "revoke a cloud agent's access",
-      "stop all remote agents at once",
-      "why does the allow page show my github name",
-      "do claude and executor share sessions",
-      "how often do i have to re-authorize an agent",
-      "kill switch for remote access"
+      "how long does claude stay connected",
+      "why does the connect page show a different address",
+      "agent asks me to sign in again after a month",
+      "token expiry for remote agents",
+      "can claude see sessions executor started",
+      "is the agent name on the consent page trustworthy"
     ]
   },
-  "use-your-own-gateway": {
-    "hash": "6e7afe0c2b5d343d",
+  "revoke-an-agent-or-turn-remote-agents-off": {
+    "hash": "e8cdf2280317358e",
     "questions": [
-      "self host the mcp gateway",
-      "can i run my own server instead of polaris cloud",
-      "point the agent at a custom gateway url",
-      "host only accepts one gateway, how to switch",
-      "avoid polaris cloud for remote agents",
-      "private gateway setup"
+      "disconnect claude from my machines",
+      "remove a connected agent",
+      "revoked agent still working",
+      "turn off cloud agent access right away",
+      "revoke agent from the browser",
+      "what happens to sessions claude started after i revoke it",
+      "cant revoke agent wrong account"
+    ]
+  },
+  "when-a-host-is-offline": {
+    "hash": "19ab72672b833653",
+    "questions": [
+      "claude says my mac is offline",
+      "E-HOST-OFFLINE",
+      "will the request run when my computer wakes up",
+      "remote agents setting greyed out",
+      "does polaris queue tasks while machine is asleep",
+      "agent cant reach host laptop closed"
+    ]
+  },
+  "run-your-own-gateway": {
+    "hash": "b7c4ceccd1f83d37",
+    "questions": [
+      "self host the polaris gateway",
+      "keep remote agent traffic on my own servers",
+      "gateway environment variables",
+      "docker container for polaris mcp gateway",
+      "session wait times out behind proxy",
+      "can i run two gateway instances",
+      "use my own gateway in the desktop app",
+      "relay connection limit for gateway"
     ]
   },
   "when-a-call-fails": {
-    "hash": "7114b7b5151124d0",
+    "hash": "43bb3c0ab51b4494",
     "questions": [
-      "E-HOST-OFFLINE error",
-      "agent says host is offline but polaris is running",
-      "too many calls error from the agent",
-      "E-NOT-ADMITTED what does it mean",
-      "agent can't send a turn to my session",
-      "reconnect polaris connector after token error",
-      "remote agent rate limit per minute",
-      "host belongs to a different account error"
+      "E-NOT-ADMITTED meaning",
+      "E-TOKEN error claude connector",
+      "claude says host is outdated",
+      "E-RATE too many calls",
+      "why cant claude reply to a session",
+      "E-NEEDS-USER what to do",
+      "remote agent error codes list"
     ]
   }
 }

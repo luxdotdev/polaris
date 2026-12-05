@@ -71,15 +71,16 @@
     ]
   },
   "machines-settings": {
-    "hash": "f5efd3bd01bdf673",
+    "hash": "015b5d26d1933dfe",
     "questions": [
-      "manage my ssh servers",
-      "when are pasted files deleted",
-      "revoke raycast access",
-      "link my phone where",
-      "deepgram key for voice",
-      "lost my phone what do i do",
-      "turn on computer use for a host"
+      "where do i add a remote server",
+      "how long are pasted files kept",
+      "lost my phone how do i remove its access",
+      "where to set up voice transcription deepgram key",
+      "manage raycast connection",
+      "where do i turn on tailscale for a machine",
+      "unlink iphone from polaris",
+      "settings page for ssh machines"
     ]
   },
   "review-settings": {
