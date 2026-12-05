@@ -13,7 +13,12 @@ import {
   RelayOp,
   toBase64Url,
 } from "@polaris/protocol/relay";
-import { proveRelayKey, type RelayIdentity } from "@polaris/protocol/relay/party";
+import {
+  addressOf,
+  proveGatewayKey,
+  proveRelayKey,
+  type RelayIdentity,
+} from "@polaris/protocol/relay/party";
 import { Option, Predicate, Schema } from "effect";
 
 /** First retry after a refused upgrade; doubles up to the cap, with full jitter. */
@@ -52,6 +57,8 @@ export interface DialOptions {
   readonly deadline: number;
   /** For tests: the wait before retry `attempt` (0-based). */
   readonly backoff?: ((attempt: number) => number) | undefined;
+  /** The gateway key, whose proof on this socket lifts the relay's per-address cap. */
+  readonly gatewayKey?: RelayIdentity | undefined;
 }
 
 const jittered = (attempt: number) =>
@@ -68,6 +75,29 @@ type Attempt =
   | { readonly kind: "refused" | "unreachable" | "rejected"; readonly message: string };
 
 const REPLACED = 4409;
+
+/** Proves the link's key and, with a gateway key, the gateway's (apps/relay README: Gateways). */
+const authenticate = async (ws: WebSocket, options: DialOptions, nonce: Uint8Array) => {
+  const auth = {
+    t: "auth" as const,
+    role: "device" as const,
+    key: toBase64Url(options.identity.publicKey),
+    sig: toBase64Url(proveRelayKey(options.identity, nonce, "device")),
+  };
+
+  const { gatewayKey } = options;
+
+  ws.send(
+    encodeControl(
+      gatewayKey === undefined
+        ? auth
+        : {
+            ...auth,
+            gateway: proveGatewayKey(gatewayKey, nonce, await addressOf(options.identity)),
+          }
+    )
+  );
+};
 
 /** One dial: resolves at `ready`, or with why it never got there. */
 const dialOnce = (options: DialOptions): Promise<Attempt> =>
@@ -116,14 +146,7 @@ const dialOnce = (options: DialOptions): Promise<Attempt> =>
         const nonce = Option.getOrNull(fromBase64Url(message.nonce));
 
         if (nonce === null) return ws.close();
-        ws.send(
-          encodeControl({
-            t: "auth",
-            role: "device",
-            key: toBase64Url(options.identity.publicKey),
-            sig: toBase64Url(proveRelayKey(options.identity, nonce, "device")),
-          })
-        );
+        void authenticate(ws, options, nonce);
       } else if (message.t === "ready") {
         ready = true;
         clearTimeout(timer);

@@ -9,6 +9,8 @@ export interface ConnectionEvent {
   readonly conn: string;
   readonly role: "host" | "device" | null;
   readonly authenticated: boolean;
+  /** Counted under a gateway key it proved (README: Gateways). */
+  readonly gateway: boolean;
   readonly durationMs: number;
   readonly framesIn: number;
   readonly bytesIn: number;

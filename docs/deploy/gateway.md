@@ -17,9 +17,9 @@ docs.railway.com as of 2026-12-05.
 
 ## The order, and why
 
-1. Prerequisites (versions, Railway plan).
-2. The Railway service, Postgres and static egress IPs, deployed with **no public domain**.
-3. The relay lists the gateway's egress IPs.
+1. Prerequisites (versions).
+2. The Railway service, Postgres and the gateway key, deployed with **no public domain**.
+3. The relay lists the gateway key's public half.
 4. The Account Server names the gateway's resource.
 5. DNS and the custom domain: the gateway goes live.
 6. Smoke check.
@@ -33,9 +33,10 @@ registration (step 3 of "Turning the route on") fails with 400 from the Account 
 - **The Account Server** in production runs a build with MCP OAuth (ENG-1184, `11397b7ad` or
   later on main): check the deployed commit in Railway's deployment details. Its discovery
   document stays 404 until step 4 sets `MCP_RESOURCES`.
-- **The relay** in production runs a build that reads `POLARIS_RELAY_GATEWAY_ADDRESSES`
-  (apps/relay README, Limits). An older relay ignores it and the gateway hits the 32-socket cap.
-- **The Railway workspace is on the Pro plan.** Static Outbound IPs are Pro only (step 2.4).
+- **The relay** in production runs a build that reads `POLARIS_RELAY_GATEWAY_KEYS` (ENG-1214,
+  apps/relay README, Gateways), and **the gateway** one that reads `POLARIS_GATEWAY_RELAY_KEY`.
+  An older relay ignores the proof and the gateway hits the 32-socket cap. Any Railway plan
+  works: nothing depends on the gateway's outbound addresses.
 - Hosts that will use Remote Agents run a Polaris release with the `remoteAgents.*` RPCs, and
   the Desktop App one with the Remote access card.
 
@@ -76,8 +77,7 @@ In the Polaris project, production environment:
      session live in that process's memory.
    - Restart policy **On failure**, max retries `10`.
    - Serverless (App Sleep) **off**.
-   - Region: any; the static IPs (2.4) belong to the region, so pick it before 2.4 and don't
-     move it afterwards.
+   - Region: any.
 
 These settings live on the service. Railway has deprecated Config as Code: new services can't
 opt into `railway.json`, and existing files stop being read on 2027-01-01, so the repository
@@ -100,6 +100,7 @@ POLARIS_GATEWAY_ISSUER=https://auth.polaris.lux.dev
 POLARIS_GATEWAY_RELAY_URLS=wss://relay.polaris.lux.dev/v1
 DATABASE_URL=${{gateway-db.DATABASE_URL}}
 POLARIS_GATEWAY_KMS_KEY=arn:aws:kms:us-east-1:590183943093:alias/polaris-gateway
+POLARIS_GATEWAY_RELAY_KEY=<the secret from 2.4>
 PORT=8080
 RAILWAY_DOCKERFILE_PATH=apps/gateway/Dockerfile
 ```
@@ -110,13 +111,22 @@ RAILWAY_DOCKERFILE_PATH=apps/gateway/Dockerfile
   target use.
 - Don't set `AWS_REGION` (the ARN's region is used) or `AWS_ENDPOINT_URL_KMS` (tests only).
 - `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` come in 2.5.
+- `POLARIS_GATEWAY_RELAY_KEY` is a secret, like the AWS key; make it in 2.4.
 
-### 2.4 Static egress IPs
+### 2.4 The gateway key
 
-**Settings → Networking → Enable Static IPs**. Railway shows the service's IPv4 addresses for
-its region: three, with outbound traffic balanced over them ("HA Static Outbound IPs"). Write
-all three down for step 3 and the optional IAM condition. Leave **Outbound IPv6** off on this
-service, so the relay sees these IPv4 addresses. See "The relay's egress question" below.
+The gateway proves one Ed25519 key on every link socket, and the relay lifts the per-address
+socket cap for that key (apps/relay README, Gateways; ADR 0126). From a checkout of `main`:
+
+```sh
+bun apps/gateway/src/links/gatewayKey.ts
+# POLARIS_GATEWAY_RELAY_KEY=ed25519:<43 characters>
+# POLARIS_RELAY_GATEWAY_KEYS=ed25519:<43 characters>
+```
+
+Paste the first line into the gateway's variables (2.3) and keep the second for step 3; save
+neither anywhere else. Both carry their algorithm (`ed25519:`), so another (ML-DSA) can join
+later without a format change.
 
 ### 2.5 The access key, then the first deploy
 
@@ -134,63 +144,32 @@ service, so the relay sees these IPv4 addresses. See "The relay's egress questio
 On the relay's Railway service, set:
 
 ```sh
-POLARIS_RELAY_GATEWAY_ADDRESSES=<ip1>,<ip2>,<ip3>
+POLARIS_RELAY_GATEWAY_KEYS=ed25519:<the public key from 2.4>
 POLARIS_RELAY_TRUST_PROXY=true
 ```
 
-with the three IPs from 2.4, then redeploy the relay. `POLARIS_RELAY_TRUST_PROXY` should already
-be `true` behind Railway's edge (relay README, Running); check it. A redeploy drops every relay
-socket, and Hosts and devices reconnect by themselves; do it at a quiet time.
+then redeploy the relay. If an older `POLARIS_RELAY_GATEWAY_ADDRESSES` is set, delete it: no
+build reads it any more. `POLARIS_RELAY_TRUST_PROXY` should already be `true` behind Railway's
+edge (relay README, Running); check it. A redeploy drops every relay socket, and Hosts and
+devices reconnect by themselves; do it at a quiet time.
 
 `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` stays at its default, 1,024: the gateway's sockets
-are Host links with a call in the last 5 minutes.
+are Host links with a call in the last 5 minutes. They count against the key from whatever
+address Railway sends them from, shared or not. New sockets per address (1/s, burst 20) still
+apply, so after a relay redeploy the gateway reopens links past the first 20 at about one a
+second, as calls arrive.
 
 **The address the relay sees.** With `POLARIS_RELAY_TRUST_PROXY` on, the relay reads the
 client's address from `POLARIS_RELAY_CLIENT_IP_HEADER`, default `x-real-ip`: the header
 Railway's docs list as the client's IP, set by its edge. Leave the variable unset on Railway.
-It never reads `X-Forwarded-For` unless that variable names it, so a hop a client sends can't
-claim a gateway address. A missing or malformed header counts the proxy's own address, so if
-Railway ever stops sending `X-Real-IP`, every client shares one address's limits: the gateway
-would be capped at 32 sockets, not given 1,024.
+A missing or malformed header counts the proxy's own address, so if Railway ever stopped
+sending `X-Real-IP`, every ordinary client would share one address's limits. The gateway's
+proven sockets would not; only its new-socket rate would be shared.
 
-### The relay's egress question
-
-**Railway does give a service static egress IPs, on the Pro plan.** From
-docs.railway.com/networking/static-outbound-ips: *"Static Outbound IPs let customers on the Pro
-plan assign permanent outbound IPv4 addresses to a service. These IP addresses are used for
-outbound traffic from any replicas running within the service. Traffic will be balanced over
-multiple IPs."* Enable it in the service's Networking settings (or `railway outbound-network
-static-ip enable --service gateway`), then redeploy. The caveats that matter here:
-
-- The addresses **may be shared with other Railway customers**. Listing them in
-  `POLARIS_RELAY_GATEWAY_ADDRESSES` also lifts the per-address socket cap to 1,024 for any of
-  those tenants. The other limits (new sockets per address 1/s burst 20, per-socket rates,
-  sockets in all) still hold for them. Accept that, or don't use the exemption.
-- **Moving the service to another region changes the IPs**: update the relay first, then move.
-- Without Pro, or before the IPs are in: Railway's default egress is a shared, changing pool,
-  so there is no address to list.
-
-Without a static IP, the options are:
-
-1. **Run without the exemption (launch-size only).** The gateway's sockets count against the
-   default 32 per address, so at most 32 Host links with a call in the last 5 minutes; the
-   33rd Host's call fails until one idles out. And since the pool is shared, other Railway
-   tenants' relay sockets count against the same 32. Fine for the first handful of users,
-   not beyond.
-2. **Raise `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` for everyone.** Lifts the cap for the
-   gateway and for every client equally; weakens the relay's main abuse limit. Not
-   recommended.
-3. **Authenticate the gateway instead of its address** (a relay change): the gateway proves a
-   gateway identity in the handshake and the relay lifts the cap for that key. Removes the IP
-   dependency entirely, and the shared-IP caveat above with it. A follow-up, not a launch
-   step.
-4. **Dial the relay over Railway's private network.** Not available today: the gateway accepts
-   only `wss://` relay URLs, and private networking is plain `ws://` to
-   `relay.railway.internal`; it would need a gateway change and the relay to trust the private
-   range.
-
-Recommendation: Pro plan static IPs now (option 1 only if the workspace isn't on Pro yet),
-and option 3 as the lasting fix.
+**Rotating the gateway key.** List the new public key beside the old
+(`POLARIS_RELAY_GATEWAY_KEYS=ed25519:<new>,ed25519:<old>`) and redeploy the relay; set the
+gateway's `POLARIS_GATEWAY_RELAY_KEY` to the new secret and redeploy it; then drop the old key
+from the relay.
 
 ## 4. The Account Server
 
@@ -258,7 +237,9 @@ Cloud.
    (`delegate`), and follow it (`session` with `wait`).
 4. Desktop App: the Remote agents list shows Claude; turn the route off and check the next
    call fails with `E-HOST-OFFLINE`.
-5. Gateway logs: `gateway.*` lines with no errors; relay logs: no `relay.refused` for the
+5. Gateway logs: `gateway.*` lines with no errors. Relay logs: when a link idles out after 5
+   minutes, its socket's `relay.connection` line carries `"gateway":true`; `false` there means
+   the relay doesn't list the key or the gateway has another. No `relay.refused` for the
    gateway.
 
 ## Rollback
@@ -271,8 +252,8 @@ Cloud.
   service. Hosts with the route on see it as down; no Host data is at risk.
 - **Turn Remote Agents off for everyone at once**: unset `MCP_RESOURCES` on the Account Server
   and redeploy it. No new tokens are issued; tokens already issued live up to 15 minutes.
-- **The relay**: unset `POLARIS_RELAY_GATEWAY_ADDRESSES` and redeploy; the gateway falls back to
-  the 32-socket cap.
+- **The relay**: unset `POLARIS_RELAY_GATEWAY_KEYS` and redeploy; the gateway falls back to
+  the 32-socket cap. Do the same at once if the gateway key may have leaked, then rotate it.
 - **Never**: change `POLARIS_GATEWAY_KMS_KEY`, or schedule the KMS key for deletion, while the
   registry holds links. Disabling the key stops every link from opening until it is enabled again.
 
@@ -296,7 +277,8 @@ next rotation: a calendar entry, or an AWS Config rule `access-keys-rotated`
 
 ## Optional hardening
 
-**Pin the key to the gateway's IPs.** With static IPs, add to `polaris-gateway-kms`'s
+**Pin the key to the gateway's IPs.** Only on a plan with Railway's Static Outbound IPs (Pro;
+the gateway itself no longer needs them), add to `polaris-gateway-kms`'s
 statement:
 
 ```json
@@ -315,8 +297,8 @@ mailed to the owner, matching any of:
 
 - `detail.userIdentity.userName = "polaris-gateway"` with `detail.errorCode` present (refused
   calls: a wrong key, a revoked policy, or someone probing with a leaked key);
-- `detail.userIdentity.userName = "polaris-gateway"` with `detail.sourceIPAddress` not one of the
-  static IPs (the key used from elsewhere);
+- with static IPs, `detail.userIdentity.userName = "polaris-gateway"` with
+  `detail.sourceIPAddress` not one of them (the key used from elsewhere);
 - `detail.eventSource = "iam.amazonaws.com"`, `detail.eventName` one of `CreateAccessKey`,
   `PutUserPolicy`, `AttachUserPolicy`, with `detail.requestParameters.userName =
   "polaris-gateway"`.

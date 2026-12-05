@@ -177,10 +177,20 @@ impl Relay {
         id
     }
 
-    pub fn leave(&self, id: u64, ip: &str) {
+    /// Counts one of `ip`'s sockets under gateway key `key` instead, when the key has room.
+    pub fn to_gateway(&self, ip: &str, key: usize) -> bool {
+        locked(&self.door).gate.to_gateway(ip, key)
+    }
+
+    /// Takes a socket out, releasing it from its gateway key's count or its address's.
+    pub fn leave(&self, id: u64, ip: &str, gateway: Option<usize>) {
         let mut door = locked(&self.door);
         door.open.remove(&id);
-        door.gate.release(ip);
+
+        match gateway {
+            Some(key) => door.gate.release_gateway(key),
+            None => door.gate.release(ip),
+        }
     }
 
     fn sweep(&self) {

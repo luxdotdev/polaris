@@ -222,6 +222,13 @@ pub struct Ticket {
     pub sig: String,
 }
 
+/// A gateway's proof on one of its sockets: its gateway key and a signature (README: Gateways).
+#[derive(Debug, Deserialize)]
+pub struct GatewayProof {
+    pub key: String,
+    pub sig: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Auth {
     pub role: Role,
@@ -229,6 +236,8 @@ pub struct Auth {
     pub sig: String,
     #[serde(default, deserialize_with = "listed")]
     pub peers: Option<Vec<Address>>,
+    #[serde(default)]
+    pub gateway: Option<GatewayProof>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -334,6 +343,26 @@ pub fn auth_message(nonce: &[u8], role: Role) -> Vec<u8> {
     let mut message = b"polaris-relay/1 auth\0".to_vec();
     message.extend_from_slice(nonce);
     message.push(if role == Role::Host { 1 } else { 2 });
+
+    message
+}
+
+/// The algorithm prefix on a gateway key, in the relay's list and in a proof. Only Ed25519
+/// today; another algorithm (ML-DSA, say) gets its own prefix (docs/adr/0126).
+pub const GATEWAY_KEY_ED25519: &str = "ed25519:";
+
+/// A gateway key written `ed25519:<base64url 32 bytes>`; none for any other algorithm or form.
+pub fn parse_gateway_key(text: &str) -> Option<[u8; 32]> {
+    let encoded = text.strip_prefix(GATEWAY_KEY_ED25519)?;
+
+    from_base64url(encoded).and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+}
+
+/// The bytes a gateway signs on one socket: a fixed context, its nonce and the party's address.
+pub fn gateway_message(nonce: &[u8], address: &Address) -> Vec<u8> {
+    let mut message = b"polaris-relay/1 gateway\0".to_vec();
+    message.extend_from_slice(nonce);
+    message.extend_from_slice(address.as_bytes());
 
     message
 }
@@ -501,6 +530,14 @@ mod tests {
         assert!(decode_client_control(br#"{"t":"peers","peers":["../etc"]}"#).is_none());
         assert!(decode_client_control(br#"{"t":"ready","address":"x"}"#).is_none());
         assert!(decode_client_control(b"not json").is_none());
+        let with_gateway = |gateway: &str| {
+            let text = format!(
+                r#"{{"t":"auth","role":"device","key":"k","sig":"s","gateway":{gateway}}}"#
+            );
+            decode_client_control(text.as_bytes()).is_some()
+        };
+        assert!(with_gateway(r#"{"key":"g","sig":"s"}"#));
+        assert!(!with_gateway(r#""g""#) && !with_gateway(r#"{"key":"g"}"#));
         assert!(
             decode_client_control(br#"{"t":"auth","role":"host","key":"k","sig":"s"}"#).is_some()
         );

@@ -5,6 +5,7 @@
  */
 import {
   type DataFrame,
+  type GatewayProof,
   decodeDataFrame,
   decodeRelayControl,
   encodeControl,
@@ -17,6 +18,7 @@ import {
   toBase64Url,
 } from "@polaris/protocol/relay";
 import {
+  addressOf,
   generateRelayIdentity,
   proveRelayKey,
   type RelayIdentity,
@@ -37,6 +39,9 @@ export interface Closed {
 }
 
 const WAIT_MS = 3_000;
+
+/** Makes a socket's gateway proof from its challenge nonce and the party's relay address. */
+export type GatewayProver = (nonce: Uint8Array, address: RelayAddress) => GatewayProof;
 
 export class TestParty {
   readonly sent: Array<string | Uint8Array> = [];
@@ -80,26 +85,42 @@ export class TestParty {
   static async connect(
     url: string,
     role: RelayRole,
-    options: { identity?: RelayIdentity; peers?: ReadonlyArray<RelayAddress> } = {}
+    options: {
+      identity?: RelayIdentity;
+      peers?: ReadonlyArray<RelayAddress>;
+      gateway?: GatewayProver;
+    } = {}
   ): Promise<TestParty> {
     const party = await TestParty.open(url, options.identity);
-    await party.authenticate(role, options.peers);
+    await party.authenticate(role, options.peers, options.gateway);
 
     return party;
   }
 
-  async authenticate(role: RelayRole, peers?: ReadonlyArray<RelayAddress>): Promise<void> {
+  /** Proves the key as `role`, with the gateway proof `gateway` makes for this socket, if any. */
+  async authenticate(
+    role: RelayRole,
+    peers?: ReadonlyArray<RelayAddress>,
+    gateway?: GatewayProver
+  ): Promise<void> {
     const challenge = await this.control("challenge");
     const nonce = Option.getOrThrow(fromBase64Url(challenge.nonce));
 
-    const auth = {
+    const proven = {
       t: "auth" as const,
       role,
       key: toBase64Url(this.identity.publicKey),
       sig: toBase64Url(proveRelayKey(this.identity, nonce, role)),
     };
 
-    this.sendText(encodeControl(peers === undefined ? auth : { ...auth, peers }));
+    const listed = peers === undefined ? proven : { ...proven, peers };
+
+    const auth =
+      gateway === undefined
+        ? listed
+        : { ...listed, gateway: gateway(nonce, await addressOf(this.identity)) };
+
+    this.sendText(encodeControl(auth));
     this.address = (await this.control("ready")).address;
   }
 

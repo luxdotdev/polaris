@@ -81,6 +81,16 @@ export const Challenge = Schema.Struct({
   push: Schema.optionalKey(Schema.Boolean),
 });
 
+/** A gateway's proof on one of its sockets (apps/relay/README.md: Gateways). */
+export const GatewayProof = Schema.Struct({
+  /** The gateway's public key with its algorithm: `ed25519:<base64url>` (see `gatewayKeyText`). */
+  key: Schema.String,
+  /** Ed25519 over `gatewayMessage(nonce, address)`, base64url. */
+  sig: Schema.String,
+});
+
+export type GatewayProof = typeof GatewayProof.Type;
+
 export const Auth = Schema.Struct({
   t: Schema.Literal("auth"),
   role: RelayRole,
@@ -90,6 +100,8 @@ export const Auth = Schema.Struct({
   sig: Schema.String,
   /** A host's linked devices; a device sends none. */
   peers: Schema.optionalKey(Schema.Array(RelayAddress)),
+  /** A gateway's proof, which lifts the per-address socket cap for this socket. */
+  gateway: Schema.optionalKey(GatewayProof),
 });
 
 export const Ready = Schema.Struct({ t: Schema.Literal("ready"), address: RelayAddress });
@@ -297,6 +309,30 @@ export const authMessage = (nonce: Uint8Array, role: RelayRole): Uint8Array => {
   out.set(AUTH_CONTEXT);
   out.set(nonce, AUTH_CONTEXT.byteLength);
   out[out.byteLength - 1] = role === "host" ? 1 : 2;
+
+  return out;
+};
+
+/** The algorithm prefix on a gateway key; another algorithm (ML-DSA, say) gets its own. */
+export const GATEWAY_KEY_ED25519 = "ed25519:";
+
+/** How a gateway's Ed25519 public key is written, in the relay's list and in a proof. */
+export const gatewayKeyText = (publicKey: Uint8Array): string =>
+  `${GATEWAY_KEY_ED25519}${Base64Url.encode(publicKey)}`;
+
+const GATEWAY_CONTEXT = encoder.encode("polaris-relay/1 gateway\0");
+
+/** The bytes a gateway signs on one socket: a fixed context, its nonce and the party's address. */
+export const gatewayMessage = (nonce: Uint8Array, address: RelayAddress): Uint8Array => {
+  const addressBytes = encoder.encode(address);
+
+  const out = new Uint8Array(
+    GATEWAY_CONTEXT.byteLength + nonce.byteLength + addressBytes.byteLength
+  );
+
+  out.set(GATEWAY_CONTEXT);
+  out.set(nonce, GATEWAY_CONTEXT.byteLength);
+  out.set(addressBytes, GATEWAY_CONTEXT.byteLength + nonce.byteLength);
 
   return out;
 };
