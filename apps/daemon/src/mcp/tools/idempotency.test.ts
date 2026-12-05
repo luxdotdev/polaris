@@ -60,6 +60,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           // Each call requests a recording; Profiles submits no Constellation command.
           "profile",
           // Its input is exactly VisualizeInput; a retry only shows the page again.
+          "docs",
           "visualize",
         ].includes(tool.name),
       ]);
