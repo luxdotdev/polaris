@@ -22,6 +22,8 @@ bun run --cwd apps/site dev     # http://localhost:3000
 bun run --cwd apps/site build
 ```
 
-**Vercel:** root directory `apps/site`, framework Next.js, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
+`build` and `dev` first rebuild `@polaris/docs` through `prebuild` and `predev`, so the search bundle is generated from the current docs even on a clean checkout. Consumers import it as `@polaris/docs/bundle.json`.
+
+**Vercel:** root directory `apps/site`, framework Next.js, build command `bun run build`, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
 
 `next dev` writes the `AGENTS.md` here (Next's agent rules); keep it committed.
