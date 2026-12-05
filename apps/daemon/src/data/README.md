@@ -389,4 +389,7 @@ the SQLite child's read-only handle, so no lock outlives a query and nothing che
 `watch` re-lists on Developer Mode changes; `lazyData` hands `DeveloperModeState` to the Data build.
 Agents read them only in checkouts of the Polaris Workspace. With no Polaris Workspace they are
 listed everywhere with access `denied`: the user queries them in Data, behind its Polaris switch,
-while `require` refuses agents' `query` and `describe` with E-DATA-DENIED.
+while `require` refuses agents' `query` and `describe` with E-DATA-DENIED. The same code refuses
+both to a pair's worker of running paired Sweeps (`alone` in `queries.ts`, ENG-1102): the Daemon's
+databases hold the other pairs' Vulnerabilities and Turns, and no result is filtered. The user's
+own query in that session's Data view is not refused.

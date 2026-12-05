@@ -16,6 +16,7 @@
  *   polaris mcp-gateway <file>     (internal) one stdio MCP server whose search/describe/call reach the servers in <file>; Antigravity CLI starts it
  *   polaris rules-scan             (internal) run the Rules' pattern scan; the Daemon starts it
  *   polaris data-sqlite            (internal) run one SQLite Data read; the Daemon starts it
+ *   polaris exposure-extract       (internal) extract Services' routes for Exposure; the Daemon starts it
  */
 // Every command loads only what it needs: `bridge` runs once per remote Client for as
 // long as it stays connected, and `serve` should not carry the install code.
@@ -112,6 +113,12 @@ switch (command) {
   case "data-sqlite": {
     const { runSqliteChild } = await import("./data/sqlite/child.ts");
     process.exit(await runSqliteChild());
+    break;
+  }
+
+  case "exposure-extract": {
+    const { runExtractChild } = await import("./exposure/scan/child.ts");
+    process.exit(await runExtractChild());
     break;
   }
 

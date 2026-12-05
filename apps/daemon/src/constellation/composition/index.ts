@@ -48,6 +48,8 @@ import {
 } from "./workers.ts";
 import { ConstellationHarness } from "./attachments.ts";
 import { InspectorLogbookReader, inspectionRunnerLayer } from "../inspection/runner.ts";
+import { loopChecksLayer } from "../loop/host.ts";
+import { loopRunnerLayer } from "../loop/runner.ts";
 import { attachmentProvider } from "./provider.ts";
 import { ConstellationRpcHandlers } from "../rpc.ts";
 import { ConstellationTransferHandlers, ConstellationTransferRoot } from "../transfers/rpc.ts";
@@ -270,6 +272,7 @@ const inspections = inspectionRunnerLayer.pipe(
 
 const delivery = ConstellationDelivery.layer.pipe(
   Layer.provideMerge(inspections),
+  Layer.provideMerge(loopRunnerLayer.pipe(Layer.provide(loopChecksLayer))),
   Layer.provideMerge(remoteDelivery),
   Layer.provideMerge(relay)
 );

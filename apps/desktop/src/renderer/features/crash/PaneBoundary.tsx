@@ -17,6 +17,8 @@ export const PANE_TITLES = {
   data: "Data hit an error",
   traces: "Traces hit an error",
   requests: "Requests hit an error",
+  vulnerabilities: "Vulnerabilities hit an error",
+  exposure: "Exposure hit an error",
   settings: "Settings hit an error",
 } as const;
 

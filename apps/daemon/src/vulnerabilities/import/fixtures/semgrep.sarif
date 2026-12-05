@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "semanticVersion": "1.90.0",
+          "rules": [
+            {
+              "id": "python.flask.sqli",
+              "name": "python.flask.sqli",
+              "shortDescription": { "text": "SQL built from request input" },
+              "fullDescription": {
+                "text": "A request parameter reaches a raw SQL string, so a caller can change the query."
+              },
+              "help": { "text": "Pass the value as a bound parameter." },
+              "properties": {
+                "security-severity": "9.1",
+                "tags": [
+                  "security",
+                  "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+                ]
+              }
+            },
+            {
+              "id": "ts.react.unescaped-html",
+              "shortDescription": { "text": "Unescaped HTML from user input" },
+              "properties": { "tags": ["security", "external/cwe/cwe-79"] }
+            },
+            {
+              "id": "generic.hardcoded-key",
+              "shortDescription": { "text": "Hard-coded API key" },
+              "defaultConfiguration": { "level": "note" },
+              "properties": { "tags": ["security", "external/cwe/cwe-798"] }
+            }
+          ]
+        }
+      },
+      "automationDetails": { "id": "semgrep/ci/" },
+      "artifacts": [
+        { "location": { "uri": "app/search.py" } },
+        { "location": { "uri": "web/render.tsx" } },
+        { "location": { "uri": "config/dev.ts" } },
+        { "location": { "uri": "app/health.py" } }
+      ],
+      "results": [
+        {
+          "ruleId": "python.flask.sqli",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": { "text": "The q parameter is formatted into the SELECT." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "app/search.py" },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 13,
+                  "snippet": { "text": "db.execute(f\"SELECT * FROM items WHERE name = '{q}'\")" }
+                }
+              }
+            }
+          ],
+          "fingerprints": { "matchBasedId/v1": "4f1d0c0ffee1" }
+        },
+        {
+          "ruleId": "ts.react.unescaped-html",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": { "text": "The comment body is set as inner HTML." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "web/render.tsx" },
+                "region": { "startLine": 40 }
+              }
+            }
+          ],
+          "partialFingerprints": { "primaryLocationLineHash": "77aa01bb02cc:1" }
+        },
+        {
+          "ruleId": "generic.hardcoded-key",
+          "ruleIndex": 2,
+          "message": { "text": "A key-shaped string is assigned to API_KEY." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "config/dev.ts" },
+                "region": { "startLine": 3 }
+              }
+            }
+          ],
+          "fingerprints": { "matchBasedId/v1": "9e9e9e000003" },
+          "suppressions": [
+            { "kind": "inSource", "justification": "False positive: the documented sample key" }
+          ]
+        },
+        {
+          "ruleId": "python.flask.sqli",
+          "ruleIndex": 0,
+          "kind": "pass",
+          "message": { "text": "Checked." },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "app/health.py" },
+                "region": { "startLine": 1 }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "ts.react.unescaped-html",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": { "text": "No location was given." }
+        }
+      ]
+    }
+  ]
+}

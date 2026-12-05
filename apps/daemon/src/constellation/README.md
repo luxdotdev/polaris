@@ -41,6 +41,59 @@ runtime does not provision Worktrees or start vendor processes. W/L must provide
 its preparation/startup callbacks and connect the liveness producer to their
 normalized Harness drain and durable delivery queue.
 
+## Loops
+
+A Loop is a Parent with an exit condition and a Round cap (ADR 0122): `Task.loop { until, cap }`, declared by `plan`. Each Round gives the Loop's fixed children new Attempts (`Attempt.round`); no edge is added or moved. Its status is `engine/loop.ts`'s machine, reached by folding the Loop's events (`loop/fold.ts` into `Constellation.loops`); nothing keeps an actor.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> running: plan (loop)
+    running --> running: LoopRoundStarted (unmet, under the cap)
+    running --> exited: LoopExited (the condition held)
+    running --> capped: LoopStopped (cap)
+    running --> unchecked: LoopStopped (check not run)
+    capped --> running: RaiseCap (starts the next Round)
+    unchecked --> running: Recheck
+    running --> ended: End
+    capped --> ended: End
+    unchecked --> ended: End
+    exited --> [*]
+    ended --> [*]
+```
+
+| Module | What |
+|---|---|
+| `loop/model.ts` | Pure reads of the fold: the Loop a Task sits in, a Round's Attempts, whether a Round is complete and its check due, what a reading means for a condition. |
+| `loop/plan.ts` | What a plan may do: one Loop per subtree with at least one Task, a definition and members that stay once Rounds began, and the Round a fix Task belongs to. |
+| `loop/decide.ts` | The check's outcome (exit, next Round, stop) and the `Loop` command: End, RaiseCap, Recheck (Lead or user) and HandUp (Lead). |
+| `loop/check.ts`, `loop/process.ts`, `loop/summary.ts` | Reading a condition on this Host: the command in the Loop's checkout, its process tree and deadline, or a count. |
+| `loop/runner.ts`, `loop/host.ts` | The Daemon's side: delivery calls `refresh` on every graph event; it first settles every recorded run nothing will read (`loopCheckSettled`), then one check runs per Loop: a command run is recorded (`loopCheckStarted`), then its held process (`loopCheckSpawned`), and its reading is committed through the journal (`loopChecked`). |
+
+**Rounds.** A Round is complete when every live leaf under the Loop has its latest Attempt accepted in that Round. An acceptance from an earlier Round does not count while the Loop counts Rounds, so the children read ready again and the Lead dispatches them; a Gate behind the Loop waits until it exits or ends. A Task the Lead maps under a running Loop is a fix Task: it is stamped with the current Round (`Task.round`) and belongs to that Round alone. An ended Loop reads as a plain Parent.
+
+**Exit conditions**, read once per complete Round:
+
+- `Command`: run in the Loop's checkout (the lead branch's, as a Gate's) under the Host's shell with the allowlisted environment (ADR 0054), a 10-minute limit and the last 64 KB of output. Exit 0 meets it. `LoopChecked` records the exact command, the exit code and a short summary with a count when the output names one, so status reads "31 errors · was 48". It runs only when the Workspace is Trusted on this Host and the Lead's permission mode is `auto` or `full-access`; otherwise, and on a timeout or a failed start, it is recorded as not run. The Daemon runs it itself, outside the Lead's Harness: no sandbox and no per-command review apply to it, in `auto` either, so Trust and the recorded command text are what the user has.
+- `Count`: the Workspace's open Vulnerabilities at or above a Severity reaching a bound, read from the read model's book for that Workspace (ADR 0123, `store/vulnerabilities.ts`). A recorded fix no later Sweep has confirmed is still open; a Workspace with none recorded counts 0.
+- `Checks`: every check on the Round's accepted Claims passed, with at least one known outcome. Read from the fold in the commit of the Accept that completes the Round, so it needs no Daemon run.
+
+**A reading is of one Round state.** Every `LoopChecked` carries its basis: the Round's accepted Attempts and, for a command, the checkout head it ran at. The decider refuses a reading whose Attempts are not the Round's as it stands (`E-LOOP-CHECK`), so a fix Task accepted while a command runs makes that run read nothing, and the runner runs it again on the new state. The head is read before and after the run; a run whose head moved is thrown away and run again, twice at most, then recorded as not run.
+
+**A command run.** The run is recorded in the log before anything is spawned (`LoopCheckStarted`: an id and basis, no process), and nothing is spawned if that commit is refused, fails or is interrupted. The command is then spawned held: a small shell that waits for a line on its stdin before it `exec`s the command, so a Daemon that dies here leaves a process that reads end of input and exits having run nothing. Its process is recorded second (`LoopCheckSpawned`: pid, process group, start time and the Host's boot identity), and only after that commit is the command let run; if that commit does not land the held process is killed. Windows has no hold: there the command starts at the spawn. Only a run with a recorded process is read, and only that run's reading is taken. Letting the command run is awaited inside the same boundary as reading it: if the held process is already over or cannot be told to run, or the check is interrupted there, the process is ended and the check reads as not run. A recorded run ends in the log only by the reading that names it or by a settlement (`LoopCheckSettled`): a check that did not run names no run, so the runner settles its own run first (its process was ended, or it never had one), and a run it could not confirm ended stays recorded. While a run is recorded a Recheck is refused (`E-LOOP-RUN`), since it would start a second command beside it; the sweep settles the run once the Host's processes read again.
+
+**After a restart.** Delivery refreshes every Constellation this Host owns, and each refresh first sweeps the recorded runs: every one no check will read or replace is settled (`LoopCheckSettled`), whatever the Constellation's state and the Loop's status, so a run recorded before its Loop ended or before a fix Task was mapped into its Round is not left behind. A due check's run is settled by the run that replaces it. What a restart may signal (`settleLoopRun`): a run with no process is `unspawned`, with nothing to kill; the recorded root is killed with its tree (`ended`) only when it is alive on the same boot with the same start time; on another boot, with another start time or with the root gone nothing is signalled and the run is `orphaned`, its process group left alone, since a pid or a group id may by then be someone else's; the root's identity is read again after the scan of the Host's processes (which can take seconds) and right before each signal, what left the root's group is signalled first and the group last, and once the root is gone, changed or unreadable no more is signalled; and when the boot or the process cannot be read nothing is signalled and the run stays unsettled, so a due check stops the Loop unchecked instead of starting a second run, and the run's record is kept.
+
+Who may run the command (the Lead, its permission mode, Trust and that the Round still waits) is read before the checkout is prepared and again with nothing between that read and the spawn. The run has its own process group; its tree is sampled once a second while it runs, so the deadline kills what left the group (`setsid`) too, and reading its pipes stops at the deadline whoever still holds them. What is left: a descendant that detaches and whose parent exits within one sample is not tracked, and after a crash only the recorded root and its tree as it then stands are killed: what outlived a root that is gone keeps running.
+
+**Stops.** A reading that is not run stops the Loop `unchecked`; an unmet one at the cap stops it `capped`. Either queues a `Loop` notification, so the Lead gets a Turn, and the Loop projects `blocked`. The Lead raises the cap, rechecks, ends the Loop, or hands it up; a handed-up Loop is the user's (`attention.ts`, "needs your decision"), and leaving the stop clears the hand-up. Loop events, the `Loop` notification and the `constellation.loop` RPC require the `constellation.loops` capability.
+
+`constellation.loop.test.ts` covers the decider, `loop/*.test.ts` the checks, the process tree and deadline, the run record (`loop/record.test.ts`: nothing spawned before the record, nothing run before the process record, what a restart may signal), the runner (the fence, the late authorization, the restart and its sweep), the count over the Vulnerability store and the capability gate, and `verification/constellation.loop.slow.test.ts` runs random sequences against a reference fold that counts Rounds on its own; its traces replay against the Quint spec (`packages/spec/README.md`).
+
+## Paired Sweeps
+
+A review Task declared with `sweep: Paired` runs one worker per Harness and Model pair, each sweeping independently into the Workspace's Vulnerabilities, and `status` shows what they agree on. Until every pair is accepted, a pair's worker is served nothing its sibling pairs produced: `pairingVisibility` is the one rule, asked by the Vulnerability tools, `status`, the history and session tools and the Logbook; it holds a Loop's readings from a pair too, in `status` and the stream (`sweeps/seenLoops.ts`). `sweeps/README.md` has the flow, the surfaces and the rules (ENG-1088, ENG-1102).
+
 ## Inspection
 
 An Inspection is a step on a Claim's review (ADR 0119): `inspection/decide.ts` holds the decider

@@ -79,6 +79,7 @@ const constellationDefaults = ConstellationRpcs.toLayer({
   "constellation.stats": unavailable,
   "constellation.connection": unavailable,
   "constellation.set_state": unavailable,
+  "constellation.loop": unavailable,
   "constellation.worker.block": unavailable,
   "constellation.worker.claim": unavailable,
   "constellation.worker.ask": unavailable,

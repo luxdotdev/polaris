@@ -47,6 +47,7 @@ const mount = async (capabilities: ReadonlyArray<Capability>, backgroundsCommand
     backgroundsCommands,
     runsShellCommands: false,
     steersAttachments: false,
+    access: { daybreak: "unknown", cvp: "unknown" },
     fetchedAt: "2026-10-20T00:00:00.000Z",
   });
 

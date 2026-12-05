@@ -240,6 +240,15 @@ export const ModelListResponse = Schema.Struct({
       supportedReasoningEfforts: Schema.Array(Schema.Struct({ reasoningEffort: Schema.String })),
       defaultReasoningEffort: Schema.String,
       isDefault: Schema.Boolean,
+      /** Null when the catalog has no access-program data; `daybreakAvailability` from codex 0.172. */
+      availableAccessPrograms: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            cyber: Schema.Array(Schema.String),
+            daybreakAvailability: Schema.optional(Schema.String),
+          })
+        )
+      ),
     })
   ),
   nextCursor: NullableString,

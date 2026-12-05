@@ -7,6 +7,7 @@ import type {
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
+import { loopNotificationLine } from "../loop/format.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
 import { proposalDetails } from "../status.ts";
@@ -133,6 +134,7 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
       (i) =>
         `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${line(i.questionId)}: ${line(i.text)}`
     ),
+    Match.tag("Loop", (i) => loopNotificationLine(record, i)),
     Match.exhaustive
   );
 };
@@ -140,7 +142,7 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
 /** User questions and incidental steering remain queued until a Lead-worthy item arrives. */
 export const wakesLead = (n: ConstellationNotification) =>
   Match.value(n.item).pipe(
-    Match.tag("Settled", "Approved", "Proposal", "Blocked", "Stopped", () => true),
+    Match.tag("Settled", "Approved", "Proposal", "Blocked", "Stopped", "Loop", () => true),
     Match.tag("Question", (i) => i.question.to === "lead"),
     Match.tag("QuestionAnswered", () => true),
     Match.tag("OperatorMessage", () => false),

@@ -42,6 +42,11 @@ export class ReplayGroup {
   readonly outboxes = new ReplayIds();
   readonly attempts = new Map<string, number>();
   readonly inspections = new Map<string, number>();
+  /** Each Loop's cap and kind as last sent to the spec, by Task. */
+  readonly loops = new Map<string, string>();
+  /** Each command run's number in its Loop, by run id; the spec numbers a Loop's runs from 0. */
+  readonly runs = new Map<string, number>();
+  readonly runCounts = new Map<string, number>();
   readonly workers = new Map<string, string>();
   readonly workerHosts = new Map<string, string>();
   readonly remoteTurns = new Set<string>();
@@ -66,6 +71,10 @@ export class ReplayGroup {
     return index;
   }
 
+  /** A run's number, or one no Loop ever gives a run: the spec then refuses what names it. */
+  runNumber(id: string): number {
+    return this.runs.get(id) ?? 1_000_000;
+  }
   inspectionId(id: string): number {
     const index = this.inspections.get(id);
 
@@ -127,6 +136,51 @@ const taskDeclaration = (
 ) =>
   `TaskDeclared({ task: ${g.tasks.id(task.id)}, deps: Set(${task.deps.map((id) => g.tasks.id(id)).join(", ")}), parent: ${task.parent === null ? -1 : g.tasks.id(task.parent)}, gate: ${task.kind === "gate"} })`;
 
+interface LoopTask {
+  readonly id: string;
+  readonly loop?:
+    | { readonly cap: number; readonly until: { readonly _tag: string } }
+    | null
+    | undefined;
+  readonly round?: number | null | undefined;
+}
+
+/** A reading's or a run's basis as the spec's fields: the Round's Attempts and the checkout head. */
+const basisOf = (
+  g: ReplayGroup,
+  basis: { readonly attempts: ReadonlyArray<string>; readonly head: string | null }
+) =>
+  `basis: Set(${basis.attempts.map((id) => g.attemptId(id)).join(", ")}), tip: ${basis.head === null ? -1 : g.heads.id(basis.head)}`;
+
+/** The spec's `LoopDeclared` or `LoopDropped` when a Task's Loop changed, else nothing. */
+const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
+  const id = g.tasks.id(task.id);
+
+  if (task.loop == null) return g.loops.delete(task.id) ? [`LoopDropped(${id})`] : [];
+  const auto = Predicate.isTagged(task.loop.until, "Checks");
+  const command = Predicate.isTagged(task.loop.until, "Command");
+  const declared = `${task.loop.cap}:${auto}:${command}`;
+
+  if (g.loops.get(task.id) === declared) return [];
+  g.loops.set(task.id, declared);
+
+  return [
+    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command} })`,
+  ];
+};
+
+/** A Task as the spec declares it: the Task, its Loop, and the Round a fix Task belongs to. */
+const declared = (g: ReplayGroup, task: Parameters<typeof taskDeclaration>[1] & LoopTask) => [
+  taskDeclaration(g, task),
+  ...loopDeclaration(g, task),
+  ...(task.round == null
+    ? []
+    : [`FixMapped({ task: ${g.tasks.id(task.id)}, round: ${task.round} })`]),
+];
+
+const loopOf = (g: ReplayGroup, e: { readonly taskId: string; readonly round: number }) =>
+  `{ task: ${g.tasks.id(e.taskId)}, round: ${e.round} }`;
+
 export const mapGraphEvent = (
   g: ReplayGroup,
   event: ConstellationEvent,
@@ -145,7 +199,8 @@ export const mapGraphEvent = (
   )
     throw new Error("replay requires an earlier ConstellationStarted");
   g.isGraph = true;
-  const record = (kind: string) => [g.event(host, kind)];
+  const records = (kinds: ReadonlyArray<string>) => kinds.map((kind) => g.event(host, kind));
+  const record = (kind: string) => records([kind]);
 
   return Match.value(event).pipe(
     Match.tagsExhaustive({
@@ -191,13 +246,14 @@ export const mapGraphEvent = (
         record(
           `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`
         ),
-      TaskDeclared: ({ task }) => record(taskDeclaration(g, task)),
+      TaskDeclared: ({ task }) => records(declared(g, task)),
       TaskEdited: ({ task }) =>
-        record(
-          `TaskEdited({ task: ${g.tasks.id(task.id)}, deps: Set(${task.deps.map((id) => g.tasks.id(id)).join(", ")}), parent: ${task.parent === null ? -1 : g.tasks.id(task.parent)}, gate: ${task.kind === "gate"} })`
-        ),
+        records([
+          `TaskEdited({ task: ${g.tasks.id(task.id)}, deps: Set(${task.deps.map((id) => g.tasks.id(id)).join(", ")}), parent: ${task.parent === null ? -1 : g.tasks.id(task.parent)}, gate: ${task.kind === "gate"} })`,
+          ...loopDeclaration(g, task),
+        ]),
       TaskCanceled: ({ taskId }) => record(`TaskCanceled(${g.tasks.id(taskId)})`),
-      ProposalAccepted: ({ task }) => record(taskDeclaration(g, task)),
+      ProposalAccepted: ({ task }) => records(declared(g, task)),
       TaskProposed: () => [],
       ProposalDeclined: () => [],
       AttemptStarted: ({ attempt }) => {
@@ -212,14 +268,16 @@ export const mapGraphEvent = (
           Match.orElse((cause) => g.attemptId(cause.ref))
         );
 
-        return record(
+        // The spec derives the Round; the runtime's own stamp rides along to be compared.
+        return records([
           `AttemptStarted({ task: ${g.tasks.id(attempt.taskId)}, session: ${g.sessions.id(attempt.sessionId)}, ref: ${ref}, mergeBase: ${quintText(
             Match.value(attempt.cause).pipe(
               Match.tag("MergeConflict", (cause) => cause.base),
               Match.orElse(() => "")
             )
-          )} })`
-        );
+          )} })`,
+          `RoundStamped({ attempt: ${index}, round: ${attempt.round ?? 0} })`,
+        ]);
       },
       AttemptProgressed: ({ attemptId }) => record(`AttemptProgressed(${g.attemptId(attemptId)})`),
       AttemptClaimed: ({ attemptId, claim }) =>
@@ -265,6 +323,7 @@ export const mapGraphEvent = (
         const kind = Match.value(notification.item).pipe(
           Match.tag("Settled", () => "settle"),
           Match.tag("Question", () => "question"),
+          Match.tag("Loop", () => "loop"),
           Match.orElse(() => "message")
         );
 
@@ -311,6 +370,52 @@ export const mapGraphEvent = (
         record(
           `InspectionEnded({ inspection: ${g.inspectionId(inspectionId)}, cause: ${JSON.stringify(cause)} })`
         ),
+      LoopChecked: (e) => {
+        const ran = Match.value(e.reading).pipe(
+          Match.tag("Command", (reading) => reading.exitCode !== null),
+          Match.tag("Count", (reading) => reading.count !== null),
+          Match.orElse(() => true)
+        );
+
+        return record(
+          `LoopChecked({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, met: ${e.met}, ran: ${ran}, runId: ${e.runId === null ? -1 : g.runNumber(e.runId)}, ${basisOf(g, e.basis)} })`
+        );
+      },
+      LoopCheckStarted: (e) => {
+        const count = g.runCounts.get(e.taskId) ?? 0;
+
+        if (g.runs.has(e.run.id)) throw new Error(`LoopCheckStarted repeated ${e.run.id}`);
+        g.runs.set(e.run.id, count);
+        g.runCounts.set(e.taskId, count + 1);
+
+        return record(
+          `LoopCheckStarted({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, runId: ${count}, ${basisOf(g, e.run.basis)}, replaces: ${e.replaces === null ? -1 : g.runNumber(e.replaces)} })`
+        );
+      },
+      LoopCheckSpawned: (e) =>
+        record(
+          `LoopCheckSpawned({ ${loopOf(g, e).slice(2, -2)}, runId: ${g.runNumber(e.runId)} })`
+        ),
+      LoopCheckSettled: (e) =>
+        record(
+          `LoopCheckSettled({ ${loopOf(g, e).slice(2, -2)}, runId: ${g.runNumber(e.runId)}, outcome: ${JSON.stringify(e.outcome)} })`
+        ),
+      LoopRoundStarted: (e) => record(`LoopRoundStarted(${loopOf(g, e)})`),
+      LoopExited: (e) => record(`LoopExited(${loopOf(g, e)})`),
+      LoopStopped: (e) =>
+        record(
+          `LoopStopped({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, cause: ${JSON.stringify(e.cause)} })`
+        ),
+      LoopCapRaised: ({ taskId, cap }) => {
+        // The fold rewrites the Task's cap, so a later edit carries it: it is not a new declaration.
+        const [, ...kind] = (g.loops.get(taskId) ?? "").split(":");
+        g.loops.set(taskId, [cap, ...kind].join(":"));
+
+        return record(`LoopCapRaised({ task: ${g.tasks.id(taskId)}, cap: ${cap} })`);
+      },
+      LoopRecheckRequested: (e) => record(`LoopRecheckRequested(${loopOf(g, e)})`),
+      LoopEnded: (e) => record(`LoopEnded(${loopOf(g, e)})`),
+      LoopHandedUp: (e) => record(`LoopHandedUp(${loopOf(g, e)})`),
       LogbookNoted: ({ taskId, attemptId, author }) =>
         record(
           `LogbookNoted({ task: ${g.tasks.id(taskId)}, attempt: ${attemptId === null ? -1 : g.attemptId(attemptId)}, author: ${JSON.stringify(author)} })`

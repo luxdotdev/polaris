@@ -47,6 +47,7 @@ import { TracesPage, WaterfallGlyph } from "./TracesPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
 import { VoicePage } from "./VoicePage.tsx";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
+import { ViewsPage } from "./ViewsPage.tsx";
 import { ConstellationMark } from "../../sessions/glyphs.tsx";
 
 /** A person in a circle: the Polaris accounts page. */
@@ -58,9 +59,27 @@ const AccountGlyph = () => (
   </svg>
 );
 
+/** A switch, on: the Views page. */
+const ViewsGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="opacity-90">
+    <rect
+      x="1.75"
+      y="4.25"
+      width="12.5"
+      height="7.5"
+      rx="3.75"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+    />
+    <circle cx="5.75" cy="8" r="1.75" fill="currentColor" />
+  </svg>
+);
+
 const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
   account: <AccountGlyph />,
   appearance: <ContrastIcon />,
+  views: <ViewsGlyph />,
   keyboard: <CommandIcon />,
   sessions: <BranchIcon />,
   editor: <CommandIcon />,
@@ -200,6 +219,8 @@ const Page = ({ route }: { readonly route: SettingsRoute }) => {
       return <KeyboardPage />;
     case "appearance":
       return <AppearancePage />;
+    case "views":
+      return <ViewsPage />;
     case "account":
       return <PolarisAccountsPage />;
     case "sessions":

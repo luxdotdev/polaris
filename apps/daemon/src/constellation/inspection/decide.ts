@@ -5,14 +5,14 @@
 import {
   type Attempt,
   AttemptCause,
-  type CheckReceipt,
+  type Constellation,
   ConstellationEvent,
   inspecting,
   NotificationItem,
   SessionId,
 } from "@polaris/protocol";
 import type { GraphCommand, RecordedCheck } from "../../engine/constellation.inputs.ts";
-import { currentAttempt, evidence, startAttempt } from "../attempts.ts";
+import { acceptedEvidence, currentAttempt, startAttempt, weighReceipts } from "../attempts.ts";
 import type { GraphDecision } from "../decision.ts";
 
 const refreshed = (d: GraphDecision, attempt: Attempt) =>
@@ -168,27 +168,26 @@ const sendBack = (d: GraphDecision, attempt: Attempt, command: GraphCommand<"Ins
     d.notify(NotificationItem.cases.Settled.make({ attemptId: attempt.id, state: "rejected" }));
 };
 
-/** A Claim's receipts against what this Host recorded: its evidence tier, or why they fail. */
+/** A Claim's receipts as the Lead's Accept would read them: what to record, or why they fail. */
 const weigh = (
-  recordedChecks: ReadonlyArray<RecordedCheck>,
-  receipts: ReadonlyArray<CheckReceipt>
+  graph: Constellation,
+  attempt: Attempt,
+  recordedChecks: ReadonlyArray<RecordedCheck>
 ) => {
-  const scratch: Array<string> = [];
+  const weighed = weighReceipts(graph, attempt, recordedChecks, attempt.claim?.receipts ?? []);
 
-  const tier = evidence(
-    { ctx: { recordedChecks }, reject: (_code, message) => void scratch.push(message) },
-    receipts
-  );
-
-  return scratch.length > 0 ? ({ refusal: scratch.join("; ") } as const) : ({ tier } as const);
+  return weighed.refusals.length > 0
+    ? ({ refusal: weighed.refusals.map((r) => r.message).join("; ") } as const)
+    : ({ weighed } as const);
 };
 
 /** Why a Claim's receipts would refuse an Accept, or null; a verdict checks before it merges. */
 export const unevidenced = (
-  recordedChecks: ReadonlyArray<RecordedCheck>,
-  receipts: ReadonlyArray<CheckReceipt>
+  graph: Constellation,
+  attempt: Attempt,
+  recordedChecks: ReadonlyArray<RecordedCheck>
 ) => {
-  const weighed = weigh(recordedChecks, receipts);
+  const weighed = weigh(graph, attempt, recordedChecks);
 
   return "refusal" in weighed ? weighed.refusal : null;
 };
@@ -202,7 +201,7 @@ const grantedAccept = (d: GraphDecision, attempt: Attempt) => {
 
   if (merge.refusal !== null) return { refusal: merge.refusal } as const;
 
-  return weigh(d.ctx.recordedChecks, attempt.claim?.receipts ?? []);
+  return weigh(d.record.graph, attempt, d.ctx.recordedChecks);
 };
 
 /** An Inspector's verdict: recorded, then routed to the Lead, to Accept or to a SendBack. */
@@ -234,8 +233,8 @@ export const inspect = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
       ...fields(d, recorded),
       mergedHead: inspection.head,
       receipts: [...(attempt.claim?.receipts ?? [])],
-      evidence: granted.tier,
       findings: d.ctx.mergeFindings ?? [],
+      ...acceptedEvidence(granted.weighed),
     })
   );
   d.notify(NotificationItem.cases.Settled.make({ attemptId: attempt.id, state: "accepted" }));

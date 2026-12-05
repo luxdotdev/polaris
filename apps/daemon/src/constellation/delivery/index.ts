@@ -21,6 +21,7 @@ import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { performHandover } from "../handover/index.ts";
 import { InspectionRunner } from "../inspection/runner.ts";
+import { LoopRunner } from "../loop/runner.ts";
 import { nextRemoteHeadDeadline } from "../inspection/wake.ts";
 import { ConstellationBranchStatus } from "../transfers/branches.ts";
 import { digestWindow, type DigestWindow } from "./format.ts";
@@ -58,6 +59,7 @@ const make = Effect.gen(function* () {
   const remote = yield* ConstellationRemoteDelivery;
   const liveness = yield* ConstellationLiveness;
   const inspections = yield* InspectionRunner;
+  const loops = yield* LoopRunner;
   const branches = yield* ConstellationBranchStatus;
   const usage = yield* Effect.serviceOption(UsageIndex);
   const queued = new Map<SessionId, number>();
@@ -293,6 +295,7 @@ const make = Effect.gen(function* () {
     }
 
     yield* inspections.refresh(id);
+    yield* loops.refresh(id);
     yield* refreshHandover(id).pipe(Effect.provide(dependencies));
     yield* sendInputs(id).pipe(Effect.provide(dependencies));
     const model = yield* store.model;

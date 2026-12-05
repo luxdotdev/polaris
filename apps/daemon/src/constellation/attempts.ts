@@ -9,13 +9,21 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import { Match, Option, Predicate } from "effect";
-import type { GraphCommand } from "../engine/constellation.inputs.ts";
+import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
-import { effectiveDeps, isParent } from "./parents.ts";
-import { accepted, activeAttempt, latestAttempt, projectTask } from "./projections.ts";
+import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { isParent } from "./parents.ts";
+import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
+import {
+  dispatchable,
+  expandPaired,
+  pairedOf,
+  sharedPlacements,
+  sharedWorktree,
+} from "./sweeps/index.ts";
 
 /** What the Attempt checks need: the folded record and somewhere to put findings. */
 type Checks = Pick<GraphDecision, "record" | "reject">;
@@ -134,9 +142,13 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
       ? AttemptCause.cases.Superseded.make({ ref: previous.id })
       : prepared.cause;
 
+  const holder = enclosingLoop(d.record.graph.tasks, taskId);
+
   const draft = new Attempt({
     ...attemptData(prepared),
     cause: cause ?? superseded,
+    // An Attempt inside a Loop runs in that Loop's current Round (ADR 0122).
+    round: holder === undefined ? null : (loopOf(d.record.graph, holder.id)?.round ?? null),
     startedAt: d.ctx.now,
   });
 
@@ -150,6 +162,10 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
     );
   validateDraft(d, draft);
 
+  const shared = sharedWorktree(d.record, draft, d.ctx.attempts);
+
+  if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
+
   if (d.findings.length === 0)
     d.emit(
       ConstellationEvent.cases.AttemptStarted.make({
@@ -161,17 +177,21 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
 };
 
 export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) => {
-  const ids =
-    command.tasks.length > 0
-      ? command.tasks.map((t) => t.taskId)
-      : d.record.graph.tasks
-          .filter(
-            (task) =>
-              !isParent(d.record.graph, task.id) && projectTask(d.record, task).state === "ready"
-          )
-          .map((t) => t.id);
+  const named = command.tasks.length > 0;
+
+  const ids = named
+    ? expandPaired(d.record, command.tasks).map((t) => t.taskId)
+    : d.record.graph.tasks
+        .filter(
+          (task) =>
+            !isParent(d.record.graph, task.id) && projectTask(d.record, task).state === "ready"
+        )
+        .map((t) => t.id);
 
   const seen = new Set<TaskId>();
+
+  for (const shared of sharedPlacements(d.record, command.tasks))
+    d.reject(shared.code, shared.message, shared.fix);
 
   for (const id of ids) {
     const task = d.record.graph.tasks.find((t) => t.id === id);
@@ -186,23 +206,19 @@ export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) =>
         `Task ${id} does not exist`,
         "Read status for the current Task ids."
       );
+    else if (pairedOf(task) !== null)
+      d.reject(
+        "E-NOT-READY",
+        `None of ${id}'s paired Sweeps workers is ready`,
+        "Accept its dependencies and settle its workers' active Attempts first."
+      );
     else if (isParent(d.record.graph, id))
       d.reject(
         "E-PARENT-DISPATCH",
         `Task ${id} is a parent container`,
         "Dispatch its ready children instead."
       );
-    else if (
-      projectTask(d.record, task).state !== "ready" &&
-      !(
-        command.tasks.length > 0 &&
-        !task.canceled &&
-        effectiveDeps(d.record.graph.tasks, task.id).every((dep) =>
-          accepted(d.record.graph, dep)
-        ) &&
-        ["lost", "failed"].includes(latestAttempt(d.record.graph, id)?.state ?? "")
-      )
-    )
+    else if (!dispatchable(d.record, task, named))
       d.reject(
         "E-NOT-READY",
         `Task ${id} is not ready`,
@@ -222,14 +238,18 @@ export const evidence = (
     readonly ctx: Pick<GraphDecision["ctx"], "recordedChecks">;
     readonly reject: GraphDecision["reject"];
   },
-  receipts: ReadonlyArray<CheckReceipt>
+  receipts: ReadonlyArray<CheckReceipt>,
+  /** Given, a failed check is collected here instead of refusing: a Loop reads it (ADR 0122). */
+  failed?: Array<string>
 ) => {
   let verified = false;
 
   for (const receipt of receipts)
     CheckReceipt.match(receipt, {
-      Reported: () => {},
-      Verified: ({ item: ref }) => {
+      Reported: ({ label, exitCode }) => {
+        if (exitCode !== null && exitCode !== 0) failed?.push(label);
+      },
+      Verified: ({ item: ref, label }) => {
         const item = d.ctx.recordedChecks.find(
           (check) =>
             check.reference.hostId === ref.hostId &&
@@ -252,6 +272,7 @@ export const evidence = (
             `Receipt ${ref.itemId} is not a command execution the Harness recorded as completed with an exit code`,
             "Reference a Daemon-recorded command item, or use a reported receipt."
           );
+        else if (command.value.exitCode !== 0 && failed !== undefined) failed.push(label);
         else if (command.value.exitCode !== 0)
           d.reject(
             "E-RECEIPT-FAILED",
@@ -386,6 +407,72 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
     );
 };
 
+/** Inside a Loop that exits on its Round's checks, a Claim's failed check is its finding. */
+const readsChecks = (graph: Constellation, attempt: Attempt) => {
+  const holder = enclosingLoop(graph.tasks, attempt.taskId);
+  const loop = holder === undefined ? undefined : loopOf(graph, holder.id);
+
+  return loop?.status === "running" && Predicate.isTagged(loop.until, "Checks");
+};
+
+/**
+ * A Claim's receipts as an Accept reads them, for the Lead's review and an Inspector's verdict
+ * alike: the evidence tier, the failed checks a checks Loop reads, and why it would be refused.
+ */
+export const weighReceipts = (
+  graph: Constellation,
+  attempt: Attempt,
+  recordedChecks: ReadonlyArray<RecordedCheck>,
+  receipts: ReadonlyArray<CheckReceipt>
+) => {
+  const failed: Array<string> | undefined = readsChecks(graph, attempt) ? [] : undefined;
+  const refusals: Array<{ code: string; message: string; fix: string }> = [];
+
+  const tier = evidence(
+    {
+      ctx: { recordedChecks },
+      reject: (code, message, fix) => void refusals.push({ code, message, fix }),
+    },
+    receipts,
+    failed
+  );
+
+  return { tier, failedChecks: failed ?? [], refusals };
+};
+
+/** The Accept event's evidence fields; `failedChecks` only when a check failed. */
+export const acceptedEvidence = (weighed: ReturnType<typeof weighReceipts>) =>
+  weighed.failedChecks.length === 0
+    ? { evidence: weighed.tier }
+    : { evidence: weighed.tier, failedChecks: weighed.failedChecks };
+
+const accept = (
+  d: GraphDecision,
+  attempt: Attempt,
+  action: Extract<GraphCommand<"Review">["action"], { readonly _tag: "Accept" }>
+) => {
+  acceptable(d, attempt, action.mergedHead);
+  const receipts = [...(attempt.claim?.receipts ?? []), ...action.receipts];
+  const weighed = weighReceipts(d.record.graph, attempt, d.ctx.recordedChecks, receipts);
+
+  for (const refusal of weighed.refusals) d.reject(refusal.code, refusal.message, refusal.fix);
+
+  if (d.findings.length > 0) return;
+
+  d.emit(
+    ConstellationEvent.cases.AttemptAccepted.make({
+      ...d.fields(),
+      attemptId: attempt.id,
+      attemptRevision: attempt.revision + 1,
+      mergedHead: action.mergedHead,
+      receipts,
+      findings: d.ctx.mergeFindings ?? [],
+      ...acceptedEvidence(weighed),
+    })
+  );
+  d.notify(NotificationItem.cases.Settled.make({ attemptId: attempt.id, state: "accepted" }));
+};
+
 export const review = (d: GraphDecision, command: GraphCommand<"Review">) => {
   const reviewed = reviewedAttempt(d, command);
 
@@ -428,25 +515,7 @@ export const review = (d: GraphDecision, command: GraphCommand<"Review">) => {
 
   if (reviewMetadata(d, command, attempt)) return;
 
-  if (Predicate.isTagged(command.action, "Accept")) {
-    acceptable(d, attempt, command.action.mergedHead);
-    const receipts = [...(attempt.claim?.receipts ?? []), ...command.action.receipts];
-    const tier = evidence(d, receipts);
-
-    if (d.findings.length > 0) return;
-    d.emit(
-      ConstellationEvent.cases.AttemptAccepted.make({
-        ...fields(),
-        mergedHead: command.action.mergedHead,
-        receipts,
-        evidence: tier,
-        findings: d.ctx.mergeFindings ?? [],
-      })
-    );
-    d.notify(NotificationItem.cases.Settled.make({ attemptId: attempt.id, state: "accepted" }));
-
-    return;
-  }
+  if (Predicate.isTagged(command.action, "Accept")) return accept(d, attempt, command.action);
 
   if (!Predicate.isTagged(command.action, "SendBack")) return;
 
