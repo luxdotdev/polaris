@@ -1,0 +1,170 @@
+import { HistorySearch } from "../../components/docs/diagrams/history-search";
+
+Every agent session gets Polaris's own tools. Some of them have no button in the app: you reach them only when you ask the agent in plain words. You do not need the names of the tools. The agent knows them, and picks the right one from your request.
+
+This page lists these features. For each one, it gives a request that you can type, what happens, and the limits. For the exact inputs of each tool, see the [MCP reference](/docs/mcp-reference).
+
+## What you can ask for
+
+| Ask the agent… | What happens | Who can |
+| --- | --- | --- |
+| "What did we decide about the retry backoff last week?" | The agent [searches earlier agent sessions](#search-earlier-agent-sessions) and reads the turn that matches. | Every agent session |
+| "Why does this function retry five times?" | The agent [finds the agent session that wrote the code](#find-out-why-code-was-written), and the request behind it. | Every agent session |
+| "Start a Codex session to write the migration in the api workspace" | The agent [starts another agent session](#ask-an-agent-to-start-another-agent-session) and gives it the prompt. | Every agent session, after a grant |
+| "Tell me when the tests pass" | The agent [sends you a notification](#get-a-notification) on your Mac and your phone. | Every agent session |
+| "Use my Stripe test key" | The agent [asks you for the key](#give-the-agent-a-secret) in a masked field. | Every agent session |
+| "Make Codex start new sessions with high effort" | The agent [reads or changes a setting](#read-or-change-a-setting). | Every agent session, after a grant |
+| "Profile the test suite and tell me what is slow" | The agent [records a CPU profile](#profile-slow-code) and reads its slowest functions. | Every agent session |
+| "Check the rows the migration wrote" | The agent [queries the databases, reads traces or sends requests](#data-traces-and-requests). | Every agent session |
+| "Show the plan as a chart" | The agent draws a [visualization](/docs/visualizations) in the conversation. | Every agent session, unless Visuals is off |
+| "Lead a constellation for this change" | The agent becomes a lead and [runs a constellation](#run-a-constellation). | Every agent session |
+
+## Search earlier agent sessions
+
+An agent forgets. Its context window fills, the harness compacts the conversation, and the details of last week's agent session are in another conversation. History search gives that memory back. The agent searches the turns that Polaris recorded, then reads the turns that match.
+
+Ask in plain words, for example:
+
+- "What did we decide about the retry backoff last week?"
+- "Find the agent session where we fixed the login test, and read what it changed."
+- "What did you do before the conversation was compacted?"
+- "List the agent sessions in this workspace about billing."
+
+### Where the agent searches
+
+The agent chooses a scope from your request. If you name one, the agent uses it.
+
+| Scope | What it searches |
+| --- | --- |
+| This agent session | The turns of the agent session that asks. This is the default. It also finds the turns that compaction removed from the agent's context. |
+| Workspace | Every agent session of the workspace. |
+| Host | Every agent session on the host, in every workspace. |
+
+### What the agent searches and gets back
+
+A search finds each turn that contains every word of the request, in any case. It looks in these parts of a turn:
+
+- Your prompt, and your messages that steered the turn.
+- The agent's replies.
+- Commands and their output.
+- Tool calls, file changes and plans.
+
+The search does not read the agent's reasoning. It also skips earlier history searches, because their results only repeat old matches.
+
+The agent gets back one line for each match, newest first: the agent session, the turn number, when the turn started, where the words matched, and a short snippet. Then the agent reads the turns that it needs in full: the prompt, the replies, each command with the last lines of its output, and the changed files.
+
+In the figure below, switch the scope and choose a matching turn. The lower well shows the text that the agent receives.
+
+<HistorySearch />
+
+### Limits
+
+- A search returns at most 50 matches. It reads at most 2,000 turns, newest first. If it stops before the oldest turn, it says so, and the agent narrows the search.
+- The agent reads at most 10 turns at a time, in about 16,000 characters. If the turns are longer, the newest turns stay and the agent pages back.
+- The agent can list agent sessions by words in their titles, newest first.
+- History covers only the agent sessions on the agent's own host. An agent on your Mac cannot search the agent sessions of a remote host.
+
+## Find out why code was written
+
+When a line looks strange, the request behind it often explains it. The agent can find the agent sessions whose turns wrote some lines, or the lines of a commit. This is the same data that [inline blame](/docs/edit#inline-blame) shows in Edit.
+
+Ask, for example:
+
+- "Why does `withRetry` in retry.ts retry five times?"
+- "Which agent session wrote lines 10 to 24 of retry.ts?"
+- "Which agent sessions are behind commit 1a2b3c4?"
+
+The agent gets the commit of each line, or "not committed". Then, for each agent session that wrote the lines, it gets the title, the harness, the state, the lines, and the prompt and the final reply of its newest 5 turns. The agent can then read any of those turns in full.
+
+Limits:
+
+- The agent reads at most 5,000 lines of a file, and gets at most 10 agent sessions.
+- Lines that a person wrote have no agent session. Neither do lines from an agent session on another host.
+
+## Ask an agent to start another agent session
+
+An agent can start a new agent session and give it a prompt. For example, ask: "Start a Codex session to write the migration in the api workspace." The agent can also send a turn to an agent session that it started, or stop it.
+
+The new agent session appears in the sidebar under its workspace, like any agent session. Its header menu says "Started by session ‹id›".
+
+The first time an agent starts an agent session, you see a grant approval. You can allow it once, for this agent session, or for every agent session in the workspace. See [Let agents start and steer other agent sessions](/docs/approvals#let-agents-start-and-steer-other-agent-sessions).
+
+The new agent session starts with these values, unless the request names others:
+
+- **Workspace and folder**: the workspace of the agent that starts it. It works in the workspace folder, not in a new worktree.
+- **Harness**: the same harness as the agent that starts it.
+- **Model and effort**: the defaults of that harness on this host, from **Settings → Harnesses**. Without a saved default, the harness's own model.
+- **Permission mode**: the default of that harness on this host. If that mode gives more freedom than the agent's own mode, the agent's own mode.
+
+An agent can also start an agent session with the `polaris` CLI, for example from a script that it runs:
+
+```sh
+polaris session start "Write the migration for the invoices table" --harness codex
+```
+
+Name the harness with `--harness`. The new agent session uses the workspace of the agent that ran the command. To choose another, add `--workspace-id`. If you leave out the prompt, the CLI reads it from standard input.
+
+The command works only inside an agent session. From your own terminal, the daemon refuses it, because a terminal holds no user access. Start one yourself in the Desktop App. See [Command-line reference](/docs/cli) for every flag.
+
+Limits:
+
+- An agent starts agent sessions only on its own host.
+- An agent cannot give a new agent session a permission mode with more freedom than its own. Only you can.
+- Each agent session can have at most 5 agent sessions that it started in Starting or Working at the same time. Only you can raise this limit.
+- If a Codex or OpenCode agent runs the CLI command, Polaris cannot tell which agent session ran it, and refuses the start. Ask the agent to start the session through Polaris instead.
+
+A started agent session is not a constellation. Nobody reviews its work before it lands, and its changes do not wait for a merge. For a large change that splits into tasks, with a review of each task, use a [constellation](/docs/constellations).
+
+## Get a notification
+
+Ask, for example: "Tell me when the tests pass." When the work ends, the agent sends a notification with a short title and an optional body. The Desktop App shows it as a banner, and your linked phones get it as a push notification.
+
+Limits:
+
+- An agent session sends at most one notification every 30 seconds.
+- Polaris already notifies you when an agent asks a question or needs an approval. If the agent's notification comes within 30 seconds of one of those, you get only one notification.
+- While you are at your Mac, agents' notifications do not reach your phone. See [Quiet phone while you are at your Mac](/docs/mobile-attention#quiet-phone-while-you-are-at-your-mac).
+
+A notification does not change the state of the agent session.
+
+## Give the agent a secret
+
+Ask, for example: "Use my Stripe test key." The agent shows a masked field. You type the value and press <Ui>Save securely</Ui>. The value never enters the conversation. See [Give an agent a secret](/docs/approvals#give-an-agent-a-secret).
+
+The agent's commands can read the value for 24 hours. The agent waits 10 minutes for your answer by default, and at most 1 hour.
+
+## Read or change a setting
+
+Ask, for example: "Make Codex start new sessions with high effort." The agent can read the settings of the host and the Desktop App without asking. To change a setting, it needs a grant approval the first time.
+
+Limits:
+
+- Some settings only you can change. Examples are the permission mode that new agent sessions start with, and the limit of 5 agent sessions that an agent can start.
+- To change a Desktop App setting, the Desktop App must be open. The change offers Undo.
+
+## Profile slow code
+
+Ask, for example: "Profile the test suite and tell me what is slow." The agent runs a Node or Bun command with a CPU profiler. It gets the slowest functions, the slowest path through the code, and the traces that ran at the same time. You can open the recording as a flame chart in Traces (<Kbd>⌘5</Kbd>).
+
+The agent can also attach the profiler to a running Node process for up to 30 seconds. Each attach needs your approval.
+
+## Data, traces and requests
+
+These tools have their own views in the app. The agent uses them when you ask:
+
+- **Data**: "Check the rows the migration wrote." The agent queries the databases of the checkout, read-only. See [Data](/docs/data-traces-requests#data-query-the-databases-of-the-checkout).
+- **Traces**: "Find out why this request is slow." The agent reads the traces of your app, span by span. See [Traces](/docs/data-traces-requests#traces-follow-a-request-through-your-app).
+- **Requests**: "Call the endpoint and show me the response." The agent sends an HTTP request from the host. See [Requests](/docs/data-traces-requests#requests-send-http-requests-from-the-host).
+
+## Run a constellation
+
+Ask any agent session: "Lead a constellation for this change." The agent becomes the lead. It plans the tasks, dispatches each task to a worker, reads a worker's recent turns, and reviews each claim before the work merges. Each worker reports its progress, asks the lead or you questions, and writes notes in its task's logbook. See [Constellations](/docs/constellations).
+
+## Related pages
+
+- [Polaris in two minutes](/docs/tldr)
+- [Approvals and Needs You](/docs/approvals)
+- [Constellations](/docs/constellations)
+- [Visualizations](/docs/visualizations)
+- [MCP reference](/docs/mcp-reference)
+- [Command-line reference](/docs/cli)
