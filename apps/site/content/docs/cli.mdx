@@ -1,0 +1,539 @@
+The `polaris` command is the daemon's own program. Every host has one. You use it to read agent sessions and settings, to start agent sessions from an agent's shell, and to install, upgrade and check the daemon.
+
+This page lists every command that the daemon accepts, with its flags, its output and its exit codes. To ask an agent to start an agent session for you, see [What your agent can do in Polaris](/docs/agent-tools).
+
+## Where the CLI is
+
+The daemon's build is the `polaris` program. It lives at `~/.polaris/bin/current/polaris` on each host. A daemon upgrade moves `current` to the new build, so this path always runs the daemon's version.
+
+To run `polaris` by name, put a link to it on your `PATH`:
+
+- **Your Mac.** Open **Settings → About** in the Desktop App. Under <Ui>Command line</Ui>, choose a location and choose <Ui>Install</Ui>. `~/.local/bin` is for your user. `/usr/local/bin` asks for administrator access. The Command Palette also has <Ui>Install polaris command…</Ui>.
+- **A remote host.** When the Desktop App [installs the daemon](/docs/remote-hosts), `polaris install` puts the link at `~/.local/bin/polaris`.
+- **Windows.** Windows has no link. Run `%USERPROFILE%\.polaris\bin\current\polaris.exe`.
+
+If `~/.local/bin` is not on your `PATH`, add it to your shell configuration, then open a new shell. For sh, bash or zsh:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To check the link, run `polaris version`.
+
+## All commands
+
+| Command | What it does | Needs the daemon |
+| --- | --- | --- |
+| [`polaris session list`](#polaris-session-list) | Lists the agent sessions on this host. | Yes |
+| [`polaris session show`](#polaris-session-show) | Shows one agent session and its recent turns. | Yes |
+| [`polaris session watch`](#polaris-session-watch) | Follows one agent session live. | Yes |
+| [`polaris session start`](#polaris-session-start) | Starts an agent session. | Yes |
+| [`polaris session send`](#polaris-session-send) | Sends a turn to an agent session. | Yes |
+| [`polaris session stop`](#polaris-session-stop) | Stops an agent session's current turn. | Yes |
+| [`polaris session setStartLimit`](#polaris-session-setstartlimit) | Sets how many agent sessions one agent session may start. | Yes |
+| [`polaris workspace list`](#polaris-workspace-list) | Lists the workspaces on this host. | Yes |
+| [`polaris workspace add`](#polaris-workspace-add) | Adds a folder as a workspace. | Yes |
+| [`polaris approval list`](#polaris-approval-list) | Lists the pending approvals on this host. | Yes |
+| [`polaris host list`](#polaris-host-list) | Shows this host. | Yes |
+| [`polaris settings list`, `describe`, `get`](#polaris-settings-list-describe-get) | Reads settings. | Yes |
+| [`polaris settings set`](#polaris-settings-set) | Changes a setting. | Yes |
+| [`polaris lease`](#polaris-lease) | Runs a command while it holds a host resource. | Yes |
+| [`polaris constellation stats`](#polaris-constellation-stats) | Prints a constellation's usage and cost estimate. | Yes |
+| [`polaris extension list`](#polaris-extension) | Lists the extensions paired with this host. | Yes |
+| [`polaris tailscale`](#polaris-tailscale) | Turns remote access on or off. | No |
+| [`polaris voice key`](#polaris-voice-key) | Sets the host's Deepgram key. | No |
+| [`polaris version`](#polaris-version) | Prints the version and the platform. | No |
+| [`polaris selftest`](#polaris-selftest) | Checks that this build works on this host. | No |
+| [`polaris install`](#polaris-install) | Installs this build and the user service. | No |
+| [`polaris upgrade`](#polaris-upgrade) | Installs a new build and hands the running daemon over to it. | No |
+| [`polaris uninstall`](#polaris-uninstall) | Removes the user service and the builds. | No |
+| [`polaris serve`, `bridge` and others](#internal-commands) | Internal. The service, SSH and the harnesses run them. | — |
+
+`polaris --help` prints the session, workspace, approval, host and settings commands, with their flags. `polaris session --help` prints only the session commands.
+
+## Who can run each command
+
+The daemon checks who runs each command. It does not trust flags or environment variables for this check. It looks at the process that connects:
+
+| You run it from | Read commands | `session start`, `send`, `stop`, `settings set` | `session setStartLimit`, `workspace add` |
+| --- | --- | --- | --- |
+| An agent's shell, or a script that an agent runs | Yes | After you allow it | Refused |
+| Your own terminal | Yes | Refused | Refused |
+
+- **An agent's shell.** A process that a harness started acts as that agent session. The first `start`, `turn` or settings change asks you for a [grant](/docs/approvals). You can allow it once, for the agent session, or for the workspace.
+- **Your own terminal.** A terminal holds no user access, so the daemon refuses every command that changes the host. Do these in the Desktop App. The error is `UserAccessRequired`, with exit code 1. See [words that sound alike](/docs/words#pairing-vs-linked-device-vs-share-vs-user-access).
+- **Codex and OpenCode.** Their agent sessions share one server, so the daemon cannot tell which agent session ran the command. They can only read.
+
+## Flags, output and exit codes
+
+These rules apply to the session, workspace, approval, host and settings commands.
+
+**Arguments.** Each command takes some values in a fixed order, and the rest as flags. Every positional value also has a flag, such as `--session-id` for the agent session's ID.
+
+- Write a flag as `--flag value` or `--flag=value`.
+- Write a list or an object as JSON, for example `--attachments '["att_1"]'`.
+- A text value is taken as it is. Other values are read as JSON first.
+- Put `--` before a positional value that starts with `--`.
+
+**Output.** On a terminal, the CLI prints a readable form. When you pipe the output, or add `--json`, it prints one JSON value. `session watch` prints one JSON value on each line.
+
+**Time limits.** The CLI waits up to 10 seconds to connect, and up to 30 seconds for an answer. `session watch` has no limit.
+
+**Exit codes.**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The command worked. |
+| `1` | The daemon refused the command, for example `NotGranted` or `UserAccessRequired`. |
+| `2` | The arguments are wrong. The CLI prints what is wrong. |
+| `3` | The agent session, workspace or setting does not exist. |
+| `4` | The CLI cannot reach the daemon, or the daemon did not answer in time. |
+
+**Other hosts.** Each command acts on the daemon of the host it runs on. `--host` is not supported yet: run `polaris` on that host.
+
+**Environment variables.**
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `POLARIS_HOME` | `~/.polaris` (`%USERPROFILE%\.polaris` on Windows) | The folder where the daemon keeps its state. The CLI finds the daemon's socket here. |
+| `POLARIS_HOST_SOCKET` | `$POLARIS_HOME/daemon.sock` | The socket that the CLI connects to. On Windows, the default is a named pipe. |
+
+## Agent session commands
+
+### `polaris session list`
+
+Lists the agent sessions on this host.
+
+```sh
+polaris session list [--json]
+```
+
+Each entry has the agent session, its pending approvals and the start of its last turn's prompt.
+
+```sh
+polaris session list --json | jq -r '.[].session.id'
+```
+
+### `polaris session show`
+
+Shows one agent session, its pending approvals and its recent turns.
+
+```sh
+polaris session show <session-id> [--turn-limit <n>] [--json]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--session-id` | ID | required | The agent session. You can also give it as the first value. |
+| `--turn-limit` | number | `20` | How many of the latest turns to include. |
+
+```sh
+polaris session show session_8f2c… --turn-limit 5
+```
+
+If the agent session does not exist, the command exits with code 3.
+
+### `polaris session watch`
+
+Follows one agent session live, until you stop it with <Kbd>⌃C</Kbd>.
+
+```sh
+polaris session watch <session-id> [--turn-limit <n>] [--json]
+```
+
+The flags are the same as for `session show`. The first line is the same view that `session show` prints. Each later line is one change: a new event, or text that the agent is still writing.
+
+```sh
+polaris session watch session_8f2c… --json | jq -c 'select(._tag == "Event")'
+```
+
+### `polaris session start`
+
+Starts a new agent session on this host and sends it the first prompt.
+
+```sh
+polaris session start "<prompt>" [--harness <harness>] [--workspace-id <id>] [flags]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--prompt` | text | required | The first prompt. You can also give it as the first value. If you leave it out, the CLI reads it from standard input. |
+| `--harness` | `claude`, `codex`, `opencode`, `antigravity`, `copilot` or `cursor` | the agent's harness | The coding agent to run. From your own terminal, it is required. |
+| `--workspace-id` | ID | see below | The workspace to work in. |
+| `--placement` | JSON | `{"_tag":"InPlace"}` | Where the agent works. See below. |
+| `--permission-mode` | `plan`, `supervised`, `auto-edits`, `auto` or `full-access` | the harness's default on this host | How much the agent may do without asking. |
+| `--model` | model ID | the harness's default on this host | The model. |
+| `--effort` | text | the harness's default on this host | The reasoning effort, such as `high`. |
+| `--service-tier` | `default` or `priority` | none | The service tier, for harnesses that offer one. |
+| `--attachments` | JSON list | `[]` | The IDs of attachments that are already on the host. |
+| `--session-id` | ID | a new ID | The new agent session's ID. |
+
+The CLI prints the new agent session's ID, and the sequence number of the start:
+
+```sh
+$ cd ~/code/api
+$ polaris session start "Write the migration for the invoices table" --harness codex --json
+{"sessionId":"session_0b9e…","sequence":4182}
+```
+
+To send a long prompt, pipe it in:
+
+```sh
+polaris session start --harness claude < prompt.md
+```
+
+To start the agent in a new git worktree, give the branch:
+
+```sh
+polaris session start "Fix the flaky login test" --harness claude \
+  --placement '{"_tag":"NewWorktree","branch":"fix/login-flake","baseRef":null}'
+```
+
+Notes:
+
+- **Workspace.** When an agent runs the command, the default is the agent's own workspace. From your own terminal, the default is the deepest workspace that contains the current folder. If no workspace contains it, the command exits with code 2. Add `--workspace-id`.
+- **Harness.** If you leave out `--harness` from your own terminal, the command exits with code 2 and lists the harnesses that are installed.
+- **Placement.** `{"_tag":"InPlace"}` works in the workspace folder. `{"_tag":"NewWorktree","branch":"…","baseRef":null}` makes a new worktree. `{"_tag":"ExistingWorktree","path":"…"}` uses a worktree that already exists.
+- **Defaults.** The model, the effort and the permission mode come from the harness's defaults in **Settings → Harnesses**. Without a saved default, the agent session uses the harness's own model and the `auto` mode.
+- **Limits for agents.** An agent starts agent sessions only on its own host. A new agent session never gets a permission mode with more freedom than the agent's own. Each agent session can have at most 5 agent sessions that it started running at the same time. See [What your agent can do in Polaris](/docs/agent-tools#ask-an-agent-to-start-another-agent-session).
+- The CLI always sends the current folder. A `--cwd` flag has no effect.
+
+### `polaris session send`
+
+Sends a turn to an agent session.
+
+```sh
+polaris session send <session-id> "<prompt>" [--attachments <json>]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--session-id` | ID | required | The agent session. You can also give it as the first value. |
+| `--prompt` | text | required | The turn's prompt. You can also give it as the second value. |
+| `--attachments` | JSON list | `[]` | The IDs of attachments that are already on the host. |
+
+```sh
+polaris session send session_0b9e… "Also add a down migration"
+```
+
+The CLI prints the sequence number of the turn, for example `{"sequence":4190}`. An agent can send turns without a new approval only to the agent sessions that it started, directly or through others. Every other agent session asks you each time.
+
+### `polaris session stop`
+
+Stops the current turn of an agent session. The agent session stays open.
+
+```sh
+polaris session stop <session-id>
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--session-id` | ID | required | The agent session. You can also give it as the first value. |
+
+```sh
+polaris session stop session_0b9e…
+```
+
+### `polaris session setStartLimit`
+
+Sets how many agent sessions one agent session may have running that it started.
+
+```sh
+polaris session setStartLimit <session-id> --limit <n>
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--session-id` | ID | required | The agent session. You can also give it as the first value. |
+| `--limit` | number | required | The new limit. The default limit is 5. |
+
+```sh
+polaris session setStartLimit session_0b9e… --limit 10
+```
+
+Only you can change this limit, so the daemon refuses the command from the CLI with exit code 1.
+
+## Workspace, approval and host commands
+
+### `polaris workspace list`
+
+Lists the workspaces on this host, with their IDs and paths.
+
+```sh
+polaris workspace list [--json]
+```
+
+```sh
+polaris workspace list --json | jq -r '.[] | "\(.id)  \(.path)"'
+```
+
+### `polaris workspace add`
+
+Adds a folder on this host as a workspace.
+
+```sh
+polaris workspace add <path> [--name <name>]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--path` | path | required | The folder. You can also give it as the first value. |
+| `--name` | text | the folder's name | The name that Polaris shows. |
+
+```sh
+polaris workspace add ~/code/api --name api
+```
+
+Only you can add a workspace, so the daemon refuses the command from the CLI with exit code 1. Add workspaces in the Desktop App.
+
+### `polaris approval list`
+
+Lists every pending approval on this host.
+
+```sh
+polaris approval list [--json]
+```
+
+```sh
+polaris approval list --json | jq length
+```
+
+The CLI cannot answer approvals. Answer them in the Desktop App, on [your phone](/docs/mobile-attention) or from an [extension](/docs/extensions) with the `approve` grant.
+
+### `polaris host list`
+
+Shows this host: its ID, name, platform, daemon version, home folder and start time.
+
+```sh
+polaris host list [--json]
+```
+
+```sh
+polaris host list --json | jq -r '.[0].daemonVersion'
+```
+
+The list has one entry, this host.
+
+## Settings commands
+
+### `polaris settings list`, `describe`, `get`
+
+Read the settings of this host and of the Desktop Apps connected to it.
+
+```sh
+polaris settings list [--scope host|client]
+polaris settings describe <key> [--scope host|client]
+polaris settings get <key> [--scope host|client]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--key` | setting key | required for `describe` and `get` | The setting, such as `visuals.level`. You can also give it as the first value. |
+| `--scope` | `host` or `client` | `host`, and both for `list` | `host` reads this host's settings. `client` reads the settings of the Desktop Apps connected to this host. |
+
+- `list` prints every setting with its value.
+- `describe` prints a setting's description, its type as JSON Schema and its default.
+- `get` prints the same as `describe`, plus `value` and `overridden`. `overridden` is `true` when the value is not the default.
+
+```sh
+polaris settings get visuals.level --json | jq .value
+```
+
+If the setting does not exist, the command exits with code 3.
+
+### `polaris settings set`
+
+Changes a setting.
+
+```sh
+polaris settings set <key> <value> [--scope host|client] [--if-unset true]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--key` | setting key | required | The setting. You can also give it as the first value. |
+| `--value` | JSON | required | The new value. You can also give it as the second value. Text that is not JSON is taken as text. |
+| `--scope` | `host` or `client` | `host` | Which settings to change. |
+| `--if-unset` | `true` or `false` | `false` | When `true`, change the setting only if it still has its default value. |
+
+```sh
+polaris settings set visuals.level off
+```
+
+An agent can change a setting after you allow it. Some settings are only for you, and the daemon refuses them for agents. From your own terminal, the daemon refuses this command. Change settings in the Desktop App.
+
+## Host tools
+
+### `polaris lease`
+
+Runs a command while it holds a host resource, such as a simulator.
+
+```sh
+polaris lease <name> -- <command> [arguments…]
+```
+
+| Value | Meaning |
+| --- | --- |
+| `<name>` | The resource. Resources are set in **Settings → Hosts**. |
+| `<command>` | The command to run. Everything after `--` is the command. |
+
+```sh
+polaris lease simulator -- xcodebuild test -scheme App
+```
+
+- The CLI prints `waiting on <name>` and waits in the resource's queue. Then it runs the command.
+- The lease ends when the command exits. The exit code is the command's exit code.
+- The command gets `POLARIS_LEASE_HELD=<name>` in its environment.
+- If the command cannot start, the exit code is 127. If the arguments are wrong, the exit code is 2.
+
+See [Limit how much work a host takes](/docs/remote-hosts#limit-how-much-work-a-host-takes).
+
+### `polaris constellation stats`
+
+Prints a [constellation](/docs/constellations)'s token usage, with a cost estimate per task, per role and in total.
+
+```sh
+polaris constellation stats <constellation-id> [--json]
+```
+
+```sh
+polaris constellation stats <constellation-id> | jq .cost.total
+```
+
+The output is always JSON. The cost is an estimate at API prices, from the prices bundled in this build.
+
+### `polaris extension`
+
+Lists the extensions paired with this host.
+
+```sh
+polaris extension list
+```
+
+Each line shows the pairing's ID, its name, its grants, and when it was last used or revoked. `polaris extension pair` and `polaris extension revoke` exist, but the daemon refuses them from a terminal. Pair and revoke extensions in **Settings → Extensions**. See [Extensions](/docs/extensions).
+
+### `polaris tailscale`
+
+Turns remote access over Tailscale on or off, or shows its state.
+
+```sh
+polaris tailscale on|off|status
+```
+
+```sh
+polaris tailscale status
+```
+
+`status` prints the address that extensions connect to, or the reason that remote access does not work. The exit code is 1 when remote access has a problem, and 2 for a wrong argument. This command does not need the daemon. See [Extensions](/docs/extensions) and [Even Realities G2 glasses](/docs/even-g2).
+
+### `polaris voice key`
+
+Sets, removes or checks the Deepgram key that the host uses to turn your voice into text.
+
+```sh
+polaris voice key set|clear|status
+```
+
+```sh
+polaris voice key set
+```
+
+`set` reads the key from standard input. On a terminal, it hides what you type. The key never appears in your shell history. The host keeps the key in the macOS Keychain or in `~/.polaris/secrets`. `status` says which. See [Dictate a message](/docs/mobile-sessions#dictate-a-message).
+
+## Daemon lifecycle commands
+
+The Desktop App runs these commands for you when it installs and upgrades a host. See [Add a remote host](/docs/remote-hosts) and [Updates and daemon upgrades](/docs/updates). They work without a running daemon. A failure exits with code 1, and wrong arguments exit with code 2.
+
+### `polaris version`
+
+Prints the version and the platform.
+
+```sh
+$ polaris version
+polaris 0.12.3 darwin-arm64
+```
+
+### `polaris selftest`
+
+Checks that this build's native parts work on this host: file search, the rules scan and the relay.
+
+```sh
+polaris selftest
+```
+
+It prints one line for each check. The exit code is 1 if a check fails.
+
+### `polaris install`
+
+Installs this build under `~/.polaris/bin`, and sets up the user service so the daemon starts again after a reboot.
+
+```sh
+polaris install [--binary <path>] [--sha256 <hex>] [--json]
+```
+
+| Flag | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `--binary` | path | the running build | The build to install. A build that you run from source needs this flag. |
+| `--sha256` | hex | none | The SHA-256 that the build must have. |
+| `--replace-task` | — | off | Windows only. Take over a scheduled task that runs another Polaris home. |
+| `--restart` | — | off | Windows only. Restart the daemon. |
+| `--json` | — | off | Print one JSON line instead of text. |
+
+```sh
+polaris install --json
+```
+
+- The user service is a launchd agent on macOS, a `systemd --user` unit on Linux, and a scheduled task on Windows.
+- On macOS and Linux, it links `polaris` at `~/.local/bin/polaris`. If that folder is not on your `PATH`, it prints the line to add.
+- On Windows, if the scheduled task runs another Polaris home, it exits with code 3. Add `--replace-task` to take the task over.
+
+### `polaris upgrade`
+
+Installs a new build and hands the running daemon over to it.
+
+```sh
+polaris upgrade <path> [--sha256 <hex>] [--json]
+```
+
+```sh
+polaris upgrade ~/Downloads/polaris-linux-x64
+```
+
+- On macOS and Linux, the daemon keeps its process ID, and agent sessions keep working.
+- If no daemon runs, the command starts the service on the new build.
+- On Windows, the command stops the daemon and starts the new build. Terminals end.
+
+### `polaris uninstall`
+
+Removes the user service, the builds and the `~/.local/bin/polaris` link.
+
+```sh
+polaris uninstall [--purge] [--json]
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--purge` | Also delete `~/.polaris`, with the agent sessions and settings of this host. |
+
+<Callout kind="warning" title="--purge deletes the host's history">
+  Without `--purge`, the host keeps its state. With `--purge`, the agent sessions and settings of this host are gone for good.
+</Callout>
+
+## Internal commands
+
+The service, SSH and the harnesses run these commands. You do not run them yourself.
+
+| Command | Who runs it |
+| --- | --- |
+| `polaris serve [--home <dir>]` | The user service. It runs the daemon. |
+| `polaris bridge` | The Desktop App, over SSH (`ssh <host> polaris bridge`). It connects your Mac to the daemon. It exits with code 69 if no daemon runs. |
+| `polaris mcp-bridge <file>` | A harness that uses ACP. It connects the harness to Polaris's tools. |
+| `polaris mcp-gateway <file>` | Antigravity CLI. It gives the harness Polaris's tools through one server. |
+| `polaris rules-scan`, `polaris data-sqlite` | The daemon, for its own work. |
+
+## Related pages
+
+- [What your agent can do in Polaris](/docs/agent-tools)
+- [Add a remote host](/docs/remote-hosts)
+- [Approvals and Needs You](/docs/approvals)
+- [Build an extension](/docs/sdk)
