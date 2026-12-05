@@ -116,10 +116,13 @@ export const Command = Schema.TaggedUnion({
    */
   RecallSteer: { sessionId: SessionId, steerId: CommandId },
   /**
-   * Stop the Turn in flight. Recorded at once as `InterruptRequested` (`Turn.interruptRequestedAt`);
-   * a Harness that doesn't end the Turn within a short grace is closed and the Turn ends Interrupted.
+   * Stop the Turn in flight. Recorded at once as `InterruptRequested` (`Turn.interruptRequestedAt`).
+   * A Harness that doesn't end the Turn within a short grace is closed and the Turn ends
+   * Interrupted, where closing stops its work; on a shared Harness server the Turn stays working
+   * (`Turn.interruptUnconfirmedAt`). `force` is accepted only then: it restarts that server, which
+   * also ends every other session's Turn on it, and ends this Turn Interrupted.
    */
-  Interrupt: { sessionId: SessionId },
+  Interrupt: { sessionId: SessionId, force: Schema.optionalKey(Schema.Boolean) },
   /**
    * Stop background work that outlived its Turn (`AgentSession.backgroundTasks`): the
    * tasks named, or every one when null (capability `session.stop-background`).

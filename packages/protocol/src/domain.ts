@@ -469,6 +469,11 @@ export class Turn extends Schema.Class<Turn>("Turn")({
    * working Turn, Stop is pending; it stays once the Turn ends, and a Continue clears it.
    */
   interruptRequestedAt: optionalNullable(Timestamp),
+  /**
+   * When the Stop's grace ran out on a Turn its shared Harness server may still be running
+   * (`InterruptUnconfirmed`). While `working`, it didn't stop: `Interrupt { force }` ends it.
+   */
+  interruptUnconfirmedAt: optionalNullable(Timestamp),
   startedAt: Timestamp,
   endedAt: Schema.NullOr(Timestamp),
 }) {}
