@@ -1,9 +1,9 @@
 import { LoopRun } from "../../components/docs/diagrams/loop-run";
 import { LoopStates } from "../../components/docs/diagrams/loop-states";
 
-Some work runs until a check passes: fix the lint errors until lint is clean, or fix vulnerabilities until none at High or above is open. In a [constellation](/docs/constellations), a loop runs a group of tasks again and again, one round after another, until its exit condition holds. The daemon checks the exit condition after each round. Nobody judges it, neither the lead nor a worker.
+Some work runs until a check passes: fix the lint errors until lint is clean, fix the failing tests until the suite passes, or fix vulnerabilities until none at High or above is open. In a [constellation](/docs/constellations), a loop runs a group of tasks again and again, one round after another, until its exit condition holds. The daemon checks the exit condition after each round. Nobody judges it, neither the lead nor a worker.
 
-A loop is a parent task with two extra settings: an exit condition and a cap, the most rounds it may run. Ask the lead for a loop when you describe the change, for example "sweep the API and fix what you find, until no open vulnerability is High or above, at most 4 rounds".
+A loop is a parent task with two extra settings: an exit condition and a cap, the most rounds it may run. Ask the lead for a loop when you describe the change, for example "fix the type errors until `bun run typecheck` passes, at most 4 rounds".
 
 ## How a loop runs, round by round
 
@@ -72,7 +72,7 @@ A loop stops in two cases, and then waits on the lead. A stop is not a failure, 
 
 - <Ui>Raise cap</Ui> adds one round to the cap, and the next round starts at once.
 - <Ui>Check again</Ui> reads the condition of the same round again. Fix the cause first, for example trust the workspace or change the lead's permission mode.
-- <Ui>End loop</Ui> asks in place: "End Security fixes? Running attempts finish; no new round starts." After you end it, the loop reads as a plain parent.
+- <Ui>End loop</Ui> asks in place: "End Lint fixes? Running attempts finish; no new round starts." After you end it, the loop reads as a plain parent.
 
 The lead can do the same with its `loop` tool. It can also hand a stopped loop up to you, with a reason. The loop then shows Needs You, and its row reads "the lead handed it to you", followed by the reason. You decide with the same buttons.
 
@@ -108,6 +108,6 @@ So a loop never exits on a reading of code that is not in the round.
 ## Related pages
 
 - [Constellations](/docs/constellations)
-- [Vulnerabilities](/docs/vulnerabilities)
 - [Approvals](/docs/approvals)
+- [Vulnerabilities](/docs/vulnerabilities), for loops that run until no open vulnerability is at or above a severity
 - [MCP tool reference](/docs/mcp-reference)
