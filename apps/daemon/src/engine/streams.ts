@@ -3,6 +3,8 @@
  * the model's sequence as the cut: a snapshot (or a replay of the events after
  * the Client's sequence) up to the cut, `Synchronized`, then live items after it.
  */
+import { AsideAnswering } from "../aside/answering.ts";
+import { asidesOf } from "../store/asides.ts";
 import { commentsOf } from "../store/comments.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import { approvalCapability } from "../store/eventCapability.ts";
@@ -22,7 +24,7 @@ import {
   TurnPage,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Predicate, Result, Stream } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Result, Stream } from "effect";
 import { WORKERS_RESOURCE } from "../resources/model.ts";
 import type { LiveItem } from "../store/EventStore.ts";
 import {
@@ -101,7 +103,7 @@ const summaryOf = (
 const withoutSubagents = (item: LiveItem): boolean =>
   Predicate.isTagged(item, "Event")
     ? !isSubagentEvent(item.envelope.event)
-    : item.subagentId === null;
+    : Predicate.isTagged(item, "AsideDelta") || item.subagentId === null;
 
 const hostItem =
   (subagents: boolean, capabilities: ReadonlyArray<Capability>) =>
@@ -118,6 +120,7 @@ const sessionFilter = (
   capabilities: ReadonlyArray<Capability>
 ) => {
   const known = decodes(capabilities);
+  const asides = capabilities.includes("session.asides");
   const decodesAll = gatingCapabilities.every((c) => capabilities.includes(c));
 
   // No filter at all is cheaper: this would run for every Delta.
@@ -126,6 +129,7 @@ const sessionFilter = (
   return (item: LiveItem): boolean =>
     (liveItems || !Predicate.isTagged(item, "ItemProgress")) &&
     (subagents || withoutSubagents(item)) &&
+    (asides || !Predicate.isTagged(item, "AsideDelta")) &&
     (!Predicate.isTagged(item, "Event") || known(item.envelope.event));
 };
 
@@ -134,7 +138,10 @@ const allowedEvent =
   (envelope: { readonly event: DomainEvent }) =>
     (subagents || !isSubagentEvent(envelope.event)) && decodes(capabilities)(envelope.event);
 
-const make = (rt: EngineRuntime["Service"]): Streams["Service"] => {
+const make = (
+  rt: EngineRuntime["Service"],
+  asides: AsideAnswering["Service"] | undefined
+): Streams["Service"] => {
   const { store } = rt;
 
   const subscribeHost = (
@@ -230,14 +237,21 @@ const make = (rt: EngineRuntime["Service"]): Streams["Service"] => {
             })
           : [];
 
-      return SessionStreamItem.cases.Snapshot.make({
+      const snapshot = {
         sequence: cut,
         session: record.session,
         turns: newestWithin(yield* turnDetails([...older, ...recent], cut, withSubagents)),
         pendingApprovals: pendingFor(record, capabilities),
         comments: capabilities.includes("session.comments") ? [...commentsOf(record).values()] : [],
         queuedTurns: capabilities.includes("session.queued-turns") ? [...queueOf(record)] : [],
-      });
+      };
+
+      // An answering entry's answer is empty here: its text so far follows `Synchronized`.
+      return SessionStreamItem.cases.Snapshot.make(
+        capabilities.includes("session.asides")
+          ? { ...snapshot, asides: [...asidesOf(record)] }
+          : snapshot
+      );
     }).pipe(Effect.orDie);
 
   /** Turns with their items (and Subagents, when asked) as of `cut`. */
@@ -353,6 +367,15 @@ const make = (rt: EngineRuntime["Service"]): Streams["Service"] => {
           }
         }
 
+        // The whole answer so far at offset 0; a live piece the Client then gets again lands
+        // on the same characters (`applyAsideDelta`), so nothing doubles.
+        const answering = capabilities.includes("session.asides")
+          ? asides?.current(sessionId)
+          : undefined;
+
+        if (answering !== undefined && answering.text !== "")
+          head.push(SessionStreamItem.cases.AsideDelta.make({ ...answering, offset: 0 }));
+
         const liveItems = subscription.pipe(Stream.filterMap(liveSessionItem(cut)));
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
@@ -378,7 +401,10 @@ export class Streams extends Context.Service<
   static readonly layer = Layer.effect(
     Streams,
     Effect.gen(function* () {
-      return make(yield* EngineRuntime);
+      // Absent where no Aside service runs (most tests): then nothing is ever answering.
+      const asides = Option.getOrUndefined(yield* Effect.serviceOption(AsideAnswering));
+
+      return make(yield* EngineRuntime, asides);
     })
   );
 }

@@ -106,6 +106,16 @@ export const CommentId = Schema.String.pipe(Schema.brand("CommentId"));
 
 export type CommentId = typeof CommentId.Type;
 
+/** An Aside of an Agent Session (CONTEXT.md: Aside), chosen by the Daemon when it opens. */
+export const AsideId = Schema.String.pipe(Schema.brand("AsideId"));
+
+export type AsideId = typeof AsideId.Type;
+
+/** One question in an Aside and its answer, chosen by the Daemon on `aside.ask`. */
+export const AsideEntryId = Schema.String.pipe(Schema.brand("AsideEntryId"));
+
+export type AsideEntryId = typeof AsideEntryId.Type;
+
 /** A Vulnerability within its Workspace: `V-<n>`, numbered by the Daemon in the order recorded. */
 export const VulnerabilityId = Schema.String.check(Schema.isPattern(/^V-[1-9]\d*$/)).pipe(
   Schema.brand("VulnerabilityId")

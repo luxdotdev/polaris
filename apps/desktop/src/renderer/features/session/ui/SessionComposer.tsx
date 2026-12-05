@@ -13,7 +13,7 @@ import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useLeadConstellation, useWorkerAttempt } from "../../constellation/hooks.ts";
 import { fanOut } from "../../constellation/model/fanout.ts";
-import { send } from "../dispatch.ts";
+import { send, showFailure } from "../dispatch.ts";
 import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
 import { formatElapsed, tildePath } from "../model/format.ts";
@@ -31,7 +31,10 @@ import {
 import { patchSessionUi, questionProgress, setQuestionProgress, useSessionUi } from "../state.ts";
 import { typedStep } from "../model/question.ts";
 import type { OutboxActions } from "../outbox.ts";
+import { askFromComposer, showAside } from "../aside/index.ts";
+import { sendRoute } from "../model/sendRoute.ts";
 import {
+  asideQuestion,
   offeredReply,
   promptFor,
   planDraft,
@@ -187,6 +190,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     cwd: session.cwd,
     openModels: () => setPickerOpen(true),
     toggleFast: change.fast(fastAvailable),
+    asides: hasCapability(host, "session.asides"),
   });
 
   // Trust never gates a Constellation: the Host running them is enough (ENG-1138).
@@ -216,6 +220,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const text = promptFor(ui.draft, commands.options);
   const draft = { text, attachments: ui.attachments.map((a) => a.id) };
   const command = submitCommand(mode, session.id, draft);
+  // `/btw <question>` asks in the Aside: the Turn and the queue are left alone.
+  const aside = asideQuestion(ui.draft);
 
   const { upload, uploads } = useUploads(
     {
@@ -227,10 +233,33 @@ export const SessionComposer = (props: SessionComposerProps) => {
     (staged) => patchSessionUi(uiKey, (u) => ({ attachments: [...u.attachments, staged] }))
   );
 
+  /** `/btw`, shell mode or another owner first; true when the draft went there. */
+  const routed = (key: "enter" | "queue"): boolean => {
+    const route = sendRoute(
+      { elsewhere: chrome.composer !== undefined, shell: shell.active, aside },
+      key
+    );
+
+    if (route.kind === "elsewhere" && chrome.composer !== undefined)
+      submitElsewhere(chrome.composer.onSubmit);
+
+    if (route.kind === "shell") shell.submit();
+
+    if (route.kind === "aside") ask(route.question);
+
+    if (route.kind === "aside-elsewhere")
+      showFailure(
+        "Couldn't ask",
+        "/btw asks in a session's own composer, not when steering a task"
+      );
+
+    return route.kind !== "turn";
+  };
+
   const queue = () => {
     if (recall.submit(text)) return;
 
-    if (shell.active) return shell.submit();
+    if (routed("queue")) return;
 
     if (!canQueue(mode) || (ui.draft.trim() === "" && ui.attachments.length === 0)) return;
 
@@ -241,11 +270,9 @@ export const SessionComposer = (props: SessionComposerProps) => {
   };
 
   const submit = () => {
-    if (chrome.composer !== undefined) return submitElsewhere(chrome.composer.onSubmit);
+    if (chrome.composer === undefined && recall.submit(text)) return;
 
-    if (recall.submit(text)) return;
-
-    if (shell.active) return shell.submit();
+    if (routed("enter")) return;
 
     if (mode.kind === "queue") return queue();
 
@@ -269,6 +296,20 @@ export const SessionComposer = (props: SessionComposerProps) => {
     patchSessionUi(uiKey, () => ({ draft: "", attachments: [] }));
     void send(hostKey, answer ?? command, SEND_FAILURES[mode.kind]).then((ok) => {
       if (!ok) patchSessionUi(uiKey, () => ({ draft: kept.draft, attachments: kept.attachments }));
+    });
+  };
+
+  /** The draft stays until the Host takes the question; a refusal shows in the Aside tab. */
+  const ask = (question: string) => {
+    const kept = ui.draft;
+
+    if (question === "") return showAside(hostKey, session.id);
+    void askFromComposer(
+      { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
+      question,
+      hasCapability(host, "session.asides")
+    ).then((ok) => {
+      if (ok) patchSessionUi(uiKey, ({ draft }) => ({ draft: draft === kept ? "" : draft }));
     });
   };
 
@@ -399,7 +440,11 @@ export const SessionComposer = (props: SessionComposerProps) => {
       }}
       onSubmit={submit}
       onQueue={canQueue(mode) ? queue : undefined}
-      canSubmit={ui.recall !== null || canSubmit({ chrome, shell, command, mode, draft: ui.draft })}
+      canSubmit={
+        ui.recall !== null ||
+        aside !== null ||
+        canSubmit({ chrome, shell, command, mode, draft: ui.draft })
+      }
       placeholder={chrome.composer?.placeholder ?? placeholderFor(mode)}
       suggestion={offeredReply(session.state, session.suggestedReply, lastTurn?.id ?? null)}
       working={working}

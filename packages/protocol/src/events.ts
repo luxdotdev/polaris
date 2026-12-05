@@ -3,6 +3,7 @@
  * every read model a Client sees is a projection of these.
  */
 import { Effect, Schema } from "effect";
+import { asideEventFields } from "./aside.ts";
 import { commentEventFields } from "./comments.ts";
 import { queuedTurnEventFields } from "./queuedTurns.ts";
 import { constellationEventFields, resourceEventFields } from "./constellation/events.ts";
@@ -124,6 +125,8 @@ export const DomainEvent = Schema.TaggedUnion({
   SessionCompacted: { sessionId: SessionId, compaction: Compaction },
   /** A Suggested Reply for after `reply.turnId` (capability `sessions.suggested-replies`). */
   SessionReplySuggested: { sessionId: SessionId, reply: SuggestedReply },
+  /** Asides (`aside.ts`, capability `session.asides`): no Turn, Session State or approval changes. */
+  ...asideEventFields,
   SessionBackgroundTasksChanged: {
     sessionId: SessionId,
     tasks: Schema.Array(BackgroundTask),

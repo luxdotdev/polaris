@@ -16,6 +16,7 @@
  */
 import {
   type Capability,
+  type SubscribeSession,
   type Command,
   type CommandId,
   decideAccess,
@@ -185,45 +186,69 @@ const SubscribeHostHandler = DaemonRpcs.toLayerHandler(
   })
 );
 
+/**
+ * Asides are private to the session's owner: only the user's own Clients (user and device
+ * access) are sent them. An Extension, a Teammate or an agent gets none, whatever it announced.
+ */
+export const readsAsides = (client: Rpc.ServerClient): boolean =>
+  pairingOf(client) === null &&
+  teammateOf(client) === null &&
+  connectionActorOf(client).kind === "user";
+
+/** What `client` announced, less what it may not be sent (`readsAsides`). */
+const feedCapabilities = (client: Rpc.ServerClient): ReadonlyArray<Capability> => {
+  const capabilities = announcedAll(client.annotations);
+
+  return readsAsides(client) ? capabilities : capabilities.filter((c) => c !== "session.asides");
+};
+
+/** `subscribeSession` as `client` is served it: by what it announced and who it is. */
+export const sessionFeed = (
+  engine: Pick<Engine["Service"], "subscribeSession">,
+  client: Rpc.ServerClient,
+  { sessionId, afterSequence, turnLimit }: typeof SubscribeSession.payloadSchema.Type
+) => {
+  const capabilities = feedCapabilities(client);
+
+  const compat = composeCompat(
+    composeCompat(
+      composeCompat(sessionItemsFor(capabilities), actorSessionItemsFor(capabilities)),
+      planSessionItemsFor(capabilities)
+    ),
+    triggerSessionItemsFor(capabilities)
+  );
+
+  const items = engine.subscribeSession({
+    sessionId,
+    afterSequence,
+    turnLimit,
+    liveItems: announced(client.annotations, "session.live-items"),
+    subagents: announced(client.annotations, "session.subagents"),
+    capabilities,
+  });
+
+  // Only a Teammate's feed is filtered; the filter loads with the first of them.
+  const shown =
+    teammateOf(client) === null
+      ? items
+      : Stream.unwrap(
+          Effect.map(
+            Effect.promise(() => import("../shares/feeds.ts")),
+            (feeds) => feeds.teammateSessionFeed(items)
+          )
+        );
+
+  return compat === null ? shown : Stream.map(shown, compat);
+};
+
 const SubscribeSessionHandler = DaemonRpcs.toLayerHandler(
   "subscribeSession",
-  Effect.gen(function* () {
-    const engine = yield* Engine;
-
-    return ({ sessionId, afterSequence, turnLimit }, { client }) => {
-      const capabilities = announcedAll(client.annotations);
-
-      const compat = composeCompat(
-        composeCompat(
-          composeCompat(sessionItemsFor(capabilities), actorSessionItemsFor(capabilities)),
-          planSessionItemsFor(capabilities)
-        ),
-        triggerSessionItemsFor(capabilities)
-      );
-
-      const items = engine.subscribeSession({
-        sessionId,
-        afterSequence,
-        turnLimit,
-        liveItems: announced(client.annotations, "session.live-items"),
-        subagents: announced(client.annotations, "session.subagents"),
-        capabilities,
-      });
-
-      // Only a Teammate's feed is filtered; the filter loads with the first of them.
-      const shown =
-        teammateOf(client) === null
-          ? items
-          : Stream.unwrap(
-              Effect.map(
-                Effect.promise(() => import("../shares/feeds.ts")),
-                (feeds) => feeds.teammateSessionFeed(items)
-              )
-            );
-
-      return compat === null ? shown : Stream.map(shown, compat);
-    };
-  })
+  Effect.map(
+    Engine,
+    (engine) =>
+      (payload, { client }) =>
+        sessionFeed(engine, client, payload)
+  )
 );
 
 const TerminalCommandHandler = DaemonRpcs.toLayerHandler(

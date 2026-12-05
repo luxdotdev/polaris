@@ -89,7 +89,8 @@ const receive = Effect.fn("inline.codex.receive")(function* (
   conn: RpcConnection,
   threadId: string,
   turnId: string,
-  progress: Progress
+  progress: Progress,
+  alive: Effect.Effect<void>
 ) {
   let finalText: string | null = null;
 
@@ -103,6 +104,9 @@ const receive = Effect.fn("inline.codex.receive")(function* (
           })
       )
     );
+
+    // Anything the app-server sends, reasoning included, shows it is at work.
+    yield* alive;
 
     if (Predicate.isTagged(incoming, "Request")) {
       yield* conn.respondError(
@@ -130,12 +134,18 @@ const receive = Effect.fn("inline.codex.receive")(function* (
   }
 });
 
+/** A one-shot Codex request: with no `schema`, the answer is plain text (an Aside's, ADR 0125). */
+export type CodexJob = Omit<StructuredJob, "schema" | "read"> & {
+  readonly schema?: StructuredJob["schema"];
+};
+
 /** A private app-server process; closing the request scope kills it and its ephemeral thread. */
 export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   connect: Effect.Effect<RpcConnection, HarnessError, Scope.Scope>,
-  job: StructuredJob,
+  job: CodexJob,
   cwd: string,
-  progress: Progress
+  progress: Progress,
+  alive: Effect.Effect<void> = Effect.void
 ): Effect.fn.Return<string, HarnessError, Scope.Scope> {
   const conn = yield* connect;
   yield* conn.request("initialize", {
@@ -144,6 +154,7 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   });
 
   yield* conn.notify("initialized");
+  yield* alive;
 
   const configured = yield* Schema.decodeUnknownEffect(Config)(
     yield* conn.request("config/read", { includeLayers: false, cwd })
@@ -174,6 +185,20 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
     "features.hooks": false,
     web_search: "disabled",
     notify: [],
+    // No memory context or memory tools, and no project AGENTS.md (checked against 0.172.0).
+    "features.memories": false,
+    "memories.use_memories": false,
+    "memories.generate_memories": false,
+    "memories.dedicated_tools": false,
+    project_doc_max_bytes: 0,
+    "features.goals": false,
+    "features.image_generation": false,
+    "features.sleep_tool": false,
+    "features.tool_suggest": false,
+    "features.browser_use": false,
+    "features.browser_use_external": false,
+    "features.computer_use": false,
+    "features.in_app_browser": false,
     mcp_servers: Object.fromEntries(
       Object.keys(configured.config.mcp_servers ?? {}).map((name) => [name, { enabled: false }])
     ),
@@ -198,6 +223,7 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
 
   let turnId: string | null = null;
 
+  yield* alive;
   yield* Effect.addFinalizer(() =>
     turnId === null
       ? Effect.void
@@ -206,16 +232,20 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
           .pipe(Effect.timeout("2 seconds"), Effect.ignore)
   );
 
+  const turnStart = {
+    threadId: thread.thread.id,
+    model: job.model,
+    effort: job.effort,
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+    approvalPolicy: "never",
+    input: [{ type: "text", text: job.prompt, text_elements: [] }],
+  };
+
   const turn = yield* Schema.decodeUnknownEffect(Turn)(
-    yield* conn.request("turn/start", {
-      threadId: thread.thread.id,
-      model: job.model,
-      effort: job.effort,
-      sandboxPolicy: { type: "readOnly", networkAccess: false },
-      approvalPolicy: "never",
-      input: [{ type: "text", text: job.prompt, text_elements: [] }],
-      outputSchema: job.schema,
-    })
+    yield* conn.request(
+      "turn/start",
+      job.schema === undefined ? turnStart : { ...turnStart, outputSchema: job.schema }
+    )
   ).pipe(
     Effect.mapError(
       () => new HarnessError({ harness: "codex", message: "Invalid Codex turn response" })
@@ -223,8 +253,9 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   );
 
   turnId = turn.turn.id;
+  yield* alive;
 
-  const text = yield* receive(conn, thread.thread.id, turnId, progress);
+  const text = yield* receive(conn, thread.thread.id, turnId, progress, alive);
 
   turnId = null;
 

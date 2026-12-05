@@ -320,6 +320,7 @@ const markSession = SessionStreamItem.match<SequenceMark>({
   Synchronized: (item) => ({ kind: "synchronized", sequence: item.sequence }),
   Delta: () => ({ kind: "ephemeral" }),
   ItemProgress: () => ({ kind: "ephemeral" }),
+  AsideDelta: () => ({ kind: "ephemeral" }),
 });
 
 /** A Daemon's host stream as a Feed. */

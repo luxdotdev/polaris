@@ -28,6 +28,16 @@ describe("Claude Code's commands", () => {
       expect(names).not.toContain(hidden);
   });
 
+  test("its own side question is left out: Polaris lists /btw as the Aside", () => {
+    const sdk: SdkCommand = {
+      name: "btw",
+      description: "Ask a quick side question",
+      argumentHint: "",
+    };
+
+    expect(classify([...SDK, sdk], dirs).map((c) => c.name)).not.toContain("btw");
+  });
+
   test("built-ins run as text or as a Polaris action", () => {
     expect(byName("compact")).toMatchObject({ run: "text", kind: "command", source: "built-in" });
     expect(byName("init")).toMatchObject({ run: "text" });

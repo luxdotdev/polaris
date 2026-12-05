@@ -63,6 +63,7 @@ import { BrowserOutputTab, SessionBrowser, useBrowserShown } from "./BrowserOutp
 import { leaveSimulator } from "../output/simulator.ts";
 import { SessionSimulator, SimulatorOutputTab, useSimulatorShown } from "./SimulatorOutput.tsx";
 import { useSettings } from "../../settings/index.ts";
+import { AsideOutput, AsideOutputTab, setAsideShown, useAsideOn } from "../aside/index.ts";
 import {
   DataOutput,
   hasData,
@@ -636,7 +637,9 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
   const data = dataTab.shown !== null;
   const tracesTab = useTracesTab(hostKey, sessionId, key, current, free && !data);
   const picked = pickedPane(hostKey, sessionId, dataTab.shown, tracesTab.shown);
-  const onChanges = free && picked === null;
+  const front = picked === null && free;
+  const aside = useAsideOn(key, front);
+  const onChanges = front && !aside;
 
   const session = model.session;
   const cwd = session?.cwd ?? null;
@@ -653,12 +656,17 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
 
   const close = () => showSubagent(key, null);
 
-  const changes = () => {
+  const leaveOthers = () => {
     close();
     leaveBrowser(hostKey, sessionId);
     leaveSimulator(hostKey, sessionId);
     setDataOutputShown(key, false);
     setTracesOutputShown(key, false);
+  };
+
+  const changes = () => {
+    leaveOthers();
+    setAsideShown(key, false);
   };
 
   const fold = (path: string) => {
@@ -675,6 +683,8 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
 
   const place = placeOf(hostKey, session, isWindowsHost(host));
   const tool = toolPane({ hostKey, sessionId, session, harness, browser, simulator });
+  const asidePane = aside ? <AsideOutput hostKey={hostKey} sessionId={sessionId} /> : null;
+  const shownPane = tool ?? picked ?? asidePane;
 
   return (
     <EditorPlaceProvider value={place}>
@@ -713,6 +723,12 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
             on={simulator}
             harness={harness}
           />
+          <AsideOutputTab
+            hostKey={hostKey}
+            sessionId={sessionId}
+            on={aside}
+            harness={harness ?? "starlight"}
+          />
           {subagent === null ? null : (
             <SubagentTab shown={subagent} harness={harness} onClose={close} />
           )}
@@ -736,10 +752,8 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
             />
           )}
         </div>
-        {tool !== null ? (
-          tool
-        ) : picked !== null ? (
-          picked
+        {shownPane !== null ? (
+          shownPane
         ) : subagent === null ? (
           <ChangesCommentsProvider
             hostKey={hostKey}

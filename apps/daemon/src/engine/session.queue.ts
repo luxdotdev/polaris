@@ -12,6 +12,7 @@ import {
   type Turn,
 } from "@polaris/protocol";
 import { Result } from "effect";
+import { ASIDE_NOT_A_TURN, isAsideCommand } from "../aside/reserved.ts";
 import { patchQueuedTurn, patchTurn, type SessionRecord, workingTurn } from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import type { BarredTurn, SessionInput } from "./session.inputs.ts";
@@ -76,12 +77,14 @@ const cancelledByHost = (queued: QueuedTurn, reason: string) =>
     reason,
   });
 
-/** Why a queued Turn may not start any more: its sender lost the access it queued with. */
+/** Why a queued Turn may not start any more: it is `/btw`, or its sender lost its access. */
 const barredReason = (
   record: SessionRecord,
   queued: QueuedTurn,
   barred: ReadonlyArray<BarredTurn>
 ): string | null => {
+  // A `/btw` queued before the decider refused them, or by any path around it (ADR 0125).
+  if (isAsideCommand(queued.prompt)) return ASIDE_NOT_A_TURN;
   const listed = barred.find((b) => b.turnId === queued.id);
 
   if (listed !== undefined) return listed.reason;
@@ -92,7 +95,7 @@ const barredReason = (
 };
 
 /**
- * What a clean Turn end does to the queue: Turns whose sender lost access are cancelled, and
+ * What a clean Turn end does to the queue: `/btw` and Turns whose sender lost access are cancelled, and
  * the first of the rest starts at `at`, keeping its Actor (`started` is null with none left).
  */
 export const nextQueued = (

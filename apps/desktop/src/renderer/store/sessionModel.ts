@@ -21,6 +21,7 @@ import {
 import { Match } from "effect";
 import type { SessionData } from "./plain.ts";
 import { foldComments, type SessionComment } from "./sessionComments.ts";
+import { foldAsides, type SessionAside, withAsideDelta } from "./sessionAsides.ts";
 import { foldQueue, type SessionQueuedTurn } from "./sessionQueue.ts";
 
 /** An item still in progress: the latest `ItemProgress`, plus text streamed as deltas. */
@@ -111,6 +112,8 @@ export interface SessionModel {
   readonly comments?: ReadonlyArray<SessionComment>;
   /** Turns waiting in the session's queue (ENG-941), first in first out; absent reads as none. */
   readonly queuedTurns?: ReadonlyArray<SessionQueuedTurn>;
+  /** The session's Asides (ADR 0125), oldest first; absent reads as none. */
+  readonly asides?: ReadonlyArray<SessionAside>;
 }
 
 /** How a Secret Request ended: its value saved, declined, or withdrawn (a timeout too). */
@@ -440,6 +443,12 @@ const fold = (event: DomainEvent): Fold =>
       VulnerabilityFixed: () => same,
       VulnerabilitiesMerged: () => same,
       // Comments (ADR 0113) fold in `applyEnvelope` (`sessionComments.ts`).
+      // Asides fold in `applyEnvelope` (`sessionAsides.ts`).
+      AsideAsked: () => same,
+      AsideAnswered: () => same,
+      AsideFailed: () => same,
+      AsideStopped: () => same,
+      AsideCleared: () => same,
       CommentAdded: () => same,
       CommentEdited: () => same,
       CommentResolved: () => same,
@@ -602,7 +611,11 @@ const applyEnvelope = (model: SessionModel, envelope: EventEnvelope): SessionMod
   const waiting = model.queuedTurns ?? [];
   const queuedTurns = foldQueue(waiting, envelope);
 
-  const next: SessionModel = { ...folded, sequence: envelope.sequence };
+  const had = model.asides ?? [];
+  const asides = foldAsides(had, envelope.event);
+
+  const sequenced: SessionModel = { ...folded, sequence: envelope.sequence };
+  const next = asides === had ? sequenced : { ...sequenced, asides };
 
   if (comments !== before) return { ...next, comments, queuedTurns };
 
@@ -644,6 +657,7 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
         settledWrites: model.settledWrites ?? [],
         comments: snapshot.comments,
         queuedTurns: snapshot.queuedTurns,
+        asides: snapshot.asides,
       }),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
       Delta: ({ turnId, itemId, field, text, subagentId }) =>
@@ -660,6 +674,12 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
         onHolder(model, turnId, subagentId, (view) =>
           withLive(view, progress.id, { ...liveOf(view, progress.id), item: progress })
         ),
+      AsideDelta: (delta): SessionModel => {
+        const had = model.asides ?? [];
+        const asides = withAsideDelta(had, delta);
+
+        return asides === had ? model : { ...model, asides };
+      },
       Synchronized: (): SessionModel => ({ ...model, synchronized: true }),
     })
   );

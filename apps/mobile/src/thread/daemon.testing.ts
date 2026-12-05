@@ -47,6 +47,7 @@ import { Deferred, Effect, Layer, PubSub, Queue, Redacted, Stream } from "effect
 import { RpcTest } from "effect/rpc";
 import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
 import { type ThreadClient, ThreadRpcs } from "./source.ts";
+import { type FakeAsides, fakeAsides } from "./asideHost.testing.ts";
 
 export const at = "2026-10-27T12:00:00.000Z";
 
@@ -175,7 +176,7 @@ export const summaryAt = (head: string, findings: ReadonlyArray<RiskFinding>) =>
     endedAt: at,
   });
 
-export interface FakeHost {
+export interface FakeHost extends FakeAsides {
   readonly live: LiveSource<ThreadClient>;
   /** Sends an item down the session's feed. */
   readonly push: (item: SessionStreamItem) => Effect.Effect<void>;
@@ -243,6 +244,28 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
   let gate: Deferred.Deferred<void> | null = null;
   let failNext = false;
 
+  let lastSequence = 1;
+
+  const push = (item: SessionStreamItem) => {
+    SessionStreamItem.match(item, {
+      Snapshot: ({ sequence }) => void (lastSequence = sequence),
+      Event: ({ envelope }) => void (lastSequence = Math.max(lastSequence, envelope.sequence)),
+      Synchronized: ({ sequence }) => void (lastSequence = Math.max(lastSequence, sequence)),
+      Delta: () => undefined,
+      ItemProgress: () => undefined,
+      AsideDelta: () => undefined,
+    });
+
+    return Effect.asVoid(Queue.offer(feed, item));
+  };
+
+  const asides = fakeAsides({
+    sessionId,
+    at,
+    push,
+    commit: (domain) => Effect.suspend(() => push(event(lastSequence + 1, domain))),
+  });
+
   const save = (text: string) => {
     revision++;
     saved.push(text);
@@ -253,6 +276,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
   };
 
   const handlers = ThreadRpcs.toLayer({
+    ...asides.handlers,
     subscribeHost: () =>
       Stream.make(
         HostStreamItem.cases.Snapshot.make({
@@ -392,7 +416,8 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
           Effect.as(back === null ? Effect.void : Deferred.await(back), { epoch, client: lossy })
         ),
     },
-    push: (item) => Effect.asVoid(Queue.offer(feed, item)),
+    ...asides.controls,
+    push,
     saveElsewhere: (text) => Effect.asVoid(save(text)),
     commands,
     commandIds,

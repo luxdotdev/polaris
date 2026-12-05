@@ -9,7 +9,6 @@ import {
   HARNESS_CATALOGUE,
   type HarnessStatus,
   HostId,
-  PlanLimit,
   Sequence,
   UsageStreamItem,
   Workspace,
@@ -75,6 +74,7 @@ import { setDataOutputShown } from "../../data/output/index.ts";
 import { setTracesOutputShown } from "../../traces/output/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
+import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
@@ -85,6 +85,7 @@ import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
+import { isUsage, LIMITS, usageLimits } from "./usageScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
@@ -255,6 +256,7 @@ const SCENE_NAMES = [
   ...SECURITY_SCENES,
   ...STEER_RECALL_SCENES,
   ...SITE_SCENES,
+  ...ASIDE_SCENES,
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
@@ -347,70 +349,6 @@ const availability = (scene: Scene) => {
     checkedAt: "2026-09-30T00:00:00.000Z",
   };
 };
-
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-
-const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
-
-const LIMITS = [
-  new PlanLimit({
-    harness: "claude",
-    kind: "five-hour",
-    scope: null,
-    windowMinutes: 300,
-    usedPercent: 42,
-    status: "ok",
-    resetsAt: later(130),
-    observedAt: ago(1),
-    plan: "max",
-  }),
-  new PlanLimit({
-    harness: "claude",
-    kind: "weekly",
-    scope: null,
-    windowMinutes: 10_080,
-    usedPercent: 18,
-    status: "ok",
-    resetsAt: later(4 * 24 * 60),
-    observedAt: ago(1),
-    plan: "max",
-  }),
-];
-
-const window_ = (
-  harness: string,
-  kind: string,
-  scope: string | null,
-  usedPercent: number,
-  status: "ok" | "warning" = "ok"
-) =>
-  new PlanLimit({
-    harness,
-    kind,
-    scope,
-    windowMinutes: kind === "weekly" ? 10_080 : 300,
-    usedPercent,
-    status,
-    resetsAt: later(kind === "weekly" ? 4 * 24 * 60 : 228),
-    observedAt: ago(1),
-    plan: harness === "claude" ? "max" : "pro",
-    // The Daemon's typical 5-hour window, on Claude's whole-plan weekly.
-    weeklyPerSession: harness === "claude" && kind === "weekly" && scope === null ? 14.6 : null,
-  });
-
-/**
- * Settings → Usage: Claude with two windows (Paper S2) or three (its model-scoped weekly), and
- * Codex. Forecasts: 5-hour in reserve, weekly in deficit (runs out), a near-limit run-out.
- */
-const usageLimits = (scene: Scene) => [
-  window_("claude", "five-hour", null, 16),
-  window_("claude", "weekly", null, 62),
-  ...(scene === "usage-3" ? [window_("claude", "weekly", "Fable", 92, "warning")] : []),
-  window_("codex", "five-hour", null, 99.6, "warning"),
-  window_("codex", "weekly", null, 0.4),
-];
-
-const isUsage = (scene: Scene) => scene === "usage-2" || scene === "usage-3";
 
 /** The feeds the session view opens: availability and Plan Limits, sent once. */
 const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
@@ -764,7 +702,11 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
     scene === "security-new" ||
     scene === "security-denied";
 
-  const shown = isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))];
+  const aside = prepareAsideScene(scene, { hostKey: HOST, workspaceId }, store, (extra) =>
+    stateFor([...models, extra])
+  );
+
+  const shown = aside ?? (isNew ? null : models[SCENE_NAMES.indexOf(modelScene(scene))]);
 
   standInBridge(bridgeFor(scene));
   previewPlatform(scene);

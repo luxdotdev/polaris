@@ -36,6 +36,31 @@ describe("forkPreamble", () => {
     expect(text).toContain("shared with that session");
   });
 
+  test("its text is unchanged since the history builder was shared with the Aside", async () => {
+    const turns = Array.from({ length: 14 }, (_, i) => ({
+      prompt: `  ask ${i} ${"p".repeat(i * 150)}  `,
+      reply: i % 5 === 3 ? null : `answer ${i} ${"r".repeat(i * 160)}`,
+    }));
+
+    const long = forkPreamble({
+      parentTitle: "t".repeat(230),
+      ownWorktree: false,
+      turns,
+      prompt: "next",
+    });
+
+    const short = forkPreamble({
+      parentTitle: "Short",
+      ownWorktree: true,
+      turns: turns.slice(0, 3),
+      prompt: "go",
+    });
+
+    const golden = await Bun.file(new URL("fork.golden.txt", import.meta.url)).text();
+
+    expect(`${long}\n<<<>>>\n${short}`).toBe(golden);
+  });
+
   test("finalReply takes the last non-empty assistant message", () => {
     expect(finalReply(undefined)).toBeNull();
     expect(

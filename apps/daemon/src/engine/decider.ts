@@ -43,6 +43,7 @@ import {
   type SessionRecord,
   workingTurn,
 } from "../store/model.ts";
+import { asideCommandRefusal } from "../aside/reserved.ts";
 import { pickCelestial } from "../store/celestial.ts";
 import {
   startBudgetRefusal,
@@ -598,6 +599,10 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
 
   if (refusal !== null) return Effect.fail(refusal);
   const d = deciding(model, ctx);
+  const reserved = asideCommandRefusal(command);
+
+  // `/btw` is an Aside, never a Turn (ADR 0125): refused before any session rule applies.
+  if (reserved !== null) return d.reject(reserved);
 
   return Command.match<Decision>(command, {
     RegisterWorkspace: (c) => registerWorkspace(d, c),
