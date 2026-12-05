@@ -6,6 +6,7 @@ Polaris is an IDE and agent orchestrator: a Bun Daemon per Host, an Electron Des
 - `CONTEXT.md`: the glossary. Use its terms exactly (Host, Daemon, Workspace, Agent Session, Turn, Session State…) in code, comments and UI copy.
 - `PRODUCT.md` and `DESIGN.md`: product truth, voice and the UI spec.
 - Any user-facing work (Paper mockups, the Desktop App, copy, brand): load the `product-design` skill (`.agents/skills/product-design/`) first.
+- Any MCP work (a tool of the Polaris MCP, the Docs MCP Server, a tool's description, schema or result text): load the `mcp-design` skill (`.agents/skills/mcp-design/`) first.
 - The decisions behind the architecture are on the Linear map ENG-167 (each closed ticket holds its resolution); research is under `docs/research/`.
 
 ## Layout
