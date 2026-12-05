@@ -17,10 +17,12 @@ import {
   TaskDefinition,
   TaskId,
   TurnId,
-  type DomainEvent,
+  DomainEvent,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import fc from "fast-check";
+import { session } from "../constellation/delivery/testing.ts";
+import { decideNavigatorStart, withNavigatorRelease } from "../constellation/navigator/index.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import {
   A,
@@ -38,6 +40,7 @@ import {
 } from "../engine/constellation.testing.ts";
 import { type ConstellationContext } from "../engine/constellation.inputs.ts";
 import { type ConstellationRecord } from "../store/constellation.ts";
+import { emptyModel, foldSession } from "../store/model.ts";
 import {
   emptyReference,
   foldReference,
@@ -88,7 +91,7 @@ const metadataStep = (ref: Reference, op: number): Step => {
     context: ctx({
       binding: (approve ? authorized : !authorized)
         ? { kind: "user" }
-        : { kind: "session", sessionId: LEAD },
+        : { kind: "session", sessionId: SessionId.make(ref.lead) },
     }),
     allowed:
       (ref.state === "planning" || ref.state === "running" || ref.state === "paused") &&
@@ -266,18 +269,21 @@ const askStep = (ref: Reference, taskId: TaskId, index: number): Step => {
   };
 };
 
-/** The session a Navigator would be. D1 attaches it; until then it is any other session. */
+/** The session that starts a navigated run; in any other run it is just another session. */
 const NAVIGATOR = SessionId.make("navigator");
 
-const callers: ReadonlyArray<RefCaller> = [
+/** The user, the Lead and the Navigator's session; a Navigator's start names its own Lead. */
+const callersOf = (lead: string): ReadonlyArray<RefCaller> => [
   { kind: "user" },
-  { kind: "session", sessionId: LEAD },
+  { kind: "session", sessionId: lead },
   { kind: "session", sessionId: NAVIGATOR },
 ];
 
+const callers = callersOf(LEAD);
+
 /** The user, the Lead or the Navigator's session answers the Task's last question. */
 const answerStep = (ref: Reference, taskId: TaskId, index: number): Step => {
-  const caller = callers[index % 3]!;
+  const caller = callersOf(ref.lead)[index % 3]!;
 
   const question = [...ref.questions.values()].findLast(
     (q) => ref.attempts.get(q.attemptId)?.taskId === taskId
@@ -308,7 +314,7 @@ const answerStep = (ref: Reference, taskId: TaskId, index: number): Step => {
 
 /** The user, the Lead or the Navigator's session escalates the Task's last question. */
 const escalateStep = (ref: Reference, taskId: TaskId, index: number): Step => {
-  const caller = callers[index % 3]!;
+  const caller = callersOf(ref.lead)[index % 3]!;
 
   const question = [...ref.questions.values()].findLast(
     (q) => ref.attempts.get(q.attemptId)?.taskId === taskId
@@ -344,6 +350,24 @@ const questionStep = (ref: Reference, taskId: TaskId, index: number, action: num
   if (action === 12) return askStep(ref, taskId, index);
 
   return action === 13 ? answerStep(ref, taskId, index) : escalateStep(ref, taskId, index);
+};
+
+/** Action 15: Complete (ops 45 and 47) and Archive (op 46), which close the Constellation. */
+const closeStep = (ref: Reference, op: number): Step => {
+  const archive = op % 3 === 1;
+
+  return {
+    command: C.SetState.make({
+      constellationId: CID,
+      action: archive
+        ? SetConstellationStateAction.cases.Archive.make({})
+        : SetConstellationStateAction.cases.Complete.make({}),
+    }),
+    context: ctx(),
+    allowed: archive
+      ? ref.state === "completed"
+      : ref.state === "running" || ref.state === "paused",
+  };
 };
 
 const step = (ref: Reference, op: number, index: number): Step => {
@@ -406,6 +430,8 @@ const step = (ref: Reference, op: number, index: number): Step => {
 
   if (action === 10) return parentEditStep(ref, index, mutable);
 
+  if (action === 15) return closeStep(ref, op);
+
   if (action >= 12) return questionStep(ref, taskId, index, action);
 
   if (action >= 8) return action === 11 ? blockStep(ref, op) : metadataStep(ref, op);
@@ -427,54 +453,86 @@ interface Outcome {
   events: ReadonlyArray<DomainEvent>;
 }
 
-/** `navigated` attaches the Navigator's session before the first step, as a Navigator start does. */
+/** The Navigator's session as the store folds it, which its start reads for the new Lead. */
+const navigatorModel = {
+  ...emptyModel,
+  sessions: new Map([
+    [
+      NAVIGATOR,
+      foldSession(
+        NAVIGATOR,
+        undefined,
+        [DomainEvent.cases.SessionCreated.make({ session: session(NAVIGATOR) })],
+        planned().graph.createdAt
+      )!,
+    ],
+  ]),
+};
+
+/** `navigated` starts from the Navigator's session through its real start; its Lead then plans. */
 const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArray<Outcome> => {
-  const start = C.Plan.make({
-    constellationId: CID,
-    start: {
-      name: "model",
-      workspaceId: planned().graph.workspaceId,
-      leadSessionId: planned().graph.leadSessionId,
-      settings: planned().graph.settings,
-    },
-    operations: [
-      task(X),
-      task(TaskId.make("P"), [X]),
-      new TaskDefinition({ ...taskData(task(TaskId.make("Q"))), parent: TaskId.make("P") }),
-      new TaskDefinition({ ...taskData(task(A)), parent: TaskId.make("Q") }),
-      new TaskDefinition({ ...taskData(task(B)), parent: TaskId.make("P") }),
-      task(TaskId.make("G"), [TaskId.make("P")], "gate"),
-    ].map((t) => PlanOperation.cases.Add.make({ task: t })),
-  });
+  const begin = {
+    name: "model",
+    workspaceId: planned().graph.workspaceId,
+    leadSessionId: navigated ? NAVIGATOR : planned().graph.leadSessionId,
+    settings: planned().graph.settings,
+  };
 
-  const first = decideConstellation(undefined, start, ctx());
-  let record: ConstellationRecord = foldDecision(undefined, first.events);
+  const tasks = [
+    task(X),
+    task(TaskId.make("P"), [X]),
+    new TaskDefinition({ ...taskData(task(TaskId.make("Q"))), parent: TaskId.make("P") }),
+    new TaskDefinition({ ...taskData(task(A)), parent: TaskId.make("Q") }),
+    new TaskDefinition({ ...taskData(task(B)), parent: TaskId.make("P") }),
+    task(TaskId.make("G"), [TaskId.make("P")], "gate"),
+  ].map((t) => PlanOperation.cases.Add.make({ task: t }));
+
   const ref = emptyReference();
-  foldReference(ref, first.events);
+  let record: ConstellationRecord | undefined;
+  const batches: Array<{ hostId: string; events: ReadonlyArray<DomainEvent> }> = [];
 
-  const batches: Array<{ hostId: string; events: ReadonlyArray<DomainEvent> }> = [
-    { hostId: HOST, events: first.events },
-  ];
+  const commit = (decision: ReturnType<typeof decideConstellation>) => {
+    expect(decision.rejection).toBeNull();
+    const next = foldDecision(record, decision.events);
+    foldReference(ref, decision.events);
+    batches.push({ hostId: HOST, events: decision.events });
 
+    return next;
+  };
+
+  // A Navigator's start may not plan Tasks: it starts empty and its Lead adds them.
   if (navigated) {
-    const attach = [
-      ConstellationEvent.cases.NavigatorAttached.make({
-        constellationId: CID,
-        revision: record.graph.revision + 1,
-        sessionId: NAVIGATOR,
-      }),
-    ];
-
-    record = foldDecision(record, attach);
-    foldReference(ref, attach);
-    batches.push({ hostId: HOST, events: attach });
+    record = commit(
+      decideNavigatorStart(
+        navigatorModel,
+        { ...C.Plan.make({ constellationId: CID, operations: [] }), start: begin },
+        ctx()
+      )
+    );
+    record = commit(
+      decideConstellation(record, C.Plan.make({ constellationId: CID, operations: tasks }), ctx())
+    );
+  } else {
+    record = commit(
+      decideConstellation(
+        undefined,
+        C.Plan.make({ constellationId: CID, start: begin, operations: tasks }),
+        ctx()
+      )
+    );
   }
 
   const outcomes: Array<Outcome> = [];
 
   for (const [index, op] of operations.entries()) {
     const input = step(ref, op, index);
-    const decision = decideConstellation(record, input.command, input.context);
+
+    // As the service decides: a decision that closes the Constellation releases its Navigator.
+    const decision = withNavigatorRelease(
+      record,
+      decideConstellation(record, input.command, input.context)
+    );
+
     expect(
       decision.rejection === null,
       JSON.stringify({ op, findings: decision.rejection?.findings })
@@ -515,6 +573,9 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
 
 const RUNS = pbtRuns(100);
 
+/** How a run ends: left open, completed (resumed first, or as it stands) or archived. */
+const closings = [[], [45], [21, 45], [21, 45, 46], [45, 46, 46]];
+
 test(
   "model sequences compare the real decider and fold with independent command guards and reference fold",
   () => {
@@ -522,8 +583,9 @@ test(
       fc.property(
         fc.array(fc.integer({ min: 0, max: 44 }), { minLength: 20, maxLength: 100 }),
         fc.boolean(),
-        (operations, navigated) => {
-          run(operations, navigated);
+        fc.constantFrom(...closings),
+        (operations, navigated, closing) => {
+          run([...operations, ...closing], navigated);
         }
       ),
       { numRuns: RUNS, ...pbtSeed() }
@@ -625,6 +687,36 @@ test("without a Navigator, no one escalates", () => {
     "E-AUTHORITY",
     "E-AUTHORITY",
   ]);
+});
+
+const releases = (outcome: Outcome | undefined) =>
+  outcome?.events.flatMap((e) => (Predicate.isTagged(e, "NavigatorReleased") ? [e.reason] : []));
+
+test("completing releases the Navigator in the same decision, once, with Tasks still unaccepted", () => {
+  // Dispatch X (i0, which starts it running), complete (i1), archive (i2).
+  const outcomes = run([2, 45, 46], true);
+
+  expect(tags(outcomes[1])).toEqual(["ConstellationStateChanged", "NavigatorReleased"]);
+  expect(releases(outcomes[1])).toEqual(["completed"]);
+  expect(tags(outcomes[2])).toEqual(["ConstellationStateChanged"]);
+});
+
+test("a Constellation without a Navigator completes and archives with no release", () => {
+  const outcomes = run([2, 45, 46]);
+
+  expect([1, 2].map((i) => tags(outcomes[i]))).toEqual([
+    ["ConstellationStateChanged"],
+    ["ConstellationStateChanged"],
+  ]);
+});
+
+test("a released Navigator answers nothing: a completed Constellation takes no answer", () => {
+  // Dispatch X, ask the user (i2), complete (i3); the Navigator's answer (i5) is refused.
+  const outcomes = run([2, 2, 38, 45, 2, 41], true);
+
+  expect(releases(outcomes[3])).toEqual(["completed"]);
+  expect(outcomes[5]?.events).toEqual([]);
+  expect(outcomes[5]?.codes.length).toBeGreaterThan(0);
 });
 
 describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their events into", () => {
@@ -738,6 +830,6 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
     ).toThrow("release reason is not the closing state");
   });
 
-  // D4's Navigator answers and escalation are steps of `step`, on a Navigator `run` attaches.
-  // Stubs for dependents: attach, release and Watch Turns add real-code steps (Q2).
+  // Attach, release, answers and escalation are steps of `run`; Watch Turns are delivered
+  // through the store in constellation.navigator.slow.test.ts.
 });
