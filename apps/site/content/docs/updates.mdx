@@ -1,0 +1,78 @@
+import { UpdatePaths } from "../../components/docs/diagrams/update-paths";
+
+You never schedule an update. Polaris downloads the new Desktop App in the background, and you restart when you are ready. The daemons on your hosts then upgrade by themselves, and agents keep working. Most days, the only sign is a line that reads "Upgraded to 0.5.0".
+
+Polaris replaces two things over time:
+
+<Terms>
+  <Term name="Update">The Desktop App replaces itself with a newer release from its channel.</Term>
+  <Term name="Daemon upgrade">The Desktop App replaces a host's daemon with the daemon build that the Desktop App carries. The daemon is the background program on each host that runs your agent sessions.</Term>
+</Terms>
+
+The Desktop App says "update" for itself and "upgrade" for daemons.
+
+<Figure caption="An update and a daemon upgrade, step by step. The Desktop App downloads in the background and offers Restart to update. Each host with an older daemon then upgrades when it connects, and an offline host upgrades when it comes back.">
+  <UpdatePaths />
+</Figure>
+
+## Update the Desktop App
+
+Polaris downloads updates in the background. For an update, Polaris shows no toast, no badge, no dialog and no Dock bounce. When an update is ready, <Ui>Restart to update</Ui> shows in three places:
+
+- The app menu, under About Polaris. The item reads, for example, "Restart to update to 0.5.0". When no update is ready, it reads "Check for updates…".
+- **Settings → About**.
+- The Command Palette (<Kbd>⇧⌘P</Kbd>).
+
+To update now:
+
+<Steps>
+  <Step>Choose <Ui>Restart to update</Ui> in one of the three places.</Step>
+  <Step>Wait for Polaris to restart. Polaris does not ask you to confirm and does not count down.</Step>
+</Steps>
+
+Your agent sessions keep working through the restart, because they run in the daemon, not in the Desktop App.
+
+You can also update later. When an update is ready, <Ui>Quit Polaris</Ui> changes to <Ui>Quit and update</Ui>. Closing the window does not quit Polaris. It only hides the window.
+
+## Choose an update channel
+
+The channel sets which releases you get. To change it, open **Settings → About**.
+
+| Channel | What you get |
+| --- | --- |
+| Stable | Tested releases. |
+| Nightly | A prerelease built from main each night. A nightly build can break. |
+
+If you switch from Nightly back to Stable, Polaris does not downgrade you. You keep your nightly build until a Stable release is newer.
+
+## How daemon upgrades work
+
+When the Desktop App carries a newer daemon build than a host runs, the Desktop App upgrades that host. A first install needs your approval. A daemon upgrade does not. See [remote hosts](/docs/remote-hosts).
+
+On macOS and Linux, the new daemon takes over in place, and working agent sessions keep going. On Windows, the upgrade restarts the daemon: agent sessions recover, but the host's terminals end.
+
+A daemon upgrade shows no toast. It shows only these two notes:
+
+- The machine bar shows "Upgraded to 0.5.0" for an hour, or until you open that host. Hover the note to see where the upgrade came from, for example "From 0.4.0, to match this Mac. Agent sessions kept working."
+- **Settings → Hosts** shows "Upgraded to 0.5.0 · 3m ago" on the host's row for a day.
+
+## Turn automatic daemon upgrades on or off
+
+<Ui>Keep daemons up to date</Ui> in **Settings → Hosts** is on by default. Each host can override it with one of these options:
+
+| Option | What it does |
+| --- | --- |
+| Use the app setting | Follows <Ui>Keep daemons up to date</Ui>. |
+| Always keep up to date | Upgrades this host, even when the app setting is off. |
+| Only when I ask | Upgrades this host only when you choose <Ui>Upgrade daemon</Ui>. |
+
+<Ui>Upgrade daemon</Ui>, in the host's <Ui>⋯</Ui> menu, upgrades a host even when automatic upgrades are off. It never does a first install.
+
+## Fix a protocol mismatch
+
+If a host shows "protocol mismatch", the daemon and the Desktop App use different protocol versions:
+
+- If the daemon is older, choose <Ui>Upgrade daemon</Ui> in the host's <Ui>⋯</Ui> menu.
+- If the Desktop App is older, update the Desktop App.
+
+See [connection states](/docs/connection-states).

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { NavDownload } from "./actions";
 import { GitHubIcon } from "./icons";
 import { links, navLinks } from "./links";
@@ -21,7 +22,7 @@ export function Lockup({ size }: { readonly size: 18 | 20 }) {
 }
 
 /** A solid bar, never text straight on the sky (rule/scene-text-contrast). */
-export function Nav() {
+export function Nav({ search }: { readonly search?: ReactNode } = {}) {
   return (
     <header className="border-site-rule bg-site-bar sticky top-0 z-50 border-b">
       <nav
@@ -39,14 +40,22 @@ export function Nav() {
         <ul className="hidden gap-7 md:flex">
           {navLinks.map((item) => (
             <li key={item.label}>
-              <a href={item.href} className={link}>
+              <a
+                href={item.href}
+                aria-current={item.href === links.docs && search ? "page" : undefined}
+                className={`${link} aria-[current=page]:text-text-strong aria-[current=page]:font-medium`}
+              >
                 {item.label}
               </a>
             </li>
           ))}
         </ul>
         <span className="grow" />
-        <a href={links.source} className={`hidden items-center gap-2 md:flex ${link}`}>
+        {search ? <span className="hidden lg:block">{search}</span> : null}
+        <a
+          href={links.source}
+          className={`hidden items-center gap-2 whitespace-nowrap ${search ? "2xl:flex" : "md:flex"} ${link}`}
+        >
           <GitHubIcon />
           Open source
         </a>
