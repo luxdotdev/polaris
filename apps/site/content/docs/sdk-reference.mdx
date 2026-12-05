@@ -1,3 +1,5 @@
+import { SdkSurface } from "../../components/docs/diagrams/sdk-surface";
+
 This page lists every export of `@doellsoftware/polaris-sdk` 0.2.0, in the Promise API and the Effect API. For a walkthrough that builds a working extension, start with [Build an extension](/docs/sdk).
 
 The two APIs are one client. The Promise API wraps the Effect API, with three differences:
@@ -7,6 +9,12 @@ The two APIs are one client. The Promise API wraps the Effect API, with three di
 - Errors are the same classes. The Promise API throws them or rejects with them.
 
 Install the package with `npm install @doellsoftware/polaris-sdk`. It is an ES module, and its only dependency is `effect`.
+
+The SDK has five layers. A transport carries bytes to a host. The client holds your pairings and connections. Feeds and commands are the calls you make on the client. Errors are the classes that those calls throw or fail with.
+
+The figure maps the main parts onto these layers. Choose a part to see its signature, a short example, the grant that it needs and the error that it fails with. Switch between the Promise API and the Effect API to compare the same call in both.
+
+<SdkSurface />
 
 ## Create a client
 

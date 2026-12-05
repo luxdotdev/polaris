@@ -1,6 +1,8 @@
+import { ShareRoles } from "../../components/docs/diagrams/share-roles";
+
 An agent is stuck in a part of the code that a teammate knows better. You do not need to paste the conversation into a chat. Share the agent session instead. Your teammate sees it live, with every tool run, and can comment on a line or send the agent the turn that it needs.
 
-When you share an agent session, the person you share it with (your teammate) can watch it live and comment on it. A teammate with the Contributor role can also send turns. The agent session stays on your host, and its turns run on your harness login.
+When you share an agent session, the person you share it with (your teammate) can watch it live and comment on it. A teammate with the Contributor role can also send turns and answer approvals. The agent session stays on your host, and its turns run on your harness login.
 
 ## What you need before you share
 
@@ -29,12 +31,20 @@ You can renew a share, up to 30 days. You can revoke a share at any time.
 
 ## Roles: Contributor and Commenter
 
-| Role | Watch | Comment | Send turns |
-| --- | --- | --- | --- |
-| Contributor | Yes | Yes | Yes |
-| Commenter | Yes | Yes | No |
+| Role | Watch | Comment | Send turns | Answer approvals |
+| --- | --- | --- | --- | --- |
+| Contributor | Yes | Yes | Yes | Yes |
+| Commenter | Yes | Yes | No | No |
 
-Contributor is the default role.
+Contributor is the default role. Terminals, editing files and managing who has access stay with you, the owner, in both roles.
+
+The figure shows one shared agent session as you and each role see it. Choose a role to see what changes:
+
+- You see <Ui>Share</Ui> in the session header. Your teammate sees their role there instead.
+- A contributor can answer the approval request and has a composer to send turns.
+- A commenter has no composer and cannot answer the approval request.
+
+<ShareRoles />
 
 <Callout kind="note">
   A contributor's turns run on your harness login, for example your Claude login, and count against your plan. If that login is a personal plan, or Polaris cannot tell, the share sheet warns you.
@@ -46,6 +56,7 @@ Contributor is the default role.
 - **Turn authors.** Each turn shows who sent it.
 - **Comments.** To comment, select text in a message or a line in the Changes lane. A comment reaches the agent only when someone sends it with a turn. A comment shows one of three marks: "Sent with turn 4", "Outdated" after the code changes, or "Resolved".
 - **Queued turns.** You can cancel a turn that a teammate queued.
+- **Needs You.** When a shared agent session waits for an answer, it shows in a contributor's Needs You as well as yours. It does not show in a commenter's Needs You.
 - **Commits.** When your teammate accepts an invite, they choose the commit email that credits their work.
 
 ## Open sessions that others share with you
