@@ -7,7 +7,7 @@ module constellations {
 
   // `round`: the Round a fix Task belongs to (ADR 0122); 0 for a Task that runs every Round.
   type Task = { declared: bool, deps: Set[int], parent: int, gate: bool, canceled: bool, revision: int, round: int }
-  type Attempt = { task: int, session: int, status: str, ref: int, revision: int, claimRev: int, sha: int, rejectionReason: str, mergeBase: str, round: int }
+  type Attempt = { task: int, session: int, status: str, ref: int, revision: int, claimRev: int, amended: bool, sha: int, rejectionReason: str, mergeBase: str, round: int }
   // `auto`: the exit condition reads the Round's Claims, so the fold checks it with the Accept.
   // `command`: the Daemon runs a command to read it. `run`: the recorded, unread run of the Round
   // (-1: none), started on the accepted Attempts `runOn` at the checkout head `runHead`; `runs` numbers them.
@@ -122,8 +122,9 @@ module constellations {
     }),
   }
   // The revision a Claim made: a review from then on saw it, whatever bumped the Attempt since.
-  pure def claimedAt(v: View, a: int): View = {
-    ...v, attempts: v.attempts.replaceAt(a, { ...v.attempts[a], claimRev: v.attempts[a].revision }),
+  // `amended`: it replaced a head in review, so a review from before it saw another head.
+  pure def claimedAt(v: View, a: int, amended: bool): View = {
+    ...v, attempts: v.attempts.replaceAt(a, { ...v.attempts[a], claimRev: v.attempts[a].revision, amended: amended }),
   }
   // An Inspection's outcome; like every Inspection event it bumps its Attempt's revision.
   pure def settleInspection(v: View, i: int, state: str): View = {
@@ -142,11 +143,11 @@ module constellations {
         ...v.tasks.get(t), canceled: true, revision: v.tasks.get(t).revision + 1,
       }), blocks: v.blocks.keys().mapBy(a => v.blocks.get(a).exclude(Set(t))) }
     | AttemptStarted(p) => { ...v, attempts: v.attempts.append({
-        task: p.task, session: p.session, ref: p.ref, status: "working", revision: 1, claimRev: -1, sha: -1, rejectionReason: "", mergeBase: p.mergeBase,
+        task: p.task, session: p.session, ref: p.ref, status: "working", revision: 1, claimRev: -1, amended: false, sha: -1, rejectionReason: "", mergeBase: p.mergeBase,
         round: if (holder(v, p.task) >= 0) v.loops.get(holder(v, p.task)).round else 0,
       }) }
     | AttemptProgressed(a) => { ...change(v, a, v.attempts[a].status, v.attempts[a].sha), leases: v.leases.exclude(Set(a)) }
-    | AttemptClaimed(p) => { ...claimedAt(change(v, p.attempt, "review", p.sha), p.attempt),
+    | AttemptClaimed(p) => { ...claimedAt(change(v, p.attempt, "review", p.sha), p.attempt, v.attempts[p.attempt].status == "review"),
         approvals: v.approvals.select(a => a != p.attempt),
         handups: v.handups.select(a => a != p.attempt), nudges: v.nudges.select(a => a != p.attempt) }
     | ClaimApproved(a) => { ...change(v, a, v.attempts[a].status, v.attempts[a].sha), approvals: v.approvals.append(a) }
@@ -375,7 +376,8 @@ module constellations {
   pure def reviewable(v: View, a: int, rev: int): bool = v.attempts.indices().contains(a)
     and latest(v, v.attempts[a].task) == a and active(v.attempts[a])
     and (v.attempts[a].revision == rev
-      or v.attempts[a].status == "review" and v.attempts[a].claimRev <= rev and rev <= v.attempts[a].revision)
+      or v.attempts[a].status == "review" and rev < v.attempts[a].revision
+        and (v.attempts[a].claimRev <= rev or not(v.attempts[a].amended)))
   pure def promote(v: View): List[EventKind] = TASKS.fold([], (acc, t) =>
     if (v.tasks.get(t).gate and ready(v, t) and not(has(v.promotions, t))) acc.append(GatePromoted(t)) else acc)
   // A promoted Gate nobody carries: the audit names it to the Lead once per stalled state.

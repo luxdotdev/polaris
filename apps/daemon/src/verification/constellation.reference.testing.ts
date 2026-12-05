@@ -53,6 +53,8 @@ export interface RefAttempt {
   head: string | null;
   /** The Attempt revision the current Claim made; a review from then on saw it. */
   claimRevision: number | null;
+  /** The current Claim replaced a head in review, so reviews from before it saw another head. */
+  amended: boolean;
   evidence: string | null;
   approved: string | null;
   handedUp: string | null;
@@ -121,6 +123,7 @@ const refAttempt = (attempt: import("@polaris/protocol").Attempt): RefAttempt =>
   revision: attempt.revision,
   head: attempt.claim?.head ?? null,
   claimRevision: attempt.claimRevision,
+  amended: (attempt.previousClaimHead ?? null) !== null,
   evidence: attempt.evidence,
   approved: attempt.approvedByUserAt,
   handedUp: attempt.handedUpAt,
@@ -228,6 +231,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
           state: "review",
           head: e.claim.head,
           claimRevision: e.attemptRevision,
+          amended: ref.attempts.get(e.attemptId)?.state === "review",
           approved: null,
           handedUp: null,
           nudged: null,

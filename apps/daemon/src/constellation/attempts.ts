@@ -342,25 +342,33 @@ const reviewMetadata = (
   return false;
 };
 
-/** A review at the Claim's revision or later saw that Claim; later bumps leave it alone. */
+/** Whether the Claim was amended (a re-claim with a new head) after `revision`. */
+const amendedSince = (attempt: Attempt, revision: number) =>
+  (attempt.previousClaimHead ?? null) !== null &&
+  revision < (attempt.claimRevision ?? attempt.revision);
+
+/**
+ * A review sees the Claim when its head hasn't moved since the (past) revision the reviewer named:
+ * later bumps (progress, approval, hand-up) and a revision before the first Claim leave it current.
+ */
 const seesClaim = (attempt: Attempt, revision: number) =>
   revision === attempt.revision ||
   (attempt.state === "review" &&
-    attempt.claimRevision !== null &&
-    revision >= attempt.claimRevision &&
-    revision <= attempt.revision);
+    attempt.claim !== null &&
+    revision < attempt.revision &&
+    !amendedSince(attempt, revision));
 
-/** The Attempt a review acts on, when it is current and the reviewer saw its latest Claim. */
+/** The Attempt a review acts on, at its current revision, when its claimed head hasn't moved. */
 export const reviewedAttempt = (d: Checks, command: GraphCommand<"Review">) => {
   const attempt = currentAttempt(d, command.attemptId);
 
   if (attempt === undefined || seesClaim(attempt, command.revision)) return attempt;
 
-  if (attempt.claimRevision !== null && command.revision < attempt.claimRevision)
+  if (amendedSince(attempt, command.revision))
     d.reject(
       "E-REVISION",
       `Attempt ${attempt.id}'s Claim changed at revision ${attempt.claimRevision}; it now claims ${attempt.claim?.head}`,
-      `Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`
+      `Its head moved from ${attempt.previousClaimHead}. Review the Claim at ${attempt.claim?.head}, then retry with revision ${attempt.revision}.`
     );
   else
     d.reject(

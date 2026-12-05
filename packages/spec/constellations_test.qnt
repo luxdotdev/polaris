@@ -346,11 +346,13 @@ module constellations_test {
   // A bump that leaves the Claim alone (approval) keeps a review from the Claim's revision current.
   run acceptToleratesBumpsThatKeepTheClaimTest = claimed.then(approve(0, 2))
     .expect(view.attempts[0].revision == 3 and view.attempts[0].claimRev == 2 and safety)
-    .then(accept(0, 1, 42)).expect(view.attempts[0].status == "review" and safety)
     .then(accept(0, 2, 42)).expect(view.attempts[0].status == "accepted" and acceptanceMatchesClaim and safety)
-  // An amendment moves the Claim's revision: a review of the earlier Claim no longer applies.
+  // A stale revision whose head never moved, even from before the Claim, reviews the current one.
+  run acceptOfAnUnchangedHeadToleratesAStaleRevisionTest = claimed.then(approve(0, 2))
+    .then(accept(0, 1, 42)).expect(view.attempts[0].status == "accepted" and acceptanceMatchesClaim and safety)
+  // An amendment moves the Claim's head: a review from before it no longer applies.
   run acceptOfAnAmendedClaimNeedsItsRevisionTest = claimed.then(approve(0, 2))
-    .then(claim(0, 3, 43, false, true)).expect(view.attempts[0].claimRev == 4 and safety)
+    .then(claim(0, 3, 43, false, true)).expect(view.attempts[0].claimRev == 4 and view.attempts[0].amended and safety)
     .then(accept(0, 2, 43)).then(accept(0, 3, 43)).expect(view.attempts[0].status == "review" and safety)
     .then(reject(0, 3)).expect(view.attempts[0].status == "review" and safety)
     .then(accept(0, 4, 43)).expect(view.attempts[0].status == "accepted" and view.attempts[0].sha == 43 and safety)

@@ -205,7 +205,7 @@ const claimStep = (ref: Reference, taskId: TaskId, index: number): Step => {
   };
 };
 
-/** Accept as of the latest revision, the Claim's own revision, or just before the Claim. */
+/** Accept as of the latest revision, the Claim's own, or just before it: refused only after an amendment. */
 const acceptStep = (
   ref: Reference,
   attempt: ReturnType<typeof latest>,
@@ -224,7 +224,7 @@ const acceptStep = (
       action: ReviewAction.cases.Accept.make({ mergedHead: attempt?.head ?? "head", receipts: [] }),
     }),
     context: ctx(),
-    allowed: mutable && attempt?.state === "review" && seen !== 2,
+    allowed: mutable && attempt?.state === "review" && (seen !== 2 || attempt.amended === false),
   };
 };
 
