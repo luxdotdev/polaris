@@ -2,7 +2,8 @@
  * A Reviewer whose Harness couldn't run (ENG-758): its sandbox didn't start, or its binary isn't
  * installed. The Risk Summary's agent layer fails with why, never "Reviewed".
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { forgetHostRewrites } from "../git/review/testing.ts";
 import type { Workspace } from "@polaris/protocol";
 import { Effect } from "effect";
 import { probeClaudeSandbox, unsandboxedReviewerNote } from "../harness/claude/sandbox.ts";
@@ -21,6 +22,8 @@ import {
   subject,
   summaryWhen,
 } from "./testing.ts";
+
+afterAll(forgetHostRewrites);
 
 afterEach(cleanupReviewerTests);
 

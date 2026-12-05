@@ -98,14 +98,23 @@ export type Pair = readonly [string, string];
 const driverOverride = ({ key, value }: Entry): ReadonlyArray<Pair> =>
   DRIVER.test(key) && !KNOWN_DRIVERS.has(value) ? [[key, ""]] : [];
 
-/** The repository's ssh command replaced by the Host's (or plain `ssh`). */
-const sshOverride = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> => {
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** `word` as one sh word: git runs `core.sshCommand` through the shell. */
+export const shellQuote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The repository's ssh command replaced by the Host's: its `core.sshCommand`, else its `GIT_SSH`
+ * (which any `core.sshCommand` beats), else plain `ssh`. `GIT_SSH_COMMAND` beats them all.
+ */
+const sshOverride = (entries: ReadonlyArray<Entry>, base: Env): ReadonlyArray<Pair> => {
   const ssh = entries.filter((e) => e.key === "core.sshcommand");
 
   if (!ssh.some((e) => REPOSITORY_SCOPES.has(e.scope))) return [];
-  const host = ssh.filter((e) => !REPOSITORY_SCOPES.has(e.scope)).at(-1);
+  const host = ssh.filter((e) => !REPOSITORY_SCOPES.has(e.scope)).at(-1)?.value;
+  const program = base.GIT_SSH === undefined || base.GIT_SSH === "" ? null : base.GIT_SSH;
 
-  return [["core.sshCommand", host?.value ?? "ssh"]];
+  return [["core.sshCommand", host ?? (program === null ? "ssh" : shellQuote(program))]];
 };
 
 /** An empty helper resets git's list; then the Host's own helpers again, in order. */
@@ -119,9 +128,12 @@ const credentialOverride = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> 
 };
 
 /** What overrides the commands the repository's own (local or worktree) config names. */
-export const repositoryOverrides = (entries: ReadonlyArray<Entry>): ReadonlyArray<Pair> => [
+export const repositoryOverrides = (
+  entries: ReadonlyArray<Entry>,
+  base: Env = {}
+): ReadonlyArray<Pair> => [
   ...entries.filter((e) => REPOSITORY_SCOPES.has(e.scope)).flatMap(driverOverride),
-  ...sshOverride(entries),
+  ...sshOverride(entries, base),
   ...credentialOverride(entries),
 ];
 
