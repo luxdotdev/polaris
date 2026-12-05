@@ -5,7 +5,7 @@
  */
 import { existsSync, type FSWatcher, watch as fsWatch, readdirSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Cause, Effect, Layer, Queue, Stream } from "effect";
 import { ServiceError, type WorktreeInfo, WorktreeTracker } from "../services.ts";
 import { gitText, HOOKS_OFF, runGitRaw } from "./git.ts";
@@ -101,7 +101,10 @@ const canonical = (path: string): string => {
     // The native call also expands Windows 8.3 names (RUNNER~1), which git never prints.
     return realpathSync.native(path);
   } catch {
-    return resolve(path);
+    // A deleted worktree: canonicalize its nearest existing ancestor (macOS /tmp is /private/tmp).
+    const parent = dirname(path);
+
+    return parent === path ? resolve(path) : join(canonical(parent), basename(path));
   }
 };
 
@@ -158,7 +161,8 @@ export const createWorktree = async (options: CreateWorktreeOptions): Promise<Wo
  * Removes a worktree. Its branch is kept unless `deleteBranchIfMerged` and the
  * branch is merged into the main worktree's HEAD; an unmerged branch is never
  * deleted (`git branch -d`, never `-D`). A dirty worktree is not removed
- * (no `--force`): git's error is returned instead.
+ * (no `--force`): git's error is returned instead. A worktree whose directory is
+ * already gone counts as removed, whether git still lists it or has pruned it.
  */
 export const removeWorktree = async (options: {
   readonly repoPath: string;
@@ -168,6 +172,9 @@ export const removeWorktree = async (options: {
   const { repoPath, path, deleteBranchIfMerged } = options;
   const worktrees = await listWorktrees(repoPath);
   const target = worktrees.find((w) => samePath(w.path, resolve(repoPath, path)));
+
+  // Deleted and pruned before Archive: already gone, which is what removal wants.
+  if (target === undefined && !existsSync(resolve(repoPath, path))) return { branchDeleted: false };
 
   if (target === undefined) throw new Error(`not a worktree of ${repoPath}: ${path}`);
 
