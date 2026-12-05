@@ -1,6 +1,13 @@
 import "../../../test/dom.testing.ts";
 import * as P from "@polaris/protocol";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  waitForElementToBeRemoved,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { createStore } from "zustand/vanilla";
@@ -163,7 +170,8 @@ test("Trust sets it on the Daemon at the read revision, then the banner goes", a
   await waitFor(() => expect(banner(view)).not.toBeNull());
   fireEvent.click(view.getByRole("button", { name: "Trust" }));
 
-  await waitFor(() => expect(banner(view)).toBeNull());
+  // A failing expect on a live element prints the whole DOM, seconds per retry in a full run.
+  await waitForElementToBeRemoved(() => banner(view));
   const set = calls.find((c) => c.method === "languages.trust.set");
   expect(set?.input).toMatchObject({ hostKey: "local", trusted: true, expectedRevision: 3 });
   expect(decisions.polaris).toBe("trusted");
