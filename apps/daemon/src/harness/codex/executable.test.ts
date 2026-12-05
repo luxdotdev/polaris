@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
@@ -63,6 +70,31 @@ describe("the app-server's binary", () => {
     expect(executableOf(40, proc)).toBe(vendored);
   });
 
+  posixLinks("is Homebrew's Codex, named for its target", () => {
+    const proc = fakeProc();
+    const cask = "/opt/homebrew/Caskroom/codex/0.172.0/codex-aarch64-apple-darwin";
+    entry(proc, 40, cask, ["codex", "app-server"], [41]);
+    entry(proc, 41, "/opt/homebrew/Caskroom/codex/0.172.0/codex-code-mode-host", ["app-server"]);
+
+    expect(executableOf(40, proc)).toBe(cask);
+  });
+
+  posixLinks("stays Codex's own when a command it runs carries `app-server`", () => {
+    const proc = fakeProc();
+    entry(proc, 40, NATIVE, ["codex", "app-server", "--listen", "unix:///s"], [41]);
+    entry(proc, 41, "/usr/bin/bash", ["sh", "-c", "sleep 30", "app-server"]);
+
+    expect(executableOf(40, proc)).toBe(NATIVE);
+  });
+
+  posixLinks("is unknown when a launcher's only `app-server` child is not Codex", () => {
+    const proc = fakeProc();
+    entry(proc, 40, "/usr/bin/node", ["node", "/usr/bin/codex", "app-server"], [41]);
+    entry(proc, 41, "/usr/bin/bash", ["sh", "-c", "sleep 30", "app-server"]);
+
+    expect(executableOf(40, proc)).toBeNull();
+  });
+
   test("is unknown when the process is gone", () => {
     expect(executableOf(40, fakeProc())).toBeNull();
   });
@@ -86,37 +118,69 @@ const recorded = (argv: ReadonlyArray<string>) => {
     })
   );
 
-  return { stateFile, kill: () => child.kill("SIGKILL") };
+  const kill = () => {
+    Bun.spawnSync(["/usr/bin/pkill", "-KILL", "-P", String(child.pid)]);
+    child.kill("SIGKILL");
+  };
+
+  return { stateFile, pid: child.pid, kill };
 };
 
-/** Polls until the tree has started its children: `ps` sees them only once they exec. */
-const settled = async (read: () => string | null, expected: string) => {
-  for (let tries = 0; tries < 50 && read() !== expected; tries += 1) await Bun.sleep(20);
+/** A copy of a system binary named `codex`, standing in for Codex's own; macOS kills it unsigned. */
+const codexCopy = (of: string) => {
+  const dir = realpathSync(fakeProc());
+  const copy = join(dir, "codex");
+  copyFileSync(of, copy);
+  chmodSync(copy, 0o755);
+  Bun.spawnSync(["/usr/bin/codesign", "-f", "-s", "-", copy], { stderr: "ignore" });
 
-  return read();
+  return copy;
+};
+
+/** Polls until `ps` sees an `app-server` child of `pid`: children appear only once they exec. */
+const childStarted = async (pid: number) => {
+  const started = () =>
+    Bun.spawnSync(["/bin/ps", "-A", "-o", "ppid=,args="])
+      .stdout.toString()
+      .split("\n")
+      .some((line) => line.trim().startsWith(`${pid} `) && line.includes("app-server"));
+
+  for (let tries = 0; tries < 100 && !started(); tries += 1) await Bun.sleep(20);
 };
 
 // ENG-1163: on macOS Codex's fs helper re-runs its own binary under Seatbelt; unreadable, every thread failed.
 describe("the app-server's binary on macOS", () => {
-  onMac("is the recorded process's own binary", async () => {
-    const server = recorded(["/bin/sleep", "30"]);
+  onMac("is the recorded process's own when it is Codex", () => {
+    const codex = codexCopy("/bin/sleep");
+    const server = recorded([codex, "30"]);
 
     try {
-      expect(
-        await settled(() => appServerExecutable(server.stateFile, "darwin"), "/bin/sleep")
-      ).toBe("/bin/sleep");
+      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
     } finally {
       server.kill();
     }
   });
 
-  onMac("is the app-server child a launcher starts, not the launcher", async () => {
-    const server = recorded(["/bin/zsh", "-c", "(exec -a app-server /bin/sleep 30) & wait"]);
+  onMac("is the Codex child a launcher starts, not the launcher", async () => {
+    const codex = codexCopy("/bin/sleep");
+    const server = recorded(["/bin/zsh", "-c", `(exec -a app-server ${codex} 30) & wait`]);
 
     try {
-      expect(
-        await settled(() => appServerExecutable(server.stateFile, "darwin"), "/bin/sleep")
-      ).toBe("/bin/sleep");
+      await childStarted(server.pid);
+      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
+    } finally {
+      server.kill();
+    }
+  });
+
+  // A decoy: a command a thread runs, its arguments naming `app-server`, must never be granted.
+  onMac("stays Codex's own when a command it runs carries `app-server`", async () => {
+    const codex = codexCopy("/bin/zsh");
+    const server = recorded([codex, "-c", "(exec -a app-server /bin/sleep 30) & wait"]);
+
+    try {
+      await childStarted(server.pid);
+      expect(appServerExecutable(server.stateFile, "darwin")).toBe(codex);
     } finally {
       server.kill();
     }

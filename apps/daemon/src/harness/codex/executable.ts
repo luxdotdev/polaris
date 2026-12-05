@@ -4,7 +4,7 @@
  * read-only thread must be able to read it. See docs/adr/0055-the-reviewer-reads-only-its-checkout.md.
  */
 import { readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { childEnv } from "../../service/childEnv.ts";
 import { readAppServerState } from "./AppServer.ts";
 
@@ -77,16 +77,31 @@ const darwinTable = (): ProcessTable => {
   };
 };
 
-/** The binary `pid` runs, following launchers down to the `app-server` child they start. */
-const executableIn = (table: ProcessTable, pid: number): string | null => {
-  const child = table.childrenOf(pid).find((candidate) => table.isAppServer(candidate));
+/** Codex's own binary: `codex`, or Homebrew's `codex-<target triple>`; no launcher or shell. */
+const CODEX_BINARY = /^codex(-[a-z0-9_]+-(apple-darwin|unknown-linux-(gnu|musl)))?$/;
 
-  return child === undefined ? table.binaryOf(pid) : executableIn(table, child);
+const isCodex = (binary: string) => CODEX_BINARY.test(basename(binary));
+
+/**
+ * The Codex binary `pid` runs: its own when it is Codex, else the `app-server` child its
+ * launcher started that is Codex. Anything else (a shell a thread runs) is never granted.
+ */
+const executableIn = (table: ProcessTable, pid: number): string | null => {
+  const own = table.binaryOf(pid);
+
+  if (own !== null && isCodex(own)) return own;
+
+  const binaries = table
+    .childrenOf(pid)
+    .filter((child) => table.isAppServer(child))
+    .map((child) => table.binaryOf(child));
+
+  return binaries.find((binary): binary is string => binary !== null && isCodex(binary)) ?? null;
 };
 
 /**
- * The real path of the binary `pid` runs, following launchers down: an npm install starts the
- * native `codex` as a child of `node`, with the same `app-server` arguments. Linux's `/proc`.
+ * The real path of the Codex binary `pid` runs: an npm install starts the native `codex` as a
+ * child of `node`, with the same `app-server` arguments. Linux's `/proc`.
  */
 export const executableOf = (pid: number, proc = "/proc"): string | null =>
   executableIn(procTable(proc), pid);
