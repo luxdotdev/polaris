@@ -1,0 +1,27 @@
+Polaris needs no account, and your code, prompts and agent output stay on your own machines. This page lists everything that leaves them for a service that lux.dev runs, and how to turn it off. Last updated December 4, 2026.
+
+## The Desktop App and the daemon
+
+- **Update checks.** The Desktop App asks this site whether a newer version exists. Each check sends the installed version, the architecture, the macOS version and a random install ID. The app makes the install ID on first launch; it is not tied to an account, a host or a workspace. The site records the country of the request, then drops the IP address. To stop the checks and the install ID, turn off **Check for updates automatically** in Settings → About.
+- **Daemon downloads.** When a host installs or upgrades its daemon, it downloads the daemon through this site from GitHub Releases. The request carries the versions, the platform and, when the Desktop App asks, its install ID.
+- **Agents and harnesses.** Claude Code, Codex and the other harnesses talk to their own providers directly, under those providers' terms. Polaris never holds a provider's credentials.
+- **GitHub.** When you add a GitHub account for pull requests and review, its token stays on your Mac and goes only to GitHub.
+
+## The Mobile App and the Polaris Relay
+
+A linked phone reaches your hosts through the Polaris Relay. The traffic is end-to-end encrypted: the relay sees relay addresses, message sizes and, for a notification, the phone's push token, but not your prompts, replies or files. Notifications are sealed so that only your phone can open them, and they reach the phone through Apple's push service. The relay is off for each host until you turn it on. See [Link your phone](/docs/mobile-link) for the full list.
+
+## This site
+
+- **Analytics.** The site uses Vercel Web Analytics and Speed Insights, which count page views and measure page speed without cookies. Downloads are counted with the browser's User-Agent only.
+- **Request logs.** Each download and update request writes one log event (to Axiom) with the route, the outcome, the versions and the country. It never includes an IP address or a cookie.
+- **The download email.** When you ask for the download link by email, the site checks the address with Amazon SES and sends one email. It does not store the address. To limit abuse it keeps keyed hashes of the address and the network for at most 15 minutes.
+- **Bot protection.** Vercel BotID checks the email form for bots, using signals from the browser.
+
+## What lux.dev does not do
+
+lux.dev does not sell data, show ads, or share data with anyone except the services named above. They process it only to provide that service.
+
+## Questions
+
+Write to [security@lux.dev](mailto:security@lux.dev), or see [Contact](/contact). If this page changes, the date above changes with it, and the history is in the [site's source](https://github.com/luxdotdev/polaris/commits/main/apps/site/content/pages/privacy.mdx).

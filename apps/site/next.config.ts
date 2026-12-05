@@ -2,6 +2,7 @@ import { join } from "node:path";
 import createMDX from "@next/mdx";
 import { withBotId } from "botid/next/config";
 import type { NextConfig } from "next";
+import { apiCatalogLink } from "./lib/agents/api-catalog";
 
 // The monorepo root: @polaris/ui's styles and design/assets live outside apps/site.
 const root = join(import.meta.dirname, "../..");
@@ -23,19 +24,35 @@ const config: NextConfig = {
       { source: "/index.md", destination: "/md" },
       { source: "/docs.md", destination: "/md/docs" },
       { source: "/docs/:slug([a-z0-9-]+)\\.md", destination: "/md/docs/:slug" },
+      { source: "/:page(about|contact|privacy)\\.md", destination: "/md/pages/:page" },
       { source: "/", has: wantsMarkdown, destination: "/md" },
       { source: "/docs", has: wantsMarkdown, destination: "/md/docs" },
       { source: "/docs/:slug([a-z0-9-]+)", has: wantsMarkdown, destination: "/md/docs/:slug" },
+      {
+        source: "/:page(about|contact|privacy)",
+        has: wantsMarkdown,
+        destination: "/md/pages/:page",
+      },
+      { source: "/download/:os(mac|windows)", has: wantsMarkdown, destination: "/md/download/:os" },
     ],
     afterFiles: [],
     fallback: [{ source: "/:path*", has: wantsMarkdown, destination: "/md/not-found" }],
   }),
   // The HTML at these URLs depends on Accept too, so shared caches must key on it.
-  headers: async () =>
-    ["/", "/docs", "/docs/:slug"].map((source) => ({
+  headers: async () => [
+    ...[
+      "/",
+      "/docs",
+      "/docs/:slug",
+      "/:page(about|contact|privacy)",
+      "/download/:os(mac|windows)",
+    ].map((source) => ({
       source,
       headers: [{ key: "Vary", value: "Accept" }],
     })),
+    // RFC 9727: any response may point at the API catalog.
+    { source: "/", headers: [{ key: "Link", value: apiCatalogLink }] },
+  ],
 };
 
 // The docs are MDX (content/docs); Turbopack takes remark plugins by name.

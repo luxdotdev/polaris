@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { apiError, invalidVersion } from "../../../../lib/api-error";
 import { trackAfter, type AnalyticsOptions } from "../../../../lib/analytics";
 import { withWideEvent } from "../../../../lib/log";
 import { INSTALL_ID_HEADER } from "../../update/_lib/telemetry.ts";
@@ -59,7 +60,8 @@ function targetFields(platform: DaemonPlatform) {
   return { platform, os: os!, arch: arch!, libc: os === "linux" ? (libc ?? "gnu") : null };
 }
 
-const notFound = (error: string) => Response.json({ error }, { status: 404, headers });
+const notFound = (code: string, error: string, fix: string) =>
+  apiError({ status: 404, code, error, fix });
 
 export function createDaemonRoutes(deps: Dependencies = {}) {
   return {
@@ -80,16 +82,17 @@ export function createDaemonRoutes(deps: Dependencies = {}) {
         if (!valid) {
           event.rejection = "invalid_version";
 
-          return Response.json(
-            { error: "Use a valid semantic version." },
-            { status: 400, headers }
-          );
+          return invalidVersion();
         }
 
         if (!isDaemonPlatform(params.platform)) {
           event.rejection = "unknown_platform";
 
-          return notFound(`Daemons are published for ${DAEMON_PLATFORMS.join(", ")}.`);
+          return notFound(
+            "unknown_platform",
+            `Daemons are published for ${DAEMON_PLATFORMS.join(", ")}.`,
+            "Use one of those platforms in the path."
+          );
         }
 
         const target = targetFields(params.platform);
@@ -99,7 +102,11 @@ export function createDaemonRoutes(deps: Dependencies = {}) {
         if (/-dev\./.test(params.version) || params.version.includes("+")) {
           event.rejection = "unreleased_version";
 
-          return notFound("Development builds are not published.");
+          return notFound(
+            "unreleased_version",
+            "Development builds are not published.",
+            "Ask for a released version; the releases are listed at https://github.com/luxdotdev/polaris/releases."
+          );
         }
 
         trackAfter(
