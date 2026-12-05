@@ -179,6 +179,10 @@ _Avoid_: Thread, provenance, authoring session, trace (that is a Trace's)
 **Fork**:
 A new Agent Session started from a checkpoint of another, linked to its parent; the way to switch Harness or retry differently.
 
+**Aside**:
+A side conversation about one Agent Session, started with `/btw`: the user's questions are answered from that session's conversation, without tools, without interrupting its Turn and without entering its conversation unless the user brings it in.
+_Avoid_: Fork (that is a new Agent Session), btw (that is the Slash Command), side chat, thread
+
 **Celestial**:
 The celestial body that identifies one Agent Session, drawn in its Harness's hue and fixed for the session's life: a planet for most sessions, a star for a Constellation's Lead, a moon of its parent's for a Subagent. A Fork gets its own; no two active sessions in a Workspace share one.
 _Avoid_: Avatar, icon, asterism, sigil
