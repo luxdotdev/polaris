@@ -3,13 +3,20 @@
  * `IMPORT_LIMITS.bytes`, opened without following a symlink at its name. An agent's files are
  * opened descriptor by descriptor beneath one of its roots, so no symlink is followed below it.
  */
-import { closeSync, constants, fstatSync, openSync, read } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, read } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect, Schema } from "effect";
 import { IMPORT_LIMITS, importRefused } from "./report.ts";
 
-const FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+/** Windows has no `O_NOFOLLOW` (nor `O_NONBLOCK`): there `openAnywhere` checks the name itself. */
+const OPEN: Partial<typeof constants> = constants;
+
+const NO_FOLLOW = OPEN.O_NOFOLLOW;
+
+const FLAGS = constants.O_RDONLY | (NO_FOLLOW ?? 0) | (OPEN.O_NONBLOCK ?? 0);
+
+const WINDOWS = process.platform === "win32";
 
 const MiB = 1024 * 1024;
 
@@ -80,11 +87,31 @@ interface Opened {
 /** How a file is opened: the user's at any path, an agent's beneath its anchors. */
 type Opener = (path: string) => Opened;
 
-const openAnywhere: Opener = (path) => {
+/** Refuses a symlink at the name, and a file swapped for another between the check and the open. */
+export const openChecked = (path: string) => {
+  const named = lstatSync(path);
+
+  if (named.isSymbolicLink()) throw new Unreadable(`${basename(path)} is a symlink`);
   const fd = openSync(path, FLAGS);
+  const opened = fstatSync(fd);
+
+  if (opened.ino !== named.ino || opened.dev !== named.dev) {
+    closeSync(fd);
+    throw new Unreadable(`${basename(path)} changed while it was read`);
+  }
+
+  return fd;
+};
+
+const openAnywhere: Opener = (path) => {
+  const fd = NO_FOLLOW === undefined ? openChecked(path) : openSync(path, FLAGS);
 
   return { fd, close: () => closeSync(fd) };
 };
+
+/** Agent imports need `openat` beneath a held root, which Windows Hosts lack (ENG-1118). */
+export const AGENT_ON_WINDOWS =
+  "an agent can't import on a Windows host yet; the user can import it from the Desktop App";
 
 const OUTSIDE = "is outside this session's workspace and the Codex Security scans";
 
@@ -268,6 +295,8 @@ export interface ImportPath {
 /** How `roots` are read beneath: an agent's anchored roots, or anywhere for the user. */
 const openerFor = async (roots: ReadonlyArray<string> | null, absolute: string) => {
   if (roots === null) return openAnywhere;
+
+  if (WINDOWS) throw new Unreadable(AGENT_ON_WINDOWS);
   const anchors = (await Promise.all(roots.map(anchorOf))).flatMap((a) => a ?? []);
 
   if (placeOf(anchors, absolute) === null) throw new Unreadable(`it ${OUTSIDE}`);
