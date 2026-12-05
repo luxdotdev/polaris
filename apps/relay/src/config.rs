@@ -18,8 +18,10 @@ pub struct PushConfig {
 pub struct Config {
     pub port: u16,
     pub hostname: String,
-    /// Read the client's address from the first `X-Forwarded-For` hop.
+    /// Read the client's address from `client_ip_header`, which the proxy in front sets.
     pub trust_proxy: bool,
+    /// The header, lowercase, whose last hop is the client's address behind a trusted proxy.
+    pub client_ip_header: String,
     pub gate: GateLimits,
     pub max_peers: usize,
     pub messages_per_second: u32,
@@ -48,6 +50,7 @@ impl Default for Config {
             port: 8080,
             hostname: "0.0.0.0".into(),
             trust_proxy: false,
+            client_ip_header: "x-real-ip".into(),
             gate: GateLimits {
                 max_connections: 10_000,
                 max_connections_per_ip: 32,
@@ -71,6 +74,21 @@ impl Default for Config {
             workers: None,
         }
     }
+}
+
+impl Config {
+    /// The header the client's address is read from, or none when the proxy is not trusted.
+    pub fn client_ip_header(&self) -> Option<&str> {
+        self.trust_proxy.then_some(self.client_ip_header.as_str())
+    }
+}
+
+/// Whether `name` is an HTTP field name (RFC 9110's token).
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
 /// Reads variables; an empty value counts as unset, as it does for the TypeScript relay.
@@ -120,6 +138,16 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
         }
     }
 
+    fn client_ip_header(&self, fallback: String) -> Result<String, String> {
+        match self.get("POLARIS_RELAY_CLIENT_IP_HEADER") {
+            None => Ok(fallback),
+            Some(name) if is_header_name(name.trim()) => Ok(name.trim().to_ascii_lowercase()),
+            Some(other) => Err(format!(
+                "POLARIS_RELAY_CLIENT_IP_HEADER: expected a header name, got {other:?}"
+            )),
+        }
+    }
+
     pub fn config(&self) -> Result<Config, String> {
         let d = Config::default();
 
@@ -127,6 +155,7 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
             port: self.parsed("PORT", d.port)?,
             hostname: self.get("POLARIS_RELAY_HOSTNAME").unwrap_or(d.hostname),
             trust_proxy: self.boolean("POLARIS_RELAY_TRUST_PROXY", d.trust_proxy)?,
+            client_ip_header: self.client_ip_header(d.client_ip_header)?,
             gate: GateLimits {
                 max_connections: self
                     .parsed("POLARIS_RELAY_MAX_CONNECTIONS", d.gate.max_connections)?,
@@ -200,6 +229,8 @@ mod tests {
         assert_eq!((c.auth_timeout_ms, c.idle_timeout_seconds), (10_000, 60));
         assert_eq!(c.backpressure_limit_bytes, 16 * 1024 * 1024);
         assert!(c.push.is_none());
+        // Railway's edge sets X-Real-IP; it is only read once the proxy is trusted.
+        assert_eq!((c.client_ip_header.as_str(), c.client_ip_header()), ("x-real-ip", None));
     }
 
     #[test]
@@ -209,8 +240,11 @@ mod tests {
             ("POLARIS_RELAY_TRUST_PROXY", "yes"),
             ("POLARIS_RELAY_MAX_PEERS", "4"),
             ("POLARIS_RELAY_HOSTNAME", ""),
+            ("POLARIS_RELAY_CLIENT_IP_HEADER", " X-Forwarded-For "),
         ])
         .unwrap();
+
+        assert_eq!(c.client_ip_header(), Some("x-forwarded-for"));
 
         assert_eq!(
             (c.port, c.trust_proxy, c.max_peers, c.hostname.as_str()),
@@ -222,6 +256,7 @@ mod tests {
     fn a_value_that_is_not_what_its_variable_holds_stops_the_relay() {
         assert!(config(&[("POLARIS_RELAY_MAX_PEERS", "many")]).is_err());
         assert!(config(&[("POLARIS_RELAY_TRUST_PROXY", "maybe")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_CLIENT_IP_HEADER", "X-Real-IP: 1")]).is_err());
         assert!(config(&[("PORT", "70000")]).is_err());
         assert!(config(&[("POLARIS_RELAY_GATEWAY_ADDRESSES", "gateway.lux.dev")]).is_err());
     }
