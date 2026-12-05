@@ -55,7 +55,7 @@ export interface HarnessChipProps {
     readonly onPick: (option: HarnessOption) => void;
     readonly verb: (option: HarnessOption) => string;
     /** Leaves out Harnesses this surface can't run (the inline editor's are Claude Code and Codex). */
-    readonly can?: (option: HarnessOption) => boolean;
+    readonly can?: ((option: HarnessOption) => boolean) | undefined;
   };
   /** Controls the card, so `/model` in the composer can open it; uncontrolled when unset. */
   readonly open?: boolean;

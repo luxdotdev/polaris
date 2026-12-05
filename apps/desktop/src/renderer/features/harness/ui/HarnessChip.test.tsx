@@ -65,20 +65,20 @@ interface Mount {
   /** Mounts the Harness switch with these Harnesses ready on the Host. */
   readonly switchable?: {
     readonly ready: ReadonlyArray<HarnessKind>;
-    readonly can?: (option: HarnessOption) => boolean;
+    readonly can?: ((option: HarnessOption) => boolean) | undefined;
   };
 }
 
 const ready = (harness: HarnessKind) => ({
   harness,
-  status: "ready",
+  status: "ready" as const,
   version: "1.5.21",
   minVersion: "1.0.0",
   signInKind: null,
   olderThanTested: null,
   detail: null,
   signInArgv: null,
-  permissionModes: ["supervised"],
+  permissionModes: ["supervised" as const],
 });
 
 /** The picker on a fresh Host (the Models listing is cached per Host), its card open. */
@@ -113,7 +113,7 @@ const mount = async ({
     });
 
   const view = hostView(hostKey);
-  const capabilities = switchable === undefined ? [] : ["harness.availability"];
+  const capabilities = switchable === undefined ? [] : (["harness.availability"] as const);
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -143,11 +143,15 @@ const mount = async ({
           effort={null}
           fastAvailable={fastAvailable}
           onModel={(choice) => picked.push(choice)}
-          harnesses={
-            switchable === undefined
-              ? undefined
-              : { onPick: () => undefined, verb: (o) => `Use ${o.name}`, can: switchable.can }
-          }
+          {...(switchable === undefined
+            ? {}
+            : {
+                harnesses: {
+                  onPick: () => undefined,
+                  verb: (o: HarnessOption) => `Use ${o.name}`,
+                  can: switchable.can,
+                },
+              })}
         />
       </TooltipProvider>
     </AppProvider>
