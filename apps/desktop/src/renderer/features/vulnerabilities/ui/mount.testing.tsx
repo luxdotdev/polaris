@@ -6,6 +6,9 @@ import { cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
+import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { UNKNOWN_ACCESS } from "../../harness/model/security.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
@@ -53,6 +56,7 @@ export const installVulnerabilitiesLayout = () => {
   afterEach(() => {
     cleanup();
     resetViews();
+    standInBridge(null);
   });
 };
 
@@ -62,6 +66,22 @@ export const mount = (
   state: (s: AppState) => AppState = (s) => s
 ) => {
   const store = createStore<AppState>(() => state(vulnerabilitiesAppState()));
+
+  // The sweep form's Harness picker asks the Host for its Models.
+  installFakeBridge().answer("harness.models", ({ harness }) => ({
+    ok: true,
+    value: {
+      harness,
+      models: [],
+      switchesModel: true,
+      backgroundsCommands: false,
+      runsShellCommands: false,
+      steersAttachments: false,
+      stopsSubagents: false,
+      access: UNKNOWN_ACCESS,
+      fetchedAt: "2026-12-04T00:00:00.000Z",
+    },
+  }));
 
   const connection: Connection = {
     store,

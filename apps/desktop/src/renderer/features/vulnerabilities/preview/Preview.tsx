@@ -4,13 +4,16 @@
  * disputed Critical, `v2` the proposed dismissal, `v3` the Sweeps tab on S2, `v4` the Fixed
  * list on V-2, `v5` a Workspace with no sweeps yet (Paper V1–V5).
  */
-import { SweepId, VulnerabilityId } from "@polaris/protocol";
+import { HARNESS_CATALOGUE, SweepId, VulnerabilityId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import { App } from "../../../app/App.tsx";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import type { AppState, Connection } from "../../../store/store.ts";
 import { createRoot } from "react-dom/client";
+import type { PolarisApi, RequestInput, RequestMethod } from "../../../../shared/api.ts";
+import { standInBridge } from "../../bridge.ts";
+import { securityModels } from "../../session/preview/securityScene.ts";
 import { VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { DEFAULT_FACETS } from "../model/facets.ts";
 import { focusVulnerability, linkProblemStore, updateView } from "../model/store.ts";
@@ -41,6 +44,49 @@ const SCENES = {
       },
     }),
 };
+
+/** The sweep form's Harness picker: every Harness ready, CVP and Daybreak granted (Mythos listed). */
+const harnessAnswer = (method: RequestMethod, input: RequestInput<RequestMethod>) => {
+  if (method === "harness.availability")
+    return {
+      harnesses: HARNESS_CATALOGUE.map((entry) => ({
+        harness: entry.kind,
+        status: "ready",
+        version: entry.minVersion,
+        minVersion: entry.minVersion,
+        signInKind: null,
+        detail: null,
+        signInArgv: [...entry.setup.signInCommand],
+        permissionModes: ["plan", "supervised", "auto-edits", "auto", "full-access"],
+      })),
+      checkedAt: "2026-12-01T00:00:00.000Z",
+    };
+
+  if (method !== "harness.models") return undefined;
+  const harness = "harness" in input && input.harness === "codex" ? "codex" : "claude";
+
+  return {
+    harness,
+    ...securityModels("security", harness),
+    switchesModel: true,
+    backgroundsCommands: true,
+    fetchedAt: "",
+  };
+};
+
+const harnessBridge = (): PolarisApi => ({
+  ...window.polaris,
+  request: (method, input) => {
+    const value = harnessAnswer(method, input);
+
+    // SAFETY: the fixture answers match the RequestOutputs of the two Harness methods.
+    return (
+      value === undefined
+        ? window.polaris.request(method, input)
+        : Promise.resolve({ ok: true, value })
+    ) as never;
+  },
+});
 
 const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
 
@@ -74,6 +120,7 @@ export const mountVulnerabilitiesPreview = (
 
   navigation.actions.selectWorkspace(at);
   navigation.actions.setMode("vulnerabilities");
+  standInBridge(harnessBridge());
   (isScene(scene) ? SCENES[scene] : SCENES.v1)();
 
   const commands = createCommandRegistry({ platform: "mac" });

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { vulnerabilitiesAppState, HOST } from "../preview/appState.ts";
 import { fixtureSweeps, PARCELBOX } from "../preview/records.ts";
-import { defaultRunner, runnerChoices } from "./start.ts";
+import { defaultRunner, runnerChoices, sweepRunner } from "./start.ts";
 
 const sessions = () =>
   [...(vulnerabilitiesAppState().hostModels[HOST]?.sessions.values() ?? [])].map((e) => e.session);
@@ -28,4 +28,48 @@ test("the Reviewer's sessions in a Review Checkout never start a sweep", () => {
   expect(runnerChoices(all, PARCELBOX, new Set([checkout])).map((c) => c.key)).toEqual([
     "claude · opus-5.5",
   ]);
+});
+
+const runnerInput = () => ({
+  choices: runnerChoices(sessions(), PARCELBOX, new Set()),
+  sweeps: fixtureSweeps(Date.now()),
+  picked: null,
+  models: {},
+  saved: {},
+  fallback: null,
+});
+
+test("a sweep can run on any model the host offers, not only ones this workspace's sessions use", () => {
+  const mythos = { model: "mythos-5.2", effort: "high" };
+  const runner = sweepRunner({ ...runnerInput(), picked: "claude", models: { claude: mythos } });
+
+  expect(runner?.harness).toBe("claude");
+  expect(runner?.model).toEqual(mythos);
+  // It still copies the newest claude session's permission mode.
+  expect(runner?.template?.harness).toBe("claude");
+});
+
+test("a harness with no session here starts on its saved model, with no session to copy", () => {
+  const saved = { model: "gemini-4-neon", effort: null };
+
+  const runner = sweepRunner({
+    ...runnerInput(),
+    picked: "antigravity",
+    saved: { antigravity: saved },
+  });
+
+  expect(runner).toEqual({ harness: "antigravity", model: saved, template: null });
+});
+
+test("with nothing picked, a sweep defaults to the runner other than the last sweep's, on its model", () => {
+  const runner = sweepRunner(runnerInput());
+
+  expect(runner?.harness).toBe("codex");
+  expect(runner?.model?.model).toBe("gpt-6.1");
+});
+
+test("a workspace with no sessions yet sweeps on the host's default harness", () => {
+  const runner = sweepRunner({ ...runnerInput(), choices: [], fallback: "codex" });
+
+  expect(runner).toEqual({ harness: "codex", model: null, template: null });
 });
