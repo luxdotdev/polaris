@@ -3,7 +3,7 @@
  * exact buffer it sent, then a proposal (with changes), an answer (no changes), a failure, or
  * stale when the buffer moved on before the proposal could apply.
  */
-import type { InlineRequest } from "@polaris/protocol";
+import type { HarnessKind, InlineRequest } from "@polaris/protocol";
 import {
   changesLabel,
   checkedReplacements,
@@ -22,6 +22,9 @@ export const isInlineHarness = (kind: string): kind is InlineHarness =>
 
 /** What `inline.propose` is sent: the exact buffer, the selection as UTF-16 offsets into it. */
 export type { InlineRequest };
+
+/** The card's exchange for "Open as agent session", in any Harness, inline-capable or not. */
+export type SessionSource = Omit<InlineRequest, "harness"> & { readonly harness: HarnessKind };
 
 export type CardPhase =
   | { readonly kind: "draft" }
@@ -45,7 +48,8 @@ export type CardPhase =
 
 export interface CardSession {
   readonly prompt: string;
-  readonly harness: InlineHarness;
+  /** Any ready Harness; only `INLINE_HARNESSES` edit inline, the rest open as a session. */
+  readonly harness: HarnessKind;
   readonly model: string | null;
   readonly effort: string | null;
   readonly phase: CardPhase;

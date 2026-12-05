@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { hasCapability, useHost } from "../../session/hooks.ts";
-import { closeInlineCard, openInlineCard } from "../actions.ts";
+import { cardSource, closeInlineCard, openInlineCard } from "../actions.ts";
 import { cardHosts, layers, type ViewLayer } from "../cm/index.ts";
 import { openAsSession } from "../data/openAsSession.ts";
 import type { CardSession } from "../model/card.ts";
@@ -52,7 +52,7 @@ const CardPortal = ({ layer, host }: { readonly layer: ViewLayer; readonly host:
 
   const onOpenAsSession = (session: CardSession) => {
     const { phase } = session;
-    const request = phase.kind === "draft" ? null : phase.request;
+    const request = phase.kind === "draft" ? cardSource(view, card.id) : phase.request;
 
     if (request === null) return;
     const patch = phase.kind === "proposed" ? phase.patch : null;

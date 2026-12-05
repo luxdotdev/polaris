@@ -54,8 +54,6 @@ export interface HarnessChipProps {
   readonly harnesses?: {
     readonly onPick: (option: HarnessOption) => void;
     readonly verb: (option: HarnessOption) => string;
-    /** Leaves out Harnesses this surface can't run (the inline editor's are Claude Code and Codex). */
-    readonly can?: ((option: HarnessOption) => boolean) | undefined;
   };
   /** Controls the card, so `/model` in the composer can open it; uncontrolled when unset. */
   readonly open?: boolean;
@@ -191,7 +189,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
                 <HarnessSwitch
                   hostKey={hostKey}
                   current={harness}
-                  options={listedOptions(options).filter((o) => harnesses.can?.(o) ?? true)}
+                  options={listedOptions(options)}
                   onPick={harnesses.onPick}
                   verb={harnesses.verb}
                 />
