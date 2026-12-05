@@ -2,6 +2,7 @@ import type { DesktopSnapshot, SessionId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { sessionTool, text } from "../tools/session.ts";
 import { rejection, type BoundTool, type ConstellationCommands } from "../tools/shared.ts";
+import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
 import type { InspectionError } from "./relay.ts";
 
 export interface InspectionTools {
@@ -11,6 +12,8 @@ export interface InspectionTools {
     stream: "stdout" | "stderr"
   ) => Effect.Effect<string, InspectionError>;
   readonly snapshot: (sessionId: SessionId) => Effect.Effect<DesktopSnapshot, InspectionError>;
+  /** Why this session may not read `what` now: a pair of running paired Sweeps. Null when it may. */
+  readonly held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>;
 }
 
 const inspections = new WeakMap<ConstellationCommands, InspectionTools>();
@@ -27,9 +30,18 @@ const off = () =>
   );
 
 /** Check again at invocation and after a pending read, including calls from a cached catalog. */
-const read = (tools: InspectionTools, effect: Effect.Effect<string, InspectionError>) =>
+const read = (
+  tools: InspectionTools,
+  caller: SessionId,
+  what: string,
+  effect: Effect.Effect<string, InspectionError>
+) =>
   Effect.gen(function* () {
     if (!(yield* tools.enabled)) return yield* off();
+
+    const held = yield* tools.held(caller, what);
+
+    if (held !== null) return yield* rejection("E-SWEEP-INDEPENDENT", held.message, held.fix);
 
     const result = yield* effect.pipe(
       Effect.mapError((error) =>
@@ -66,7 +78,8 @@ export const inspectionTools = async (
         lines: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
         stream: Schema.optionalKey(Schema.Literals(["stdout", "stderr"])),
       }),
-      ({ lines, stream }) => read(tools, tools.logs(lines ?? 50, stream ?? "stdout"))
+      ({ lines, stream }) =>
+        read(tools, caller, "the Daemon's logs", tools.logs(lines ?? 50, stream ?? "stdout"))
     ),
     sessionTool(
       "desktop_view",
@@ -75,6 +88,8 @@ export const inspectionTools = async (
       () =>
         read(
           tools,
+          caller,
+          "the Desktop App's view",
           Effect.map(tools.snapshot(caller), (snapshot) => JSON.stringify(snapshot, null, 2))
         )
     ),

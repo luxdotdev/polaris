@@ -10,14 +10,22 @@ import type { IpcError } from "../../../shared/api.ts";
 import { Commands, newCommandId } from "../../commands.ts";
 import { hostTextOf } from "../../store/hostKinds.ts";
 import { polaris } from "../bridge.ts";
+import { modelRefusal } from "../harness/sendGate.ts";
 import { actionTraces, selfTraces } from "../selfTraces/index.ts";
 import { userAccess } from "../userAccess/store.ts";
 import { BACKGROUND_FAILED_TITLE } from "./model/backgroundFailures.ts";
 
 export type Sent = { readonly ok: true } | { readonly ok: false; readonly error: IpcError };
 
-/** While Self-Traces are on, a command (a Turn from the composer) has a Span, in its action's Trace. */
+/**
+ * While Self-Traces are on, a command (a Turn from the composer) has a Span, in its action's Trace.
+ * A command carrying a Model the account can't run is refused here, unsent (`harness/sendGate.ts`).
+ */
 export const dispatch = async (hostKey: string, command: Command): Promise<Sent> => {
+  const checking = modelRefusal(hostKey, command);
+  const denied = checking === null ? null : await checking;
+
+  if (denied !== null) return { ok: false, error: { code: "ModelAccessDenied", message: denied } };
   const action = actionTraces.adopt();
 
   const span = selfTraces()?.start(

@@ -11,6 +11,7 @@ import {
   liveQuestions,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
+import { foldLoop, type LoopEvent, syncLoops } from "./loop/index.ts";
 import { deriveProjections } from "./project.ts";
 import { openQuestionsOf } from "./questions.ts";
 import type {
@@ -81,6 +82,8 @@ export const merged = <T extends object>(value: T, patch: Partial<T>): T =>
 const graph =
   (f: (c: ConstellationData) => ConstellationData): Step =>
   (r) => ({ ...r, constellation: f(r.constellation) });
+
+const loopStep = (e: LoopEvent): Step => graph((c) => foldLoop(c, e));
 
 const upsertTask = (task: TaskData): Step =>
   graph((c) => ({
@@ -399,6 +402,17 @@ const stepFor = (event: Event, at: string): Step =>
         ),
       AttemptRecoveryContinued: ({ attemptId, attemptRevision }) =>
         patchAttempt(attemptId, attemptRevision, () => ({})),
+      LoopChecked: loopStep,
+      LoopCheckStarted: loopStep,
+      LoopCheckSpawned: loopStep,
+      LoopCheckSettled: loopStep,
+      LoopRoundStarted: loopStep,
+      LoopExited: loopStep,
+      LoopStopped: loopStep,
+      LoopCapRaised: loopStep,
+      LoopRecheckRequested: loopStep,
+      LoopEnded: loopStep,
+      LoopHandedUp: loopStep,
     })
   );
 
@@ -414,7 +428,8 @@ export const applyEvent = (
 
   if (record === undefined) return undefined;
   const next = stepFor(event, at)(record);
-  const c = next.constellation;
+  // A plan that declares a Loop opens its Round 1, as the Daemon's fold does.
+  const c = syncLoops(next.constellation, at);
   const open = liveQuestions(c.openQuestions ?? [], c.attempts);
 
   return {

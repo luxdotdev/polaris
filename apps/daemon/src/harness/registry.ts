@@ -26,6 +26,7 @@ import { ACP_HARNESSES } from "./acp/harnesses.ts";
 import { isBenchKind } from "./bench/kinds.ts";
 import { ClaudeHookReceiver } from "./claude/hooks.ts";
 import { type HarnessDriver, HarnessError } from "./HarnessDriver.ts";
+import { modelListing } from "./modelListing.ts";
 import { DRIVER_CAPABILITIES } from "./capabilities.ts";
 import { PlanLimitReporter } from "./limits/PlanLimitReporter.ts";
 import { BrowserMcp } from "./browser/index.ts";
@@ -37,6 +38,9 @@ export { DRIVER_CAPABILITIES, driverCapabilities } from "./capabilities.ts";
 
 const binary = (env: string, name: string): string | null =>
   findExecutable(process.env[env] || name);
+
+const unlisted = (kind: HarnessKind) =>
+  Effect.fail(new HarnessError({ harness: kind, message: "it doesn't list its Models yet" }));
 
 /**
  * A driver that loads the real one the first time it is probed or opened.
@@ -53,11 +57,10 @@ export const lazyDriver = (
     capabilities,
     ...extra,
     probe: Effect.flatMap(loaded, (driver) => driver.probe),
-    listModels: Effect.flatMap(
-      loaded,
-      (driver) =>
-        driver.listModels ??
-        Effect.fail(new HarnessError({ harness: kind, message: "it doesn't list its Models yet" }))
+    listModels: Effect.flatMap(loaded, (driver) => driver.listModels ?? unlisted(kind)),
+    accountKey: Effect.flatMap(loaded, (driver) => driver.accountKey ?? Effect.succeed(null)),
+    listModelAccess: Effect.flatMap(loaded, (driver) =>
+      modelListing({ ...driver, listModels: driver.listModels ?? unlisted(kind) })
     ),
     listCommands: (cwd) =>
       Effect.flatMap(loaded, (driver) => driver.listCommands?.(cwd) ?? Effect.succeed([])),

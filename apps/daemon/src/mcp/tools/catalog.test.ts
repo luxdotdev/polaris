@@ -2,8 +2,13 @@ import { expect, test } from "bun:test";
 import {
   ConstellationFinding,
   ConstellationRejected,
+  ExitCondition,
+  LoopAction,
+  PlanOperation,
   ReviewAction,
   SetConstellationStateAction,
+  TaskDefinition,
+  TaskId,
 } from "@polaris/protocol";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
 import { Effect, Schema } from "effect";
@@ -228,4 +233,42 @@ test("answer resolves the short Task and handover resolves the requested model",
     action: { attemptId: "attempt-A1", questionId: "q", text: "Use main" },
   });
   expect(fake.calls[1]?.command).toMatchObject({ action: { selection: { model: "model-Sol" } } });
+});
+
+test("the Lead plans a Loop with plan and acts on it with loop, bound to its own Constellation", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(leadBinding, fake.commands);
+  const loop = { until: ExitCondition.cases.Command.make({ command: "bun run lint" }), cap: 3 };
+  const raise = LoopAction.cases.RaiseCap.make({ cap: 5 });
+  const F = TaskId.make("F");
+
+  const add = (task: ConstructorParameters<typeof TaskDefinition>[0]) =>
+    Schema.encodeSync(PlanOperation)(
+      PlanOperation.cases.Add.make({ task: new TaskDefinition(task) })
+    );
+
+  await invoke(tools, "plan", {
+    operations: [
+      add({ id: F, title: "Lint until clean", brief: "Fix lint", kind: "task", loop }),
+      add({ id: TaskId.make("F1"), title: "Fix lint", brief: "Fix lint", kind: "task", parent: F }),
+    ],
+  });
+  await invoke(tools, "loop", { task: "F", action: raise });
+
+  expect(fake.calls[0]?.command).toMatchObject({ operations: [{ task: { id: "F", loop } }, {}] });
+  expect(fake.calls[1]?.command).toMatchObject({
+    constellationId: leadBinding.constellationId,
+    taskId: "F",
+    action: raise,
+  });
+  expect(fake.calls[1]?.command._tag).toBe("Loop");
+
+  // A cap below one Round and another Constellation's id never reach the decider.
+  for (const input of [
+    { task: "F", action: { ...raise, cap: 0 } },
+    { task: "F", action: LoopAction.cases.End.make({}), constellationId: "other" },
+  ])
+    expect((await invoke(tools, "loop", input)).isError).toBe(true);
+  expect(fake.calls).toHaveLength(2);
+  expect(constellationTools(workerBinding, fake.commands).map((t) => t.name)).not.toContain("loop");
 });

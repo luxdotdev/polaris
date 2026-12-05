@@ -3,8 +3,13 @@ import {
   type DomainEvent,
   type AttemptId,
   type FailureKind,
+  type LoopBasis,
+  type LoopCheckProcess,
+  type LoopCheckSettlement,
+  type LoopReading,
   type SessionId,
   type StallAudit,
+  type TaskId,
   type TurnId,
   NotificationItem,
   inspecting,
@@ -17,6 +22,14 @@ import { connectionObserved, inputDelivered, handoverCompleted } from "./journal
 import { currentAttempt } from "./attempts.ts";
 import { endInspection } from "./inspection/decide.ts";
 import { GraphDecision, refusal } from "./decision.ts";
+import {
+  advanceLoops,
+  loopChecked,
+  loopCheckSettled,
+  loopCheckSpawned,
+  loopCheckStarted,
+} from "./loop/decide.ts";
+import { promote } from "./promote.ts";
 import { auditIsNew } from "./stall.ts";
 
 /** Trusted Daemon inputs; these are never accepted from an RPC payload. */
@@ -65,6 +78,40 @@ export type ConstellationJournalInput =
       readonly attemptId: AttemptId;
       readonly inspectionId: string;
       readonly reason: string;
+    }
+  /** The Daemon's reading of a Loop's command or count after a Round (ADR 0122). */
+  | {
+      readonly type: "loopChecked";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly reading: LoopReading;
+      /** The accepted Attempts and checkout head the reading is of. */
+      readonly basis: LoopBasis;
+      readonly runId: string | null;
+    }
+  /** The Daemon is about to run a Loop's command: the run, and the earlier one it settled first. */
+  | {
+      readonly type: "loopCheckStarted";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly run: { readonly id: string; readonly basis: LoopBasis };
+      readonly replaces: string | null;
+    }
+  /** The run's process, spawned and held: the command runs once this is committed. */
+  | {
+      readonly type: "loopCheckSpawned";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly runId: string;
+      readonly process: LoopCheckProcess;
+    }
+  /** A run nothing read is over, in a Loop of any status. */
+  | {
+      readonly type: "loopCheckSettled";
+      readonly taskId: TaskId;
+      readonly round: number;
+      readonly runId: string;
+      readonly outcome: LoopCheckSettlement;
     }
   | {
       readonly type: "recoveryContinued";
@@ -355,6 +402,24 @@ export const decideConstellationJournal = (
     case "inspectionLost":
       inspectionLost(d, input);
       break;
+    case "loopChecked":
+      loopChecked(d, input);
+      break;
+    case "loopCheckStarted":
+      loopCheckStarted(d, input);
+      break;
+    case "loopCheckSpawned":
+      loopCheckSpawned(d, input);
+      break;
+    case "loopCheckSettled":
+      loopCheckSettled(d, input);
+      break;
+  }
+
+  // An exit can complete a Loop's dependents, as an Accept does.
+  if (d.findings.length === 0 && input.type === "loopChecked") {
+    advanceLoops(d);
+    promote(d);
   }
 
   return d.findings.length > 0

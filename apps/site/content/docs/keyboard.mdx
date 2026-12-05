@@ -8,7 +8,7 @@ When you supervise several agents, most of your work is small: approve a command
 | <Kbd>⌥⌘↓</Kbd> / <Kbd>⌥⌘↑</Kbd> | Go through your agent sessions without the mouse. |
 | <Kbd>↵</Kbd> / <Kbd>⌘↵</Kbd> | Steer the running turn, or queue a follow-up for after it. |
 | <Kbd>⇧⌘A</Kbd> / <Kbd>⇧⌘D</Kbd> | Approve or deny the approval request on screen. |
-| <Kbd>⌘2</Kbd> | Open the changes of the agent session in Review. |
+| <Kbd>⌘2</Kbd> | Open the changes of the agent session in Review, in the default views. |
 
 To see every shortcut in the app, press <Kbd>⌘/</Kbd> or <Kbd>?</Kbd>. To change a shortcut, open Settings → Keyboard. Changes apply immediately.
 
@@ -28,12 +28,7 @@ The tables below list each shortcut under the view where it works.
 
 | Shortcut | Action |
 | --- | --- |
-| <Kbd>⌘1</Kbd> | Go to Orchestrate |
-| <Kbd>⌘2</Kbd> | Go to Review |
-| <Kbd>⌘3</Kbd> | Go to Edit |
-| <Kbd>⌘4</Kbd> | Go to Data |
-| <Kbd>⌘5</Kbd> | Go to Traces |
-| <Kbd>⌘6</Kbd> | Go to Requests |
+| <Kbd>⌘1</Kbd> … <Kbd>⌘8</Kbd> | Go to the first to the eighth view in the title bar |
 | <Kbd>⌃1</Kbd> … <Kbd>⌃0</Kbd> | Switch to the first ten workspaces (or hosts) in the top bar. <Kbd>⌥1</Kbd> … <Kbd>⌥0</Kbd> do the same. |
 | <Kbd>⌘K</Kbd> or <Kbd>K</Kbd> | Open the jump menu: agent sessions, workspaces, hosts and actions |
 | <Kbd>⇧⌘P</Kbd> | Open the command palette |
@@ -43,6 +38,21 @@ The tables below list each shortcut under the view where it works.
 | <Kbd>⌘,</Kbd> | Open Settings |
 | <Kbd>⌘/</Kbd> or <Kbd>?</Kbd> | Show the keyboard shortcuts |
 | <Kbd>⇧⌘W</Kbd> | Close the window |
+
+### View shortcuts follow the title bar
+
+<Kbd>⌘1</Kbd> to <Kbd>⌘8</Kbd> go to the views by their position in the title bar, so the numbers depend on your [view preset](/docs/views). Under Full-stack, the default:
+
+| Shortcut | Full-stack | Security |
+| --- | --- | --- |
+| <Kbd>⌘1</Kbd> | Orchestrate | Orchestrate |
+| <Kbd>⌘2</Kbd> | Review | Review |
+| <Kbd>⌘3</Kbd> | Edit | Edit |
+| <Kbd>⌘4</Kbd> | Data | Vulnerabilities |
+| <Kbd>⌘5</Kbd> | Traces | Exposure |
+| <Kbd>⌘6</Kbd> | Requests | — |
+
+Under All-in, Vulnerabilities is <Kbd>⌘7</Kbd> and Exposure is <Kbd>⌘8</Kbd>. A hidden view has no shortcut. Open it from the command palette, for example <Ui>Go to Data</Ui>. Settings → Views shows the current shortcut of each view.
 
 A bare key such as <Kbd>K</Kbd> or <Kbd>?</Kbd> works only when the focus is not in a text field.
 
@@ -141,7 +151,7 @@ On Windows, most shortcuts use <Kbd>Ctrl</Kbd> in place of <Kbd>⌘</Kbd>, <Kbd>
 
 | Action | Mac | Windows |
 | --- | --- | --- |
-| Go to a view | <Kbd>⌘1</Kbd> … <Kbd>⌘6</Kbd> | <Kbd>Alt+1</Kbd> … <Kbd>Alt+6</Kbd> |
+| Go to a view | <Kbd>⌘1</Kbd> … <Kbd>⌘8</Kbd> | <Kbd>Alt+1</Kbd> … <Kbd>Alt+8</Kbd> |
 | Switch workspaces in the top bar | <Kbd>⌃1</Kbd> … <Kbd>⌃0</Kbd> or <Kbd>⌥1</Kbd> … <Kbd>⌥0</Kbd> | <Kbd>Ctrl+1</Kbd> … <Kbd>Ctrl+0</Kbd> |
 | Show or hide the output pane | <Kbd>⌥⌘B</Kbd> | <Kbd>Ctrl+Shift+B</Kbd> |
 | Next or previous agent session | <Kbd>⌥⌘↓</Kbd> / <Kbd>⌥⌘↑</Kbd> | <Kbd>Ctrl+PageDown</Kbd> / <Kbd>Ctrl+PageUp</Kbd> |

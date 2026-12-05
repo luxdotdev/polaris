@@ -4,6 +4,7 @@ import type { ConstellationBinding } from "../../engine/constellation.inputs.ts"
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { effectiveDeps } from "../parents.ts";
 import { activeAttempt, latestAttempt } from "../projections.ts";
+import { pairingVisibility } from "../sweeps/index.ts";
 
 /** The session working a Task now: its latest Attempt's, while that Attempt is active. */
 const workerOf = (record: ConstellationRecord, taskId: TaskId) => {
@@ -29,6 +30,14 @@ export const logbookWriter = (
 export const readsEveryLogbook = (binding: ConstellationBinding, record: ConstellationRecord) =>
   binding.kind === "user" || binding.sessionId === record.graph.leadSessionId;
 
+/** A sibling pair's Logbook is its work: no dependency opens it while their review Task runs. */
+const siblingPair = (binding: ConstellationBinding, record: ConstellationRecord, taskId: TaskId) =>
+  binding.kind === "session" &&
+  pairingVisibility(new Map([[record.graph.id, record]]), binding.sessionId).hidesTask(
+    record.graph.id,
+    taskId
+  );
+
 /** A Task's writers read it, and so does the worker of each Task that depends on it. */
 export const canReadLogbook = (
   binding: ConstellationBinding,
@@ -37,6 +46,7 @@ export const canReadLogbook = (
 ): boolean =>
   logbookWriter(binding, record, taskId) !== null ||
   (binding.kind === "session" &&
+    !siblingPair(binding, record, taskId) &&
     record.graph.tasks.some(
       (task) =>
         !task.canceled &&

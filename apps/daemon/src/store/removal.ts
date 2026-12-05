@@ -1,6 +1,6 @@
 /**
  * Removing a Workspace purges it from the read model: the Workspace, its Worktrees, its
- * Agent Sessions and its Constellations. The `events` log keeps every event
+ * Agent Sessions, its Constellations and its Vulnerabilities. The `events` log keeps every event
  * (docs/adr/0086-removal-purges-projections-the-log-keeps-the-events.md).
  */
 import type { ConstellationId, WorkspaceId } from "@polaris/protocol";
@@ -11,6 +11,14 @@ const without = <K, V>(map: ReadonlyMap<K, V>, drop: (value: V) => boolean): Rea
   const kept = new Map([...map].filter(([, value]) => !drop(value)));
 
   return kept.size === map.size ? map : kept;
+};
+
+const withoutKey = <K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => {
+  const kept = new Map(map);
+
+  kept.delete(key);
+
+  return kept;
 };
 
 /** The Constellations left once `workspaceId`'s are gone. */
@@ -25,11 +33,15 @@ export const purgeWorkspace = (model: ReadModel, workspaceId: WorkspaceId): Read
 
   workspaces.delete(workspaceId);
 
-  return {
+  const purged = {
     ...model,
     workspaces,
     worktrees: without(model.worktrees, (worktree) => worktree.workspaceId === workspaceId),
     sessions: without(model.sessions, (record) => record.session.workspaceId === workspaceId),
     constellations: withoutConstellationsOf(model.constellations, workspaceId),
   };
+
+  return model.vulnerabilities?.has(workspaceId) === true
+    ? { ...purged, vulnerabilities: withoutKey(model.vulnerabilities, workspaceId) }
+    : purged;
 };

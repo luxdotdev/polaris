@@ -25,6 +25,9 @@ Polaris learned on top of it.
   workspace bar. Keep that pairing until it is decided otherwise.
 - After duplicating, switch the title-bar mode switch (Orchestrate, Review,
   Edit) to the right mode: move the fill and `text-strong` to the new item.
+- Cloned chrome can carry the owner's real workspace names. Replace them
+  with the generic set: webapp, billing-api, docs-site, mobile-app,
+  data-jobs, scratch (the mock's own Workspace stays as the selected one).
 
 ## Tokens
 

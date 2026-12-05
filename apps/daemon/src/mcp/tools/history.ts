@@ -29,6 +29,14 @@ const answer = (caller: SessionId, next: string) => (outcome: HistoryOutcome) =>
           "Call sessions to find its id, or leave session out to use your own."
         )
       ),
+    Withheld: ({ reference, review }) =>
+      Effect.fail(
+        rejection(
+          "E-SWEEP-INDEPENDENT",
+          `"${reference}" is not yours to read while ${review}'s paired Sweeps run: each pair sweeps without the others' work`,
+          `Leave session out to read your own history; the rest opens when ${review} settles.`
+        )
+      ),
     Ambiguous: ({ reference, candidates }) =>
       Effect.fail(
         rejection(

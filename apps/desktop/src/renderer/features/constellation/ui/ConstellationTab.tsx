@@ -2,9 +2,10 @@
  * The Constellation tab in a Lead's Output (DESIGN.md, Constellation (DAG)): the header, the
  * rail list (virtualized), filters past 100 Tasks, the key-hint row, the empty state (C7).
  */
-import { AnswerAction } from "@polaris/protocol";
+import { AnswerAction, LoopAction as LoopCommand } from "@polaris/protocol";
 import { Button, cn, ContextMenu, ContextMenuTrigger, EmptyState } from "@polaris/ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Match } from "effect";
 import { type KeyboardEvent, useMemo, useRef } from "react";
 import { useHeight } from "./height.ts";
 import { openSessionReview } from "../../../routes/review.ts";
@@ -21,6 +22,7 @@ import {
   type ConstellationRecord,
   LANE_MAX,
   laneWidth,
+  type LoopAction,
   nextNeedingYou,
   type RailRow,
   retrySetup,
@@ -43,6 +45,7 @@ import { CompletionCard } from "./stats.tsx";
 import { approveClaim, placeOf } from "./claimActions.ts";
 import { type MenuActions, RowContextMenu, RowMenu } from "./menu.tsx";
 import { type MessageDraft, MessageLeadDialog } from "./MessageLead.tsx";
+import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 
 export interface ConstellationTabProps {
@@ -144,12 +147,45 @@ const useTabActions = (
   const toggle = (group: string, open: boolean) =>
     patchLeadUi(key, (ui) => ({ folds: new Map(ui.folds).set(group, open) }));
 
+  const showRound = (loop: string, round: number) =>
+    patchLeadUi(key, (ui) => ({ rounds: new Map(ui.rounds).set(loop, round) }));
+
+  const loopAction = (taskId: string, action: LoopAction) => {
+    const loop = c.loops?.find((l) => l.taskId === taskId);
+
+    if (loop === undefined) return;
+
+    const command = Match.value(action).pipe(
+      Match.when("raise-cap", () => LoopCommand.cases.RaiseCap.make({ cap: loop.cap + 1 })),
+      Match.when("recheck", () => LoopCommand.cases.Recheck.make({})),
+      Match.when("end", () => LoopCommand.cases.End.make({ reason: null })),
+      Match.exhaustive
+    );
+
+    void constellationCommands.loop(
+      hostKey,
+      { constellationId: c.id, taskId: loop.taskId, action: command },
+      action === "end" ? `Couldn't end ${taskId}` : `Couldn't change ${taskId}`
+    );
+  };
+
   const messageLead = () => {
     patchLeadUi(key, () => ({ focus: null }));
     commands.run("session.focusComposer");
   };
 
-  return { key, menu, answer, retry, startWorker, toggle, focus, messageLead };
+  return {
+    key,
+    menu,
+    answer,
+    retry,
+    startWorker,
+    toggle,
+    focus,
+    messageLead,
+    showRound,
+    loopAction,
+  };
 };
 
 type Actions = ReturnType<typeof useTabActions>;
@@ -162,6 +198,8 @@ const runKey = (
     readonly items: ReadonlyArray<AttentionItem>;
     readonly jump: (taskId: string) => void;
     readonly filter: () => void;
+    /** The Round a Loop's stepper shows now. */
+    readonly shownRound: (loop: string) => number | null;
   }
 ) => {
   const { actions } = ctx;
@@ -192,6 +230,11 @@ const runKey = (
       return ctx.filter();
     case "back":
       return patchLeadUi(actions.key, () => ({ focus: null, review: null }));
+    case "round": {
+      const shown = ctx.shownRound(action.loop);
+
+      return shown === null ? undefined : actions.showRound(action.loop, shown + action.by);
+    }
   }
 };
 
@@ -226,8 +269,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const above = done ? cardHeight : 0;
 
   const rail = useMemo(
-    () => buildRail(record, facts, { folds: ui.folds, filter: ui.filter, query: ui.query }),
-    [record, facts, ui.folds, ui.filter, ui.query]
+    () =>
+      buildRail(record, facts, {
+        folds: ui.folds,
+        filter: ui.filter,
+        query: ui.query,
+        rounds: ui.rounds,
+      }),
+    [record, facts, ui.folds, ui.filter, ui.query, ui.rounds]
   );
 
   const items = useMemo(() => attentionItems(rail.tasks, facts), [rail, facts]);
@@ -263,11 +312,18 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey)
       return;
-    const action = railKey(event.key, rows, ui.selected);
+    const action = railKey(event.key, rows, ui.selected, rail.wells);
 
     if (action === null || (action.kind === "next-needs-you" && items.length === 0)) return;
     event.preventDefault();
-    runKey(action, { actions, ui, items, jump, filter: () => filterRef.current?.focus() });
+    runKey(action, {
+      actions,
+      ui,
+      items,
+      jump,
+      filter: () => filterRef.current?.focus(),
+      shownRound,
+    });
 
     if (action.kind === "select") {
       const at = indexOf(rows, action.key);
@@ -276,7 +332,15 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     }
   };
 
+  const shownRound = (loop: string) => {
+    const row = rows.find((r) => r.kind === "parent" && r.task.id === loop);
+
+    return row?.kind === "parent" && row.loop !== null ? row.loop.shown : null;
+  };
+
   const handlers: RowHandlers = {
+    onRound: actions.showRound,
+    onLoop: actions.loopAction,
     onToggleGroup: (group) => {
       const header = rows.find(
         (r) =>
@@ -367,6 +431,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
 
               if (row === undefined) return null;
               const selected = row.key === ui.selected || row.key === focusedKey;
+              const well = rail.wells.get(row.key);
 
               const body = (
                 <div
@@ -374,7 +439,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                   aria-current={selected ? "true" : undefined}
                   data-selected={selected ? "" : undefined}
                   className={cn(
-                    "group/row rounded-row",
+                    "group/row rounded-row relative",
                     selected && "bg-fill-selected/60",
                     row.kind === "task" && "hover:bg-fill-hover/60"
                   )}
@@ -385,6 +450,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                     if (row.kind === "task") actions.focus(row);
                   }}
                 >
+                  {well === undefined ? null : <LoopWell part={well} step={step} />}
                   <RowView row={row} on={handlers} large={rail.large} step={step} />
                 </div>
               );
@@ -412,6 +478,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         </div>
       )}
       <KeyHints
+        loops={(c.loops ?? []).length > 0}
         last={
           ui.focus?.kind === "task"
             ? MESSAGE_LEAD
