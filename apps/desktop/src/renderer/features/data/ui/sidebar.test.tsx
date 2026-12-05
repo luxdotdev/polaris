@@ -85,6 +85,18 @@ describe("Sources", () => {
         .getAttribute("dir")
     ).toBe("auto");
   });
+  test("a note under a source keeps its own height once a schema loads above it (ENG-1159)", async () => {
+    mountData(fixtureDataApi());
+    await waitFor(() => found(tableRow("invoices"), "invoices row"));
+
+    const start = (el: Element | null) =>
+      Number(/translateY\((\d+)px\)/.exec(found(el, "row").getAttribute("style") ?? "")?.[1]);
+
+    const note = page().getByTestId("data-tree-note").closest("[data-index]");
+    const add = page().getByTestId("data-add-source").closest("[data-index]");
+
+    expect(start(add) - start(note)).toBe(44);
+  });
 });
 
 describe("the Sources tree's keyboard", () => {
