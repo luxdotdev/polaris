@@ -2,7 +2,8 @@
  * Runs each Service's extraction in a child process (`polaris exposure-extract`, `child.ts`) with
  * a deadline and a memory cap, so nothing in a checkout can block the Daemon or exhaust its heap.
  * One child per scan, ended with it; one past its deadline or cap, or that fails, is killed, and
- * the next Service gets a fresh one. Its memory is checked only while a job runs.
+ * the next Service gets a fresh one. Its memory is checked only while a job runs; where it can't
+ * be read, the job is refused as failed.
  */
 import { fileURLToPath } from "node:url";
 import { Option, Schema } from "effect";
@@ -202,8 +203,12 @@ export const childExtractor = (deps: ChildDeps = REAL): Extractor => {
 
       const timer = setTimeout(() => cutOff("timeout"), limits.deadlineMs);
 
+      // A weight that can't be read can't hold the cap, so the job is refused, never run uncapped.
       const weighNow = () => {
-        if ((deps.weigh(current.pid) ?? 0) > limits.memoryBytes) cutOff("memory");
+        const bytes = deps.weigh(current.pid);
+
+        if (bytes === null) cutOff("failed");
+        else if (bytes > limits.memoryBytes) cutOff("memory");
       };
 
       const weigh = setInterval(weighNow, MEMORY_CHECK_MS);

@@ -6,7 +6,7 @@ import { loadAstGrep } from "../../rules/patterns/native.ts";
 import { writeFixture } from "../fixtures.testing.ts";
 import { environmentLookup } from "./environment.ts";
 import { inProcessExtractor } from "./extractor.ts";
-import { SCAN_LIMITS, scanCheckout, type ScanLimits } from "./index.ts";
+import { affectsScan, SCAN_LIMITS, scanCheckout, type ScanLimits } from "./index.ts";
 import { owner } from "./services.ts";
 
 const dirs = suiteTempDir("exposure-scan-");
@@ -456,4 +456,19 @@ export default clerkMiddleware(async (auth, req) => {
       ]);
     }
   );
+});
+
+test.each([
+  "D:\\repo\\http-client.env.json",
+  "D:\\repo\\http-client.private.env.json",
+  "D:\\repo\\package.json",
+  "D:\\repo\\Dockerfile",
+  "/repo/http-client.env.json",
+])("a change to %s, as a watcher reports it, rescans", (path) => {
+  expect(affectsScan(path)).toBe(true);
+});
+
+test("a change to a file no scan reads doesn't rescan, on either separator", () => {
+  expect(affectsScan("D:\\repo\\README.md")).toBe(false);
+  expect(affectsScan("/repo/README.md")).toBe(false);
 });
