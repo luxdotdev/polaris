@@ -72,6 +72,7 @@ import { Inbox } from "./inbox.ts";
 import { buildUserMessage, landedSteer, type SteerInput, type SteerSent } from "./input.ts";
 import { shellCommandMessage } from "./shellInput.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
+import { type RecallOptions, recallSteer } from "./recall.ts";
 import { listClaudeCommands } from "./commands.ts";
 import { isEffortLevel, listClaudeModelAccess, listClaudeModels } from "./models.ts";
 import { claudeAccountKey, claudeConfigFile, switchModel, validateModel } from "./mythos.ts";
@@ -111,7 +112,7 @@ export type QueryFn = (params: {
   options?: Options;
 }) => Query;
 
-export interface ClaudeDriverOptions extends ToolServers {
+export interface ClaudeDriverOptions extends ToolServers, RecallOptions {
   /** The SDK's `query`; injectable so tests can script a fake Claude. */
   readonly query?: QueryFn;
   /** Absolute path to `claude`; default: resolved on PATH. */
@@ -281,13 +282,14 @@ const openSession = Effect.fnUntraced(function* (
     for (const [uuid, steer] of steers) if (steer.turnId === turn.turnId) steers.delete(uuid);
     emitAll(translator.closeOpenTools(turn.turnId, status === "completed" ? "failed" : "declined"));
     translator.endTurn(status);
-    const limit = usageLimit.take();
+    const { limit, signInRefused } = usageLimit.take(status);
     emit(
       HarnessEvent.TurnEnded({
         turnId: turn.turnId,
         status,
         error,
-        limit: status === "failed" ? limit : undefined,
+        limit,
+        signInRefused,
       })
     );
     limits?.refresh();
@@ -692,7 +694,8 @@ const openSession = Effect.fnUntraced(function* (
    */
   const steerInput = Effect.fn("ClaudeSession.steer")(function* (
     text: string,
-    input: SteerInput | null
+    input: SteerInput | null,
+    steerId?: string
   ) {
     const turn = active;
 
@@ -722,12 +725,12 @@ const openSession = Effect.fnUntraced(function* (
     );
 
     // It shows in the Turn once Claude Code folds it in (its echo), not while a tool runs.
-    steers.set(uuid, { turnId: turn.turnId, text, attachments: input?.attachments ?? [] });
+    steers.set(uuid, { turnId: turn.turnId, text, attachments: input?.attachments ?? [], steerId });
     inbox.push(message);
   });
 
-  const steer = (text: string, attachments: SteerInput["attachments"] = []) =>
-    steerInput(text, { attachments });
+  const steer = (text: string, attachments: SteerInput["attachments"] = [], steerId?: string) =>
+    steerInput(text, { attachments }, steerId);
 
   const steerTurn = (input: TurnInput) =>
     Effect.suspend(() =>
@@ -807,6 +810,7 @@ const openSession = Effect.fnUntraced(function* (
     events: Stream.fromQueue(events),
     sendTurn,
     steer,
+    recallSteer: recallSteer({ query: q, steers, active: () => active, emit, endTurn }, driver),
     steerTurn,
     interrupt,
     ...backgroundControls(q),

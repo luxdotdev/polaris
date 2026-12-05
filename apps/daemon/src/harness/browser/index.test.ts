@@ -11,7 +11,7 @@ import {
   type InstallPolicy,
   type InstalledAgentBrowser,
 } from "../../install/agentBrowser/index.ts";
-import { BrowserMcp, type BrowserMcpServer } from "./index.ts";
+import { BrowserMcp, type BrowserMcpServer, browserSessionName } from "./index.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const SESSION = SessionId.make("s1");
@@ -86,6 +86,20 @@ const harness = (
 
 const configOf = (server: BrowserMcpServer | null) => server?.env["AGENT_BROWSER_CONFIG"] ?? "";
 
+describe("browserSessionName", () => {
+  // A Constellation worker's id: the full id overflowed agent-browser's 103-byte socket path.
+  const worker = SessionId.make(`mcp:${"1168a9f4".repeat(8)}:A2:worker`);
+
+  test("a long session id gets a short name agent-browser accepts, stable and distinct", () => {
+    const name = browserSessionName(worker);
+
+    expect(name).toMatch(/^polaris-[0-9a-f]{16}$/);
+    expect(`/Users/a-long-user-name/.agent-browser/${name}.sock`.length).toBeLessThan(104);
+    expect(browserSessionName(SessionId.make(String(worker)))).toBe(name);
+    expect(browserSessionName(SessionId.make(`${worker}2`))).not.toBe(name);
+  });
+});
+
 describe("BrowserMcp", () => {
   test("the relay URL reaches agent-browser through a private config file, never argv or env", async () => {
     const h = harness(relaying);
@@ -94,7 +108,7 @@ describe("BrowserMcp", () => {
     expect(server?.command).toBe("/opt/ab");
     expect(server?.args).toEqual(["mcp", "--tools", "core"]);
     expect(server?.env).toMatchObject({
-      AGENT_BROWSER_SESSION: "polaris-s1",
+      AGENT_BROWSER_SESSION: browserSessionName(SESSION),
       AGENT_BROWSER_IDLE_TIMEOUT_MS: "600000",
     });
     expect(JSON.stringify(server)).not.toContain("s3cret-token");

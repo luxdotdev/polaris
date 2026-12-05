@@ -26,6 +26,7 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import { ConstellationRuntime, ConstellationOwner } from "../runtime.ts";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { ConstellationWorktrees, transferError } from "../worktrees.ts";
+import { asStored, resolveClaimHead } from "../heads.ts";
 import { collectClaimFacts } from "./claimFacts.ts";
 import { RemoteWorkers } from "./assignments.ts";
 import { TransferStorage, decodeReceipt, encodeReceipt } from "./storage.ts";
@@ -135,12 +136,12 @@ export class ConstellationOutbox extends Context.Service<
         watch: SubscriptionRef.changes(storage.changes).pipe(
           Stream.mapEffect(() => storage.packets)
         ),
-        enqueue: (binding, id, command) =>
+        enqueue: (binding, id, given) =>
           serial.withPermits(1)(
             Effect.gen(function* () {
-              const assignment = findAssignment(yield* storage.assignments, binding, command);
+              const assignment = findAssignment(yield* storage.assignments, binding, given);
 
-              if (assignment === null || !workerCommand(command))
+              if (assignment === null || !workerCommand(given))
                 return yield* transferError(
                   "E-AUTHORITY",
                   "This binding does not own a remote worker assignment"
@@ -149,9 +150,12 @@ export class ConstellationOutbox extends Context.Service<
               const entryId = `${hostId}:${id}`;
               const previous = yield* storage.existing(entryId);
 
+              // A retry matches the stored request and its resolved head; git is asked only once.
               if (previous !== null) {
+                const stored = previous.packet.entry.command;
+
                 if (
-                  JSON.stringify(previous.packet.entry.command) !== JSON.stringify(command) ||
+                  JSON.stringify(stored) !== JSON.stringify(asStored(stored, given)) ||
                   previous.packet.entry.sessionId !== attempt.sessionId
                 )
                   return yield* transferError(
@@ -177,6 +181,10 @@ export class ConstellationOutbox extends Context.Service<
                   "E-SETTLED",
                   "Only the latest Attempt may queue worker commands"
                 );
+
+              const command = Predicate.isTagged(given, "WorkerClaim")
+                ? yield* resolveClaimHead(attempt.worktree, given)
+                : given;
 
               const facts = Predicate.isTagged(command, "WorkerClaim")
                 ? yield* collectClaimFacts(assignment, attempt, command, {

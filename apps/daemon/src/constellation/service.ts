@@ -22,6 +22,7 @@ import { type ConstellationRecord, graphEvent, stampKey } from "../store/constel
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults } from "./defaults.ts";
+import { resolveHeads } from "./heads.ts";
 import { finding, refusal } from "./decision.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
@@ -31,6 +32,7 @@ import { emptyResources } from "../resources/model.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
+import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
@@ -313,18 +315,20 @@ const make = Effect.gen(function* () {
   const committed = Effect.fnUntraced(function* (
     binding: ConstellationBinding,
     commandId: CommandId,
-    input: ConstellationCommand
+    given: ConstellationCommand
   ) {
     const before = yield* store.model;
 
     const storeRefused = (error: { readonly message: string }) =>
-      refusal(before.constellations.get(input.constellationId), [
+      refusal(before.constellations.get(given.constellationId), [
         finding("E-STORE", error.message, "Retry the command with the same id."),
       ]);
 
     // A verdict names its own writer; the decider checks the Inspector's binding itself.
-    if (before.constellations.has(input.constellationId) && !Predicate.isTagged(input, "Inspect"))
-      yield* authorize(before, input.constellationId, binding);
+    if (before.constellations.has(given.constellationId) && !Predicate.isTagged(given, "Inspect"))
+      yield* authorize(before, given.constellationId, binding);
+
+    const input = yield* resolveHeads(before, hostId, given);
 
     const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
       ? yield* prepareVerdict(
@@ -423,7 +427,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.fail(storeRefused(error))));
 
-    return { commit, prepared };
+    return { commit, prepared, input };
   });
 
   const decided = Effect.fn("Constellations.command")(function* (
@@ -435,12 +439,14 @@ const make = Effect.gen(function* () {
     const step = committed(binding, commandId, input);
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
-    const { commit, prepared } = yield* reviewStep(input)
-      ? fenced(store, input.constellationId, step)
-      : step;
+    const {
+      commit,
+      prepared,
+      input: resolved,
+    } = yield* reviewStep(input) ? fenced(store, input.constellationId, step) : step;
 
     if (Predicate.isTagged(commit, "Committed"))
-      yield* runtime.afterCommit(binding, input, commit.envelopes);
+      yield* runtime.afterCommit(binding, resolved, commit.envelopes);
     const model = Predicate.isTagged(commit, "Committed") ? commit.model : yield* store.model;
     const record = model.constellations.get(input.constellationId);
 
@@ -467,7 +473,10 @@ const make = Effect.gen(function* () {
     );
 
     const notes = Predicate.isTagged(commit, "Committed")
-      ? ignoredTierNotes(input, record, prepared.attempts, model.sessions)
+      ? [
+          ...selfDispatchNotes(binding, prepared.attempts),
+          ...ignoredTierNotes(input, record, prepared.attempts, model.sessions),
+        ]
       : [];
 
     return notes.length === 0

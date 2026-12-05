@@ -1,9 +1,12 @@
 import { newTempDir } from "../platform/tempDir.testing.ts";
+import { claimInputOf } from "./tools/claimInput.testing.ts";
 import { expect, test } from "bun:test";
+import { renameSync } from "node:fs";
 import { join } from "node:path";
 import {
   Attempt,
   AttemptId,
+  Claim,
   CommandId,
   DomainEvent,
   PlanOperation,
@@ -11,7 +14,7 @@ import {
   type RemoteWorkerAssignment,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Deferred, Effect, Layer, Struct } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Predicate, Struct } from "effect";
 import { CID, LEAD, WS, AT, C, ctx, draft, report, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -224,12 +227,35 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
               }),
               commands,
               "claim",
-              { claim: report(branch, head) }
+              // The worker's Host expands the short head before it queues the Claim.
+              { ...claimInputOf(report(branch, head)), head: head.slice(0, 7) }
             )
           );
           const packet = (yield* worker.storage.packets)[0]!;
+
+          // A retry of the queued Claim matches it without git: here git can't read the worktree.
+          const stored = packet.entry.command;
+
+          if (!Predicate.isTagged(stored, "WorkerClaim")) throw new Error("No queued Claim");
+          renameSync(join(initial.worktree, ".git"), join(initial.worktree, ".git-away"));
+
+          const retried = yield* worker.outbox
+            .enqueue(
+              { kind: "session", sessionId: initial.sessionId },
+              CommandId.make(packet.entry.id.slice(packet.entry.id.indexOf(":") + 1)),
+              C.WorkerClaim.make({
+                ...stored,
+                claim: Claim.make(Struct.assign(stored.claim, { head: head.slice(0, 7) })),
+              })
+            )
+            .pipe(Effect.exit);
+
+          renameSync(join(initial.worktree, ".git-away"), join(initial.worktree, ".git"));
+          expect(Exit.isSuccess(retried)).toBe(true);
+          expect(yield* worker.storage.packets).toHaveLength(1);
           yield* relayOutboxPacket(workerRpc, ownerRpc, packet);
           expect(yield* worker.storage.packets).toEqual([]);
+          expect((yield* graphOf(owner)).attempts[0]?.claim?.head).toBe(head);
 
           // The worker's Host can't read or write the owner's Logbook yet (ENG-1029): it says so.
           for (const [name, input] of [

@@ -566,7 +566,7 @@ The Editor's configured support for one language, combining syntax highlighting 
 _Avoid_: Language plugin, language pack
 
 **Trust**:
-A user's remembered, per-Host choice that lets Polaris run a Workspace's own code for Language Integrations: its tooling, plugins, and formatters. Trust gates language tooling only: nothing else asks for it, including Constellations, worktree creation and setup, Review fetches and traces (ADR 0124). A Worktree inherits its Workspace's Trust, a Review Checkout never does. Language Integrations that run no Workspace code need no Trust.
+A user's remembered, per-Host choice that lets Polaris run a Workspace's own code for Language Integrations: its tooling, plugins, and formatters. Trust gates language tooling only: nothing else asks for it, including Constellations, worktree creation and setup, Review fetches and traces (ADR 0124). A Workspace Polaris creates or clones for the user starts trusted; one the user registers as it is does not. A Worktree inherits its Workspace's Trust, a Review Checkout never does. Language Integrations that run no Workspace code need no Trust.
 _Avoid_: Workspace trust, checkout trust, execution trust, scoped trust
 
 **Prerequisite**:

@@ -103,6 +103,8 @@ export const visualize = ({ title = "" }: typeof Input.Type): Built => ({
   },
   well: null,
   links: [],
+  // Polaris replies with the Visualization's id as JSON; the row says only that it was shown.
+  reply: null,
 });
 
 export const VisualizeInput = Input;

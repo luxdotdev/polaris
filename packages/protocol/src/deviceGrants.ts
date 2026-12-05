@@ -375,6 +375,7 @@ export const DEVICE_COMMANDS = {
   RunShellCommand: "local",
   CompactSession: "local",
   Steer: "device",
+  RecallSteer: "device",
   CancelQueuedTurn: "device",
   ResumeQueue: "device",
   EditQueuedTurn: "device",

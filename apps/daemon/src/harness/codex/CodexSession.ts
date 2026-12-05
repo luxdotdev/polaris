@@ -75,6 +75,7 @@ import { logStart } from "../startLog.ts";
 import { sessionTraceEnvironment } from "../../traces/environment.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { codexToolServers } from "./toolServers.ts";
+import { isSignInRefused } from "./signIn.ts";
 
 export interface SessionConfig extends ToolServers {
   readonly appServer: AppServer;
@@ -552,6 +553,7 @@ export const openSession = (
           status: p.turn.status === "inProgress" ? "completed" : p.turn.status,
           error: failure?.message ?? null,
           denied: failure?.denied,
+          signInRefused: isSignInRefused(p.turn.error) || undefined,
           // The reset comes from Codex's Plan Limits, read by the engine.
           limit:
             p.turn.error?.codexErrorInfo === "usageLimitExceeded" ? { resetsAt: null } : undefined,

@@ -31,7 +31,7 @@ import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
 import { type Capability, HARNESS_CATALOGUE } from "@polaris/protocol";
-import { selfTraceLoggers } from "@polaris/client/selfTraces/logger";
+import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
 import { AttachmentStoreLive } from "../attachments/AttachmentStore.ts";
@@ -40,6 +40,7 @@ import { ConstellationHarness } from "../constellation/composition/attachments.t
 import { lazyConstellationHandlers, lazyHostResources } from "./lazy.ts";
 import { installDebugHooks, reportStartupModules } from "../debug.ts";
 import { Engine } from "../engine/Engine.ts";
+import { WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { authorizeSessionActor } from "../engine/sessionActor.ts";
 import { EngineRpcHandlers } from "../engine/rpc.ts";
 import { VisualsRpcHandlers } from "../visuals/index.ts";
@@ -82,6 +83,7 @@ import { ResourceRpcsLive } from "../resources/rpc.ts";
 import { HostStats, HostStatsRpcsLive } from "../hostStats/index.ts";
 import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
+import { daemonLogger, outputRotation } from "../service/outputLog.ts";
 import { startServer } from "./server.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
 import {
@@ -164,7 +166,9 @@ const harnesses = HarnessRegistryLive.pipe(
       browserMcp,
       lazySimulator,
       lazyComputerUse,
-      suggestedReplyPreference
+      suggestedReplyPreference,
+      // A Turn refused for its sign-in re-probes it (ENG-1153).
+      availability
     )
   )
 );
@@ -180,7 +184,9 @@ export const dataServices = lazyData;
 export const traceServices = lazyTraces.pipe(Layer.provide(ReviewerPolicyLive));
 
 /** The Engine, and the Polaris fallback for Suggested Replies, loaded once they're on (ENG-886). */
-const engine = lazySuggestedReplies.pipe(Layer.provideMerge(Engine.layer));
+const engine = lazySuggestedReplies.pipe(
+  Layer.provideMerge(Engine.layer.pipe(Layer.provide(WorkspaceStartTrust.layer)))
+);
 
 export const engineServices = Layer.mergeAll(
   computerUseBindings.pipe(Layer.provideMerge(engine)),
@@ -361,6 +367,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.service-tier",
   "session.steer",
   "session.steer-attachments",
+  "session.recall-steer",
   "session.fork",
   "session.terminal-handoff",
   "session.terminal-command",
@@ -510,8 +517,17 @@ export const serveProgram = Effect.scoped(
 ).pipe(
   // Every Daemon Span goes through the Self-Trace Tracer, which is native while it is off.
   Effect.withTracer(selfTracer),
-  // Warnings and errors also land on Self-Traces while they are on (ENG-754).
-  Effect.provideService(Logger.CurrentLoggers, selfTraceLoggers(selfTracer.logs)),
+  // Dated lines in a log that rolls over (ENG-1151); warnings and errors also land on Self-Traces.
+  Effect.provideServiceEffect(
+    Logger.CurrentLoggers,
+    Effect.sync(
+      (): ReadonlySet<Logger.Logger<unknown, unknown>> =>
+        new Set([
+          daemonLogger(outputRotation({ dir: paths().logs })),
+          selfTraceLogger(selfTracer.logs),
+        ])
+    )
+  ),
   // A requested stop ends the scope gracefully; then nothing may keep the process alive.
   Effect.andThen(() => Effect.sync(() => process.exit(SERVE_EXIT_STOPPED))),
   Effect.catchTag("DaemonAlreadyRunning", (error) =>

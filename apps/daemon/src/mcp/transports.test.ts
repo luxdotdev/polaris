@@ -128,7 +128,7 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
             await client.connect(clientTransport);
             const list = await client.listTools();
             expect(list.tools.find((tool) => tool.name === "claim")?.inputSchema).toHaveProperty(
-              "properties.claim"
+              "properties.receipts"
             );
             expect(
               (await client.callTool({ name: "progress", arguments: { note: "Ready" } })).isError
@@ -153,7 +153,7 @@ test("a stable listener moves off a port another process holds, and keeps the ne
   const root = newTempDir("polaris-mcp-port-", { short: true });
 
   const listen = Effect.scoped(
-    Effect.map(mcpHttp(fakeCommands().commands, "stable"), (e) => e.origin)
+    Effect.map(mcpHttp(fakeCommands().commands, { patience: 0 }), (e) => e.origin)
   );
 
   const port = (origin: string) => Number(new URL(origin).port);

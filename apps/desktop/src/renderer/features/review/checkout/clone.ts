@@ -75,7 +75,7 @@ const finished = (
     });
     void send(
       target.hostKey,
-      Commands.RegisterWorkspace({ path, name }),
+      Commands.RegisterWorkspace({ path, name, origin: "cloned" }),
       "Couldn’t add the cloned folder as a workspace"
     );
 

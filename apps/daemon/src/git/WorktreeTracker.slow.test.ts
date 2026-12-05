@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, watch } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, watch } from "node:fs";
 import { join } from "node:path";
 import { Effect, Fiber, Stream } from "effect";
 import { type WorktreeInfo, WorktreeTracker } from "../services.ts";
@@ -77,7 +77,11 @@ describe("WorktreeTracker", () => {
     const list = await run(withTracker((t) => t.list(root)));
     expect(list.map((w) => w.branch)).toEqual(["main", "feature"]);
 
-    await run(withTracker((t) => t.remove({ repoPath: root, path, deleteBranchIfMerged: false })));
+    await run(
+      withTracker((t) =>
+        t.remove({ repoPath: root, path, branch: "feature", deleteBranchIfMerged: false })
+      )
+    );
     expect(existsSync(path)).toBe(false);
     expect(await branchExists(root, "feature")).toBe(true);
   });
@@ -126,7 +130,9 @@ describe("WorktreeTracker", () => {
     await tracker((t) =>
       t.create({ repoPath: root, path: merged, branch: "merged", baseRef: null })
     );
-    await tracker((t) => t.remove({ repoPath: root, path: merged, deleteBranchIfMerged: true }));
+    await tracker((t) =>
+      t.remove({ repoPath: root, path: merged, branch: "merged", deleteBranchIfMerged: true })
+    );
     expect(await branchExists(root, "merged")).toBe(false);
 
     // Unmerged (a commit only on the branch): kept even when deleteBranchIfMerged.
@@ -136,9 +142,138 @@ describe("WorktreeTracker", () => {
     );
     write(unmerged, "work.txt", "work\n");
     await commitAll(unmerged, "work");
-    await tracker((t) => t.remove({ repoPath: root, path: unmerged, deleteBranchIfMerged: true }));
+    await tracker((t) =>
+      t.remove({ repoPath: root, path: unmerged, branch: "unmerged", deleteBranchIfMerged: true })
+    );
     expect(existsSync(unmerged)).toBe(false);
     expect(await branchExists(root, "unmerged")).toBe(true);
+  });
+
+  test("remove succeeds for a nested worktree whose directory was already deleted", async () => {
+    const root = await makeRepo();
+    const links = tempDir("polaris-wt-link-");
+    cleanup.push(root, `${root}.worktrees`, links);
+    const nested = (name: string) => join(`${root}.worktrees`, "polaris", name);
+    // A deleted path seen through a symlink (as macOS's /tmp is /private/tmp) still matches.
+    const alias = join(links, "alias");
+    mkdirSync(`${root}.worktrees`);
+    symlinkSync(`${root}.worktrees`, alias, "junction");
+
+    const remove = (name: string) =>
+      run(
+        withTracker((t) =>
+          t.remove({
+            repoPath: root,
+            path: join(alias, "polaris", name),
+            branch: name,
+            deleteBranchIfMerged: true,
+          })
+        )
+      );
+
+    for (const name of ["prunable", "pruned"]) {
+      await run(
+        withTracker((t) =>
+          t.create({ repoPath: root, path: nested(name), branch: name, baseRef: null })
+        )
+      );
+      removeTempDir(nested(name));
+    }
+
+    // Still listed by git, as prunable: unregistered, and its merged branch deleted.
+    await remove("prunable");
+    // Already pruned by git: nothing left to remove.
+    await gitText(root, ["worktree", "prune"]);
+    await remove("pruned");
+
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.map((w) => w.branch)).toEqual(["main"]);
+    // Both merged: deleted, the pruned one through its recorded branch.
+    expect(await branchExists(root, "prunable")).toBe(false);
+    expect(await branchExists(root, "pruned")).toBe(false);
+  });
+
+  test("a pruned Task worktree is removed while another constellation's of the same name stays", async () => {
+    const root = await makeRepo();
+    cleanup.push(root, `${root}.worktrees`);
+    const task = (constellation: string) => join(`${root}.worktrees`, constellation, "E5");
+
+    for (const constellation of ["c1", "c2"]) {
+      await run(
+        withTracker((t) =>
+          t.create({
+            repoPath: root,
+            path: task(constellation),
+            branch: `polaris/${constellation}/E5`,
+            baseRef: null,
+          })
+        )
+      );
+    }
+
+    removeTempDir(task("c1"));
+    await gitText(root, ["worktree", "prune"]);
+    await run(
+      withTracker((t) =>
+        t.remove({
+          repoPath: root,
+          path: task("c1"),
+          branch: "polaris/c1/E5",
+          deleteBranchIfMerged: false,
+        })
+      )
+    );
+
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.map((w) => w.branch)).toEqual(["main", "polaris/c2/E5"]);
+    expect(existsSync(task("c2"))).toBe(true);
+  });
+
+  test("remove refuses a worktree hidden by a retargeted symlink, and leaves it in place", async () => {
+    const root = await makeRepo();
+    const elsewhere = tempDir("polaris-wt-elsewhere-");
+    const links = tempDir("polaris-wt-link-");
+    cleanup.push(root, `${root}.worktrees`, elsewhere, links);
+    const alias = join(links, "alias");
+    mkdirSync(`${root}.worktrees`);
+    symlinkSync(`${root}.worktrees`, alias, "junction");
+    const path = join(alias, "polaris", "session");
+    await run(
+      withTracker((t) => t.create({ repoPath: root, path, branch: "session", baseRef: null }))
+    );
+    // The symlink now points at another tree, where the worktree's path does not exist.
+    unlinkSync(alias);
+    symlinkSync(elsewhere, alias, "junction");
+
+    const error = await run(
+      withTracker((t) =>
+        t
+          .remove({ repoPath: root, path, branch: "session", deleteBranchIfMerged: true })
+          .pipe(Effect.flip)
+      )
+    );
+
+    expect(error.message).toContain("session is at");
+    const real = join(`${root}.worktrees`, "polaris", "session");
+    expect(existsSync(real)).toBe(true);
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.map((w) => w.branch)).toEqual(["main", "session"]);
+  });
+
+  test("remove still refuses a directory that is not a worktree of the repository", async () => {
+    const root = await makeRepo();
+    const other = tempDir("polaris-not-wt-");
+    cleanup.push(root, other);
+
+    const error = await run(
+      withTracker((t) =>
+        t
+          .remove({ repoPath: root, path: other, branch: null, deleteBranchIfMerged: false })
+          .pipe(Effect.flip)
+      )
+    );
+
+    expect(error.message).toContain("not a worktree of");
   });
 
   test("on Linux each worktree gets a shallow watch that sees its HEAD move", async () => {

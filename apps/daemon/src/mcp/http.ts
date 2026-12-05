@@ -5,7 +5,7 @@ import { Engine } from "../engine/Engine.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
 import { Profiles } from "../traces/profiles/service.ts";
 import { sessionProfileTools } from "./sessions/profiles.ts";
-import { Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, Predicate, Schedule, Schema } from "effect";
 import type { SessionId } from "@polaris/protocol";
 import type { McpBinding } from "./binding.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -18,6 +18,7 @@ import {
   attachVisualizations,
   availableConstellationTools,
 } from "./tools.ts";
+import { McpCallMeta } from "./tools/shared.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -52,7 +53,11 @@ const Message = Schema.Struct({
 
 const Initialize = Schema.Struct({ protocolVersion: Schema.String });
 
-const Call = Schema.Struct({ name: Schema.String, arguments: Schema.optionalKey(Schema.Json) });
+const Call = Schema.Struct({
+  name: Schema.String,
+  arguments: Schema.optionalKey(Schema.Json),
+  _meta: Schema.optionalKey(McpCallMeta),
+});
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
@@ -126,13 +131,19 @@ const responseFor = async (
 
       if (tool === undefined) return rpcError(id, -32602, "This binding has no such tool");
 
-      return result(await tool.call(params.value.arguments ?? {}, signal));
+      return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
     }
 
     default:
       return rpcError(id, -32601, "Method not found");
   }
 };
+
+/** A request that fails inside the Daemon still answers JSON-RPC: a non-2xx reply ends a strict client's transport (ENG-1150). */
+const answer = (respond: () => Promise<Response>, id: string | number | undefined) =>
+  respond().catch(() =>
+    rpcError(id ?? null, -32603, "Polaris couldn't finish this request. Call again.")
+  );
 
 /** The agent trace tools, when Traces runs here; Self-Traces read while Developer Mode is on. */
 const traceToolsFromContext = (
@@ -237,25 +248,41 @@ const inspectionToolsFromContext = (
     }
   });
 
-/** The preferred port, else an ephemeral one when another process holds it. */
-const bindPreferred = <S>(serve: (port: number) => S, preferred: number | null): S => {
-  if (preferred === null) return serve(0);
+class PortBusy extends Schema.TaggedError<PortBusy>()("PortBusy", { port: Schema.Int }) {}
 
-  try {
-    return serve(preferred);
-  } catch {
-    // A Harness still on the old URL can't reach this Daemon now.
-    return serve(0);
-  }
-};
+const RETRY_SPACING = Duration.millis(100);
+
+/** How long a restarting Daemon waits for its predecessor to release the recorded port. */
+const STABLE_PATIENCE = Duration.seconds(2);
+
+/** The preferred port once it is free within `patience`, else an ephemeral one. */
+const bindPreferred = <S>(
+  serve: (port: number) => S,
+  preferred: number | null,
+  patience: Duration.Duration
+) =>
+  preferred === null
+    ? Effect.sync(() => serve(0))
+    : Effect.try({
+        try: () => serve(preferred),
+        catch: () => new PortBusy({ port: preferred }),
+      }).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced(RETRY_SPACING),
+          times: Math.floor(Duration.toMillis(patience) / Duration.toMillis(RETRY_SPACING)),
+        }),
+        // A Harness still on the old URL can't reach this Daemon now.
+        Effect.catchTag("PortBusy", () => Effect.sync(() => serve(0)))
+      );
 
 /** Binds the recorded port when it is free, and records the port it bound when that moved. */
 const bindStable = Effect.fnUntraced(function* <S extends { readonly port: number | undefined }>(
   serve: (port: number) => S,
-  recorded: EndpointPort
+  recorded: EndpointPort,
+  patience: Duration.Duration
 ) {
   const preferred = yield* recorded.read.pipe(Effect.orElseSucceed(() => null));
-  const server = bindPreferred(serve, preferred);
+  const server = yield* bindPreferred(serve, preferred, patience);
 
   if (server.port !== undefined && server.port !== preferred)
     yield* Effect.ignore(recorded.record(server.port));
@@ -267,10 +294,20 @@ const bind = <S extends { readonly port: number | undefined }>(
   port: McpListenPort,
   serve: (port: number) => S,
   recorded: EndpointPort
-) => (port === "stable" ? bindStable(serve, recorded) : Effect.sync(() => serve(port)));
+) =>
+  Predicate.isNumber(port)
+    ? Effect.sync(() => serve(port))
+    : bindStable(
+        serve,
+        recorded,
+        port === "stable" ? STABLE_PATIENCE : Duration.fromInputUnsafe(port.patience)
+      );
 
-/** A port to bind, or `stable`: the one this Host's listener last bound, when it is free (ADR 0121). */
-export type McpListenPort = number | "stable";
+/**
+ * A port to bind, or `stable`: the one this Host's listener last bound, when it frees up within
+ * two seconds (ADR 0121). `{ patience }` is `stable` with another wait.
+ */
+export type McpListenPort = number | "stable" | { readonly patience: Duration.Input };
 
 /** One listener per Host; JSON responses only, with no SSE connection or per-session process. */
 export const mcpHttp = (
@@ -386,20 +423,20 @@ export const mcpHttp = (
 
           if (id !== undefined) active.set(key(id), controller);
 
-          try {
-            return await responseFor(
-              binding,
-              message.value,
-              commands,
-              started,
-              {
-                visualize: url.searchParams.get("visuals") !== "off",
-              },
-              AbortSignal.any([request.signal, controller.signal])
-            );
-          } finally {
+          return answer(
+            () =>
+              responseFor(
+                binding,
+                message.value,
+                commands,
+                started,
+                { visualize: url.searchParams.get("visuals") !== "off" },
+                AbortSignal.any([request.signal, controller.signal])
+              ),
+            id
+          ).finally(() => {
             if (id !== undefined && active.get(key(id)) === controller) active.delete(key(id));
-          }
+          });
         },
         error: () => new Response("MCP request failed", { status: 500 }),
       });
