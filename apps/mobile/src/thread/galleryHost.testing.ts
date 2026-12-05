@@ -3,13 +3,13 @@
  * a dataset's Snapshot and live items, and a switch that drops the connection and brings it back.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
-import { HostId, HostInfo, Timestamp } from "@polaris/protocol";
+import { AsideAnswerer, HostId, HostInfo, Timestamp } from "@polaris/protocol";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { rememberModels } from "../composer/modelNames.ts";
 import type { HostConnection, HostStatus, LiveHost } from "../runtime/hostConnection.ts";
 import { NotConnected } from "../runtime/hostConnection.ts";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- dev gallery: the tests' fake Host has no Layer.
-import { makeFakeHost } from "./daemon.testing.ts";
+import { makeFakeHost, sessionId } from "./daemon.testing.ts";
 import { GALLERY_MODELS, type GalleryData, snapshotOf } from "./worstCase.testing.ts";
 
 export interface GalleryHost {
@@ -18,7 +18,15 @@ export interface GalleryHost {
   /** The next send is applied but its answer is lost with the connection: a failed send. */
   readonly dropNextAnswer: () => void;
   readonly close: () => void;
+  /** Plays an Aside state on the session (`-polarisDevAside`). */
+  readonly playAside: (state: GalleryAside) => Promise<void>;
 }
+
+export type GalleryAside = "answering" | "answered" | "failed" | "fallback" | "earlier" | "refused";
+
+const ANSWER =
+  "The migration only touches `sessions`: it adds `asides_json` and backfills it empty. " +
+  "Nothing reads it until the daemon restarts, so the turn in flight is safe.";
 
 const NO_BLOBS: LiveHost["blobs"] = {
   offer: () => Effect.die("The gallery's Host takes no blobs"),
@@ -59,7 +67,7 @@ export const galleryHost = async (
     client: client as DaemonClient,
     blobs: NO_BLOBS,
     host,
-    capabilities: ["session.steer", "session.continuity", "session.live-items"],
+    capabilities: ["session.steer", "session.continuity", "session.live-items", "session.asides"],
     shares: [],
   };
 
@@ -112,6 +120,33 @@ export const galleryHost = async (
       listeners.forEach((listener) => listener());
     },
     dropNextAnswer: fake.dropNextAnswer,
+    playAside: async (state) => {
+      const ask = (question: string) =>
+        Effect.runPromise(Effect.ignore(client["aside.ask"]({ sessionId: sessionId, question })));
+
+      const answer = (text: string, end?: "answered" | "failed" | "streaming") =>
+        Effect.runPromise(fake.answerAside(text, end));
+
+      if (state === "refused") return fake.refuseNextAside("no-runner");
+
+      if (state === "fallback")
+        fake.answerWith(new AsideAnswerer({ harness: "codex", model: "gpt-5" }));
+
+      if (state === "earlier") {
+        await ask("Which tests cover the relay?");
+        await answer("`relay.test.ts` and the contract suite under `apps/relay`.");
+        await Effect.runPromise(Effect.ignore(client["aside.clear"]({ sessionId: sessionId })));
+      }
+
+      await ask("Does the migration touch anything the turn is using?");
+
+      if (state === "answering") return answer(ANSWER.slice(0, 96), "streaming");
+
+      await answer(
+        state === "failed" ? ANSWER.slice(0, 60) : ANSWER,
+        state === "failed" ? "failed" : "answered"
+      );
+    },
     close: () => void Effect.runPromise(Scope.close(scope, Exit.void)),
   };
 };
