@@ -3,6 +3,8 @@
  * The live check, as an MCP SDK client through the rig's public tunnel URLs: sign-in from the
  * 401, hosts, delegate, session wait and reply, the refusal for a session the user started,
  * and off. Needs a rig started with --fake-github, whose GitHub consents without a person.
+ * On a rig started with --harness real it delegates one short read-only prompt instead, checks
+ * the real transcript, and skips the reply and the user's session to spend little usage.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -114,6 +116,105 @@ const sessionsOf = (result: Result) =>
     (host) => host.summary?.sessions ?? []
   );
 
+const REAL_PROMPT = "In one sentence, what is the bug in src/redirect.ts? Don't change any files.";
+
+/** Waits in 45 s calls until the real Harness's Turn ends, up to five minutes. */
+const waitReal = async (agent: Client, name: string) => {
+  for (let call = 0; ; call++) {
+    const waited = await agent.callTool({
+      name: "session",
+      arguments: { session: name, wait: 45 },
+    });
+
+    const body = text(waited);
+
+    if (!body.includes("is still Working") || call >= 6) return body;
+  }
+};
+
+const realTurn = async (agent: Client) => {
+  const delegated = await agent.callTool({
+    name: "delegate",
+    arguments: { workspace: "polaris", prompt: REAL_PROMPT, worktree: false },
+  });
+
+  check("delegate starts a real session", delegated.isError !== true, text(delegated));
+  const { name } = Schema.decodeUnknownSync(Delegated)(delegated.structuredContent).session;
+  const body = await waitReal(agent, name);
+  console.log(`
+${body}
+`);
+  const answer = body.slice(body.indexOf(REAL_PROMPT) + REAL_PROMPT.length);
+
+  check(
+    "the real Harness answers about the redirect",
+    body.includes("is Idle") && /redirect|\/\/|protocol-relative/i.test(answer),
+    body
+  );
+
+  return name;
+};
+
+type Desktop = Awaited<ReturnType<typeof connectDesktop>>;
+
+const scriptedTurns = async (agent: Client, desktop: Desktop) => {
+  const delegated = await agent.callTool({
+    name: "delegate",
+    arguments: { workspace: "polaris", prompt: "Fix the redirect", worktree: false },
+  });
+
+  check("delegate starts a session", delegated.isError !== true, text(delegated));
+  const { name } = Schema.decodeUnknownSync(Delegated)(delegated.structuredContent).session;
+
+  const waited = await agent.callTool({
+    name: "session",
+    arguments: { session: name, wait: 30 },
+  });
+
+  check(
+    "session wait ends Idle with the prompt",
+    text(waited).includes("is Idle") && text(waited).includes("Fix the redirect"),
+    text(waited)
+  );
+
+  const replied = await agent.callTool({
+    name: "session",
+    arguments: { session: name, reply: "Also add a test", wait: 30 },
+  });
+
+  check(
+    "session reply sends a Turn",
+    replied.isError !== true && text(replied).includes("Also add a test"),
+    text(replied)
+  );
+
+  const users = (await startUserSession(desktop.client, state.workspaceId)).replace("session_", "");
+
+  await Bun.sleep(1_000);
+
+  const relisted = sessionsOf(await agent.callTool({ name: "hosts", arguments: {} }));
+  const theirs = relisted.find((s) => !s.yours && users.startsWith(s.name));
+
+  check(
+    "hosts lists the user's session as not yours",
+    theirs !== undefined,
+    JSON.stringify(relisted)
+  );
+
+  const refused = await agent.callTool({
+    name: "session",
+    arguments: { session: theirs?.name ?? users.slice(0, 8), reply: "Do more" },
+  });
+
+  check(
+    "a reply to the user's session is refused",
+    refused.isError === true && text(refused).includes("was not started by you"),
+    text(refused)
+  );
+
+  return name;
+};
+
 const run = async () => {
   const agent = await signIn();
   const desktop = await connectDesktop(state.socketPath);
@@ -127,62 +228,8 @@ const run = async () => {
       text(listed)
     );
 
-    const delegated = await agent.callTool({
-      name: "delegate",
-      arguments: { workspace: "polaris", prompt: "Fix the redirect", worktree: false },
-    });
-
-    check("delegate starts a session", delegated.isError !== true, text(delegated));
-    const { name } = Schema.decodeUnknownSync(Delegated)(delegated.structuredContent).session;
-
-    const waited = await agent.callTool({
-      name: "session",
-      arguments: { session: name, wait: 30 },
-    });
-
-    check(
-      "session wait ends Idle with the prompt",
-      text(waited).includes("is Idle") && text(waited).includes("Fix the redirect"),
-      text(waited)
-    );
-
-    const replied = await agent.callTool({
-      name: "session",
-      arguments: { session: name, reply: "Also add a test", wait: 30 },
-    });
-
-    check(
-      "session reply sends a Turn",
-      replied.isError !== true && text(replied).includes("Also add a test"),
-      text(replied)
-    );
-
-    const users = (await startUserSession(desktop.client, state.workspaceId)).replace(
-      "session_",
-      ""
-    );
-
-    await Bun.sleep(1_000);
-
-    const relisted = sessionsOf(await agent.callTool({ name: "hosts", arguments: {} }));
-    const theirs = relisted.find((s) => !s.yours && users.startsWith(s.name));
-
-    check(
-      "hosts lists the user's session as not yours",
-      theirs !== undefined,
-      JSON.stringify(relisted)
-    );
-
-    const refused = await agent.callTool({
-      name: "session",
-      arguments: { session: theirs?.name ?? users.slice(0, 8), reply: "Do more" },
-    });
-
-    check(
-      "a reply to the user's session is refused",
-      refused.isError === true && text(refused).includes("was not started by you"),
-      text(refused)
-    );
+    const name =
+      state.harness === "real" ? await realTurn(agent) : await scriptedTurns(agent, desktop);
 
     await turnOff(desktop.client);
 

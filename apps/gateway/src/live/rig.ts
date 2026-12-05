@@ -4,7 +4,7 @@
  * Server, this gateway, the relay and a throwaway Daemon on this Mac, behind two cloudflared
  * quick tunnels. Nothing is deployed; `stop` (or Ctrl-C) takes it all down.
  *
- *   bun apps/gateway/src/live/rig.ts start [--fake-github]
+ *   bun apps/gateway/src/live/rig.ts start [--fake-github] [--harness scripted|real]
  *   bun apps/gateway/src/live/rig.ts user-session | off | stop
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,13 +15,13 @@ import { accountServer } from "@polaris/accounts/src/server/index.ts";
 import { startFakeGitHub } from "@polaris/accounts/src/testing/fakeGitHub.ts";
 import { relayBinary } from "@polaris/relay/testing/binary";
 import { startProcessRelay } from "@polaris/relay/testing/process";
-import { launchDaemon } from "@polaris/sdk/testing";
 import { Redacted, Schema } from "effect";
 import type { GatewayConfig } from "../config.ts";
 import * as gatewayDb from "../db/index.ts";
 import { localVault } from "../keys/vault.ts";
 import { stdoutLog } from "../log.ts";
 import { gatewayServer } from "../server.ts";
+import { launchRigDaemon, type RigHarness } from "./daemon.ts";
 import { connectDesktop, registerWorkspace, startUserSession, turnOff, turnOn } from "./desktop.ts";
 import { freePort, startPostgres, startTunnel } from "./services.ts";
 import { signInBrowser, signInFake } from "./signIn.ts";
@@ -38,6 +38,8 @@ export const RigState = Schema.Struct({
   workspaceId: Schema.String,
   /** The fake GitHub's local URL; null when the rig signs in with real GitHub. */
   fakeGitHub: Schema.NullOr(Schema.String),
+  /** The bench Harness (scripted), or the Host's installed Harnesses (real). */
+  harness: Schema.optionalKey(Schema.Literals(["scripted", "real"])),
 });
 
 export type RigState = typeof RigState.Type;
@@ -245,7 +247,7 @@ const startServices = async (dir: string, fakeGitHub: boolean) => {
   return { accounts, gateway, relayUrl, fakeUrl: fake?.url ?? null };
 };
 
-const start = async (fakeGitHub: boolean) => {
+const start = async (fakeGitHub: boolean, harness: RigHarness) => {
   if (existsSync(STATE_FILE))
     throw new Error(`A live rig may be running already (${STATE_FILE}); run stop first.`);
 
@@ -256,9 +258,7 @@ const start = async (fakeGitHub: boolean) => {
 
   const services = await startServices(dir, fakeGitHub);
 
-  const daemon = await launchDaemon({
-    main: new URL("../../../daemon/src/main.testing.ts", import.meta.url).pathname,
-  });
+  const daemon = await launchRigDaemon(harness);
 
   cleanups.push(daemon.stop);
   const desktop = await connectDesktop(daemon.socketPath);
@@ -283,6 +283,7 @@ const start = async (fakeGitHub: boolean) => {
     socketPath: daemon.socketPath,
     workspaceId,
     fakeGitHub: services.fakeUrl,
+    harness,
   };
 
   writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
@@ -292,6 +293,9 @@ const start = async (fakeGitHub: boolean) => {
     `\nReady. Remote Agents are on for the Host "studio" (Workspace polaris), pinned to ${login}.`
   );
   console.log(`Connector URL: ${services.gateway}/mcp`);
+
+  if (harness === "real")
+    console.log("Harness: real. Sessions run your installed Harnesses and spend your model usage.");
   console.log("Stop with Ctrl-C or: bun apps/gateway/src/live/rig.ts stop\n");
 };
 
@@ -329,10 +333,20 @@ const stop = async () => {
   console.log(existsSync(STATE_FILE) ? `The rig (pid ${pid}) did not stop in 60 s.` : "Stopped.");
 };
 
+const harnessFlag = (flags: ReadonlyArray<string>): RigHarness => {
+  const at = flags.indexOf("--harness");
+
+  if (at === -1) return "scripted";
+  const value = flags[at + 1];
+
+  if (value === "scripted" || value === "real") return value;
+  throw new Error(`--harness takes scripted or real, not ${value ?? "nothing"}.`);
+};
+
 const main = async (command: string | undefined, flags: ReadonlyArray<string>) => {
   switch (command) {
     case "start":
-      return start(flags.includes("--fake-github"));
+      return start(flags.includes("--fake-github"), harnessFlag(flags));
     case "user-session":
       return withDesktop(async (state, desktop) => {
         const id = await startUserSession(desktop.client, state.workspaceId);
@@ -346,7 +360,9 @@ const main = async (command: string | undefined, flags: ReadonlyArray<string>) =
     case "stop":
       return stop();
     default:
-      console.log("Usage: rig.ts start [--fake-github] | user-session | off | stop");
+      console.log(
+        "Usage: rig.ts start [--fake-github] [--harness scripted|real] | user-session | off | stop"
+      );
   }
 };
 

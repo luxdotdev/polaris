@@ -2,7 +2,7 @@
  * What the live rig does as the Desktop App: user access to the throwaway Daemon, a Workspace,
  * the README's "Turning the route on" steps 1 to 5, a session the user starts, and off.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { connectRpc, type DaemonClient, socketTransport } from "@polaris/client";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@polaris/protocol";
 import { TEST_USER_KEY } from "@polaris/sdk/testing";
 import { Effect, Exit, Match, Option, Redacted, Schema, Scope, Stream } from "effect";
+import { writeScratchRepo } from "./scratch.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
@@ -46,21 +47,11 @@ export const connectDesktop = async (socketPath: string) => {
   return { client, close: () => run(Scope.close(scope, Exit.void)) };
 };
 
-/** A git repository registered as the Workspace `polaris`; resolves with its id. */
+/** The scratch repository registered as the Workspace `polaris`; resolves with its id. */
 export const registerWorkspace = async (desktop: DaemonClient, dir: string) => {
   const repo = join(dir, "polaris");
   mkdirSync(repo);
-  const git = (...args: Array<string>) => Bun.spawnSync(["git", ...args], { cwd: repo });
-
-  git("init", "-q");
-  git("config", "user.email", "live-rig@example.com");
-  git("config", "user.name", "Live rig");
-  writeFileSync(
-    join(repo, "README.md"),
-    "A throwaway Workspace for the Remote Agents live check.\n"
-  );
-  git("add", "-A");
-  git("commit", "-qm", "init");
+  writeScratchRepo(repo);
 
   await run(
     desktop.dispatch({
