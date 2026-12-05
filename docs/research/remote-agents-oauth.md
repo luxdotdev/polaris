@@ -176,9 +176,9 @@ These are not plugin options; the spike has a working version of each.
    *Proposal: accept that, and key the Account Server's list and revocation on the pair.*
 
 6. **Anyone can host a metadata document named "Claude".** `client_name` is self-asserted.
-   *Proposal: the consent page names the host of the `client_id` URL and of the redirect URI,
-   never `client_name` alone, and warns when the redirect is loopback.* Whether Polaris Cloud also
-   starts with an allowlist of client hosts (`isMetadataDocumentUrlAllowed`) is the Lead's call.
+   **Decided (Lead, 2026-12-05): no allowlist; any HTTPS metadata document is accepted.** The
+   consent page names the client's host prominently next to its self-asserted name, and the
+   redirect's host, with a warning when it is loopback. The Host still decides access.
 
 7. **Revoking an agent from the Account Server's side.** The client can revoke its own token
    (measured). A person revoking a Remote Agent needs a page that deletes that pair's consent and
@@ -199,7 +199,8 @@ These are not plugin options; the spike has a working version of each.
   hosted Claude picks CIMD here, that it sends the scopes above, and that it handles the `iss`
   response parameter (Better Auth sends it; Claude's docs list spec revisions up to 2025-11-25,
   which predates the requirement). The hosted client's metadata URL is not printed in any doc; it
-  was found by fetching it. First step of ENG-1184's rollout should be a real connection.
+  was found by fetching it. A real connection is deferred until after ENG-1184's end-to-end
+  task: a public deployment is the user's call, and the Lead is raising it.
 - **Claude's confidential client.** Because the metadata lists `private_key_jwt`, Claude "can
   instead present" a second document ending in `/confidential_client` and sign a client
   assertion "only for some servers". Not exercised; it would also fetch Claude's `jwks_uri`
