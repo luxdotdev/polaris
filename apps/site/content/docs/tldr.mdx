@@ -1,0 +1,56 @@
+Polaris runs the coding agents that you already use, such as Claude Code and Codex, on your Mac and on other machines. You see every agent session in one window, answer agents from your phone, and review their work before it merges. This page has the short version. Each section links to the full page.
+
+## Set up in three steps
+
+<Steps>
+  <Step>Download the Desktop App from [polaris.lux.dev](/) and open it. Your Mac is now a host. You do not need an account or a server.</Step>
+  <Step>Click <Ui>Choose folder</Ui> and pick a project. The folder becomes a workspace.</Step>
+  <Step>Pick a harness, type a prompt, and press <Kbd>↵</Kbd>. When the agent asks before a risky action, click <Ui>Approve</Ui> or <Ui>Deny</Ui>.</Step>
+</Steps>
+
+You need at least one harness that is installed and signed in. See [Install Polaris](/docs/install) and [Your first agent session](/docs/first-session).
+
+## Ask your agent: many features have no button
+
+Every agent session gets Polaris's own tools. Some features have no button in the app: you get them when you ask the agent in plain words. The agent knows the tools, so you do not need their names.
+
+| Ask the agent to… | What happens | Read more |
+|---|---|---|
+| "Lead a constellation for this change" | The agent becomes a lead. It plans tasks, runs workers in parallel, and reviews their work before it merges. | [Constellations](/docs/constellations) |
+| "Show me the plan as a chart" | The agent draws an interactive visualization in the conversation: a chart, a diagram, a task graph or a comparison. | [Visualizations](/docs/visualizations) |
+| "Check the rows the migration wrote" | The agent queries the databases of the checkout, read-only. | [Data](/docs/data-traces-requests#data-query-the-databases-of-the-checkout) |
+| "Find out why this request is slow" | The agent reads the traces of your app, span by span. | [Traces](/docs/data-traces-requests#traces-follow-a-request-through-your-app) |
+| "Call the endpoint and show me the response" | The agent sends an HTTP request from the host. | [Requests](/docs/data-traces-requests#requests-send-http-requests-from-the-host) |
+| "Use my Stripe test key" | The agent asks you for the key in a masked field. The key never enters the conversation. | [Give an agent a secret](/docs/approvals#give-an-agent-a-secret) |
+| "What did we decide about this last week?" | The agent searches your earlier agent sessions and reads the one that matches. | [Search earlier agent sessions](/docs/agent-tools#search-earlier-agent-sessions) |
+| "Start a Codex session to write the migration" | The agent starts another agent session and gives it the prompt. The first time, you approve a grant. | [Start another agent session](/docs/agent-tools#ask-an-agent-to-start-another-agent-session) |
+| "Sweep this workspace for security flaws" | The agent runs a sweep: it checks the code, records each vulnerability with its evidence, and says what it checked. | [Vulnerabilities](/docs/vulnerabilities) |
+| "Fix until no open High is left" | A lead runs a loop: rounds of fixes until no open vulnerability at high or above remains, or the round cap stops it. | [Loops](/docs/loops) |
+| "What can anyone reach without signing in?" | The agent lists each service's routes and whether the code requires sign-in, and can probe them live. | [Exposure](/docs/exposure) |
+| "Tell me when the tests pass" | The agent sends you a notification: on your Mac, or on your phone when you are away. | [Mobile attention](/docs/mobile-attention) |
+
+For every feature that you reach by asking, with examples and limits, see [What your agent can do in Polaris](/docs/agent-tools).
+
+## Use a constellation for large changes
+
+A constellation is the most powerful feature in Polaris, and the easiest one to miss: it has no "New constellation" button. You start it by asking.
+
+<Steps>
+  <Step>Open an agent session on the branch that the work will merge into.</Step>
+  <Step>Ask the agent to lead a constellation, and describe the change.</Step>
+  <Step>Ask the lead to draw the task graph as a visualization before it starts. Change the plan now if it is wrong.</Step>
+  <Step>Tell the lead to start. Open the <Ui>Constellation</Ui> tab to watch the tasks.</Step>
+</Steps>
+
+The lead hands each task to a worker. Workers run in parallel, each in its own worktree. The lead reviews each claim, and only accepted work merges into your branch. You talk only to the lead.
+
+Use a constellation for a migration across many packages, a feature with a backend part and a UI part, or a batch of bugs. If one agent session can finish the change in about an hour, a single agent session is faster.
+
+## Keep up with the agents
+
+- **The needs you view** lists every agent session that waits for you. Press <Kbd>⌘K</Kbd> to jump to any agent session or workspace.
+- **Review** shows an agent's changes with the riskiest lines first. See [Review](/docs/review).
+- **The Mobile App** lets you approve from the lock screen. See [Mobile App](/docs/mobile).
+- **Remote hosts** run agents on other machines over SSH. Agents keep working when your Mac sleeps. See [Remote hosts](/docs/remote-hosts).
+
+For a longer walk through a real day, read [A day with Polaris](/docs/tour).

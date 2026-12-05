@@ -1,0 +1,162 @@
+import { ConstellationStats } from "../../components/docs/diagrams/constellation-stats";
+
+Some changes are too large for one conversation. One agent would do the schema, then the API, then the UI, one after another, and its context window would fill up halfway. A constellation splits the change into tasks. One agent session, the lead, plans the tasks and hands each one to a worker. Workers run in parallel, each in its own worktree. You talk only to the lead, and no work merges into your branch until it passes review.
+
+Use a constellation when a change is too large for one agent session, for example:
+
+- A migration across many packages.
+- A feature with a backend part and a UI part.
+- A batch of bugs.
+
+If one agent session can finish the change in about an hour, a single agent session is faster.
+
+## How a constellation runs, step by step
+
+The example below has four tasks. A1 is a schema migration. B1 (API endpoints) and B2 (settings UI) both depend on A1. G1 is a gate that waits for B1 and B2.
+
+1. You describe the change to an agent session. It becomes the lead and splits the work into tasks. Only A1 is ready, because it depends on nothing.
+2. The lead dispatches A1. Polaris starts a worker in its own worktree, on a branch made from the lead branch.
+3. The worker sends a claim: its branch, the checks it ran, and what is not done. A1 stays in review until the lead or you accept the claim.
+4. The lead accepts the claim. Polaris merges the claimed commit into the lead branch. B1 and B2 are now ready, and the lead dispatches both at the same time.
+5. The lead finds a problem in B1 and sends the claim back with a reason. Nothing from attempt 1 merges. B1 starts attempt 2, and the worker continues from the reason.
+6. When B1 and B2 are both accepted, gate G1 opens. The lead runs the final checks on the lead branch, and the constellation is complete.
+
+<ConstellationRun />
+
+## Constellation terms
+
+<Terms>
+  <Term name="Lead">The agent session that plans the tasks and reviews every claim. You talk to the lead.</Term>
+  <Term name="Worker">An agent session that does one task. Workers do not appear in your sidebar. You reach them through the lead.</Term>
+  <Term name="Task">One unit of work. A worker does it in its own worktree, on a branch made from the lead branch.</Term>
+  <Term name="Attempt">One try at a task. If the lead or you send a claim back, the next try is a new attempt.</Term>
+  <Term name="Claim">A worker's report that its attempt is done: its branch, the checks it ran, and what is not done. A claim is not an acceptance.</Term>
+  <Term name="Gate">A task that does no work. It opens when every task it depends on is accepted.</Term>
+  <Term name="Parent">A task that groups related tasks, for example "Fix round F" with F1, F2 and F3 under it. A parent does no work. Its state comes from its children.</Term>
+  <Term name="Lead branch">The branch that the lead was on when the constellation started. Accepted work merges into it.</Term>
+</Terms>
+
+## Start a constellation
+
+Polaris has no "New constellation" button. Instead, you ask an agent session to lead one.
+
+<Callout kind="caution" title="Choose the branch first">
+  Accepted work merges into the branch that the lead is on when the constellation starts. If you switch branches later, the target does not change.
+</Callout>
+
+<Steps>
+  <Step>Open an agent session in the workspace, on the branch that the work will merge into.</Step>
+  <Step>Ask the agent to lead a constellation, and describe the change.</Step>
+  <Step>Read the plan that the lead proposes. To see it as a task graph, ask the lead to draw it as a [visualization](/docs/visualizations) before it starts.</Step>
+  <Step>If the plan needs changes, ask for them before the lead dispatches the first task.</Step>
+  <Step>Open the <Ui>Constellation</Ui> tab in the lead's output to watch the tasks appear.</Step>
+</Steps>
+
+Any harness can lead, including Claude Code and Codex. **Settings → Constellations** sets the harness, the model and the effort that workers use. You can set them separately for backend work and frontend work.
+
+## Read the Constellation tab
+
+The Constellation tab shows one row for each task. A rail joins the rows, like `git log --graph`. Each row shows the task's ID, its title, the agent that does it, and its state. A glyph shows the state:
+
+| Glyph | Task state | What it means |
+| --- | --- | --- |
+| Moving dither | Working | A worker does the task now. |
+| Ring with a dot | In review | The worker sent a claim. The lead reviews it. |
+| Raised hand | Needs You | A worker or the lead asks you something. |
+| Crossed ring | Blocked | The worker waits on other tasks or on the lead. |
+| Filled dot | Done | The lead or you accepted the claim, and Polaris merged it. |
+| Hollow dot | Waiting | The task waits for the tasks it depends on. |
+| Square | Gate | A gate that opens when its dependencies are done. |
+
+To talk to a worker directly:
+
+1. Select the worker's row. The worker's conversation replaces the lead's.
+2. Type in the worker's composer to steer the worker. The lead sees what you sent.
+
+To message the lead instead, press <Kbd>M</Kbd>.
+
+When a worker asks you a question, the question appears above the lead's composer, for example "B1 asks you", with an <Ui>Answer</Ui> button.
+
+## Review a claim yourself
+
+The lead reviews claims for you, but you can act on any claim that is in review. Open the row's menu, or open the claim in Review (<Kbd>⌘2</Kbd>). Then choose one action:
+
+- <Ui>Approve</Ui> records that you agree. The lead then merges the claim.
+- <Ui>Accept</Ui> merges the claim now. Polaris merges the exact commit that the worker claimed, not a later commit.
+- <Ui>Send back</Ui> rejects the claim with your reason. The task starts a new attempt.
+
+The lead can also hand a claim to you when it wants your decision. The row then shows <Ui>Approve</Ui>, <Ui>Accept</Ui> and <Ui>Send back</Ui> as buttons.
+
+## When a task does not finish: attempt states
+
+An attempt can end without a claim. The following table lists every attempt state:
+
+| Attempt state | What it means | What to do |
+| --- | --- | --- |
+| Working | The worker does the task. | Nothing. |
+| Blocked | The worker waits on other tasks, or on an answer from the lead. | Nothing. The worker continues when the tasks it named are accepted, or when the lead answers. |
+| In review | The worker sent a claim. | Wait for the lead, or review the claim yourself. |
+| Accepted | Polaris merged the claimed commit into the lead branch. | Nothing. Tasks that depend on this task can start. |
+| Sent back | The lead or you rejected the claim. | Nothing. A new attempt starts at once. |
+| Lost | The worker stopped reporting: you stopped it, its host went offline, or it stayed silent. | Dispatch the task again. |
+| Failed | The attempt could not continue. The row shows the reason: capacity, transport, harness, or the work itself. | Fix the cause, then dispatch the task again. |
+
+<AttemptStates />
+
+<Callout kind="note">
+  Blocked is not the same as Needs You. A Blocked task waits on other tasks or on the lead. A Needs You task waits on you, and Needs You is the only state with a colour.
+</Callout>
+
+## Where accepted work merges
+
+Polaris merges each accepted claim into the lead branch. The place of the merge depends on the lead's checkout:
+
+- If the lead's checkout is on the lead branch, Polaris merges there.
+- If the lead's checkout is on another branch, Polaris merges in a separate worktree that it owns, next to the lead's checkout.
+
+Polaris never merges into a branch that you did not choose. If a merge conflicts, or the checkout has uncommitted changes, Polaris refuses the merge and shows the fix.
+
+## Read a task's logbook
+
+Each task has a logbook: a running record of what every attempt tried, found and decided. A new attempt reads the logbook, so it does not repeat the mistakes of the last attempt. To read it, open the <Ui>Logbook</Ui> tab next to the Constellation tab.
+
+## See what a constellation cost
+
+Choose <Ui>Stats</Ui> in the header of the Constellation tab. The stats card shows:
+
+- The total cost, split between the lead and the workers.
+- The five costliest tasks.
+- How the workers spent their time: working, idle, waiting for a slot, or waiting on a lease.
+- How many claims the lead accepted the first time, and why it sent others back.
+- The lead's update turns.
+
+<Ui>Cost</Ui> and <Ui>Tokens</Ui> switch the measure. A cost is what the harness reported, or an estimate at API prices. When a constellation completes, the same numbers appear at the top of its rail.
+
+<ConstellationStats />
+
+## Repeat work until a check passes: loops
+
+Some work repeats until a check passes, for example "fix lint errors until `bun run lint` passes". The lead can map it as a loop: a parent whose tasks run again, round after round, until an exit condition holds or a cap of rounds is reached. The daemon checks the exit condition after each round, and the rail shows the round, the condition and its last reading. See [Loops](/docs/loops).
+
+## Compare two reviews: paired sweeps
+
+For a security review, the lead can map a review task with paired sweeps. Two to eight workers sweep the same code, each on its own harness and model. No worker sees what the others found until every one of them is accepted. The lead's status then shows what all of them found, what only one found, and where they gave different severities. See [Vulnerabilities](/docs/vulnerabilities).
+
+## Read status as JSON
+
+The lead reads the constellation with its `status` tool. With `json: true`, the result also carries the graph as JSON: each task's ID, title, kind, state and what blocks it, with its latest attempt and claim. The lead can read it without parsing the text. See [`status`](/docs/mcp-reference#status) in the MCP tool reference.
+
+## Limits
+
+- **Workers at once** sets how many workers run on a host at the same time. Set it per host in **Settings → Constellations** or **Settings → Hosts**. Tasks above the limit wait for a slot.
+- If a worker stops reporting, Polaris nudges it once and then tells the lead. If the worker stays silent for 10 more minutes, Polaris marks the attempt lost.
+- A complete constellation cannot change. To continue the work, ask the lead to start a new constellation.
+
+## Related pages
+
+- [Loops](/docs/loops)
+- [Orchestrate many agents](/docs/orchestrate)
+- [Review changes](/docs/review)
+- [Agent session states](/docs/session-states)
+- [What your agent can do in Polaris](/docs/agent-tools)
+- [MCP tool reference](/docs/mcp-reference)

@@ -3,6 +3,7 @@
  * Models call them over real MCP HTTP against a real store, and the user answers over the RPCs.
  */
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { posixTest } from "../../platform/testing.ts";
 import { expect, test } from "bun:test";
 import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -459,67 +460,70 @@ test("the tools leave a status alone when the rules give the agent no say over i
     })
   ));
 
-test("an agent imports a SARIF report and a Codex Security scan from the scans directory", async () => {
-  const codexHome = newTempDir("pl-codex-home-", { short: true });
-  const scans = join(codexHome, "state/plugins/codex-security/scans/acme");
-  const outside = newTempDir("pl-outside-", { short: true });
-  const fixtures = join(import.meta.dir, "../../vulnerabilities/import/fixtures");
-  const saved = process.env["CODEX_HOME"];
+posixTest("agent imports read beneath their roots through POSIX openat (ENG-1118)")(
+  "an agent imports a SARIF report and a Codex Security scan from the scans directory",
+  async () => {
+    const codexHome = newTempDir("pl-codex-home-", { short: true });
+    const scans = join(codexHome, "state/plugins/codex-security/scans/acme");
+    const outside = newTempDir("pl-outside-", { short: true });
+    const fixtures = join(import.meta.dir, "../../vulnerabilities/import/fixtures");
+    const saved = process.env["CODEX_HOME"];
 
-  mkdirSync(scans, { recursive: true });
-  cpSync(join(fixtures, "semgrep.sarif"), join(scans, "semgrep.sarif"));
-  cpSync(join(fixtures, "codex-scan"), join(scans, "scan-1"), { recursive: true });
-  cpSync(join(fixtures, "semgrep.sarif"), join(outside, "semgrep.sarif"));
-  process.env["CODEX_HOME"] = codexHome;
+    mkdirSync(scans, { recursive: true });
+    cpSync(join(fixtures, "semgrep.sarif"), join(scans, "semgrep.sarif"));
+    cpSync(join(fixtures, "codex-scan"), join(scans, "scan-1"), { recursive: true });
+    cpSync(join(fixtures, "semgrep.sarif"), join(outside, "semgrep.sarif"));
+    process.env["CODEX_HOME"] = codexHome;
 
-  try {
-    await daemon(({ as }) =>
-      Effect.gen(function* () {
-        const finder = yield* Effect.promise(() => as(FINDER));
+    try {
+      await daemon(({ as }) =>
+        Effect.gen(function* () {
+          const finder = yield* Effect.promise(() => as(FINDER));
 
-        const importing = (path: string) =>
-          Effect.promise(() => finder("vulnerabilities_import", { path }));
+          const importing = (path: string) =>
+            Effect.promise(() => finder("vulnerabilities_import", { path }));
 
-        const sarif = yield* importing(join(scans, "semgrep.sarif"));
+          const sarif = yield* importing(join(scans, "semgrep.sarif"));
 
-        expect(sarif.error).toBe(false);
-        expect(sarif.text).toContain(
-          "Imported as Sweep S-1 (imported from Semgrep OSS 1.90.0): 3 new, 0 found again, 2 results skipped"
-        );
-        expect(sarif.text).toContain("V-1 · Critical · Reasoned · Open · app/search.py:12-13");
-        expect(sarif.text).toContain("Suppressed in the report, proposed for dismissal: V-3.");
+          expect(sarif.error).toBe(false);
+          expect(sarif.text).toContain(
+            "Imported as Sweep S-1 (imported from Semgrep OSS 1.90.0): 3 new, 0 found again, 2 results skipped"
+          );
+          expect(sarif.text).toContain("V-1 · Critical · Reasoned · Open · app/search.py:12-13");
+          expect(sarif.text).toContain("Suppressed in the report, proposed for dismissal: V-3.");
 
-        const again = yield* importing(join(scans, "semgrep.sarif"));
+          const again = yield* importing(join(scans, "semgrep.sarif"));
 
-        expect(again.text).toContain("imported before as Sweep S-1; nothing changed");
+          expect(again.text).toContain("imported before as Sweep S-1; nothing changed");
 
-        const scan = yield* importing(join(scans, "scan-1"));
+          const scan = yield* importing(join(scans, "scan-1"));
 
-        expect(scan.text).toContain(
-          "Imported as Sweep S-2 (imported from Codex Security 0.1.32): 2 new"
-        );
+          expect(scan.text).toContain(
+            "Imported as Sweep S-2 (imported from Codex Security 0.1.32): 2 new"
+          );
 
-        const refused = yield* importing(join(outside, "semgrep.sarif"));
+          const refused = yield* importing(join(outside, "semgrep.sarif"));
 
-        expect(refused.error).toBe(true);
-        expect(refused.text).toContain("E-IMPORT");
+          expect(refused.error).toBe(true);
+          expect(refused.text).toContain("E-IMPORT");
 
-        // Only the user dismisses: the suppression is a proposal.
-        const suppressed = yield* read(VulnerabilityId.make("V-3"));
+          // Only the user dismisses: the suppression is a proposal.
+          const suppressed = yield* read(VulnerabilityId.make("V-3"));
 
-        expect(suppressed).toMatchObject({
-          status: "open",
-          proposedDismissal: { reason: "false-positive", sessionId: FINDER },
-        });
-      })
-    );
-  } finally {
-    if (saved === undefined) delete process.env["CODEX_HOME"];
-    else process.env["CODEX_HOME"] = saved;
-    removeTempDir(codexHome);
-    removeTempDir(outside);
+          expect(suppressed).toMatchObject({
+            status: "open",
+            proposedDismissal: { reason: "false-positive", sessionId: FINDER },
+          });
+        })
+      );
+    } finally {
+      if (saved === undefined) delete process.env["CODEX_HOME"];
+      else process.env["CODEX_HOME"] = saved;
+      removeTempDir(codexHome);
+      removeTempDir(outside);
+    }
   }
-});
+);
 
 /** The result's view, which must be the `tag` this tool gives. */
 const viewAs = <const T extends VulnerabilityToolView["_tag"]>(
