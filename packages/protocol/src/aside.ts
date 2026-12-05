@@ -191,6 +191,10 @@ export const foldAsideEvent = (
 export const openAside = (asides: ReadonlyArray<Aside>): Aside | undefined =>
   asides.find((aside) => aside.clearedAt === null);
 
+/** The composer text "Bring into session" fills in for an entry; the user edits and sends it. */
+export const asideBringInText = (entry: Pick<AsideEntry, "question" | "answer">): string =>
+  `From an aside:\n\nQ: ${entry.question.trim()}\n\nA: ${entry.answer.trim()}`;
+
 /**
  * Why `aside.ask` was refused. `no-transcript`: the session has no Turn to answer from.
  * `no-runner`: neither its Harness nor a Suggested Reply fallback can answer.

@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { AsideAnswerer, AsideEvent, foldAsideEvent, openAside, type Aside } from "./aside.ts";
+import {
+  AsideAnswerer,
+  AsideEvent,
+  asideBringInText,
+  foldAsideEvent,
+  openAside,
+  type Aside,
+} from "./aside.ts";
 import { AsideEntryId, AsideId, SessionId } from "./ids.ts";
 
 const sessionId = SessionId.make("s1");
@@ -71,4 +78,10 @@ describe("foldAsideEvent", () => {
       ["e3", "answering", "", null, null],
     ]);
   });
+});
+
+test("bringing an entry in quotes its question and answer, trimmed", () => {
+  expect(asideBringInText({ question: " why X? ", answer: "Because Y.\n" })).toBe(
+    "From an aside:\n\nQ: why X?\n\nA: Because Y."
+  );
 });
