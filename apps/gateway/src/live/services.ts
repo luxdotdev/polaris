@@ -2,7 +2,7 @@
  * The live rig's outside pieces (docs/research/remote-agents-live-check.md): a throwaway Postgres
  * cluster under /tmp and cloudflared quick tunnels. Each one stops with what started it.
  */
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SQL } from "bun";
 
@@ -28,12 +28,26 @@ const quiet = (command: Array<string>) => {
     throw new Error(`${command.join(" ")} failed: ${done.stderr.toString().trim()}`);
 };
 
-/** A Postgres cluster in `dir`, trust auth on 127.0.0.1 only, with one database per name. */
+/** A Postgres cluster in `dir` on 127.0.0.1, with a random password and one database per name. */
 export const startPostgres = async (dir: string, names: ReadonlyArray<string>) => {
   const data = join(dir, "pg");
   const port = freePort();
+  const password = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex");
+  const pwfile = join(dir, "pg-password");
 
-  quiet([join(PG_BIN, "initdb"), "-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8"]);
+  writeFileSync(pwfile, password, { mode: 0o600 });
+  quiet([
+    join(PG_BIN, "initdb"),
+    "-D",
+    data,
+    "-U",
+    "postgres",
+    "--auth=scram-sha-256",
+    `--pwfile=${pwfile}`,
+    "-E",
+    "UTF8",
+  ]);
+  rmSync(pwfile);
   quiet([
     join(PG_BIN, "pg_ctl"),
     "-D",
@@ -46,14 +60,14 @@ export const startPostgres = async (dir: string, names: ReadonlyArray<string>) =
     "start",
   ]);
 
-  const admin = `postgres://postgres@127.0.0.1:${port}/postgres`;
+  const admin = `postgres://postgres:${password}@127.0.0.1:${port}/postgres`;
   const client = new SQL(admin);
 
   for (const name of names) await client.unsafe(`create database ${name}`);
   await client.close();
 
   return {
-    url: (name: string) => `postgres://postgres@127.0.0.1:${port}/${name}`,
+    url: (name: string) => `postgres://postgres:${password}@127.0.0.1:${port}/${name}`,
     stop: () => {
       Bun.spawnSync([join(PG_BIN, "pg_ctl"), "-D", data, "-m", "fast", "-w", "stop"], {
         env: PG_ENV,

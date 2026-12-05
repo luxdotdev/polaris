@@ -171,4 +171,8 @@ All checks passed.
   against live Claude"): that hosted Claude picks CIMD here, its scopes, and the `iss` parameter.
 - The relay is local (both ends are on this Mac), so the relay's public path is not part of this
   check; `endToEnd.slow.test.ts` and the relay's own suites cover it.
-- One rig at a time: `start` refuses while `/tmp/polaris-live-rig.json` exists.
+- One rig at a time: `start` refuses while `$TMPDIR/polaris-live-rig.json` exists.
+- With `--fake-github` anyone who learns the Account Server's tunnel URL and can reach the
+  fake GitHub's port could sign in as `ada`. They would reach only the scripted Harness in a
+  throwaway repository, for the minutes the rig runs; use it for `check.ts` and stop it after.
+- Postgres listens on 127.0.0.1 with a random password that only the rig holds.
