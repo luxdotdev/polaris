@@ -23,6 +23,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { finding, refusal } from "./decision.ts";
+import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
 import { activeAttempt, projectTasks, enrichProjections } from "./projections.ts";
@@ -370,6 +371,7 @@ const make = Effect.gen(function* () {
               defaults,
               occupiedSessions: occupied(model, input.constellationId),
               offlineSessionIds: new Set(),
+              navigatorState: navigatorStateOf(model.sessions, record?.graph),
               commanded: true,
             };
 

@@ -148,7 +148,11 @@ const release = (reason: "completed" | "canceled") =>
 
 const released = release("completed");
 
-const asked = (to: "user" | "lead") =>
+/** A question as the decider writes it under a live Navigator; `routedTo` says otherwise. */
+const asked = (
+  to: "user" | "lead",
+  routedTo: "navigator" | "user" | null = to === "user" ? "navigator" : null
+) =>
   E.NotificationQueued.make({
     ...graph,
     notification: new ConstellationNotification({
@@ -157,6 +161,7 @@ const asked = (to: "user" | "lead") =>
       item: NotificationItem.cases.Question.make({
         attemptId,
         question: new ConstellationQuestion({ id: "q1", to, text: "Which base?", blocking: true }),
+        routedTo,
       }),
     }),
   });
@@ -253,6 +258,16 @@ test("Watch Turns replay as one per window of ended Lead Turns", async () => {
       true,
     ],
     [
+      "a Watch Turn for a question that fell back to the user alone",
+      trace([
+        ...navigated,
+        batch([began]),
+        batch([asked("user", "user")]),
+        batch(watch("watch-1", [])),
+      ]),
+      false,
+    ],
+    [
       "a Watch Turn with nothing pending",
       trace([...navigated, batch(watch("watch-1", []))]),
       false,
@@ -300,7 +315,7 @@ test("answers replay against who may answer a question", async () => {
         batch(started),
         batch(running),
         batch([began]),
-        batch([asked("user")]),
+        batch([asked("user", null)]),
         batch([answer("navigator")]),
       ]),
       false,

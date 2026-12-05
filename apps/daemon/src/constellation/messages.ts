@@ -3,8 +3,12 @@ import {
   type Constellation,
   type ConstellationCommand,
   ConstellationEvent,
+  type ConstellationQuestion,
   MessageTarget,
   NotificationItem,
+  type QuestionRoute,
+  type SessionId,
+  type SessionState,
   Task,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -36,6 +40,42 @@ export const navigatorHandlesQuestion = (
   isNavigator(ctx, graph) &&
   (Predicate.isTagged(command, "Escalate") ||
     (Predicate.isTagged(command, "Answer") && Predicate.isTagged(command.action, "Question")));
+
+// A Navigator in one of these has no Turn to answer in: its questions fall back to the user.
+const AWAY = new Set<SessionState>(["dormant", "failed", "limited", "archived"]);
+
+/** The Navigator's Session State for `ConstellationContext`; undefined without one or its session. */
+export const navigatorStateOf = (
+  sessions: ReadonlyMap<SessionId, { readonly session: { readonly state: SessionState } }>,
+  graph: Constellation | undefined
+) =>
+  graph?.navigatorSessionId == null
+    ? undefined
+    : sessions.get(graph.navigatorSessionId)?.session.state;
+
+/**
+ * Where a question waits as it is asked (ADR 0122): one to the user goes to an attached, live
+ * Navigator, and to the user when it is away or its session unknown. Null without a Navigator.
+ */
+export const routeOf = (
+  graph: Constellation,
+  question: ConstellationQuestion,
+  navigatorState: SessionState | undefined
+): QuestionRoute | null => {
+  if (question.to !== "user" || graph.navigatorSessionId == null) return null;
+
+  return navigatorState !== undefined && !AWAY.has(navigatorState) ? "navigator" : "user";
+};
+
+/** Queues a worker's question for the Lead's digest, with its routing recorded beside it. */
+export const ask = (d: GraphDecision, attemptId: AttemptId, question: ConstellationQuestion) =>
+  d.notify(
+    NotificationItem.cases.Question.make({
+      attemptId,
+      question,
+      routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
+    })
+  );
 
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (

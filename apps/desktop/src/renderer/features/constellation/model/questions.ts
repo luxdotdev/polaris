@@ -2,7 +2,7 @@
  * A graph's open worker questions: unanswered, on a live Attempt. The Daemon keeps them in
  * `openQuestions`, apart from the Lead's delivery queue, which each digest empties (ENG-265).
  */
-import { liveQuestions, OpenQuestion } from "@polaris/protocol";
+import { liveQuestions, OpenQuestion, waitsOnUser } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationData } from "./types.ts";
 
@@ -19,6 +19,7 @@ export const questionsIn = (
             attemptId: item.attemptId,
             question: item.question,
             askedAt: queuedAt,
+            routedTo: item.routedTo,
           }),
         ]
       : []
@@ -27,10 +28,10 @@ export const questionsIn = (
 export const openQuestionsOf = (c: ConstellationData): ReadonlyArray<OpenQuestionData> =>
   liveQuestions(c.openQuestions ?? [], c.attempts);
 
-/** The open questions addressed to the user, oldest first. */
+/** The open questions waiting on the user, oldest first: none a Navigator holds (ADR 0122). */
 export const userQuestions = (c: ConstellationData): ReadonlyArray<OpenQuestionData> =>
   openQuestionsOf(c)
-    .filter((q) => q.question.to === "user")
+    .filter(waitsOnUser)
     .toSorted((a, b) => a.askedAt.localeCompare(b.askedAt));
 
 /** A user question as the Lead chat's card shows it: whose Task asks. */

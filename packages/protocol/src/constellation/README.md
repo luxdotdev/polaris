@@ -219,7 +219,19 @@ free the session. `NavigatorWatched` records a Watch Turn and the Lead Turns it 
 Navigator may `Answer` it until it escalates it, and from then only the user may; a question to
 the Lead is never the Navigator's, and a refusal is `E-AUTHORITY` (`E-ESCALATED` for a second
 escalation). While the Navigator is Dormant, Failed or Limited, a question asked falls back to
-the user's attention. A message the
+the user's attention.
+
+That routing is on the wire as `routedTo` (additive, nullable), on the `Question` item of the
+`NotificationQueued` that asks it and on its `OpenQuestion`. The decider writes it when the
+question is asked under a Navigator: `"navigator"` while the Navigator is live, `"user"` when it
+is away. It is null without a Navigator, for a question to the Lead and in logs written before
+the field. In the fold `QuestionEscalated` turns the open question's `"navigator"` into `"user"`,
+and so does `NavigatorReleased` for every one it held. `waitsOnUser` is the one reading: a
+question to the user waits on the user unless `routedTo` is `"navigator"`, so the Daemon's
+notices, the Watch Turn and each Client's Needs You agree, across a restart too. A Client that
+does not know the field shows every question to the user, as before.
+
+A message the
 Navigator sends is `OperatorMessageSent` with `by: "navigator"`. A Turn Polaris starts carries a
 `TurnTrigger` (`../turnTrigger.ts`): `ConstellationDigest` on the Lead, `WatchTurn` on the
 Navigator; `harnessTriggered` is true only for the Harness's own `BackgroundTasksReported`.

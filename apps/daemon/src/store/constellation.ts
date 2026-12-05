@@ -102,6 +102,22 @@ export const graphEvent = (event: DomainEvent): ConstellationEvent | null => {
   return event;
 };
 
+/** The open questions once the Navigator lets go of the `held` ones: those wait on the user. */
+const releasedToUser = (
+  questions: ReadonlyArray<OpenQuestion>,
+  held: (q: OpenQuestion) => boolean
+) =>
+  questions.map((q) =>
+    q.routedTo === "navigator" && held(q)
+      ? new OpenQuestion({
+          attemptId: q.attemptId,
+          question: q.question,
+          askedAt: q.askedAt,
+          routedTo: "user",
+        })
+      : q
+  );
+
 /** What the switch looked like: C9's structured part, kept with the handover. */
 const handoverOf = (
   record: ConstellationRecord,
@@ -513,7 +529,12 @@ export const foldConstellation = (
           ...graphData(graph),
           openQuestions: [
             ...graph.openQuestions,
-            new OpenQuestion({ attemptId, question, askedAt: e.notification.queuedAt }),
+            new OpenQuestion({
+              attemptId,
+              question,
+              askedAt: e.notification.queuedAt,
+              routedTo: e.notification.item.routedTo,
+            }),
           ],
         });
         next = {
@@ -627,12 +648,23 @@ export const foldConstellation = (
     },
     NavigatorReleased: (e) => {
       if (graph.navigatorSessionId === e.sessionId)
-        graph = new Constellation({ ...graphData(graph), navigatorSessionId: null });
+        graph = new Constellation({
+          ...graphData(graph),
+          navigatorSessionId: null,
+          openQuestions: releasedToUser(graph.openQuestions, () => true),
+        });
     },
     NavigatorWatched: () => {},
     QuestionEscalated: (e) => {
       const key = questionKey(e.attemptId, e.questionId);
       const question = next.questions.get(key);
+      graph = new Constellation({
+        ...graphData(graph),
+        openQuestions: releasedToUser(
+          graph.openQuestions,
+          (q) => q.attemptId === e.attemptId && q.question.id === e.questionId
+        ),
+      });
 
       if (question !== undefined)
         next = {

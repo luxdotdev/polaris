@@ -28,6 +28,32 @@ describe("buildConstellationInbox", () => {
     ]);
   });
 
+  test.each([
+    ["navigator", ["B5 unclaimed"]],
+    ["user", ["B1 question", "B5 unclaimed"]],
+  ] as const)("a question routed to the %s: Needs You shows %j", (routedTo, shown) => {
+    const routed = {
+      ...C1,
+      constellation: {
+        ...C1.constellation,
+        openQuestions: C1.constellation.openQuestions.map((q) => ({
+          attemptId: q.attemptId,
+          question: q.question,
+          askedAt: q.askedAt,
+          routedTo,
+        })),
+      },
+    };
+
+    const result = buildConstellationInbox({
+      hosts: HOSTS,
+      models: MODELS,
+      views: { local: [routed] },
+    });
+
+    expect(result.groups[0]?.items.map((i) => `${i.taskId} ${i.kind}`)).toEqual([...shown]);
+  });
+
   test("groups go by their most urgent item", () => {
     expect(inbox.groups.map((g) => g.view.constellation.name)).toEqual([
       "Bench leases",

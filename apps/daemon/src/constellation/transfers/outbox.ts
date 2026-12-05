@@ -23,6 +23,7 @@ import {
 import { EventStore } from "../../store/EventStore.ts";
 import { graphResult } from "../service.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
+import { navigatorStateOf } from "../messages.ts";
 import { ConstellationRuntime, ConstellationOwner } from "../runtime.ts";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { ConstellationWorktrees, transferError } from "../worktrees.ts";
@@ -266,6 +267,7 @@ export class ConstellationOutbox extends Context.Service<
                       resourceHolders: [],
                       occupiedSessions: new Set(),
                       offlineSessionIds: new Set(),
+                      navigatorState: navigatorStateOf(latest.sessions, record?.graph),
                       commanded: true,
                     });
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   AgentSession,
   AnswerAction,
+  Claim,
   CommandId,
   type ConstellationCommand,
   ConstellationEvent,
@@ -15,7 +16,7 @@ import {
   type SessionState,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
+import { Effect, Layer, Predicate, Schema, type Scope, Struct } from "effect";
 import {
   apply,
   AT,
@@ -28,13 +29,14 @@ import {
   foldDecision,
   HOST,
   LEAD,
+  report,
   task,
   WS,
 } from "../engine/constellation.testing.ts";
 import { notifier, NotifyOutcome } from "../mcp/sessions/index.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { attentionLedger, attentionOf, routedToNavigator, startAttention } from "./attention.ts";
+import { attentionLedger, attentionOf, startAttention } from "./attention.ts";
 import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { Constellations } from "./service.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
@@ -148,87 +150,141 @@ const attached = (record: ConstellationRecord) =>
 const escalateIt = (id = "base") =>
   C.Escalate.make({ constellationId: CID, attemptId: draft().id, questionId: id });
 
-const asked = (record: ConstellationRecord, id = "base") =>
-  apply(record, ask("user", id), ctx({ binding: { kind: "session", sessionId: WORKER } }));
+/** The record after a worker asks the user `id` while the Navigator's Session State is `state`. */
+const asked = (record: ConstellationRecord, state?: SessionState, id = "base") =>
+  apply(
+    record,
+    ask("user", id),
+    ctx({ binding: { kind: "session", sessionId: WORKER }, navigatorState: state })
+  );
 
-const titles = (record: ConstellationRecord, navigator?: Parameters<typeof attentionOf>[1]) =>
-  attentionOf(record, navigator).map((n) => n.title);
+const titles = (record: ConstellationRecord) => attentionOf(record).map((n) => n.title);
+
+const routes = (record: ConstellationRecord) =>
+  record.graph.openQuestions.map((q) => [q.question.id, q.routedTo]);
 
 describe("attention under a Navigator (ADR 0122)", () => {
-  const record = asked(attached(dispatched()));
+  const held = asked(attached(dispatched()), "idle");
   const noticeId = `attention:${CID}:question:a1:base`;
 
-  test("a question to the user raises no notice while the Navigator is live, and is routed to it", () => {
-    expect(titles(record, { state: "idle" })).toEqual([]);
-    expect(titles(record, { state: "working" })).toEqual([]);
-    expect(routedToNavigator(record, { state: "idle" })).toEqual([noticeId]);
-  });
-
-  test("once the Navigator escalates it, the user is notified as without a Navigator", () => {
-    const escalated = apply(record, escalateIt(), asNavigator);
-
-    expect(attentionOf(escalated, { state: "idle", routed: new Set([noticeId]) })).toEqual(
-      attentionOf(asked(dispatched()))
-    );
-    expect(routedToNavigator(escalated, { state: "idle" })).toEqual([]);
-  });
-
-  test.each(["dormant", "failed", "limited"] as const)(
-    "a question asked while the Navigator is %s falls back to the user",
+  test.each(["idle", "working", "needs-you", "in-terminal"] as const)(
+    "a question to the user asked while the Navigator is %s is routed to it and raises no notice",
     (state) => {
-      expect(titles(record, { state })).toEqual(["A asks you"]);
-      expect(routedToNavigator(record, { state })).toEqual([]);
+      const record = asked(attached(dispatched()), state);
+
+      expect(routes(record)).toEqual([["base", "navigator"]]);
+      expect(titles(record)).toEqual([]);
+      expect(record.watch?.asked.size).toBe(1);
     }
   );
 
-  test("a Navigator whose session is unknown holds no question", () => {
-    expect(titles(record, {})).toEqual(["A asks you"]);
+  test("once the Navigator escalates it, the user is notified as without a Navigator", () => {
+    const escalated = apply(held, escalateIt(), asNavigator);
+
+    expect(routes(escalated)).toEqual([["base", "user"]]);
+    expect(attentionOf(escalated)).toEqual(attentionOf(asked(dispatched())));
   });
 
-  test("a question routed to the Navigator stays with it when it goes away", () => {
-    expect(titles(record, { state: "dormant", routed: new Set([noticeId]) })).toEqual([]);
+  test.each(["dormant", "failed", "limited", "archived", undefined] as const)(
+    "a question asked while the Navigator is %s falls back to the user",
+    (state) => {
+      const record = asked(attached(dispatched()), state);
+
+      expect(routes(record)).toEqual([["base", "user"]]);
+      expect(titles(record)).toEqual(["A asks you"]);
+      // Nothing for the Navigator's next Watch Turn: the question is not its own.
+      expect(record.watch?.asked.size).toBe(0);
+    }
+  );
+
+  test("without a Navigator, and for a question to the Lead under one, no routing is recorded", () => {
+    const toLead = apply(
+      attached(dispatched()),
+      ask("lead"),
+      ctx({ binding: { kind: "session", sessionId: WORKER }, navigatorState: "idle" })
+    );
+
+    expect(routes(asked(dispatched(), "idle"))).toEqual([["base", null]]);
+    expect(routes(toLead)).toEqual([["base", null]]);
   });
 
-  test("the ledger keeps a held question with a Navigator that goes Dormant; one asked then falls back", () => {
+  test("a question asked in a Claim is routed like one asked alone", () => {
+    const claim = Claim.make(
+      Struct.assign(report(), {
+        questions: [
+          new ConstellationQuestion({
+            id: "base",
+            to: "user",
+            text: "Which base?",
+            blocking: true,
+          }),
+        ],
+      })
+    );
+
+    const record = apply(
+      attached(dispatched()),
+      C.WorkerClaim.make({ constellationId: CID, attemptId: draft().id, claim }),
+      ctx({
+        binding: { kind: "session", sessionId: WORKER },
+        claimProbe: { dirtyPaths: [], branch: claim.branch, head: claim.head },
+        navigatorState: "idle",
+      })
+    );
+
+    expect(routes(record)).toEqual([["base", "navigator"]]);
+    expect(titles(record)).toEqual([]);
+  });
+
+  test("a held question stays with a Navigator that goes away; one asked then falls back, once", () => {
     const ledger = attentionLedger();
-    const later = asked(record, "ship");
+    const later = asked(held, "dormant", "ship");
+    const due = (on: ConstellationRecord) => ledger.due(on).map((n) => n.id);
 
-    const bodies = (state: SessionState, on: ConstellationRecord) =>
-      ledger.due(on, state).map((n) => n.id);
-
-    expect(bodies("idle", record)).toEqual([]);
-    expect(bodies("dormant", later)).toEqual([`attention:${CID}:question:a1:ship`]);
+    expect(due(held)).toEqual([]);
+    expect(due(later)).toEqual([`attention:${CID}:question:a1:ship`]);
     ledger.settle(`attention:${CID}:question:a1:ship`);
-    expect(bodies("dormant", later)).toEqual([]);
-    // Back and escalating the held one: it is due once; the settled one is not repeated.
-    expect(bodies("idle", apply(later, escalateIt(), asNavigator))).toEqual([noticeId]);
+    expect(due(later)).toEqual([]);
+    // Escalating the held one: it is due once; the settled one is not repeated.
+    expect(due(apply(later, escalateIt(), asNavigator))).toEqual([noticeId]);
   });
 
-  test("a question that fell back to the user is not handed to a Navigator that returns", () => {
-    const ledger = attentionLedger();
+  test("a question that fell back stays the user's when the Navigator returns", () => {
+    const fallen = asked(attached(dispatched()), "limited");
+    const later = asked(fallen, "idle", "ship");
 
-    for (const input of ledger.due(record, "limited")) ledger.settle(input.id);
-
-    expect(ledger.due(record, "idle")).toEqual([]);
-    expect(ledger.due(record, "limited")).toEqual([]);
-    expect(ledger.due(asked(record, "ship"), "limited").map((n) => n.id)).toEqual([
-      `attention:${CID}:question:a1:ship`,
+    expect(routes(later)).toEqual([
+      ["base", "user"],
+      ["ship", "navigator"],
     ]);
+    expect(attentionOf(later).map((n) => n.id)).toEqual([noticeId]);
   });
 
-  test("a released Navigator's question waits on the user", () => {
-    const released = foldDecision(record, [
+  test("a released Navigator's questions wait on the user", () => {
+    const released = foldDecision(held, [
       ConstellationEvent.cases.NavigatorReleased.make({
         constellationId: CID,
-        revision: record.graph.revision + 1,
+        revision: held.graph.revision + 1,
         sessionId: NAV,
         reason: "archived",
       }),
     ]);
 
-    expect(titles(released, { state: "idle", routed: new Set([noticeId]) })).toEqual([
-      "A asks you",
+    expect(routes(released)).toEqual([["base", "user"]]);
+    expect(titles(released)).toEqual(["A asks you"]);
+  });
+
+  test("a question asked by a log older than the routing waits on the user", () => {
+    const before = attached(dispatched());
+
+    const old = foldDecision(before, [
+      Schema.decodeUnknownSync(Schema.fromJsonString(DomainEvent))(
+        `{"_tag":"NotificationQueued","constellationId":"${CID}","revision":${before.graph.revision + 1},"notification":{"id":"n-old","queuedAt":"${AT}","item":{"_tag":"Question","attemptId":"${draft().id}","question":{"id":"base","to":"user","text":"Which base?","blocking":true}}}}`
+      ),
     ]);
+
+    expect(routes(old)).toEqual([["base", null]]);
+    expect(titles(old)).toEqual(["A asks you"]);
   });
 
   test("a handed-up Claim goes straight to the user past a live Navigator", () => {
@@ -250,10 +306,10 @@ describe("attention under a Navigator (ADR 0122)", () => {
         revision: approved.graph.attempts[0]!.revision,
         action: ReviewAction.cases.HandUp.make({ reason: "Choose the design" }),
       }),
-      ctx({ binding: { kind: "session", sessionId: LEAD } })
+      ctx({ binding: { kind: "session", sessionId: LEAD }, navigatorState: "idle" })
     );
 
-    expect(titles(handedUp, { state: "idle" })).toEqual(["A's claim needs your review"]);
+    expect(titles(handedUp)).toEqual(["A's claim needs your review"]);
   });
 });
 
@@ -396,6 +452,95 @@ test("a question to the user is one SessionNotified on the Lead; the agents' not
   }
 });
 
+/** Seeds the sessions, starts the observer, and plans, dispatches and attaches the Navigator. */
+const navigated = Effect.fn(function* (state: SessionState) {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: CommandId.make("seed"),
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.WorkspaceRegistered.make({
+          workspace: new Workspace({
+            id: WS,
+            path: "/tmp",
+            name: "test",
+            isGitRepo: true,
+            worktreeRoot: "/tmp/trees",
+            hidden: false,
+            registeredAt: AT,
+          }),
+        }),
+        DomainEvent.cases.SessionCreated.make({ session: session(LEAD) }),
+        DomainEvent.cases.SessionCreated.make({ session: session(WORKER) }),
+        DomainEvent.cases.SessionCreated.make({ session: session(NAV, state) }),
+      ]),
+  });
+  yield* startAttention(store, notifier(store));
+  const graphs = yield* Constellations;
+  yield* graphs.command(
+    user,
+    CommandId.make("plan"),
+    C.Plan.make({
+      constellationId: CID,
+      start: {
+        name: "Build",
+        workspaceId: WS,
+        leadSessionId: LEAD,
+        settings: new ConstellationSettings({}),
+      },
+      operations: [PlanOperation.cases.Add.make({ task: task() })],
+    })
+  );
+  yield* graphs.command(
+    user,
+    CommandId.make("dispatch"),
+    C.Dispatch.make({ constellationId: CID })
+  );
+  yield* store.commit({
+    commandId: CommandId.make("attach"),
+    decide: (model) =>
+      Effect.succeed([
+        DomainEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          sessionId: NAV,
+        }),
+      ]),
+  });
+
+  return graphs;
+});
+
+/** The bodies of the notices sent so far, waiting for at least `atLeast` of them. */
+const noticeBodies = Effect.fn(function* (atLeast: number) {
+  const store = yield* EventStore;
+
+  const bodies = Effect.gen(function* () {
+    const events = yield* store.readEvents({
+      after: 0,
+      upTo: (yield* store.model).sequence,
+      sessionId: null,
+      eventTypes: ["SessionNotified"],
+    });
+
+    return events.flatMap((e) =>
+      Predicate.isTagged(e.event, "SessionNotified") ? [e.event.notification.body] : []
+    );
+  });
+
+  for (let i = 0; i < 100 && (yield* bodies).length < atLeast; i++)
+    yield* Effect.sleep("20 millis");
+  // The observer takes events in order: a held question's wrong notice would be here already.
+
+  return yield* bodies;
+});
+
+/** One Daemon lifetime over the store at `file`. */
+const lifetime = <A, E>(
+  file: string,
+  body: Effect.Effect<A, E, EventStore | Constellations | Scope.Scope>
+) => Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(layer(file))));
+
 /** A dispatched Constellation whose Navigator session is in `state`; `body` runs with the observer on. */
 const underNavigator = async (
   state: SessionState,
@@ -404,84 +549,13 @@ const underNavigator = async (
   const dir = newTempDir("attention-nav-");
 
   try {
-    return await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* EventStore;
-          yield* store.commit({
-            commandId: CommandId.make("seed"),
-            decide: () =>
-              Effect.succeed([
-                DomainEvent.cases.WorkspaceRegistered.make({
-                  workspace: new Workspace({
-                    id: WS,
-                    path: "/tmp",
-                    name: "test",
-                    isGitRepo: true,
-                    worktreeRoot: "/tmp/trees",
-                    hidden: false,
-                    registeredAt: AT,
-                  }),
-                }),
-                DomainEvent.cases.SessionCreated.make({ session: session(LEAD) }),
-                DomainEvent.cases.SessionCreated.make({ session: session(WORKER) }),
-                DomainEvent.cases.SessionCreated.make({ session: session(NAV, state) }),
-              ]),
-          });
-          yield* startAttention(store, notifier(store));
-          const graphs = yield* Constellations;
-          yield* graphs.command(
-            user,
-            CommandId.make("plan"),
-            C.Plan.make({
-              constellationId: CID,
-              start: {
-                name: "Build",
-                workspaceId: WS,
-                leadSessionId: LEAD,
-                settings: new ConstellationSettings({}),
-              },
-              operations: [PlanOperation.cases.Add.make({ task: task() })],
-            })
-          );
-          yield* graphs.command(
-            user,
-            CommandId.make("dispatch"),
-            C.Dispatch.make({ constellationId: CID })
-          );
-          yield* store.commit({
-            commandId: CommandId.make("attach"),
-            decide: (model) =>
-              Effect.succeed([
-                DomainEvent.cases.NavigatorAttached.make({
-                  constellationId: CID,
-                  revision: model.constellations.get(CID)!.graph.revision + 1,
-                  sessionId: NAV,
-                }),
-              ]),
-          });
-          yield* body(graphs);
+    return await lifetime(
+      join(dir, "state.sqlite"),
+      Effect.gen(function* () {
+        yield* body(yield* navigated(state));
 
-          const bodies = Effect.gen(function* () {
-            const events = yield* store.readEvents({
-              after: 0,
-              upTo: (yield* store.model).sequence,
-              sessionId: null,
-              eventTypes: ["SessionNotified"],
-            });
-
-            return events.flatMap((e) =>
-              Predicate.isTagged(e.event, "SessionNotified") ? [e.event.notification.body] : []
-            );
-          });
-
-          for (let i = 0; i < 100 && (yield* bodies).length === 0; i++)
-            yield* Effect.sleep("20 millis");
-          // The observer takes events in order: a held question's wrong notice would be here already.
-
-          return yield* bodies;
-        })
-      ).pipe(Effect.provide(layer(join(dir, "state.sqlite"))))
+        return yield* noticeBodies(1);
+      })
     );
   } finally {
     removeTempDir(dir);
@@ -530,4 +604,57 @@ test("while the Navigator is Dormant, a question to the user notifies the user a
   );
 
   expect(bodies).toEqual(["Which base?"]);
+});
+
+test("after the Daemon restarts, a routed question stays with the Navigator until it escalates it", async () => {
+  const dir = newTempDir("attention-restart-");
+  const file = join(dir, "state.sqlite");
+
+  try {
+    await lifetime(
+      file,
+      Effect.gen(function* () {
+        const graphs = yield* navigated("idle");
+        yield* graphs.command(asWorker, CommandId.make("ask1"), askText("base", "Which base?"));
+      })
+    );
+
+    const [routed, beforeEscalation, afterEscalation] = await lifetime(
+      file,
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const graphs = yield* Constellations;
+        // Away after the restart: an observer that only remembered would now take "base" as the user's.
+        yield* store.commit({
+          commandId: CommandId.make("dormant"),
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionStateChanged.make({
+                sessionId: NAV,
+                state: "dormant",
+                reason: null,
+              }),
+            ]),
+        });
+        yield* startAttention(store, notifier(store));
+
+        const open = (yield* store.model).constellations
+          .get(CID)!
+          .graph.openQuestions.map((q) => [q.question.id, q.routedTo]);
+
+        // A graph event while the Navigator is away: the held question still raises nothing.
+        yield* graphs.command(asWorker, CommandId.make("ask2"), ask("lead", "ship"));
+        const quiet = yield* noticeBodies(0);
+        yield* graphs.command(asNav, CommandId.make("escalate1"), escalateIt("base"));
+
+        return [open, quiet, yield* noticeBodies(1)] as const;
+      })
+    );
+
+    expect(routed).toEqual([["base", "navigator"]]);
+    expect(beforeEscalation).toEqual([]);
+    expect(afterEscalation).toEqual(["Which base?"]);
+  } finally {
+    removeTempDir(dir);
+  }
 });

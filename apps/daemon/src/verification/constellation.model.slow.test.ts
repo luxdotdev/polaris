@@ -255,7 +255,11 @@ const askStep = (ref: Reference, taskId: TaskId, index: number): Step => {
         blocking: false,
       }),
     }),
-    context: ctx({ binding: { kind: "session", sessionId: SessionId.make(`worker-${taskId}`) } }),
+    // Every other question to the user finds the Navigator away and falls back.
+    context: ctx({
+      binding: { kind: "session", sessionId: SessionId.make(`worker-${taskId}`) },
+      navigatorState: index % 4 === 0 ? "idle" : "dormant",
+    }),
     allowed:
       (ref.state === "planning" || ref.state === "running" || ref.state === "paused") &&
       active(attempt?.state),
@@ -697,23 +701,33 @@ describe("the Navigator reference (ADR 0122) that D1, D3 and D4 fold their event
       steered: false,
     });
 
-    const asked = E.NotificationQueued.make({
-      ...graph,
-      notification: new ConstellationNotification({
-        id: "n",
-        queuedAt: "2026-10-01T00:00:00.000Z",
-        item: NotificationItem.cases.Question.make({
-          attemptId: AttemptId.make("a"),
-          question: new ConstellationQuestion({ id: "q", to: "user", text: "?", blocking: false }),
+    const asked = (routedTo: "navigator" | "user" | null) =>
+      E.NotificationQueued.make({
+        ...graph,
+        notification: new ConstellationNotification({
+          id: "n",
+          queuedAt: "2026-10-01T00:00:00.000Z",
+          item: NotificationItem.cases.Question.make({
+            attemptId: AttemptId.make("a"),
+            question: new ConstellationQuestion({
+              id: "q",
+              to: "user",
+              text: "?",
+              blocking: false,
+            }),
+            routedTo,
+          }),
         }),
-      }),
-    });
+      });
 
     expect(() => foldReference(navigated(), [watched])).toThrow("nothing pending");
+    // One that fell back to the user is not the Navigator's to wake for.
+    expect(() => foldReference(navigated(), [asked("user"), watched])).toThrow("nothing pending");
+    expect(() => foldReference(navigated(), [asked(null)])).toThrow("routing does not match");
 
     const ref = navigated();
 
-    foldReference(ref, [asked, watched]);
+    foldReference(ref, [asked("navigator"), watched]);
     expect(ref.routed.size).toBe(0);
     expect(() => foldReference(ref, [watched])).toThrow("nothing pending");
     expect(() =>

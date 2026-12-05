@@ -15,7 +15,13 @@ import { blockAttempt } from "../constellation/blocked.ts";
 import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
 import { inspect } from "../constellation/inspection/decide.ts";
 import { note } from "../constellation/logbook/note.ts";
-import { answer, escalate, message, navigatorHandlesQuestion } from "../constellation/messages.ts";
+import {
+  answer,
+  ask,
+  escalate,
+  message,
+  navigatorHandlesQuestion,
+} from "../constellation/messages.ts";
 import { effectiveDeps } from "../constellation/parents.ts";
 import { plan } from "../constellation/plan.ts";
 import { accepted, activeAttempt, latestAttempt } from "../constellation/projections.ts";
@@ -199,10 +205,7 @@ const worker = (
         `Question ${command.question.id} already exists`,
         "Use a fresh question id."
       );
-    else
-      d.notify(
-        NotificationItem.cases.Question.make({ attemptId: attempt.id, question: command.question })
-      );
+    else ask(d, attempt.id, command.question);
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {

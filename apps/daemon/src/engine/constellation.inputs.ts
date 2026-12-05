@@ -52,6 +52,8 @@ export interface ConstellationContext {
     readonly name: string;
     readonly holders: number;
   }>;
+  /** The attached Navigator's Session State, which routes a question to the user (ADR 0122). */
+  readonly navigatorState?: import("@polaris/protocol").SessionState | undefined;
   /** Active worker sessions across all other Constellations on this Host. */
   readonly occupiedSessions: ReadonlySet<SessionId>;
 }

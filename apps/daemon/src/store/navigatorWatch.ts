@@ -11,7 +11,7 @@ export interface NavigatorWatch {
   readonly messaged: ReadonlyMap<string, NavigatorExchange>;
   /** Counts graph changes seen after a Navigator exchange: its epoch moves on with each. */
   readonly epoch: number;
-  /** Questions to the user asked since the last watch, as `userQuestionKey`. */
+  /** Questions routed to the Navigator since the last watch, as `userQuestionKey`. */
   readonly asked: ReadonlySet<string>;
 }
 
@@ -88,7 +88,7 @@ export const foldNavigatorWatch = (
   if (Predicate.isTagged(event, "NotificationQueued")) {
     const { item } = event.notification;
 
-    return Predicate.isTagged(item, "Question") && item.question.to === "user"
+    return Predicate.isTagged(item, "Question") && item.routedTo === "navigator"
       ? {
           ...watch,
           asked: new Set([...watch.asked, userQuestionKey(item.attemptId, item.question.id)]),

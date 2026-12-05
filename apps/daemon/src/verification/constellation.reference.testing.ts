@@ -403,10 +403,13 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         ref.pending.add(e.notification.id);
 
         if (Predicate.isTagged(e.notification.item, "Question")) {
-          const { attemptId, question } = e.notification.item;
+          const { attemptId, question, routedTo } = e.notification.item;
 
-          if (question.to === "user" && ref.navigator !== null)
-            ref.routed.add(questionKey(attemptId, question.id));
+          // A question is routed as it is asked, only to the user's and only under a Navigator.
+          if ((routedTo !== null) !== (question.to === "user" && ref.navigator !== null))
+            throw new Error("reference: a question's routing does not match its Navigator");
+
+          if (routedTo === "navigator") ref.routed.add(questionKey(attemptId, question.id));
 
           ref.questions.set(questionKey(attemptId, question.id), {
             attemptId,

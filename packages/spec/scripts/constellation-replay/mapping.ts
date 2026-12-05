@@ -106,8 +106,8 @@ export const watchTurnKey = (turnId: string, sessionId: string) =>
   JSON.stringify([turnId, sessionId]);
 
 /**
- * A question keeps its addressee in the kind. The log does not say whether a question to the user
- * fell back while the Navigator was away, so under a Navigator every one reads as routed to it.
+ * A question keeps its addressee in the kind. One to the user is the Navigator's only when the
+ * log routed it there (`routedTo`); one that fell back, or older than the field, is the user's.
  */
 const notificationKind = (
   g: ReplayGroup,
@@ -115,12 +115,12 @@ const notificationKind = (
 ) =>
   Match.value(notification.item).pipe(
     Match.tag("Settled", () => "settle"),
-    Match.tag("Question", ({ attemptId, question }) => {
+    Match.tag("Question", ({ attemptId, question, routedTo }) => {
       g.questions.set(questionKey(attemptId, question.id), notification.id);
 
       if (question.to !== "user") return "question";
 
-      return g.navigator === null ? "user_question" : "navigator_question";
+      return routedTo === "navigator" ? "navigator_question" : "user_question";
     }),
     Match.orElse(() => "message")
   );

@@ -13,8 +13,13 @@ import {
   Claim,
   Constellation,
   ConstellationId,
+  ConstellationNotification,
+  ConstellationQuestion,
   ConstellationSettings,
   ConstellationSummary,
+  NotificationItem,
+  OpenQuestion,
+  waitsOnUser,
   constellationSummaryOf,
   HostResource,
   TaskDefinition,
@@ -216,6 +221,65 @@ describe("Constellation contract", () => {
         reason: "handover",
       })
     ).toThrow();
+  });
+
+  test("a question's routing round-trips, and logs and snapshots older than it decode as unrouted", () => {
+    const codec = Schema.fromJsonString(DomainEvent);
+
+    const question = new ConstellationQuestion({
+      id: "q1",
+      to: "user",
+      text: "Which base?",
+      blocking: true,
+    });
+
+    const asked = (routedTo: "navigator" | "user" | null) =>
+      ConstellationEvent.cases.NotificationQueued.make({
+        constellationId: ConstellationId.make("c"),
+        revision: 3,
+        notification: new ConstellationNotification({
+          id: "n",
+          queuedAt: "2026-12-01T00:00:00.000Z",
+          item: NotificationItem.cases.Question.make({
+            attemptId: AttemptId.make("a"),
+            question,
+            routedTo,
+          }),
+        }),
+      });
+
+    for (const routedTo of ["navigator", "user", null] as const) {
+      const event = asked(routedTo);
+      const wire = Schema.encodeSync(codec)(event);
+
+      expect(wire).toContain(`"routedTo":${JSON.stringify(routedTo)}`);
+      expect(Schema.decodeSync(codec)(wire)).toEqual(event);
+    }
+
+    const old = decodeEvent(
+      `{"_tag":"NotificationQueued","constellationId":"c","revision":3,"notification":{"id":"n","queuedAt":"2026-12-01T00:00:00.000Z","item":{"_tag":"Question","attemptId":"a","question":{"id":"q1","to":"user","text":"Which base?","blocking":true}}}}`
+    );
+
+    expect(old).toEqual(asked(null));
+
+    const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(OpenQuestion))(
+      `{"attemptId":"a","question":{"id":"q1","to":"user","text":"Which base?","blocking":true},"askedAt":"2026-12-01T00:00:00.000Z"}`
+    );
+
+    expect(snapshot.routedTo).toBeNull();
+
+    const open = (to: "user" | "lead", routedTo: "navigator" | "user" | null) =>
+      new OpenQuestion({
+        attemptId: AttemptId.make("a"),
+        question: new ConstellationQuestion({ id: "q1", to, text: "Which base?", blocking: true }),
+        askedAt: "2026-12-01T00:00:00.000Z",
+        routedTo,
+      });
+
+    expect(waitsOnUser(snapshot)).toBe(true);
+    expect(waitsOnUser(open("user", "navigator"))).toBe(false);
+    expect(waitsOnUser(open("user", "user"))).toBe(true);
+    expect(waitsOnUser(open("lead", null))).toBe(false);
   });
 
   test("a Turn keeps its old trigger shape, and only a Harness trigger counts as its own", () => {

@@ -13,6 +13,7 @@ import type { GraphCommand } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finding, GraphDecision } from "./decision.ts";
+import { ask } from "./messages.ts";
 import { effectiveDeps, isParent } from "./parents.ts";
 import { accepted, activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
@@ -602,6 +603,5 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
   );
   claimed(d, attempt);
 
-  for (const question of freshQuestions)
-    d.notify(NotificationItem.cases.Question.make({ attemptId: attempt.id, question }));
+  for (const question of freshQuestions) ask(d, attempt.id, question);
 };

@@ -61,5 +61,10 @@ coalesced wake when it returns.
   the owner's.
 - Routing user-addressed questions to the Navigator changes who may answer them. The Quint spec
   and its README mapping change in the same work.
+- Where a question to the user waits is recorded as it is asked (`routedTo` on the question's
+  notification and on the open question), not kept in Daemon memory. A restart then keeps a held
+  question with the Navigator, and Clients hide it from Needs You until it is escalated, falls
+  back or the Navigator is released. A field was chosen over a new event: Clients that don't
+  know it ignore it and keep showing every question.
 - Every Lead Turn now costs a coalesced Navigator Turn as well. Autocompact keeps the
   Navigator's own context in check.
