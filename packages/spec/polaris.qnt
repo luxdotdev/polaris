@@ -12,6 +12,7 @@
  *   - `finding1`, `finding2`, `finding3`: the code before each ENG-209 fix; each
  *     must violate `safety` (`scripts/check.ts` checks that it still does).
  *   - `small`:    a smaller `current`, for Apalache.
+ *   - `stop`:     `current` with Clients also stopping Turns (ENG-1131).
  */
 module polaris {
   // SessionSetupChanged is capability-gated metadata; setup failures use Session failure,
@@ -45,6 +46,11 @@ module polaris {
    */
   const WORKSPACE_REMOVAL: bool
   /**
+   * Clients also stop Turns (the `stop` instance, ENG-1131): Interrupt is recorded, the Harness
+   * ends the Turn, or the grace runs out and the Daemon ends it and closes the Harness.
+   */
+  const INTERRUPTS: bool
+  /**
    * A stream's upstream dies (a chunk fails to decode, ENG-492): "none" never; "fails" ends the
    * feed visibly (resume.ts); "freezes" is finding 5, the pump ending with the feed left open.
    */
@@ -77,6 +83,7 @@ module polaris {
     | TurnStarted(bool) // true: a Continue of an Interrupted Turn
     | UserTurnStarted // accepted input delivered after an autonomous Turn ended
     | TurnEnded(str) // "completed" | "interrupted" | "failed"
+    | InterruptRequested // Stop asked for the Turn in flight
     | ItemCompleted // session-only: the host stream leaves it out
     | StateChanged(str) // "working" | "needs-you" | "idle" | "dormant" | "failed" | "limited" | "archived"
     | ApprovalRequested(str)
@@ -99,6 +106,7 @@ module polaris {
     | AcceptTurns({ session: str, through: int })
     | RecordVerdict
     | RemoveWorkspace
+    | Interrupt(str)
 
   type HarnessEvent =
     | HRequest(str)
@@ -111,6 +119,8 @@ module polaris {
     | HTurnEnded
     | HTurnFailed
     | HTurnLimited // failed at a usage limit: Interrupted, so Continue picks it up
+    | HTurnInterrupted // the Harness ends the Turn it was asked to stop
+    | HStopExpired // the Daemon: the grace after InterruptRequested ran out (`interruptDeadline`)
 
   /**
    * Something waiting for the next group commit. A Harness report carries the
@@ -157,6 +167,7 @@ module polaris {
    * `archivedSinceTurn`: archived after the last Turn started or ended.
    * `accepted`: the Turn number accepted through (0: none).
    * `removed`: its Workspace was removed, so the read model no longer holds it.
+   * `stopAsked`: the latest Turn's `interruptRequestedAt` is set; it stays on the ended Turn.
    */
   type SessionView = {
     turn: str,
@@ -168,6 +179,7 @@ module polaris {
     archivedSinceTurn: bool,
     accepted: int,
     removed: bool,
+    stopAsked: bool,
   }
 
   type Decision = Accept(List[EventKind]) | Refuse
@@ -200,15 +212,16 @@ module polaris {
   pure val emptyView: SessionView =
     {
       turn: "none", autonomous: false, state: "dormant", pending: Set(), requested: [], turns: 0,
-      archivedSinceTurn: false, accepted: 0, removed: false,
+      archivedSinceTurn: false, accepted: 0, removed: false, stopAsked: false,
     }
 
   pure def applyEvent(v: SessionView, e: Event): SessionView =
     match e.kind {
       | TurnStarted(continued) =>
-        { ...v, turn: "working", autonomous: if (continued) v.autonomous else e.cmd == "", turns: if (continued) v.turns else v.turns + 1, archivedSinceTurn: false }
-      | UserTurnStarted => { ...v, turn: "working", autonomous: false, turns: v.turns + 1, archivedSinceTurn: false }
+        { ...v, turn: "working", autonomous: if (continued) v.autonomous else e.cmd == "", turns: if (continued) v.turns else v.turns + 1, archivedSinceTurn: false, stopAsked: false }
+      | UserTurnStarted => { ...v, turn: "working", autonomous: false, turns: v.turns + 1, archivedSinceTurn: false, stopAsked: false }
       | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false }
+      | InterruptRequested => { ...v, stopAsked: true }
       | ItemCompleted => v
       | StateChanged(state) =>
         { ...v, state: state, archivedSinceTurn: v.archivedSinceTurn or state == "archived" }
@@ -290,6 +303,11 @@ module polaris {
         else Accept([TurnsAccepted(x.through)])
       | RecordVerdict => Accept([ReviewRecorded])
       | RemoveWorkspace => Refuse // decided by `decideRemoval`, against every session
+      | Interrupt(_) =>
+        // Recorded once for the Turn in flight; again while it is pending, nothing.
+        if (v.turn != "working") Refuse
+        else if (v.stopAsked) Accept([])
+        else Accept([InterruptRequested])
     }
 
   /** `removeWorkspace` in decider.ts: only once, and only with every session Archived. */
@@ -360,6 +378,19 @@ module polaris {
         if (not(inFlight(v, turn))) []
         else if (v.state == "archived") withdrawAll(v, "harness").concat([TurnEnded("failed")])
         else withdrawAll(v, "harness").concat([TurnEnded("interrupted"), StateChanged("limited")])
+      | HTurnInterrupted =>
+        if (inFlight(v, turn))
+          withdrawAll(v, "harness").concat([TurnEnded("interrupted")]).concat(
+            if (v.state == "archived") [] else [StateChanged("idle")]
+          )
+        else []
+      | HStopExpired =>
+        // Only the Turn the Stop was for, still in flight: one that ended meanwhile is left alone.
+        if (inFlight(v, turn) and v.stopAsked)
+          withdrawAll(v, "daemon").concat([TurnEnded("interrupted")]).concat(
+            if (v.state == "archived") [] else [StateChanged("dormant")]
+          )
+        else []
     }
 
   pure def sessionOfCmd(cmd: Command): str =
@@ -373,6 +404,7 @@ module polaris {
       | AcceptTurns(x) => x.session
       | RecordVerdict => ""
       | RemoveWorkspace => HOST
+      | Interrupt(s) => s
     }
 
   /** Commands whose reactor then runs: a Turn opens the Harness, Archive stops it. */
@@ -387,6 +419,7 @@ module polaris {
       | AcceptTurns(_) => false
       | RecordVerdict => false
       | RemoveWorkspace => false
+      | Interrupt(_) => false
     }
 
   /** Append `kinds` to `events` with the next sequences (gapless by construction). */
@@ -455,7 +488,12 @@ module polaris {
         val v = viewOf(acc.events, h.session)
         // A late report about a purged session finds no session to record it in.
         val kinds = if (v.removed) [] else decideHarness(v, h.ev, h.turn)
-        { ...acc, events: appendEvents(acc.events, h.session, "", kinds) }
+        {
+          ...acc,
+          events: appendEvents(acc.events, h.session, "", kinds),
+          // The expiry's `stopHarness` effect runs once its events are committed.
+          react: if (h.ev == HStopExpired and kinds.length() > 0) acc.react.union(Set(h.session)) else acc.react,
+        }
     }
 
   // ── Client feeds (resume.ts `handle`) ─────────────────────────────────────
@@ -569,6 +607,8 @@ module polaris {
       | HTurnEnded => v.turn == "working"
       | HTurnFailed => v.turn == "working"
       | HTurnLimited => v.turn == "working"
+      | HTurnInterrupted => v.turn == "working" and v.stopAsked
+      | HStopExpired => v.turn == "working" and v.stopAsked
     },
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0) })),
     unchangedClients,
@@ -627,7 +667,8 @@ module polaris {
 
   /**
    * The reactor of a SendTurn / Continue / Retry opens the Harness (`runTurn`), if the
-   * Turn is still in flight; Archive's stops it (`stopHarness`).
+   * Turn is still in flight; Archive's stops it (`stopHarness`), and so does an expired Stop's,
+   * which left the session Dormant.
    */
   action reactorRuns(s: str): bool = all {
     up,
@@ -635,7 +676,7 @@ module polaris {
     reactor' = reactor.exclude(Set(s)),
     val v = viewOf(log, s)
     harness' =
-      if (v.state == "archived") harness.exclude(Set(s))
+      if (v.state == "archived" or (INTERRUPTS and v.state == "dormant")) harness.exclude(Set(s))
       else if (v.turn == "working") harness.union(Set(s))
       else harness,
     unchangedClients,
@@ -794,6 +835,7 @@ module polaris {
       .union(SESSIONS.map(s => Unarchive(s)))
       .union(if (REVIEW_COMMANDS) REVIEW_COMMAND_SET else Set())
       .union(if (WORKSPACE_REMOVAL) Set(RemoveWorkspace) else Set())
+      .union(if (INTERRUPTS) SESSIONS.map(s => Interrupt(s)) else Set())
 
   pure val REVIEW_COMMAND_SET: Set[Command] =
     Set(1, 2).map(n => AcceptTurns({ session: SESSION_LIST[0], through: n })).union(Set(RecordVerdict))
@@ -802,6 +844,7 @@ module polaris {
     REQUESTS.map(r => HRequest(r)).union(REQUESTS.map(r => HWithdraw(r))).union(REQUESTS.map(r => HExpire(r)))
       .union(Set(HItem, HTurnStarted, HUserTurnStarted, HTurnEnded, HTurnFailed))
       .union(if (USAGE_LIMITS) Set(HTurnLimited) else Set())
+      .union(if (INTERRUPTS) Set(HTurnInterrupted, HStopExpired) else Set())
 
   action step = any {
     nondet c = CLIENTS.oneOf()
@@ -924,14 +967,33 @@ module polaris {
 
   /**
    * An Interrupted Turn leaves its session Needs You (Limited, when a usage limit stopped it)
-   * until a command continues or replaces it, or the session is archived.
+   * until a command continues or replaces it, or the session is archived. One the user stopped
+   * rests instead: Idle when the Harness ended it, Dormant once its Harness is gone.
    */
   val interruptedNeedsYou: bool =
     SESSIONS.forall(s => {
       val v = viewOf(log, s)
       v.turn == "interrupted"
-        implies (v.state == "needs-you" or v.state == "limited" or v.archivedSinceTurn)
+        implies (v.state == "needs-you" or v.state == "limited" or v.archivedSinceTurn
+          or (v.stopAsked and (v.state == "idle" or v.state == "dormant")))
     })
+
+  /** A Stop is recorded only for a Turn in flight, and once per run of that Turn (ENG-1131). */
+  val stopOncePerTurn: bool =
+    log.indices().forall(i => log[i].kind == InterruptRequested implies {
+      val before = viewOf(log.slice(0, i), log[i].session)
+      before.turn == "working" and not(before.stopAsked) and log[i].cmd != ""
+    })
+
+  /**
+   * Only the Daemon's expiry ends a Turn Interrupted straight into Dormant, and only a Turn
+   * whose Stop was recorded: a Harness that never answers a Stop cannot hold the Turn open.
+   */
+  val expiryNeedsAStop: bool =
+    log.indices().forall(i =>
+      (i > 0 and log[i].kind == StateChanged("dormant") and log[i - 1].kind == TurnEnded("interrupted")
+        and log[i - 1].session == log[i].session)
+        implies (log[i].cmd == "" and viewOf(log.slice(0, i), log[i].session).stopAsked))
 
   /** An approval is pending only while a Turn is in flight to answer it for (finding 3). */
   val approvalsNeedATurn: bool =
@@ -1017,6 +1079,8 @@ module polaris {
     restartWithdrawsApprovals,
     noAutoContinue,
     interruptedNeedsYou,
+    stopOncePerTurn,
+    expiryNeedsAStop,
     approvalsNeedATurn,
     workingHasATurn,
     archivedIsClosed,
@@ -1059,6 +1123,25 @@ module polaris {
   val witnessRetried: bool =
     log.indices().exists(i => i > 0 and log[i].kind == TurnStarted(false) and log[i].cmd != ""
       and viewOf(log.slice(0, i), log[i].session).turn == "failed")
+  /** A Stop is pending: recorded, with its Turn still in flight. */
+  val witnessStopPending: bool =
+    SESSIONS.exists(s => viewOf(log, s).turn == "working" and viewOf(log, s).stopAsked)
+  /** The Harness ended the Turn it was asked to stop. */
+  val witnessStopConfirmed: bool =
+    log.indices().exists(i => log[i].kind == StateChanged("idle")
+      and viewOf(log.slice(0, i), log[i].session).turn == "interrupted")
+  /** The grace ran out: the Daemon ended the Turn and the session went Dormant. */
+  val witnessStopExpired: bool =
+    log.indices().exists(i => i > 0 and log[i].kind == StateChanged("dormant")
+      and log[i - 1].kind == TurnEnded("interrupted") and log[i - 1].session == log[i].session)
+  /** A second Stop of the same Turn was accepted and recorded nothing. */
+  val witnessStopAgain: bool =
+    CMD_IDS.exists(id => match sentCmd.get(id) { | Interrupt(_) => true | _ => false }
+      and sentBy.get(id) != "" and receipts.get(id) == Applied(0))
+  /** A Stopped Turn continued: the request is cleared with it. */
+  val witnessStopContinued: bool =
+    log.indices().exists(i => log[i].kind == TurnStarted(true)
+      and viewOf(log.slice(0, i), log[i].session).stopAsked)
   val witnessBatchOfTwo: bool = toSettle.length() + toPublish.length() > 0 and toSettle.length() >= 2
   val witnessArchived: bool = log.indices().exists(i => log[i].kind == StateChanged("archived"))
   val witnessUnarchived: bool =
@@ -1133,6 +1216,7 @@ module current {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "fails",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -1155,6 +1239,7 @@ module finding1 {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -1177,6 +1262,7 @@ module finding2 {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -1199,6 +1285,7 @@ module finding3 {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -1221,6 +1308,7 @@ module finding5 {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "freezes",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -1246,6 +1334,7 @@ module finding4 {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
@@ -1271,6 +1360,7 @@ module review {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
@@ -1293,6 +1383,7 @@ module small {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
@@ -1318,6 +1409,30 @@ module removal {
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = true,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 12,
+    MAX_CRASHES = 1,
+  ).*
+}
+
+/** The code as it is, with Clients also stopping Turns (ENG-1131). */
+module stop {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = true,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = true,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],

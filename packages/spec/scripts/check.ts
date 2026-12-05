@@ -75,6 +75,16 @@ const REVIEW_WITNESSES = ["witnessAccepted", "witnessAcceptRefused", "witnessVer
 
 const REMOVAL_WITNESSES = ["witnessRemoved", "witnessRemoveRefused", "witnessPurgedRefused"];
 
+/** The same for the `stop` instance (Clients stopping Turns, ENG-1131). */
+
+const STOP_WITNESSES = [
+  "witnessStopPending",
+  "witnessStopConfirmed",
+  "witnessStopExpired",
+  "witnessStopAgain",
+  "witnessStopContinued",
+];
+
 /** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
 
 const FINDINGS = [
@@ -787,6 +797,8 @@ simulateWitnessed("current", WITNESSES);
 simulateWitnessed("review", REVIEW_WITNESSES);
 
 simulateWitnessed("removal", REMOVAL_WITNESSES);
+
+simulateWitnessed("stop", STOP_WITNESSES);
 
 simulateWitnessed(
   "current_constellations",

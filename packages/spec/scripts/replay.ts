@@ -55,6 +55,7 @@ const TCommand = Schema.Union([
   }),
   SessionCommand("ArchiveSession"),
   SessionCommand("UnarchiveSession"),
+  SessionCommand("Interrupt"),
   Schema.TaggedStruct("AcceptTurns", { sessionId: Schema.String, throughTurnId: Schema.String }),
   Schema.TaggedStruct("RemoveWorkspace", { workspaceId: Schema.String }),
   Schema.Struct({ _tag: Schema.String, sessionId: Schema.optional(Schema.String) }),
@@ -177,6 +178,7 @@ const specCommand = (
     Match.tag("RespondToApproval", (c) => `Respond({ session: ${q(s)}, req: ${q(c.requestId)} })`),
     Match.tag("ArchiveSession", () => `Archive(${q(s)})`),
     Match.tag("UnarchiveSession", () => `Unarchive(${q(s)})`),
+    Match.tag("Interrupt", () => `Interrupt(${q(s)})`),
     Match.tag(
       "AcceptTurns",
       (c) => `AcceptTurns({ session: ${q(s)}, through: ${turnNumber(c.throughTurnId)} })`
@@ -188,28 +190,50 @@ const specCommand = (
 /** The Turn ends a Harness reports: completed goes Idle, failed goes Failed. */
 const ENDS = new Set(["completed", "failed"]);
 
-/** A usage limit ends the Turn Interrupted, then the session goes Limited. */
-const limitEndAt = (log: ReadonlyArray<TEvent>, j: number): boolean => {
+/** Dormant's reason once the grace of a Stop ran out (`engine/session.interrupt.ts`). */
+const INTERRUPT_UNCONFIRMED = "interrupt-unconfirmed";
+
+/** The Daemon withdrawing what was pending as it ends a Turn whose Stop went unanswered. */
+const isStopWithdrawal = (e: TEvent) =>
+  e.tag === "ApprovalWithdrawn" && byOf(e) === "daemon" && e.reason === "Interrupted";
+
+/** What ended a Turn Interrupted outside a restart, and the state its session goes to. */
+const INTERRUPTED_ENDS = [
+  // A usage limit stopped it.
+  { report: "HTurnLimited", state: "limited", reason: null },
+  // The Harness ended the Turn it was asked to stop.
+  { report: "HTurnInterrupted", state: "idle", reason: null },
+  // The grace ran out: the Daemon ended it and closes the Harness.
+  { report: "HStopExpired", state: "dormant", reason: INTERRUPT_UNCONFIRMED },
+] as const;
+
+type InterruptedEnd = (typeof INTERRUPTED_ENDS)[number];
+
+/** The Interrupted end at `j`, told by the state the session goes to next; null for a restart's. */
+const interruptedEndAt = (log: ReadonlyArray<TEvent>, j: number): InterruptedEnd | null => {
   const e = log[j]!;
 
-  if (e.tag !== "TurnEnded" || e.status !== "interrupted" || e.commandId !== null) return false;
+  if (e.tag !== "TurnEnded" || e.status !== "interrupted" || e.commandId !== null) return null;
   let k = j + 1;
 
   while (k < log.length && log[k]!.session === e.session && DROPPED.has(log[k]!.tag)) k++;
+  const next = log[k];
+
+  if (next === undefined || next.commandId !== null || next.tag !== "SessionStateChanged")
+    return null;
 
   return (
-    k < log.length &&
-    log[k]!.commandId === null &&
-    log[k]!.tag === "SessionStateChanged" &&
-    log[k]!.state === "limited"
+    INTERRUPTED_ENDS.find(
+      (end) => end.state === next.state && (end.reason === null || end.reason === next.reason)
+    ) ?? null
   );
 };
 
-/** A Turn's end the Harness reported (not a restart's or a Client's). */
+/** A Turn's end the Harness or a Stop's expiry caused (not a restart's or a Client's). */
 const harnessEndAt = (log: ReadonlyArray<TEvent>, j: number): boolean =>
   log[j]!.commandId === null &&
   log[j]!.tag === "TurnEnded" &&
-  (ENDS.has(log[j]!.status!) || limitEndAt(log, j));
+  (ENDS.has(log[j]!.status!) || interruptedEndAt(log, j) !== null);
 
 /** A Turn's reactor opens the Harness; Archive's stops it. */
 const REACTS = new Set(["SendTurn", "Continue", "Retry", "ArchiveSession"]);
@@ -261,6 +285,8 @@ class Replayer {
 
       case "TurnEnded":
         return out(`TurnEnded(${q(e.status!)})`);
+      case "InterruptRequested":
+        return out("InterruptRequested");
       case "TurnItemCompleted":
         return out("ItemCompleted");
       case "SessionStateChanged": {
@@ -439,10 +465,9 @@ class Replayer {
   }
 
   private endsTurn(e: TEvent, s: string): boolean {
-    return (
-      (e.tag === "ApprovalWithdrawn" && byOf(e) === "harness" && this.endsTurnAfter(this.i, s)) ||
-      harnessEndAt(this.log, this.i)
-    );
+    const closes = e.tag === "ApprovalWithdrawn" && (byOf(e) === "harness" || isStopWithdrawal(e));
+
+    return (closes && this.endsTurnAfter(this.i, s)) || harnessEndAt(this.log, this.i);
   }
 
   private turnEnded(e: TEvent, s: string) {
@@ -453,19 +478,22 @@ class Replayer {
       this.i++;
     }
 
+    const stopped = interruptedEndAt(this.log, this.i);
     const ended = this.log[this.i++]!;
     events.push(ended);
 
     const [next, report] = Match.value(ended.status).pipe(
       Match.when("failed", () => ["failed", "HTurnFailed"] as const),
-      Match.when("interrupted", () => ["limited", "HTurnLimited"] as const),
+      Match.when("interrupted", () => [stopped?.state, stopped?.report] as const),
       Match.orElse(() => ["idle", "HTurnEnded"] as const)
     );
 
     const closing = this.take(s, (x) => x.tag === "SessionStateChanged" && x.state === next);
 
-    if (closing === null) throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
-    this.harness(s, report, [...events, closing]);
+    if (closing === null || report === undefined)
+      throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
+    // The expiry's `stopHarness` runs once its events are committed.
+    this.harness(s, report, [...events, closing], report === "HStopExpired");
   }
 
   /** The next Daemon event of session `s` if `pred` holds for it, skipping dropped ones. */
@@ -484,9 +512,13 @@ class Replayer {
     return null;
   }
 
-  private harness(s: string, report: string, events: ReadonlyArray<TEvent>) {
+  private harness(s: string, report: string, events: ReadonlyArray<TEvent>, reacts = false) {
     this.units.push({
-      actions: [`harnessReports(${q(s)}, ${report})`, ...COMMIT],
+      actions: [
+        `harnessReports(${q(s)}, ${report})`,
+        ...COMMIT,
+        ...(reacts ? [`reactorRuns(${q(s)})`] : []),
+      ],
       events: this.mapAll(events, ""),
       label: `${s} ${report}`,
     });
@@ -558,6 +590,7 @@ module ${name} {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = true,
+    INTERRUPTS = true,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],

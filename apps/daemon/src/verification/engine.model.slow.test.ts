@@ -51,9 +51,10 @@ import {
   SessionId,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Effect, Latch, Predicate } from "effect";
+import { Duration, Effect, Latch, Predicate } from "effect";
 import fc from "fast-check";
 import { Engine } from "../engine/Engine.ts";
+import { INTERRUPT_UNCONFIRMED } from "../engine/session.interrupt.ts";
 import { type FakeDriver, fakeRepo, makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { checkInvariants } from "./engine.invariants.testing.ts";
 import {
@@ -69,6 +70,12 @@ import { eventually, isPrefix, pbtRuns, pbtSeed, pbtTimeout, sleep } from "./pbt
 import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
+
+/** The grace a Stop gets here: short, so runs reach the Daemon ending an unanswered one. */
+const INTERRUPT_GRACE = Duration.millis(8);
+
+/** Long enough after a Stop for its grace to run out and the Turn's end to commit. */
+const STOP_SETTLES_MS = 30;
 
 // ── fast-check commands ─────────────────────────────────────────────────────
 
@@ -212,6 +219,8 @@ const describeAction = (a: Action) => {
   }
 };
 
+const isStop = (a: Action) => a.tag === "dispatch" && a.kind === "Interrupt";
+
 class Burst extends Step {
   constructor(
     readonly actions: ReadonlyArray<Action>,
@@ -258,7 +267,8 @@ class Burst extends Step {
     if (this.crashAfter === null) {
       await this.scheduler.waitIdle();
       await Promise.all(done);
-      await sleep(2);
+      // A Stop gets its whole grace, so an unanswered one is ended before the next step.
+      await sleep(actions.some(isStop) ? STOP_SETTLES_MS : 2);
 
       return;
     }
@@ -403,35 +413,20 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
     arbitrary: fc.record({
       tag: fc.constant("dispatch" as const),
       device: fc.constantFrom<ClientName>(...CLIENTS),
-      kind:
-        TRACE_DIR === undefined
-          ? fc.constantFrom(
-              "SendTurn",
-              "Continue",
-              "Retry",
-              "Respond",
-              "Respond",
-              "Interrupt",
-              "Rename",
-              "SetModel",
-              "Archive",
-              "Unarchive",
-              "Accept",
-              "Remove"
-            )
-          : fc.constantFrom(
-              "SendTurn",
-              "Continue",
-              "Retry",
-              "Respond",
-              "Respond",
-              "Rename",
-              "SetModel",
-              "Archive",
-              "Unarchive",
-              "Accept",
-              "Remove"
-            ),
+      kind: fc.constantFrom(
+        "SendTurn",
+        "Continue",
+        "Retry",
+        "Respond",
+        "Respond",
+        "Interrupt",
+        "Rename",
+        "SetModel",
+        "Archive",
+        "Unarchive",
+        "Accept",
+        "Remove"
+      ),
       s: sessionArb,
       pick: fc.nat(40),
       retry: fc.option(fc.nat(40), { freq: 4 }),
@@ -503,6 +498,20 @@ const tallyLog = (log: ReadonlyArray<AEvent>) => {
   }
 };
 
+/** Stops: asked for, ended by the Harness (Idle), or by the Daemon once the grace ran out. */
+const tallyStops = (log: ReadonlyArray<AEvent>) => {
+  for (const [i, e] of log.entries()) {
+    if (e.tag === "InterruptRequested") reached.stopsRequested++;
+
+    if (e.reason === INTERRUPT_UNCONFIRMED) reached.stopsExpired++;
+
+    const before = log[i - 1];
+
+    if (e.what === "state:idle" && before?.what === "TurnEnded:interrupted")
+      reached.stopsConfirmed++;
+  }
+};
+
 /** Events counted by their tag alone. */
 const tallyTag = (e: AEvent) => {
   if (e.tag === "TurnsAccepted") reached.accepted++;
@@ -527,6 +536,7 @@ const tallyAnswerRaces = (world: World) => {
 /** Count what a finished run reached, for POLARIS_PBT_STATS. */
 const tally = (world: World, log: ReadonlyArray<AEvent>) => {
   tallyLog(log);
+  tallyStops(log);
   const ids = new Map<string, number>();
 
   for (const sent of world.sent) ids.set(sent.id, (ids.get(sent.id) ?? 0) + 1);
@@ -556,13 +566,18 @@ const writeTrace = (world: World, log: ReadonlyArray<AEvent>) => {
 
 // ── The property ────────────────────────────────────────────────────────────
 
-/** A Codex-like fake Harness that ends the Turn in flight Interrupted when interrupted. */
+let stopsAsked = 0;
+
+/**
+ * A Codex-like fake Harness that ends the Turn in flight Interrupted when interrupted,
+ * except every other time (across runs), when it takes the interrupt and never ends the Turn.
+ */
 const codexDriver = (): FakeDriver =>
   makeFakeDriver("codex", {
     onInterrupt: (session) => {
       const turn = session.turns.at(-1);
 
-      return turn === undefined
+      return turn === undefined || ++stopsAsked % 2 === 0
         ? []
         : [HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "interrupted", error: null })];
     },
@@ -638,7 +653,11 @@ describe("Engine, model-based", () => {
           fc.integer({ min: 2, max: 6 }),
           fc.commands(commandArbs, { maxCommands: 30, size: "+1" }),
           async (capacity, commands) => {
-            const world = new World(capacity, { fakes: makeFakes(), newDriver: codexDriver });
+            const world = new World(capacity, {
+              fakes: makeFakes(),
+              newDriver: codexDriver,
+              interruptGrace: INTERRUPT_GRACE,
+            });
 
             try {
               await setUp(world);

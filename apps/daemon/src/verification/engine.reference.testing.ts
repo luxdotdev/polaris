@@ -119,6 +119,8 @@ export interface View {
   readonly pending: Set<string>;
   /** The index of the last accepted Turn (its position in `order`). */
   accepted: number | null;
+  /** A Stop was recorded for the latest Turn's current run (`Turn.interruptRequestedAt`). */
+  stopAsked: boolean;
 }
 
 const applyToView = (v: View, e: AEvent) => {
@@ -126,8 +128,12 @@ const applyToView = (v: View, e: AEvent) => {
     case "SessionStateChanged":
       v.state = e.state!;
       break;
+    case "InterruptRequested":
+      v.stopAsked = true;
+      break;
     case "TurnStarted":
       v.autonomous = e.autonomous === true;
+      v.stopAsked = false;
     case "TurnEnded":
       if (!v.turns.has(e.turnId!)) v.order.push(e.turnId!);
       v.turns.set(e.turnId!, e.status!);
@@ -161,6 +167,7 @@ export const fold = (log: ReadonlyArray<AEvent>, upTo = log.length): Map<string,
         order: [],
         pending: new Set(),
         accepted: null,
+        stopAsked: false,
       });
       continue;
     }
@@ -229,6 +236,13 @@ const decideArchive = (v: View): Reference => {
   return [...[...v.pending].map((r) => `withdrawn:${r}:daemon`), "state:archived"];
 };
 
+/** Stop is recorded once for the Turn in flight; again while it is pending, nothing. */
+const decideInterrupt = (v: View): Reference => {
+  if (workingTurnOf(v) === undefined) return "reject";
+
+  return v.stopAsked ? [] : ["InterruptRequested"];
+};
+
 export const referenceDecide = (v: View, command: Command, device: string): Reference =>
   Command.matchOrElse<Reference>(
     command,
@@ -238,7 +252,7 @@ export const referenceDecide = (v: View, command: Command, device: string): Refe
       Continue: () => decideAfter(v, "interrupted"),
       Retry: () => decideAfter(v, "failed"),
       RespondToApproval: (c) => decideRespond(v, c.requestId, device),
-      Interrupt: () => (workingTurnOf(v) === undefined ? "reject" : []),
+      Interrupt: () => decideInterrupt(v),
       ArchiveSession: () => decideArchive(v),
       UnarchiveSession: () => (v.state === "archived" ? ["state:dormant"] : "reject"),
       AcceptTurns: (c) => decideAccept(v, c.throughTurnId),

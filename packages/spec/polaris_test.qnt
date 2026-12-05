@@ -12,6 +12,7 @@ module polaris_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = true,
     FEED_DEFECT = "fails",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -133,6 +134,7 @@ module polaris_test {
           archivedSinceTurn: false,
           accepted: 0,
           removed: false,
+          stopAsked: false,
         },
         harness == Set(),
         safety,
@@ -539,6 +541,106 @@ module polaris_test {
       .then(harnessReports("s1", HTurnEnded)).then(commitBatch).then(publishBatch)
       .expect(viewOf(log, "s1").state == "idle" and safety)
 
+  /** ENG-1131: Stop is recorded once, and the Harness that ends the Turn leaves the session Idle. */
+  run aStopIsRecordedAndConfirmedTest =
+    turnRunning
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(clientSends("phone", "k3", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log[2] == { seq: 3, session: "s1", cmd: "k2", kind: InterruptRequested },
+        answers.get("k2") == [Ok(3)],
+        // The second Stop of the same Turn is accepted and records nothing.
+        answers.get("k3") == [Ok(0)],
+        log.length() == 3,
+        witnessStopPending,
+        safety,
+      })
+      .then(harnessReports("s1", HTurnInterrupted))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log[3].kind == TurnEnded("interrupted"),
+        log[4].kind == StateChanged("idle"),
+        viewOf(log, "s1").stopAsked,
+        harness == Set("s1"),
+        safety,
+      })
+      // Nothing is in flight to stop any more.
+      .then(clientSends("mac", "k4", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(answers.get("k4") == [Rejected] and safety)
+
+  /**
+   * ENG-1131: a Harness that never ends the Turn. The grace runs out, the Daemon withdraws
+   * what is pending, ends the Turn Interrupted, goes Dormant and closes the Harness; Continue
+   * then reopens the Turn on a fresh Harness with the request cleared.
+   */
+  run anUnconfirmedStopClosesTheHarnessTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopExpired))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        log[5].kind == ApprovalWithdrawn({ req: "r1", by: "daemon" }),
+        log[6].kind == TurnEnded("interrupted"),
+        log[7].kind == StateChanged("dormant"),
+        reactor == Set("s1"),
+        witnessStopExpired,
+        safety,
+      })
+      .then(reactorRuns("s1"))
+      .expect(harness == Set() and safety)
+      .then(clientSends("mac", "k3", Continue("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(all {
+        answers.get("k3") == [Ok(10)],
+        viewOf(log, "s1").turn == "working",
+        not(viewOf(log, "s1").stopAsked),
+        viewOf(log, "s1").turns == 1,
+        harness == Set("s1"),
+        witnessStopContinued,
+        safety,
+      })
+
+  /** ENG-1131: the grace of a Turn that ended meanwhile ends nothing, and stops no Harness. */
+  run aLateExpiryIsIgnoredTest =
+    turnRunning
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopExpired))
+      .then(harnessReports("s1", HTurnInterrupted))
+      .then(commitBatch)
+      .then(publishBatch)
+      // Decided in order: the expiry wins, the Harness's own end finds no Turn in flight.
+      .expect(all { log.length() == 5, log[4].kind == StateChanged("dormant"), safety })
+      .then(reactorRuns("s1"))
+      .then(clientSends("mac", "k3", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(reactorRuns("s1"))
+      .then(clientSends("mac", "k4", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all { viewOf(log, "s1").turns == 2, viewOf(log, "s1").stopAsked, safety })
+      .then(harnessReports("s1", HTurnInterrupted))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").state == "idle",
+        harness == Set("s1"),
+        reactor == Set(),
+        safety,
+      })
+
   /** ADR 0086: a Workspace with a session that isn't Archived is not removed. */
   run removalWaitsForEverySessionTest =
     init
@@ -588,6 +690,7 @@ module polaris_finding1_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -638,6 +741,7 @@ module polaris_finding5_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "freezes",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -677,6 +781,7 @@ module polaris_finding2_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -711,6 +816,7 @@ module polaris_finding2_test {
           archivedSinceTurn: true,
           accepted: 0,
           removed: false,
+          stopAsked: false,
         },
         not(archivedIsClosed),
       })
@@ -726,6 +832,7 @@ module polaris_finding3_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -776,6 +883,7 @@ module polaris_finding4_test {
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
     FEED_DEFECT = "none",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
