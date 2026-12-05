@@ -34,6 +34,8 @@ export interface GraphQuestion {
   readonly attemptId: AttemptId;
   readonly question: ConstellationQuestion;
   readonly answer: string | null;
+  /** The Navigator passed it up: it waits on the user, who alone may answer it (ADR 0122). */
+  readonly escalated: boolean;
 }
 
 export interface ConstellationRecord {
@@ -514,7 +516,10 @@ export const foldConstellation = (
           ...next,
           questions: new Map([
             ...next.questions,
-            [questionKey(attemptId, question.id), { attemptId, question, answer: null }],
+            [
+              questionKey(attemptId, question.id),
+              { attemptId, question, answer: null, escalated: false },
+            ],
           ]),
         };
       }
@@ -621,7 +626,16 @@ export const foldConstellation = (
         graph = new Constellation({ ...graphData(graph), navigatorSessionId: null });
     },
     NavigatorWatched: () => {},
-    QuestionEscalated: () => {},
+    QuestionEscalated: (e) => {
+      const key = questionKey(e.attemptId, e.questionId);
+      const question = next.questions.get(key);
+
+      if (question !== undefined)
+        next = {
+          ...next,
+          questions: new Map([...next.questions, [key, { ...question, escalated: true }]]),
+        };
+    },
     AttemptRecoveryContinued: (e) => {
       next = {
         ...next,

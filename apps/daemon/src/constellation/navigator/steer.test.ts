@@ -97,14 +97,10 @@ describe("the Navigator steers only by messaging the Lead", () => {
       }),
     ],
     [
-      "an answer",
+      "an answer to a proposal",
       C.Answer.make({
         constellationId: CID,
-        action: AnswerAction.cases.Question.make({
-          attemptId: AttemptId.make("a1"),
-          questionId: "q",
-          text: "yes",
-        }),
+        action: AnswerAction.cases.Proposal.make({ proposalId: "p", accept: true, reason: "" }),
       }),
     ],
   ] as const)("%s from the Navigator is refused", (_, command) => {

@@ -129,6 +129,15 @@ export const ConstellationCommand = Schema.TaggedUnion({
     action: ReviewAction,
   },
   Answer: { constellationId: ConstellationId, action: AnswerAction },
+  /**
+   * The Navigator passes a question addressed to the user up to the user (ADR 0122). The writer
+   * is the binding: the attached Navigator. From then on only the user may answer it.
+   */
+  Escalate: {
+    constellationId: ConstellationId,
+    attemptId: AttemptId,
+    questionId: Schema.NonEmptyString,
+  },
   Message: {
     constellationId: ConstellationId,
     target: MessageTarget,
