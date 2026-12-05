@@ -223,11 +223,10 @@ const settle = (model: SessionModel, requestId: string, ending: Ending): Session
     };
 
   if (request?.kind !== "secret") return next;
+  // A request asked again after a resync settles once: its card replaces the earlier one.
+  const others = (model.settledSecrets ?? []).filter((s) => s.request.id !== request.id);
 
-  return {
-    ...next,
-    settledSecrets: [...(model.settledSecrets ?? []), { request, outcome: ending.secret }],
-  };
+  return { ...next, settledSecrets: [...others, { request, outcome: ending.secret }] };
 };
 
 /** Turn or Subagent: what holds items and their live progress. */

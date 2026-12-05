@@ -60,7 +60,7 @@ import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
-import { secret } from "./secretScene.ts";
+import { secret, secretPair } from "./secretScene.ts";
 import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
   isSharingScene,
@@ -174,6 +174,7 @@ const SCENES = {
   approval,
   question,
   secret,
+  "secret-pair": secretPair,
   "data-approval": dataApproval,
   "profile-attach": profileAttach,
   "data-write": dataWrite,
@@ -207,6 +208,7 @@ const SCENE_NAMES = [
   "approval",
   "question",
   "secret",
+  "secret-pair",
   "data-approval",
   "profile-attach",
   "data-write",
