@@ -1,3 +1,4 @@
+import "./docsAssets.d.ts";
 /** Imported only on the first docs call; Bun embeds the text in compiled builds. */
 import { loadBundle } from "@polaris/docs";
 import { Schema } from "effect";
