@@ -27,6 +27,8 @@ import { digestWindow, type DigestWindow } from "./format.ts";
 import { nextDigest, type DigestSchedule } from "./schedule.ts";
 import { commitJournal } from "./journal.ts";
 import { deliverDigest, deliverLocalInput, nudgeSilentWorker } from "./local.ts";
+import { watchWindow } from "./watch.ts";
+import { deliverWatch, type WatchMark } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
@@ -46,6 +48,10 @@ interface Timer {
 }
 
 interface DigestTimer extends Timer, DigestSchedule {}
+
+type ServiceFailure =
+  | import("@polaris/protocol").ConstellationRejected
+  | import("../../services.ts").ServiceError;
 
 interface Job {
   readonly key: string;
@@ -69,6 +75,9 @@ const make = Effect.gen(function* () {
 
   const gate = yield* Semaphore.make(1);
   const timers = new Map<ConstellationId, DigestTimer>();
+  /** One Navigator wake per Constellation (ADR 0122): its Lead's ended Turns, coalesced. */
+  const watchTimers = new Map<ConstellationId, DigestTimer>();
+  const watchMarks = new Map<ConstellationId, WatchMark>();
   /** One worker wake per Constellation: its next held wait (ENG-742) or lease (ENG-1015) runs out. */
   const waitTimers = new Map<ConstellationId, Timer>();
   /** Expired waits already handed to the nudge, by `[attemptId, turnId]`. */
@@ -78,9 +87,12 @@ const make = Effect.gen(function* () {
   let running = false;
   let sequence = 0;
 
-  const cancelTimer = Effect.fnUntraced(function* (id: ConstellationId) {
-    const timer = timers.get(id);
-    timers.delete(id);
+  const cancelTimer = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    map: Map<ConstellationId, DigestTimer> = timers
+  ) {
+    const timer = map.get(id);
+    map.delete(id);
 
     if (timer?.fiber !== undefined) yield* Fiber.interrupt(timer.fiber);
   });
@@ -273,11 +285,7 @@ const make = Effect.gen(function* () {
 
   const refresh = Effect.fnUntraced(function* (
     id: ConstellationId
-  ): Effect.fn.Return<
-    void,
-    import("@polaris/protocol").ConstellationRejected | import("../../services.ts").ServiceError,
-    never
-  > {
+  ): Effect.fn.Return<void, ServiceFailure, never> {
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
 
@@ -305,6 +313,12 @@ const make = Effect.gen(function* () {
       record.graph.state === "running" ? workerWake(record, model, now) : null,
       now
     );
+    const current = model.constellations.get(id);
+    const watch = current === undefined ? null : watchWindow(current, model.sessions);
+
+    if (watch === null) yield* cancelTimer(id, watchTimers);
+    else yield* armWatch(id, watch, now);
+
     const window = digestWindow(record, model.sessions, source);
 
     if (window === null || record.graph.state !== "running" || record.handoverRequest !== null) {
@@ -316,44 +330,66 @@ const make = Effect.gen(function* () {
     yield* armDigest(id, window, now);
   });
 
-  /** The one digest wake per Constellation; a delivered window ends it. */
-  const armDigest = Effect.fnUntraced(function* (
-    id: ConstellationId,
-    window: DigestWindow,
-    now: number
-  ) {
-    const existing = timers.get(id);
+  /** One wake per Constellation in `map`; a delivered window ends it. */
+  const arm = (
+    map: Map<ConstellationId, DigestTimer>,
+    deliver: (id: ConstellationId) => Effect.Effect<boolean, ServiceFailure>,
+    queued: string
+  ) =>
+    Effect.fnUntraced(function* (id: ConstellationId, window: DigestWindow, now: number) {
+      const existing = map.get(id);
 
-    // A due window delivers now, or stays due for the busy Lead's boundary (TurnEnded refreshes).
-    if (existing?.due !== true) {
-      const next = nextDigest(existing, window, now);
+      // A due window delivers now, or stays due for a busy recipient's boundary (TurnEnded refreshes).
+      if (existing?.due !== true) {
+        const next = nextDigest(existing, window, now);
 
-      if (next === null) return;
-      yield* cancelTimer(id);
-      const timer: DigestTimer = { ...next, due: next.at <= now };
-      timers.set(id, timer);
+        if (next === null) return;
+        yield* cancelTimer(id, map);
+        const timer: DigestTimer = { ...next, due: next.at <= now };
+        map.set(id, timer);
 
-      if (!timer.due) {
-        timer.fiber = yield* Effect.sleep(next.at - now).pipe(
-          Effect.andThen(
-            Effect.gen(function* () {
-              if (timers.get(id) !== timer) return;
-              timer.due = true;
-              timer.fiber = undefined;
-              yield* gate.withPermits(1)(refresh(id));
-            })
-          ),
-          Effect.catchCause((cause) => Effect.logError("Lead digest remains queued", cause)),
-          Effect.forkIn(scope)
-        );
+        if (!timer.due) {
+          timer.fiber = yield* Effect.sleep(next.at - now).pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (map.get(id) !== timer) return;
+                timer.due = true;
+                timer.fiber = undefined;
+                yield* gate.withPermits(1)(refresh(id));
+              })
+            ),
+            Effect.catchCause((cause) => Effect.logError(queued, cause)),
+            Effect.forkIn(scope)
+          );
 
-        return;
+          return;
+        }
       }
-    }
 
-    // A delivered window ends; what arrives next coalesces afresh instead of riding the old timer.
-    if (yield* deliverDigest(id).pipe(Effect.provide(dependencies))) timers.delete(id);
-  });
+      // A delivered window ends; what arrives next coalesces afresh instead of riding the old timer.
+      if (yield* deliver(id)) map.delete(id);
+    });
+
+  const armDigest = arm(
+    timers,
+    (id) => deliverDigest(id).pipe(Effect.provide(dependencies)),
+    "Lead digest remains queued"
+  );
+
+  /** A held window stays due with no timer; the Navigator's next Session event delivers it. */
+  const armWatch = arm(
+    watchTimers,
+    (id) =>
+      deliverWatch(id, watchMarks.get(id)).pipe(
+        Effect.provide(dependencies),
+        Effect.map((mark) => {
+          if (mark !== null) watchMarks.set(id, mark);
+
+          return mark !== null;
+        })
+      ),
+    "Watch Turn remains queued"
+  );
 
   // A remote worker's branch arrived: the Inspector waiting on it starts on this refresh.
   yield* branches.onChanged((id) =>
@@ -464,7 +500,7 @@ const make = Effect.gen(function* () {
     flush,
     acknowledge: (id: string, sessionId: SessionId) =>
       acknowledge(id, sessionId).pipe(Effect.provide(dependencies), Effect.andThen(flush)),
-    pendingTimers: Effect.sync(() => timers.size + waitTimers.size),
+    pendingTimers: Effect.sync(() => timers.size + waitTimers.size + watchTimers.size),
   };
 });
 

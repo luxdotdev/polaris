@@ -22,6 +22,7 @@ import {
 import { attemptData, graphData, taskData } from "../constellation/data.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
+import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
 export interface DeclaredWait {
@@ -80,6 +81,8 @@ export interface ConstellationRecord {
   /** Attempts a stall audit named as holding a slot with no first Turn; each is named once. */
   readonly slotStalls: ReadonlySet<AttemptId>;
   readonly handovers: ReadonlyArray<ConstellationHandover>;
+  /** What its Navigator has been shown (`navigatorWatch.ts`); null without a Navigator. */
+  readonly watch: NavigatorWatch | null;
 }
 
 /** The key a stamp is kept under: `proposal`, `progress` or `message`, then the id. */
@@ -226,6 +229,7 @@ const started = (graph: Constellation): ConstellationRecord => ({
   lastAudit: null,
   slotStalls: new Set(),
   handovers: [],
+  watch: null,
 });
 
 /** Fold durable graph and delivery metadata; no lifecycle or readiness is inferred here. */
@@ -630,6 +634,10 @@ export const foldConstellation = (
       graph = new Constellation({ ...graphData(graph), attempts: patchAttempt(next, e, {}) });
     },
   });
+
+  const watch = foldNavigatorWatch(record.watch, event, at, record.graph.leadSessionId, record);
+
+  if (watch !== next.watch) next = { ...next, watch };
 
   const open = liveQuestions(graph.openQuestions, graph.attempts);
 
