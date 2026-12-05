@@ -548,3 +548,7 @@ real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_
 scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
 in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
 `remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.
+
+For a live check with claude.ai, `src/live/` runs the whole stack on one Mac behind temporary
+cloudflared tunnels; the runbook is
+[docs/research/remote-agents-live-check.md](../../docs/research/remote-agents-live-check.md).
