@@ -149,13 +149,20 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const shared = useSharedQueue(hostKey, session.id, model);
 
   const recall = useRecall(
-    { hostKey, uiKey, sessionId: session.id, model, viewer: shared.viewer },
+    {
+      hostKey,
+      uiKey,
+      sessionId: session.id,
+      model,
+      viewer: shared.viewer,
+      steers: hasCapability(host, "session.recall-steer"),
+    },
     ui.recall,
     ui.outbox
   );
 
   // Scans every Turn, so it runs on ↑/↓ against the latest render's Turns, not on each frame.
-  // While ↑ holds a queued message, ↑/↓ only move the caret.
+  // While ↑ holds a message, ↑/↓ only move the caret.
   const history = () => (ui.recall === null ? sentHistory(model.turns, chrome) : []);
   const fastAvailable = session.harness === "codex" && hasCapability(host, "session.service-tier");
 

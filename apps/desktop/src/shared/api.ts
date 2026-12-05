@@ -482,7 +482,7 @@ export interface RequestOutputs
   "visualization.serve": { readonly url: string };
   "shell.revealInFinder": null;
   "host.retryNow": null;
-  dispatch: { readonly sequence: number | null };
+  dispatch: import("@polaris/protocol").DispatchAck;
   "files.listDir": ReadonlyArray<FileEntry>;
   "files.stat": FileEntry;
   "images.read": {

@@ -5,7 +5,7 @@
  */
 import type { SessionId } from "@polaris/protocol";
 import { useEffect } from "react";
-import { Commands } from "../../commands.ts";
+import { Commands, newCommandId } from "../../commands.ts";
 import type { SessionModel } from "../../store/sessionModel.ts";
 import { dispatch, refusalText } from "./dispatch.ts";
 import { queuedCommand } from "./model/intent.ts";
@@ -71,8 +71,12 @@ const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: Ses
         });
 
   if (command === null) return dropOutgoing(uiKey, entry.id);
+  // A steer keeps its commandId: ↑ names it to take the steer back (`RecallSteer`).
+  const commandId = newCommandId();
 
-  void dispatch(hostKey, command).then((sent) =>
+  if (entry.kind === "steer") patchOutgoing(uiKey, entry.id, () => ({ commandId }));
+
+  void dispatch(hostKey, command, commandId).then((sent) =>
     patchOutgoing(uiKey, entry.id, () =>
       sent.ok ? { status: "sent" } : { status: "failed", error: refusalText(sent.error) }
     )
