@@ -29,12 +29,17 @@ const DISCLOSURE = "Polaris Cloud can read what remote agents send and receive o
 /** The switch's markup: Radix renders it as a button with role switch. */
 const switchOf = (html: string) => /<button[^>]*role="switch"[^>]*>/.exec(html)?.[0] ?? "";
 
-/** The Grant's boxes, not the switch's hidden one. */
-const grantBoxes = (html: string) => {
-  const fieldset = /<fieldset[^>]*remote-agents-grant[\s\S]*?<\/fieldset>/.exec(html)?.[0] ?? "";
+/** The Grant's rows, up to the agents' list. */
+const grantOf = (html: string) =>
+  /data-testid="remote-agents-grant"[\s\S]*?(?=data-testid="remote-agents-list"|$)/.exec(
+    html
+  )?.[0] ?? "";
 
-  return [...fieldset.matchAll(/<input type="checkbox"[^>]*>/g)].map((m) => m[0]);
-};
+/** The Grant's toggles and its Permission mode select, not the route's switch. */
+const grantControls = (html: string) =>
+  [...grantOf(html).matchAll(/<button[^>]*(?:role="switch"|role="combobox")[^>]*>/g)].map(
+    (m) => m[0]
+  );
 
 describe("the remote agents row in each state", () => {
   test.each<[string, Partial<PhaseInput>, string, "true" | "false", boolean]>([
@@ -59,24 +64,26 @@ describe("the remote agents row in each state", () => {
     expect(control).toContain(`aria-checked="${checked}"`);
     expect(control.includes('disabled=""')).toBe(!usable);
     expect(html).toContain(DISCLOSURE);
-    expect(grantBoxes(html)).toHaveLength(3);
+    expect(grantControls(html)).toHaveLength(3);
   });
 
   test("the grant can be chosen before turning on and while on, never while it can't be sent", () => {
     const editable = (input: Partial<PhaseInput>) =>
-      grantBoxes(render(input)).filter((box) => !box.includes("disabled")).length;
+      grantControls(render(input)).filter((c) => !c.includes('disabled=""')).length;
 
-    expect(editable({})).toBe(2);
-    expect(editable({ view: on })).toBe(2);
+    expect(editable({})).toBe(3);
+    expect(editable({ view: on })).toBe(3);
     expect(editable({ online: false, view: on })).toBe(0);
     expect(editable({ turningOn: true })).toBe(0);
   });
 
-  test("read is always held and can't be unticked", () => {
-    const [read] = grantBoxes(render({}));
+  test("read is always held: said in copy, with no control to turn it off", () => {
+    const [read] = grantOf(render({})).split('data-slot="settings-row"').slice(1);
 
-    expect(read).toContain('checked=""');
-    expect(read).toContain('disabled=""');
+    expect(read).toContain("Read workspaces and agent sessions");
+    expect(read).toContain("Always. Approvals, secrets and settings stay yours.");
+    expect(read).not.toContain("<button");
+    expect(read).not.toContain("<input");
   });
 
   test("an error says what the gateway or host said", () => {

@@ -1,14 +1,30 @@
 /**
  * The Remote agents row in every state on fixtures (`#remote-agents/states`), each in the
- * Remote access card as the host page shows it, for screenshots. Nothing reaches a host.
+ * Remote access card as the host page shows it, under the Polaris Relay and Tailscale rows so
+ * the three line up in screenshots. Nothing reaches a host.
  */
 import { DEFAULT_REMOTE_AGENT_GRANT } from "@polaris/protocol";
 import { SettingsCard, SettingsWell } from "@polaris/ui";
 import { useState } from "react";
+import type { RelayRouteView } from "../../../../../shared/linkedDevicesContract.ts";
+import { RelayRouteRow } from "../../RelayRoute.tsx";
+import { RemoteAccessRow } from "../../RemoteAccess.tsx";
 import { createRoot } from "react-dom/client";
 import { type PhaseInput, phaseOf } from "../model.ts";
 import { type Choice, RemoteAgentsRow } from "../RemoteAgentsRow.tsx";
 import { BASE, NOW, STATES } from "./fixtures.ts";
+
+const RELAY: RelayRouteView = {
+  state: "on",
+  url: "wss://relay.polaris.lux.dev/v1",
+  connected: true,
+  hostAddress: "studio-7f3a",
+  hostNoiseKey: "AAAA",
+};
+
+const TAILSCALE = { state: "off", url: null, hostName: null, reason: null } as const;
+
+const noop = () => undefined;
 
 const State = ({ name, input }: { readonly name: string; readonly input: Partial<PhaseInput> }) => {
   const phase = phaseOf({ ...BASE, ...input });
@@ -27,6 +43,18 @@ const State = ({ name, input }: { readonly name: string; readonly input: Partial
       <span className="text-caption text-text-subtle font-mono uppercase">{name}</span>
       <SettingsCard title="Remote access" aside="Each route off until you turn it on">
         <SettingsWell>
+          <RelayRouteRow
+            hostLabel="studio"
+            route={RELAY}
+            linked={1}
+            own={false}
+            draft=""
+            busy={false}
+            onOwn={noop}
+            onDraft={noop}
+            onChange={noop}
+          />
+          <RemoteAccessRow status={TAILSCALE} busy={false} onChange={noop} />
           <RemoteAgentsRow
             phase={phase}
             choice={choice}
