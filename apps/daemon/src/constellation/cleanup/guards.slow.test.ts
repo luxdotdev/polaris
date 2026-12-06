@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   Attempt,
   Constellation,
+  ConstellationId,
   HostId,
   SessionId,
   TaskDefinition,
@@ -199,6 +200,26 @@ test("before its Gate or a final Task is accepted, nothing is removed", async ()
       yield* place(CID, prepared(repo, a.path, a.branch), "A");
 
       return yield* cleanupConstellationWorktrees(open, lead, HOST);
+    })
+  );
+
+  expect(results).toEqual([]);
+  expect(existsSync(a.path)).toBe(true);
+});
+
+// V-3: a placement counts only for the Attempt it was made for, never by path alone.
+test.each([
+  { name: "another Constellation", owner: "c-victim", key: "A", branch: "polaris/A" },
+  { name: "another Task", owner: CID, key: "V", branch: "polaris/A" },
+  { name: "another branch", owner: CID, key: "A", branch: "polaris/other" },
+])("a placement made for $name is never this Attempt's to clean", async (c) => {
+  const a = merged("A");
+
+  const results = await run(
+    Effect.gen(function* () {
+      yield* place(ConstellationId.make(c.owner), prepared(repo, a.path, c.branch), c.key);
+
+      return yield* cleanupConstellationWorktrees(graphOf("final", [a]), lead, HOST);
     })
   );
 
