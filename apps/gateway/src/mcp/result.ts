@@ -3,7 +3,9 @@
  * `structuredContent`. A Host's `RemoteToolResult` passes through unchanged.
  */
 import {
+  remoteErrorNext,
   RemoteFinding,
+  type RemoteFixer,
   type RemoteHostSummary,
   type RemoteSessionRef,
   REMOTE_TOOL_TEXT_MAX,
@@ -36,8 +38,17 @@ export type ToolResult = {
   readonly structuredContent: HostsContent | SessionContent | FindingsContent;
 };
 
-const capped = (text: string) =>
-  text.length <= REMOTE_TOOL_TEXT_MAX ? text : `${text.slice(0, REMOTE_TOOL_TEXT_MAX - 1)}…`;
+/** Text past the cap is cut, ending in a line that says how much and what to call for less. */
+export const capped = (text: string) => {
+  if (text.length <= REMOTE_TOOL_TEXT_MAX) return text;
+
+  const notice = (left: number) =>
+    `\n… ${left} more characters cut to fit ${REMOTE_TOOL_TEXT_MAX}. Call session for one session, or session with file for one file.`;
+
+  const kept = text.slice(0, REMOTE_TOOL_TEXT_MAX - notice(text.length).length);
+
+  return `${kept}${notice(text.length - kept.length)}`;
+};
 
 export const success = (
   text: string,
@@ -47,15 +58,18 @@ export const success = (
   structuredContent,
 });
 
-/** One or more findings, each with its fix; the outcome logged is the first code. */
-export const failure = (findings: ReadonlyArray<RemoteFinding>): ToolResult => ({
+/** One or more findings, each with its fix, and who acts next; the outcome logged is the first code. */
+export const failure = (
+  findings: ReadonlyArray<RemoteFinding>,
+  by: RemoteFixer = "agent"
+): ToolResult => ({
   content: [
     {
       type: "text",
       text: capped(
         [
           ...findings.map((f) => `${f.code}: ${f.message}\nFix: ${f.fix}`),
-          "Next: apply the fix, then call again.",
+          remoteErrorNext(by),
         ].join("\n")
       ),
     },
@@ -69,6 +83,15 @@ export const finding = (code: string, message: string, fix: string): RemoteFindi
   message,
   fix,
 });
+
+/** A finding and who can apply its fix, so its result's Next line names them. */
+export interface Fixable {
+  readonly finding: RemoteFinding;
+  readonly by: RemoteFixer;
+}
+
+/** One finding's result, its Next line for whoever can fix it. */
+export const failed = ({ finding: one, by }: Fixable): ToolResult => failure([one], by);
 
 /** The Host's own answer, as it wrote it. */
 export const fromHost = (host: string, result: RemoteToolResult): ToolResult =>

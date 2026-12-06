@@ -25,8 +25,14 @@ export const DocsInput = Schema.Struct({
 
 export type DocsInput = typeof DocsInput.Type;
 
-export const docsDescription =
-  "Ask how Polaris works: its features, CLI or MCP tools. Supply exactly one of question or page (a docs slug). Returns the top 5 matching sections or the page's Markdown, capped at 8,000 characters with cut notices and source URLs. Offline, versioned documentation; the first line states the version.";
+const describing =
+  "Ask how Polaris works: its features, CLI or MCP tools. Supply exactly one of question or page (a docs slug). Returns the top 5 matching sections or the page's Markdown, capped at 8,000 characters with cut notices and source URLs.";
+
+/** The Daemon's copy: its bundle ships with the release, so it reads offline. */
+export const docsDescription = `${describing} Offline, versioned documentation; the first line states the version.`;
+
+/** The Docs MCP Server's copy: it fetches older releases' bundles from GitHub. */
+export const docsSiteDescription = `${describing} Versioned documentation; the first line states the version.`;
 
 export const docsAnnotations = { readOnlyHint: true, openWorldHint: false } as const;
 

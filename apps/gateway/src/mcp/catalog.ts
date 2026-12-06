@@ -29,32 +29,42 @@ const DELEGATE_SCHEMA = {
       type: "string",
       minLength: 1,
       maxLength: 200,
-      description: "A workspace's name on that host, as hosts lists it; case ignored.",
+      description:
+        "For a new session: a workspace's name on that host, as hosts lists it; case ignored. Pass workspace or session, not both.",
+    },
+    session: {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description:
+        "For more work: a session you started, as hosts lists it under Your sessions; prompt becomes its next turn. Others are refused (delegate a new one instead).",
     },
     prompt: {
       type: "string",
       minLength: 1,
       maxLength: REMOTE_PROMPT_MAX,
-      description: "What the session's agent should do: its first turn.",
+      description: "What the session's agent should do: a new session's first turn, or its next.",
     },
     harness: {
       type: "string",
       maxLength: 40,
-      description: "A harness hosts lists for that host. Default: the host's default.",
+      description:
+        "New sessions only: a harness hosts lists for that host. Default: the host's default.",
     },
     model: {
       type: "string",
       maxLength: 100,
-      description: "A model hosts lists under that harness. Default: the harness's own.",
+      description:
+        "New sessions only: a model hosts lists under that harness. Default: the harness's own.",
     },
     worktree: {
       type: "boolean",
       description:
-        "Default true: a new worktree on a branch the host names. False works in the workspace's own checkout.",
+        "New sessions only. Default true: a new worktree on a branch the host names. False works in the workspace's own checkout.",
     },
     requestId,
   },
-  required: ["workspace", "prompt"],
+  required: ["prompt"],
   additionalProperties: false,
 };
 
@@ -78,13 +88,6 @@ const SESSION_SCHEMA = {
       maximum: REMOTE_SESSION_WAIT_MAX_S,
       description: `Seconds to hold the call until the session stops working (0–${REMOTE_SESSION_WAIT_MAX_S}). Default 0.`,
     },
-    reply: {
-      type: "string",
-      minLength: 1,
-      maxLength: REMOTE_PROMPT_MAX,
-      description:
-        "A new turn to send before reading. To a session you did not start, it waits for the user's approval.",
-    },
     file: {
       type: "string",
       minLength: 1,
@@ -92,7 +95,6 @@ const SESSION_SCHEMA = {
       description:
         "A path from the session's Changes list: returns that file's whole diff instead of the transcript.",
     },
-    requestId: { ...requestId, description: `Only with reply. ${requestId.description}` },
   },
   required: ["session"],
   additionalProperties: false,
@@ -105,4 +107,4 @@ export const TOOLS = [
 ];
 
 export const INSTRUCTIONS =
-  "Polaris runs coding agents on the user's own machines (hosts). Call hosts first; delegate starts work on one; session follows it. Only the user can approve what a session asks for.";
+  "Polaris runs coding agents on the user's own machines (hosts). Call hosts first; delegate hands work to one; session follows it and only reads. Only the user can approve what a session asks for.";

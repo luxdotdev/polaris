@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 /**
  * The live check, as an MCP SDK client through the rig's public tunnel URLs: sign-in from the
- * 401, hosts, delegate, session wait and reply, the refusal for a session the user started,
+ * 401, hosts, delegate, session wait, more work by delegate, the refusal for a session the user started,
  * and off. Needs a rig started with --fake-github, whose GitHub consents without a person.
  * On a rig started with --harness real it delegates one short read-only prompt instead, checks
- * the real transcript, and skips the reply and the user's session to spend little usage.
+ * the real transcript, and skips the more work and the user's session to spend little usage.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -177,15 +177,20 @@ const scriptedTurns = async (agent: Client, desktop: Desktop) => {
     text(waited)
   );
 
+  const sent = await agent.callTool({
+    name: "delegate",
+    arguments: { session: name, prompt: "Also add a test" },
+  });
+
   const replied = await agent.callTool({
     name: "session",
-    arguments: { session: name, reply: "Also add a test", wait: 30 },
+    arguments: { session: name, wait: 30 },
   });
 
   check(
-    "session reply sends a Turn",
-    replied.isError !== true && text(replied).includes("Also add a test"),
-    text(replied)
+    "delegate with session sends a Turn",
+    sent.isError !== true && text(replied).includes("Also add a test"),
+    `${text(sent)}\n${text(replied)}`
   );
 
   const users = (await startUserSession(desktop.client, state.workspaceId)).replace("session_", "");
@@ -202,12 +207,12 @@ const scriptedTurns = async (agent: Client, desktop: Desktop) => {
   );
 
   const refused = await agent.callTool({
-    name: "session",
-    arguments: { session: theirs?.name ?? users.slice(0, 8), reply: "Do more" },
+    name: "delegate",
+    arguments: { session: theirs?.name ?? users.slice(0, 8), prompt: "Do more" },
   });
 
   check(
-    "a reply to the user's session is refused",
+    "more work for the user's session is refused",
     refused.isError === true && text(refused).includes("was not started by you"),
     text(refused)
   );
@@ -234,8 +239,8 @@ const run = async () => {
     await turnOff(desktop.client);
 
     const cut = await agent.callTool({
-      name: "session",
-      arguments: { session: name, reply: "One more" },
+      name: "delegate",
+      arguments: { session: name, prompt: "One more" },
     });
 
     check(
