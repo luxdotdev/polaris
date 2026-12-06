@@ -3,13 +3,13 @@
     "name": "Polaris",
     "slug": "polaris",
     "scheme": "polaris",
-    "version": "0.13.2",
+    "version": "0.14.0",
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
     "ios": {
       "bundleIdentifier": "dev.lux.polaris.mobile",
-      "buildNumber": "14",
+      "buildNumber": "15",
       "icon": "./assets/icon.png",
       "supportsTablet": false,
       "infoPlist": {
