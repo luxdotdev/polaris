@@ -4,11 +4,11 @@
  * store's receipts deduplicate it for good. Without one, an identical call from the same
  * session within `RETRY_WINDOW_MS` of an unrejected one reuses its id: a Harness retry
  * after a timeout lands on the same receipt, while the same note sent later still acts. A
- * Dispatch under such an id acts again once its Tasks' Attempts end (`dispatchIdentity.ts`).
+ * Dispatch under such an id acts again once its Tasks' Attempts end (`dispatchIdentity.ts`, `windowId.ts`).
  */
 import { CommandId, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Option, Schema } from "effect";
-import { windowCommandId } from "../../constellation/dispatchIdentity.ts";
+import { windowCommandId } from "../../constellation/windowId.ts";
 import { callOutcomes } from "./singleFlight.ts";
 
 export const RETRY_WINDOW_MS = 5 * 60_000;

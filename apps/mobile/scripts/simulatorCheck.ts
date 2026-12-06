@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Proves the relay path on the app itself in the iOS simulator: Hermes and the native
- * libsodium module run the Noise IK vector, then link through a real relay to a real
+ * libsodium module run the Noise IK and hybrid handshake vectors, then link through a real relay to a real
  * Daemon and call a Client-only RPC. Needs Xcode and CocoaPods; the first build is slow.
  *
  *   bun run --cwd apps/mobile simulator:check [--device "iPhone 17"] [--skip-build]
@@ -76,6 +76,23 @@ if (!process.argv.includes("--skip-build"))
     if (!(await installed())) throw new Error("expo run:ios failed");
   });
 
+/** Resolves once Metro answers on its port; throws after a minute. */
+const metroListening = async (): Promise<void> => {
+  const deadline = Date.now() + 60_000;
+
+  while (Date.now() < deadline) {
+    const up = await fetch(`http://localhost:${port}/status`).then(
+      (response) => response.ok,
+      () => false
+    );
+
+    if (up) return;
+    await Bun.sleep(500);
+  }
+
+  throw new Error(`Metro did not listen on ${port} within a minute`);
+};
+
 const relay = relayProcess();
 
 await relay.start();
@@ -96,6 +113,8 @@ try {
     stderr: "inherit",
   });
 
+  // An app launched before Metro listens never asks for its bundle, and the wait below never ends.
+  await metroListening();
   await run(["xcrun", "simctl", "terminate", udid, BUNDLE_ID]).catch(() => undefined);
   await run(["xcrun", "simctl", "launch", udid, BUNDLE_ID]);
 
@@ -126,7 +145,7 @@ try {
   for (const result of results)
     console.log(`${result.ok ? "ok  " : "FAIL"} ${result.name}: ${result.detail}`);
 
-  process.exitCode = results.length === 4 && results.every((result) => result.ok) ? 0 : 1;
+  process.exitCode = results.length === 6 && results.every((result) => result.ok) ? 0 : 1;
 } finally {
   metro?.kill("SIGTERM");
   await host.stop();

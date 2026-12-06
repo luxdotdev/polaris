@@ -7,6 +7,7 @@ import { Horizon, Panel } from "@polaris/ui";
 import { type ComponentType, Suspense } from "react";
 import { type ModeChunk, modeChunk, useModeChunk } from "../../../shell/modeChunk.ts";
 import type { ReviewViewProps } from "./ReviewView.tsx";
+import { SidebarTop, WorkspaceHeader } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 /** What the wrapper takes from the chunk. */
 export interface ReviewChunk {
@@ -34,8 +35,10 @@ export const preloadReview = () => {
 /** The queue on the ground, the centre panel and the risk column, empty. */
 const ReviewShell = () => (
   <div className="relative isolate flex min-h-0 flex-1 gap-2 pr-2" aria-busy="true">
-    <nav aria-label="Review queue" className="flex w-[288px] shrink-0 flex-col pt-2 pr-3 pl-4">
-      <span className="px-gap text-title text-text-strong pb-1.5 font-semibold">Review</span>
+    <nav aria-label="Review queue" className="flex w-[288px] shrink-0 flex-col">
+      <SidebarTop className="pb-1.5">
+        <WorkspaceHeader name="Review" as="span" />
+      </SidebarTop>
     </nav>
     <Panel asChild className="mb-2 min-w-0 flex-1">
       <section aria-label="Review panel" />

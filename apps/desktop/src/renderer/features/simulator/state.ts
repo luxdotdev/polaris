@@ -1,6 +1,6 @@
 /**
- * Each session's Simulator in the renderer: whether it's the Output tab on screen, the dot an
- * agent's Simulator leaves when it isn't, and `simulator.sessionFeed`'s shown Simulator and
+ * Each session's Simulator in the renderer: the dot an agent's Simulator leaves while it isn't
+ * Output's tab, and `simulator.sessionFeed`'s shown Simulator and
  * driving flag. The Simulator the user picked is kept per session across restarts.
  */
 import { Option, Schema } from "effect";
@@ -8,8 +8,6 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
 export interface SimulatorUi {
-  /** The Simulator is the Output tab chosen for this session. */
-  readonly shown: boolean;
   /** An agent opened a Simulator while the user was in another Output tab. */
   readonly dot: boolean;
   /** The Daemon's shown Simulator for the session; null for none, or before the feed answers. */
@@ -18,7 +16,7 @@ export interface SimulatorUi {
   readonly driving: boolean;
 }
 
-const EMPTY: SimulatorUi = { shown: false, dot: false, showing: null, driving: false };
+const EMPTY: SimulatorUi = { dot: false, showing: null, driving: false };
 
 const store = createStore<Readonly<Record<string, SimulatorUi>>>(() => ({}));
 
@@ -33,9 +31,8 @@ export const useSimulatorUi = (key: string): SimulatorUi => useStore(store, (s) 
 
 export const simulatorUi = (key: string): SimulatorUi => store.getState()[key] ?? EMPTY;
 
-/** The Simulator becomes (or stops being) the Output tab on screen; showing it clears its dot. */
-export const setSimulatorShown = (key: string, shown: boolean) =>
-  patch(key, () => (shown ? { shown, dot: false } : { shown }));
+/** The Simulator is Output's tab now: its dot has been seen. */
+export const clearSimulatorDot = (key: string) => patch(key, () => ({ dot: false }));
 
 export const markSimulatorActivity = (key: string) => patch(key, () => ({ dot: true }));
 

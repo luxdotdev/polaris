@@ -23,6 +23,7 @@ import {
   toBase64Url,
 } from "@polaris/protocol/relay";
 import {
+  type AcceptedHandshake,
   acceptHandshake,
   addressOf,
   generateRelayIdentity,
@@ -30,8 +31,9 @@ import {
   proveRelayKey,
   readRecord,
   RecordType,
-  type RelaySession,
+  RelaySession,
 } from "@polaris/protocol/relay/party";
+import Noise from "noise-handshake";
 import {
   Cause,
   Effect,
@@ -137,7 +139,36 @@ const serve = (transport: ByteTransport, handlers: HostHandlers, received: Array
     );
   });
 
-export const startFakeHost = async (relayUrl: string, handlers: HostHandlers) => {
+export interface FakeHostOptions {
+  /** `classical`: a Host that predates the hybrid handshake and answers only `/2` inits. */
+  readonly handshake?: "hybrid" | "classical";
+}
+
+/** A `/2` Host's `acceptHandshake`: plain Noise IK, as the release before ADR 0127 ran it. */
+const acceptClassic = (
+  local: { readonly publicKey: Uint8Array; readonly secretKey: Uint8Array },
+  init: Uint8Array,
+  isLinked: (deviceStatic: Uint8Array) => boolean
+): AcceptedHandshake => {
+  const { tag, body } = readRecord(init);
+  const noise = new Noise("IK", false, local);
+  noise.initialise(new TextEncoder().encode("polaris-relay-e2e/2"));
+  noise.recv(body.slice());
+
+  if (noise.rs === null || !isLinked(noise.rs)) throw new Error("not linked");
+  const reply = Uint8Array.from([RecordType.Reply, ...tag, ...noise.send()]);
+
+  return {
+    session: new RelaySession(tag.slice(), noise.rs, noise.hash, noise.tx, noise.rx),
+    reply,
+  };
+};
+
+export const startFakeHost = async (
+  relayUrl: string,
+  handlers: HostHandlers,
+  options: FakeHostOptions = {}
+) => {
   const identity = generateRelayIdentity();
   const noise = generateStaticKeyPair();
   const address = await addressOf(identity);
@@ -169,12 +200,13 @@ export const startFakeHost = async (relayUrl: string, handlers: HostHandlers) =>
   };
 
   const accept = (peer: string, record: Uint8Array) => {
-    const accepted = acceptHandshake(
-      noise,
-      record,
-      (deviceStatic) =>
-        link !== null && peer === link.address && sameBytes(deviceStatic, link.noiseKey)
-    );
+    const isLinked = (deviceStatic: Uint8Array) =>
+      link !== null && peer === link.address && sameBytes(deviceStatic, link.noiseKey);
+
+    const accepted =
+      options.handshake === "classical"
+        ? acceptClassic(noise, record, isLinked)
+        : acceptHandshake(noise, record, isLinked);
 
     handshakes++;
     const queue = Effect.runSync(Queue.unbounded<Uint8Array, TransportError | Cause.Done>());

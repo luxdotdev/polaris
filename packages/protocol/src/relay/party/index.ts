@@ -6,4 +6,8 @@ export * from "./channel.ts";
 
 export * from "./identity.ts";
 
+export * from "./kem.ts";
+
+export * from "./knownAnswer.ts";
+
 export * from "./link.ts";

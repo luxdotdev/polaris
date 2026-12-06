@@ -19,7 +19,7 @@ import {
 } from "../features/session/index.ts";
 import { TerminalDock } from "../features/terminal/index.ts";
 import { useBrowserFeed } from "../features/browser/index.ts";
-import { onAgentSimulator, onAgentTab, useShownSubagent } from "../features/session/index.ts";
+import { onAgentSimulator, onAgentTab } from "../features/session/index.ts";
 import { useSimulatorFeed } from "../features/simulator/index.ts";
 import { useApp } from "./hooks.ts";
 
@@ -100,11 +100,8 @@ export const OutputLane = ({ hostKey, workspaceId, sessionId, lane }: OutputLane
   const shown = useOutputShown({ hostKey, workspaceId }, sessionId);
   const width = useOutputWidth();
   const slide = useSlideIn(`${hostKey}\u0000${sessionId}`, shown);
-  const subagentShown = useShownSubagent(hostKey, sessionId) !== null;
 
-  useBrowserFeed(hostKey, sessionId, () =>
-    onAgentTab({ hostKey, workspaceId }, sessionId, subagentShown)
-  );
+  useBrowserFeed(hostKey, sessionId, () => onAgentTab({ hostKey, workspaceId }, sessionId));
 
   const simulatorCapable = useApp(
     (s) =>
@@ -112,7 +109,7 @@ export const OutputLane = ({ hostKey, workspaceId, sessionId, lane }: OutputLane
   );
 
   useSimulatorFeed(hostKey, sessionId, `${hostKey}\u0000${sessionId}`, simulatorCapable, () =>
-    onAgentSimulator({ hostKey, workspaceId }, sessionId, subagentShown)
+    onAgentSimulator({ hostKey, workspaceId }, sessionId)
   );
 
   if (!shown) {

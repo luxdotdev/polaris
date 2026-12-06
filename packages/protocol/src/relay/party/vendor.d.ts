@@ -28,10 +28,39 @@ declare module "noise-handshake/cipher" {
   }
 }
 
+declare module "noise-handshake/symmetric-state" {
+  import type { NoiseKeyPair } from "noise-handshake";
+
+  export default class SymmetricState {
+    constructor();
+    readonly digest: Uint8Array;
+    chainingKey: Uint8Array | null;
+    /** The cipher key of the handshake so far; null before the first MixKey. */
+    key: Uint8Array | null;
+    mixHash(data: Uint8Array): void;
+    /** MixKey over the X25519 of `remoteKey` and `localKey`'s secret. */
+    mixKey(remoteKey: Uint8Array, localKey: NoiseKeyPair): void;
+    /** Called by every MixKey with the new cipher key, after the chaining key is replaced. */
+    initialiseKey(key: Uint8Array): void;
+    /** MixKey over `key` as it is. */
+    mixKeyNormal(key: Uint8Array): void;
+    encryptAndHash(plaintext: Uint8Array): Uint8Array;
+    decryptAndHash(ciphertext: Uint8Array): Uint8Array;
+    getHandshakeHash(): Uint8Array;
+    split(): [Uint8Array, Uint8Array];
+    _clear(): void;
+  }
+}
+
 declare module "noise-handshake/dh" {
   import type { NoiseKeyPair } from "noise-handshake";
 
   export function generateKeyPair(secretKey?: Uint8Array): NoiseKeyPair;
+  /** The X25519 shared secret, in a new buffer. */
+  export function dh(publicKey: Uint8Array, local: NoiseKeyPair): Uint8Array;
+
+  const curve: { generateKeyPair: typeof generateKeyPair; dh: typeof dh };
+  export default curve;
 }
 
 declare module "sodium-universal" {
