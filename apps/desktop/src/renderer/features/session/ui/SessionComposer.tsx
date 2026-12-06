@@ -458,6 +458,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           onOpenSubagent={(id) =>
             openSubagent({ hostKey, workspaceId: session.workspaceId }, session.id, id)
           }
+          onListSubagents={picker.open}
           turnNumber={lastTurn === null ? null : turnNumber(model.turns, lastTurn.id)}
           draft={recall.caption ?? draftCaption(ui.draft, ui.draftStatus)}
         />
