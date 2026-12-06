@@ -159,6 +159,23 @@ test("a retried delegate with the same requestId starts one session", async () =
   );
 });
 
+test("two calls without a requestId on one prompt start two sessions, each on its own branch", async () => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      // Different input, so the retry window gives each its own id; the branch slug is the same.
+      const first = yield* call("delegate", { ...delegated, worktree: true });
+      const second = yield* call("delegate", { ...delegated, worktree: true, model: "gpt-5.5" });
+
+      expect([first.isError, second.isError]).toEqual([false, false]);
+      expect(second.session?.name).not.toBe(first.session?.name);
+
+      const model = yield* waitFor((m) => m.worktrees.size === 2, 2000, "both worktrees");
+
+      expect(new Set([...model.worktrees.values()].map((w) => w.branch)).size).toBe(2);
+    })
+  );
+});
+
 test("a Remote Agent may start past the Starter budget: its sessions are not capped", async () => {
   await run(({ call, ports }) =>
     Effect.gen(function* () {

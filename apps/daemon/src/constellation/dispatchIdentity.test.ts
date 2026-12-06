@@ -253,10 +253,13 @@ afterEach(() => removeTempDir(root));
 
 const ROUND_1 = "1:worker-1";
 
+/** The `mcp:<uuid>:<task>:attempt` shape remote delegation and the Desktop App's id parsing read. */
+const CALL_ID = /^mcp:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 describe("a Dispatch's command id (ENG-1224)", () => {
   test("a Loop's Round 2 dispatched with Round 1's call starts a new worker; a retry within a Round doesn't", async () => {
     // An MCP dispatch repeated with identical input inside the retry window: one id throughout.
-    const call = windowCommandId("dispatch-c1");
+    const call = windowCommandId(crypto.randomUUID());
 
     await inRepo(
       Effect.gen(function* () {
@@ -270,12 +273,17 @@ describe("a Dispatch's command id (ENG-1224)", () => {
         expect(yield* dispatch(call)).toEqual(round2);
         expect(yield* dispatch(call)).toEqual(round2);
         expect(placed).toBe(2);
+
+        const attempts = (yield* (yield* EventStore).model).constellations.get(CID)!.graph.attempts;
+
+        for (const a of attempts) expect(a.id.replace(/:C1:attempt$/, "")).toMatch(CALL_ID);
       })
     );
   });
 
   test("an explicit requestId replayed after its Attempt ended returns its receipt and starts no worker", async () => {
-    const requested = CommandId.make("mcp:explicit-request");
+    // An explicit requestId: a digest of the caller, tool, key and input (`mcp/tools/idempotency.ts`).
+    const requested = CommandId.make(`mcp:${"e5".repeat(32)}`);
 
     await inRepo(
       Effect.gen(function* () {
@@ -292,7 +300,7 @@ describe("a Dispatch's command id (ENG-1224)", () => {
 
   test("a paired review Task's next Round counts its pairs' ended Attempts", () => {
     const { record } = loopedReview();
-    const call = windowCommandId("dispatch-sr");
+    const call = windowCommandId(crypto.randomUUID());
 
     const id = dispatchCommandId(
       record.graph,
@@ -305,5 +313,6 @@ describe("a Dispatch's command id (ENG-1224)", () => {
 
     expect(record.graph.attempts.some((a) => a.taskId === SR)).toBe(false);
     expect(id).not.toBe(call);
+    expect(id).toMatch(CALL_ID);
   });
 });
