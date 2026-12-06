@@ -179,16 +179,16 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
   const pick = (tab: LeadTab) => showLeadTab(hostKey, sessionId, tab);
 
   const lead: OutputLead = {
-    tabs: (front) => (
+    tabs: (on) => (
       <>
         <OutputTab
           id="constellation"
-          on={front && ui.tab === "constellation"}
+          on={on === "constellation"}
           onClick={() => pick("constellation")}
         >
           Constellation
         </OutputTab>
-        <OutputTab id="logbook" on={front && ui.tab === "logbook"} onClick={() => pick("logbook")}>
+        <OutputTab id="logbook" on={on === "logbook"} onClick={() => pick("logbook")}>
           Logbook
           {logbookTask === null ? null : (
             <span className="text-micro text-text-faint font-mono">{logbookTask}</span>
@@ -196,7 +196,12 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
         </OutputTab>
       </>
     ),
-    pane: leadPane(ui.tab, hostKey, record),
+    pane: (tab) =>
+      tab === "logbook" ? (
+        <LogbookTab hostKey={hostKey} record={record} />
+      ) : (
+        <ConstellationTab hostKey={hostKey} record={record} />
+      ),
     actions:
       ui.focus?.kind === "task" ? (
         <Button
@@ -210,16 +215,7 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
           <Kbd variant="plain">M</Kbd>
         </Button>
       ) : null,
-    onChanges: () => patchLeadUi(key, () => ({ tab: "changes" })),
   };
 
   return <SessionOutput hostKey={hostKey} sessionId={sessionId} lead={lead} />;
-};
-
-const leadPane = (tab: LeadTab, hostKey: string, record: ConstellationRecord) => {
-  if (tab === "logbook") return <LogbookTab hostKey={hostKey} record={record} />;
-
-  if (tab === "constellation") return <ConstellationTab hostKey={hostKey} record={record} />;
-
-  return null;
 };

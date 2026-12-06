@@ -58,26 +58,18 @@ import {
   useSubagentTabKeys,
 } from "./SubagentOutput.tsx";
 import { EditorPlaceProvider, OpenInEditorButton } from "../../editor-links/index.ts";
-import { leaveBrowser } from "../output/browser.ts";
-import { BrowserOutputTab, SessionBrowser, useBrowserShown } from "./BrowserOutput.tsx";
-import { leaveSimulator } from "../output/simulator.ts";
-import { SessionSimulator, SimulatorOutputTab, useSimulatorShown } from "./SimulatorOutput.tsx";
+import { BrowserOutputTab, SessionBrowser } from "./BrowserOutput.tsx";
+import { SessionSimulator, SimulatorOutputTab, useSimulatorTab } from "./SimulatorOutput.tsx";
 import { useSettings } from "../../settings/index.ts";
-import { AsideOutput, AsideOutputTab, setAsideShown, useAsideOn } from "../aside/index.ts";
+import { AsideOutput, AsideOutputTab } from "../aside/index.ts";
+import { DataOutput, hasData, useTurnData } from "../../data/output/index.ts";
 import {
-  DataOutput,
-  hasData,
-  setDataOutputShown,
-  useDataOutputShown,
-  useTurnData,
-} from "../../data/output/index.ts";
-import {
-  setTracesOutputShown,
   TracesOutput,
   TracesOutputTab,
   type TracesTab,
   useTracesTab,
 } from "../../traces/output/index.ts";
+import { pickTab, type ShownTab, useShownTab } from "../output/front/index.ts";
 
 const CARD = "mx-4 border-x border-hairline bg-surface-sunken";
 
@@ -455,15 +447,15 @@ const Changes = ({
     </>
   );
 
-/** A Lead's own tabs, before Changes, and the pane its chosen one shows. */
+export type LeadPaneTab = Extract<ShownTab, "constellation" | "logbook">;
+
+/** A Lead's own tabs, before Changes, and their panes. */
 export interface OutputLead {
-  /** `front`: nothing else (a subagent, Browser, Simulator, Data, Traces, Aside) is shown. */
-  readonly tabs: (front: boolean) => ReactNode;
-  /** The chosen Lead tab's pane, or null while the Lead is on Changes. */
-  readonly pane: ReactNode | null;
-  /** Actions in the header while the Lead's pane shows. */
+  /** `on`: the tab on screen; null while a Subagent's tab covers them all. */
+  readonly tabs: (on: ShownTab | null) => ReactNode;
+  readonly pane: (tab: LeadPaneTab) => ReactNode;
+  /** Actions in the header while a Lead's pane shows. */
   readonly actions: ReactNode;
-  readonly onChanges: () => void;
 }
 
 export interface SessionOutputProps extends SessionViewProps {
@@ -472,25 +464,16 @@ export interface SessionOutputProps extends SessionViewProps {
 
 /** Output's Data tab, after Changes: only while the Turn shown touched data. */
 export const DataOutputTab = ({
-  uiKey: key,
   on,
   visible,
   onPick,
 }: {
-  readonly uiKey: string;
   readonly on: boolean;
   readonly visible: boolean;
   readonly onPick: () => void;
 }) =>
   visible ? (
-    <OutputTab
-      id="data"
-      on={on}
-      onClick={() => {
-        onPick();
-        setDataOutputShown(key, true);
-      }}
-    >
+    <OutputTab id="data" on={on} onClick={onPick}>
       Data
     </OutputTab>
   ) : null;
@@ -546,39 +529,51 @@ const placeOf = (hostKey: string, session: ShownSession, windows: boolean) =>
         windows,
       };
 
-/** The Data tab for the Turn shown: visible when it touched data, shown when picked and nothing else is. */
+/** The Data tab for the Turn shown: visible, with its body's props, when it touched data. */
 const useDataTab = (
   hostKey: string,
   sessionId: SessionOutputProps["sessionId"],
   model: ReturnType<typeof useSession>,
-  current: TurnGroup | null,
-  free: boolean
+  current: TurnGroup | null
 ) => {
   const turnIds = current?.views.map((v) => v.turn.id) ?? [];
   const host = useHost(hostKey);
   const turnData = useTurnData({ hostKey, sessionId, host, model, turnIds });
   const visible = turnData !== null && hasData(turnData);
-  const picked = useDataOutputShown(uiKey(hostKey, sessionId)) && visible && free;
 
   return {
     visible,
-    shown:
-      picked && turnData !== null && current !== null
+    props:
+      turnData !== null && visible && current !== null
         ? { data: turnData, turn: { number: current.number, ids: turnIds } }
         : null,
   };
 };
 
-/** Data's or Traces' body while its tab is picked; null otherwise. */
-const pickedPane = (
-  hostKey: string,
-  sessionId: SessionId,
-  data: ReturnType<typeof useDataTab>["shown"],
-  traces: TracesTab["shown"]
-) => {
-  if (data !== null) return <DataOutput hostKey={hostKey} sessionId={sessionId} {...data} />;
+/** Data's, Traces', the Aside's or a Lead tab's body while it's the tab on; null otherwise. */
+const pickedPane = ({
+  hostKey,
+  sessionId,
+  on,
+  data,
+  traces,
+  lead,
+}: {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly on: ShownTab | null;
+  readonly data: ReturnType<typeof useDataTab>["props"];
+  readonly traces: TracesTab["props"];
+  readonly lead: OutputLead | undefined;
+}) => {
+  if (on === "data" && data !== null)
+    return <DataOutput hostKey={hostKey} sessionId={sessionId} {...data} />;
 
-  return traces === null ? null : <TracesOutput {...traces} />;
+  if (on === "traces" && traces !== null) return <TracesOutput {...traces} />;
+
+  if (on === "aside") return <AsideOutput hostKey={hostKey} sessionId={sessionId} />;
+
+  return (on === "constellation" || on === "logbook") && lead !== undefined ? lead.pane(on) : null;
 };
 
 /** The Browser's or the Simulator's body while its tab is shown; null otherwise. */
@@ -587,19 +582,17 @@ const toolPane = ({
   sessionId,
   session,
   harness,
-  browser,
-  simulator,
+  on,
 }: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
   readonly session: ShownSession;
   readonly harness: ReturnType<typeof harnessOf>;
-  readonly browser: boolean;
-  readonly simulator: boolean;
+  readonly on: ShownTab | null;
 }) => {
   if (session === null) return null;
 
-  if (browser)
+  if (on === "browser")
     return (
       <SessionBrowser
         hostKey={hostKey}
@@ -609,7 +602,7 @@ const toolPane = ({
       />
     );
 
-  return simulator ? (
+  return on === "simulator" ? (
     <SessionSimulator
       hostKey={hostKey}
       sessionId={sessionId}
@@ -620,15 +613,6 @@ const toolPane = ({
   ) : null;
 };
 
-/** Once no other tab covers them: the Aside, else a Lead's chosen pane, else Changes. */
-const useFrontTab = (key: string, front: boolean, lead: OutputLead | undefined) => {
-  const aside = useAsideOn(key, front);
-  const leadFront = front && !aside;
-  const leadPane = leadFront ? (lead?.pane ?? null) : null;
-
-  return { aside, leadFront, leadPane, onChanges: leadFront && leadPane === null };
-};
-
 export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) => {
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
@@ -637,8 +621,6 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
   const subagent = useShownSubagent(hostKey, sessionId);
 
   useSubagentTabKeys(hostKey, sessionId, subagent);
-  const browser = useBrowserShown(hostKey, sessionId, subagent !== null);
-  const simulator = useSimulatorShown(hostKey, sessionId, subagent !== null) && !browser;
 
   const host = useHost(hostKey);
 
@@ -651,13 +633,19 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
 
   const current = narrowed ?? groups.at(-1) ?? null;
   const isNarrowed = narrowed !== null;
-  const free = subagent === null && !browser && !simulator;
-  const dataTab = useDataTab(hostKey, sessionId, model, current, free);
-  const data = dataTab.shown !== null;
-  const tracesTab = useTracesTab(hostKey, sessionId, key, current, free && !data);
-  const picked = pickedPane(hostKey, sessionId, dataTab.shown, tracesTab.shown);
-  const front = picked === null && free;
-  const { aside, leadFront, leadPane, onChanges } = useFrontTab(key, front, lead);
+  const dataTab = useDataTab(hostKey, sessionId, model, current);
+  const tracesTab = useTracesTab(hostKey, sessionId, current);
+
+  const front = useShownTab(key, {
+    lead: lead !== undefined,
+    data: dataTab.visible,
+    traces: tracesTab.visible,
+    simulator: useSimulatorTab(hostKey),
+  });
+
+  // A Subagent's tab covers every other tab.
+  const on = subagent === null ? front : null;
+  const onChanges = on === "changes";
 
   const session = model.session;
   const cwd = session?.cwd ?? null;
@@ -673,20 +661,7 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
   );
 
   const close = () => showSubagent(key, null);
-
-  const leaveOthers = () => {
-    close();
-    leaveBrowser(hostKey, sessionId);
-    leaveSimulator(hostKey, sessionId);
-    setDataOutputShown(key, false);
-    setTracesOutputShown(key, false);
-  };
-
-  const changes = () => {
-    leaveOthers();
-    setAsideShown(key, false);
-    lead?.onChanges();
-  };
+  const pick = (tab: ShownTab) => pickTab(hostKey, sessionId, tab);
 
   const fold = (path: string) => {
     const next = new Set(folded);
@@ -701,9 +676,18 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
   );
 
   const place = placeOf(hostKey, session, isWindowsHost(host));
-  const tool = toolPane({ hostKey, sessionId, session, harness, browser, simulator });
-  const asidePane = aside ? <AsideOutput hostKey={hostKey} sessionId={sessionId} /> : null;
-  const shownPane = tool ?? picked ?? asidePane ?? leadPane;
+  const tool = toolPane({ hostKey, sessionId, session, harness, on });
+
+  const shownPane =
+    tool ??
+    pickedPane({
+      hostKey,
+      sessionId,
+      on,
+      data: dataTab.props,
+      traces: tracesTab.props,
+      lead,
+    });
 
   return (
     <EditorPlaceProvider value={place}>
@@ -713,45 +697,35 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
         data-testid="session-output"
       >
         <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b px-3">
-          {lead?.tabs(leadFront)}
-          <OutputTab id="changes" on={onChanges} onClick={changes}>
+          {lead?.tabs(on)}
+          <OutputTab id="changes" on={onChanges} onClick={() => pick("changes")}>
             Changes
           </OutputTab>
-          <DataOutputTab
-            uiKey={key}
-            on={data}
-            visible={dataTab.visible}
-            onPick={() => {
-              close();
-              leaveBrowser(hostKey, sessionId);
-              leaveSimulator(hostKey, sessionId);
-              setTracesOutputShown(key, false);
-            }}
-          />
-          <TracesOutputTab tab={tracesTab} uiKey={key} onPick={changes} />
+          <DataOutputTab on={on === "data"} visible={dataTab.visible} onPick={() => pick("data")} />
+          <TracesOutputTab tab={tracesTab} on={on === "traces"} onPick={() => pick("traces")} />
           <BrowserOutputTab
             hostKey={hostKey}
             sessionId={sessionId}
-            on={browser}
+            on={on === "browser"}
             harness={harness}
           />
           <SimulatorOutputTab
             hostKey={hostKey}
             sessionId={sessionId}
-            on={simulator}
+            on={on === "simulator"}
             harness={harness}
           />
           <AsideOutputTab
             hostKey={hostKey}
             sessionId={sessionId}
-            on={aside}
+            on={on === "aside"}
             harness={harness ?? "starlight"}
           />
           {subagent === null ? null : (
             <SubagentTab shown={subagent} harness={harness} onClose={close} />
           )}
           <span className="flex-1" />
-          {leadPane === null ? null : lead?.actions}
+          {on === "constellation" || on === "logbook" ? lead?.actions : null}
           {onChanges ? (
             <DiffSummary
               groups={groups}

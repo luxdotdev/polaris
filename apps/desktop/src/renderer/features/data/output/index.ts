@@ -3,6 +3,4 @@ export { DataOutput } from "./DataOutput.tsx";
 
 export { hasData, type TurnData } from "./model.ts";
 
-export { setDataOutputShown, useDataOutputShown } from "./state.ts";
-
 export { useTurnData } from "./useTurnData.ts";

@@ -183,7 +183,7 @@ const mountOnMac = () => {
 };
 
 const pressed = (screen: ReturnType<typeof mount>["screen"]) =>
-  ["constellation", "changes", "simulator", "aside"].filter(
+  ["constellation", "logbook", "changes", "browser", "simulator", "aside"].filter(
     (id) => screen.queryByTestId(`output-tab-${id}`)?.getAttribute("aria-pressed") === "true"
   );
 
@@ -214,4 +214,17 @@ describe("a Lead's Output and the Simulator", () => {
 
     expect(pressed(screen)).toEqual(["constellation"]);
   });
+});
+
+test("whichever tab is picked, in any order, it is the one tab on", () => {
+  const { screen } = mountOnMac();
+  const order = ["browser", "logbook", "aside", "simulator", "changes", "aside", "constellation"];
+
+  const seen = order.map((id) => {
+    fireEvent.click(screen.getByTestId(`output-tab-${id}`));
+
+    return pressed(screen);
+  });
+
+  expect(seen).toEqual(order.map((id) => [id]));
 });
