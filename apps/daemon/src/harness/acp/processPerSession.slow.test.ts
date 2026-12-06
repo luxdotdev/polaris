@@ -336,7 +336,7 @@ test("if the replacement cannot resume, it stops and preserves the saved cursor"
   );
 });
 
-for (const ending of ["close", "restart", "crash"] as const) {
+for (const ending of ["shutdown", "close", "restart", "crash"] as const) {
   test.skipIf(process.platform === "win32")(
     `a dedicated agent's tool process stops on ${ending}`,
     async () => {
@@ -354,7 +354,9 @@ for (const ending of ["close", "restart", "crash"] as const) {
 
       expect(alive(tool!)).toBe(true);
 
-      if (ending === "close") {
+      if (ending === "shutdown") {
+        await run(open.session.signalShutdown!);
+      } else if (ending === "close") {
         await open.close();
       } else if (ending === "restart") {
         await run(open.session.setPermissionMode("full-access"));

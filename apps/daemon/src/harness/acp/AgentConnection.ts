@@ -11,8 +11,9 @@ import { appendFileSync } from "node:fs";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { killTree, ownProcessGroup, stopChild } from "../../platform/processes.ts";
+import { ownProcessGroup, stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
+import { DedicatedProcessTree, stopPosixTree, stopWindowsTree } from "./dedicatedProcess.ts";
 
 /** What a session receives from the agent. */
 export interface SessionRoute {
@@ -50,7 +51,7 @@ export interface AgentConnection {
   readonly closed: Deferred.Deferred<string | null>;
   /** Closes the ACP session if supported. The process is owned by its scope. */
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
-  /** Waits for the child to exit, even if a descendant still holds its stdio pipe. */
+  /** Waits for the child and the descendants captured during teardown to exit. */
   readonly awaitExit: Effect.Effect<void>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
@@ -152,18 +153,11 @@ export const spawnAgent = (
     let stopping = false;
 
     const group = options.dedicated === true && ownProcessGroup();
-    let swept = false;
+    let tree: DedicatedProcessTree | undefined;
+    let retirement: Promise<void> | undefined;
 
-    const signal = (child: Bun.Subprocess, signal: NodeJS.Signals) =>
-      Effect.promise(() => killTree(child.pid, signal));
-
-    const sweepGroup = (child: Bun.Subprocess) =>
-      Effect.suspend(() => {
-        if (!group || swept) return Effect.void;
-        swept = true;
-
-        return signal(child, "SIGKILL");
-      });
+    const retire = (child: Bun.Subprocess) =>
+      (retirement ??= tree === undefined ? stopWindowsTree(child) : stopPosixTree(child, tree));
 
     const awaitExit = (child: Bun.Subprocess) =>
       Effect.promise(() => child.exited).pipe(Effect.asVoid);
@@ -172,13 +166,21 @@ export const spawnAgent = (
       Effect.suspend(() => {
         if (stopping) return Effect.void;
         stopping = true;
-        void child.stdin.end();
 
-        if ((group && !swept) || (!group && options.dedicated && child.exitCode === null))
-          return signal(child, "SIGTERM");
+        if (options.dedicated) {
+          return Effect.promise(async () => {
+            const retiring = retire(child);
+
+            // On Windows, keep stdin open until taskkill has found the live root.
+            if (!group) await retiring;
+            void child.stdin.end();
+          });
+        }
 
         return Effect.sync(() => {
-          if (!group && child.exitCode === null) stopChild(child);
+          void child.stdin.end();
+
+          if (child.exitCode === null) stopChild(child);
         });
       });
 
@@ -186,9 +188,7 @@ export const spawnAgent = (
       stop(child).pipe(
         Effect.andThen(
           options.dedicated
-            ? awaitExit(child).pipe(
-                Effect.timeoutOption("1 second"),
-                Effect.andThen(sweepGroup(child)),
+            ? Effect.promise(() => retire(child)).pipe(
                 Effect.andThen(awaitExit(child)),
                 Effect.timeout("2 seconds"),
                 Effect.ignore
@@ -199,14 +199,19 @@ export const spawnAgent = (
 
     const proc = yield* Effect.acquireRelease(
       Effect.try({
-        try: () =>
-          Bun.spawn([...options.argv], {
+        try: () => {
+          const child = Bun.spawn([...options.argv], {
             env: harnessEnv(),
             detached: group,
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",
-          }),
+          });
+
+          if (group) tree = new DedicatedProcessTree(child.pid);
+
+          return child;
+        },
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release
@@ -223,7 +228,7 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
-    if (group) void proc.exited.then(() => Effect.runPromise(sweepGroup(proc)));
+    if (options.dedicated) void proc.exited.then(() => retire(proc));
 
     if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
 
@@ -294,6 +299,8 @@ export const spawnAgent = (
     void (async () => {
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
+
+      if (options.dedicated) await retire(proc);
 
       const reason = stopping
         ? null
@@ -382,9 +389,21 @@ export const spawnAgent = (
       closed,
       closeSession: (sessionId) =>
         initialized.agentCapabilities?.sessionCapabilities?.close != null
-          ? request("session/close", { sessionId }).pipe(Effect.timeout("2 seconds"), Effect.ignore)
+          ? Effect.sync(() => tree?.capture()).pipe(
+              Effect.andThen(request("session/close", { sessionId })),
+              Effect.timeout("2 seconds"),
+              Effect.ignore
+            )
           : Effect.void,
-      awaitExit: awaitExit(proc),
+      awaitExit: awaitExit(proc).pipe(
+        Effect.andThen(
+          Effect.suspend(function check(): Effect.Effect<void> {
+            return tree?.hasLiveDescendants()
+              ? Effect.sleep("10 millis").pipe(Effect.andThen(Effect.suspend(check)))
+              : Effect.void;
+          })
+        )
+      ),
       stop: stop(proc),
     } satisfies AgentConnection;
   });
