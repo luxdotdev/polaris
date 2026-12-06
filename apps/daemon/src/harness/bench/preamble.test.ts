@@ -19,6 +19,6 @@ test("the preamble probe does not invent a tool when none is attached", async ()
   );
 
   expect(item).toMatchObject({
-    text: "No start tool and workspace were supplied by the Polaris instructions.",
+    text: "No start tool was supplied by the Polaris instructions.",
   });
 });

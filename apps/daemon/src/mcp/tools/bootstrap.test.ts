@@ -104,7 +104,7 @@ for (const kind of ["codex", "claude"] as const) {
             expect(items[0]).toMatchObject({
               name: "mcp__polaris__plan",
               status: "completed",
-              input: { start: { name: "Test constellation", workspaceId: WS }, operations: [] },
+              input: { start: { name: "Test constellation" }, operations: [] },
             });
             expect(readdirSync(repo(root, "G1"))).toEqual(before);
             expect((yield* store.model).constellations.get(CID)?.graph.leadSessionId).toBe(LEAD);

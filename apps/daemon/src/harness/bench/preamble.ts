@@ -12,16 +12,15 @@ export const preambleProbe = Effect.fnUntraced(function* (options: OpenOptions, 
   const match = /Call (mcp__polaris(?:_\d+)?__plan) with start/.exec(text);
   const attachments = sessionAttachments(options);
   const attached = attachments.find((a) => a.tools.some((tool) => tool.name === "plan"));
-  const workspaceId = /workspaceId: ([^\s}]+)/.exec(attached?.instructions ?? "")?.[1];
   const plan = attached?.tools.find((tool) => tool.name === "plan");
 
-  if (match === null || workspaceId === undefined || plan === undefined)
+  if (match === null || plan === undefined)
     return TurnItem.cases.AssistantMessage.make({
       id: `${turnId}-preamble`,
-      text: "No start tool and workspace were supplied by the Polaris instructions.",
+      text: "No start tool was supplied by the Polaris instructions.",
     });
 
-  const input = { start: { name: "Test constellation", workspaceId }, operations: [] };
+  const input = { start: { name: "Test constellation" }, operations: [] };
   const result = yield* Effect.promise(() => plan.call(input));
 
   return TurnItem.cases.ToolCall.make({
