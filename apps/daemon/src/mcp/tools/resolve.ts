@@ -104,7 +104,7 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
       })
     );
 
-  /** The Attempt as the graph holds it now: its Claim and session. */
+  /** The Attempt as the graph holds it now (its Claim and session), with the graph's revision. */
   const attemptRecord = (id: AttemptId) =>
     commands.status(caller, binding.constellationId, true).pipe(
       Effect.flatMap((current) => {
@@ -118,7 +118,7 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
                 "Use a short Task id from status."
               )
             )
-          : Effect.succeed(found);
+          : Effect.succeed({ attempt: found, graphRevision: current.revision });
       })
     );
 

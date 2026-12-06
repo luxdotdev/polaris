@@ -1,5 +1,6 @@
 import {
   AnswerAction,
+  type Attempt,
   ConstellationCommand,
   MessageTarget,
   ReviewAction,
@@ -16,6 +17,7 @@ import { rejection, type toolFactory, type BoundTool, type StartTarget } from ".
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 import { receiptOf } from "./claimInput.ts";
+import { defaultAcceptRefusal } from "../../constellation/defaultAccept.ts";
 import {
   answered,
   dispatched,
@@ -76,20 +78,28 @@ const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
 
-/** The head an Accept that names none merges: the Claim's own. */
-const claimedHead = (attempt: {
-  readonly id: string;
-  readonly claim?: { readonly head: string } | null;
-}) =>
-  attempt.claim === null || attempt.claim === undefined
-    ? Effect.fail(
-        rejection(
-          "E-REVIEW",
-          `Attempt ${attempt.id} has no Claim to review`,
-          "Wait for a Claim or stop the Attempt."
-        )
+/**
+ * The head an Accept that names none merges: the Claim's own, when `revision` shows the Lead
+ * reviewed that Claim (`defaultAcceptRefusal`).
+ */
+const claimedHead = (
+  { attempt, graphRevision }: { readonly attempt: Attempt; readonly graphRevision: number },
+  revision: number
+) => {
+  if (attempt.claim === null || attempt.claim === undefined)
+    return Effect.fail(
+      rejection(
+        "E-REVIEW",
+        `Attempt ${attempt.id} has no Claim to review`,
+        "Wait for a Claim or stop the Attempt."
       )
-    : Effect.succeed(attempt.claim.head);
+    );
+  const refused = defaultAcceptRefusal(attempt, revision, graphRevision);
+
+  return refused === null
+    ? Effect.succeed(attempt.claim.head)
+    : Effect.fail(rejection("E-REVISION", refused.message, refused.fix));
+};
 
 /** The retarget's answer in words: where Accepts merge now. */
 const retargeted = (result: ConstellationResult): ConstellationResult => {
@@ -218,7 +228,7 @@ export const leadTools = (
           ConstellationRejected
         > {
           return R.Accept.make({
-            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* attempt())),
+            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* attempt(), input.revision)),
             receipts: (value.receipts ?? []).map((receipt) =>
               "_tag" in receipt ? receipt : receiptOf(receipt)
             ),
@@ -232,7 +242,9 @@ export const leadTools = (
             reason: yield* sendBackReason(reason, feedback),
             worker:
               worker === undefined
-                ? WorkerPlacement.cases.Existing.make({ sessionId: (yield* attempt()).sessionId })
+                ? WorkerPlacement.cases.Existing.make({
+                    sessionId: (yield* attempt()).attempt.sessionId,
+                  })
                 : yield* resolve.worker(worker),
           });
         }),

@@ -20,6 +20,7 @@ import {
   LEAD,
   claimed,
   ctx,
+  report,
   dispatched,
   draft,
   foldDecision,
@@ -30,10 +31,9 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { McpBinding } from "../binding.ts";
 import { unavailableCommands } from "./unavailable.ts";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
+import { constellationTools, type ConstellationCommands } from "./index.ts";
 
 const Review = FriendlyReview.cases;
-
-import { constellationTools, type ConstellationCommands } from "./index.ts";
 
 const lead = McpBinding.cases.Lead.make({ sessionId: LEAD, constellationId: CID });
 
@@ -247,4 +247,49 @@ test("a proposal is accepted without a reason", async () => {
   expect(result.isError).not.toBe(true);
   expect(sent[0]).toMatchObject({ action: { proposalId: "p1", accept: true, reason: "" } });
   expect(text).toStartWith("Accepted proposal p1.");
+});
+
+/**
+ * The Lead read Constellation revision G with A's first Claim; re-claims then carry the Attempt's
+ * own revision up to G, so G is both a stale graph revision and this Claim's Attempt revision.
+ */
+const replacedUpTo = () => {
+  let record = claimed();
+  const seen = record.graph.revision;
+
+  for (let n = 2; record.graph.attempts[0]!.revision < seen; n++)
+    record = claimed(record, report("polaris/A", `head-${n}`));
+
+  return { record, seen, head: record.graph.attempts[0]!.claim!.head };
+};
+
+test("a default Accept is refused when its revision may predate a replacement Claim (ENG-1235)", async () => {
+  const { record, seen, head } = replacedUpTo();
+  expect(record.graph.attempts[0]!.revision).toBe(seen);
+  const { commands, sent } = graphCommands(record);
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: seen,
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).toBe(true);
+  expect(text).toContain("E-REVISION");
+  expect(text).toContain(`Fix: Pass mergedHead ${head} to accept this Claim`);
+  expect(sent).toHaveLength(0);
+});
+
+test("a default Accept at the current Revision line takes the replacement Claim's head", async () => {
+  const { record, head } = replacedUpTo();
+  const { commands, sent } = graphCommands(record);
+
+  const { result } = await call(commands, "review", {
+    task: "A",
+    revision: record.graph.revision,
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(sent[0]).toMatchObject({ action: { mergedHead: head } });
 });
