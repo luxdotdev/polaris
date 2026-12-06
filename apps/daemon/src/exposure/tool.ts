@@ -58,30 +58,99 @@ const LIMITS: Readonly<Record<ScanLimit, string>> = {
   failed: "reading its code failed",
 };
 
-const serviceLines = (service: ExposureService) => [
-  `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${originNote(service)}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`,
-  ...(service.routes.length === 0 ? ["  no routes found"] : service.routes.map(routeLine)),
+const ORDER: Readonly<Record<ExposureRoute["signIn"], number>> = {
+  public: 0,
+  unclear: 1,
+  required: 2,
+};
+
+/** Public and unclear routes first: they are what a reader of exposure is looking for. */
+const ranked = (routes: ReadonlyArray<ExposureRoute>) =>
+  routes
+    .map((route, index) => ({ route, index }))
+    .sort((a, b) => ORDER[a.route.signIn] - ORDER[b.route.signIn] || a.index - b.index)
+    .map(({ route }) => route);
+
+interface Line {
+  readonly text: string;
+  /** Whether the line is one route. */
+  readonly route: boolean;
+}
+
+const plain = (text: string): Line => ({ text, route: false });
+
+const serviceLines = (service: ExposureService): ReadonlyArray<Line> => [
+  plain(
+    `${service.id} (${service.name}) · ${service.kind} · ${service.frameworks.join(", ") || "no framework"} · origin ${service.origin ?? "unknown"}${originNote(service)}${service.probedAt === null ? "" : ` · probed ${new Date(service.probedAt).toISOString()}`}`
+  ),
+  ...(service.routes.length === 0
+    ? [plain("  no routes found")]
+    : ranked(service.routes).map((route) => ({ text: routeLine(route), route: true }))),
   ...(service.incomplete.length === 0
     ? []
     : [
-        `  (routes may be missing: ${service.incomplete.map((limit) => LIMITS[limit]).join("; ")})`,
+        plain(
+          `  (routes may be missing: ${service.incomplete.map((limit) => LIMITS[limit]).join("; ")})`
+        ),
       ]),
 ];
 
-/** The snapshot as text: a warning when the listing stopped, then each Service. */
+/** The polaris MCP's text budget; each line past it is dropped whole. */
+export const EXPOSURE_CAP = 16_000;
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** "3 Services · 41 routes · 9 public, 4 unclear" */
+const summary = (services: ReadonlyArray<ExposureService>) => {
+  const routes = services.flatMap((service) => service.routes);
+
+  const count = (signIn: ExposureRoute["signIn"]) =>
+    routes.filter((route) => route.signIn === signIn).length;
+
+  return `${plural(services.length, "Service")} · ${plural(routes.length, "route")} · ${count("public")} public, ${count("unclear")} unclear`;
+};
+
+/** Lines up to the cap, then how many routes it left out and how to read them. */
+const capped = (lines: ReadonlyArray<Line>, next: string) => {
+  const routes = lines.filter((line) => line.route).length;
+  const kept: string[] = [];
+  let length = 0;
+  let shown = 0;
+  const notice = (left: number) => `${left} routes not shown; ${next}`;
+
+  for (const line of lines) {
+    if (length + line.text.length + 1 + notice(routes).length > EXPOSURE_CAP) break;
+    kept.push(line.text);
+    length += line.text.length + 1;
+
+    if (line.route) shown++;
+  }
+
+  return kept.length === lines.length ? kept : [...kept, notice(routes - shown)];
+};
+
+/** The snapshot as text: a summary, a warning when the listing stopped, then each Service. */
 export const exposureText = (
   services: ReadonlyArray<ExposureService>,
-  listingTruncated: boolean
-) => [
-  ...(listingTruncated
-    ? [
-        `Warning: the checkout has more than ${MAX_SCANNED_FILES} files; the scan stopped there, so Services and routes past them may be missing.`,
-      ]
-    : []),
-  ...(services.length === 0
-    ? ["No Services found: no package with a server framework and no Dockerfile."]
-    : services.flatMap(serviceLines)),
-];
+  listingTruncated: boolean,
+  next = "pass service to read one."
+) =>
+  capped(
+    [
+      plain(summary(services)),
+      ...(listingTruncated
+        ? [
+            plain(
+              `Warning: the checkout has more than ${MAX_SCANNED_FILES} files; the scan stopped there, so Services and routes past them may be missing.`
+            ),
+          ]
+        : []),
+      ...(services.length === 0
+        ? [plain("No Services found: no package with a server framework and no Dockerfile.")]
+        : services.flatMap(serviceLines)),
+    ],
+    next
+  );
 
 const failed = (error: { readonly code: string; readonly message: string; readonly fix: string }) =>
   rejection(error.code, error.message, error.fix);
@@ -126,7 +195,9 @@ export const exposureTool = (
             },
           };
 
-        return text(serviceLines(answer.result.service));
+        return text(
+          exposureText([answer.result.service], false, "routes that require sign-in are last.")
+        );
       }
 
       const snapshot = yield* tools.read(caller, input.environment).pipe(Effect.mapError(failed));
@@ -143,7 +214,15 @@ export const exposureTool = (
           `Use one of: ${snapshot.services.map((service) => service.id).join(", ") || "(none found)"}.`
         );
 
-      return text(exposureText(services, snapshot.listingTruncated));
+      return text(
+        exposureText(
+          services,
+          snapshot.listingTruncated,
+          input.service === undefined
+            ? "pass service to read one."
+            : "routes that require sign-in are last."
+        )
+      );
     })
   ),
   annotations: { readOnlyHint: false, openWorldHint: true },

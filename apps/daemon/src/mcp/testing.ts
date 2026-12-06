@@ -8,6 +8,42 @@ import {
 import { Effect } from "effect";
 import { McpBinding, type SessionBinding } from "./binding.ts";
 import { unavailableCommands, type ConstellationCommands } from "./tools.ts";
+import { unavailableSessions, type SessionTools } from "./sessions/index.ts";
+import type { DataSessionTools } from "./sessions/data.ts";
+import type { TraceSessionTools } from "./tools/traces.ts";
+import type { ProfileSessionTools } from "./tools/profile.ts";
+import type { ExposureSessionTools } from "../exposure/agent.ts";
+
+/** The tools a Daemon running Data, Traces, Profiles and Exposure adds, in catalog order. */
+export const SERVICE_TOOL_NAMES = [
+  "data_sources",
+  "describe",
+  "query",
+  "execute",
+  "traces",
+  "trace",
+  "span",
+  "trace_stats",
+  "trace_errors",
+  "trace_capture",
+  "trace_compare",
+  "turn_compare",
+  "exposure",
+  "profile",
+];
+
+/** Session tools where every optional service exists, for tests of a catalog's names and schemas. */
+export const everyServiceSessions = (): SessionTools => ({
+  ...unavailableSessions,
+  // SAFETY: only names and schemas are read; no call reaches these empty services.
+  data: {} as DataSessionTools,
+  // SAFETY: as above.
+  traces: {} as TraceSessionTools,
+  // SAFETY: as above.
+  profiles: {} as ProfileSessionTools,
+  // SAFETY: as above.
+  exposure: {} as ExposureSessionTools,
+});
 
 export const workerBinding = McpBinding.cases.Worker.make({
   sessionId: SessionId.make("worker-1"),
@@ -20,7 +56,10 @@ export const leadBinding = McpBinding.cases.Lead.make({
   constellationId: ConstellationId.make("c1"),
 });
 
-/** The tools each role sees, in order: every transport must list exactly these. */
+/**
+ * The tools each role sees, in order, where no Data, Traces, Profiles or Exposure service runs:
+ * every transport must list exactly these.
+ */
 export const WORKER_TOOL_NAMES = [
   "block",
   "progress",
@@ -37,31 +76,16 @@ export const WORKER_TOOL_NAMES = [
   "notify",
   "request_secret",
   "sessions",
+  "session_control",
   "search_history",
   "read_history",
   "origins",
-  "data_sources",
-  "describe",
-  "query",
-  "execute",
   "settings",
-  "traces",
-  "trace",
-  "span",
-  "trace_stats",
-  "trace_errors",
-  "trace_capture",
-  "trace_compare",
-  "compare",
   "send_request",
-  "exposure",
-  "profile",
   "sweep_start",
   "vulnerability_record",
-  "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
-  "vulnerabilities_import",
   "visualize",
 ];
 
@@ -83,31 +107,16 @@ export const LEAD_TOOL_NAMES = [
   "notify",
   "request_secret",
   "sessions",
+  "session_control",
   "search_history",
   "read_history",
   "origins",
-  "data_sources",
-  "describe",
-  "query",
-  "execute",
   "settings",
-  "traces",
-  "trace",
-  "span",
-  "trace_stats",
-  "trace_errors",
-  "trace_capture",
-  "trace_compare",
-  "compare",
   "send_request",
-  "exposure",
-  "profile",
   "sweep_start",
   "vulnerability_record",
-  "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
-  "vulnerabilities_import",
   "visualize",
 ];
 

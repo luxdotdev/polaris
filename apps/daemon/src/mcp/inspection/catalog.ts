@@ -45,22 +45,68 @@ const read = (
 
     const result = yield* effect.pipe(
       Effect.mapError((error) =>
-        rejection(
-          "E-INSPECTION",
-          error.message,
-          "Check the connected Desktop App or Daemon logs and try again."
-        )
+        rejection("E-INSPECTION", error.message, error.fix ?? "Try again in a moment.")
       )
     );
 
     if (!(yield* tools.enabled)) return yield* off();
-    const body = result;
 
-    return text([
-      body.length > 15800 ? `${body.slice(0, 15800)}\n… snapshot truncated.` : body,
-      "Next: Inspect the relevant view or recent log lines.",
-    ]);
+    return text([result]);
   });
+
+/** The polaris MCP's text budget. */
+export const VIEW_CAP = 16_000;
+
+type DesktopWindow = DesktopSnapshot["windows"][number];
+
+const windowHeader = (window: DesktopWindow) =>
+  `Window "${window.title || "untitled"}"${window.focused ? " · focused" : ""} · ${window.bounds.width}×${window.bounds.height}`;
+
+/**
+ * Each window's header and its outline (role, label and visible text per control, indented by
+ * depth), focused first. Windows past the cap are dropped whole and named; a lone window is cut by line.
+ */
+export const viewOutline = (snapshot: DesktopSnapshot) => {
+  if (snapshot.windows.length === 0) return "No Desktop App windows are open.";
+
+  const windows = [...snapshot.windows].sort((a, b) => Number(b.focused) - Number(a.focused));
+
+  const blocks = windows.map((window) =>
+    [windowHeader(window), window.view || "(nothing visible)"].join("\n")
+  );
+
+  const dropped = (from: number) =>
+    from === windows.length
+      ? ""
+      : `\n… ${windows.length - from} more ${windows.length - from === 1 ? "window" : "windows"} not shown: ${windows
+          .slice(from)
+          .map((window) => `"${window.title || "untitled"}"`)
+          .join(", ")}.`;
+
+  let count = 0;
+  let length = 0;
+
+  while (
+    count < windows.length &&
+    length + blocks[count]!.length + 1 + dropped(count + 1).length <= VIEW_CAP
+  )
+    length += blocks[count++]!.length + 1;
+
+  if (count > 0) return blocks.slice(0, count).join("\n") + dropped(count);
+
+  // Even the focused window is over the cap: keep its first lines and say how many were cut.
+  const lines = blocks[0]!.split("\n");
+  const tail = (cut: number) => `\n… ${cut} more lines of this window not shown.${dropped(1)}`;
+  let kept = lines.length;
+
+  while (
+    kept > 1 &&
+    lines.slice(0, kept).join("\n").length + tail(lines.length - kept).length > VIEW_CAP
+  )
+    kept--;
+
+  return (lines.slice(0, kept).join("\n") + tail(lines.length - kept)).slice(0, VIEW_CAP);
+};
 
 export const inspectionTools = async (
   commands: ConstellationCommands,
@@ -83,14 +129,14 @@ export const inspectionTools = async (
     ),
     sessionTool(
       "desktop_view",
-      "Read a fresh renderer snapshot of the connected Desktop App's current view and window structure. Includes visible UI text and controls, excluding input values. Developer Mode only. With multiple Desktop Apps, uses the last connected app.",
+      "Read the connected Desktop App's current view as an outline: each window (focused first), then the role, label and visible text of each control, indented by depth. Excludes input values. Developer Mode only. With several Desktop Apps, reads the last connected one.",
       Schema.Record(Schema.String, Schema.Never),
       () =>
         read(
           tools,
           caller,
           "the Desktop App's view",
-          Effect.map(tools.snapshot(caller), (snapshot) => JSON.stringify(snapshot, null, 2))
+          Effect.map(tools.snapshot(caller), viewOutline)
         )
     ),
   ].map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } }));

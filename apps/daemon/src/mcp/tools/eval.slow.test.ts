@@ -136,17 +136,13 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
             total: 1,
           });
           yield* call(a1.attachment.tools, "ask", {
-            question: {
-              id: "cleanup",
-              to: "lead",
-              text: "Include archive cleanup?",
-              blocking: true,
-            },
+            text: "Include archive cleanup?",
+            blocking: true,
           });
           yield* call(lead.tools, "answer", {
             action: FriendlyAnswer.cases.Question.make({
               task: "worker-A1",
-              questionId: "cleanup",
+              questionId: "q1",
               text: "Yes; add the regression case.",
             }),
           });

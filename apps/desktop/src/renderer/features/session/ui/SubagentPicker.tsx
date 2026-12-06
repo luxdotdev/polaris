@@ -21,6 +21,8 @@ export interface SubagentPicker {
 }
 
 interface Opened {
+  /** The session it opened over: another session's composer never shows it. */
+  readonly key: string;
   readonly nav: SubagentNav;
   /** Output as it was before the preview, put back by esc. */
   readonly was: OutputMemory;
@@ -31,15 +33,16 @@ export const useSubagentPicker = (
   roster: SubagentRoster,
   harness: Harness
 ): SubagentPicker => {
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [kept, setOpened] = useState<Opened | null>(null);
   const [closes, setCloses] = useState(0);
+  const opened = kept?.key === uiKey ? kept : null;
   const rows = roster.rows;
   const row = opened === null ? null : highlighted(opened.nav, rows);
   const previewId = row?.id ?? null;
-  const live = useRef(opened);
+  const live = useRef(kept);
 
   useEffect(() => {
-    live.current = opened;
+    live.current = kept;
   });
 
   const isOpen = opened !== null;
@@ -48,14 +51,16 @@ export const useSubagentPicker = (
     if (isOpen) previewSubagent(uiKey, previewId);
   }, [uiKey, isOpen, previewId]);
 
-  // Leaving the session with the list open puts its Output back.
+  // Leaving the session with the list open puts its Output back and closes the list.
   useEffect(
     () => () => {
       const now = live.current;
 
       if (now === null) return;
-      previewSubagent(uiKey, null);
-      restoreOutput(uiKey, now.was);
+      previewSubagent(now.key, null);
+      restoreOutput(now.key, now.was);
+      live.current = null;
+      setOpened(null);
     },
     [uiKey]
   );
@@ -89,7 +94,7 @@ export const useSubagentPicker = (
       const was = outputMemory(uiKey);
 
       openForPreview(uiKey);
-      setOpened({ nav: openNav(rows), was });
+      setOpened({ key: uiKey, nav: openNav(rows), was });
 
       return true;
     },

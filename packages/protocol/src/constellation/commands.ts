@@ -8,6 +8,7 @@ import {
   Claim,
   ConstellationId,
   ConstellationQuestion,
+  QuestionDraft,
   ConstellationSettings,
   HarnessSelection,
   HostResource,
@@ -200,7 +201,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
   WorkerAsk: {
     constellationId: ConstellationId,
     attemptId: AttemptId,
-    question: ConstellationQuestion,
+    /** With an id, that id; a draft gets the next `q<n>` its Attempt hasn't used. */
+    question: Schema.Union([ConstellationQuestion, QuestionDraft]),
   },
   WorkerProgress: {
     constellationId: ConstellationId,

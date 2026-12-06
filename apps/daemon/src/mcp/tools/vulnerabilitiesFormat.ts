@@ -77,7 +77,7 @@ export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
     Match.when(
       "no-fix",
       () =>
-        "no fix is recorded since it was last found; whoever fixes it records it with vulnerability_update { fix }"
+        "no fix is recorded since it was last found; whoever fixes it records it with vulnerability_record { id, fix }"
     ),
     Match.when(
       "not-later",

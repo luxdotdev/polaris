@@ -395,7 +395,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
 // ── The user's changes ──────────────────────────────────────────────────────
 
 const PROPOSE =
-  "Propose it with vulnerability_update { proposeDismissal: { reason, note } }; the user decides.";
+  "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the user decides.";
 
 const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
   Effect.gen(function* () {

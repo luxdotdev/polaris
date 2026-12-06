@@ -72,7 +72,11 @@ test("traces defaults to the current Turn and composes route glob, service, stat
     );
     const current = await f.tool("traces").call({ limit: 1 });
     expect(text(current)).toBe(
-      "Turn 12 · 2 traces (1 shown of 2; add limit or narrow filters)\ncccccccccccccccccccccccccccccccc  POST /invoices/new  billing  90 ms  1 spans  1 services"
+      "Turn 12 · 2 traces (1 shown of 2; raise limit, at most 50)\ncccccccccccccccccccccccccccccccc  POST /invoices/new  billing  90 ms  1 spans  1 services"
+    );
+    // An empty Turn says what earlier Turns hold, so "0 traces" isn't read as "nothing traced".
+    expect(text(await f.tool("traces").call({ route: "GET /old" }))).toBe(
+      'Turn 12 · 0 traces; 1 in other Turns. Pass turn: "all"'
     );
     expect(current.structuredContent?.traces).toEqual([
       {
@@ -102,7 +106,7 @@ test("traces defaults to the current Turn and composes route glob, service, stat
     expect(text(filtered)).not.toContain("SLOW");
     expect(text(await f.tool("traces").call({ turn: "all" }))).toContain("All turns · 3 traces");
     expect(text(await f.tool("traces").call({ turn: 12, status: "error" }))).toBe(
-      "Turn 12 · 0 traces"
+      "Turn 12 · 0 traces; none in other Turns either"
     );
     expect((await f.tool("traces").call({ turn: 13 })).structuredContent?.code).toBe(
       "E-TRACE-NOT-FOUND"
@@ -231,7 +235,7 @@ test("cap overflow folds counted spans while keeping error paths and the critica
     expect(text(result)).toMatch(/… \d+ spans under 2 ms folded; use span for details\./);
     expect(result.structuredContent?.folded).toMatchObject({ underMs: 2 });
     const listing = await f.tool("traces").call({ route: "no match" });
-    expect(text(listing)).toBe("Turn 12 · 0 traces");
+    expect(text(listing)).toBe("Turn 12 · 0 traces; none in other Turns either");
   }));
 
 test("span exposes grouped redacted attributes, code, in-project exception frames, logs, links and matching Data Source", () =>

@@ -111,6 +111,33 @@ describe("polarisToolView", () => {
     expect(checks.map((c) => c.state)).toEqual(["passed", "failed", "reported"]);
   });
 
+  test.each([
+    ["flat, as since ENG-1234", '{"text":"Approve the API change?","to":"user","blocking":true}'],
+    [
+      "nested, as before",
+      '{"question":{"id":"api","to":"user","text":"Approve the API change?","blocking":true}}',
+    ],
+  ])("ask shows its question and blocking mark however it was sent (%s)", (_sender, input) => {
+    const view = call("mcp__polaris__ask", input);
+
+    expect(line(view)).toBe("Asked you Approve the API change? · blocking");
+  });
+
+  test("a flat claim shows its head, checks and what isn't done like a nested one", () => {
+    const view = call(
+      "mcp__polaris__claim",
+      `{"head":"3f9c2e1a0b9d8c7e","receipts":[{"label":"spec","command":"bun run spec"},
+        {"label":"trace","text":"failed","exitCode":1},{"label":"smoke","text":"ran it"}],
+        "notDone":["Trace validation of the handover log"],"summary":"Seven of eight properties hold."}`
+    );
+
+    expect(line(view)).toBe("Claimed 3f9c2e1 · 3 checks · 1 not done");
+
+    const checks = view.well?.kind === "fields" ? view.well.checks : [];
+
+    expect(checks.map((c) => c.state)).toEqual(["passed", "failed", "reported"]);
+  });
+
   test("a refusal is Polaris's finding, neutral, with its fix", () => {
     const view = call(
       "mcp__polaris__review",
@@ -569,6 +596,38 @@ describe("no raw ids outside Show raw", () => {
     expect(line(view)).toBe("Started a session “Fix the flaky test”");
     expect(view.sessions).toEqual([{ id, title: null }]);
     expect(view.reply).toBeNull();
+  });
+
+  test("session_control opens the session it started or messaged (ENG-1237)", () => {
+    const id = "session_5653255b-b633-40b5-a536-4addd0e1f2a3";
+
+    const started = call(
+      "mcp__polaris__session_control",
+      '{"verb":"start","prompt":"Fix the flaky test"}',
+      {
+        text: `Session ${id} (codex · default model · supervised) is starting in ~/code/app.\nNext: Read its reply with read_history {session: "${id}"} once its Turn ends.`,
+      }
+    );
+
+    expect(line(started)).toBe("Started a session “Fix the flaky test”");
+    expect(started.sessions).toEqual([{ id, title: null }]);
+
+    const sent = call(
+      "mcp__polaris__session_control",
+      `{"verb":"send","sessionId":"${id}","prompt":"Finish up."}`,
+      { text: `Session ${id}: your message started a Turn.` }
+    );
+
+    expect(sent.sessions).toEqual([{ id, title: null }]);
+  });
+
+  test("sweep_start with importPath reads as an import, with its counts (ENG-1237)", () => {
+    const view = call("mcp__polaris__sweep_start", '{"importPath":"scans/semgrep.sarif"}', {
+      text: "Imported as Sweep S-1 (imported from Semgrep OSS 1.90.0): 3 new, 1 found again, 2 results skipped (not a failure, or no location), 0 no longer found.",
+    });
+
+    expect(line(view)).toBe("Imported findings from scans/semgrep.sarif");
+    expect(view.caption).toBe("3 new · 1 found again");
   });
 
   test.each([

@@ -125,6 +125,7 @@ const mount = (model: SessionModel) => {
         session={idle}
         roster={subagentRoster(current.turns)}
         onOpenSubagent={(id) => openSubagent({ hostKey, workspaceId: "w1" }, sessionId, id)}
+        onListSubagents={() => false}
         turnNumber={null}
       />
     );

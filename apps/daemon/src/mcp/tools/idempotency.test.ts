@@ -25,9 +25,12 @@ const Properties = Schema.decodeUnknownSync(
   Schema.Struct({ properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })
 );
 
-test("sessions start, send and stop take requestId; list doesn't (ENG-1236)", () => {
+test("session_control's start, send and stop each take requestId (ENG-1236)", () => {
   const { commands } = fakeCommands();
-  const sessions = constellationTools(workerBinding, commands).find((t) => t.name === "sessions")!;
+
+  const sessions = constellationTools(workerBinding, commands).find(
+    (t) => t.name === "session_control"
+  )!;
 
   const Branches = Schema.decodeUnknownSync(
     Schema.Struct({
@@ -47,7 +50,6 @@ test("sessions start, send and stop take requestId; list doesn't (ENG-1236)", ()
       branch.properties.requestId !== undefined,
     ])
   ).toEqual([
-    ["list", false],
     ["send", true],
     ["stop", true],
     ["start", true],
@@ -69,6 +71,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "read_worker",
           "wait_for_command",
           // A verb switch: start, send and stop take it in their own branches (below).
+          "session_control",
           "sessions",
           "search_history",
           "read_history",
@@ -84,7 +87,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "trace_capture",
           "trace_errors",
           "trace_compare",
-          "compare",
+          "turn_compare",
           // Each call requests a recording; Profiles submits no Constellation command.
           "profile",
           // A retried probe only probes again: every Send it makes is a GET.

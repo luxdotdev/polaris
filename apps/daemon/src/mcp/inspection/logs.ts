@@ -4,6 +4,26 @@ import { scrubCredentials } from "@polaris/protocol";
 import { Effect } from "effect";
 import { InspectionError } from "./relay.ts";
 
+export const LOG_CAP = 12_000;
+
+/** Whole lines from the end up to the cap, saying how many of those asked for are shown. */
+const capped = (lines: ReadonlyArray<string>) => {
+  if (lines.length === 0) return "No recent lines.";
+  let start = lines.length - 1;
+  let length = lines[start]!.length;
+
+  while (start > 0 && length + 1 + lines[start - 1]!.length <= LOG_CAP)
+    length += 1 + lines[--start]!.length;
+
+  const kept = lines.slice(start);
+  const last = kept.length === 1 && length > LOG_CAP;
+  const body = last ? kept[0]!.slice(-LOG_CAP).toWellFormed() : kept.join("\n");
+
+  if (start === 0 && !last) return body;
+
+  return `${last ? `Showing the last ${LOG_CAP} characters of the newest line` : `Showing the last ${kept.length} of ${lines.length} lines`}; the text is capped at ${LOG_CAP} characters.\n${body}`;
+};
+
 /** Seek to a bounded suffix, never load a service log in full. */
 const tail = async (path: string, count: number) => {
   const file = await open(path, "r").catch((error: NodeJS.ErrnoException) => {
@@ -24,7 +44,7 @@ const tail = async (path: string, count: number) => {
 
     if (start > 0 && lines.length > 1) lines.shift();
 
-    return scrubCredentials(lines.slice(-count).join("\n")).slice(-12000) || "No recent lines.";
+    return capped(lines.slice(-count).map((line) => scrubCredentials(line)));
   } finally {
     await file.close();
   }

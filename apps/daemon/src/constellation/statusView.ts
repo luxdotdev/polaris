@@ -3,6 +3,7 @@ import {
   ConstellationResult,
   type ConstellationEvent,
   type Loop,
+  type SessionId,
   type TaskId,
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -17,6 +18,8 @@ export interface StatusView {
   readonly openOnly?: boolean;
   /** Set by the service for a pair's worker of running paired Sweeps, never by the caller. */
   readonly held?: StatusHeld;
+  /** The reading session, set by the service: a worker's Next line names its own steps. */
+  readonly reader?: SessionId | undefined;
 }
 
 /** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */

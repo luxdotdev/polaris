@@ -93,8 +93,8 @@ test("hiding views in a Client never takes their tools from agents, over the Dae
 
               expect(minimal).toEqual(WORKER_TOOL_NAMES);
 
-              for (const name of ["query", "traces", "send_request"])
-                expect(minimal).toContain(name);
+              // Data and Traces don't run in this layer, so their tools are absent either way.
+              expect(minimal).toContain("send_request");
 
               await publish(["orchestrate", "review", "edit", "data", "traces", "requests"]);
               expect(

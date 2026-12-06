@@ -400,6 +400,7 @@ const sessionToolNames = new Set([
   "notify",
   "request_secret",
   "sessions",
+  "session_control",
   "search_history",
   "read_history",
   "origins",

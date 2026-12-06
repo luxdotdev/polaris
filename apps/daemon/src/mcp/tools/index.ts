@@ -50,6 +50,12 @@ export {
   type NavigatorHooks,
 } from "./navigator.ts";
 
+const LEAD_STATUS =
+  "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds `tasks`, one entry per shown Task with its state, revision and latest Attempt (its revision for review, Claim head, branch, checks and notDone, Inspection verdict), and proposals; graph: true also adds the graph with each Task's latest Attempt and the one it follows. Text is capped near 16,000 characters; a cut says how to narrow. Do not poll; updates arrive as Lead Turns.";
+
+const WORKER_STATUS =
+  "Read your Constellation's graph: Tasks, their states, Claims and questions, and what you depend on. Narrow it with task (a Task and its children), openOnly or since (what changed after a graph revision). json adds `tasks` per Task. Text is capped near 16,000 characters. Its Next line is your own next step. Do not poll; acceptance, answers and messages arrive as Turns.";
+
 /** Each Daemon's commands keep their own recent implicit ids. */
 const idsByCommands = new WeakMap<ConstellationCommands, Idempotency>();
 
@@ -137,7 +143,8 @@ export const constellationTools = (
   const caller = sessionBinding(binding);
 
   // An Inspector gets its verdict tool and nothing that reads a session, a graph or a transcript.
-  if (McpBinding.isAnyOf(["Inspector"])(binding)) return inspectorTools(binding, commands);
+  if (McpBinding.isAnyOf(["Inspector"])(binding))
+    return inspectorTools(binding, commands, idsFor(commands));
 
   const define = toolFactory(() => commands.status(caller, binding.constellationId, true), {
     sessionId: binding.sessionId,
@@ -153,27 +160,35 @@ export const constellationTools = (
 
   const status = define(
     "status",
-    "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds `tasks`, one entry per shown Task with its state, revision and latest Attempt (its revision for review, Claim head, branch, checks and notDone, Inspection verdict), then the graph with each Task's latest Attempt and the one it follows. Do not poll; updates arrive as Lead Turns.",
+    McpBinding.isAnyOf(["Worker"])(binding) ? WORKER_STATUS : LEAD_STATUS,
     Schema.Struct({
       json: Schema.optionalKey(Schema.Boolean),
+      graph: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "With json, also the graph and projections (large; narrow first).",
+        })
+      ),
       task: Schema.optionalKey(TaskId),
       openOnly: Schema.optionalKey(Schema.Boolean),
       since: Schema.optionalKey(Revision),
     }),
-    ({ json, ...view }) =>
+    ({ json, graph: _graph, ...view }) =>
       commands
         .status(caller, binding.constellationId, json ?? false, view)
         .pipe(Effect.map(latestAttemptsOnly)),
-    { json: (input) => input.json ?? false, annotations: READ_ONLY }
+    {
+      json: (input) => (input.json !== true ? "none" : input.graph === true ? "graph" : "tasks"),
+      annotations: READ_ONLY,
+    }
   );
 
-  /** The Task of the worker's Attempt, as the graph it may read names it. */
-  const ownTask = (bound: Extract<McpBinding, { _tag: "Worker" }>) =>
+  /** The worker's own Attempt, as the graph it may read holds it. */
+  const ownAttempt = (bound: Extract<McpBinding, { _tag: "Worker" }>) =>
     commands.status(caller, binding.constellationId, true).pipe(
       Effect.flatMap((result) => {
-        const taskId = result.constellation?.attempts.find((a) => a.id === bound.attemptId)?.taskId;
+        const attempt = result.constellation?.attempts.find((a) => a.id === bound.attemptId);
 
-        return taskId === undefined
+        return attempt === undefined
           ? Effect.fail(
               rejection(
                 "E-ATTEMPT-UNKNOWN",
@@ -181,7 +196,7 @@ export const constellationTools = (
                 "Read status; a new Attempt brings its own tools."
               )
             )
-          : Effect.succeed(taskId);
+          : Effect.succeed(attempt);
       })
     );
 
@@ -236,14 +251,28 @@ export const constellationTools = (
         status,
         navigatorHooksFor(commands)
       ),
-    Inspector: (bound) => inspectorTools(bound, commands),
+    Inspector: (bound) => inspectorTools(bound, commands, idsFor(commands)),
     Worker: (bound) =>
       workerTools(
         bound,
         define,
         submit,
         status,
-        workerLogbookTools(binding, commands, define, submit, ownTask(bound))
+        workerLogbookTools(
+          binding,
+          commands,
+          define,
+          submit,
+          Effect.map(ownAttempt(bound), (a) => a.taskId)
+        ),
+        {
+          attempt: ownAttempt(bound),
+          draft: commands.claimDraft,
+          caller,
+          questions: commands
+            .status(caller, binding.constellationId, true)
+            .pipe(Effect.map((result) => result.constellation?.openQuestions ?? [])),
+        }
       ),
   });
 
@@ -254,12 +283,15 @@ export const constellationTools = (
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions, idsFor(commands)),
     ...historyTools(binding.sessionId, sessions, idsFor(commands)),
-    ...dataTools(binding.sessionId, sessions),
+    // Each group loads only where its service runs; the Daemon attaches them before serving.
+    ...(sessions.data === undefined ? [] : dataTools(binding.sessionId, sessions)),
     settingsTool(binding.sessionId, sessions),
-    ...traceTools(binding.sessionId, sessions),
+    ...(sessions.traces === undefined ? [] : traceTools(binding.sessionId, sessions)),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
-    exposureTool(binding.sessionId, sessions),
-    profileTool(binding.sessionId, sessions),
+    ...(sessions.exposure === undefined ? [] : [exposureTool(binding.sessionId, sessions)]),
+    ...(sessions.profiles === undefined
+      ? []
+      : [profileTool(binding.sessionId, sessions, idsFor(commands))]),
     ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ...(options.visualize === false
       ? []
