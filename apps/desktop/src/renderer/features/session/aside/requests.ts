@@ -5,12 +5,9 @@
 import type { AsideEntryId, SessionId } from "@polaris/protocol";
 import type { IpcError } from "../../../../shared/api.ts";
 import { polaris } from "../../bridge.ts";
-import { setDataOutputShown } from "../../data/output/index.ts";
-import { setTracesOutputShown } from "../../traces/output/index.ts";
-import { showSubagent, uiKey } from "../state.ts";
-import { leaveBrowser } from "../output/browser.ts";
+import { uiKey } from "../state.ts";
+import { pickTab } from "../output/front/index.ts";
 import { setOutputOpen } from "../output/open.ts";
-import { leaveSimulator } from "../output/simulator.ts";
 import { refusalText } from "./model.ts";
 import { asideUi, patchAsideUi } from "./state.ts";
 
@@ -25,17 +22,9 @@ const keyOf = (target: AsideTarget) => uiKey(target.hostKey, target.sessionId);
 
 const refused = (target: AsideTarget, error: IpcError) => refusalText(error, target.hostLabel);
 
-/** Picks the Aside tab: it leaves every other Output tab, which would draw over it. */
-export const pickAside = (hostKey: string, sessionId: string) => {
-  const key = uiKey(hostKey, sessionId);
-
-  showSubagent(key, null);
-  leaveBrowser(hostKey, sessionId);
-  leaveSimulator(hostKey, sessionId);
-  setDataOutputShown(key, false);
-  setTracesOutputShown(key, false);
-  patchAsideUi(key, { shown: true, viewing: null });
-};
+/** Picks the Aside tab, on its open Aside. */
+export const pickAside = (hostKey: string, sessionId: string) =>
+  pickTab(hostKey, sessionId, "aside");
 
 /** Shows Output on the Aside tab. */
 export const showAside = (hostKey: string, sessionId: string) => {

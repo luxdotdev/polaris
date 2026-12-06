@@ -20,6 +20,7 @@ import type { AppState } from "../../../store/store.ts";
 import { refusalText } from "../aside/model.ts";
 import { patchAsideUi } from "../aside/state.ts";
 import { showOutput } from "../output/actions.ts";
+import { pickTab } from "../output/front/index.ts";
 import { uiKey } from "../state.ts";
 import { ago, model, session, turn, view } from "./fixtures.ts";
 
@@ -175,7 +176,7 @@ const showAsideScene = (
   const key = uiKey(place.hostKey, sessionId);
 
   showOutput(place, sessionId);
-  patchAsideUi(key, { shown: true });
+  pickTab(place.hostKey, sessionId, "aside");
 
   if (scene === "aside-refused")
     patchAsideUi(key, {

@@ -1,25 +1,15 @@
 import {
   type AttemptState,
-  CommandId,
+  type CommandId,
   type Constellation,
   type ConstellationCommand,
   type TaskId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { pairedOf, pairWorkers } from "./sweeps/index.ts";
+import { WINDOW, windowCommandId } from "./windowId.ts";
 
 const LIVE: ReadonlySet<AttemptState> = new Set(["working", "blocked", "review"]);
-
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-
-/** `mcp:<uuid>`: the shape remote delegation and the Desktop App's id parsing read. */
-const WINDOW = new RegExp(`^mcp:${UUID}$`);
-
-/**
- * An id that names one MCP tool call and its retries within the retry window, not a request
- * for good: a Dispatch under it holds only while its Tasks' Attempts stand (ENG-1224).
- */
-export const windowCommandId = (uuid: string): CommandId => CommandId.make(`mcp:${uuid}`);
 
 /** A window id's id for a later generation: the same `mcp:<uuid>` shape, derived so retries agree. */
 const generation = (commandId: CommandId, ended: number): CommandId => {
