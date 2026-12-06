@@ -42,15 +42,15 @@ describe("harnessHue", () => {
     expect(harnessHueToken("fx")).toBe("harnessFx");
   });
 
-  test("a catalogue Harness without a hue is neutral, named from the catalogue", () => {
+  test("GitHub Copilot CLI takes its navy, named from the catalogue", () => {
     expect(harnessHue("copilot")).toMatchObject({
       name: "GitHub Copilot CLI",
       handle: "@copilot",
-      hue: null,
+      hue: "copilot",
     });
     expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
-    expect(resolveTint("copilot")).toBe("neutral");
-    expect(washVar("copilot")).toBe("none");
+    expect(resolveTint("copilot")).toBe("copilot");
+    expect(washVar("copilot")).toBe("var(--wash-copilot, none)");
   });
 
   test("an unknown kind is neutral, named by its kind", () => {

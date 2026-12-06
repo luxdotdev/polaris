@@ -60,7 +60,7 @@ describe("celestial tones", () => {
     expect(harnessColour(midnight, "antigravity")).toBe(midnight.harnessAntigravity);
     expect(harnessColour(midnight, "cursor")).toBe(midnight.harnessCursor);
     expect(harnessColour(midnight, "fx")).toBe(midnight.harnessFx);
-    expect(harnessColour(midnight, "copilot")).toBe(midnight.textSubtle);
+    expect(harnessColour(midnight, "copilot")).toBe(midnight.harnessCopilot);
     expect(harnessColour(midnight, "from-a-newer-daemon")).toBe(midnight.textSubtle);
   });
 });

@@ -9,6 +9,7 @@ const HUE_SLUGS = new Map<string, string>([
   ["antigravity", "antigravity"],
   ["cursor", "cursor"],
   ["fx", "fx"],
+  ["copilot", "copilot"],
 ]);
 
 /** The hued kinds, in DESIGN.md's order. */

@@ -15,6 +15,7 @@ const CURRENT_FILL: Record<Harness, string> = {
   antigravity: "bg-harness-antigravity/6",
   cursor: "bg-harness-cursor/6",
   fx: "bg-harness-fx/6",
+  copilot: "bg-harness-copilot/6",
 };
 
 /** One step: the notice strip's todo list draws its checklist with these too. */

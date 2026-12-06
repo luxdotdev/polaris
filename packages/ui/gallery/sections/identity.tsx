@@ -54,7 +54,7 @@ export function IdentitySection() {
         {HUED_HARNESS_KINDS.map((kind) => (
           <HarnessMark key={kind} harness={kind} named />
         ))}
-        <HarnessMark harness="copilot" named />
+        <HarnessMark harness="aider" named />
         <HarnessMark harness="cursor" named state="working" />
         <HarnessMark harness="fx" named state="working" />
         <HarnessMark harness="claude" named state="working" />

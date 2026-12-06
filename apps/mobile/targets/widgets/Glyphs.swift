@@ -71,6 +71,7 @@ extension ThemePalette {
     case "antigravity": harnessAntigravity
     case "cursor": harnessCursor
     case "fx": harnessFx
+    case "copilot": harnessCopilot
     default: textSubtle
     }
   }
