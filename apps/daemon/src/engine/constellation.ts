@@ -19,6 +19,7 @@ import {
   answer,
   ask,
   escalate,
+  withQuestionId,
   message,
   navigatorHandlesQuestion,
 } from "../constellation/messages.ts";
@@ -184,13 +185,15 @@ const worker = (
   if (Predicate.isTagged(command, "WorkerBlock")) {
     blockAttempt(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerAsk")) {
-    if (d.record.questions.has(questionKey(attempt.id, command.question.id)))
+    const question = withQuestionId(d.record, attempt.id, command.question);
+
+    if (d.record.questions.has(questionKey(attempt.id, question.id)))
       d.reject(
         "E-QUESTION-EXISTS",
-        `Question ${command.question.id} already exists`,
-        "Use a fresh question id."
+        `Question ${question.id} already exists`,
+        "Ask without an id; Polaris gives it the next free one."
       );
-    else ask(d, attempt.id, command.question);
+    else ask(d, attempt.id, question);
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {

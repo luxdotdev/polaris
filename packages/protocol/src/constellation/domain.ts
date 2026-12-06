@@ -407,6 +407,13 @@ export class ConstellationQuestion extends Schema.Class<ConstellationQuestion>(
   blocking: Schema.Boolean,
 }) {}
 
+/** A worker's question without an id: the deciding Host mints the next `q<n>` (ENG-1234). */
+export class QuestionDraft extends Schema.Class<QuestionDraft>("ConstellationQuestionDraft")({
+  to: ConstellationQuestion.fields.to,
+  text: ConstellationQuestion.fields.text,
+  blocking: ConstellationQuestion.fields.blocking,
+}) {}
+
 /**
  * Where a question to the user waits under a Navigator (ADR 0124): on the Navigator, or on the
  * user when it was away as the question was asked. Null without a Navigator and in older logs.

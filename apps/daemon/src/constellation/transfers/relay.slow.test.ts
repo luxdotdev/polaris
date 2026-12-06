@@ -4,14 +4,11 @@ import { join } from "node:path";
 import {
   Attempt,
   AttemptId,
-  CommandId,
   DomainEvent,
-  Workspace,
   ReviewAction,
   PlanOperation,
   WorkerPlacement,
   RemoteWorkerAssignment,
-  RemotePlacementRequest,
   RemoteDeliveryPacket,
   RemoteDeliveryInput,
   Sequence,
@@ -31,26 +28,13 @@ import {
   Struct,
   SubscriptionRef,
 } from "effect";
-import { fakeHost, connectFake, fixtureSession, testIdentity } from "./fakeHost.testing.ts";
+import { fakeHost, connectFake, testIdentity } from "./fakeHost.testing.ts";
 import { makeRepo, removeTempDir, write, commitAll } from "../../git/testing.ts";
-import { newTempDir } from "../../platform/tempDir.testing.ts";
-import { gitText, resolveCommit } from "../../git/git.ts";
+import { resolveCommit } from "../../git/git.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
-import {
-  C,
-  CID,
-  LEAD,
-  WS,
-  AT,
-  ctx,
-  draft,
-  report,
-  task,
-} from "../../engine/constellation.testing.ts";
-import { decideConstellation } from "../../engine/constellation.ts";
+import { C, CID, report, task } from "../../engine/constellation.testing.ts";
 import {
   relayOutboxPacket,
-  prepareRemotePlacement,
   relayRemoteDelivery,
 } from "../../../../../packages/client/src/constellation/transfer.ts";
 import { ConstellationRelay } from "../../../../../packages/client/src/constellation/relay.ts";
@@ -64,134 +48,7 @@ interface RelayTraceBatch {
   outboxId?: string;
 }
 
-const id = (name: string) => CommandId.make(name);
-
-const roots = () => ({
-  owner: newTempDir("c1wo-", { short: true }),
-  worker: newTempDir("c1ww-", { short: true }),
-});
-
-const seed = Effect.fnUntraced(function* (
-  owner: Effect.Success<ReturnType<typeof fakeHost>>,
-  repo: string
-) {
-  yield* owner.store.commit({
-    commandId: id("lead"),
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.WorkspaceRegistered.make({
-          workspace: Workspace.make({
-            id: WS,
-            path: repo,
-            name: "relay",
-            isGitRepo: true,
-            worktreeRoot: `${repo}.worktrees`,
-            hidden: false,
-            registeredAt: AT,
-          }),
-        }),
-        DomainEvent.cases.SessionCreated.make({ session: fixtureSession(repo) }),
-      ]),
-  });
-  yield* owner.graphs.command(
-    { kind: "user" },
-    id("plan"),
-    C.Plan.make({
-      constellationId: CID,
-      start: { name: "relay", workspaceId: WS, leadSessionId: LEAD },
-      operations: [PlanOperation.cases.Add.make({ task: task() })],
-    })
-  );
-});
-
-const commit = Effect.fnUntraced(function* (
-  owner: Effect.Success<ReturnType<typeof fakeHost>>,
-  commandId: string,
-  command: import("@polaris/protocol").ConstellationCommand,
-  attempts: ReadonlyArray<Attempt> = []
-) {
-  return yield* owner.store.commit({
-    commandId: id(commandId),
-    decide: (model) => {
-      const decision = decideConstellation(
-        model.constellations.get(CID),
-        command,
-        ctx({ hostId: owner.host.hostId, attempts, commanded: true })
-      );
-
-      return decision.rejection === null
-        ? Effect.succeed(decision.events)
-        : Effect.fail(decision.rejection);
-    },
-  });
-});
-
-const graphOf = (owner: Effect.Success<ReturnType<typeof fakeHost>>) =>
-  owner.store.model.pipe(Effect.map((model) => model.constellations.get(CID)!.graph));
-
-const prepare = Effect.fnUntraced(function* (
-  owner: Effect.Success<ReturnType<typeof fakeHost>>,
-  worker: Effect.Success<ReturnType<typeof fakeHost>>,
-  repo: string
-) {
-  const ownerRpc = yield* connectFake(owner.server.socketPath);
-  const workerRpc = yield* connectFake(worker.server.socketPath);
-  const baseHead = yield* Effect.promise(() => gitText(repo, ["rev-parse", "HEAD"]));
-
-  const request = RemotePlacementRequest.make({
-    id: "dispatch:A",
-    graph: yield* graphOf(owner),
-    task: task(),
-    worker: WorkerPlacement.cases.New.make({ hostId: worker.host.hostId }),
-    sessionId: null,
-    previous: null,
-    baseHead,
-  });
-
-  const preparing = yield* owner.placements.request(request).pipe(Effect.forkChild);
-  const attempt = yield* prepareRemotePlacement(ownerRpc, workerRpc, request);
-  expect(yield* Fiber.join(preparing)).toEqual(attempt);
-  yield* commit(owner, "dispatch", C.Dispatch.make({ constellationId: CID }), [attempt]);
-  yield* worker.assignments.set(
-    RemoteWorkerAssignment.make({
-      graph: yield* graphOf(owner),
-      attemptId: attempt.id,
-      repoPath: attempt.worktree,
-    })
-  );
-
-  return { ownerRpc, workerRpc, attempt };
-});
-
-const workerHooks = (counts?: { starts: number }) => ({
-  prepare: (
-    request: RemotePlacementRequest,
-    prepared: import("@polaris/protocol").PreparedWorktree
-  ) =>
-    Effect.promise(async () => {
-      await gitText(prepared.worktree, ["config", "user.name", "Test"]);
-      await gitText(prepared.worktree, ["config", "user.email", "test@example.com"]);
-      await gitText(prepared.worktree, ["config", "commit.gpgsign", "false"]);
-
-      return Attempt.make(
-        Struct.assign(draft(), {
-          id: AttemptId.make(request.id),
-          hostId: request.worker.hostId,
-          taskId: request.task.id,
-          sessionId: request.sessionId ?? draft().sessionId,
-          worktree: prepared.worktree,
-          branch: prepared.branch,
-          base: prepared.base,
-        })
-      );
-    }),
-  assigned: () =>
-    Effect.sync(() => {
-      if (counts !== undefined) counts.starts++;
-    }),
-  resume: () => Effect.void,
-  claimed: () => Effect.void,
-});
+import { id, roots, seed, commit, graphOf, prepare, workerHooks } from "./relay.testing.ts";
 
 test("two real fake Hosts transfer the base, commit one Claim before fetch, hydrate and acknowledge exactly once", async () => {
   const paths = roots();

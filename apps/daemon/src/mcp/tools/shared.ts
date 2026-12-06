@@ -9,11 +9,13 @@ import {
   type ConstellationId,
   type ConstellationSettings,
   type LogbookPage,
+  type ToolCallReference,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Option, Schema, SchemaIssue } from "effect";
 import { graphData } from "../../constellation/data.ts";
 import { encodeStatusTasks } from "../../constellation/statusJson.ts";
+import type { ReceiptMatch } from "../../constellation/claimDraft.ts";
 import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
@@ -54,6 +56,20 @@ export interface ConstellationCommands {
   };
   /** The Host's Constellation defaults a start's settings lie over; left out, the Daemon's own. */
   readonly defaults?: Effect.Effect<ConstellationSettings>;
+  /** What a worker's `claim` may leave out; left out, the worker must give it. */
+  readonly claimDraft?: {
+    /** The newest finished command item in the caller's own session that `match` names. */
+    readonly receipt: (
+      binding: SessionBinding,
+      match: ReceiptMatch
+    ) => Effect.Effect<ToolCallReference, ConstellationRejected>;
+    /** The commits on `head` that `base` lacks, oldest first, in the worker's worktree. */
+    readonly commits: (
+      worktree: string,
+      base: string,
+      head: string
+    ) => Effect.Effect<ReadonlyArray<string>, ConstellationRejected>;
+  };
 }
 
 /** Where a Lead's `plan` start goes, and what follows a successful start. */
@@ -167,29 +183,90 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
   });
 };
 
+/** What status JSON holds: `tasks` and proposals, and with `graph` the graph they came from. */
+export type JsonView = "none" | "tasks" | "graph";
+
 /** Status JSON: `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
-const statusJson = (result: ConstellationResult) =>
-  JSON.stringify({
-    tasks: encodeStatusTasks(result),
-    constellation: result.constellation,
-    projections: result.projections,
-    proposals: result.proposals,
-  });
+const statusJson = (result: ConstellationResult, graph: boolean) =>
+  JSON.stringify(
+    graph
+      ? {
+          tasks: encodeStatusTasks(result),
+          constellation: result.constellation,
+          projections: result.projections,
+          proposals: result.proposals,
+        }
+      : { tasks: encodeStatusTasks(result), proposals: result.proposals }
+  );
+
+/** A tool's text stays under this many characters (`polaris/mcp-design`). */
+export const TEXT_CAP = 16_000;
+
+const NARROW = "narrow it with task, openOnly or since";
+
+/** The first lines of `text` within `chars`, and how many were left out. */
+const headLines = (text: string, chars: number) => {
+  const lines = text.split("\n");
+  const kept: Array<string> = [];
+  let used = 0;
+
+  for (const line of lines) {
+    if (used + line.length + 1 > chars) break;
+    kept.push(line);
+    used += line.length + 1;
+  }
+
+  if (kept.length === 0 && lines.length > 0) kept.push(`${lines[0]!.slice(0, chars - 1)}…`);
+
+  return { text: kept.join("\n"), cut: lines.length - kept.length };
+};
+
+/**
+ * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then
+ * the JSON, then the outline's last lines, each with a note on how to narrow the read.
+ */
+const cappedBody = (
+  outline: string,
+  revisionLine: string,
+  result: ConstellationResult,
+  view: JsonView,
+  room: number
+): string => {
+  const json = view === "none" ? "" : `${statusJson(result, view === "graph")}\n`;
+  const whole = `${outline}\n${revisionLine}${json}`;
+
+  if (whole.length <= room) return whole;
+
+  if (view === "graph")
+    return `${cappedBody(outline, revisionLine, result, "tasks", room - 120)}The graph (constellation, projections) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}, then pass graph: true.\n`;
+
+  if (view === "tasks" && json.length > room / 2)
+    return `${cappedBody(outline, revisionLine, result, "none", room - 120)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
+
+  const head = headLines(outline, room - revisionLine.length - json.length - 120);
+
+  return `${head.text}\n… ${head.cut} more lines left out to stay under ${TEXT_CAP} characters; ${NARROW}.\n${revisionLine}${json}`;
+};
 
 const resultText = (
   result: ConstellationResult,
-  json: boolean,
+  view: JsonView,
   summary?: string,
   next?: string,
   revision = true
-): McpToolResult => ({
-  content: [
-    {
-      type: "text",
-      text: `${summary ?? result.summary}\n${revision ? `Revision: ${result.revision}\n` : ""}${json ? `${statusJson(result)}\n` : ""}Next: ${next ?? result.next}`,
-    },
-  ],
-});
+): McpToolResult => {
+  const nextLine = `Next: ${next ?? result.next}`;
+  const revisionLine = revision ? `Revision: ${result.revision}\n` : "";
+
+  return {
+    content: [
+      {
+        type: "text",
+        text: `${cappedBody(summary ?? result.summary, revisionLine, result, view, TEXT_CAP - nextLine.length)}${nextLine}`,
+      },
+    ],
+  };
+};
 
 /** The findings alone: for a tool whose refusal must not show the caller the graph. */
 export const withoutGraph = (error: ConstellationRejected) =>
@@ -300,6 +377,11 @@ export const inputRejection = (
 export const requestIdRejection = (name: string, error: Schema.SchemaError, input: Schema.Json) =>
   inputRejection(name, new SchemaIssue.Pointer(["requestId"], error.issue), input);
 
+/** A result's first line built from the call's input and the command's result (M7). */
+export class Summary<I> {
+  constructor(readonly of: (input: I, result: ConstellationResult) => string) {}
+}
+
 /** Who calls, and the ids their mutating calls commit under. */
 export interface ToolCaller {
   readonly sessionId: SessionBinding["sessionId"];
@@ -353,8 +435,9 @@ export const toolFactory = (
     schema: S,
     execute: (input: S["Type"]) => Effect.Effect<ConstellationResult, ConstellationRejected>,
     options: {
-      readonly json?: (input: S["Type"]) => boolean;
-      readonly summary?: string;
+      readonly json?: (input: S["Type"]) => JsonView;
+      /** Fixed, or built from the input and the command's result (M7). */
+      readonly summary?: string | Summary<S["Type"]>;
       readonly next?: string;
       /** It commits a command: it takes a `requestId` and a retry never acts twice. */
       readonly mutates?: boolean;
@@ -381,8 +464,10 @@ export const toolFactory = (
             Effect.map((result) =>
               resultText(
                 result,
-                options.json?.(decoded) ?? false,
-                options.summary,
+                options.json?.(decoded) ?? "none",
+                options.summary instanceof Summary
+                  ? options.summary.of(decoded, result)
+                  : options.summary,
                 options.next,
                 options.revision
               )

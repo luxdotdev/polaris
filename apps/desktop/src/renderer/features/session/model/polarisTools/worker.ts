@@ -1,12 +1,14 @@
 /** A worker's tools as rows (block, progress, ask, claim, propose), and message for either role. */
-import type {
-  AskInput,
-  BlockInput,
-  ClaimInput,
-  MessageInput,
-  ProgressInput,
-  ProposeInput,
-  WaitingOnInput,
+import {
+  type AskInput,
+  type BlockInput,
+  type ClaimInput,
+  type MessageInput,
+  type ProgressInput,
+  type ProposeInput,
+  type Receipt,
+  taggedReceipt,
+  type WaitingOnInput,
 } from "./inputs.ts";
 import type { Built, FieldRow, Segment } from "./types.ts";
 import { checkOf, clip, count, ids, quote, shortHead } from "./words.ts";
@@ -88,9 +90,10 @@ export const waitingOn = ({ what, minutes }: typeof WaitingOnInput.Type): Built 
   links: [],
 });
 
-export const ask = ({ question }: typeof AskInput.Type): Built => {
-  const user = question?.to === "user";
-  const text = question?.text;
+export const ask = (input: typeof AskInput.Type): Built => {
+  const question = "question" in input ? input.question : input;
+  const user = question.to === "user";
+  const text = question.text;
 
   return {
     head: {
@@ -100,7 +103,7 @@ export const ask = ({ question }: typeof AskInput.Type): Built => {
       subject: null,
       detail: [
         ...(text === undefined ? [] : [{ text: clip(text) }]),
-        ...(question?.blocking === true ? [{ text: "· blocking", tone: "faint" as const }] : []),
+        ...(question.blocking === true ? [{ text: "· blocking", tone: "faint" as const }] : []),
       ],
       caption: user ? "Answer in Needs You" : null,
     },
@@ -109,7 +112,13 @@ export const ask = ({ question }: typeof AskInput.Type): Built => {
   };
 };
 
-type Claim = NonNullable<(typeof ClaimInput.Type)["claim"]>;
+type Claim = Omit<Extract<typeof ClaimInput.Type, { claim: unknown }>["claim"], "receipts"> & {
+  readonly receipts?: ReadonlyArray<typeof Receipt.Type>;
+};
+
+/** Either shape as the nested one, with tagged receipts. */
+const claimOf = (input: typeof ClaimInput.Type): Claim =>
+  "claim" in input ? input.claim : { ...input, receipts: input.receipts?.map(taggedReceipt) };
 
 const listRow = (label: string, items: ReadonlyArray<string> | undefined): Array<FieldRow> =>
   (items ?? []).map((text, i) => ({ label: i === 0 ? label : "", value: [{ text }] }));
@@ -141,13 +150,8 @@ const claimRows = (claim: Claim): ReadonlyArray<FieldRow> => {
   ];
 };
 
-export const claim = ({ claim: claimed }: typeof ClaimInput.Type): Built => {
-  if (claimed === undefined)
-    return {
-      head: { verbs: ["Claiming", "Claimed", "claim"], subject: null, detail: [], caption: null },
-      well: null,
-      links: [],
-    };
+export const claim = (input: typeof ClaimInput.Type): Built => {
+  const claimed = claimOf(input);
   const receipts = claimed.receipts ?? [];
   const notDone = claimed.notDone?.length ?? 0;
 

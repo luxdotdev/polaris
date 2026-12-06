@@ -333,7 +333,7 @@ test("the retired nested claim shape is refused with the flat shape as its fix",
 
   expect(result.isError).toBe(true);
   expect(result.content[0]?.text).toContain("E-CLAIM-SHAPE");
-  expect(result.content[0]?.text).toContain("{ label, hostId, sessionId, turnId, itemId }");
+  expect(result.content[0]?.text).toContain("{ label, command }");
   expect(result.content[0]?.text).not.toContain("sk-live-1234567890");
   expect(fake.calls).toEqual([]);
 });
@@ -341,7 +341,7 @@ test("the retired nested claim shape is refused with the flat shape as its fix",
 test("status emits JSON only when asked and every result ends in Next", async () => {
   const tools = constellationTools(workerBinding, fakeCommands().commands);
   const plain = await invoke(tools, "status", {});
-  const json = await invoke(tools, "status", { json: true });
+  const json = await invoke(tools, "status", { json: true, graph: true });
   expect(plain.content[0]?.text).not.toContain('"constellation"');
   expect(json.content[0]?.text).toContain('"constellation"');
   expect(json.content[0]?.text).toEndWith("Next: Review the Claim.");
