@@ -8,21 +8,21 @@ export const compareInputError = () =>
   new TraceError({
     code: "E-INPUT",
     message: "Invalid trace comparison selectors.",
-    fix: 'Send a: {_tag:"Baseline"} with b: {_tag:"Turn",turnId} or {_tag:"Turns",firstTurnId,lastTurnId}, two Turn or Turns selectors, or two Trace selectors. Baseline cannot be b.',
+    fix: "Compare two traces, or Turns with Turns; the earlier Turns are a baseline only as a, against a Turn b.",
   });
 
 const notInSession = () =>
   new TraceError({
     code: "E-TRACE-NOT-FOUND",
     message: "The selected turn isn't in this agent session.",
-    fix: "Send an existing turn id from this agent session, or two trace ids in this checkout.",
+    fix: "Use a Turn from this agent session, or two traces in this checkout.",
   });
 
 const reversed = () =>
   new TraceError({
     code: "E-INPUT",
     message: "The turn range ends before it starts.",
-    fix: "Send firstTurnId at or before lastTurnId in this agent session.",
+    fix: "Put the earlier Turn of the range first.",
   });
 
 const turnLike = (selector: TraceCompareSelector) =>

@@ -251,15 +251,16 @@
     ]
   },
   "profile": {
-    "hash": "673ebdfbcff38d5a",
+    "hash": "2e350984759495cc",
     "questions": [
-      "find out why my node script is slow",
-      "cpu profile a bun command from an agent",
-      "attach profiler to a running node process",
-      "agent says process is not registered when profiling",
-      "profiling result still in progress how do i get it",
-      "E-PROFILE-UNAVAILABLE",
-      "flame graph of my server from claude"
+      "how do i find out why my node script is using so much cpu",
+      "get a flame graph of a bun command",
+      "can an agent attach to a node process that's already running",
+      "profile says process not registered",
+      "profiling a long running server never finishes",
+      "how to read a cpu recording after the command exits",
+      "does profiling open a debug port",
+      "rerun the same profile without running the command twice"
     ]
   },
   "data": {
@@ -395,14 +396,16 @@
     ]
   },
   "turn_compare": {
-    "hash": "0a90e3c707dad551",
+    "hash": "ac9390355b76fbf8",
     "questions": [
-      "did my change make the app slower",
-      "compare timings before and after an edit",
-      "p95 latency regression between turns",
-      "no baseline shown for a route",
-      "compare against a specific trace id",
-      "find the slowest new spans after a change"
+      "did my change make the api slower",
+      "compare endpoint latency before and after an edit",
+      "check p95 response time regression between turns",
+      "which route got slower after the last change",
+      "compare two traces side by side",
+      "why does it say no baseline for some routes",
+      "comparison output cut off, too many routes",
+      "find the slowest new spans after a fix"
     ]
   },
   "requests": {

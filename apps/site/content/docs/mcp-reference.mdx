@@ -405,7 +405,7 @@ Profiles a Node or Bun command, restarts a process that Polaris launched, attach
 | `attach` | integer, ≥ 1 | one of four | The pid of a registered Node process. Needs the user's approval. |
 | `seconds` | integer, 1–30 | no | With `attach` only. Default 5. |
 | `id` | string | one of four | A recording to read. |
-| `requestId` | string | no | Reuse it with the same input within five minutes to get the same recording instead of starting another. |
+| `requestId` | string | no | Reuse it with the same input within five minutes to get the same recording, failed ones included, instead of running the command again. |
 
 - A finished recording returns a summary in text and `structuredContent`. The header gives the recording's id and the process's pid. A recording still in progress returns its status and says to call `profile` with its `id` after the command exits. The artifact is final when the process exits.
 - Unregistered processes are refused. The profiler opens no network port.
@@ -595,6 +595,8 @@ Compares this session's turns, before and after a change: route p50 and p95 timi
 | `route` | string, 1–256 characters | no | Only routes whose name contains this, in any case. |
 
 A side is `{ turn: 12 }`, `{ turns: [10, 12] }` (a range, both ends included) or `{ trace: "4f1c9a2e" }`. Turn numbers are the ones `traces` and `read_history` show.
+
+Compare traces with traces and turns with turns. Leave out `a` only when `b` is a turn; a trace needs a trace on both sides.
 
 - The first line is the verdict: the route whose p95 grew most, and how many routes are 10% slower or more.
 - Routes follow by p95 change, largest first; routes without a baseline come last. Fewer than three samples on either side means no baseline.

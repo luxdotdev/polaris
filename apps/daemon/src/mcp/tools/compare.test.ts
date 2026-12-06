@@ -235,3 +235,36 @@ test("turn_compare's route narrows the comparison to matching routes (ENG-1238)"
     expect(result.structuredContent).toMatchObject({ routes: [{ route: "GET /health" }] });
     expect(result.content[0]!.text.split("\n")[0]).toStartWith("No route is 10% slower or more");
   }));
+
+test("turn_compare refuses a trace paired with a Turn or the default baseline, with a fix in its own forms (ENG-1238)", () =>
+  withComparisons(async ({ store }) => {
+    let compared = 0;
+    const sessions = toolsFor(store);
+
+    const traces = {
+      ...sessions.traces,
+      compare: (...args: Parameters<typeof sessions.traces.compare>) => {
+        compared += 1;
+
+        return sessions.traces.compare(...args);
+      },
+    };
+
+    const tool = traceTools(TEST_SESSION, { ...sessions, traces }).find(
+      (t) => t.name === "turn_compare"
+    )!;
+
+    for (const input of [
+      { b: { trace: "4f1c9a2e" } },
+      { a: { turn: 3 }, b: { trace: "4f1c9a2e" } },
+    ]) {
+      const result = await tool.call(input);
+
+      expect(result.structuredContent).toMatchObject({
+        code: "E-INPUT",
+        fix: 'Pass {trace: "<id>"} as both a and b, or Turns as both: {turn: 12} or {turns: [10, 12]}; omit a only with a Turn b.',
+      });
+    }
+
+    expect(compared).toBe(0);
+  }));

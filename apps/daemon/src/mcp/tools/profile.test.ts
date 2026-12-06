@@ -305,3 +305,42 @@ test.each([
 
   expect(output.includes(LATE_ATTACH_LIMIT)).toBe(noted);
 });
+
+test("a retry with the same requestId gets a recording that failed after its command ran, without running it again (ENG-1238)", async () => {
+  let runs = 0;
+
+  const failed = Profile.make({
+    id: ProfileId.make("p-failed"),
+    command: "bun migrate.ts",
+    runtime: "bun",
+    pid: 4343,
+    turn: null,
+    startedAt: Timestamp.make(new Date().toISOString()),
+    durationMs: 120,
+    path: null,
+    status: "failed",
+  });
+
+  const capture = () =>
+    Effect.sync(() => {
+      runs += 1;
+
+      return failed;
+    });
+
+  const tool = profileTool(TEST_SESSION, {
+    ...unavailableSessions,
+    profiles: {
+      capture,
+      restart: capture,
+      get: () => Effect.die("a failed recording is not read"),
+      overlapping: () => Effect.succeed({ traces: [], total: 0 }),
+    },
+  });
+
+  const input = { command: ["bun", "migrate.ts"], requestId: "migrate-1" };
+
+  await tool.call(input);
+  expect(text(await tool.call(input))).toContain("No valid artifact was produced.");
+  expect(runs).toBe(1);
+});

@@ -186,8 +186,11 @@ const recordingFor = Effect.fnUntraced(function* (
   return { profile: yield* profiles.capture(sessionId, value.command!, value.waitSeconds) };
 });
 
-/** A recording that started: a retry under the same requestId gets it instead of starting another. */
-const started = (recording: { profile: Profile }) => recording.profile.status !== "failed";
+/**
+ * Any recording returned ran its command, `failed` included (no valid artifact after the run), so a
+ * retry under the same requestId gets it; failures before launch fail the effect and stay retryable.
+ */
+const launched = () => true;
 
 export const profileTool = (
   sessionId: SessionId,
@@ -235,7 +238,7 @@ export const profileTool = (
             : yield* ids.once(
                 ids.begin(sessionId, "profile", requestId, value).id,
                 record,
-                started
+                launched
               );
 
         if (profile.status !== "completed")

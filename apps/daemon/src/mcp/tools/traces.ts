@@ -370,6 +370,24 @@ const onRoute = (comparison: TraceComparison, route: string | undefined): TraceC
   };
 };
 
+/** Traces compare with traces, Turns with Turns; a defaults to the earlier Turns only for a Turn b. */
+const pairError = (a: CompareSide | undefined, b: CompareSide) => {
+  const traced = [a, b].filter((side) => side !== undefined && "trace" in side).length;
+
+  if (traced === 0 || (traced === 2 && a !== undefined)) return null;
+
+  return Effect.fail(
+    new TraceError({
+      code: "E-INPUT",
+      message:
+        a === undefined
+          ? "b is a trace, so a needs a trace too."
+          : "a and b must both be traces, or both be Turns.",
+      fix: 'Pass {trace: "<id>"} as both a and b, or Turns as both: {turn: 12} or {turns: [10, 12]}; omit a only with a Turn b.',
+    })
+  );
+};
+
 const scoped = (scope: "checkout" | "self" | undefined): TracesInput =>
   scope === undefined ? { turn: "all" } : { turn: "all", scope };
 
@@ -600,6 +618,10 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
       TurnCompareInput,
       (input, traces) =>
         Effect.gen(function* () {
+          const pairing = pairError(input.a, input.b);
+
+          if (pairing !== null) return yield* pairing;
+
           const a =
             input.a === undefined
               ? TraceCompareSelector.cases.Baseline.make({})
