@@ -174,7 +174,7 @@ test("a Remote Agent may start past the Starter budget: its sessions are not cap
   );
 });
 
-test("a reply reaches a session the agent started, and never one it did not", async () => {
+test("delegate sends more work to a session the agent started, and never to one it did not", async () => {
   await run(({ call, ports }) =>
     Effect.gen(function* () {
       const engine = yield* Engine;
@@ -182,10 +182,17 @@ test("a reply reaches a session the agent started, and never one it did not", as
       const name = started.session!.name;
       yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
 
-      const replied = yield* call("session", { session: name, reply: "Add a test", wait: 5 });
+      const idle = yield* call("session", { session: name });
 
-      expect(replied.isError).toBe(false);
-      expect(replied.text).toContain("re: Add a test");
+      expect(idle.text).toEndWith(
+        `Next: delegate {session: "${name}", prompt: "…"} sends it more work.`
+      );
+
+      const sent = yield* call("delegate", { session: name, prompt: "Add a test" });
+
+      expect(sent.isError).toBe(false);
+      expect(sent.text).toStartWith(`Sent ${name} on studio a new turn.`);
+      expect((yield* call("session", { session: name, wait: 5 })).text).toContain("re: Add a test");
 
       const workspace = [...(yield* ports.store.model).workspaces.values()][0]!;
       const users = SessionId.make("session_user0000-1111");
@@ -207,19 +214,46 @@ test("a reply reaches a session the agent started, and never one it did not", as
       yield* waitFor((m) => m.sessions.get(users)?.session.state === "idle");
       const turns = (yield* ports.store.model).sessions.get(users)!.session.turnCount;
 
-      const refused = yield* call("session", { session: "user0000", reply: "Do more" });
+      const refused = yield* call("delegate", { session: "user0000", prompt: "Do more" });
 
       expect(refused.findings).toEqual([
         {
           code: "E-NOT-GRANTED",
           message: "user0000 was not started by you; only the user can send it a turn",
-          fix: "Delegate a new session, or ask the user to send it.",
+          fix: "Delegate a new session with workspace, or ask the user to send it.",
         },
       ]);
       expect((yield* ports.store.model).sessions.get(users)!.session.turnCount).toBe(turns);
 
-      // Reading it is allowed: `read` covers every session.
-      expect((yield* call("session", { session: "user0000" })).isError).toBe(false);
+      // Reading it is allowed (`read` covers every session), and its Next never offers more work.
+      const theirs = yield* call("session", { session: "user0000" });
+
+      expect(theirs.isError).toBe(false);
+      expect(theirs.text).toEndWith(
+        "Next: Only the user can give it more work; or delegate a new session."
+      );
+    })
+  );
+});
+
+test("session reads only: a reply is refused with the delegate call that sends it, and nothing is sent", async () => {
+  await run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const started = yield* call("delegate", delegated);
+      const name = started.session!.name;
+      yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
+      const turns = [...(yield* ports.store.model).sessions.values()][0]!.session.turnCount;
+
+      const refused = yield* call("session", { session: name, reply: "Do more" });
+
+      expect(refused.findings).toEqual([
+        {
+          code: "E-INPUT",
+          message: "session reads only; reply is not an input",
+          fix: `Send more work with delegate {session: "${name}", prompt: "…"}.`,
+        },
+      ]);
+      expect([...(yield* ports.store.model).sessions.values()][0]!.session.turnCount).toBe(turns);
     })
   );
 });
@@ -233,7 +267,7 @@ test("a long tail keeps the newest Turn whole and leaves older ones out", async 
 
       for (const n of [2, 3, 4]) {
         yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
-        yield* call("session", { session: name, reply: prompt(n) });
+        yield* call("delegate", { session: name, prompt: prompt(n) });
       }
 
       const read = yield* call("session", { session: name, wait: 5 });
@@ -241,6 +275,55 @@ test("a long tail keeps the newest Turn whole and leaves older ones out", async 
       expect(read.text).toContain(`re: ${prompt(4)}`);
       expect(read.text).toContain("## Turn 1 and earlier: left out (too long).");
       expect(read.text.length).toBeLessThanOrEqual(16_000);
+    })
+  );
+});
+
+test.each([
+  [
+    "a missing prompt",
+    "delegate",
+    { workspace: "x" },
+    "Invalid input for delegate: prompt is missing",
+  ],
+  [
+    "an unknown field",
+    "session",
+    { session: "a1b2c3d4", wiat: 5 },
+    "Invalid input for session: wiat",
+  ],
+  [
+    "both workspace and session",
+    "delegate",
+    { workspace: "polaris", session: "a1b2c3d4", prompt: "Go" },
+    "expected workspace for a new session, or session for more work in one you started; exactly one",
+  ],
+  [
+    "a new session's field with session",
+    "delegate",
+    { session: "a1b2c3d4", prompt: "Go", harness: "codex" },
+    "expected no harness, model or worktree with session",
+  ],
+])("%s is an E-INPUT naming what to correct", async (_, tool, input, message) => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      const result = yield* call(tool, input);
+
+      expect(result.findings[0]?.code).toBe("E-INPUT");
+      expect(result.findings[0]?.message).toContain(message);
+    })
+  );
+});
+
+test("an error the user must fix says so once, and one the agent can fix says to apply it", async () => {
+  await run(({ call }) =>
+    Effect.gen(function* () {
+      const user = yield* call("delegate", delegated, callerWith(["read"]));
+      const agent = yield* call("delegate", { ...delegated, workspace: "polars" });
+
+      expect(user.text).toEndWith("Next: tell the user; call again after they have.");
+      expect(agent.text).toEndWith("Next: apply the fix, then call again.");
+      expect(agent.text.split("Pass one of studio's workspaces").length).toBe(2);
     })
   );
 });

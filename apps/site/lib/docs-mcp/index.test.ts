@@ -130,3 +130,30 @@ test("SDK tools/call uses latest patch of a historical minor line and returns ac
     await client.close();
   }
 });
+
+test("an input that fails to decode names each failing field, and the catalog never claims Offline", async () => {
+  const { client } = await connect(POST);
+
+  try {
+    const description = (await client.listTools()).tools[0]?.description ?? "";
+
+    expect(description).not.toContain("Offline");
+
+    for (const [args, message] of [
+      [{ question: 5 }, "Invalid input: question: Expected string."],
+      [
+        { question: "q", version: "x".repeat(81) },
+        "version: Expected a value with a length of at most 80",
+      ],
+      [{ qustion: "setup" }, "qustion: not an input (the inputs are question, page and version)"],
+    ] as const) {
+      const answer = await client.callTool({ name: "docs", arguments: args });
+
+      expect(answer.isError).toBe(true);
+      expect(JSON.stringify(answer.structuredContent)).toContain('"code":"E-DOCS-INPUT"');
+      expect(JSON.stringify(answer.content)).toContain(message);
+    }
+  } finally {
+    await client.close();
+  }
+});

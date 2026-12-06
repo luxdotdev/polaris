@@ -1,6 +1,7 @@
 /**
  * The Remote catalog's tools (README: The Remote catalog). `hosts` asks every registered Host
- * at once; `delegate` and `session` resolve `host` here and run on that Host unchanged.
+ * at once; `delegate` and `session` resolve `host` here (by the session they name, when it is
+ * left out) and run on that Host unchanged.
  */
 import { DelegateInput, SessionToolInput, type RemoteHostSummary } from "@polaris/protocol";
 import { Result, Schema } from "effect";
@@ -9,7 +10,15 @@ import type { RegistryStore } from "../registry/store.ts";
 import type { HostCalls } from "./hostCalls.ts";
 import { RPC_TIMEOUT_MS } from "./hostCalls.ts";
 import { type HostView, hostsStructured, hostsText } from "./hostsText.ts";
-import { failure, finding, fromHost, success, type ToolResult } from "./result.ts";
+import {
+  failed,
+  type Fixable,
+  failure,
+  finding,
+  fromHost,
+  success,
+  type ToolResult,
+} from "./result.ts";
 
 /** How long `hosts` waits for each Host's summary before showing it Offline. */
 export const SUMMARY_TIMEOUT_MS = 5_000;
@@ -55,11 +64,19 @@ const inputFinding = (error: Schema.SchemaError) => {
 
 const names = (rows: ReadonlyArray<HostLinkRow>) => rows.map((r) => r.name).join(", ");
 
-const NO_HOST = finding(
-  "E-HOST-UNKNOWN",
-  "No host allows remote agents yet",
-  "The user turns it on in the Polaris Desktop App: Settings › Remote Access › Remote agents."
-);
+const agent = (code: string, message: string, fix: string): Fixable => ({
+  finding: finding(code, message, fix),
+  by: "agent",
+});
+
+const NO_HOST: Fixable = {
+  finding: finding(
+    "E-HOST-UNKNOWN",
+    "No host allows remote agents yet",
+    "The user turns it on in the Polaris Desktop App: Settings › Remote Access › Remote agents."
+  ),
+  by: "user",
+};
 
 /** The named Host, or the only one; a finding when that can't be decided. */
 const pickHost = (rows: ReadonlyArray<HostLinkRow>, host: string | undefined) => {
@@ -68,7 +85,7 @@ const pickHost = (rows: ReadonlyArray<HostLinkRow>, host: string | undefined) =>
   if (host !== undefined)
     return (
       rows.find((row) => row.name.toLowerCase() === host.toLowerCase()) ??
-      finding(
+      agent(
         "E-HOST-UNKNOWN",
         `No host is called "${host}". Yours: ${names(rows)}`,
         "Pass one of those names, or call hosts."
@@ -77,12 +94,18 @@ const pickHost = (rows: ReadonlyArray<HostLinkRow>, host: string | undefined) =>
 
   return rows.length === 1
     ? rows[0]!
-    : finding(
+    : agent(
         "E-HOST-NEEDED",
         `You have ${rows.length} hosts: ${names(rows)}`,
         "Pass host with one of those names."
       );
 };
+
+/** `rpi did not answer (offline)`: why a Host's summary is missing from a search. */
+const silence = (view: HostView) =>
+  view.answer.ok
+    ? ""
+    : `${view.name} did not answer (${view.answer.finding.code === "E-HOST-OFFLINE" ? "offline" : view.answer.finding.code})`;
 
 /** Whether a summary lists the session `name` takes (README: `session`'s `session` input). */
 const lists = (summary: RemoteHostSummary, name: string) => {
@@ -119,23 +142,37 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
 
   /** With several Hosts and none named, the online one whose summary lists the session. */
   const findSession = async (call: ToolCall, rows: ReadonlyArray<HostLinkRow>, session: string) => {
-    const having = (await summaries(call, rows)).filter(
-      (v) => v.answer.ok && lists(v.answer.value, session)
-    );
+    const views = await summaries(call, rows);
+    const having = views.filter((v) => v.answer.ok && lists(v.answer.value, session));
 
     if (having.length === 1) return having[0]!.row;
 
-    return having.length === 0
-      ? finding(
-          "E-SESSION-UNKNOWN",
-          `No session matches "${session}" on ${names(rows)}`,
-          "Pass a name hosts lists, and host; a prefix needs 6 or more characters."
-        )
-      : finding(
-          "E-AMBIGUOUS",
-          `"${session}" matches sessions on ${having.map((v) => v.name).join(", ")}`,
-          "Pass the full name, and host."
-        );
+    if (having.length > 1)
+      return agent(
+        "E-AMBIGUOUS",
+        `"${session}" matches sessions on ${having.map((v) => v.name).join(", ")}`,
+        "Pass the full name, and host."
+      );
+    const silent = views.filter((v) => !v.answer.ok);
+    const asleep = silent.filter((v) => !v.answer.ok && v.answer.finding.code === "E-HOST-OFFLINE");
+
+    return agent(
+      "E-SESSION-UNKNOWN",
+      [`No session matches "${session}" on ${names(rows)}`, ...silent.map(silence)].join("; "),
+      [
+        "Pass a name hosts lists, and host; a prefix needs 6 or more characters.",
+        ...asleep.map((v) => `If it is on ${v.name}, ask the user to wake it.`),
+      ].join(" ")
+    );
+  };
+
+  /** The Host for a call that names a session: `host`, the only one, or whichever lists it. */
+  const hostFor = async (call: ToolCall, host: string | undefined, session: string) => {
+    const rows = await store.list(call.personId);
+
+    return host === undefined && rows.length > 1
+      ? findSession(call, rows, session)
+      : pickHost(rows, host);
   };
 
   const forward = async (call: ToolCall, row: HostLinkRow, wait: number): Promise<ToolResult> => {
@@ -148,17 +185,22 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
 
     const answer = await calls.call(call.token, row, call.name, call.args, deadline);
 
-    return answer.ok ? fromHost(row.name, answer.value) : failure([answer.finding]);
+    return answer.ok ? fromHost(row.name, answer.value) : failed(answer);
   };
 
   const delegate = async (call: ToolCall): Promise<ToolResult> => {
     const decoded = decodeDelegate(call.args);
 
     if (Result.isFailure(decoded)) return failure([inputFinding(decoded.failure)]);
-    call.facts.requestId = decoded.success.requestId !== undefined;
-    const row = pickHost(await store.list(call.personId), decoded.success.host);
+    const input = decoded.success;
+    call.facts.requestId = input.requestId !== undefined;
 
-    return "hostId" in row ? forward(call, row, 0) : failure([row]);
+    const row =
+      input.session === undefined
+        ? pickHost(await store.list(call.personId), input.host)
+        : await hostFor(call, input.host, input.session);
+
+    return "hostId" in row ? forward(call, row, 0) : failed(row);
   };
 
   const session = async (call: ToolCall): Promise<ToolResult> => {
@@ -167,15 +209,9 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
     if (Result.isFailure(decoded)) return failure([inputFinding(decoded.failure)]);
     const input = decoded.success;
     call.facts.wait = input.wait ?? 0;
-    call.facts.requestId = input.requestId !== undefined;
-    const rows = await store.list(call.personId);
+    const row = await hostFor(call, input.host, input.session);
 
-    const row =
-      input.host === undefined && rows.length > 1
-        ? await findSession(call, rows, input.session)
-        : pickHost(rows, input.host);
-
-    return "hostId" in row ? forward(call, row, input.wait ?? 0) : failure([row]);
+    return "hostId" in row ? forward(call, row, input.wait ?? 0) : failed(row);
   };
 
   /** Runs the named tool; an unknown name is a finding. */

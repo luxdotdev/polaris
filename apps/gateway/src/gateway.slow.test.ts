@@ -70,6 +70,11 @@ test("an MCP SDK client lists the three tools and calls hosts, delegate and sess
 
   const listed = await client.listTools();
   expect(listed.tools.map((t) => t.name)).toEqual(["hosts", "delegate", "session"]);
+  // `session` only reads, so a client need not confirm each `wait` poll; more work is `delegate`'s.
+  expect(listed.tools.map((t) => t.annotations?.readOnlyHint)).toEqual([true, false, true]);
+  expect(listed.tools.map((t) => t.annotations?.openWorldHint)).toEqual([true, true, true]);
+  expect(Object.keys(listed.tools[2]!.inputSchema.properties ?? {})).not.toContain("reply");
+  expect(Object.keys(listed.tools[1]!.inputSchema.properties ?? {})).toContain("session");
   expect(client.getInstructions()).toContain("Call hosts first");
 
   const listedHosts = await client.callTool({ name: "hosts", arguments: {} });
@@ -194,6 +199,7 @@ test("an offline Host fails at once with a fix, and nothing of the call is logge
     "E-HOST-OFFLINE: rpi is offline, or remote agents were turned off there"
   );
   expect(textOf(result)).toContain("Nothing was sent and nothing is queued");
+  expect(textOf(result)).toEndWith('Next: tell the user; call again after they have."}]');
   expect(took).toBeLessThan(1_000);
 
   expect(JSON.stringify(gw.lines)).not.toContain(secret);
@@ -257,6 +263,40 @@ test("a Host that turned the route off is offline, and one that refuses the acco
   });
 
   expect(textOf(bad)).toContain("E-INPUT: wait:");
+  await client.close();
+});
+
+test("a session named without host is found on the Host that lists it, and an offline Host is named", async () => {
+  const ada = await person();
+  const studio = await host();
+  const rpi = await host();
+  await gw.register(ada.registration, studio, "studio");
+  await gw.register(ada.registration, rpi, "rpi");
+  rpi.stop();
+  const client = await gw.client(ada.access);
+
+  const more = await client.callTool({
+    name: "delegate",
+    arguments: { session: SESSION.name, prompt: "Also add a test" },
+  });
+
+  expect(more.structuredContent).toMatchObject({ host: "studio" });
+  expect(studio.received.findLast((r) => r.rpc === "remoteAgent.call")?.input).toEqual({
+    session: SESSION.name,
+    prompt: "Also add a test",
+  });
+
+  const missing = await client.callTool({ name: "session", arguments: { session: "ffff0000" } });
+
+  expect(missing.structuredContent).toEqual({
+    findings: [
+      {
+        code: "E-SESSION-UNKNOWN",
+        message: 'No session matches "ffff0000" on rpi, studio; rpi did not answer (offline)',
+        fix: "Pass a name hosts lists, and host; a prefix needs 6 or more characters. If it is on rpi, ask the user to wake it.",
+      },
+    ],
+  });
   await client.close();
 });
 

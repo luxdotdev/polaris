@@ -11,8 +11,8 @@ A remote agent sees three tools:
 | Tool | What it does |
 | --- | --- |
 | `hosts` | Lists the hosts where you turned remote agents on: whether each is online, its workspaces, harnesses and models, and its agent sessions, the agent's own first. |
-| `delegate` | Starts an agent session in a workspace on one of those hosts, by default on a new worktree, and returns at once. |
-| `session` | Reads an agent session's state, the end of its transcript and what it changed (each file's added and removed lines, then the diff), waits up to 45 seconds for it to stop working, or sends it a new turn. When a long diff is cut, the agent reads one file's changes by naming the file. |
+| `delegate` | Starts an agent session in a workspace on one of those hosts, by default on a new worktree, or sends a new turn to an agent session that the same agent started, and returns at once. |
+| `session` | Reads an agent session's state, the end of its transcript and what it changed (each file's added and removed lines, then the diff), and waits up to 45 seconds for it to stop working. It only reads, so an agent doesn't ask you to confirm each call. When a long diff is cut, the agent reads one file's changes by naming the file. |
 
 A remote agent can read the state and the latest turns of any agent session on the host, not only the ones it started. It can send turns only to the agent sessions that it started itself.
 
@@ -44,8 +44,8 @@ The Polaris Gateway reads what a remote agent sends to your hosts and what it re
 | Row | What it allows | Default |
 | --- | --- | --- |
 | <Ui>Read workspaces and agent sessions</Ui> | `hosts`, and `session` on any agent session of the host. | Always on. Approvals, secrets and settings stay yours. |
-| <Ui>Start agent sessions</Ui> | `delegate`: new agent sessions in this host's workspaces, as you. | On |
-| <Ui>Send turns</Ui> | `session` with a reply, only to agent sessions that the same remote agent started. | On |
+| <Ui>Start agent sessions</Ui> | `delegate` with a workspace: new agent sessions in this host's workspaces, as you. | On |
+| <Ui>Send turns</Ui> | `delegate` with a session: a new turn, only for agent sessions that the same remote agent started. | On |
 | <Ui>Permission mode</Ui> | The permission mode of the agent sessions that remote agents start: <Ui>Host default</Ui>, <Ui>Plan</Ui>, <Ui>Supervised</Ui>, <Ui>Auto edits</Ui>, <Ui>Auto</Ui> or <Ui>Full access</Ui>. | <Ui>Host default</Ui> |
 
 You can change these rows while remote agents are on. A change applies from the agent's next call. A call that the rows do not allow fails with `E-NOT-GRANTED`.
@@ -89,7 +89,7 @@ Executor Cloud signs in without more setup. A local or self-hosted Executor can 
 
 The page where you connect an agent shows the name the agent gives itself, the address it is really served from, your GitHub login and the gateway. Check the address: the name is the agent's own. The page asks once for each agent, and again after you revoke it.
 
-An agent's access lasts 15 minutes at a time, and it renews that access on its own until you revoke it. An agent left unused for 30 days signs in again. Each agent you connect is a separate remote agent: Claude and Executor each see only the sessions they started as their own, and each can reply only to those.
+An agent's access lasts 15 minutes at a time, and it renews that access on its own until you revoke it. An agent left unused for 30 days signs in again. Each agent you connect is a separate remote agent: Claude and Executor each see only the sessions they started as their own, and each can send turns only to those.
 
 ## Revoke an agent or turn remote agents off
 
@@ -152,6 +152,6 @@ Every error names its code and says what to do next. The ones you are most likel
 | `E-NOT-ADMITTED` | The host accepts remote agents from another Polaris account. | Sign the agent in with the account that turned remote agents on. |
 | `E-TOKEN` | The host could not check the agent's sign-in. | Reconnect Polaris in the agent's connector settings. |
 | `E-NOT-GRANTED` | You did not allow this on the host, or the agent session was not started by this agent. | Change what remote agents may do in the host's settings, or send the turn yourself. |
-| `E-NEEDS-USER` | The agent session waits for your approval, which a reply cannot answer. | Answer it in Polaris. |
+| `E-NEEDS-USER` | The agent session waits for your approval, which a new turn cannot answer. | Answer it in Polaris. |
 | `E-FILE-UNCHANGED` | The agent asked for a file the agent session didn't change. | The agent picks one of the files the error lists. |
 | `E-RATE` | The agent made over 60 calls in a minute. | The agent waits 20 seconds and calls again. |

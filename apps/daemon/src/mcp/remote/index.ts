@@ -14,6 +14,7 @@ import {
   SessionToolInput,
 } from "@polaris/protocol";
 import { Effect, Match, Option, Result, Schema } from "effect";
+import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import { delegate } from "./delegate.ts";
 import { type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
 import { fail, outdated, USER_ONLY } from "./results.ts";
@@ -45,15 +46,26 @@ const Input = Schema.Record(Schema.String, Schema.Json);
 
 const decodeInput = Schema.decodeUnknownOption(Input);
 
-const inputError = (message: string) =>
-  fail("E-INPUT", message, "Correct that field and call again.");
+const inputError = (message: string, fix = "Correct that field and call again.") =>
+  fail("E-INPUT", message, fix);
 
 const decodeDelegate = Schema.decodeUnknownResult(DelegateInput);
 
 const decodeSession = Schema.decodeUnknownResult(SessionToolInput);
 
+/** `session` once took `reply`; that is now `delegate {session, prompt}`. */
+const replyMoved = (object: typeof Input.Type) =>
+  inputError(
+    "session reads only; reply is not an input",
+    `Send more work with delegate {session: ${JSON.stringify(object["session"] ?? "…")}, prompt: "…"}.`
+  );
+
 const parsed = <T>(
-  decode: (input: typeof Input.Type) => Result.Result<T, Schema.SchemaError>,
+  tool: string,
+  decode: (
+    input: typeof Input.Type,
+    options: typeof inputDecodeOptions
+  ) => Result.Result<T, Schema.SchemaError>,
   input: typeof Schema.Json.Type
 ) => {
   const object = Option.getOrNull(decodeInput(input));
@@ -63,14 +75,17 @@ const parsed = <T>(
 
   if (identity !== undefined)
     return { error: inputError(`${identity} is not an input: the Host decides it`) } as const;
+
+  if (tool === "session" && "reply" in object) return { error: replyMoved(object) } as const;
   // The gateway resolved `host`; this Host ignores it.
   const { host: _host, ...rest } = object;
-  const decoded = decode(rest);
+  const decoded = decode(rest, inputDecodeOptions);
 
-  if (Result.isFailure(decoded))
-    return {
-      error: inputError(decoded.failure.message.split("\n")[0] ?? "invalid input"),
-    } as const;
+  if (Result.isFailure(decoded)) {
+    const refusal = describeInputError(tool, decoded.failure, rest);
+
+    return { error: inputError(refusal.message, refusal.fix) } as const;
+  }
 
   return { value: decoded.success } as const;
 };
@@ -88,27 +103,26 @@ export const remoteCall = (
         fail(
           "E-NOT-GRANTED",
           `${tool} is not available to remote agents on ${caller.config.hostName}`,
-          `${USER_ONLY} Ask the user to do it in Polaris.`
+          `${USER_ONLY} Ask the user to do it in Polaris.`,
+          null,
+          "user"
         )
       );
 
     return Match.value(tool).pipe(
       Match.when("delegate", () => {
-        const decoded = parsed(decodeDelegate, input);
+        const decoded = parsed("delegate", decodeDelegate, input);
 
         return "error" in decoded
           ? Effect.succeed(decoded.error)
           : delegate(ports, caller, decoded.value, input);
       }),
       Match.when("session", () => {
-        const decoded = parsed(decodeSession, input);
+        const decoded = parsed("session", decodeSession, input);
 
-        if ("error" in decoded) return Effect.succeed(decoded.error);
-
-        if (decoded.value.requestId !== undefined && decoded.value.reply === undefined)
-          return Effect.succeed(inputError("requestId is only taken with reply"));
-
-        return sessionTool(ports, caller, decoded.value, input);
+        return "error" in decoded
+          ? Effect.succeed(decoded.error)
+          : sessionTool(ports, caller, decoded.value);
       }),
       Match.orElse(() => Effect.succeed(outdated(caller.config.hostName, ports.version, tool)))
     );
