@@ -5,7 +5,7 @@
 import { Effect, Option, Schema } from "effect";
 import { loopbackRequest } from "../../transport/loopbackHttp.ts";
 import type { SimulatorSession, ToolResult } from "./session.ts";
-import type { SimulatorTool } from "./tools.ts";
+import { SIMULATOR_INSTRUCTIONS, type SimulatorTool } from "./tools.ts";
 
 const Message = Schema.Struct({
   jsonrpc: Schema.Literal("2.0"),
@@ -41,7 +41,7 @@ interface ListedTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: SimulatorTool["inputSchema"];
-  readonly annotations: { readonly readOnlyHint: boolean };
+  readonly annotations: SimulatorTool["annotations"];
 }
 
 const TOKEN = /^\/simulator-mcp\/([a-f0-9]{64})$/;
@@ -70,6 +70,7 @@ export const responseFor = async (
       protocolVersion: VERSIONS.includes(asked) ? asked : PROTOCOL_VERSION,
       capabilities: { tools: {} },
       serverInfo: { name: "polaris_simulator", version: "1" },
+      instructions: SIMULATOR_INSTRUCTIONS,
     });
   }
 
@@ -81,7 +82,7 @@ export const responseFor = async (
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: { readOnlyHint: tool.readOnly },
+        annotations: tool.annotations,
       })),
     });
 

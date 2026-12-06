@@ -10,16 +10,9 @@ import { join } from "node:path";
 import { Effect, Exit, Match, Schema, Scope } from "effect";
 import type { SimulatorActivity } from "./activity.ts";
 import { type AgentDeviceRun, jsonOutcome, type Outcome, textOutcome } from "./agentDevice.ts";
-import {
-  describeDevice,
-  DeviceList,
-  LABEL,
-  NONE_LISTED,
-  OPEN_SLOW,
-  type Platform,
-  platformOf,
-  selectorOf,
-} from "./platforms.ts";
+import { listDevices, onlyBooted } from "./devices.ts";
+import { capped, FIX, fixFor, withFix } from "./errors.ts";
+import { OPEN_SLOW, type Platform, platformOf, selectorOf } from "./platforms.ts";
 
 export type ToolContent =
   | { readonly type: "text"; readonly text: string }
@@ -54,13 +47,35 @@ export const failure = (body: string): ToolResult => ({
 /** A list's target: it names no device. */
 const NO_TARGET: Target = { platform: "ios", id: "" };
 
-const NO_SIMULATOR =
-  "No Simulator is open in this session yet: call simulator_list, then simulator_open with an id.";
+const NO_SIMULATOR = withFix(
+  "No Simulator is open in this session yet.",
+  "Fix: call simulator_open; without an id it opens the booted device, or lists the ids to choose from."
+);
 
-const stillRunning = (label: string, note: string) =>
+/** A call still running from before: `tool` names the call that waits for it. */
+const stillRunning = (earlier: Pending, asked: string) =>
   text(
-    `${label} is still running and carries on in the background. ${note} Call the same tool again to wait for it.`
+    [
+      `${earlier.label} is still running and carries on in the background.`,
+      earlier.note,
+      `Call ${earlier.tool} again to wait for it${asked === earlier.tool ? "." : `, then call ${asked}.`}`,
+    ]
+      .filter((part) => part !== "")
+      .join(" ")
   );
+
+/** `result` with an earlier call's failure said first, so it isn't lost. */
+const after = (earlier: Pending, failed: ToolResult, result: ToolResult): ToolResult => {
+  const said = failed.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+
+  return {
+    ...result,
+    content: [
+      { type: "text", text: `The earlier ${earlier.tool} failed: ${said.join("\n")}` },
+      ...result.content,
+    ],
+  };
+};
 
 /** How long a call waits before answering that it carries on in the background. */
 const SOFT_WAIT_MS = 45_000;
@@ -113,8 +128,21 @@ const settledWithin = async <A>(promise: Promise<A>, ms: number): Promise<A | "p
   }
 };
 
+/** agent-device's failure in its own words, with the fix for its class. */
+const failed = (message: string, deviceFix?: string) =>
+  failure(withFix(message, fixFor(message, deviceFix)));
+
 const unwrap = <A>(outcome: Outcome<A>, onOk: (data: A) => ToolResult): ToolResult =>
-  outcome.ok ? onOk(outcome.data) : failure(outcome.message);
+  outcome.ok ? onOk(outcome.data) : failed(outcome.message);
+
+const SNAPSHOT_CUT = "Scroll or open a narrower screen, then snapshot again.";
+
+const OUTPUT_CUT = "Call simulator_snapshot for the screen's tree.";
+
+/** Why a call has no device to act on. */
+interface Refused {
+  readonly error: string;
+}
 
 /** One device: an iOS Simulator by UDID, or an Android Emulator by serial or AVD name. */
 export interface Target {
@@ -128,7 +156,7 @@ export interface Step {
   /** "Opening the Simulator", for a call that outlasts the wait. */
   readonly label: string;
   readonly note?: string;
-  /** An open names its Simulator; a list needs none; the rest act on the session's. */
+  /** An open names its Simulator or picks one; a list needs none; the rest act on the session's. */
   readonly target: "chosen" | "current" | "none";
   readonly work: (
     run: AgentDeviceRun,
@@ -173,11 +201,31 @@ export const simulatorSession = (deps: SessionDeps) => {
     return () => Effect.runPromise(Scope.close(scope, Exit.void));
   };
 
-  const targetOf = async (step: Step, chosen: Target | undefined): Promise<Target | null> =>
+  /** The session's device, else the shown one, else the only booted one. */
+  const choose = async (): Promise<Target | Refused> => {
+    const known = current ?? (await shown());
+
+    if (known !== null) return known;
+    let run: AgentDeviceRun;
+
+    try {
+      run = await deps.agentDevice();
+    } catch (error) {
+      return {
+        error: withFix(error instanceof Error ? error.message : String(error), FIX.install),
+      };
+    }
+
+    used = true;
+
+    return onlyBooted(run, deps);
+  };
+
+  const targetOf = async (step: Step, chosen: Target | undefined): Promise<Target | Refused> =>
     Match.value(step.target).pipe(
       Match.when("none", () => Promise.resolve(NO_TARGET)),
-      Match.when("chosen", () => Promise.resolve(chosen ?? null)),
-      Match.when("current", async () => current ?? (await shown())),
+      Match.when("chosen", () => (chosen === undefined ? choose() : Promise.resolve(chosen))),
+      Match.when("current", async () => current ?? (await shown()) ?? { error: NO_SIMULATOR }),
       Match.exhaustive
     );
 
@@ -187,7 +235,7 @@ export const simulatorSession = (deps: SessionDeps) => {
     try {
       run = await deps.agentDevice();
     } catch (error) {
-      return failure(error instanceof Error ? error.message : String(error));
+      return failure(withFix(error instanceof Error ? error.message : String(error), FIX.install));
     }
 
     used = true;
@@ -196,31 +244,41 @@ export const simulatorSession = (deps: SessionDeps) => {
     try {
       return await step.work(run, { ...target, argv: argvOf(target) });
     } catch (error) {
-      return failure(`agent-device didn't run: ${String(error)}`);
+      return failure(withFix(`agent-device didn't run: ${String(error)}`, FIX.start));
     } finally {
       await release();
     }
   };
 
-  /** Waits for a call still running from before; its result answers the same tool. */
-  const joinPending = async (step: Step): Promise<ToolResult | null> => {
-    if (pending === null) return null;
+  /**
+   * Waits for a call still running from before: its result answers the same tool; another
+   * tool runs once it ends, told first if it failed.
+   */
+  const joinPending = async (
+    step: Step
+  ): Promise<
+    { readonly answer: ToolResult } | { readonly carry: (r: ToolResult) => ToolResult }
+  > => {
+    const none = { carry: (result: ToolResult) => result };
+
+    if (pending === null) return none;
     const earlier = pending;
     const settled = await settledWithin(earlier.done, softWaitMs);
 
-    if (settled === "pending") return stillRunning(earlier.label, earlier.note);
+    if (settled === "pending") return { answer: stillRunning(earlier, step.tool) };
     pending = null;
 
-    return earlier.tool === step.tool ? settled : null;
+    if (earlier.tool === step.tool) return { answer: settled };
+
+    return settled.isError === true
+      ? { carry: (result: ToolResult) => after(earlier, settled, result) }
+      : none;
   };
 
-  const call = async (step: Step, chosen?: Target): Promise<ToolResult> => {
-    const joined = await joinPending(step);
-
-    if (joined !== null) return joined;
+  const start = async (step: Step, chosen?: Target): Promise<ToolResult> => {
     const target = await targetOf(step, chosen);
 
-    if (target === null) return failure(NO_SIMULATOR);
+    if ("error" in target) return failure(target.error);
     const blocked = step.target === "none" ? null : await deps.blocker(target.platform);
 
     if (blocked !== null) return failure(blocked);
@@ -228,10 +286,15 @@ export const simulatorSession = (deps: SessionDeps) => {
     const settled = await settledWithin(done, softWaitMs);
 
     if (settled !== "pending") return settled;
-    const note = step.note ?? "";
-    pending = { tool: step.tool, label: step.label, note, done };
+    pending = { tool: step.tool, label: step.label, note: step.note ?? "", done };
 
-    return stillRunning(step.label, note);
+    return stillRunning(pending, step.tool);
+  };
+
+  const call = async (step: Step, chosen?: Target): Promise<ToolResult> => {
+    const joined = await joinPending(step);
+
+    return "answer" in joined ? joined.answer : joined.carry(await start(step, chosen));
   };
 
   const opened = async (target: Target, bootOccurred: boolean) => {
@@ -240,12 +303,17 @@ export const simulatorSession = (deps: SessionDeps) => {
     current = { platform: target.platform, id: target.id };
   };
 
-  const open = (id: string, app: string | undefined, platform = platformOf(id)) =>
+  /** Opens `id`, or with none the session's, shown or only booted device. */
+  const open = async (id: string | undefined, app: string | undefined) =>
     call(
       {
         tool: "simulator_open",
         label: "Opening the Simulator",
-        note: OPEN_SLOW[platform],
+        note: OPEN_SLOW[
+          id === undefined
+            ? (current?.platform ?? (await deps.platforms())[0] ?? "ios")
+            : platformOf(id)
+        ],
         target: "chosen",
         work: async (run, target) => {
           const result = await run(
@@ -264,7 +332,7 @@ export const simulatorSession = (deps: SessionDeps) => {
 
           const outcome = jsonOutcome(result, OpenData);
 
-          if (!outcome.ok) return failure(outcome.message);
+          if (!outcome.ok) return failed(outcome.message, FIX.openId);
           await opened(target, outcome.data.selection?.bootOccurred === true);
 
           return text(
@@ -272,27 +340,38 @@ export const simulatorSession = (deps: SessionDeps) => {
           );
         },
       },
-      { platform, id }
+      id === undefined ? undefined : { platform: platformOf(id), id }
     );
 
-  /** A plain command on the session's Simulator, answered with what agent-device printed. */
+  /**
+   * A plain command on the session's Simulator, answered with what agent-device printed, cut to
+   * the budget: a snapshot's cut says to narrow the screen.
+   */
   const plain = (
     tool: string,
     label: string,
     command: ReadonlyArray<string>,
     values: ReadonlyArray<string> = [],
     timeoutMs = 90_000,
-    after?: () => void
+    then?: () => void
   ) =>
     call({
       tool,
       label,
       target: "current",
-      work: async (run, target) => {
-        const outcome = textOutcome(await run(target.argv(command, values), { timeoutMs }));
-        after?.();
+      work: async (agentDevice, target) => {
+        const outcome = textOutcome(await agentDevice(target.argv(command, values), { timeoutMs }));
+        then?.();
 
-        return unwrap(outcome, (out) => text(out === "" ? "Done." : out));
+        return unwrap(outcome, (out) => {
+          if (out === "") return text("Done.");
+
+          return text(
+            tool === "simulator_snapshot"
+              ? capped(out, "the tree", SNAPSHOT_CUT)
+              : capped(out, "agent-device's output", OUTPUT_CUT)
+          );
+        });
       },
     });
 
@@ -310,7 +389,7 @@ export const simulatorSession = (deps: SessionDeps) => {
             Schema.Unknown
           );
 
-          if (!outcome.ok) return failure(outcome.message);
+          if (!outcome.ok) return failed(outcome.message);
           const data = (await readFile(path)).toString("base64");
 
           return { content: [{ type: "image", data, mimeType: "image/png" }] };
@@ -320,36 +399,19 @@ export const simulatorSession = (deps: SessionDeps) => {
       },
     });
 
-  /** Each platform's devices, or why it can't run them yet. */
-  const listOne = async (run: AgentDeviceRun, platform: Platform): Promise<string> => {
-    const blocked = await deps.blocker(platform);
-
-    if (blocked !== null) return `${LABEL[platform]}: ${blocked}`;
-
-    const outcome = jsonOutcome(
-      await run(["devices", "--platform", platform, "--json"], { timeoutMs: 60_000 }),
-      DeviceList
-    );
-
-    if (!outcome.ok) return `${LABEL[platform]}: ${outcome.message}`;
-    const { devices } = outcome.data;
-
-    return devices.length === 0
-      ? NONE_LISTED[platform]
-      : devices.map((device) => describeDevice(platform, device)).join("\n");
-  };
-
   const list = () =>
     call({
       tool: "simulator_list",
       label: "Listing the Simulators",
       target: "none",
-      work: async (run) => {
-        const platforms = await deps.platforms();
-        const sections = await Promise.all(platforms.map((platform) => listOne(run, platform)));
-
-        return text(sections.join("\n\n"));
-      },
+      work: async (agentDevice) =>
+        text(
+          capped(
+            await listDevices(agentDevice, deps),
+            "the list",
+            "Open a device by an id shown above."
+          )
+        ),
     });
 
   return {
