@@ -23,6 +23,7 @@ import {
   navigatorHandlesQuestion,
 } from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
+import { finalAccepted } from "../constellation/final.ts";
 import { plan } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
@@ -96,7 +97,7 @@ export const constellationTransition = (
 /** A closed Constellation's refusal names it and points its Lead at the next one. */
 const refuseLifecycle = (d: GraphDecision, input: LifecycleInput) => {
   const { name, state } = d.record.graph;
-  const start = "start a new Constellation with plan start { name, workspaceId }";
+  const start = "start a new Constellation with plan start { name }";
 
   if (state === "archived")
     d.reject(
@@ -243,6 +244,24 @@ const cancelHandover = (d: GraphDecision) => {
     );
 };
 
+const complete = (d: GraphDecision) => {
+  lifecycle(d, { type: "Complete" });
+  cancelHandover(d);
+};
+
+/** What every accepted command implies: Loop Rounds, Gate promotion, and the final Task's end. */
+const settle = (d: GraphDecision) => {
+  advanceLoops(d);
+  promote(d);
+
+  // Accepting the final Task ends the Constellation as set_state Complete does (ENG-1226).
+  if (
+    finalAccepted(d) &&
+    constellationTransition(d.record.graph.state, { type: "Complete" }) !== null
+  )
+    complete(d);
+};
+
 const setState = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { _tag: "SetState" }>
@@ -250,10 +269,7 @@ const setState = (
   SetConstellationStateAction.match(command.action, {
     Pause: () => lifecycle(d, { type: "Pause" }),
     Resume: () => lifecycle(d, { type: "Resume" }),
-    Complete: () => {
-      lifecycle(d, { type: "Complete" });
-      cancelHandover(d);
-    },
+    Complete: () => complete(d),
     Archive: () => {
       lifecycle(d, { type: "Archive" });
       cancelHandover(d);
@@ -484,8 +500,7 @@ export const decideConstellation = (
     });
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
-  advanceLoops(d);
-  promote(d);
+  settle(d);
 
   const resources = Predicate.isTagged(command, "Plan")
     ? command.resources.map((resource) => DomainEvent.cases.ResourceDeclared.make({ resource }))

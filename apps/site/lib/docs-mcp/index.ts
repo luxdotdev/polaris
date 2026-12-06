@@ -7,8 +7,8 @@ import {
   ErrorCode,
 } from "@modelcontextprotocol/sdk/types.js";
 import { type DocsBundle } from "@polaris/docs";
-import { answerDocs, DocsInput, docsDescription } from "@polaris/docs/tool";
-import { Option, Schema } from "effect";
+import { answerDocs, DocsInput, docsSiteDescription } from "@polaris/docs/tool";
+import { Result, Schema } from "effect";
 import { DocsVersionError } from "./versions";
 
 const Input = Schema.Struct({
@@ -19,6 +19,38 @@ const Input = Schema.Struct({
         'Docs version: omit or use "latest" for this site build; use a minor line such as "0.11" for its latest released patch.',
     })
   ),
+});
+
+const decodeInput = Schema.decodeUnknownResult(Input);
+
+const KEY = /^ {2}at \["([^"]{1,40})"\]$/;
+
+/** `question: Expected string; qustion: not an input`: each failing field, from Effect's message lines. */
+export function inputProblems(message: string): string {
+  const lines = message.split("\n");
+  const problems: Array<string> = [];
+
+  for (const [index, line] of lines.entries()) {
+    if (KEY.test(line)) continue;
+    const field = KEY.exec(lines[index + 1] ?? "")?.[1];
+
+    const problem =
+      line === "Expected no excess property"
+        ? "not an input (the inputs are question, page and version)"
+        : line;
+
+    problems.push(field === undefined ? `input: ${problem}` : `${field}: ${problem}`);
+  }
+
+  return problems.join("; ");
+}
+
+const findingResult = (finding: { code: string; message: string; fix: string }) => ({
+  content: [
+    { type: "text" as const, text: `${finding.code}: ${finding.message}\nFix: ${finding.fix}` },
+  ],
+  isError: true,
+  structuredContent: { findings: [finding] },
 });
 
 async function callDocs(
@@ -47,15 +79,7 @@ async function callDocs(
             "Retry shortly."
           );
 
-    const finding = { code: failure.code, message: failure.message, fix: failure.fix };
-
-    return {
-      content: [
-        { type: "text" as const, text: `${finding.code}: ${finding.message}\nFix: ${finding.fix}` },
-      ],
-      isError: true,
-      structuredContent: { findings: [finding] },
-    };
+    return findingResult({ code: failure.code, message: failure.message, fix: failure.fix });
   }
 }
 
@@ -79,7 +103,7 @@ export function createDocsHandler(resolve: (version?: string) => Promise<DocsBun
       tools: [
         {
           name: "docs",
-          description: `${docsDescription} This server can fetch older release docs with version.`,
+          description: `${docsSiteDescription} This server can fetch older release docs with version.`,
           inputSchema: { ...Schema.toJsonSchemaDocument(Input).schema, type: "object" },
           annotations: { readOnlyHint: true, openWorldHint: true },
         },
@@ -92,12 +116,19 @@ export function createDocsHandler(resolve: (version?: string) => Promise<DocsBun
           "Unknown tool. Fix: call tools/list and use docs."
         );
 
-      const parsed = Schema.decodeUnknownOption(Input)(call.params.arguments ?? {});
+      const parsed = decodeInput(call.params.arguments ?? {}, {
+        errors: "all",
+        onExcessProperty: "error",
+      });
 
-      return callDocs(
-        resolve,
-        Option.getOrElse(parsed, () => ({}))
-      );
+      if (Result.isFailure(parsed))
+        return findingResult({
+          code: "E-DOCS-INPUT",
+          message: `Invalid input: ${inputProblems(parsed.failure.message)}.`,
+          fix: 'Send question or page as text, exactly one, and version as text such as "0.11", e.g. {question: "How do I use Polaris?"}.',
+        });
+
+      return callDocs(resolve, parsed.success);
     });
 
     const transport = new WebStandardStreamableHTTPServerTransport({

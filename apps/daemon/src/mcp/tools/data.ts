@@ -15,25 +15,39 @@ import { text } from "./session.ts";
 import { RequestId as RetryKey } from "./idempotency.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
 
+const SOURCE = "A data source's name, as data_sources lists it.";
+
+const PARAMS = "Values bound to the statement's placeholders, in order.";
+
 const DescribeInput = Schema.Struct({
-  source: DescribeData.payloadSchema.fields.source,
-  table: DescribeData.payloadSchema.fields.table,
-  sample: DescribeData.payloadSchema.fields.sample,
+  source: DescribeData.payloadSchema.fields.source.annotate({ description: SOURCE }),
+  table: DescribeData.payloadSchema.fields.table.annotate({
+    description: "One table to describe; default every schema and its tables.",
+  }),
+  sample: DescribeData.payloadSchema.fields.sample.annotate({
+    description: "Rows of the table to show: 0 to 20, default none.",
+  }),
 });
 
 const QueryInput = Schema.Struct({
-  source: QueryData.payloadSchema.fields.source,
-  sql: QueryData.payloadSchema.fields.sql,
-  params: QueryData.payloadSchema.fields.params,
-  limit: QueryData.payloadSchema.fields.limit,
+  source: QueryData.payloadSchema.fields.source.annotate({ description: SOURCE }),
+  sql: QueryData.payloadSchema.fields.sql.annotate({ description: "One read-only SQL statement." }),
+  params: QueryData.payloadSchema.fields.params.annotate({ description: PARAMS }),
+  limit: QueryData.payloadSchema.fields.limit.annotate({
+    description: "Most rows to return: 1 to 200, default 200.",
+  }),
 });
 
 const ExecuteInput = Schema.Struct({
   requestId: Schema.optionalKey(RetryKey),
-  source: ExecuteDataInput.fields.source,
-  sql: ExecuteDataInput.fields.sql,
-  params: ExecuteDataInput.fields.params,
-  reason: ExecuteDataInput.fields.reason,
+  source: ExecuteDataInput.fields.source.annotate({ description: SOURCE }),
+  sql: ExecuteDataInput.fields.sql.annotate({
+    description: "One SQL write: previewed, then committed only once the user approves.",
+  }),
+  params: ExecuteDataInput.fields.params.annotate({ description: PARAMS }),
+  reason: ExecuteDataInput.fields.reason.annotate({
+    description: "Why the write is needed, shown to the user with the approval.",
+  }),
 });
 
 const failure = (code: string, message: string, fix: string): McpToolResult => ({

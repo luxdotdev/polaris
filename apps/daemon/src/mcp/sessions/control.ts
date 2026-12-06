@@ -86,6 +86,21 @@ export const sessionStartCommand = (
   });
 };
 
+/** A start's session id from its command id, so a retried start names the session it started. */
+const startedSessionId = (commandId: CommandId) => {
+  const hex = new Bun.CryptoHasher("sha256").update(commandId).digest("hex");
+
+  return SessionId.make(
+    `session_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+  );
+};
+
+/** What a retry answers when its command already has a receipt: nothing acts again. */
+const alreadyDone = (input: SessionControlInput, commandId: CommandId) =>
+  input.verb === "start"
+    ? `Session ${input.sessionId ?? startedSessionId(commandId)} was already started by this request; nothing new started.`
+    : `Session ${input.sessionId}: ${input.verb} was already accepted for this request; nothing was sent again.`;
+
 export const sessionControl =
   (
     store: EventStore["Service"],
@@ -93,9 +108,18 @@ export const sessionControl =
     defaults: SessionDefaultsFor = safeSessionDefaults,
     probe: CheckoutProbe = gitCheckout
   ) =>
-  (caller: SessionId, input: SessionControlInput) =>
+  (
+    caller: SessionId,
+    input: SessionControlInput,
+    /** The call's id: a retry passes the same one, and the store's receipt keeps it from acting twice. */
+    commandId: CommandId = CommandId.make(crypto.randomUUID())
+  ) =>
     Effect.gen(function* () {
-      const commandId = CommandId.make(crypto.randomUUID());
+      const done = yield* store
+        .hasCommandReceipt(commandId)
+        .pipe(Effect.orElseSucceed(() => false));
+
+      if (done) return alreadyDone(input, commandId);
       const model = yield* store.model;
       const record = model.sessions.get(caller);
 
@@ -123,7 +147,10 @@ export const sessionControl =
       let start: PreparedStart | undefined;
 
       if (input.verb === "start") {
-        start = yield* prepareStart(store, engine, probe, defaults, caller, record.session, input);
+        start = yield* prepareStart(store, engine, probe, defaults, caller, record.session, {
+          ...input,
+          sessionId: input.sessionId ?? startedSessionId(commandId),
+        });
         command = start.command;
       } else if (input.verb === "send")
         command = Command.cases.SendTurn.make({

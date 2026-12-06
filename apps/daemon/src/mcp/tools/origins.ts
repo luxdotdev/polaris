@@ -2,16 +2,28 @@
 import type { SessionId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { OriginsOutcome, type OriginsQuery, type SessionTools } from "../sessions/index.ts";
-import { rejection, type BoundTool } from "./shared.ts";
+import { READ_ONLY, rejection, type BoundTool } from "./shared.ts";
 import { sessionTool, text } from "./session.ts";
 
 const DESCRIPTION =
   'Find out why code was written: the Agent Sessions on this Host whose Turns wrote these lines or this commit, with each Turn\'s prompt and final reply. Reach for it before changing code you don\'t understand, or when a line looks odd and you want the request behind it. Give path (relative to your checkout) with lines like "10-24" (default: the whole file), or commit (a sha). It answers each line\'s git commit (or "not committed") and every session and Turn that wrote them; open a Turn in full with read_history and its turn id. Lines a person wrote, or a session on another Host, have no Origin.';
 
 const Input = Schema.Struct({
-  path: Schema.optionalKey(Schema.NonEmptyString),
-  lines: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\s*\d+\s*(?:-\s*\d+\s*)?$/))),
-  commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{4,64}$/i))),
+  path: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description: "A file in this checkout, relative to its root.",
+    })
+  ),
+  lines: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^\s*\d+\s*(?:-\s*\d+\s*)?$/)).annotate({
+      description: "A line or range in path, such as 42 or 40-60.",
+    })
+  ),
+  commit: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[0-9a-f]{4,64}$/i)).annotate({
+      description: "A commit sha or prefix of at least 4 hex characters.",
+    })
+  ),
 });
 
 const badInput = rejection(
@@ -89,5 +101,5 @@ export const originsTool = (caller: SessionId, sessions: SessionTools): BoundToo
       );
     })
   ),
-  annotations: { readOnlyHint: true },
+  annotations: READ_ONLY,
 });

@@ -14,6 +14,7 @@ export const taskData = (task: TaskDefinition) => ({
   inspect: task.inspect,
   loop: task.loop,
   sweep: task.sweep,
+  final: task.final,
 });
 
 /** A declared Task's own fields: its definition and the Round a fix Task belongs to. */
@@ -36,6 +37,7 @@ export const patchedTaskData = (task: Task, patch: TaskPatch) => {
     parent: patch.parent === undefined ? current.parent : patch.parent,
     inspect: patch.inspect === undefined ? current.inspect : patch.inspect,
     loop: patch.loop === undefined ? current.loop : patch.loop,
+    final: patch.final ?? current.final,
   };
 };
 

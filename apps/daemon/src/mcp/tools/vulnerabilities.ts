@@ -37,6 +37,7 @@ import {
   errorResult,
   inputRejection,
   jsonSchema,
+  READ_ONLY,
   rejection,
   requestIdRejection,
   withRequestId,
@@ -600,7 +601,7 @@ const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
       })
     )
   ),
-  annotations: { readOnlyHint: true },
+  annotations: READ_ONLY,
 });
 
 /** Every binding: any Agent Session may sweep, record, fix and read its Workspace's Vulnerabilities. */

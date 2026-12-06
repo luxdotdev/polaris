@@ -1,20 +1,16 @@
 /**
  * `session` (apps/gateway/README.md): reads any Agent Session of this Host, its state, what it
- * changed and the tail of its transcript; with `file`, one changed file's diff; with `reply`,
- * first sends a Turn to a session this Remote Agent started; with `wait`, holds until it stops
- * working, woken by its own commits.
+ * changed and the tail of its transcript; with `file`, one changed file's diff; with `wait`,
+ * holds until it stops working, woken by its own commits. It never acts.
  */
 import {
-  Actor,
   type AgentSession,
-  Command,
-  CommandId,
   REMOTE_TOOL_TEXT_MAX,
   type RemoteSessionRef,
   type SessionToolInput,
   type TurnItem,
 } from "@polaris/protocol";
-import { Effect, Match, Predicate, Result, type Schema, Stream } from "effect";
+import { Effect, Match, Predicate, Stream } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { type TranscriptTurn, transcriptText } from "../sessions/transcript.ts";
 import {
@@ -25,7 +21,6 @@ import {
   sessionChanges,
 } from "./changes.ts";
 import {
-  callerKey,
   type RemoteCaller,
   type RemotePorts,
   sessionName,
@@ -88,14 +83,24 @@ interface Lines {
   readonly next: string;
 }
 
+/** The Next line for a session the caller may not send work to. */
+export const NOT_YOURS = "Only the user can give it more work; or delegate a new session.";
+
+/** Whether `delegate {session}` would send this caller's Turn, Grant and Starter allowing. */
+export const maySend = (caller: RemoteCaller, session: AgentSession) =>
+  caller.config.grant.includes("turn") && startedBy(session.starter, caller.agent);
+
 const linesFor = (
   session: AgentSession,
   label: string,
   pendingTitle: string | null,
   waited: number,
-  at: number
-): Lines =>
-  Match.value(session.state).pipe(
+  at: number,
+  canSend: boolean
+): Lines => {
+  const send = `delegate {session: "${sessionName(session)}", prompt: "…"}`;
+
+  return Match.value(session.state).pipe(
     Match.whenOr("starting", "working", () => ({
       first: `${label} is still Working${waited > 0 ? ` after ${waited} s` : ""}.`,
       next: `session {session: "${sessionName(session)}", wait: 45} holds until it finishes or needs the user.`,
@@ -106,11 +111,13 @@ const linesFor = (
     })),
     Match.when("idle", () => ({
       first: `${label} is Idle: it finished ${ago(session.updatedAt, at)} ago.`,
-      next: `session {session: "${sessionName(session)}", reply: "…"} sends it more work.`,
+      next: canSend ? `${send} sends it more work.` : NOT_YOURS,
     })),
     Match.when("failed", () => ({
       first: `${label} Failed.`,
-      next: "Tell the user; a reply retries with new instructions.",
+      next: canSend
+        ? `Tell the user; ${send} retries with new instructions.`
+        : `Tell the user. ${NOT_YOURS}`,
     })),
     Match.when("limited", () => ({
       first: `${label} is at a usage limit${session.limitResetsAt == null ? "" : ` until ${session.limitResetsAt}`}.`,
@@ -121,8 +128,8 @@ const linesFor = (
       next: "Only the user can bring it back.",
     })),
     Match.when("dormant", () => ({
-      first: `${label} is Dormant (idle ${ago(session.updatedAt, at)}); a reply wakes it.`,
-      next: `session {session: "${sessionName(session)}", reply: "…"} wakes it with more work.`,
+      first: `${label} is Dormant (idle ${ago(session.updatedAt, at)})${canSend ? "; more work wakes it" : ""}.`,
+      next: canSend ? `${send} wakes it with more work.` : NOT_YOURS,
     })),
     Match.when("archived", () => ({
       first: `${label} is archived.`,
@@ -130,6 +137,7 @@ const linesFor = (
     })),
     Match.exhaustive
   );
+};
 
 /** Holds until the session is no longer Starting or Working, or `seconds` pass. */
 const waitFor = (ports: RemotePorts, session: AgentSession, seconds: number) =>
@@ -247,53 +255,10 @@ const fileResult = (
   );
 };
 
-const replyRefusal = (caller: RemoteCaller, session: AgentSession, label: string, host: string) => {
-  if (!caller.config.grant.includes("turn"))
-    return fail(
-      "E-NOT-GRANTED",
-      `Remote agents may not send turns on ${host}`,
-      "The user changes what remote agents may do in Settings › Remote Access."
-    );
-
-  // A reply to another's session would raise an Approval (ENG-1192); until then it is refused.
-  if (!startedBy(session.starter, caller.agent))
-    return fail(
-      "E-NOT-GRANTED",
-      `${sessionName(session)} was not started by you; only the user can send it a turn`,
-      "Delegate a new session, or ask the user to send it."
-    );
-
-  return Match.value(session.state).pipe(
-    Match.whenOr("archived", "in-terminal", (state) =>
-      fail(
-        "E-SESSION-CLOSED",
-        `${label} is ${state === "archived" ? "archived" : "open in the user's terminal"}`,
-        "Delegate new work instead."
-      )
-    ),
-    Match.when("needs-you", () =>
-      fail(
-        "E-NEEDS-USER",
-        `${sessionName(session)} is waiting for the user's approval; a reply cannot answer it`,
-        "Tell the user to answer in Polaris, then call again."
-      )
-    ),
-    Match.whenOr("starting", "working", () =>
-      fail(
-        "E-SESSION-BUSY",
-        `${sessionName(session)} is Working; a reply would interrupt nothing and was not sent`,
-        "Call session with wait: 45, then reply once it is Idle."
-      )
-    ),
-    Match.orElse(() => null)
-  );
-};
-
 export const sessionTool = Effect.fn("remote.session")(function* (
   ports: RemotePorts,
   caller: RemoteCaller,
-  input: SessionToolInput,
-  raw: typeof Schema.Json.Type
+  input: SessionToolInput
 ) {
   const host = caller.config.hostName;
   const model = yield* ports.store.model;
@@ -318,47 +283,14 @@ export const sessionTool = Effect.fn("remote.session")(function* (
   const workspaceOf = (session: AgentSession) =>
     model.workspaces.get(session.workspaceId)?.name ?? "";
 
-  if (input.reply !== undefined) {
-    const refusal = replyRefusal(caller, found, label, host);
-
-    if (refusal !== null) return refusal;
-    const call = ports.idempotency.begin(callerKey(caller), "session", input.requestId, raw);
-
-    const sent = yield* ports
-      .dispatch({
-        commandId: CommandId.make(call.id),
-        command: Command.cases.SendTurn.make({
-          sessionId: found.id,
-          prompt: input.reply,
-          attachments: [],
-        }),
-        deviceLabel: caller.agent.name,
-        actor: Actor.cases.RemoteAgent.make({
-          clientId: caller.agent.clientId,
-          name: caller.agent.name,
-        }),
-      })
-      .pipe(Effect.result);
-
-    if (Result.isFailure(sent)) {
-      call.rejected();
-
-      return fail(
-        "E-REPLY",
-        `${label} did not take the reply: ${sent.failure.message}`,
-        "Call session to see its state, then try again.",
-        sessionRef(found, workspaceOf(found), caller.agent)
-      );
-    }
-  }
-
   const wait = input.wait ?? 0;
 
   if (wait > 0) yield* waitFor(ports, found, wait);
   const now = (yield* ports.store.model).sessions.get(found.id);
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
-  const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now());
+  const canSend = maySend(caller, session);
+  const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now(), canSend);
   const ref = sessionRef(session, workspaceOf(session), caller.agent);
   const changes = yield* sessionChanges(ports, session);
   const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;

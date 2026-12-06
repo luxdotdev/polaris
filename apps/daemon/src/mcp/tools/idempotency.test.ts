@@ -25,6 +25,35 @@ const Properties = Schema.decodeUnknownSync(
   Schema.Struct({ properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })
 );
 
+test("sessions start, send and stop take requestId; list doesn't (ENG-1236)", () => {
+  const { commands } = fakeCommands();
+  const sessions = constellationTools(workerBinding, commands).find((t) => t.name === "sessions")!;
+
+  const Branches = Schema.decodeUnknownSync(
+    Schema.Struct({
+      oneOf: Schema.Array(
+        Schema.Struct({
+          properties: Schema.Struct({ verb: Schema.Struct({ const: Schema.String }) }).pipe(
+            Schema.fieldsAssign({ requestId: Schema.optionalKey(Schema.Unknown) })
+          ),
+        })
+      ),
+    })
+  );
+
+  expect(
+    Branches(sessions.inputSchema).oneOf.map((branch) => [
+      branch.properties.verb.const,
+      branch.properties.requestId !== undefined,
+    ])
+  ).toEqual([
+    ["list", false],
+    ["send", true],
+    ["stop", true],
+    ["start", true],
+  ]);
+});
+
 test("Constellation command tools take requestId; direct and read tools don't", () => {
   const { commands } = fakeCommands();
 
@@ -39,8 +68,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "logbook_read",
           "read_worker",
           "wait_for_command",
-          // A retried call asks again; the user sees one card per call.
-          "request_secret",
+          // A verb switch: start, send and stop take it in their own branches (below).
           "sessions",
           "search_history",
           "read_history",

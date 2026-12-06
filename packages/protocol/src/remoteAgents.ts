@@ -307,61 +307,90 @@ const Prompt = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(REM
 /** `hosts` takes nothing. */
 export const HostsInput = Schema.Struct({});
 
-/** `delegate`: start an Agent Session on one Host. The gateway resolves `host`; the Host the rest. */
+const SessionName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+
+/** The fields only a new session takes; with `session`, each is refused. */
+const NEW_SESSION_ONLY = ["harness", "model", "worktree"] as const;
+
+/**
+ * `delegate`: work for one Host. With `workspace`, a new Agent Session; with `session`, a new
+ * Turn for a session this Remote Agent started. The gateway resolves `host`; the Host the rest.
+ */
 export const DelegateInput = Schema.Struct({
   /** A Host's name as `hosts` lists it. Left out, the only registered Host. */
   host: Schema.optionalKey(RemoteHostName),
-  /** A Workspace's name on that Host as `hosts` lists it; case is ignored. */
-  workspace: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-  /** What the session's agent should do: its first Turn. */
+  /** A Workspace's name on that Host as `hosts` lists it; case is ignored. A new session. */
+  workspace: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
+  ),
+  /** A session this Remote Agent started, as `session` takes it: `prompt` is its next Turn. */
+  session: Schema.optionalKey(SessionName),
+  /** What the session's agent should do: a new session's first Turn, or the next one. */
   prompt: Prompt,
-  /** A Harness as `hosts` lists it; default the Host's default Harness. */
+  /** A Harness as `hosts` lists it; default the Host's default Harness. New sessions only. */
   harness: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
-  /** A Model as `hosts` lists it under that Harness; default the Harness's own. */
+  /** A Model as `hosts` lists it under that Harness; default the Harness's own. New sessions only. */
   model: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100))),
   /** Default true: work in a new Worktree on a branch the Host names. False: the Workspace's own checkout. */
   worktree: Schema.optionalKey(Schema.Boolean),
   requestId: Schema.optionalKey(RemoteRequestId),
-});
+}).check(
+  Schema.makeFilter((input) => (input.workspace === undefined) !== (input.session === undefined), {
+    expected:
+      "workspace for a new session, or session for more work in one you started; exactly one",
+  }),
+  Schema.makeFilter(
+    (input) => input.session === undefined || NEW_SESSION_ONLY.every((field) => !(field in input)),
+    { expected: "no harness, model or worktree with session: they are for a new session only" }
+  )
+);
 
 export type DelegateInput = typeof DelegateInput.Type;
 
-/** `session`: read one Agent Session, optionally reply to it and wait for it to stop working. */
+/** `session`: read one Agent Session, optionally waiting for it to stop working. Reads only. */
 export const SessionToolInput = Schema.Struct({
   /** Left out: the only registered Host, else whichever online Host has the session. */
   host: Schema.optionalKey(RemoteHostName),
   /** The name `delegate` or `hosts` gave: a session id, a unique prefix of 6+ characters, or its exact title. */
-  session: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  session: SessionName,
   /** Seconds to hold the call until the session is no longer Starting or Working; default 0. */
   wait: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: REMOTE_SESSION_WAIT_MAX_S }))
   ),
-  /** A new Turn to send before reading. */
-  reply: Schema.optionalKey(Prompt),
   /** A path the session changed, as its result lists it: that file's whole diff instead of the transcript. */
   file: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1_000))),
-  /** Only with `reply`. */
-  requestId: Schema.optionalKey(RemoteRequestId),
 });
 
 export type SessionToolInput = typeof SessionToolInput.Type;
+
+/**
+ * @deprecated The `session` input before `delegate` took `{session, prompt}`: `reply` sends a
+ * Turn first. A Host still takes it from gateways that predate `REMOTE_MORE_WORK` (ENG-1241).
+ */
+export const LegacySessionReplyInput = Schema.Struct({
+  ...SessionToolInput.fields,
+  reply: Prompt,
+  requestId: Schema.optionalKey(RemoteRequestId),
+});
+
+export type LegacySessionReplyInput = typeof LegacySessionReplyInput.Type;
 
 /** What `tools/list` says of each tool; a gateway serves these without asking a Host. */
 export const REMOTE_CATALOG = {
   hosts: {
     description:
       "List the user's machines (hosts) that allow remote agents: whether each is online, its workspaces, harnesses and models, and its agent sessions, yours first. Call it first to get the names delegate and session take. Reads only.",
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, openWorldHint: true },
   },
   delegate: {
     description:
-      "Start an agent session on one of the user's hosts to do a piece of work in a workspace there, and return its name at once without waiting for the work. Use it to hand coding work to the user's own machine. Then call session with wait to follow it. The session runs with the permissions the user chose for remote agents; it may stop to ask the user for approval, which only they can give.",
+      "Hand coding work to one of the user's hosts and return at once without waiting for it. With workspace, start a new agent session there; with session, send more work (a new turn) to a session you started. Sessions you did not start are refused: delegate a new one instead. Then call session with wait to follow it. The session runs with the permissions the user chose for remote agents; it may stop to ask the user for approval, which only they can give.",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   session: {
     description:
-      "Read an agent session on one of the user's hosts: its state, what it changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call holds until the session stops working. With reply it first sends the session a new turn; you can reply only to sessions you started. You can never answer an approval yourself.",
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      "Read an agent session on one of the user's hosts: its state, what it changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call holds until the session stops working. Reads only: delegate sends a session more work. You can never answer an approval yourself.",
+    annotations: { readOnlyHint: true, openWorldHint: true },
   },
 } as const;
 
@@ -374,6 +403,15 @@ export const RemoteFinding = Schema.Struct({
 });
 
 export type RemoteFinding = typeof RemoteFinding.Type;
+
+/** Who can apply an error's fix: the calling agent, or only the user. */
+export type RemoteFixer = "agent" | "user";
+
+/** An error result's last line, for the gateway's findings and a Host's alike. */
+export const remoteErrorNext = (by: RemoteFixer) =>
+  by === "user"
+    ? "Next: tell the user; call again after they have."
+    : "Next: apply the fix, then call again.";
 
 /** A session's state as a Remote Agent reads it. */
 export const RemoteSessionState = Schema.Literals([
@@ -398,7 +436,7 @@ export const RemoteSessionRef = Schema.Struct({
   workspace: Schema.String,
   harness: Schema.String,
   state: RemoteSessionState,
-  /** Whether the calling Remote Agent started it, so it may reply without an Approval. */
+  /** Whether the calling Remote Agent started it, so `delegate` may send it more work. */
   yours: Schema.Boolean,
   /** When its state last changed. */
   since: Timestamp,
@@ -415,9 +453,15 @@ export class RemoteToolResult extends Schema.Class<RemoteToolResult>("RemoteTool
   findings: Schema.Array(RemoteFinding),
   /** The session the call was about; null for an error before one was found. */
   session: Schema.NullOr(RemoteSessionRef),
-  /** A `reply` is held for the user's Approval: call again after they answer. */
+  /** More work sent with `delegate` is held for the user's Approval: call again after they answer. */
   pending: Schema.Boolean,
 }) {}
+
+/**
+ * A Host's `capabilities` entry: `delegate` takes `{session, prompt}`. A gateway sends a Host
+ * without it the legacy `session {session, reply}` instead (apps/gateway/README.md).
+ */
+export const REMOTE_MORE_WORK = "delegate-session";
 
 /** What `hosts` shows of one Host that answered. */
 export class RemoteHostSummary extends Schema.Class<RemoteHostSummary>("RemoteHostSummary")({
@@ -425,6 +469,8 @@ export class RemoteHostSummary extends Schema.Class<RemoteHostSummary>("RemoteHo
   version: Schema.String,
   /** The tools this Host serves, so a gateway can name an outdated Host before calling. */
   tools: Schema.Array(Schema.String),
+  /** Contract changes within a tool this Host takes, e.g. `REMOTE_MORE_WORK`; absent before them. */
+  capabilities: Schema.optionalKey(Schema.Array(Schema.String)),
   grant: RemoteAgentGrant,
   /** Visible Workspaces by name, most recently used first. */
   workspaces: Schema.Array(Schema.Struct({ name: Schema.String })).check(

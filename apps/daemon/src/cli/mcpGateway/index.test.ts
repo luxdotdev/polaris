@@ -17,6 +17,12 @@ afterEach(async () => {
 const STATUS_DESCRIPTION =
   "The Constellation's state: Tasks, Attempts and Claims. Use it before planning.\nLong detail follows.";
 
+const ASSIGN_SCHEMA = {
+  type: "object",
+  properties: { task: { type: "string" } },
+  required: ["task"],
+};
+
 /** A Daemon MCP endpoint: `together` answers once two are in flight, `slow` only when aborted. */
 const daemon = () => {
   const cancelled: Array<Json> = [];
@@ -27,10 +33,17 @@ const daemon = () => {
     { name: "status", description: STATUS_DESCRIPTION, inputSchema: { type: "object" } },
     { name: "together", description: "Answers alongside another.", inputSchema: {} },
     { name: "slow", description: "Never answers.", inputSchema: {} },
+    { name: "assign", description: "Assigns a Task.", inputSchema: ASSIGN_SCHEMA },
   ];
 
   const answer = async (request: Request, name: string | null): Promise<JsonObject> => {
     if (name === "status") return { content: [{ type: "text", text: "status: 2 Tasks" }] };
+
+    if (name === "assign")
+      return {
+        content: [{ type: "text", text: "Invalid input for assign: task must be a Task id" }],
+        isError: true,
+      };
 
     if (name === "together") {
       await new Promise<void>((resolve) => {
@@ -293,4 +306,50 @@ test("a file naming a server off loopback, or no file, is refused before serving
   expect(io.errors[0]).toContain("names no Polaris MCP servers");
   expect(await runMcpGateway([join(tempDir("polaris-gateway-"), "none.json")], pipes().io)).toBe(1);
   expect(await runMcpGateway([], pipes().io)).toBe(2);
+});
+
+test("search and describe are read-only; call is not", async () => {
+  const gateway = start([{ name: "polaris", url: daemon().url }]);
+  const listed = await gateway.ask("tools/list");
+  const tools = isObject(listed) && isObject(listed.result) ? arrayOf(listed.result.tools) : null;
+
+  const readOnly = (tools ?? []).map((t) =>
+    isObject(t) && isObject(t.annotations) ? [t.name, t.annotations.readOnlyHint] : null
+  );
+
+  expect(readOnly).toEqual([
+    ["search", true],
+    ["describe", true],
+    ["call", false],
+  ]);
+});
+
+test("search shows input schemas when five or fewer tools match, so the next step is call", async () => {
+  const gateway = start([{ name: "polaris", url: daemon().url }]);
+  const few = textOf(await gateway.tool("search", { query: "assign" }));
+
+  expect(few).toBe(`polaris.assign: Assigns a Task.\n  input: ${JSON.stringify(ASSIGN_SCHEMA)}`);
+
+  const log = join(tempDir("polaris-gateway-"), "log");
+  const many = start([{ name: "polaris", url: daemon().url }, browser(log)]);
+
+  expect(textOf(await many.tool("search", { query: "" }))).not.toContain("input:");
+});
+
+test("a call missing a required field, or refused as invalid input, comes back with the schema", async () => {
+  const mcp = daemon();
+  const gateway = start([{ name: "polaris", url: mcp.url }]);
+  const schema = `Input schema of polaris.assign: ${JSON.stringify(ASSIGN_SCHEMA)}`;
+
+  const missing = await gateway.tool("call", { calls: [{ tool: "polaris.assign" }] });
+
+  expect(textOf(missing)).toBe(`#1 polaris.assign: error\npolaris.assign needs task.\n${schema}`);
+
+  const refused = await gateway.tool("call", {
+    calls: [{ tool: "polaris.assign", arguments: { task: "nope" } }],
+  });
+
+  expect(textOf(refused)).toBe(
+    `#1 polaris.assign: error\nInvalid input for assign: task must be a Task id\n${schema}`
+  );
 });

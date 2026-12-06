@@ -68,8 +68,8 @@ The **resource identifier** is `{gateway}/mcp` (`GATEWAY_MCP_PATH`), e.g.
   `scopes_supported` lists only `agent`, the scope a token must hold.
 - **`initialize`** answers the server name `polaris`, the tools capability and these
   instructions: `Polaris runs coding agents on the user's own machines (hosts). Call hosts
-  first; delegate starts work on one; session follows it. Only the user can approve what a
-  session asks for.`
+  first; delegate hands work to one; session follows it and only reads. Only the user can
+  approve what a session asks for.`
 - **`tools/list`** is answered by the gateway alone from `REMOTE_CATALOG` and the input schemas
   below, so it works with every Host offline and is the same for every agent.
 - **Rate.** 60 calls a minute per Remote Agent (person and client), burst 20; over it,
@@ -84,7 +84,12 @@ gateway passes their results on unchanged. Every result is at most 16,000 charac
 sessions) are what the next call takes.
 
 Errors set MCP `isError: true`. The text holds every finding as `code: message` and a `Fix:`
-line; `structuredContent` holds `{findings: [{code, message, fix}]}`.
+line, then one `Next:` line naming who acts: `Next: apply the fix, then call again.`, or, when
+only the user can (an offline Host, an account or Grant they must change, an approval, an
+update), `Next: tell the user; call again after they have.` (`remoteErrorNext`).
+`structuredContent` holds `{findings: [{code, message, fix}]}`. Text over 16,000 characters is
+cut and ends `… <n> more characters cut to fit 16000. Call session for one session, or session
+with file for one file.`
 
 ### `hosts`
 
@@ -92,7 +97,8 @@ Description, as served: *List the user's machines (hosts) that allow remote agen
 each is online, its workspaces, harnesses and models, and its agent sessions, yours first.
 Call it first to get the names delegate and session take. Reads only.*
 
-Annotations: `readOnlyHint: true`, `openWorldHint: false`. Input: `{}` (`HostsInput`).
+Annotations: `readOnlyHint: true`, `openWorldHint: true` (it reaches the user's machines).
+Input: `{}` (`HostsInput`).
 
 The gateway asks every Host the person registered for its summary (`remoteAgent.summary`) at
 once, waits at most 5 seconds for each, and shows the rest as Offline. Needs `read`, which the
@@ -112,9 +118,9 @@ studio · online · Polaris 0.9.2
     …
 
 rpi · offline · last online 2 h ago
-  Turn it on, or start Polaris there, to use it.
+  Ask the user to turn it on, or start Polaris there, to use it.
 
-Next: delegate {host, workspace, prompt} starts work; session {host, session} reads a session.
+Next: delegate {host, workspace, prompt} starts work, or delegate {session, prompt} gives one of your sessions more; session {host, session} reads one.
 ```
 
 - At most 20 sessions per Host (the caller's first, then by latest change), 50 Workspaces and
@@ -128,24 +134,27 @@ Next: delegate {host, workspace, prompt} starts work; session {host, session} re
 
 ### `delegate`
 
-Description, as served: *Start an agent session on one of the user's hosts to do a piece of
-work in a workspace there, and return its name at once without waiting for the work. Use it to
-hand coding work to the user's own machine. Then call session with wait to follow it. The
-session runs with the permissions the user chose for remote agents; it may stop to ask the
-user for approval, which only they can give.*
+Description, as served: *Hand coding work to one of the user's hosts and return at once
+without waiting for it. With workspace, start a new agent session there; with session, send
+more work (a new turn) to a session you started. Sessions you did not start are refused:
+delegate a new one instead. Then call session with wait to follow it. The session runs with the
+permissions the user chose for remote agents; it may stop to ask the user for approval, which
+only they can give.*
 
-Annotations: `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: true`. Needs
-`start`. Input (`DelegateInput`):
+Annotations: `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: true`. A new
+session needs `start`; more work needs `turn`. Input (`DelegateInput`): exactly one of
+`workspace` and `session`.
 
 | Input | Bounds | Default | |
 |---|---|---|---|
-| `host` | a name `hosts` lists, case ignored | the only registered Host | Required when the person has more than one. |
-| `workspace` | 1–200 characters | required | A Workspace's name on that Host, case ignored. |
-| `prompt` | 1–32,000 characters | required | The session's first Turn. |
-| `harness` | a kind `hosts` lists | the Host's default Harness | |
-| `model` | a Model `hosts` lists under that Harness | the Harness's own | |
-| `worktree` | boolean | `true` | A new Worktree on a branch the Host names; `false` works in the Workspace's own checkout. A Workspace that is not a git repository works in place and says so. |
-| `requestId` | 1–64 of `A–Z a–z 0–9 _ -` | none | A retry with the same id never starts a second session. |
+| `host` | a name `hosts` lists, case ignored | the only registered Host; with `session` and several Hosts, whichever online Host lists it | Required for a new session when the person has more than one. |
+| `workspace` | 1–200 characters | none | A new session: a Workspace's name on that Host, case ignored. |
+| `session` | 1–200 characters | none | More work: a session this Remote Agent started, named as `session` takes it. `prompt` becomes its next Turn. |
+| `prompt` | 1–32,000 characters | required | A new session's first Turn, or the session's next. |
+| `harness` | a kind `hosts` lists | the Host's default Harness | New sessions only. |
+| `model` | a Model `hosts` lists under that Harness | the Harness's own | New sessions only. |
+| `worktree` | boolean | `true` | New sessions only. A new Worktree on a branch the Host names; `false` works in the Workspace's own checkout. A Workspace that is not a git repository works in place and says so. |
+| `requestId` | 1–64 of `A–Z a–z 0–9 _ -` | none | A retry with the same id never starts a second session or sends the Turn twice. |
 
 The Host fills in everything else: the session id, the Permission Mode (the route's, see
 [The Grant](#the-grant)), the effort, the branch and Worktree names. There is no input for
@@ -156,7 +165,25 @@ Started a1b2c3d4 on studio: claude in polaris, on a new worktree (branch polaris
 Next: session {host: "studio", session: "a1b2c3d4", wait: 45} holds until it finishes or needs the user.
 ```
 
-`structuredContent`: `{host, session}` with `session` a `RemoteSessionRef`
+With `session`, the Turn is sent and the call answers at once:
+
+```
+Sent a1b2c3d4 on studio a new turn. It is working.
+Next: session {host: "studio", session: "a1b2c3d4", wait: 45} holds until it finishes or needs the user.
+```
+
+More work for a session this Remote Agent did not start is refused in v1, and nothing is sent:
+
+```
+E-NOT-GRANTED: 5c4d3e2f was not started by you; only the user can send it a turn
+Fix: Delegate a new session with workspace, or ask the user to send it.
+Next: apply the fix, then call again.
+```
+
+An Approval for it needs a Turn-less Approval in the Agent Session machine (ENG-1192); until
+then `structuredContent.pending` is always `false`.
+
+`structuredContent`: `{host, session, pending}` with `session` a `RemoteSessionRef`
 (`{name, title, workspace, harness, state, yours, since}`).
 
 ### `session`
@@ -164,19 +191,17 @@ Next: session {host: "studio", session: "a1b2c3d4", wait: 45} holds until it fin
 Description, as served: *Read an agent session on one of the user's hosts: its state, what it
 changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of
 its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call
-holds until the session stops working. With reply it first sends the session a new turn; you
-can reply only to sessions you started. You can never answer an approval yourself.*
+holds until the session stops working. Reads only: delegate sends a session more work. You can
+never answer an approval yourself.*
 
-Annotations: `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: true`. Reading
-needs `read`; `reply` needs `turn`. Input (`SessionToolInput`):
+Annotations: `readOnlyHint: true`, `openWorldHint: true`. It never acts, so a Client need not
+confirm each `wait` poll. Needs `read`. Input (`SessionToolInput`):
 
 | Input | Bounds | Default | |
 |---|---|---|---|
 | `host` | a name `hosts` lists | the only registered Host; with several, whichever online Host has the session | |
 | `session` | 1–200 characters | required | The name `delegate` or `hosts` gave: the session id, a unique prefix of 6 or more characters, or its exact title. |
 | `wait` | integer 0–45 seconds | `0` | Holds until the session is no longer Starting or Working, or the time is up. |
-| `reply` | 1–32,000 characters | none | A new Turn, sent before reading. |
-| `requestId` | 1–64 of `A–Z a–z 0–9 _ -` | none | Only with `reply`: a retry never sends it twice. |
 | `file` | 1–1,000 characters | none | A path from the result's Changes list: that file's whole diff instead of the transcript and the session's diff. |
 
 The first line is the state. Then what the session changed, the same diff Review shows for its
@@ -227,29 +252,28 @@ new file mode 100644
 +test("expired cookie returns to /sign-in", async () => {
 …
 ```
-Next: session {session: "a1b2c3d4", reply: "…"} sends it more work.
+Next: delegate {session: "a1b2c3d4", prompt: "…"} sends it more work.
 ````
 
 | State | First line | `Next:` |
 |---|---|---|
 | Starting, Working (wait ran out) | `a1b2c3d4 on studio is still Working after 45 s.` | Call `session` again with `wait: 45`. |
-| Idle | `… is Idle: it finished 40 s ago.` | `reply` to send more work. |
+| Idle | `… is Idle: it finished 40 s ago.` | `delegate {session, prompt}` sends more work.* |
 | **Needs You** | `a1b2c3d4 on studio needs the user: it is waiting for approval to run "bun install".` | `Only the user can answer, in the Polaris Desktop App or on their phone. You cannot approve it. Tell the user, then call session again with wait: 45.` |
-| Failed | `… Failed: <the Harness's reason>.` | Tell the user; a `reply` retries with new instructions. |
+| Failed | `… Failed: <the Harness's reason>.` | Tell the user; `delegate {session, prompt}` retries with new instructions.* |
 | Limited | `… is at a usage limit until 14:00 UTC.` | Wait, or delegate with another harness. |
 | In Terminal | `… is open in the user's terminal.` | Only the user can bring it back. |
-| Dormant | `… is Dormant (idle 3 d); a reply wakes it.` | `reply`. |
+| Dormant | `… is Dormant (idle 3 d); more work wakes it.` | `delegate {session, prompt}` wakes it.* |
 | Archived | `… is archived.` | Read only; delegate new work. |
 
-A `reply` to a session this Remote Agent did not start is refused in v1, and nothing is sent:
+\* Only for a session this Remote Agent started, with `turn` granted. For any other, the
+Dormant line has no `; more work wakes it`, and `Next:` is `Only the user can give it more work;
+or delegate a new session.`
 
-```
-5c4d3e2f was not started by you; only the user can send it a turn
-Fix: Delegate a new session, or ask the user to send it.
-```
-
-An Approval for it needs a Turn-less Approval in the Agent Session machine (ENG-1192); until
-then `structuredContent.pending` is always `false`.
+`session` with `reply` (its input before this contract) is refused by the gateway as
+`E-INPUT: reply: session reads only; reply is not an input`, with the fix `Send more work with
+delegate {session, prompt: "…"}.`, and nothing reaches the Host. See
+[Mixed versions](#mixed-versions) for what a Host still takes from older gateways.
 
 ### Errors
 
@@ -257,25 +281,26 @@ Every error is `{code, message, fix}`. Messages below are shown with example nam
 
 | Code | From | Message | Fix |
 |---|---|---|---|
-| `E-INPUT` | gateway, Host | `wait must be a whole number from 0 to 45` (names the field) | `Correct that field and call again.` |
+| `E-INPUT` | gateway, Host | The gateway: `wait: Expected a value between 0 and 45`, or a field the tool doesn't list: `prompt: not an input of session` (fix: `Leave it out; the tool's input schema lists every field.`). The Host: `Invalid input for delegate: prompt is missing; expected …` (each path, what it got, the shape expected; `describeInputError`) | The gateway: `Correct that field and call again.` The Host: each path's fix. |
 | `E-HOST-NEEDED` | gateway | `You have 2 hosts: studio, rpi` | `Pass host with one of those names.` |
 | `E-HOST-UNKNOWN` | gateway | `No host is called "studoi". Yours: studio, rpi` | `Pass one of those names, or call hosts.` |
 | `E-HOST-OFFLINE` | gateway | `studio is offline, or remote agents were turned off there` | `Nothing was sent and nothing is queued. Tell the user to wake it or open Polaris there, then call again.` |
-| `E-HOST-TIMEOUT` | gateway | `studio did not answer in 10 s` | `For delegate or a reply, call session to see whether it took effect before retrying with the same requestId.` |
+| `E-HOST-TIMEOUT` | gateway | `studio did not answer in 10 s` | A new session: `Call hosts: a session it started is listed under Your sessions. If none is, retry with the same requestId.` More work: `Call session {session: "a1b2c3d4"} to see whether the new turn arrived; if not, retry with the same requestId.` `session`: `Call again.` No handshake (nothing sent): `Nothing was sent. Call again.` |
 | `E-HOST-OUTDATED` | gateway, Host | `studio runs Polaris 0.9.2, which has no <tool> tool` | `The user updates Polaris on that host.` |
 | `E-NOT-ADMITTED` | Host | `studio does not accept this account for remote agents` (reason `person`, `issuer`, `audience`) | `The user turns remote agents on for that host from this account, in the Polaris Desktop App.` |
-| `E-TOKEN` | Host | `studio could not check your sign-in` (reason `expired`, `signature`, `malformed`, `scope`, `issuer-unreachable`) | `Sign in to Polaris again in this agent's connector settings, then retry.` |
+| `E-TOKEN` | Host | `studio could not check your sign-in` (reason `expired`, `signature`, `malformed`, `scope`, `issuer-unreachable`) | `The user signs in to Polaris again in this agent's connector settings.` |
 | `E-NOT-GRANTED` | Host | `Remote agents may not start sessions on studio` (or `send turns`) | `The user changes what remote agents may do in Settings › Remote Access.` |
 | `E-WORKSPACE-UNKNOWN` | Host | `studio has no workspace "polars". Close: polaris` | `Pass one of studio's workspaces; hosts lists them.` |
 | `E-HARNESS-UNKNOWN` | Host | `studio has no harness "cluade". It has: claude, codex` | `Pass one of those, or leave harness out.` |
-| `E-HARNESS-UNAVAILABLE` | Host | `codex is not signed in on studio` | `Use another harness, or the user signs in on that host.` |
+| `E-HARNESS-UNAVAILABLE` | Host | `codex is not signed in on studio` | `Use another harness, or ask the user to sign in on that host.` |
 | `E-MODEL-UNKNOWN` | Host | `claude on studio has no model "opus-9". It has: opus, sonnet` | `Pass one of those, or leave model out.` |
-| `E-SESSION-UNKNOWN` | gateway, Host | `No session matches "a1b2" on studio` | `Pass a name hosts lists; a prefix needs 6 or more characters.` |
+| `E-SESSION-UNKNOWN` | gateway, Host | `No session matches "a1b2" on studio`; without `host`, each Host that didn't answer is named: `No session matches "a1b2" on rpi, studio; rpi did not answer (offline)` | `Pass a name hosts lists; a prefix needs 6 or more characters.`, and for each offline Host `If it is on rpi, ask the user to wake it.` |
 | `E-AMBIGUOUS` | gateway, Host | `"fix" matches 2 sessions: a1b2c3d4 on studio, 77aa01bc on rpi` | `Pass the full name, and host.` |
-| `E-SESSION-BUSY` | Host | `a1b2c3d4 is Working; a reply would interrupt nothing and was not sent` | `Call session with wait: 45, then reply once it is Idle.` |
-| `E-NEEDS-USER` | Host | `a1b2c3d4 is waiting for the user's approval; a reply cannot answer it` | `Tell the user to answer in Polaris, then call again.` |
-| `E-SESSION-CLOSED` | Host | `a1b2c3d4 is archived` (or `open in the user's terminal`) | `Delegate new work instead.` |
-| `E-NOT-GRANTED` | Host | `5c4d3e2f was not started by you; only the user can send it a turn` | `Delegate a new session, or ask the user to send it.` |
+| `E-SESSION-BUSY` | Host | `a1b2c3d4 is Working; the turn was not sent` | `Call session with wait: 45, then send it once it is Idle.` |
+| `E-NEEDS-USER` | Host | `a1b2c3d4 is waiting for the user's approval; more work cannot answer it` | `Tell the user to answer in Polaris, then call again.` |
+| `E-SESSION-CLOSED` | Host | `a1b2c3d4 is archived` (or `open in the user's terminal`) | `Delegate new work with workspace instead.` |
+| `E-NOT-GRANTED` | Host | `5c4d3e2f was not started by you; only the user can send it a turn` | `Delegate a new session with workspace, or ask the user to send it.` |
+| `E-SEND` | Host | `a1b2c3d4 on studio did not take the turn: <the Engine's reason>` | `Call session to see its state, then try again.` |
 | `E-RATE` | gateway | `Over 60 calls a minute` | `Wait 20 s and call again.` |
 | `E-GATEWAY` | gateway | `Polaris could not reach its relay` | `Call again in a minute.` |
 
@@ -285,13 +310,13 @@ gateway or the relay. The one retry is the relay socket itself: an upgrade the r
 too many or too fast (`429`) or full (`503`) is dialled again with backoff (250 ms doubling to
 4 s, full jitter) for up to 15 s, or 5 s for `hosts`, before the call fails `E-GATEWAY`.
 
-`session` without `host` when the person has several: the gateway asks every Host for its
-summary (5 s) and forwards to the one that lists a matching session; a session beyond a Host's
-20 listed needs `host`.
+`session`, or `delegate` with `session`, without `host` when the person has several: the
+gateway asks every Host for its summary (5 s) and forwards to the one that lists a matching
+session; a session beyond a Host's 20 listed needs `host`.
 
 ### Idempotency
 
-`delegate` and a `reply` act once per `requestId`: the Host's command id is a hash of the
+`delegate` acts once per `requestId`: the Host's command id is a hash of the
 Remote Agent (issuer, person, client id), the tool, the key and the input, deduplicated for
 good by the store's command receipts. Without one, an identical call from the same agent
 within five minutes of one that was not rejected reuses it (`mcp/tools/idempotency.ts`). A
@@ -330,7 +355,8 @@ kind of key says so instead of failing to decrypt.
   one. `presence {online: false}` or a reconnect ends the session; the next call starts a new
   handshake. A Daemon turns nothing on for an idle link: no timer, no polling.
 - **Timeouts.** `unreachable` for the handshake: `E-HOST-OFFLINE` at once. No handshake reply
-  in 5 s, or no RPC answer in 10 s (`wait` seconds more for `session`): `E-HOST-TIMEOUT`.
+  in 5 s, or no RPC answer in 10 s (`wait` seconds more for `session`): `E-HOST-TIMEOUT`, whose
+  fix says how to check whether the call took effect (see Errors).
 - A gateway runs as **one replica**: a newer socket proving a link's key replaces the older
   one (`4409`), so two replicas would cut each other's calls.
 - The route does not need the Relay route for Linked Devices: the Daemon dials the relay while
@@ -343,15 +369,33 @@ exactly as the gateway received it (`token`, redacted in logs and traces).
 
 | RPC | Payload | Success | Error |
 |---|---|---|---|
-| `remoteAgent.summary` | `{token}` | `RemoteHostSummary`: version, tools, grant, Workspaces, Harnesses with Models, sessions | `RemoteAgentRefused` |
+| `remoteAgent.summary` | `{token}` | `RemoteHostSummary`: version, tools, capabilities, grant, Workspaces, Harnesses with Models, sessions | `RemoteAgentRefused` |
 | `remoteAgent.call` | `{token, tool, input}` | `RemoteToolResult`: `{text, isError, findings, session, pending}` | `RemoteAgentRefused` |
 
 `tool` is a string and `input` is JSON, parsed on the Host by the Remote binding with
 `DelegateInput` and `SessionToolInput`. An unknown tool or a bad input is a result with
 findings (`E-HOST-OUTDATED`, `E-INPUT`), so a newer gateway and an older Host still give the
-agent a fix. The gateway passes `input` whole; the Host ignores `host`. The agent's identity is
-**not** in the payload: the Host reads it from the token it verified, so a gateway can't name
-another agent.
+agent a fix. The gateway decodes the agent's arguments strictly (a field the tool doesn't list
+is `E-INPUT`) and sends the Host the decoded input, never the raw arguments; the Host ignores
+`host`. The agent's identity is **not** in the payload: the Host reads it from the token it
+verified, so a gateway can't name another agent.
+
+### Mixed versions
+
+The gateway deploys on its own schedule and Hosts update when their users do, so either may be
+older. `RemoteHostSummary.capabilities` names the contract changes a Host takes inside a tool;
+a Host before them sends none.
+
+| Gateway | Host | `delegate {session, prompt}` | `session {reply}` |
+|---|---|---|---|
+| new | new (`capabilities` has `delegate-session`) | Sent as `delegate` | `E-INPUT` at the gateway |
+| new | old (no capability) | Sent as the legacy `session {session, reply: prompt, requestId}`; its result is the Host's read after the Turn | `E-INPUT` at the gateway |
+| old | new | The old gateway requires `workspace`, so agents on it use `session {reply}` | The Host sends the Turn as `delegate {session}` would, then reads the session (`LegacySessionReplyInput`, deprecated) |
+
+Before more work, the gateway reads the Host's summary (5 s; the session search already has it
+when `host` is left out). A Host that doesn't answer fails as `hosts` would show it
+(`E-HOST-OFFLINE`, `E-HOST-TIMEOUT`). The legacy paths go once every gateway and Host takes
+`delegate {session}` (ENG-1241).
 
 `RemoteAgentRefused {reason}` is admission failing before any tool runs. The gateway turns it
 into a finding: `person`, `issuer`, `audience` → `E-NOT-ADMITTED`; `expired`, `signature`,
@@ -394,10 +438,10 @@ and changeable after (`remoteAgents.setGrant`). The default is all three
 | Grant | Allows | Without it |
 |---|---|---|
 | `read` | `hosts`' summary; `session` on **any** Agent Session of the Host: state and transcript tail | Always held; the route is off without it. |
-| `start` | `delegate` | `E-NOT-GRANTED` |
-| `turn` | `session` with `reply` to a session whose Starter is this same Remote Agent (same `clientId`) | `E-NOT-GRANTED` |
+| `start` | `delegate` with `workspace` | `E-NOT-GRANTED` |
+| `turn` | `delegate` with `session`, to a session whose Starter is this same Remote Agent (same `clientId`) | `E-NOT-GRANTED` |
 
-- A `reply` to **any other** session (the user's, another Remote Agent's, an Extension's) is
+- More work for **any other** session (the user's, another Remote Agent's, an Extension's) is
   refused with `E-NOT-GRANTED` in v1. Holding it for an Approval, allow once only, waits on a
   Turn-less Approval in the Agent Session machine (ENG-1192).
 - **Never grantable**: answering Approvals, secrets and Secret Requests, settings and Host
@@ -421,10 +465,11 @@ from the verified access token and reaches the tools only through `remoteAgent.c
 - Catalog: `delegate` and `session` only (`remoteAgent.summary` is the Host's part of `hosts`).
   None of the session, Constellation, Data, Traces, history or Developer Mode tools is on it.
 - The tools sit on the existing services: `delegate` on `session.start`'s resolution
-  (`mcp/sessions/startRpc.ts`) with the Actor and Starter above; `session` on
-  `mcp/sessions/read.ts`'s transcript rendering, `control.ts` for the Turn, and the session's
-  own commits to wake a `wait` (as `wait_for_command` does, no polling).
-- It rejects role and identity fields in the input, as every binding does.
+  (`mcp/sessions/startRpc.ts`) with the Actor and Starter above, and a `SendTurn` for more work
+  (`remote/moreWork.ts`); `session` on `mcp/sessions/read.ts`'s transcript rendering and the
+  session's own commits to wake a `wait` (as `wait_for_command` does, no polling).
+- It rejects role and identity fields and unknown fields in the input, and names each failing
+  path through `describeInputError` (`mcp/inputIssues.ts`), as the Polaris MCP does.
 - Results follow `tools/README.md`: findings, the 16,000-character cap, `Next:` last.
 
 ## Turning the route on
@@ -630,7 +675,7 @@ and fake Hosts (`src/testing/`); `realStack.slow.test.ts` puts the real Account 
 real relay binary (built with cargo) in their place. `endToEnd.slow.test.ts` (ENG-1183) adds a
 real Daemon (`launchDaemon` from `@polaris/sdk/testing`, a short `/tmp` POLARIS_HOME, the
 scripted Harness): it turns the route on as the Desktop App does, then an MCP SDK client signs
-in from the 401, calls `hosts`, `delegate` and `session` with `wait` and `reply`, and
+in from the 401, calls `hosts`, `delegate`, `session` with `wait`, and `delegate` with `session`, and
 `remoteAgents.disable` cuts it with `E-HOST-OFFLINE`.
 
 `src/links/socket.slow.test.ts` dials link sockets with and without a gateway key against the

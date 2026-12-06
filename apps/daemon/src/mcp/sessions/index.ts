@@ -86,7 +86,9 @@ export { StartRefusal } from "./placement.ts";
 export interface SessionTools {
   readonly control?: (
     caller: SessionId,
-    input: SessionControlInput
+    input: SessionControlInput,
+    /** The call's command id; a retry passes the same one and acts once. */
+    commandId?: CommandId
   ) => Effect.Effect<string, CommandRejected | NotFound | NotGranted | StartRefusal>;
 
   readonly settings?: SettingsTools;

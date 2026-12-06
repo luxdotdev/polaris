@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { postgresSuite } from "@polaris/accounts/src/testing/postgresTests.ts";
 import { type FakeHost, startFakeHost } from "./testing/host.ts";
-import { defaultHandlers, SESSION } from "./testing/hosts.ts";
+import { defaultHandlers, LEGACY_SUMMARY, SESSION } from "./testing/hosts.ts";
 import { type FakeIssuer, startFakeIssuer } from "./testing/issuer.ts";
 import { reserveGateway, type StartedGateway } from "./testing/gateway.ts";
 import { type FakeRelay, startFakeRelay } from "./testing/relay.ts";
@@ -70,6 +70,11 @@ test("an MCP SDK client lists the three tools and calls hosts, delegate and sess
 
   const listed = await client.listTools();
   expect(listed.tools.map((t) => t.name)).toEqual(["hosts", "delegate", "session"]);
+  // `session` only reads, so a client need not confirm each `wait` poll; more work is `delegate`'s.
+  expect(listed.tools.map((t) => t.annotations?.readOnlyHint)).toEqual([true, false, true]);
+  expect(listed.tools.map((t) => t.annotations?.openWorldHint)).toEqual([true, true, true]);
+  expect(Object.keys(listed.tools[2]!.inputSchema.properties ?? {})).not.toContain("reply");
+  expect(Object.keys(listed.tools[1]!.inputSchema.properties ?? {})).toContain("session");
   expect(client.getInstructions()).toContain("Call hosts first");
 
   const listedHosts = await client.callTool({ name: "hosts", arguments: {} });
@@ -194,6 +199,7 @@ test("an offline Host fails at once with a fix, and nothing of the call is logge
     "E-HOST-OFFLINE: rpi is offline, or remote agents were turned off there"
   );
   expect(textOf(result)).toContain("Nothing was sent and nothing is queued");
+  expect(textOf(result)).toEndWith('Next: tell the user; call again after they have."}]');
   expect(took).toBeLessThan(1_000);
 
   expect(JSON.stringify(gw.lines)).not.toContain(secret);
@@ -257,6 +263,81 @@ test("a Host that turned the route off is offline, and one that refuses the acco
   });
 
   expect(textOf(bad)).toContain("E-INPUT: wait:");
+  await client.close();
+});
+
+test("a session named without host is found on the Host that lists it, and an offline Host is named", async () => {
+  const ada = await person();
+  const studio = await host();
+  const rpi = await host();
+  await gw.register(ada.registration, studio, "studio");
+  await gw.register(ada.registration, rpi, "rpi");
+  rpi.stop();
+  const client = await gw.client(ada.access);
+
+  const more = await client.callTool({
+    name: "delegate",
+    arguments: { session: SESSION.name, prompt: "Also add a test" },
+  });
+
+  expect(more.structuredContent).toMatchObject({ host: "studio" });
+  expect(studio.received.findLast((r) => r.rpc === "remoteAgent.call")?.input).toEqual({
+    session: SESSION.name,
+    prompt: "Also add a test",
+  });
+
+  const missing = await client.callTool({ name: "session", arguments: { session: "ffff0000" } });
+
+  expect(missing.structuredContent).toEqual({
+    findings: [
+      {
+        code: "E-SESSION-UNKNOWN",
+        message: 'No session matches "ffff0000" on rpi, studio; rpi did not answer (offline)',
+        fix: "Pass a name hosts lists, and host; a prefix needs 6 or more characters. If it is on rpi, ask the user to wake it.",
+      },
+    ],
+  });
+  await client.close();
+});
+
+test("mixed versions: more work reaches an older Host as its legacy reply, and session never carries one", async () => {
+  const ada = await person();
+  const old = await host({ ...defaultHandlers, summary: () => Effect.succeed(LEGACY_SUMMARY) });
+  const current = await host();
+  await gw.register(ada.registration, old, "old");
+  await gw.register(ada.registration, current, "current");
+  const client = await gw.client(ada.access);
+  const more = { session: SESSION.name, prompt: "Also add a test", requestId: "m1" };
+
+  const toOld = await client.callTool({ name: "delegate", arguments: { host: "old", ...more } });
+
+  const toCurrent = await client.callTool({
+    name: "delegate",
+    arguments: { host: "current", ...more },
+  });
+
+  expect([toOld.isError, toCurrent.isError]).toEqual([undefined, undefined]);
+  expect(
+    old.received.filter((r) => r.rpc === "remoteAgent.call").map((r) => [r.tool, r.input])
+  ).toEqual([["session", { session: SESSION.name, reply: "Also add a test", requestId: "m1" }]]);
+  expect(
+    current.received.filter((r) => r.rpc === "remoteAgent.call").map((r) => [r.tool, r.input])
+  ).toEqual([["delegate", { host: "current", ...more }]]);
+
+  // `session` is read-only: an old-style reply, or any field it doesn't list, is refused here.
+  for (const [extra, message] of [
+    [{ reply: "Do more" }, "reply: session reads only; reply is not an input"],
+    [{ prompt: "Do more" }, "prompt: not an input of session"],
+  ] as const) {
+    const refused = await client.callTool({
+      name: "session",
+      arguments: { host: "old", session: SESSION.name, ...extra },
+    });
+
+    expect(refused.structuredContent).toMatchObject({ findings: [{ code: "E-INPUT", message }] });
+  }
+
+  expect(old.received.filter((r) => r.rpc === "remoteAgent.call")).toHaveLength(1);
   await client.close();
 });
 
