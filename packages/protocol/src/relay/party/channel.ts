@@ -49,7 +49,7 @@ export class RelayInitiator {
     this.init = this.handshake.init;
   }
 
-  /** The session, or an error; either way the handshake's secrets are wiped. */
+  /** The session, or an error. Any call ends the handshake and wipes its secrets, a malformed record too. */
   finish(reply: Uint8Array): RelaySession {
     return this.handshake.finish(reply);
   }

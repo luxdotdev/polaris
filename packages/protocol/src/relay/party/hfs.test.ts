@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import Noise from "noise-handshake";
+import curve from "noise-handshake/dh";
+import SymmetricState from "noise-handshake/symmetric-state";
 import {
   acceptHandshake,
   generateStaticKeyPair,
@@ -417,6 +419,138 @@ describe("a handshake's secrets", () => {
     const { reply } = acceptHandshake(host, initiator.init, () => true);
     initiator.dispose();
 
+    expect(reason(() => initiator.finish(reply))).toBe("decrypt-failed");
+  });
+
+  const allZero = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
+
+  /** Runs `run`, and returns the secret halves of the X25519 key pairs generated inside it. */
+  const ephemeralsOf = (run: () => void): Array<Uint8Array> => {
+    const spy = spyOn(curve, "generateKeyPair");
+
+    try {
+      run();
+
+      return spy.mock.results.map((result) => {
+        // SAFETY: a call that returned holds the key pair generateKeyPair is typed to return.
+        const pair = result.value as ReturnType<typeof curve.generateKeyPair>;
+
+        return pair.secretKey;
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  test("an init whose payload is too long for a Noise message leaves no decapsulation key or ephemeral key", () => {
+    const host = generateStaticKeyPair();
+    const device = generateStaticKeyPair();
+    const { kem, keys } = watched();
+    let thrown = false;
+
+    const ephemerals = ephemeralsOf(() => {
+      const initiator = new HfsInitiator(device, host.publicKey, PROLOGUE, undefined, kem);
+
+      try {
+        initiator.init(new Uint8Array(70_000));
+      } catch {
+        thrown = true;
+      }
+    });
+
+    expect(thrown).toBe(true);
+    expect(zeroed(keys[0])).toBe(true);
+    expect(ephemerals.map(allZero)).toEqual([true]);
+  });
+
+  test("an authenticated init with an invalid ML-KEM key leaves the Host no `m`, ephemeral key or chaining key", () => {
+    const host = generateStaticKeyPair();
+    const device = generateStaticKeyPair();
+
+    // 0xff in every byte decodes to coefficients above q, which FIPS 203's modulus check refuses.
+    const invalid: Kem = {
+      ...mlKem768,
+      keygen: (seed) => ({
+        ...mlKem768.keygen(seed),
+        encapsulationKey: new Uint8Array(1184).fill(255),
+      }),
+    };
+
+    const messages: Array<Uint8Array> = [];
+
+    const recording: Kem = {
+      ...mlKem768,
+      encapsulate: (key, message) => {
+        messages.push(message);
+
+        return mlKem768.encapsulate(key, message);
+      },
+    };
+
+    const init = new HfsInitiator(device, host.publicKey, PROLOGUE, undefined, invalid).init();
+    const responder = new HfsResponder(host, PROLOGUE, recording);
+    responder.readInit(init);
+    let thrown = false;
+
+    const ephemerals = ephemeralsOf(() => {
+      try {
+        responder.reply();
+      } catch {
+        thrown = true;
+      }
+    });
+
+    expect(thrown).toBe(true);
+    expect(messages.map(allZero)).toEqual([true]);
+    expect(ephemerals.map(allZero)).toEqual([true]);
+    expect(() => responder.reply()).toThrow();
+  });
+
+  test("a finished handshake leaves every chaining key and cipher key it went through zeroed, on both sides", () => {
+    const host = generateStaticKeyPair();
+    const device = generateStaticKeyPair();
+    const mixes = spyOn(SymmetricState.prototype, "initialiseKey");
+
+    try {
+      const initiator = new HfsInitiator(device, host.publicKey, PROLOGUE);
+      const responder = new HfsResponder(host, PROLOGUE);
+      responder.readInit(initiator.init());
+      const replied = responder.reply();
+      const result = initiator.finish(replied.body);
+
+      // Each MixKey's HKDF output: 64 bytes of chaining key, then 64 the cipher key heads.
+      const outputs = mixes.mock.calls.map(
+        ([key]) => new Uint8Array(key.buffer, key.byteOffset - 64, 128)
+      );
+
+      // What Split left beside each 32-byte session key.
+      const leftovers = [result, replied.result].flatMap((keys) =>
+        [keys.toResponder, keys.toInitiator].map(
+          (key) => new Uint8Array(key.buffer, key.byteOffset + 32, 32)
+        )
+      );
+
+      expect(outputs).toHaveLength(10);
+      expect(outputs.map(allZero)).toEqual(outputs.map(() => true));
+      expect(leftovers.map(allZero)).toEqual([true, true, true, true]);
+      expect(allZero(result.toResponder) || allZero(result.toInitiator)).toBe(false);
+      expect(hex(result.toResponder)).toBe(hex(replied.result.toResponder));
+    } finally {
+      mixes.mockRestore();
+    }
+  });
+
+  test.each([
+    ["with another handshake's tag", (reply: Uint8Array) => flipped(reply, 3)],
+    ["of the wrong type", (reply: Uint8Array) => flipped(reply, 0)],
+    ["cut short", (reply: Uint8Array) => reply.subarray(0, reply.byteLength - 1)],
+    ["too short to hold a header", (reply: Uint8Array) => reply.subarray(0, 4)],
+  ])("a reply %s ends the handshake: the real reply then opens nothing", (_what, damage) => {
+    const host = generateStaticKeyPair();
+    const initiator = new RelayInitiator(generateStaticKeyPair(), host.publicKey);
+    const { reply } = acceptHandshake(host, initiator.init, () => true);
+
+    expect(reason(() => initiator.finish(damage(reply)))).toBe("malformed");
     expect(reason(() => initiator.finish(reply))).toBe("decrypt-failed");
   });
 });

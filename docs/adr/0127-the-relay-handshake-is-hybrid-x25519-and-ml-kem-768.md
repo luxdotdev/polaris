@@ -158,8 +158,13 @@ noble's and are kept. A Host that gets an `ek` failing them answers nothing (`ma
   `acceptWithRandomness`), which the package does not export and only `knownAnswer.ts` uses: a
   connection made with the published vector's seed or `m` would have no post-quantum secrecy.
 - A handshake's one-time secrets (the decapsulation key, the seed, `m`, the ephemeral X25519
-  keys, `ck` and `k`) are zeroed when `finish` returns or throws, and by `dispose()`, which
-  callers run on an init that gets no reply.
+  keys, each X25519 and KEM result, `ck` and `k`) are zeroed when `finish` or `reply` returns
+  or throws, when `init` throws, and by `dispose()`, which callers run on an init that gets no
+  reply. One call to `finish` ends the handshake, whatever the record was.
+- `noise-handshake` replaces `ck` and `k` on every MixKey without clearing the old buffers, so
+  `hfs.ts` does each X25519 itself and mixes through `mixKeyNormal`, zeroing the input and the
+  HKDF output the mix replaced, and the halves Split leaves beside the two session keys. Out
+  of reach without patching the library: HKDF's extracted key and HMAC's pads.
 - `vendor.d.ts` declares `noise-handshake/symmetric-state`. `THIRD_PARTY_NOTICES.md` and
   `bun run licenses:check` take the new dependency.
 - `polaris selftest` gains an ML-KEM line next to `libsodium: ok`.

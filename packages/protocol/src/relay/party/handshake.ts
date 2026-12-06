@@ -65,23 +65,34 @@ export class InitiatorWithRandomness {
     if (randomness === FRESH) randombytes_buf(this.tag);
     else this.tag.set(randomness.tag);
     this.handshake = new HfsInitiator(local, hostStatic, PROLOGUE, randomness ?? undefined);
-    this.init = writeRecord(RecordType.Init, this.tag, this.handshake.init(payload));
+
+    try {
+      this.init = writeRecord(RecordType.Init, this.tag, this.handshake.init(payload));
+    } catch (error) {
+      this.handshake.dispose();
+      throw error;
+    }
   }
 
+  /** One call ends the handshake: a record that is not its reply wipes it as a bad reply does. */
   finish(reply: Uint8Array): RelaySession {
-    const { type, tag, body } = readRecord(reply);
+    try {
+      const { type, tag, body } = readRecord(reply);
 
-    if (type !== RecordType.Reply || !sameBytes(tag, this.tag))
-      throw new RelayChannelError({ reason: "malformed", message: "not this handshake's reply" });
+      if (type !== RecordType.Reply || !sameBytes(tag, this.tag))
+        throw new RelayChannelError({ reason: "malformed", message: "not this handshake's reply" });
 
-    if (body.byteLength !== REPLY_BODY_BYTES)
-      throw new RelayChannelError({ reason: "malformed", message: "reply has a bad length" });
+      if (body.byteLength !== REPLY_BODY_BYTES)
+        throw new RelayChannelError({ reason: "malformed", message: "reply has a bad length" });
 
-    const result = attempt("decrypt-failed", "handshake reply failed", () =>
-      this.handshake.finish(body)
-    );
+      const result = attempt("decrypt-failed", "handshake reply failed", () =>
+        this.handshake.finish(body)
+      );
 
-    return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
+      return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
+    } finally {
+      this.handshake.dispose();
+    }
   }
 
   dispose(): void {

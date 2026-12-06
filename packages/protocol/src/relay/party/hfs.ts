@@ -9,7 +9,7 @@
  *   <- e, ee, ekem1, se        reply = e:32  enc(ct):1104  enc(empty):16
  */
 import type { NoiseKeyPair } from "noise-handshake";
-import { generateKeyPair } from "noise-handshake/dh";
+import curve from "noise-handshake/dh";
 import SymmetricState from "noise-handshake/symmetric-state";
 import { randombytes_buf } from "sodium-universal";
 import {
@@ -87,20 +87,57 @@ const start = (prologue: Uint8Array, responderStatic: Uint8Array): SymmetricStat
   return state;
 };
 
-const finish = (state: SymmetricState, remoteStatic: Uint8Array): HfsResult => {
-  const [toResponder, toInitiator] = state.split();
-  const handshakeHash = state.getHandshakeHash();
-  state._clear();
+const HASH_BYTES = 64;
 
-  return { toResponder, toInitiator, handshakeHash, remoteStatic };
+/** The HKDF output a 32-byte key was cut from: its other half is as secret as the key. */
+const outputOf = (key: Uint8Array): Uint8Array =>
+  new Uint8Array(
+    key.buffer,
+    key.byteOffset,
+    Math.min(HASH_BYTES, key.buffer.byteLength - key.byteOffset)
+  );
+
+const zero = (chainingKey: Uint8Array | null, key: Uint8Array | null): void => {
+  chainingKey?.fill(0);
+
+  if (key !== null) outputOf(key).fill(0);
 };
+
+/**
+ * MixKey(`input`), then zeroes `input` and the chaining key and cipher key the mix replaced:
+ * noise-handshake drops the old buffers without clearing them (ADR 0127, Code).
+ */
+const mix = (state: SymmetricState, input: Uint8Array): void => {
+  const { chainingKey, key } = state;
+
+  try {
+    state.mixKeyNormal(input);
+  } finally {
+    input.fill(0);
+    zero(chainingKey, key);
+  }
+};
+
+/** MixKey over the X25519 of `remoteKey` and `local`'s secret; the shared secret is zeroed. */
+const mixDh = (state: SymmetricState, remoteKey: Uint8Array, local: NoiseKeyPair): void =>
+  mix(state, curve.dh(remoteKey, local));
 
 /** Zeroes a state's chaining key and cipher key, whether or not Split already cleared them. */
 const wipe = (state: SymmetricState): void => {
-  state.chainingKey?.fill(0);
-  state.key?.fill(0);
+  zero(state.chainingKey, state.key);
   state.chainingKey = null;
   state.key = null;
+};
+
+const finish = (state: SymmetricState, remoteStatic: Uint8Array): HfsResult => {
+  const [toResponder, toInitiator] = state.split();
+  // Split cuts each key from a 64-byte output; the halves it leaves are zeroed.
+  outputOf(toResponder).fill(0, toResponder.byteLength);
+  outputOf(toInitiator).fill(0, toInitiator.byteLength);
+  const handshakeHash = state.getHandshakeHash();
+  wipe(state);
+
+  return { toResponder, toInitiator, handshakeHash, remoteStatic };
 };
 
 /** The device's half: `init` once, then `finish` with the reply's body. */
@@ -117,20 +154,26 @@ export class HfsInitiator {
     private readonly kem: Kem = mlKem768
   ) {
     this.state = start(prologue, remoteStatic);
-    this.ephemeral = generateKeyPair(fixed?.ephemeralSecret.slice());
+    this.ephemeral = curve.generateKeyPair(fixed?.ephemeralSecret.slice());
   }
 
+  /** Throws on a payload too long for one Noise message; the handshake is then wiped and over. */
   init(payload: Uint8Array = new Uint8Array(0)): Uint8Array {
+    try {
+      return this.write(payload);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private write(payload: Uint8Array): Uint8Array {
     const { state } = this;
     state.mixHash(this.ephemeral.publicKey);
-    state.mixKey(this.remoteStatic, this.ephemeral);
-    const seed = this.fixed?.kemSeed.slice() ?? random(KEM_SEED_BYTES);
-    const pair = this.kem.keygen(seed);
-    seed.fill(0);
-    this.decapsulationKey = pair.decapsulationKey;
-    const encapsulationKey = state.encryptAndHash(pair.encapsulationKey);
+    mixDh(state, this.remoteStatic, this.ephemeral);
+    const encapsulationKey = state.encryptAndHash(this.generate());
     const staticKey = state.encryptAndHash(this.local.publicKey);
-    state.mixKey(this.remoteStatic, this.local);
+    mixDh(state, this.remoteStatic, this.local);
 
     return concat([
       this.ephemeral.publicKey,
@@ -138,6 +181,20 @@ export class HfsInitiator {
       staticKey,
       state.encryptAndHash(payload),
     ]);
+  }
+
+  /** A one-time ML-KEM key pair: keeps the decapsulation key, returns the encapsulation key. */
+  private generate(): Uint8Array {
+    const seed = this.fixed?.kemSeed.slice() ?? random(KEM_SEED_BYTES);
+
+    try {
+      const pair = this.kem.keygen(seed);
+      this.decapsulationKey = pair.decapsulationKey;
+
+      return pair.encapsulationKey;
+    } finally {
+      seed.fill(0);
+    }
   }
 
   /**
@@ -152,12 +209,10 @@ export class HfsInitiator {
     try {
       const remoteEphemeral = reply.slice(0, DH_BYTES);
       state.mixHash(remoteEphemeral);
-      state.mixKey(remoteEphemeral, this.ephemeral);
+      mixDh(state, remoteEphemeral, this.ephemeral);
       const ciphertext = state.decryptAndHash(reply.subarray(DH_BYTES, CT_END));
-      const secret = this.kem.decapsulate(ciphertext, decapsulationKey);
-      state.mixKeyNormal(secret);
-      secret.fill(0);
-      state.mixKey(remoteEphemeral, this.local);
+      mix(state, this.kem.decapsulate(ciphertext, decapsulationKey));
+      mixDh(state, remoteEphemeral, this.local);
       state.decryptAndHash(reply.subarray(CT_END));
 
       return finish(state, this.remoteStatic);
@@ -206,10 +261,10 @@ export class HfsResponder {
     const { state } = this;
     const remoteEphemeral = init.slice(0, DH_BYTES);
     state.mixHash(remoteEphemeral);
-    state.mixKey(remoteEphemeral, this.local);
+    mixDh(state, remoteEphemeral, this.local);
     const encapsulationKey = state.decryptAndHash(init.subarray(DH_BYTES, EK_END));
     const remoteStatic = Uint8Array.from(state.decryptAndHash(init.subarray(EK_END, STATIC_END)));
-    state.mixKey(remoteStatic, this.local);
+    mixDh(state, remoteStatic, this.local);
     const payload = state.decryptAndHash(init.subarray(STATIC_END));
     this.remoteEphemeral = remoteEphemeral;
     this.remoteStatic = remoteStatic;
@@ -218,33 +273,38 @@ export class HfsResponder {
     return { remoteStatic, payload };
   }
 
-  /** Throws when the device's ML-KEM key fails FIPS 203's input checks. */
+  /**
+   * Throws when the device's ML-KEM key fails FIPS 203's input checks. Either way the
+   * ephemeral key, ML-KEM's `m` and the chaining key are wiped: an init gets one reply.
+   */
   reply(fixed?: FixedResponderRandomness): HfsReply {
     const { state, remoteEphemeral, remoteStatic, encapsulationKey } = this;
 
     if (remoteEphemeral === null || remoteStatic === null || encapsulationKey === null)
       throw new Error("reply before readInit");
-    const ephemeral = generateKeyPair(fixed?.ephemeralSecret.slice());
-
+    const ephemeral = curve.generateKeyPair(fixed?.ephemeralSecret.slice());
     const message = fixed?.kemMessage.slice() ?? random(KEM_MESSAGE_BYTES);
-    const { ciphertext, sharedSecret } = this.kem.encapsulate(encapsulationKey, message);
-    message.fill(0);
 
-    state.mixHash(ephemeral.publicKey);
-    state.mixKey(remoteEphemeral, ephemeral);
-    const sealedCiphertext = state.encryptAndHash(ciphertext);
-    state.mixKeyNormal(sharedSecret);
-    sharedSecret.fill(0);
-    state.mixKey(remoteStatic, ephemeral);
-    ephemeral.secretKey.fill(0);
+    try {
+      const { ciphertext, sharedSecret } = this.kem.encapsulate(encapsulationKey, message);
+      state.mixHash(ephemeral.publicKey);
+      mixDh(state, remoteEphemeral, ephemeral);
+      const sealedCiphertext = state.encryptAndHash(ciphertext);
+      mix(state, sharedSecret);
+      mixDh(state, remoteStatic, ephemeral);
 
-    const body = concat([
-      ephemeral.publicKey,
-      sealedCiphertext,
-      state.encryptAndHash(new Uint8Array(0)),
-    ]);
+      const body = concat([
+        ephemeral.publicKey,
+        sealedCiphertext,
+        state.encryptAndHash(new Uint8Array(0)),
+      ]);
 
-    return { body, result: finish(state, remoteStatic) };
+      return { body, result: finish(state, remoteStatic) };
+    } finally {
+      message.fill(0);
+      ephemeral.secretKey.fill(0);
+      this.dispose();
+    }
   }
 
   /** Wipes the chaining key of an init that gets no reply. Safe to repeat. */
