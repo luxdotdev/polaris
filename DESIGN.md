@@ -920,7 +920,7 @@ The composer is a plain-text editor (Lexical) where the Harness's **Skills** and
 A **Suggested Reply** (CONTEXT.md) sits in the empty prompt where the placeholder would be. Built, not drawn in Paper (owner decision).
 
 - **When.** Only while the session is Idle, the prompt is empty and the session's latest Turn has one (`AgentSession.suggestedReply` for that Turn). Working, Needs You and Limited hide it, and so does a newer Turn from any Client. With the Settings toggle off no event exists, so nothing shows.
-- **Look.** The reply in `body` type and `text-subtle`, on one line, truncated, newlines shown as spaces; 6px after it a `⇥ Tab` keycap (the 18px `Kbd` cap) that is a button named "Use suggested reply". No motion.
+- **Look.** The whole reply in `body` type and `text-subtle`, wrapped and keeping its own line breaks, so ⇥ inserts exactly what is read; the composer grows to fit it, as it does for a typed draft. 6px after its last word a `⇥ Tab` keycap (the 18px `Kbd` cap) that is a button named "Use suggested reply". No motion (ENG-1223).
 - **Accepting.** ⇥, or clicking the keycap, types the whole reply into the prompt as one undoable edit, the caret after it; nothing is sent, and ↵ sends as usual. An open `/` menu or `@` picker keeps ⇥.
 - **Dismissing.** Typing, pasting or esc removes it for that Turn; clearing the prompt doesn't bring it back, nor does undoing an accept. esc spends itself on the reply and stops nothing. The next Turn's reply shows again.
 - **Screen readers.** A polite live region says it once: "Suggested reply: go with B. Press Tab to use it."
