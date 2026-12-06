@@ -8,18 +8,24 @@ import {
   type NotificationItem,
 } from "@polaris/protocol";
 import type { ConstellationContext } from "../engine/constellation.inputs.ts";
+import { driverCapabilities } from "../harness/capabilities.ts";
 import { foldConstellation, type ConstellationRecord } from "../store/constellation.ts";
 import { projectTasks } from "./projections.ts";
 
 export const finding = (code: string, message: string, fix: string) =>
   new ConstellationFinding({ code, message, fix });
 
-export const unsupportedRoleHarness = (harness: HarnessKind) =>
-  finding(
-    "E-HARNESS",
-    `${harness} does not support Constellation roles`,
-    "Choose Codex, Claude Code, or another Harness that supports Constellations, then retry."
-  );
+export const constellationRoleFinding = (
+  harness: HarnessKind,
+  capabilities = driverCapabilities(harness)
+) =>
+  capabilities.constellations === true
+    ? null
+    : finding(
+        "E-HARNESS",
+        `${harness} does not support Constellation roles`,
+        "Choose Codex, Claude Code, or another Harness that supports Constellations, then retry."
+      );
 
 export class GraphDecision {
   readonly events: Array<ConstellationEvent> = [];

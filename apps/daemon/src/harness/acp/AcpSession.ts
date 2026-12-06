@@ -224,12 +224,12 @@ export const openSession = (
       const turnId = activeTurn;
 
       if (turnId === null) return conn.respond(rpcId, permissionCancelled);
-      const known = translator.knownToolCall(params.toolCall.toolCallId);
+      const announced = translator.announcedToolCall(params.toolCall.toolCallId);
       translator.toolCall(turnId, params.toolCall);
 
       const once =
         autoAllowed(permissionMode, params.toolCall.kind) ||
-        harness.preApproved?.(params.toolCall, injected, known) === true
+        harness.preApproved?.(params.toolCall, injected, announced) === true
           ? allowOnce(params.options)
           : null;
 

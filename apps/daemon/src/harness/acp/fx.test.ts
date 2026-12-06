@@ -125,7 +125,7 @@ test("fx ask requests approval and Polaris answers only for its injected pre-app
     if (message.method !== "session/request_permission") return [];
 
     const request = Schema.decodeUnknownSync(P.RequestPermissionParams)(message.params);
-    const known = translator.knownToolCall(request.toolCall.toolCallId);
+    const known = translator.announcedToolCall(request.toolCall.toolCallId);
 
     return [{ ...request, known }];
   });

@@ -28,24 +28,39 @@ import {
 } from "./navigator.testing.ts";
 
 describe("plan start with a Navigator", () => {
-  test("an fx Navigator default is refused before creating the Lead or graph", async () => {
-    await withStore(async (run, ran) => {
-      await run(
-        Effect.gen(function* () {
-          yield* seedNavigator("fx");
-          const graphs = yield* Constellations;
-          const result = yield* Effect.flip(graphs.command(user, commandId("start"), start()));
+  test.each([true, false])(
+    "a Plan start on fx is refused with Navigator set to %s",
+    async (navigatorOn) => {
+      await withStore(async (run, ran) => {
+        await run(
+          Effect.gen(function* () {
+            yield* seedNavigator("fx");
+            const graphs = yield* Constellations;
 
-          expect(result.findings[0]?.code).toBe("E-HARNESS");
-          expect(result.findings[0]?.fix).toContain("Codex");
-          const model = yield* (yield* EventStore).model;
-          expect(model.sessions.has(LEAD)).toBe(false);
-          expect(model.constellations.has(CID)).toBe(false);
-        })
-      );
-      expect(ran).toEqual([]);
-    });
-  });
+            const command = C.Plan.make({
+              constellationId: CID,
+              start: {
+                name: "Importer",
+                workspaceId: WS,
+                leadSessionId: NAV,
+                settings: ConstellationSettings.make({ navigator: navigatorOn }),
+              },
+              operations: [],
+            });
+
+            const result = yield* Effect.flip(graphs.command(user, commandId("start"), command));
+
+            expect(result.findings[0]?.code).toBe("E-HARNESS");
+            expect(result.findings[0]?.fix).toContain("Codex");
+            const model = yield* (yield* EventStore).model;
+            expect(model.sessions.has(LEAD)).toBe(false);
+            expect(model.constellations.has(CID)).toBe(false);
+          })
+        );
+        expect(ran).toEqual([]);
+      });
+    }
+  );
 
   test("one commit holds the start, the attach, the new Lead and its first Turn", async () => {
     await withStore(async (run, ran) => {

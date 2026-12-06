@@ -12,8 +12,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { foldSession, patchSession } from "../../store/model.ts";
 import { McpTokens, revokeMcpBindings } from "../../mcp/index.ts";
 import { selectWorker } from "../../harness/constellation/worker.ts";
-import { driverCapabilities } from "../../harness/capabilities.ts";
-import { refusal, unsupportedRoleHarness } from "../decision.ts";
+import { constellationRoleFinding, refusal } from "../decision.ts";
 import { decideConstellationJournal } from "../journal.ts";
 import { ConstellationOwner, type ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
@@ -41,12 +40,10 @@ export const withHandoverPreparation = (
 
       const harness = command.action.selection?.harness ?? lead?.session.harness;
 
-      if (
-        record !== undefined &&
-        harness !== undefined &&
-        driverCapabilities(harness).constellations !== true
-      )
-        return yield* refusal(record, [unsupportedRoleHarness(harness)]);
+      const unsupported =
+        record === undefined || harness === undefined ? null : constellationRoleFinding(harness);
+
+      if (unsupported !== null) return yield* refusal(record, [unsupported]);
 
       return {
         attempts: [],

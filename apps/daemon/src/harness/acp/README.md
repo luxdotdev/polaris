@@ -154,7 +154,7 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 
 fx 0.0.18 runs one active Agent Session per ACP process. The driver starts it with `--permission-mode` and, when selected, `--model`. Supervised selects `ask`, auto selects `auto`, and full access selects `full-access`. Auto-edits and plan are refused. A mode or Model change reopens the saved cursor in a fresh process. Model listing reads the current provider's `model` option. Provider selection stays in fx.
 
-Only ask mode forwards permissions to Polaris. Polaris matches the exact MCP server and tool from the preceding update for that call. It pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. If fx omits the structured identity, the call goes to the user for approval. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. Constellation worker verification is tracked in ENG-1253.
+Only ask mode forwards permissions to Polaris. Polaris matches the exact MCP server and tool from the preceding `session/update` for that call. It pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. Without that update's structured identity, each request goes to the user for approval, including repeats. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. Constellation worker verification is tracked in ENG-1253.
 
 fx sends tool summaries without ACP diffs or locations. Polaris captures Git checkpoints before and after the Turn, which provide its diff and Review range. Terminal handoff resumes the closed session with `fx --resume <session id>`. Plan Limits and Polaris steering are unavailable.
 

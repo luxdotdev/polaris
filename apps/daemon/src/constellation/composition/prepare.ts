@@ -23,7 +23,7 @@ import { takesTurn } from "../../engine/session.turns.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
-import { finding, refusal, unsupportedRoleHarness } from "../decision.ts";
+import { constellationRoleFinding, finding, refusal } from "../decision.ts";
 import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -74,8 +74,9 @@ const validateWorkerHarness = Effect.fnUntraced(function* (
       )
     );
 
-  if (driver.capabilities.constellations !== true)
-    return yield* refusal(record, [unsupportedRoleHarness(session.harness)]);
+  const unsupported = constellationRoleFinding(session.harness, driver.capabilities);
+
+  if (unsupported !== null) return yield* refusal(record, [unsupported]);
 
   yield* (driver.validatePermissionMode?.(session) ?? Effect.void).pipe(
     Effect.mapError((error) =>

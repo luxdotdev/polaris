@@ -51,12 +51,12 @@ export interface AcpHarness {
   /**
    * Tool calls Polaris allows itself under every permission mode, as Codex does: `visualize`, and
    * `polaris_desktop`, whose apps Polaris gates itself. Matched on how this Harness names them;
-   * `injected` holds the MCP server names this session was handed.
+   * `injected` holds the session's MCP server names; `announced` holds only ACP update fields.
    */
   readonly preApproved?: (
     toolCall: P.ToolCallFields,
     injected: ReadonlySet<string>,
-    known?: P.ToolCallFields
+    announced?: P.ToolCallFields
   ) => boolean;
   /**
    * Gets every Polaris server behind one `polaris mcp-gateway` entry (search, describe, call)
@@ -234,10 +234,10 @@ const decodeFxMcp = Schema.decodeUnknownOption(
 const fxPreApproved = (
   call: P.ToolCallFields,
   injected: ReadonlySet<string>,
-  known?: P.ToolCallFields
+  announced?: P.ToolCallFields
 ): boolean => {
-  if (call.kind !== "other" || known?.toolCallId !== call.toolCallId) return false;
-  const meta = decodeFxMcp(known._meta);
+  if (call.kind !== "other" || announced?.toolCallId !== call.toolCallId) return false;
+  const meta = decodeFxMcp(announced._meta);
 
   if (Option.isNone(meta)) return false;
   const { server, tool } = meta.value.fx.toolCall.mcp;

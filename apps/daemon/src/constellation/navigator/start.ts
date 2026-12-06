@@ -14,11 +14,10 @@ import { Effect, Option, Predicate, Schema } from "effect";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
 import type { ConstellationDecision } from "../../engine/constellation.ts";
 import { decideSession } from "../../engine/session.ts";
-import { driverCapabilities } from "../../harness/capabilities.ts";
 import { pickCelestial } from "../../store/celestial.ts";
 import { foldConstellation } from "../../store/constellation.ts";
 import { foldSession, type ReadModel } from "../../store/model.ts";
-import { finding, GraphDecision, refusal, unsupportedRoleHarness } from "../decision.ts";
+import { finding, GraphDecision, refusal } from "../decision.ts";
 import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { plan } from "../plan.ts";
@@ -83,7 +82,7 @@ const leadSession = (
 
 /**
  * One atomic decision: the Constellation with a new Lead, the caller attached as its Navigator,
- * the Lead's session and its first Turn. The caller is `start.leadSessionId`, already checked live.
+ * the Lead's session and its first Turn. Plan start has validated the caller's Harness.
  */
 export const decideNavigatorStart = (
   model: ReadModel,
@@ -93,12 +92,6 @@ export const decideNavigatorStart = (
   const navigator = model.sessions.get(command.start.leadSessionId)?.session;
 
   if (navigator === undefined) return leadRefused();
-
-  if (driverCapabilities(navigator.harness).constellations !== true)
-    return {
-      events: [],
-      rejection: refusal(undefined, [unsupportedRoleHarness(navigator.harness)]),
-    };
 
   const leadId = navigatorLeadId(command.constellationId);
 
