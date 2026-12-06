@@ -1,6 +1,7 @@
 /**
  * Auto-archive (ENG-384): the Daemon archives a Dormant Agent Session once it
- * has gone `afterDays` without activity. Settings reads and changes it with
+ * has gone `afterDays` without activity, and a completed Constellation once its
+ * graph has gone as long without an event (ENG-1259). Settings reads and changes it with
  * `sessions.autoArchive` and `sessions.setAutoArchive`.
  */
 import { Schema } from "effect";
@@ -12,7 +13,7 @@ import { FileError } from "./files.ts";
 export const DEFAULT_AUTO_ARCHIVE_DAYS = 7;
 
 export class AutoArchiveSettings extends Schema.Class<AutoArchiveSettings>("AutoArchiveSettings")({
-  /** Days a Dormant session goes without activity before it is archived; null never archives. */
+  /** Days a Dormant session or a completed Constellation goes without activity before it is archived; null never archives. */
   afterDays: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 }) {}
 

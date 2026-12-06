@@ -34,11 +34,11 @@ import {
   type TurnPage,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, type Stream } from "effect";
+import { Context, Effect, Layer, Option, type Scope, type Stream } from "effect";
 import { CommentOutdating } from "./commentOutdating.ts";
 import type { ServiceError } from "../services.ts";
 import { registerHandoffContributor } from "../service/upgrade.ts";
-import { AutoArchive } from "./autoArchive.ts";
+import { type ArchiveFollower, AutoArchive } from "./autoArchive.ts";
 import { type Dispatch, Dispatcher } from "./dispatch.ts";
 import { IdleCompaction } from "./idleCompaction.ts";
 import { suggestReply } from "./suggestedReplies.ts";
@@ -129,6 +129,10 @@ export class Engine extends Context.Service<
     readonly setAutoArchiveSettings: (
       settings: AutoArchiveSettings
     ) => Effect.Effect<void, FileError>;
+    /** A sibling archive sweep on the same settings and timer (completed Constellations). */
+    readonly followAutoArchive: (
+      follower: ArchiveFollower
+    ) => Effect.Effect<void, never, Scope.Scope>;
     /** The idle compaction setting this Host follows (`idleCompaction.ts`). */
     readonly idleCompactionSettings: Effect.Effect<IdleCompactionSettings>;
     readonly setIdleCompactionSettings: (
@@ -300,6 +304,7 @@ const make = Effect.gen(function* () {
     prepareForRestart,
     autoArchiveSettings: autoArchive.settings,
     setAutoArchiveSettings: autoArchive.setSettings,
+    followAutoArchive: autoArchive.follow,
     idleCompactionSettings: idleCompaction.settings,
     setIdleCompactionSettings: idleCompaction.setSettings,
     suggestedReplies: yield* SuggestedReplyPreference,

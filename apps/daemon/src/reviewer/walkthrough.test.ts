@@ -258,6 +258,7 @@ describe("walkthrough persistence and controls", () => {
       prepareForRestart: Effect.void,
       autoArchiveSettings: Effect.die("unused"),
       setAutoArchiveSettings: () => Effect.die("unused"),
+      followAutoArchive: () => Effect.void,
       idleCompactionSettings: Effect.die("unused"),
       setIdleCompactionSettings: () => Effect.die("unused"),
       suggestedReplies: {

@@ -202,6 +202,31 @@ test("a shorter setting archives at once, and Never survives a restart", async (
   );
 });
 
+test("a follower sweeps with the session sweep: once on follow, on the timer, and on a settings change", async () => {
+  const time = skippingClock();
+  const seen: Array<number | null> = [];
+
+  await runAt(
+    time,
+    archiveLayer(makeFakeDriver("claude"), time, join(tempDir(), "state.sqlite")),
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        yield* engine.followAutoArchive((settings) =>
+          Effect.sync(() => void seen.push(settings.afterDays))
+        );
+        yield* sweeps;
+        expect(seen.length).toBeGreaterThan(1);
+        expect(new Set(seen)).toEqual(new Set([7]));
+
+        yield* engine.setAutoArchiveSettings(AutoArchiveSettings.make({ afterDays: null }));
+        yield* sweeps;
+        expect(seen.at(-1)).toBeNull();
+      })
+    )
+  );
+});
+
 const record = (id: string, patch: Partial<AgentSession> = {}): SessionRecord => ({
   session: AgentSession.make({
     id: SessionId.make(id),

@@ -17,6 +17,7 @@ import {
   type ConstellationRuntimeService,
 } from "../runtime.ts";
 import { Constellations } from "../service.ts";
+import { archiveCompletedConstellations } from "../autoArchive.ts";
 import { withHandoverPreparation } from "../handover/index.ts";
 import {
   ConstellationDelivery,
@@ -292,6 +293,18 @@ export const constellationServices = Layer.effectDiscard(
     if (endpoint.notifications !== null)
       yield* startAttention(yield* EventStore, endpoint.notifications);
     yield* (yield* ConstellationHarness).install(endpoint.origin, commands);
+    const store = yield* EventStore;
+
+    if (Option.isSome(engine))
+      yield* engine.value.followAutoArchive(
+        archiveCompletedConstellations(
+          commands,
+          Effect.map(store.model, (model) =>
+            [...model.constellations.values()].map(({ graph }) => graph)
+          ),
+          yield* ConstellationOwner
+        )
+      );
     const assignments = yield* RemoteAssignments;
     const deliveries = yield* RemoteDeliveries;
     yield* startConstellationDelivery({

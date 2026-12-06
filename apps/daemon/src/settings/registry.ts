@@ -74,7 +74,8 @@ export const groups = {
     schema: AutoArchiveSettings,
     defaults: AutoArchiveSettings.make({ afterDays: DEFAULT_AUTO_ARCHIVE_DAYS }),
     descriptions: {
-      afterDays: "Days without activity before a dormant session is archived; null never archives.",
+      afterDays:
+        "Days without activity before a dormant session or a completed constellation is archived; null never archives.",
     },
   },
   "sessions.idleCompaction": {
