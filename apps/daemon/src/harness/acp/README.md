@@ -2,7 +2,7 @@
 
 One `HarnessDriver` (`../HarnessDriver.ts`) for every curated Harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP v1, stable methods only), driving the user's own, unmodified binary as an ACP agent on stdio. Linear: ENG-208; decisions in ENG-199; research in `docs/research/multi-model-harnesses.md`.
 
-Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`) and **Cursor CLI** (`cursor-agent acp`; see "Cursor CLI" below).
+Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`), **Cursor CLI** (`cursor-agent acp`) and **fx** (`fx acp`).
 
 ## Files
 
@@ -150,6 +150,16 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 - Read-only (the Reviewer) stays refused: its file tools read anywhere and `--sandbox enabled` only covers its shell (and would apply to the shared process).
 - No terminal handoff: ACP sessions live in `~/.cursor/acp-sessions`, which `cursor-agent --resume` doesn't read.
 
+## fx
+
+fx 0.0.18 runs one active Agent Session per ACP process. The driver starts it with `--permission-mode` and, when selected, `--model`. Supervised selects `ask`, auto selects `auto`, and full access selects `full-access`. Auto-edits and plan are refused. A mode or Model change reopens the saved cursor in a fresh process. Model listing reads the current provider's `model` option. Provider selection stays in fx.
+
+Only ask mode forwards permissions to Polaris. It reports MCP names as `mcp_<server>_<tool>`. Polaris pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. Constellation worker verification is tracked in ENG-1253.
+
+fx sends tool summaries without ACP diffs or locations. Polaris captures Git checkpoints before and after the Turn, which provide its diff and Review range. Terminal handoff resumes the closed session with `fx --resume <session id>`. Plan Limits and Polaris steering are unavailable.
+
+Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or `~/.fx` and owns provider credentials. A credential storage or refresh refusal during initialization points the user to `fx login` on the Host. See [fx ACP measurements](../../../../../docs/research/fx-acp.md).
+
 ## Tests
 
 - `processPerSession.slow.test.ts`: dedicated processes and argv, isolated Model listing, close and crash, and settings changes that reopen the same cursor through resume or load.
@@ -160,6 +170,8 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 - `bridgeFiles.test.ts`, `../../cli/mcpBridge.test.ts`, `elicitation.test.ts`: the files' lifetime and sweep; the relay's answers, cancellation and errors; forms as questions and decisions as content.
 - `antigravity.test.ts`: frames recorded from the real `agy acp` 1.5.21 (`testing/fixtures/antigravity-turn.jsonl`: one supervised Turn with a file write, a command and two calls on a stdio `polaris` server; paths rewritten to `/repo`, user skills dropped from the command list): mode mapping, Models and effort, `/browser` hidden, which requests Polaris answers per mode and its pre-approvals, and the Turn's items. Record a new one with `POLARIS_ACP_TRACE`.
 - `antigravity.slow.test.ts`: a real agy Turn in full access with a worker's tools: `auto` mode and the effort set by config option, every request agy still sends allowed by Polaris, and `progress` through the real bridge to the Constellation. Skips without `agy`.
+- `fx.test.ts`: replay the recorded ask and auto frames through the translator and permission helpers.
+- `fx.slow.test.ts`: credential setup error and an opt-in signed-in Turn (`POLARIS_E2E_FX=1`).
 - `cursor.slow.test.ts`: Cursor CLI's captured `initialize` and session on the fake agent: modes per permission mode, supervised refused, Polaris tools pre-approved and others asked, Models.
 - `cursor.e2e.slow.test.ts`: one real Turn on the signed-in Cursor CLI (skipped where it's missing or signed out): a worker's `progress` through the real bridge, asked and recorded; `visualize` run unasked.
 - `e2e.test.ts`: one real tiny Turn against an installed Harness (its own sign-in and quota):

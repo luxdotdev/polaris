@@ -34,6 +34,7 @@ const Step = Schema.Union([
 
 export const Scenario = Schema.Struct({
   initialize: Schema.optional(Json),
+  initializeError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   /** Refuse a second session/new and record startup argv and PID as fake/spawn. */
   oneSessionPerConnection: Schema.optional(Schema.Boolean),
   /** A file the test creates to let the agent answer session/resume. */
@@ -338,7 +339,9 @@ const handlers = {
   initialize: (m) =>
     send({
       id: m.id,
-      result: scenario.initialize ?? { protocolVersion: 1, agentCapabilities: {} },
+      ...(scenario.initializeError === undefined
+        ? { result: scenario.initialize ?? { protocolVersion: 1, agentCapabilities: {} } }
+        : { error: scenario.initializeError }),
     }),
   "session/new": (m) => {
     if (opened && scenario.oneSessionPerConnection === true)

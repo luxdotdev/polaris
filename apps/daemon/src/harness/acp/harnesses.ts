@@ -11,7 +11,7 @@ import { Option, Schema } from "effect";
 import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
-export type AcpKind = "antigravity" | "copilot" | "cursor";
+export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx";
 
 export interface AcpHarness {
   readonly kind: AcpKind;
@@ -30,6 +30,10 @@ export interface AcpHarness {
   }) => ReadonlyArray<string>;
   /** With processPerSession, apply mode and Model through argv, restarting and resuming between Turns. */
   readonly modeOnArgv?: boolean;
+  /** Select this exact config option when several options have the model category. */
+  readonly modelOptionId?: string;
+  /** Whether this Harness can run Constellation workers. Defaults to true. */
+  readonly constellations?: boolean;
   /**
    * The Harness's own config directory, from the user's home or its override
    * variable. A Host where it doesn't exist has never run the Harness.
@@ -212,7 +216,51 @@ export const CURSOR: AcpHarness = {
   preApproved: cursorPreApproved,
 };
 
-export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR];
+/** fx permission requests carry the qualified name, including the injected server. */
+const fxPreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
+  if (call.kind !== "other" || call.name == null) return false;
+  const name = call.name;
+
+  if (injected.has("polaris_desktop") && /^mcp_polaris_desktop_.+$/.test(name)) return true;
+
+  const server = /^mcp_(polaris(?:_\d+)?)_(?:visualize|verdict)$/.exec(name)?.[1];
+
+  return server !== undefined && injected.has(server);
+};
+
+const FX_MODES: Readonly<Partial<Record<PermissionMode, string>>> = {
+  supervised: "ask",
+  auto: "auto",
+  "full-access": "full-access",
+};
+
+export const FX: AcpHarness = {
+  kind: "fx",
+  binary: "fx",
+  binaryEnv: "POLARIS_FX",
+  acpArgs: ["acp"],
+  configDir: (env, home) => env.FX_HOME || join(home, ".fx"),
+  scratchHomeEnv: null,
+  resumeArgs: (cursor) => ["--resume", cursor],
+  processPerSession: true,
+  modeOnArgv: true,
+  modelOptionId: "model",
+  constellations: false,
+  sessionArgs: ({ permissionMode, model }) => {
+    const mode = FX_MODES[permissionMode];
+
+    if (mode === undefined) throw new Error(`Unsupported fx permission mode: ${permissionMode}`);
+
+    return ["--permission-mode", mode, ...(model === null ? [] : ["--model", model])];
+  },
+  refusedModes: {
+    "auto-edits": "fx has no edits-only mode: pick supervised, auto or full access.",
+    plan: "fx has no read-only mode: pick supervised, auto or full access.",
+  },
+  preApproved: fxPreApproved,
+};
+
+export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR, FX];
 
 /**
  * Session mode ids Harnesses use for each permission mode, most specific first.

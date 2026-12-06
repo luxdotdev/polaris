@@ -15,7 +15,7 @@ import {
   type KnownHarnessKind,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import { ANTIGRAVITY, type AcpHarness, COPILOT, CURSOR } from "../acp/harnesses.ts";
+import { ANTIGRAVITY, type AcpHarness, COPILOT, CURSOR, FX } from "../acp/harnesses.ts";
 import { driverCapabilities, keptModes } from "../capabilities.ts";
 
 /** The environment a probe resolves binaries and homes from (the Daemon's by default). */
@@ -267,6 +267,7 @@ const PROBERS: Record<KnownHarnessKind, Prober> = {
   antigravity: acpProber(ANTIGRAVITY, "Antigravity CLI"),
   copilot: acpProber(COPILOT, "GitHub Copilot CLI"),
   cursor,
+  fx: acpProber(FX, "fx"),
 };
 
 /** The binary a Harness runs as on this Host, or null when it isn't installed. */

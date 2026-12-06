@@ -1,0 +1,183 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type PermissionMode, SessionId, TurnId, TurnItem } from "@polaris/protocol";
+import { Effect, Option, Schema } from "effect";
+import { HarnessEvent } from "../HarnessDriver.ts";
+import { makeAcpDriver } from "./AcpDriver.ts";
+import { FX } from "./harnesses.ts";
+import { toModels } from "./models.ts";
+import { allowOnce, autoAllowed } from "./permissions.ts";
+import * as P from "./protocol.ts";
+import { newTranslator } from "./translate.ts";
+
+const Frame = Schema.fromJsonString(
+  Schema.Struct({
+    from: Schema.Literals(["client", "agent"]),
+    message: Schema.Struct({
+      id: Schema.optional(P.RpcId),
+      method: Schema.optional(Schema.String),
+      params: Schema.optional(Schema.Unknown),
+      result: Schema.optional(Schema.Unknown),
+    }),
+  })
+);
+
+const decodeFrame = Schema.decodeUnknownSync(Frame);
+
+const recorded = (mode: "ask" | "auto") =>
+  readFileSync(join(import.meta.dir, `testing/fixtures/fx-${mode}-turn.jsonl`), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => decodeFrame(line));
+
+const ask = recorded("ask");
+
+const auto = recorded("auto");
+
+const requests = (frames: ReturnType<typeof recorded>, method: string) =>
+  frames.filter((frame) => frame.from === "agent" && frame.message.method === method);
+
+test.each([
+  ["supervised", null, ["--permission-mode", "ask"]],
+  ["auto", "gpt-6.2-sol", ["--permission-mode", "auto", "--model", "gpt-6.2-sol"]],
+  ["full-access", null, ["--permission-mode", "full-access"]],
+] satisfies ReadonlyArray<[PermissionMode, string | null, ReadonlyArray<string>]>)(
+  "fx starts %s with the matching permission mode",
+  (permissionMode, model, argv) => {
+    expect(FX.sessionArgs?.({ permissionMode, model })).toEqual(argv);
+  }
+);
+
+test.each([
+  ["auto-edits", "fx has no edits-only mode: pick supervised, auto or full access."],
+  ["plan", "fx has no read-only mode: pick supervised, auto or full access."],
+] as const)("fx refuses %s before spawning", async (permissionMode, message) => {
+  const errors = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* makeAcpDriver({
+          harness: FX,
+          binaryPath: () => {
+            throw new Error("fx was looked up for a refused permission mode");
+          },
+        });
+
+        const settings = { cwd: "/repo", model: null, permissionMode };
+
+        if (driver.validatePermissionMode === undefined) throw new Error("Missing mode validation");
+        const validated = yield* Effect.flip(driver.validatePermissionMode(settings));
+
+        const opened = yield* Effect.flip(
+          driver.open({
+            ...settings,
+            sessionId: SessionId.make("fx-refused"),
+            effort: null,
+            resumeCursor: null,
+          })
+        );
+
+        return [validated.message, opened.message];
+      })
+    )
+  );
+
+  expect(errors).toEqual([message, message]);
+});
+
+test("fx lists only the current provider's Models from the recorded configuration", () => {
+  const id = ask.find(({ message }) => message.method === "session/new")?.message.id;
+
+  const result = ask.find((frame) => frame.from === "agent" && frame.message.id === id)?.message
+    .result;
+
+  const session = Schema.decodeUnknownSync(P.NewSessionResponse)(result);
+  const models = toModels(session.configOptions ?? [], FX.modelOptionId);
+
+  expect(models.find((model) => model.isDefault)?.id).toBe("gpt-6.2-sol");
+  expect(models.map((model) => model.id)).toContain("gpt-6.2-astra");
+  expect(models.map((model) => model.id)).not.toContain("codex");
+  expect(models.map((model) => model.id)).not.toContain("true");
+  expect(models[0]?.defaultEffort).toBe("medium");
+});
+
+test("fx ask requests approval and Polaris answers only for its injected pre-approved tools", () => {
+  const injected = new Set(["polaris", "polaris_desktop"]);
+
+  const permissions = requests(ask, "session/request_permission").map(({ message }) =>
+    Schema.decodeUnknownSync(P.RequestPermissionParams)(message.params)
+  );
+
+  const approved = permissions.filter(
+    ({ toolCall }) =>
+      autoAllowed("supervised", toolCall.kind) || FX.preApproved?.(toolCall, injected)
+  );
+
+  expect(permissions).toHaveLength(7);
+  expect(approved.map(({ toolCall }) => toolCall.name)).toEqual([
+    "mcp_polaris_visualize",
+    "mcp_polaris_verdict",
+    "mcp_polaris_desktop_snapshot",
+  ]);
+
+  for (const { options, toolCall } of approved) {
+    expect(allowOnce(options)).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    expect(FX.preApproved?.(toolCall, new Set())).toBe(false);
+  }
+
+  expect(requests(auto, "session/request_permission")).toHaveLength(0);
+});
+
+test.each([
+  ["mcp_polaris_1_verdict", "other", true],
+  ["mcp_polaris_2_verdict", "other", false],
+  ["mcp_polaris_1_visualize_extra", "other", false],
+  ["mcp_polaris_1_visualize", "edit", false],
+  ["mcp_polaris_desktop_", "other", false],
+  ["mcp_polaris_desktop_snapshot", "other", false],
+] as const)("fx treats %s (%s) according to the injected server", (name, kind, allowed) => {
+  expect(FX.preApproved?.({ toolCallId: "call", name, kind }, new Set(["polaris_1"]))).toBe(
+    allowed
+  );
+});
+
+test.each([
+  ["ask", ask],
+  ["auto", auto],
+] as const)("fx translates recorded %s tool activity and reply", (_mode, frames) => {
+  const events: Array<HarnessEvent> = [];
+  const turnId = TurnId.make("turn");
+
+  const translator = newTranslator("/repo", {
+    emit: (event) => events.push(event),
+    onModeChanged: () => {},
+    onConfigOptions: () => {},
+  });
+
+  for (const { message } of requests(frames, "session/update")) {
+    const { update } = Schema.decodeUnknownSync(P.SessionNotification)(message.params);
+    const decoded = Schema.decodeUnknownOption(P.SessionUpdate)(update);
+
+    if (Option.isSome(decoded)) translator.update(turnId, decoded.value);
+  }
+
+  translator.endTurn(turnId);
+
+  const items = events.flatMap((event) =>
+    HarnessEvent.$is("ItemCompleted")(event) ? [event.item] : []
+  );
+
+  const visualize = items.find(
+    (item) => TurnItem.guards.ToolCall(item) && item.name === "mcp_polaris_visualize"
+  );
+
+  expect(visualize).toMatchObject({ status: "completed" });
+  expect(items.find(TurnItem.guards.CommandExecution)).toMatchObject({
+    output: "shell: hello\n",
+    status: "completed",
+  });
+  expect(TurnItem.guards.AssistantMessage(items.at(-1))).toBe(true);
+  expect(items.some(TurnItem.guards.FileChange)).toBe(false);
+});
