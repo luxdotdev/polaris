@@ -35,7 +35,7 @@
     },
     "apps/daemon": {
       "name": "@polaris/daemon",
-      "version": "0.14.0",
+      "version": "0.14.1-nightly.20261206",
       "bin": {
         "polaris": "./src/main.ts",
       },
@@ -99,7 +99,7 @@
     },
     "apps/desktop": {
       "name": "@polaris/desktop",
-      "version": "0.14.0",
+      "version": "0.14.1-nightly.20261206",
       "dependencies": {
         "@codemirror/autocomplete": "6.20.3",
         "@codemirror/commands": "^6.11.1",
