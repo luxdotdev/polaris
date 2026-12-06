@@ -16,6 +16,8 @@ import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 
 const C = ConstellationCommand.cases;
 
+const PlanStart = C.Plan.fields.start.schema;
+
 /** A send-back's reason, given as `reason` or its alias `feedback`. */
 const sendBackReason = (reason: string | undefined, feedback: string | undefined) => {
   if (reason !== undefined && feedback !== undefined && reason !== feedback)
@@ -72,35 +74,43 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop { until, cap } is a Loop: each round gives its children new Attempts until the exit condition holds, checked by the Daemon after the round, or the cap stops it. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks you add under a started Loop are that round's fix Tasks. Mark one top-level Task final: true (on add, or by edit) to end the Constellation on its own: it waits on every other Task, ones added later too, and accepting it completes the Constellation; set_state Complete ends it at any time.",
+    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
           name: Schema.NonEmptyString,
-          workspaceId: C.Plan.fields.start.schema.fields.workspaceId,
-          settings: C.Plan.fields.start.schema.fields.settings,
+          workspaceId: Schema.optionalKey(
+            PlanStart.fields.workspaceId.annotate({ description: "Omit to use your Workspace." })
+          ),
+          settings: PlanStart.fields.settings,
+          brief: PlanStart.fields.brief.annotate({
+            description:
+              "The new Lead's first Turn when this start makes you its Navigator: the goal and the Tasks you want. Ignored when you lead.",
+          }),
         })
       ),
       operations: C.Plan.fields.operations,
       resources: C.Plan.fields.resources,
     }),
-    (input) => {
+    Effect.fnUntraced(function* (input) {
       const fields = {
         operations: input.operations,
         resources: input.resources,
         constellationId: binding.constellationId,
       };
 
-      if (input.start === undefined) return submit(C.Plan.make(fields));
+      if (input.start === undefined) return yield* submit(C.Plan.make(fields));
 
-      return submit(
+      const workspaceId = input.start.workspaceId ?? (yield* start.workspaceId);
+
+      return yield* submit(
         C.Plan.make({
           ...fields,
           constellationId: start.constellationId,
-          start: { ...input.start, leadSessionId: binding.sessionId },
+          start: { ...input.start, workspaceId, leadSessionId: binding.sessionId },
         })
       ).pipe(Effect.tap(() => start.started));
-    },
+    }),
     { summary: "Plan recorded.", mutates: true }
   ),
   define(

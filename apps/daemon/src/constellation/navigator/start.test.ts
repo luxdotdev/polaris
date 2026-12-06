@@ -168,7 +168,7 @@ describe("plan start with a Navigator", () => {
       );
 
       expect([graph?.settings.navigator, graph?.leadSessionId, graph?.navigatorSessionId]).toEqual(
-        c.on ? [true, LEAD, NAV] : [c.settings?.navigator, NAV, null]
+        c.on ? [true, LEAD, NAV] : [false, NAV, null]
       );
     });
   });

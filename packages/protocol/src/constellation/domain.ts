@@ -152,6 +152,9 @@ export type ExitCondition = typeof ExitCondition.Type;
 export const LoopDefinition = Schema.Struct({
   until: ExitCondition,
   cap: RoundNumber,
+}).annotate({
+  description:
+    "Makes this parent a Loop: each round gives its children new Attempts until the Daemon finds until holds after the round, or cap rounds ran. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks added under a started Loop are that round's fix Tasks.",
 });
 
 export type LoopDefinition = typeof LoopDefinition.Type;

@@ -8,6 +8,7 @@ import {
   type ConstellationCommand,
   type ConstellationId,
   type LogbookPage,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Option, Schema, SchemaIssue } from "effect";
 import { graphData } from "../../constellation/data.ts";
@@ -49,6 +50,8 @@ export interface ConstellationCommands {
 /** Where a Lead's `plan` start goes, and what follows a successful start. */
 export interface StartTarget {
   readonly constellationId: ConstellationId;
+  /** The caller's Workspace, which a start must name; the input may leave it out. */
+  readonly workspaceId: Effect.Effect<WorkspaceId, ConstellationRejected>;
   readonly started: Effect.Effect<void>;
 }
 

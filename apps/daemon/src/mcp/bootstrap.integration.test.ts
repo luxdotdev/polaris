@@ -117,7 +117,7 @@ test("a real idle Daemon lazily binds plain Codex and Claude Sessions and starts
               name: "mcp__polaris__plan",
               status: "completed",
               input: {
-                start: { name: "Test constellation", workspaceId: workspace.id },
+                start: { name: "Test constellation" },
                 operations: [],
               },
             });
