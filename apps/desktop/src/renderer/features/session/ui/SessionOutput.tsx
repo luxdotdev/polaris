@@ -16,9 +16,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-  EmptyState,
   IconButton,
-  PixelSparkleIcon,
 } from "@polaris/ui";
 import { isKnownHarness, type SessionId } from "@polaris/protocol";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -70,6 +68,7 @@ import {
   useTracesTab,
 } from "../../traces/output/index.ts";
 import { pickTab, type ShownTab, useShownTab } from "../output/front/index.ts";
+import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 const CARD = "mx-4 border-x border-hairline bg-surface-sunken";
 
@@ -366,14 +365,7 @@ const errorText = (state: Extract<DiffState, { kind: "error" }>) => {
 };
 
 const Empty = ({ title, fact }: { title: string; fact?: string }) => (
-  <div className="grid flex-1 place-items-center" data-testid="diff-empty">
-    {/* The pane tier (Paper 5SH-1): a Starlight tile with the pixel sparkle, never blank. */}
-    <EmptyState
-      icon={<PixelSparkleIcon size={24} className="text-text-strong" />}
-      title={title}
-      fact={fact}
-    />
-  </div>
+  <OutputEmpty testId="diff-empty" title={title} fact={fact} />
 );
 
 /** Nothing changed in the scope shown: one line, so the panel keeps its place and calm. */
