@@ -478,7 +478,7 @@ const make = Effect.gen(function* () {
                   ),
                 ]);
 
-              const unsupported = constellationRoleFinding(lead.session.harness);
+              const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
 
               if (unsupported !== null) return yield* refusal(record, [unsupported]);
             }

@@ -47,6 +47,7 @@ export const DRIVER_CAPABILITIES = {
     liveCoAttach: false,
     switchModel: true,
     constellations: true,
+    constellationWorker: ANTIGRAVITY.constellationWorker ?? false,
     refusedModes: ANTIGRAVITY.refusedModes ?? {},
   },
   copilot: {
@@ -54,6 +55,7 @@ export const DRIVER_CAPABILITIES = {
     liveCoAttach: false,
     switchModel: true,
     constellations: true,
+    constellationWorker: COPILOT.constellationWorker ?? false,
     refusedModes: COPILOT.refusedModes ?? {},
   },
   cursor: {
@@ -61,6 +63,7 @@ export const DRIVER_CAPABILITIES = {
     liveCoAttach: false,
     switchModel: true,
     constellations: true,
+    constellationWorker: CURSOR.constellationWorker ?? false,
     refusedModes: CURSOR.refusedModes ?? {},
   },
   fx: {
@@ -68,6 +71,7 @@ export const DRIVER_CAPABILITIES = {
     liveCoAttach: false,
     switchModel: true,
     constellations: FX.constellations ?? true,
+    constellationWorker: FX.constellationWorker ?? false,
     refusedModes: FX.refusedModes ?? {},
   },
   // It stands in for Codex and Claude only, and serves their Constellation attachments.

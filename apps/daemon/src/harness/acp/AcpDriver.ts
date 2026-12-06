@@ -154,6 +154,7 @@ export const makeAcpDriver = (
       liveCoAttach: false,
       switchModel: true,
       constellations: harness.constellations ?? true,
+      constellationWorker: harness.constellationWorker ?? false,
       refusedModes: harness.refusedModes ?? {},
     };
 

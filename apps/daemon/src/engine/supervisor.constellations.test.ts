@@ -6,6 +6,7 @@ import { ConstellationHarness } from "../constellation/composition/attachments.t
 import { attachmentProvider } from "../constellation/composition/provider.ts";
 import { ConstellationOwner } from "../constellation/runtime.ts";
 import { TransferStorage } from "../constellation/transfers/storage.ts";
+import { driverCapabilities } from "../harness/capabilities.ts";
 import { McpTokens } from "../mcp/tokens.ts";
 import { fakeCommands } from "../mcp/testing.ts";
 import { VisualsSettingsStore } from "../visuals/index.ts";
@@ -29,13 +30,14 @@ const dispatch = (command: Command) =>
 
 test("standalone fx receives the Polaris session tools without the Constellation plan tool", async () => {
   const copilot = makeFakeDriver("copilot", { constellations: true });
-  const fx = makeFakeDriver("fx", { constellations: false });
+  const fx = makeFakeDriver("fx");
+  const fxDriver = { ...fx, driver: { ...fx.driver, capabilities: driverCapabilities("fx") } };
   const root = tempDir();
 
   const layer = engineLayer({
     filename: join(root, "state.sqlite"),
     fakes: makeFakes(),
-    drivers: [copilot, fx],
+    drivers: [copilot, fxDriver],
   }).pipe(Layer.provideMerge(ConstellationHarness.layer));
 
   const composition = attachmentProvider.pipe(
@@ -84,6 +86,7 @@ test("standalone fx receives the Polaris session tools without the Constellation
       expect(toolNames(copilot)).toContain("plan");
       expect(toolNames(fx)).toContain("visualize");
       expect(toolNames(fx)).not.toContain("plan");
+      expect(toolNames(fx)).not.toContain("claim");
     }).pipe(Effect.provide(composition))
   );
 });

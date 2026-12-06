@@ -13,7 +13,7 @@ export interface ConstellationHarnessDelegate {
   readonly open: (
     id: SessionId,
     readOnly?: boolean,
-    roles?: "all" | "plain"
+    roles?: "all" | "worker" | "plain"
   ) => Effect.Effect<AttachmentOptions>;
   /** Whether the installed MCP endpoint answers; a worker never starts against a dead one. */
   readonly probe?: () => Effect.Effect<boolean>;

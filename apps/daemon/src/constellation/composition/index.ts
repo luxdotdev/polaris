@@ -174,6 +174,7 @@ const remoteWorkers = Layer.unwrap(
               new ConstellationTransferError({
                 code: "E-SESSION",
                 message: error.findings.map((f) => f.message).join("; "),
+                fix: error.findings.map((f) => f.fix).join(" "),
                 retryable: false,
               })
           )

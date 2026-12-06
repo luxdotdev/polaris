@@ -34,6 +34,7 @@ export interface AcpHarness {
   readonly modelOptionId?: string;
   /** Whether this Harness can run Constellation workers. Defaults to true. */
   readonly constellations?: boolean;
+  readonly constellationWorker?: boolean;
   /**
    * The Harness's own config directory, from the user's home or its override
    * variable. A Host where it doesn't exist has never run the Harness.
@@ -268,6 +269,7 @@ export const FX: AcpHarness = {
   modeOnArgv: true,
   modelOptionId: "model",
   constellations: false,
+  constellationWorker: true,
   sessionArgs: ({ permissionMode, model }) => {
     const mode = FX_MODES[permissionMode];
 

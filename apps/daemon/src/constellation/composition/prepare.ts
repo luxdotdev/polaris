@@ -10,6 +10,7 @@ import {
   SessionId,
   Starter,
   Workspace,
+  type HarnessKind,
   type HostId,
   type PermissionMode,
   type TaskDefinition,
@@ -38,17 +39,33 @@ export const taskDefaults = (graph: Constellation, task: TaskDefinition) =>
     ? (graph.settings.ui ?? graph.settings.defaults)
     : (graph.settings.backend ?? graph.settings.defaults);
 
-/** A reused Session broader than the Lead's permission mode is refused before any Attempt. */
+/** Check the Lead's ceiling before preparing a Session or Attempt. */
 const withinCeiling = (
   model: ReadModel,
   input: WorkerPreparation,
+  harness: HarnessKind,
   existing: AgentSession | undefined,
   ceiling: PermissionMode | null
-) =>
-  existing === undefined || ceiling === null || !exceedsCeiling(existing.permissionMode, ceiling)
+) => {
+  const record = model.constellations.get(input.graph.id);
+
+  if (ceiling === "auto-edits" && harness === "fx")
+    return Effect.fail(
+      refusal(record, [
+        finding(
+          "E-HARNESS-PERMISSIONS",
+          "fx has no edits-only mode.",
+          "Set the Lead to supervised, auto or full access to dispatch fx workers."
+        ),
+      ])
+    );
+
+  return existing === undefined ||
+    ceiling === null ||
+    !exceedsCeiling(existing.permissionMode, ceiling)
     ? Effect.void
     : Effect.fail(
-        refusal(model.constellations.get(input.graph.id), [
+        refusal(record, [
           finding(
             "E-PERMISSION-CEILING",
             `Session ${existing.id} runs ${existing.permissionMode}, broader than the Lead's ${ceiling}`,
@@ -56,6 +73,7 @@ const withinCeiling = (
           ),
         ])
       );
+};
 
 /** Check role support before validating the mode the Lead passes down. */
 const validateWorkerHarness = Effect.fnUntraced(function* (
@@ -74,7 +92,7 @@ const validateWorkerHarness = Effect.fnUntraced(function* (
       )
     );
 
-  const unsupported = constellationRoleFinding(session.harness, driver.capabilities);
+  const unsupported = constellationRoleFinding(session.harness, "Worker", driver.capabilities);
 
   if (unsupported !== null) return yield* refusal(record, [unsupported]);
 
@@ -138,9 +156,9 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       ),
     ]);
 
-  const ceiling = lead?.permissionMode ?? input.leadPermissionMode ?? null;
+  const ceiling = input.leadPermissionMode ?? lead?.permissionMode ?? null;
 
-  yield* withinCeiling(model, input, existing, ceiling);
+  yield* withinCeiling(model, input, (existing ?? selection).harness, existing, ceiling);
 
   const session =
     existing ??

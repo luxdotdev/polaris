@@ -153,7 +153,11 @@ const make = (
       const attachment = yield* attachments.open(
         sessionId,
         readOnly && !inspector,
-        inspector || driver.capabilities.constellations === true ? "all" : "plain"
+        inspector || driver.capabilities.constellations === true
+          ? "all"
+          : driver.capabilities.constellationWorker === true
+            ? "worker"
+            : "plain"
       );
 
       const scope = yield* Scope.make();

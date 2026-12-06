@@ -321,8 +321,10 @@ export interface HarnessDriver {
     readonly liveCoAttach: boolean;
     /** The Harness can change a session's Model between Turns (`SetModel`). */
     readonly switchModel: boolean;
-    /** The Harness supports Constellation roles in addition to the shared session tools. */
+    /** The Harness supports Lead, Navigator and Worker bindings. */
     readonly constellations?: boolean;
+    /** The Harness supports Worker bindings when Lead and Navigator are unavailable. */
+    readonly constellationWorker?: boolean;
     /** A read-only session keeps an Inspector's verdict server and nothing else (ADR 0119). */
     readonly inspector?: boolean;
     /** The Harness can stop its background tasks (`StopBackgroundTasks`). */

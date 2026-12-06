@@ -41,7 +41,9 @@ export const withHandoverPreparation = (
       const harness = command.action.selection?.harness ?? lead?.session.harness;
 
       const unsupported =
-        record === undefined || harness === undefined ? null : constellationRoleFinding(harness);
+        record === undefined || harness === undefined
+          ? null
+          : constellationRoleFinding(harness, "Lead");
 
       if (unsupported !== null) return yield* refusal(record, [unsupported]);
 
