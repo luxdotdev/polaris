@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { fromBase64Url } from "@polaris/protocol/relay";
 import {
   addressOf,
   generateRelayIdentity,
   generateStaticKeyPair,
+  RelayInitiator,
 } from "@polaris/protocol/relay/party";
 import { Effect, Option, Redacted } from "effect";
 import { memoryLog } from "../log.ts";
@@ -59,6 +60,46 @@ test("calls arriving together share one link and one handshake", async () => {
   expect(host.received).toHaveLength(3);
   pool.closeAll();
   host.stop();
+});
+
+test.each([
+  ["on the hybrid handshake", "hybrid"],
+  ["that predates the hybrid handshake", "classical"],
+] as const)(
+  "a Host %s answers one of the two inits, and the log names which",
+  async (_what, kind) => {
+    const host = await startFakeHost(relay.url, defaultHandlers, { handshake: kind });
+    const { log, lines } = memoryLog();
+    const pool = linkPool({ log, seen: () => {} });
+    const link = await linkTo(host);
+
+    await summarise(pool, link);
+
+    expect(host.handshakes).toBe(1);
+    expect(host.received).toHaveLength(1);
+    expect(lines.filter((line) => line.change === "opened").map((line) => line.handshake)).toEqual([
+      kind,
+    ]);
+    pool.closeAll();
+    host.stop();
+  }
+);
+
+test("the hybrid init an older Host leaves unanswered is wiped once the link opens", async () => {
+  const host = await startFakeHost(relay.url, defaultHandlers, { handshake: "classical" });
+  const pool = linkPool({ log: memoryLog().log, seen: () => {} });
+  const link = await linkTo(host);
+  const wiped = spyOn(RelayInitiator.prototype, "dispose");
+
+  try {
+    await summarise(pool, link);
+
+    expect(wiped).toHaveBeenCalledTimes(1);
+  } finally {
+    wiped.mockRestore();
+    pool.closeAll();
+    host.stop();
+  }
 });
 
 test("a Host that goes offline ends the link at once, and the next call fails offline without waiting", async () => {

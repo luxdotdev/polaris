@@ -320,11 +320,14 @@ describe("Vulnerability tool rows", () => {
       null,
     ],
   ])("an update reads as what it did (%j)", (input, result, expected, caption) => {
-    const view = call("vulnerability_update", input, "Updated.", result);
+    // vulnerability_record { id, … } is the update since ENG-1237; older calls keep their name.
+    for (const name of ["vulnerability_update", "vulnerability_record"]) {
+      const view = call(name, input, "Updated.", result);
 
-    expect(line(view)).toBe(expected);
-    expect(view.caption).toBe(caption);
-    expect(view.vulnerabilities?.id).toBe(VulnerabilityId.make("V-9"));
+      expect([name, line(view)]).toEqual([name, expected]);
+      expect(view.caption).toBe(caption);
+      expect(view.vulnerabilities?.id).toBe(VulnerabilityId.make("V-9"));
+    }
   });
 
   test("a refused merge reads neutral, with the finding from Polaris's view, not the text", () => {

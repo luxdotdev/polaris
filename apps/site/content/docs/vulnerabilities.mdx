@@ -112,7 +112,7 @@ Each vulnerability tool leaves a card in the agent's conversation. The card read
 | --- | --- |
 | `sweep_start` | "Started sweep" and the scope. It opens to the open vulnerabilities to re-check. |
 | `vulnerability_record` | "Recorded V-12", the severity, Proved or Reasoned, and the title. When the flaw was known, the card says so: already recorded, fix didn't hold, stays fixed, or stays dismissed. |
-| `vulnerability_update` | "Recorded a fix for V-9 · open until confirmed", "Proposed dismissing V-9 · False positive · you decide", "Merged V-9 into V-4", or "Updated V-9" and what it added. |
+| `vulnerability_record` with an `id` | "Recorded a fix for V-9 · open until confirmed", "Proposed dismissing V-9 · False positive · you decide", "Merged V-9 into V-4", or "Updated V-9" and what it added. |
 | `sweep_finish` | "Finished sweep", how many parts it checked and didn't check. It opens to each vulnerability it no longer finds: fixed, confirmed by this sweep, or stays open. |
 | `vulnerabilities` | "Read vulnerabilities" and the filter, opening to the ranked list. |
 
@@ -120,7 +120,7 @@ Each vulnerability tool leaves a card in the agent's conversation. The card read
 
 ## Import SARIF and Codex Security results
 
-An agent can import a scanner's report with the `vulnerabilities_import` tool. Ask it, for example "import the Semgrep results in `out/semgrep.sarif`". It reads:
+An agent can import a scanner's report with `sweep_start` and an `importPath`. Ask it, for example "import the Semgrep results in `out/semgrep.sarif`". It reads:
 
 - **SARIF 2.1.0** from any tool, such as Semgrep or CodeQL. Each failing result becomes a vulnerability, with its location, its CWE and its rule's text. The severity comes from the result's `security-severity` (9.0 and up is Critical, 7.0 High, 4.0 Medium, lower is Low), else the tool's severity word, else the level (`error` is High, `warning` Medium, `note` Low).
 - **Codex Security**: a `findings.json`, or a scan directory. In a directory, Polaris reads `findings.json`, else `exports/results.sarif`. The scan's `coverage.json` becomes the sweep's coverage.

@@ -3,7 +3,7 @@
  * Host: fff's library, which `bun build --compile` embeds (see
  * scripts/build-daemon.ts; without it, file search silently falls back to
  * git), the Rules' ast-grep addon, grammars and Betterleaks binary, and the
- * Relay route's libsodium. The build and CI run this against every binary they can execute.
+ * Relay route's libsodium and ML-KEM. The build and CI run this against every binary they can execute.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,7 +68,7 @@ export const selfTest = async (): Promise<SelfTestResult> => {
           versionLine(),
           fffOk ? "fff: ok" : `fff: loaded but ${found ? "grep" : "search"} found nothing`,
           rules.line,
-          relay.line,
+          ...relay.lines,
         ],
       };
     } finally {

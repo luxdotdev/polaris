@@ -31,7 +31,7 @@ const userOf = (client: Rpc.ServerClient) =>
         new VulnerabilityRefused({
           code: "E-USER-ONLY",
           message: "Only the user can dismiss, reopen, merge or import Vulnerabilities here",
-          fix: "Use the vulnerability_update tool to propose a dismissal or name a duplicate.",
+          fix: "Use vulnerability_record { id, … } to propose a dismissal or name a duplicate.",
         })
       );
 

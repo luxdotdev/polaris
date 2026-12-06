@@ -155,14 +155,13 @@ test("a recorded flaw becomes Fixed only once a Sweep on another harness or mode
       const listed = yield* Effect.promise(() => tools(FINDER));
       const names = listed.tools.map((tool) => tool.name);
 
-      for (const name of [
-        "sweep_start",
-        "vulnerability_record",
-        "vulnerability_update",
+      // Four tools: an import is a sweep_start, an update a vulnerability_record (ENG-1237).
+      expect(names.filter((name) => /sweep|vulnerab/.test(name)).toSorted()).toEqual([
         "sweep_finish",
+        "sweep_start",
         "vulnerabilities",
-      ])
-        expect(names).toContain(name);
+        "vulnerability_record",
+      ]);
       expect(
         listed.tools.find((tool) => tool.name === "vulnerabilities")?.annotations?.readOnlyHint
       ).toBe(true);
@@ -205,7 +204,7 @@ test("a recorded flaw becomes Fixed only once a Sweep on another harness or mode
         "Sweep S-1 finished: found 1, no longer finds 0, made 0 Fixed."
       );
 
-      const fixed = yield* say(fixer, "vulnerability_update", {
+      const fixed = yield* say(fixer, "vulnerability_record", {
         id: "V-1",
         fix: { commit: "0a1b2c3d", note: "Bound the term as a parameter." },
       });
@@ -270,7 +269,7 @@ test("an agent proposes a dismissal, only the user dismisses, and a later Sweep 
       yield* say(finder, "sweep_start", { scope: "the API" });
       yield* say(finder, "vulnerability_record", SQLI);
 
-      const proposed = yield* say(finder, "vulnerability_update", {
+      const proposed = yield* say(finder, "vulnerability_record", {
         id: "V-1",
         proposeDismissal: { reason: "false-positive", note: "The term is validated upstream." },
       });
@@ -366,7 +365,7 @@ test("a retried record acts once, and the tools refuse what the rules forbid", (
 
       // Another Workspace's session sees and changes none of it.
       const elsewhere = yield* say(outsider, "vulnerabilities", { status: "all" });
-      const reach = yield* say(outsider, "vulnerability_update", { id: "V-1", suggestedFix: "x" });
+      const reach = yield* say(outsider, "vulnerability_record", { id: "V-1", suggestedFix: "x" });
 
       expect(elsewhere.text).toContain("No Vulnerabilities match in this workspace.");
       expect(reach.text).toContain("E-UNKNOWN");
@@ -403,7 +402,7 @@ test("the tools leave a status alone when the rules give the agent no say over i
       yield* say(finder, "sweep_finish", nothing);
 
       // A fix from a session on its Harness's default: the Daemon can't name its Model.
-      yield* say(defaulted, "vulnerability_update", {
+      yield* say(defaulted, "vulnerability_record", {
         id: "V-2",
         fix: { note: "Paths are joined." },
       });
@@ -429,7 +428,7 @@ test("the tools leave a status alone when the rules give the agent no say over i
       });
 
       // Merging the Open record with the Dismissed one would undo the user's decision.
-      const merged = yield* say(finder, "vulnerability_update", { id: "V-2", duplicateOf: "V-1" });
+      const merged = yield* say(finder, "vulnerability_record", { id: "V-2", duplicateOf: "V-1" });
 
       expect(merged.error).toBe(true);
       expect(merged.text).toContain("E-USER-ONLY");
@@ -481,7 +480,7 @@ posixTest("agent imports read beneath their roots through POSIX openat (ENG-1118
           const finder = yield* Effect.promise(() => as(FINDER));
 
           const importing = (path: string) =>
-            Effect.promise(() => finder("vulnerabilities_import", { path }));
+            Effect.promise(() => finder("sweep_start", { importPath: path }));
 
           const sarif = yield* importing(join(scans, "semgrep.sarif"));
 
@@ -595,7 +594,7 @@ test("each tool's result carries its view in _meta for Clients, whatever the age
         vulnerability: { id: "V-2", title: forged, severity: "low", where: "web GET /login" },
       });
 
-      const fixed = yield* say(fixer, "vulnerability_update", {
+      const fixed = yield* say(fixer, "vulnerability_record", {
         id: "V-1",
         fix: { commit: "0a1b2c3d" },
       });
@@ -647,7 +646,7 @@ test("each tool's result carries its view in _meta for Clients, whatever the age
         "Links",
       ]);
 
-      const merged = yield* say(finder, "vulnerability_update", { id: "V-2", duplicateOf: "V-1" });
+      const merged = yield* say(finder, "vulnerability_record", { id: "V-2", duplicateOf: "V-1" });
 
       expect(viewAs(merged.view, "Merged")).toMatchObject({
         from: "V-2",

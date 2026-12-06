@@ -17,6 +17,8 @@ const EVENTS: ReadonlyArray<FrontEvent> = [
   { type: "subagent.show", id: "s1", follow: true, report: false },
   { type: "subagent.show", id: "s2", follow: false, report: true },
   { type: "subagent.close" },
+  { type: "subagent.preview", id: "s3" },
+  { type: "subagent.preview", id: null },
   { type: "subagent.reportShown" },
   ...TOOLS.flatMap((tool) =>
     [false, true].flatMap((panelOpen) =>
@@ -62,8 +64,9 @@ describe("Output's front-tab machine, over every reachable state", () => {
 
   test("a pick shows that tab alone: it closes a Subagent over it", () => {
     for (const { event, nextState } of edges.filter((e) => e.event.type === "pick"))
-      expect([nextState.value, nextState.context.subagent]).toEqual([
+      expect([nextState.value, nextState.context.subagent, nextState.context.preview]).toEqual([
         event.type === "pick" ? event.tab : null,
+        null,
         null,
       ]);
   });
@@ -75,6 +78,10 @@ describe("Output's front-tab machine, over every reachable state", () => {
       expect(nextState.value).toBe(state.value);
 
       if (event.type === "subagent.close") expect(nextState.context.subagent).toBeNull();
+
+      if (event.type === "subagent.show") expect(nextState.context.preview).toBeNull();
+
+      if (event.type === "subagent.preview") expect(nextState.context.preview).toBe(event.id);
     }
   });
 
@@ -83,7 +90,11 @@ describe("Output's front-tab machine, over every reachable state", () => {
       (e) => e.event.type === "agent.opened"
     )) {
       if (event.type !== "agent.opened") continue;
-      const shown = state.value === event.tool && state.context.subagent === null;
+
+      const shown =
+        state.value === event.tool &&
+        state.context.subagent === null &&
+        state.context.preview === null;
 
       const expected =
         event.panelOpen && shown

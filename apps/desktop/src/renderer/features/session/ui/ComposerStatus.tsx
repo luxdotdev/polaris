@@ -1,6 +1,6 @@
 /**
  * The composer footer's right side (Paper X-E): "Draft saved" once the Host holds the draft
- * (continuity), the running Subagents as their moons and a count (a popover lists each), the
+ * (continuity), the running Subagents as their moons and a count (it opens ↓'s live list), the
  * context ring (hover for the context card), and the permission mode chip with its menu.
  */
 import {
@@ -13,13 +13,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
   type Harness,
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverTrigger,
 } from "@polaris/ui";
 import type { DraftStatus } from "@polaris/client/continuity";
-import { useState } from "react";
 import type { SessionData } from "../../../store/plain.ts";
 import { useAvailability } from "../../harness/index.ts";
 import { send } from "../dispatch.ts";
@@ -29,7 +24,7 @@ import { contextChip, contextLabel } from "../model/meta.ts";
 import type { SubagentRoster } from "../model/subagents.ts";
 import { ContextReadout } from "./ContextCard.tsx";
 import { PermissionGlyph } from "./permissionGlyphs.tsx";
-import { RosterKicker, SubagentMoon, SubagentRows } from "./subagentRow.tsx";
+import { SubagentMoon } from "./subagentRow.tsx";
 
 const MOONS_SHOWN = 3;
 
@@ -71,69 +66,50 @@ const Subagents = ({
   harness,
   roster,
   onOpen,
+  onList,
 }: {
   readonly harness: Harness;
   readonly roster: SubagentRoster;
   readonly onOpen: (subagentId: string) => void;
+  readonly onList: () => void;
 }) => {
-  const [open, setOpen] = useState(false);
-
   if (roster.running === 0) return null;
   const moons = roster.working.slice(0, MOONS_SHOWN);
-  const kicker = [`${roster.running} running`, roster.done > 0 ? `${roster.done} done` : null];
-
-  const openOne = (id: string) => {
-    setOpen(false);
-    onOpen(id);
-  };
+  const noun = roster.running === 1 ? " subagent" : " subagents";
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>
-        <span
-          data-testid="composer-subagents"
-          className={cn(CHIP, "pr-gap gap-[7px] bg-transparent pl-1 hover:bg-transparent")}
-        >
-          <span className="flex">
-            {moons.map((m, i) => (
-              <button
-                key={m.id}
-                type="button"
-                aria-label={`Open ${m.agent}: ${m.task}`}
-                data-testid="composer-moon"
-                onClick={() => openOne(m.id)}
-                className={cn("flex cursor-default rounded-full", i > 0 && "-ml-1.5")}
-              >
-                <SubagentMoon index={m.index} working harness={harness} />
-              </button>
-            ))}
-          </span>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="text-caption text-text-subtle hover:text-text-default tabular cursor-default whitespace-nowrap"
-            >
-              {roster.running}
-              <span className={SUBAGENT_WORDS}>
-                {roster.running === 1 ? " subagent" : " subagents"}
-              </span>
-            </button>
-          </PopoverTrigger>
-        </span>
-      </PopoverAnchor>
-      <PopoverContent
-        align="end"
-        side="top"
-        data-surface="raised"
-        className="flex w-[460px] max-w-[calc(100vw-24px)] flex-col p-1"
-        data-testid="subagents-popover"
+    <span
+      data-testid="composer-subagents"
+      className={cn(CHIP, "pr-gap gap-[7px] bg-transparent pl-1 hover:bg-transparent")}
+    >
+      <span className="flex">
+        {moons.map((m, i) => (
+          <button
+            key={m.id}
+            type="button"
+            aria-label={`Open ${m.agent}: ${m.task}`}
+            data-testid="composer-moon"
+            onClick={() => onOpen(m.id)}
+            className={cn("flex cursor-default rounded-full", i > 0 && "-ml-1.5")}
+          >
+            <SubagentMoon index={m.index} working harness={harness} />
+          </button>
+        ))}
+      </span>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        // The words hide as the composer narrows; the name keeps them.
+        aria-label={`${roster.running}${noun}`}
+        title="Preview subagents in Output"
+        data-testid="composer-subagents-list"
+        onClick={onList}
+        className="text-caption text-text-subtle hover:text-text-default tabular cursor-default whitespace-nowrap"
       >
-        <RosterKicker parts={["Subagents", ...kicker].filter((p) => p !== null)} />
-        <div className="max-h-72 overflow-y-auto">
-          <SubagentRows rows={roster.rows} harness={harness} onOpen={openOne} />
-        </div>
-      </PopoverContent>
-    </Popover>
+        {roster.running}
+        <span className={SUBAGENT_WORDS}>{noun}</span>
+      </button>
+    </span>
   );
 };
 
@@ -267,6 +243,8 @@ export interface ComposerStatusProps {
   /** The session's Subagents (`subagentRoster`): the latest Turn's and any still running. */
   readonly roster: SubagentRoster;
   readonly onOpenSubagent: (subagentId: string) => void;
+  /** Opens ↓'s live Subagent list (`useSubagentPicker`'s `open`), draft or not. */
+  readonly onListSubagents: () => void;
   readonly turnNumber: number | null;
   /** `draftCaption`'s words, or null. */
   readonly draft?: string | null;
@@ -278,12 +256,13 @@ export const ComposerStatus = ({
   session,
   roster,
   onOpenSubagent,
+  onListSubagents,
   turnNumber,
   draft,
 }: ComposerStatusProps) => (
   <>
     <DraftCaption text={draft ?? null} />
-    <Subagents harness={harness} roster={roster} onOpen={onOpenSubagent} />
+    <Subagents harness={harness} roster={roster} onOpen={onOpenSubagent} onList={onListSubagents} />
     <ContextChip hostKey={hostKey} session={session} turnNumber={turnNumber} />
     <Permission hostKey={hostKey} session={session} />
   </>

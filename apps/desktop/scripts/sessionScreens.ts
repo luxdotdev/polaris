@@ -77,6 +77,7 @@ const SHOT_SCENES = new Map([
   ["recall", "steer"],
   ["recall-shared", "shared-recall"],
   ["subagent-list", "subagents"],
+  ["subagent-chip", "subagents"],
   ["subagent-follow", "subagents"],
   ["subagent-stop", "subagents"],
   ["subagent-report", "subagents"],
@@ -104,6 +105,22 @@ const subagentList = async (page: Page) => {
   if ((await page.getByTestId("subagent-picker").count()) === 0) {
     await page.locator('[data-testid="composer-input"]:visible').click();
     await page.keyboard.press("ArrowDown");
+    await page.getByTestId("subagent-picker").waitFor();
+    await page.keyboard.press("ArrowDown");
+  }
+
+  await page.locator('[data-testid="subagent-tab-mode"]').waitFor();
+};
+
+/** A draft, then the Subagents chip: the same list, ↓ previews the second, the draft kept (ENG-1248). */
+const subagentChip = async (page: Page) => {
+  if ((await page.getByTestId("subagent-picker").count()) === 0) {
+    const input = page.locator('[data-testid="composer-input"]:visible');
+
+    await input.click();
+    await page.keyboard.press("Meta+A");
+    await page.keyboard.type("Check the fixtures once the reader is done");
+    await page.getByTestId("composer-subagents-list").click();
     await page.getByTestId("subagent-picker").waitFor();
     await page.keyboard.press("ArrowDown");
   }
@@ -326,6 +343,7 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall", recallQueued],
   ["recall-shared", recallQueued],
   ["subagent-list", subagentList],
+  ["subagent-chip", subagentChip],
   ["subagent-follow", subagentFollow],
   ["subagent-stop", subagentStop("subagent-stop")],
   ["subagent-report", (page) => openCard(page, "completed")],

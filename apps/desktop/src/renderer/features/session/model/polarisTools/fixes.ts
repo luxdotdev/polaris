@@ -57,11 +57,14 @@ const FIXES: ReadonlyArray<Rewrite> = [
   [/^Call plan with start /, () => "Start a constellation first"],
   [/^Call send_request from within a turn\.?$/, () => "Make this request from inside a Turn"],
   [
-    /^Use the vulnerability_update tool to propose a dismissal/,
+    /^Use (?:the vulnerability_update tool|vulnerability_record \{ id, … \}) to propose a dismissal/,
     () => "Propose dismissing it, or name the record it duplicates",
   ],
-  [/^Call vulnerability_update once with /, () => "Name each duplicate in its own update"],
-  [/^Propose it with vulnerability_update /, () => "Propose dismissing it; you decide"],
+  [
+    /^Call vulnerability_(?:update|record) once with /,
+    () => "Name each duplicate in its own update",
+  ],
+  [/^Propose it with vulnerability_(?:update|record) /, () => "Propose dismissing it; you decide"],
   [/^Set up tracing in Traces \(\S+\)\./, () => "Set up tracing in Traces"],
 ];
 

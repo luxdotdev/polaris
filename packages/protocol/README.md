@@ -188,7 +188,7 @@ Turn/stop requests outside the Starter chain require approval each time.
 
 `setting` accepts `userOnly`, defaulting to false. Discovery includes it; older descriptors
 without it still decode. `settings.list` includes `scope: host | client`; describe/get/set
-accept an optional scope (Host by default). The MCP settings and sessions tools use
+accept an optional scope (Host by default). The MCP settings and session_control tools use
 `compactCommandTool`, including its Claude-compatible object projection.
 
 The `session.start` capability announces the annotated RPC; an older Host is refused with

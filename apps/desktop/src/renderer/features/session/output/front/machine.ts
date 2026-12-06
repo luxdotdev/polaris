@@ -44,6 +44,8 @@ export const frontEventSchemas = {
     Schema.Struct({ id: Schema.String, follow: Schema.Boolean, report: Schema.Boolean })
   ),
   "subagent.close": standard(Schema.Struct({})),
+  /** ↓'s list previews a Subagent over the tab; null ends the preview, showing what was there. */
+  "subagent.preview": standard(Schema.Struct({ id: Schema.NullOr(Schema.String) })),
   "subagent.reportShown": standard(Schema.Struct({})),
   /**
    * An agent opened the Browser or a Simulator. Shown already: nothing. Output open on another
@@ -62,6 +64,8 @@ export type FrontEvent = {
 
 interface Context {
   readonly subagent: KeptSubagent | null;
+  /** The Subagent ↓'s list previews, over the kept one and the tab; null when none. */
+  readonly preview: string | null;
 }
 
 const HANDLED = {};
@@ -78,21 +82,26 @@ export const frontMachine = createMachine({
       offer: types<Record<string, never>>(),
     },
   },
-  context: { subagent: null },
+  context: { subagent: null, preview: null },
   initial: "home",
   on: {
-    pick: ({ event }) => ({ target: `#${event.tab}`, context: { subagent: null } }),
+    pick: ({ event }) => ({ target: `#${event.tab}`, context: { subagent: null, preview: null } }),
     "subagent.show": ({ event }) => ({
-      context: { subagent: { id: event.id, follow: event.follow, report: event.report } },
+      context: {
+        subagent: { id: event.id, follow: event.follow, report: event.report },
+        preview: null,
+      },
     }),
     "subagent.close": ({ context }) =>
-      context.subagent === null ? HANDLED : { context: { subagent: null } },
+      context.subagent === null ? HANDLED : { context: { ...context, subagent: null } },
+    "subagent.preview": ({ context, event }) =>
+      context.preview === event.id ? HANDLED : { context: { ...context, preview: event.id } },
     "subagent.reportShown": ({ context }) =>
       context.subagent?.report !== true
         ? HANDLED
-        : { context: { subagent: { ...context.subagent, report: false } } },
+        : { context: { ...context, subagent: { ...context.subagent, report: false } } },
     "agent.opened": ({ context, event, value }, enq) => {
-      const shown = value === event.tool && context.subagent === null;
+      const shown = value === event.tool && context.subagent === null && context.preview === null;
 
       if (event.panelOpen && shown) return HANDLED;
 
@@ -104,7 +113,7 @@ export const frontMachine = createMachine({
 
       enq.emit({ type: "offer" });
 
-      return { target: `#${event.tool}`, context: { subagent: null } };
+      return { target: `#${event.tool}`, context: { subagent: null, preview: null } };
     },
   },
   states: {

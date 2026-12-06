@@ -249,6 +249,23 @@ export const jsonSchema = (schema: Schema.Constraint) => {
 
 const requestIdSchema = Schema.toJsonSchemaDocument(RequestId).schema;
 
+/**
+ * One closed object over alternative inputs, each field optional: Harness APIs refuse a
+ * top-level anyOf. The tool decodes with the union, which says which fields go together.
+ */
+export const flatJsonSchema = (alternatives: ReadonlyArray<Schema.Constraint>) => {
+  const documents = alternatives.map((alternative) => jsonSchema(alternative));
+
+  return {
+    type: "object" as const,
+    properties: Object.fromEntries(
+      documents.flatMap((document) => Object.entries(propertiesOf(document)))
+    ),
+    additionalProperties: false as const,
+    $defs: Object.fromEntries(documents.flatMap((document) => Object.entries(document.$defs))),
+  };
+};
+
 const WithProperties = Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) });
 
 type JsonSchemaObject = ReturnType<typeof Schema.toJsonSchemaDocument>["schema"];

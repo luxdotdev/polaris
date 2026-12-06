@@ -571,6 +571,38 @@ describe("no raw ids outside Show raw", () => {
     expect(view.reply).toBeNull();
   });
 
+  test("session_control opens the session it started or messaged (ENG-1237)", () => {
+    const id = "session_5653255b-b633-40b5-a536-4addd0e1f2a3";
+
+    const started = call(
+      "mcp__polaris__session_control",
+      '{"verb":"start","prompt":"Fix the flaky test"}',
+      {
+        text: `Session ${id} (codex · default model · supervised) is starting in ~/code/app.\nNext: Read its reply with read_history {session: "${id}"} once its Turn ends.`,
+      }
+    );
+
+    expect(line(started)).toBe("Started a session “Fix the flaky test”");
+    expect(started.sessions).toEqual([{ id, title: null }]);
+
+    const sent = call(
+      "mcp__polaris__session_control",
+      `{"verb":"send","sessionId":"${id}","prompt":"Finish up."}`,
+      { text: `Session ${id}: your message started a Turn.` }
+    );
+
+    expect(sent.sessions).toEqual([{ id, title: null }]);
+  });
+
+  test("sweep_start with importPath reads as an import, with its counts (ENG-1237)", () => {
+    const view = call("mcp__polaris__sweep_start", '{"importPath":"scans/semgrep.sarif"}', {
+      text: "Imported as Sweep S-1 (imported from Semgrep OSS 1.90.0): 3 new, 1 found again, 2 results skipped (not a failure, or no location), 0 no longer found.",
+    });
+
+    expect(line(view)).toBe("Imported findings from scans/semgrep.sarif");
+    expect(view.caption).toBe("3 new · 1 found again");
+  });
+
   test.each([
     ['{"harness":"codex"}', "Set constellation.inspector to Codex"],
     [

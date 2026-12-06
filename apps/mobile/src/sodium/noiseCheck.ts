@@ -1,13 +1,18 @@
 /**
  * Proves the relay's cryptography on whatever `sodium-universal` resolves to: on the phone,
  * the native `PolarisSodium` module. The Noise IK vector is cacophony's (public domain); the
- * known answers are sodium-native's, so a native result that differs fails here.
+ * known answers are sodium-native's, so a native result that differs fails here. The hybrid
+ * handshake's vector and the ML-KEM timing are ADR 0127's (Verification 7).
  */
 import { relayAddress } from "@polaris/protocol/relay";
 import {
   acceptHandshake,
+  HANDSHAKE_VECTOR,
+  handshakeKnownAnswer,
+  KEM_MESSAGE_BYTES,
   linkIdentity,
   linkProof,
+  mlKem768,
   proveRelayKey,
   RelayInitiator,
   staticKeyPairFromSecret,
@@ -184,6 +189,51 @@ const knownAnswers = async (): Promise<string | null> => {
   ]);
 };
 
+type Timing = Omit<CheckResult, "name">;
+
+/** The device's share of a handshake may take this long on the oldest supported iPhone. */
+export const KEM_BUDGET_MS = 100;
+
+const KEM_TIMING_RUNS = 9;
+
+/** One keygen and one decapsulation, as a device does per handshake; the encapsulation is the Host's. */
+const deviceKemMs = (seed: Uint8Array): number => {
+  const message = new Uint8Array(KEM_MESSAGE_BYTES).fill(7);
+  const { ciphertext } = mlKem768.encapsulate(mlKem768.keygen(seed).encapsulationKey, message);
+  const started = performance.now();
+  const pair = mlKem768.keygen(seed);
+  mlKem768.decapsulate(ciphertext, pair.decapsulationKey);
+
+  return performance.now() - started;
+};
+
+/** The median of several runs after one warm-up; over the budget fails the check. */
+const kemTiming = (): Timing => {
+  const seed = fromHex(HANDSHAKE_VECTOR.kemSeed);
+  deviceKemMs(seed);
+
+  // Hermes has no Array.prototype.toSorted.
+  const runs = Array.from({ length: KEM_TIMING_RUNS }, () => deviceKemMs(seed)).sort(
+    (a, b) => a - b
+  );
+
+  const median = runs[Math.floor(runs.length / 2)] ?? Number.POSITIVE_INFINITY;
+  const worst = runs.at(-1) ?? Number.POSITIVE_INFINITY;
+
+  return {
+    ok: median <= KEM_BUDGET_MS,
+    detail: `median ${median.toFixed(1)} ms, worst ${worst.toFixed(1)} ms of ${KEM_TIMING_RUNS} (budget ${KEM_BUDGET_MS} ms)`,
+  };
+};
+
+const timed = (name: string, run: () => Timing): CheckResult => {
+  try {
+    return { name, ...run() };
+  } catch (error) {
+    return { name, ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
 const result = async (name: string, run: () => Promise<string | null> | string | null) => {
   try {
     const failure = await run();
@@ -196,6 +246,8 @@ const result = async (name: string, run: () => Promise<string | null> | string |
 
 export const runNoiseChecks = async (): Promise<ReadonlyArray<CheckResult>> => [
   await result("Noise IK 25519 ChaChaPoly BLAKE2b vector", noiseVector),
+  await result("hybrid handshake vector (IKhfs, X25519 and ML-KEM-768)", handshakeKnownAnswer),
   await result("relay channel round trip and tamper", relayChannel),
   await result("relay identity, address and link proof known answers", knownAnswers),
+  timed("ML-KEM-768 keygen and decapsulation time", kemTiming),
 ];

@@ -3,6 +3,7 @@ import { encodeJsonFrame, type Frame, FrameDecoder } from "@polaris/protocol";
 import {
   acceptHandshake,
   generateStaticKeyPair,
+  RelayChannelError,
   RelayInitiator,
   type RelaySession,
   type StaticKeyPair,
@@ -197,6 +198,77 @@ describe("relay", () => {
   });
 });
 
+describe("the hybrid handshake through the relay", () => {
+  const linked = async () => {
+    relay = startTestRelay();
+    const p = await pair();
+    const host = await connectHost(p);
+    const device = await connectDevice(p);
+    await host.control("presence");
+
+    return { p, host, device };
+  };
+
+  test("an init is forwarded as 1,305 bytes and a reply as 1,161", async () => {
+    const { p, host, device } = await linked();
+    const initiator = new RelayInitiator(p.device.noise, p.host.noise.publicKey);
+    device.sendRecord(p.host.address, initiator.init);
+    const init = (await host.data()).payload;
+    const accepted = acceptHandshake(p.host.noise, init, sameKey(p.device.noise.publicKey));
+    host.sendRecord(p.device.address, accepted.reply);
+    const reply = (await device.data()).payload;
+
+    expect(init.byteLength).toBe(1305);
+    expect(reply.byteLength).toBe(1161);
+    expect(Buffer.compare(reply, accepted.reply)).toBe(0);
+  });
+
+  test("an init with the largest payload, 64,239 bytes, fills one record and still opens", async () => {
+    const { p, host, device } = await linked();
+    const payload = Uint8Array.from({ length: 64_239 }, (_, i) => i % 251);
+    const initiator = new RelayInitiator(p.device.noise, p.host.noise.publicKey, payload);
+    device.sendRecord(p.host.address, initiator.init);
+    const init = (await host.data()).payload;
+    let received = new Uint8Array();
+
+    const accepted = acceptHandshake(p.host.noise, init, (_key, sent) => {
+      received = Uint8Array.from(sent);
+
+      return true;
+    });
+
+    host.sendRecord(p.device.address, accepted.reply);
+    const session = initiator.finish((await device.data()).payload);
+
+    expect(init.byteLength).toBe(65_544);
+    expect(Buffer.compare(received, payload)).toBe(0);
+    expect(Buffer.compare(session.handshakeHash, accepted.session.handshakeHash)).toBe(0);
+  });
+
+  test("an init of the /2 size, 105 bytes, is forwarded and the Host refuses it as malformed", async () => {
+    const { p, host, device } = await linked();
+    const classic = Uint8Array.from({ length: 105 }, (_, i) => (i === 0 ? 1 : i));
+    device.sendRecord(p.host.address, classic);
+    const init = (await host.data()).payload;
+    let asked = false;
+
+    const refusal = (() => {
+      try {
+        acceptHandshake(p.host.noise, init, () => (asked = true));
+      } catch (error) {
+        return error;
+      }
+
+      return null;
+    })();
+
+    expect(init.byteLength).toBe(105);
+    expect(refusal).toBeInstanceOf(RelayChannelError);
+    expect(refusal).toMatchObject({ reason: "malformed" });
+    expect(asked).toBe(false);
+  });
+});
+
 describe("relay forwarding", () => {
   /** Sizes either side of what the relay batches, so batched and direct writes interleave. */
   const SIZES = [16, 300, 9_000, 16, 40_000, 1_200, 16, 16, 65_544, 16];
@@ -340,7 +412,18 @@ test("the relay's code never names the end-to-end channel or a cipher for it", a
 
   for (const path of sources) {
     const source = (await Bun.file(`${root}/${path}`).text()).toLowerCase();
-    const names = ["noise", "snow", "x25519", "chacha"].filter((name) => source.includes(name));
+
+    const names = [
+      "noise",
+      "snow",
+      "x25519",
+      "chacha",
+      "mlkem",
+      "ml-kem",
+      "ml_kem",
+      "kyber",
+    ].filter((name) => source.includes(name));
+
     expect({ path, names }).toEqual({ path, names: [] });
   }
 });

@@ -69,6 +69,7 @@ export const linkPool = (options: LinkPoolOptions) => {
             host: owner.hostId,
             change: "opened",
             handshakeMs: link.handshakeMs,
+            handshake: link.handshake,
           });
           options.seen(owner);
 
