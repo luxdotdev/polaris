@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Proves the relay path on the app itself in the iOS simulator: Hermes and the native
- * libsodium module run the Noise IK vector, then link through a real relay to a real
+ * libsodium module run the Noise IK and hybrid handshake vectors, then link through a real relay to a real
  * Daemon and call a Client-only RPC. Needs Xcode and CocoaPods; the first build is slow.
  *
  *   bun run --cwd apps/mobile simulator:check [--device "iPhone 17"] [--skip-build]
@@ -126,7 +126,7 @@ try {
   for (const result of results)
     console.log(`${result.ok ? "ok  " : "FAIL"} ${result.name}: ${result.detail}`);
 
-  process.exitCode = results.length === 4 && results.every((result) => result.ok) ? 0 : 1;
+  process.exitCode = results.length === 6 && results.every((result) => result.ok) ? 0 : 1;
 } finally {
   metro?.kill("SIGTERM");
   await host.stop();

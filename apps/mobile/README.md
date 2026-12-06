@@ -348,7 +348,8 @@ buffer is empty and no timer runs.
 ## The Hermes check
 
 `src/runtime/selfCheck.ts` exercises Effect 4, the frame codec and pairing strings, the
-Connection State machine, the resumable feed, the Markdown parser and the Self-Trace Tracer. The app runs it at startup in development, and
+Connection State machine, the resumable feed, the Markdown parser, the Self-Trace Tracer and the
+relay handshake's ML-KEM-768 (ADR 0127). The app runs it at startup in development, and
 `bun run test` runs it on Hermes:
 
 - `hermesc` (the `hermes-compiler` React Native ships) must compile the bundled check, always;

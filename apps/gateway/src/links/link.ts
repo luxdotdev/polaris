@@ -1,5 +1,5 @@
 /**
- * One open Host link (README: The link): the relay socket, the Noise IK session the gateway
+ * One open Host link (README: The link): the relay socket, the hybrid Noise session the gateway
  * starts with the Host's static key, and an effect/rpc client for `RemoteAgentRpcs` over it.
  * The Host refusing the link, or not being there, is answered at once by the relay's
  * `unreachable`; nothing is retried.

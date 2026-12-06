@@ -75,4 +75,5 @@ identity it connects as, and a new handshake replaces only that identity's sessi
 
 `noise-handshake` runs on `sodium-native`, whose loader resolves its prebuild from disk.
 `patches/sodium-native@5.2.0.patch` requires each shipped platform's prebuild literally, so
-`bun build --compile` embeds exactly one; `polaris selftest` checks it (`libsodium: ok`).
+`bun build --compile` embeds exactly one; `polaris selftest` checks it (`libsodium: ok`),
+and runs the hybrid handshake's known answer on it and the bundled ML-KEM-768 (`ml-kem: ok`, ADR 0127).

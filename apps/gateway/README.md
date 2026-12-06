@@ -17,7 +17,7 @@ below in `code`. The code is in `src/` (start at `server.ts`).
 
 ```
 Remote Agent ──HTTPS, OAuth bearer──▶ Gateway ──WSS──▶ Relay ◀──WSS── Daemon (Host)
-                                         └────── Noise IK, RemoteAgentRpcs ──────┘
+                                         └──── Noise IKhfs, RemoteAgentRpcs ─────┘
 Account Server: issues the agent's token; the gateway and the Host each verify it. Off the data path.
 ```
 
@@ -320,7 +320,8 @@ kind of key says so instead of failing to decrypt.
   gateway key its sockets also carry a gateway proof, which only changes their socket cap (see
   Running it).
 - The gateway dials the relay the Host registered (`relayUrl`), proves the link's key, and
-  starts `Noise_IK_25519_ChaChaPoly_BLAKE2b` as a Linked Device does, with the Host's Noise
+  starts the relay channel's hybrid handshake (`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_BLAKE2b`,
+  ADR 0127) as a Linked Device does, with the Host's Noise
   static key from the registry and an empty payload.
 - The Daemon recognises the gateway by the link's Noise static key **and** the frame's source
   address, both stored when the route was turned on. That session is served `RemoteAgentRpcs`

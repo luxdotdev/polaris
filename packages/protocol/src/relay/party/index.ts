@@ -4,6 +4,12 @@
  */
 export * from "./channel.ts";
 
+export type { FixedInitiatorRandomness, FixedResponderRandomness } from "./hfs.ts";
+
 export * from "./identity.ts";
+
+export * from "./kem.ts";
+
+export * from "./knownAnswer.ts";
 
 export * from "./link.ts";

@@ -101,22 +101,53 @@ records and only the carrier changes.
 
 ```
 record = type:u8  tag:8 bytes  body
-type 1 = handshake init   body = Noise IK message 1            device → host
-type 2 = handshake reply  body = Noise IK message 2            host → device
+type 1 = handshake init   body = Noise IKhfs message 1         device → host
+type 2 = handshake reply  body = Noise IKhfs message 2         host → device
 type 3 = data             body = one Noise transport message, AD = type ‖ tag
+
+init body  = e:32  enc(ek):1200  enc(s):48  enc(payload):len+16     1,296 + len bytes
+reply body = e:32  enc(ct):1104  enc(empty):16                      1,152 bytes
+record     = 9-byte header + body: an init is 1,305 + len bytes, a reply 1,161
 ```
 
-- **Construction**: `Noise_IK_25519_ChaChaPoly_BLAKE2b`, prologue `polaris-relay-e2e/2`,
-  implemented by [noise-handshake](https://github.com/holepunchto/noise-handshake) (Holepunch's
-  handshake for Hyperswarm, Apache-2.0) over libsodium. We wrote no cryptographic primitives.
+- **Construction**: `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_BLAKE2b`, prologue
+  `polaris-relay-e2e/3` (ADR 0127): Noise IK with the hfs modifier (Perrin, "KEM-based Hybrid
+  Forward Secrecy for Noise", revision 1) and ML-KEM-768 (FIPS 203) as the KEM.
+
+  ```
+  <- s
+  ...
+  -> e, es, e1, s, ss        e1:    EncryptAndHash(ek), a one-time ML-KEM-768 key
+  <- e, ee, ekem1, se        ekem1: EncryptAndHash(ct), then MixKey(K)
+  ```
+
+  The transport keys depend on every X25519 result and the ML-KEM secret `K`, so a recorded
+  session stays closed while either holds. BLAKE2b-512 and Noise's HKDF are as before;
+  `MixKey(K)` is Noise's own, with no label. `h` starts as the 45-byte protocol name padded
+  with zeros to 64. ML-KEM takes its randomness (`d ‖ z`, 64 bytes; `m`, 32 bytes) from
+  libsodium's `randombytes_buf`.
+- **Implemented by** `packages/protocol/src/relay/party/hfs.ts` over the symmetric state of
+  [noise-handshake](https://github.com/holepunchto/noise-handshake) (Holepunch's handshake for
+  Hyperswarm, Apache-2.0) and libsodium, with
+  [@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) (MIT) for ML-KEM. We
+  wrote no cryptographic primitives. `vectors/ikhfs-mlkem768.json` beside it is the known
+  answer: a second implementation on other primitives must give it byte for byte.
+- **What the KEM protects**: every data record. The init's payload, the device's static key
+  and `ek` are encrypted under X25519 results only (`es`, `ss`), and authentication is
+  classical; ADR 0127 says why.
 - **Directions**: Split's first key encrypts device → host, as the Noise specification says.
-  Prologue `/1` had them reversed; a `/1` party and a `/2` party fail at the handshake, and
-  both must update. Keys are unchanged, so links made under `/1` keep working without re-pairing.
+- **Versions**: nothing is negotiated. A `/3` party and a `/2` party (plain
+  `Noise_IK_25519_ChaChaPoly_BLAKE2b`) fail at the handshake: the Host can't open the init and
+  stays silent, and both must update. Keys are unchanged, so links made under `/1` and `/2`
+  keep working without re-pairing.
+- **Refusals**: an init shorter than 1,305 bytes, a reply that is not 1,161, and an `ek` that
+  fails FIPS 203's input checks are `malformed`; anything that fails authentication is
+  `decrypt-failed`. The Host answers none of them.
 - **Who starts**: the device always starts, with the Host's Noise static key from the QR code.
   IK hides the device's static key from everyone but the Host, and the Host proves its own
   key in the reply.
 - **Linking**: `acceptHandshake` passes the device's proven static key to `isLinked` and
-  refuses the device before replying when it is not linked. The Daemon should also check that
+  refuses the device before replying, and before any ML-KEM work, when it is not linked. The Daemon should also check that
   the frame's source address is the one stored with that key.
 - **Tag**: 8 random bytes the device picks per handshake. They tell a peer's sessions apart
   across reconnects. The tag is authenticated as associated data in every data record.
@@ -389,7 +420,9 @@ cargo as well.
   socket, with checks that nothing they handed the relay and nothing it logged holds the
   plaintext or an identifier. Also linking, unlinking, presence, device and host reconnects,
   replacement, and the order of forwarded frames: mixed sizes in a burst, beside a refused
-  forward, and before a party's `presence` offline.
+  forward, and before a party's `presence` offline. The hybrid handshake's records cross at
+  their contract sizes (1,305 and 1,161 bytes), an init with the largest payload fills one
+  record, and an init of the `/2` size is refused by the Host.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
   signed, only with the device's ticket for that host and within the rate (across
   reconnects), and nothing they carry is logged.
@@ -398,7 +431,8 @@ cargo as well.
   cap, a replayed, wrong-key or bad one doesn't, and each key has its own cap.
 - `process.slow.test.ts`: the process itself, including a clean `SIGTERM` exit.
 - `packages/protocol/src/relay`: the channel (tampering, replay, gaps, unlinked devices, wrong
-  host key) and the wire format.
+  host key), the handshake (the known-answer vector on two implementations, ML-KEM-768 against
+  NIST's ACVP vectors and Web Crypto, changed bits, a `/2` init) and the wire format.
 
 `cargo test -p polaris-relay` runs the Rust tests: the units (wire, codec, hub, limits, Live
 Activities), and in `tests/sockets.rs` what a WebSocket client library won't send: fragments,

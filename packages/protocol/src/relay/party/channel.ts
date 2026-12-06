@@ -2,7 +2,7 @@
 /// <reference path="./vendor.d.ts" />
 /**
  * The end-to-end channel between a Linked Device and a Daemon: Noise
- * `IK_25519_ChaChaPoly_BLAKE2b` (noise-handshake). The device initiates with
+ * `IKhfs_25519+MLKEM768_ChaChaPoly_BLAKE2b` (hfs.ts, ADR 0127). The device initiates with
  * the host's static key from the link QR code; the host accepts only devices
  * it linked. Records are carrier-agnostic, so a later direct path carries them unchanged.
  *
@@ -10,12 +10,20 @@
  *   type 1 = handshake init (Noise message 1)   type 2 = handshake reply (message 2)
  *   type 3 = data: one Noise transport message, authenticated with `type tag` as AD
  */
-import Noise from "noise-handshake";
 import CipherState from "noise-handshake/cipher";
 import { generateKeyPair } from "noise-handshake/dh";
 import { randombytes_buf } from "sodium-universal";
 import { Schema } from "effect";
 import { MAX_RECORD_BYTES } from "../wire.ts";
+import {
+  HfsInitiator,
+  HfsResponder,
+  INIT_BODY_BYTES,
+  REPLY_BODY_BYTES,
+  type FixedInitiatorRandomness,
+  type FixedResponderRandomness,
+  type HfsResult,
+} from "./hfs.ts";
 
 export const RecordType = { Init: 1, Reply: 2, Data: 3 } as const;
 
@@ -29,8 +37,19 @@ export const MAX_PLAINTEXT_CHUNK = 65_535 - 16;
 /** Sessions stop before Noise's 32-bit nonce wraps; the device then handshakes again. */
 const MAX_MESSAGES = 2 ** 32 - 1;
 
-/** `/2`: Split's first key carries device → host (RV6); a `/1` party fails the handshake. */
-const PROLOGUE = new TextEncoder().encode("polaris-relay-e2e/2");
+/** `/3`: the hybrid handshake (ADR 0127). A `/2` party fails the handshake; nothing is negotiated. */
+const PROLOGUE = new TextEncoder().encode("polaris-relay-e2e/3");
+
+/** A whole init record with an empty payload: 1,305 bytes. A payload adds its own length. */
+export const INIT_RECORD_BYTES = HEADER_BYTES + INIT_BODY_BYTES;
+
+/** A whole reply record: 1,161 bytes, always. */
+export const REPLY_RECORD_BYTES = HEADER_BYTES + REPLY_BODY_BYTES;
+
+/** Fixed values in place of the device's fresh randomness, for known-answer checks only. */
+export interface FixedInitiator extends FixedInitiatorRandomness {
+  readonly tag: Uint8Array;
+}
 
 export interface StaticKeyPair {
   readonly publicKey: Uint8Array;
@@ -162,14 +181,19 @@ export class RelaySession {
 export class RelayInitiator {
   readonly tag = new Uint8Array(TAG_BYTES);
   readonly init: Uint8Array;
-  private readonly noise: Noise;
+  private readonly handshake: HfsInitiator;
 
   /** `payload` travels encrypted to the host inside the init (a link request, ADR 0083). */
-  constructor(local: StaticKeyPair, hostStatic: Uint8Array, payload?: Uint8Array) {
-    randombytes_buf(this.tag);
-    this.noise = new Noise("IK", true, local);
-    this.noise.initialise(PROLOGUE, hostStatic);
-    this.init = writeRecord(RecordType.Init, this.tag, this.noise.send(payload));
+  constructor(
+    local: StaticKeyPair,
+    hostStatic: Uint8Array,
+    payload?: Uint8Array,
+    fixed?: FixedInitiator
+  ) {
+    if (fixed === undefined) randombytes_buf(this.tag);
+    else this.tag.set(fixed.tag);
+    this.handshake = new HfsInitiator(local, hostStatic, PROLOGUE, fixed);
+    this.init = writeRecord(RecordType.Init, this.tag, this.handshake.init(payload));
   }
 
   finish(reply: Uint8Array): RelaySession {
@@ -177,19 +201,25 @@ export class RelayInitiator {
 
     if (type !== RecordType.Reply || !sameBytes(tag, this.tag))
       throw new RelayChannelError({ reason: "malformed", message: "not this handshake's reply" });
-    attempt("decrypt-failed", "handshake reply failed", () => this.noise.recv(body));
 
-    return sessionOf(this.noise, this.tag);
+    if (body.byteLength !== REPLY_BODY_BYTES)
+      throw new RelayChannelError({ reason: "malformed", message: "reply has a bad length" });
+
+    const result = attempt("decrypt-failed", "handshake reply failed", () =>
+      this.handshake.finish(body)
+    );
+
+    return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
   }
 }
 
-const sessionOf = (noise: Noise, tag: Uint8Array): RelaySession => {
-  if (!noise.complete || noise.rs === null)
-    throw new RelayChannelError({ reason: "malformed", message: "handshake incomplete" });
-
-  // Noise's Split: `tx` encrypts to the peer and `rx` decrypts from it (the README says otherwise).
-  return new RelaySession(tag, noise.rs, noise.hash, noise.tx, noise.rx);
-};
+const sessionOf = (
+  result: HfsResult,
+  tag: Uint8Array,
+  sendKey: Uint8Array,
+  receiveKey: Uint8Array
+): RelaySession =>
+  new RelaySession(tag, result.remoteStatic, result.handshakeHash, sendKey, receiveKey);
 
 /**
  * The host's half: answers a device's init when `isLinked` accepts the device's
@@ -203,24 +233,39 @@ export interface AcceptedHandshake {
 
 /**
  * `isLinked` also gets the init's decrypted payload (empty unless the device sent one),
- * so a host can accept a device it is linking from what the payload proves.
+ * so a host can accept a device it is linking from what the payload proves. It runs before
+ * any ML-KEM work. `fixed` is for known-answer checks only.
  */
 export const acceptHandshake = (
   local: StaticKeyPair,
   init: Uint8Array,
-  isLinked: (deviceStatic: Uint8Array, payload: Uint8Array) => boolean
+  isLinked: (deviceStatic: Uint8Array, payload: Uint8Array) => boolean,
+  fixed?: FixedResponderRandomness
 ): AcceptedHandshake => {
   const { type, tag, body } = readRecord(init);
 
   if (type !== RecordType.Init)
     throw new RelayChannelError({ reason: "malformed", message: "not a handshake init" });
-  const noise = new Noise("IK", false, local);
-  noise.initialise(PROLOGUE);
-  const payload = attempt("decrypt-failed", "handshake init failed", () => noise.recv(body));
 
-  if (noise.rs === null || !isLinked(noise.rs, payload))
+  if (body.byteLength < INIT_BODY_BYTES)
+    throw new RelayChannelError({ reason: "malformed", message: "init has a bad length" });
+  const handshake = new HfsResponder(local, PROLOGUE);
+
+  const { remoteStatic, payload } = attempt("decrypt-failed", "handshake init failed", () =>
+    handshake.readInit(body)
+  );
+
+  if (!isLinked(remoteStatic, payload))
     throw new RelayChannelError({ reason: "not-linked", message: "device is not linked" });
-  const reply = writeRecord(RecordType.Reply, tag, noise.send());
 
-  return { session: sessionOf(noise, tag.slice()), reply };
+  const { body: replyBody, result } = attempt("malformed", "init carries a bad ML-KEM key", () =>
+    handshake.reply(fixed)
+  );
+
+  const reply = writeRecord(RecordType.Reply, tag, replyBody);
+
+  return {
+    session: sessionOf(result, tag.slice(), result.toInitiator, result.toResponder),
+    reply,
+  };
 };

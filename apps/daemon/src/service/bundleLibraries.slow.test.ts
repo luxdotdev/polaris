@@ -141,6 +141,7 @@ describe.skipIf(!onDarwinArm64)("a darwin Daemon loads only its bundle's librari
     expect(result.stdout).toContain("fff: ok");
     expect(result.stdout).toContain("rules: ok (ast-grep");
     expect(result.stdout).toContain("libsodium: ok");
+    expect(result.stdout).toContain("ml-kem: ok");
     expect(result.code).toBe(0);
     expect(
       readdirSync(temp)

@@ -28,6 +28,26 @@ declare module "noise-handshake/cipher" {
   }
 }
 
+declare module "noise-handshake/symmetric-state" {
+  import type { NoiseKeyPair } from "noise-handshake";
+
+  export default class SymmetricState {
+    constructor();
+    readonly digest: Uint8Array;
+    chainingKey: Uint8Array | null;
+    mixHash(data: Uint8Array): void;
+    /** MixKey over the X25519 of `remoteKey` and `localKey`'s secret. */
+    mixKey(remoteKey: Uint8Array, localKey: NoiseKeyPair): void;
+    /** MixKey over `key` as it is. */
+    mixKeyNormal(key: Uint8Array): void;
+    encryptAndHash(plaintext: Uint8Array): Uint8Array;
+    decryptAndHash(ciphertext: Uint8Array): Uint8Array;
+    getHandshakeHash(): Uint8Array;
+    split(): [Uint8Array, Uint8Array];
+    _clear(): void;
+  }
+}
+
 declare module "noise-handshake/dh" {
   import type { NoiseKeyPair } from "noise-handshake";
 
