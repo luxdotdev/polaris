@@ -9,7 +9,7 @@ export { BackgroundFailureToasts } from "./ui/BackgroundFailureToasts.tsx";
 
 export { SessionIntent, type SessionViewProps } from "./ui/SessionIntent.tsx";
 
-export { SessionOutput, type SessionOutputProps } from "./ui/SessionOutput.tsx";
+export { type OutputLead, SessionOutput, type SessionOutputProps } from "./ui/SessionOutput.tsx";
 
 export { OutputRail } from "./output/OutputRail.tsx";
 
