@@ -104,7 +104,7 @@
   --color-harness-antigravity-text: light-dark(#16748e, #1dcaf7);
   --color-harness-cursor-text: light-dark(#6e47cc, #b394f5);
   --color-harness-fx-text: light-dark(#000000, #ffffff);
-  --color-harness-copilot-text: light-dark(#24407f, #6f8fd9);
+  --color-harness-copilot-text: light-dark(#24407f, #8aa5e3);
 
   /* Diffs and git status. */
   --color-diff-added: #3fb950;

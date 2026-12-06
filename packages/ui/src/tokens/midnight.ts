@@ -60,7 +60,7 @@ export const midnight = {
   harnessAntigravityText: "#1dcaf7",
   harnessCursorText: "#b394f5",
   harnessFxText: "#ffffff",
-  harnessCopilotText: "#6f8fd9",
+  harnessCopilotText: "#8aa5e3",
   diffAdded: "#3fb950",
   dataLabelBlue: "#6e9be8",
   diffRemoved: "#f85149",
