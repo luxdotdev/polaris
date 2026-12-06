@@ -33,6 +33,7 @@ import { GitPanel } from "./GitPanel.tsx";
 import { SyncBar } from "./SyncBar.tsx";
 import { useSync } from "./useSync.ts";
 import { Tree } from "./Tree.tsx";
+import { SidebarTop, WorkspaceHeader } from "../../../../shell/sidebar/WorkspaceHeader.tsx";
 
 export interface ExplorerProps {
   readonly host: HostView;
@@ -54,48 +55,43 @@ interface HeaderProps {
 
 const Header = ({ host, workspace, place, override }: HeaderProps) => (
   <div className="flex min-w-0 flex-col gap-0.5">
-    <div className="flex items-start justify-between gap-2">
-      <h1 className="text-heading text-text-strong min-w-0 truncate" title={workspace.name}>
-        {workspace.name}
-      </h1>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton
-            label="New file or folder"
-            size="sm"
-            disabled={!canManage(host)}
-            icon={<PlusIcon size={16} />}
-            className="text-text-subtle -mt-1 -mr-1.5"
-            data-testid="explorer-new"
-          />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={() =>
-              startDraft(place.key, { kind: "create", dir: place.root, entry: "file" })
-            }
-          >
-            New file
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() =>
-              startDraft(place.key, { kind: "create", dir: place.root, entry: "directory" })
-            }
-          >
-            New folder
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-    <p
-      className="text-caption text-text-subtle truncate"
-      title={place.root}
-      data-testid="explorer-where"
-    >
-      {/* A checkout's own folder name is what tells it apart; its full path is the tooltip. */}
-      {host.label} ·{" "}
-      {override ? basename(place.root) : homePath(place.root, host.status.host?.homeDir ?? null)}
-    </p>
+    <WorkspaceHeader
+      name={workspace.name}
+      // A checkout's own folder name is what tells it apart; its full path is the tooltip.
+      caption={`${host.label} · ${override ? basename(place.root) : homePath(place.root, host.status.host?.homeDir ?? null)}`}
+      captionTitle={place.root}
+      captionTestId="explorer-where"
+      actions={
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton
+              label="New file or folder"
+              size="sm"
+              disabled={!canManage(host)}
+              icon={<PlusIcon size={16} />}
+              className="text-text-subtle -mr-1.5"
+              data-testid="explorer-new"
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              onSelect={() =>
+                startDraft(place.key, { kind: "create", dir: place.root, entry: "file" })
+              }
+            >
+              New file
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                startDraft(place.key, { kind: "create", dir: place.root, entry: "directory" })
+              }
+            >
+              New folder
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      }
+    />
     {override ? (
       <button
         type="button"
@@ -179,7 +175,7 @@ export const Explorer = ({ host, workspace }: ExplorerProps) => {
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
       {/* E1's 12px at calm, stepping with the panel padding (rule/density-through-tokens). */}
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-[calc(var(--spacing-panel)*0.75)]">
+      <SidebarTop className="pb-[calc(var(--spacing-panel)*0.75)]">
         <Header
           host={host}
           workspace={workspace}
@@ -205,7 +201,7 @@ export const Explorer = ({ host, workspace }: ExplorerProps) => {
             },
           ]}
         />
-      </div>
+      </SidebarTop>
       {/* Reconnecting or offline: the last known tree, dimmed (rule/remote-is-normal). */}
       <div
         className={cn(
