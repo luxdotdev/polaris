@@ -1,15 +1,13 @@
 import { expect, test } from "bun:test";
 import {
   Attempt,
-  AttemptId,
   CheckReceipt,
   Constellation,
   ConstellationQuestion,
   ConstellationResult,
   HostId,
-  LogbookEntry,
-  LogbookPage,
-  Sequence,
+  OpenQuestion,
+  QuestionDraft,
   SessionId,
   ToolCallReference,
   TurnId,
@@ -40,20 +38,28 @@ const graph = () => {
   );
 };
 
-const question = (attemptId: string, id: string, sequence: number) =>
-  LogbookEntry.cases.Question.make({
-    id: `${sequence}:${B}`,
-    sequence: Sequence.make(sequence),
-    taskId: B,
-    attemptId: AttemptId.make(attemptId),
-    attempt: 1,
-    at: graph().updatedAt,
-    author: "worker",
-    text: "?",
-    question: ConstellationQuestion.make({ id, to: "lead", text: "?", blocking: false }),
-  });
+const ASKED = "Which base should I use?";
 
-const setup = () => {
+/** The graph after the owning Host decided the ask: its open question carries the minted id. */
+const decided = () =>
+  Constellation.make(
+    Struct.assign(graph(), {
+      openQuestions: [
+        OpenQuestion.make({
+          attemptId: workerBinding.attemptId,
+          question: ConstellationQuestion.make({
+            id: "q3",
+            to: "lead",
+            text: ASKED,
+            blocking: true,
+          }),
+          askedAt: graph().updatedAt,
+        }),
+      ],
+    })
+  );
+
+const setup = (current: () => Constellation = graph) => {
   const fake = fakeCommands();
   const commitsAsked: Array<ReadonlyArray<string>> = [];
   const receiptsAsked: Array<unknown> = [];
@@ -67,25 +73,9 @@ const setup = () => {
           next: "Continue.",
           revision: 3,
           sequence: null,
-          constellation: graph(),
+          constellation: current(),
         })
       ),
-    logbook: {
-      read: () =>
-        Effect.succeed(
-          new LogbookPage({
-            constellationId: workerBinding.constellationId,
-            taskId: B,
-            attempts: [],
-            entries: [
-              question(workerBinding.attemptId, "q1", 4),
-              question("other-attempt", "q7", 5),
-              question(workerBinding.attemptId, "base", 6),
-            ],
-            cursor: Sequence.make(6),
-          })
-        ),
-    },
     claimDraft: {
       receipt: (_binding, match) =>
         Effect.sync(() => {
@@ -181,23 +171,25 @@ test("claim keeps a given branch and commits without reading the Attempt or git"
   expect(commitsAsked).toEqual([]);
 });
 
-test("ask takes the text alone, mints the next q-id this Attempt hasn't used and says it", async () => {
-  const { tools, calls } = setup();
+test("ask sends a draft without an id and reports the id the deciding Host gave it", async () => {
+  const { tools, calls } = setup(decided);
 
-  const result = await call(tools, "ask", { text: "Which base should I use?", blocking: true });
-
+  const result = await call(tools, "ask", { text: ASKED, blocking: true });
   const command = calls[0]?.command;
 
   if (!Predicate.isTagged(command, "WorkerAsk")) throw new Error("No question submitted");
-  expect(command.question).toEqual(
-    ConstellationQuestion.make({
-      id: "q2",
-      to: "lead",
-      text: "Which base should I use?",
-      blocking: true,
-    })
+  expect(command.question).toEqual(QuestionDraft.make({ to: "lead", text: ASKED, blocking: true }));
+  expect(result.content[0]?.text).toStartWith("Question q3 recorded for the Lead (blocking).");
+});
+
+test("a remote ask, queued for the owning Host, says the id is still to come", async () => {
+  const { tools } = setup();
+
+  const result = await call(tools, "ask", { text: ASKED, to: "user" });
+
+  expect(result.content[0]?.text).toStartWith(
+    "Question recorded for the user; the Constellation's Host gives it its id."
   );
-  expect(result.content[0]?.text).toStartWith("Question q2 recorded for the Lead (blocking).");
 });
 
 test("a worker's status ends in its own next step, never a Lead's", () => {

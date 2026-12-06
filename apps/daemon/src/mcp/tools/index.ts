@@ -269,8 +269,9 @@ export const constellationTools = (
           attempt: ownAttempt(bound),
           draft: commands.claimDraft,
           caller,
-          logbook: (taskId) =>
-            commands.logbook.read(caller, { constellationId: binding.constellationId, taskId }),
+          questions: commands
+            .status(caller, binding.constellationId, true)
+            .pipe(Effect.map((result) => result.constellation?.openQuestions ?? [])),
         }
       ),
   });

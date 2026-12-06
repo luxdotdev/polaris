@@ -1,12 +1,12 @@
 import {
   ConstellationCommand,
-  ConstellationQuestion,
   ConstellationResult,
+  type OpenQuestion,
+  QuestionDraft,
   TaskId,
   type ConstellationRejected,
-  type LogbookPage,
 } from "@polaris/protocol";
-import { Clock, Effect, Option, Predicate, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { type ClaimContext, ClaimInput, claimOf, claimSummary, nestedClaim } from "./claimInput.ts";
 import { Summary, type toolFactory, type BoundTool } from "./shared.ts";
@@ -16,8 +16,8 @@ const C = ConstellationCommand.cases;
 /** What the worker tools read beyond the command they submit. */
 export interface WorkerContext extends Omit<ClaimContext, "attempt"> {
   readonly attempt: ClaimContext["attempt"];
-  /** Its own Task's Logbook, where every question it asked is listed. */
-  readonly logbook: (taskId: TaskId) => Effect.Effect<LogbookPage, ConstellationRejected>;
+  /** The graph's open questions, where a question just asked shows with its minted id. */
+  readonly questions: Effect.Effect<ReadonlyArray<OpenQuestion>, ConstellationRejected>;
 }
 
 /** `ask`'s input: the server mints the id (M11). */
@@ -35,37 +35,20 @@ const AskInput = Schema.Struct({
   ),
 });
 
-const QUESTION_ID = /^q(\d+)$/;
-
-/** The next free `q<n>` among the ids this Attempt's questions already use. */
-export const nextQuestionId = (used: ReadonlyArray<string>) =>
-  `q${
-    Math.max(
-      0,
-      ...used.flatMap((id) => {
-        const n = QUESTION_ID.exec(id)?.[1];
-
-        return n === undefined ? [] : [Number(n)];
-      })
-    ) + 1
-  }`;
-
-/** The question ids this Attempt used: in its Logbook, its open questions and its Claim. */
-const usedQuestionIds = (bound: Extract<McpBinding, { _tag: "Worker" }>, ctx: WorkerContext) =>
-  Effect.gen(function* () {
-    const attempt = yield* ctx.attempt;
-    const page = yield* ctx.logbook(attempt.taskId).pipe(Effect.option);
-
-    const logged = Option.isSome(page)
-      ? page.value.entries.flatMap((e) =>
-          Predicate.isTagged(e, "Question") && e.attemptId === bound.attemptId
-            ? [e.question.id]
-            : []
-        )
-      : [];
-
-    return [...logged, ...(attempt.claim?.questions.map((q) => q.id) ?? [])];
-  });
+/** The id the deciding Host gave the question just asked; null until it has decided (remote). */
+const askedId = (
+  bound: Extract<McpBinding, { _tag: "Worker" }>,
+  ctx: WorkerContext,
+  text: string
+) =>
+  ctx.questions.pipe(
+    Effect.map(
+      (open) =>
+        open.findLast((q) => q.attemptId === bound.attemptId && q.question.text === text)?.question
+          .id ?? null
+    ),
+    Effect.orElseSucceed(() => null)
+  );
 
 const withSummary = (result: ConstellationResult, summary: string) =>
   new ConstellationResult({
@@ -170,12 +153,11 @@ export const workerTools = (
   ),
   define(
     "ask",
-    "Ask the Lead or the user a question; Polaris gives it an id and returns it. blocking: true says you can do nothing more until it is answered. Only the user grants approvals. Continue unblocked work; the answer arrives as a Turn.",
+    "Ask the Lead or the user a question; Polaris gives it the next id (q1, q2, …) and returns it. blocking: true says you can do nothing more until it is answered. Only the user grants approvals. Continue unblocked work; the answer arrives as a Turn.",
     AskInput,
     (input) =>
       Effect.gen(function* () {
-        const question = new ConstellationQuestion({
-          id: nextQuestionId(yield* usedQuestionIds(bound, ctx)),
+        const question = new QuestionDraft({
           to: input.to ?? "lead",
           text: input.text,
           blocking: input.blocking ?? false,
@@ -189,9 +171,14 @@ export const workerTools = (
           })
         );
 
+        const id = yield* askedId(bound, ctx, input.text);
+        const to = `the ${question.to === "lead" ? "Lead" : "user"}${question.blocking ? " (blocking)" : ""}`;
+
         return withSummary(
           result,
-          `Question ${question.id} recorded for the ${question.to === "lead" ? "Lead" : "user"}${question.blocking ? " (blocking)" : ""}.`
+          id === null
+            ? `Question recorded for ${to}; the Constellation's Host gives it its id.`
+            : `Question ${id} recorded for ${to}.`
         );
       }),
     {
