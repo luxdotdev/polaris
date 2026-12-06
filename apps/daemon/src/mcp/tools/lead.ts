@@ -16,7 +16,7 @@ import type { McpBinding } from "../binding.ts";
 import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
-import { receiptOf } from "./claimInput.ts";
+import { flatReceiptOf } from "./claimInput.ts";
 import { defaultAcceptRefusal } from "../../constellation/defaultAccept.ts";
 import {
   answered,
@@ -230,7 +230,7 @@ export const leadTools = (
           return R.Accept.make({
             mergedHead: value.mergedHead ?? (yield* claimedHead(yield* attempt(), input.revision)),
             receipts: (value.receipts ?? []).map((receipt) =>
-              "_tag" in receipt ? receipt : receiptOf(receipt)
+              "_tag" in receipt ? receipt : flatReceiptOf(receipt)
             ),
           });
         }),

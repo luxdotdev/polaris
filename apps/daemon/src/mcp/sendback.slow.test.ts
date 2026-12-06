@@ -85,7 +85,7 @@ for (const fresh of [false, true])
 
               for (const binding of [lead, worker(attempt)]) {
                 const text = yield* Effect.promise(() =>
-                  call(binding, commands, "status", { json: true })
+                  call(binding, commands, "status", { json: true, graph: true })
                 );
 
                 expect(text).toContain(`Claim ${previous.claim!.head}`);

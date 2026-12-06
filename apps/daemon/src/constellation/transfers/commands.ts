@@ -82,7 +82,10 @@ export const withRemoteWorkerCommands = Effect.fnUntraced(function* (
 
       return assignment === null
         ? yield* local.status(binding, id, json, view)
-        : graphResult(recordOf(assignment), null, json, undefined, undefined, undefined, view);
+        : graphResult(recordOf(assignment), null, json, undefined, undefined, undefined, {
+            ...view,
+            reader: binding.kind === "session" ? binding.sessionId : undefined,
+          });
     }),
     resolve: Effect.fnUntraced(function* (binding, id, kind, name) {
       const assignment = yield* mirror(binding, id);

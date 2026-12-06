@@ -3,6 +3,7 @@ import { WorkspaceId } from "@polaris/protocol";
 import { SELF_CHECKOUT } from "../../traces/self/scope.ts";
 import { makeSpan, NOW, withStoredTools } from "./traces.testing.ts";
 import type { TraceStatsInput } from "./traces.ts";
+import { statsView } from "./statsFormat.ts";
 
 const trace = (n: number) => n.toString(16).padStart(32, "0");
 
@@ -70,7 +71,7 @@ test("trace_stats groups spans by name and service with counts, errors, percenti
     const limited = await f.tool("trace_stats").call({ limit: 1, sort: "slow" });
     expect(limited.structuredContent).toMatchObject({ groupCount: 3, spans: 7, truncated: false });
     expect(limited.content[0]!.text).toContain(
-      "7 spans in 3 groups (1 shown; add limit or narrow filters)"
+      "7 spans in 3 groups (1 shown of 3; raise limit, at most 100)"
     );
   }));
 
@@ -127,3 +128,29 @@ test("trace_stats scope self needs Developer Mode on and the Polaris Workspace, 
       { name: "checkout.span", count: 1 },
     ]);
   }));
+
+test("trace_stats says the text cap, not limit, cut rows it fetched (ENG-1238)", () => {
+  const groups = Array.from({ length: 100 }, (_, i) => ({
+    name: `GET /reports/${i}/${"x".repeat(200)}`,
+    service: "ledger-api",
+    count: 1,
+    errors: 0,
+    p50Ms: 10,
+    p95Ms: 10,
+    maxMs: 10,
+    latestStart: "2026-12-05T00:00:00.000Z",
+    example: { trace: "a".repeat(32), span: "b".repeat(16) },
+  }));
+
+  const view = statsView(
+    { groups, groupCount: 100, spans: 100, truncated: false, coveredSince: null },
+    { since: "2026-12-05T00:00:00.000Z", minutes: 60 }
+  );
+
+  const shown = view.text.split("\n").length - 1;
+
+  expect(view.text.length).toBeLessThanOrEqual(16_000);
+  expect(view.text.split("\n")[0]).toContain(
+    `(${shown} shown of 100; narrow filters: the 16,000-character cap cut ${100 - shown} rows)`
+  );
+});

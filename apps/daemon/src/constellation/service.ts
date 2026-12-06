@@ -9,6 +9,7 @@ import {
   ConstellationSettings,
   type CheckReceipt,
   type Sequence,
+  type SessionId,
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
@@ -61,6 +62,7 @@ import {
 import { fenced, reviewStep } from "./inspection/fence.ts";
 import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
+import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
   decideNavigatorStart,
@@ -76,7 +78,25 @@ export const canRead = (binding: ConstellationBinding, record: ConstellationReco
   binding.sessionId === record.graph.navigatorSessionId ||
   record.graph.attempts.some((a) => a.sessionId === binding.sessionId && activeAttempt(a));
 
-const nextAction = (record: ConstellationRecord) => {
+/** A worker's next step, by its own Attempt's state; it never dispatches or reviews (ENG-1234). */
+const workerNext = (state: string) => {
+  if (state === "review")
+    return "Your Claim is in review. Wait for the Lead; claim again only if your branch head changes.";
+
+  if (state === "blocked")
+    return "You are blocked. End this Turn; acceptance or a Lead message resumes you.";
+
+  return "Continue your Task; claim when your branch holds the work.";
+};
+
+const nextAction = (record: ConstellationRecord, reader?: SessionId) => {
+  const own =
+    reader === undefined || reader === record.graph.leadSessionId
+      ? undefined
+      : record.graph.attempts.findLast((a) => a.sessionId === reader && activeAttempt(a));
+
+  if (own !== undefined) return workerNext(own.state);
+
   if (record.graph.attempts.some((a) => a.state === "review" && !inspecting(a)))
     return "Review the pending claims.";
 
@@ -111,7 +131,7 @@ const graphFullResult = (
 ) =>
   new ConstellationResult({
     summary: statusOutline(record, sessions, host, view),
-    next: nextAction(record),
+    next: nextAction(record, view.reader),
     revision: record.graph.revision,
     sequence,
     constellation: json ? record.graph : null,
@@ -195,11 +215,14 @@ const make = Effect.gen(function* () {
     const record = seenRecord(visibility, full);
     const { since, task } = input;
 
+    const reader = binding.kind === "session" ? binding.sessionId : undefined;
+
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? input
+        ? { ...input, reader }
         : {
             ...input,
+            reader,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -649,6 +672,18 @@ const make = Effect.gen(function* () {
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.
      */
+    /** What a worker's claim may leave out: a receipt's item in its own session, its commits. */
+    claimDraft: {
+      receipt: (binding: ConstellationBinding, match: ReceiptMatch) =>
+        binding.kind === "session"
+          ? receiptItem(store, hostId, binding.sessionId, match)
+          : Effect.fail(
+              refusal(undefined, [
+                finding("E-AUTHORITY", "Only a worker's session claims", "Claim as the worker."),
+              ])
+            ),
+      commits: claimCommits,
+    },
     logbook: {
       read: (binding: ConstellationBinding, scope: LogbookScope) =>
         readLogbook(store, binding, scope),

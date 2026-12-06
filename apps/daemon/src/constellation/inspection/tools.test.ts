@@ -93,3 +93,25 @@ test("a refused verdict answers with its findings and never the graph, without a
   expect(result.structuredContent?.findings?.map((f) => f.code)).toEqual(["E-INSPECTION-STALE"]);
   expect(reads).toEqual([]);
 });
+
+test("a retried verdict commits under the first call's id, so the store replays it (ENG-1234)", async () => {
+  const ids: Array<string> = [];
+
+  const backing = commands((_caller, id) => {
+    ids.push(id);
+
+    return Effect.succeed(verdictResult(10, null));
+  });
+
+  const verdict = { verdict: "approve", reason: "Holds.", requestId: "verdict-1" };
+
+  // Each HTTP call reads the catalog afresh; the ids live with the Daemon's commands.
+  for (let i = 0; i < 2; i++) {
+    const [tool] = constellationTools(binding, backing);
+    const result = await tool!.call(verdict);
+    expect(result.content[0]?.text).toStartWith("Approval recorded.");
+  }
+
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+});

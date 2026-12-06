@@ -272,10 +272,19 @@ export const sourcesView = (
     ])
   );
 
+  // Reachability is in the row, so a model doesn't query a source that is down.
+  const reach = (source: DataSource) =>
+    source.reachable === false ? `  unreachable: ${clip(source.error ?? "no answer")}` : "";
+
   return {
     lines: [
       `${sources.length} data ${sources.length === 1 ? "source" : "sources"} in ${safeDataText(checkoutLabel(checkout), known)}`,
-      ...lines.map((line) => safeDataText(line, known)),
+      ...lines.map((line, index) => safeDataText(`${line}${reach(sources[index]!)}`, known)),
+      ...(sources.length === 0
+        ? [
+            "Polaris looks in .env, compose and config files; the user can add a source in Data (⌘4).",
+          ]
+        : []),
     ],
     data: { sources: dataValue(Schema.decodeUnknownSync(Schema.Json)(data), "", known) },
   };

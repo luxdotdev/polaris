@@ -7,6 +7,9 @@ import {
   PlanOperation,
   ReviewAction,
   SessionId,
+  ToolCallReference,
+  TurnId,
+  TurnItem,
   WorkerPlacement,
   type ConstellationCommand,
 } from "@polaris/protocol";
@@ -15,6 +18,7 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import {
   A,
   B,
+  C,
   CID,
   HOST,
   LEAD,
@@ -27,9 +31,11 @@ import {
   planned,
   task,
 } from "../../engine/constellation.testing.ts";
+import type { RecordedCheck } from "../../engine/constellation.inputs.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { McpBinding } from "../binding.ts";
 import { unavailableCommands } from "./unavailable.ts";
+import { ClaimInput, claimOf } from "./claimInput.ts";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
 import { constellationTools, type ConstellationCommands } from "./index.ts";
 
@@ -45,7 +51,10 @@ const refused = (code: string, fix: string) =>
   });
 
 /** The real decider over one graph; a Dispatch starts a2, a3… in sessions named for their Task. */
-const graphCommands = (start: ConstellationRecord) => {
+const graphCommands = (
+  start: ConstellationRecord,
+  recordedChecks: ReadonlyArray<RecordedCheck> = []
+) => {
   let record = start;
   const sent: Array<ConstellationCommand> = [];
 
@@ -63,15 +72,16 @@ const graphCommands = (start: ConstellationRecord) => {
 
     if (Predicate.isTagged(command, "Dispatch"))
       return ctx({
+        recordedChecks,
         attempts: command.tasks.map((t, i) =>
           draft(t.taskId, `a${n + i}`, SessionId.make(`worker-${t.taskId}`))
         ),
       });
 
     if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "SendBack"))
-      return ctx({ attempts: [draft(A, `a${n}`, SessionId.make("worker"))] });
+      return ctx({ recordedChecks, attempts: [draft(A, `a${n}`, SessionId.make("worker"))] });
 
-    return ctx();
+    return ctx({ recordedChecks });
   };
 
   const commands: ConstellationCommands = {
@@ -102,7 +112,7 @@ const graphCommands = (start: ConstellationRecord) => {
     logbook: unavailableCommands.logbook,
   };
 
-  return { commands, sent };
+  return { commands, sent, current: () => record };
 };
 
 const call = async <A>(commands: ConstellationCommands, name: string, input: A) => {
@@ -292,4 +302,70 @@ test("a default Accept at the current Revision line takes the replacement Claim'
 
   expect(result.isError).not.toBe(true);
   expect(sent[0]).toMatchObject({ action: { mergedHead: head } });
+});
+
+test("a default Accept counts the receipts claim records from a worker's { label, command }", async () => {
+  const start = dispatched();
+  const attempt = start.graph.attempts.at(-1)!;
+
+  const reference = new ToolCallReference({
+    hostId: HOST,
+    sessionId: attempt.sessionId,
+    turnId: TurnId.make("t1"),
+    itemId: "check",
+  });
+
+  const item = TurnItem.cases.CommandExecution.make({
+    id: "check",
+    command: "bun test",
+    cwd: "/tmp",
+    output: "3 pass",
+    exitCode: 0,
+    status: "completed",
+  });
+
+  const checks = [{ reference, item }];
+
+  const claim = await Effect.runPromise(
+    claimOf(
+      Schema.decodeUnknownSync(ClaimInput)({
+        head: "head",
+        branch: "polaris/A",
+        commits: ["head"],
+        summary: "Implemented the task.",
+        receipts: [{ label: "tests", command: "bun test" }],
+      }),
+      {
+        attempt: Effect.succeed(attempt),
+        caller: { kind: "session", sessionId: attempt.sessionId },
+        draft: {
+          receipt: () => Effect.succeed(reference),
+          commits: () => Effect.succeed([]),
+        },
+      }
+    )
+  );
+
+  const decision = decideConstellation(
+    start,
+    C.WorkerClaim.make({ constellationId: CID, attemptId: attempt.id, claim }),
+    ctx({
+      binding: { kind: "session", sessionId: attempt.sessionId },
+      claimProbe: { dirtyPaths: [], branch: claim.branch, head: claim.head },
+      recordedChecks: checks,
+    })
+  );
+
+  expect(decision.rejection).toBeNull();
+  const record = foldDecision(start, decision.events);
+  const { commands, current } = graphCommands(record, checks);
+
+  const { result } = await call(commands, "review", {
+    task: "A",
+    revision: claimedRevision(record),
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(current().graph.attempts.at(-1)?.evidence).toBe("verified");
 });

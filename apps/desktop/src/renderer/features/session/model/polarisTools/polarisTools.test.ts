@@ -111,6 +111,33 @@ describe("polarisToolView", () => {
     expect(checks.map((c) => c.state)).toEqual(["passed", "failed", "reported"]);
   });
 
+  test.each([
+    ["flat, as since ENG-1234", '{"text":"Approve the API change?","to":"user","blocking":true}'],
+    [
+      "nested, as before",
+      '{"question":{"id":"api","to":"user","text":"Approve the API change?","blocking":true}}',
+    ],
+  ])("ask shows its question and blocking mark however it was sent (%s)", (_sender, input) => {
+    const view = call("mcp__polaris__ask", input);
+
+    expect(line(view)).toBe("Asked you Approve the API change? · blocking");
+  });
+
+  test("a flat claim shows its head, checks and what isn't done like a nested one", () => {
+    const view = call(
+      "mcp__polaris__claim",
+      `{"head":"3f9c2e1a0b9d8c7e","receipts":[{"label":"spec","command":"bun run spec"},
+        {"label":"trace","text":"failed","exitCode":1},{"label":"smoke","text":"ran it"}],
+        "notDone":["Trace validation of the handover log"],"summary":"Seven of eight properties hold."}`
+    );
+
+    expect(line(view)).toBe("Claimed 3f9c2e1 · 3 checks · 1 not done");
+
+    const checks = view.well?.kind === "fields" ? view.well.checks : [];
+
+    expect(checks.map((c) => c.state)).toEqual(["passed", "failed", "reported"]);
+  });
+
   test("a refusal is Polaris's finding, neutral, with its fix", () => {
     const view = call(
       "mcp__polaris__review",

@@ -87,7 +87,7 @@ test("Constellation command tools take requestId; direct and read tools don't", 
           "trace_capture",
           "trace_errors",
           "trace_compare",
-          "compare",
+          "turn_compare",
           // Each call requests a recording; Profiles submits no Constellation command.
           "profile",
           // A retried probe only probes again: every Send it makes is a GET.

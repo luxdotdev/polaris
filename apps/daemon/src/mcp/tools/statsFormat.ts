@@ -1,7 +1,7 @@
 import type { Schema } from "effect";
 import type { SpanStats, SpanStatsGroup } from "../../traces/stats.ts";
 import { STATS_SCAN_CAP } from "../../traces/stats.ts";
-import { clipped, duration, inline, TRACE_CAP } from "./traceFormat.ts";
+import { clipped, cutNotice, duration, inline, TRACE_CAP } from "./traceFormat.ts";
 
 interface StatsView {
   readonly text: string;
@@ -49,7 +49,7 @@ export const statsView = (
     : "";
 
   const title = () =>
-    `${scope} · ${stats.spans} spans in ${stats.groupCount} groups${count < stats.groupCount ? ` (${count} shown; add limit or narrow filters)` : ""}${capped}`;
+    `${scope} · ${stats.spans} spans in ${stats.groupCount} groups${cutNotice(count, rows.length, stats.groupCount, 100)}${capped}`;
 
   while (count > 0 && [title(), ...rows.slice(0, count)].join("\n").length > TRACE_CAP) count--;
 

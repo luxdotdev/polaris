@@ -31,10 +31,12 @@ After its role tools, every catalog except the inspector's has the same shared t
 - History: `sessions`, `session_control`, `search_history`, `read_history`, `origins`
 - Data: `data_sources`, `describe`, `query`, `execute`
 - `settings`
-- Traces: `traces`, `trace`, `span`, `trace_stats`, `trace_errors`, `trace_capture`, `trace_compare`, `compare`
+- Traces: `traces`, `trace`, `span`, `trace_stats`, `trace_errors`, `trace_capture`, `trace_compare`, `turn_compare`
 - `send_request`, `exposure`, `profile`
 - Vulnerabilities: `sweep_start`, `vulnerability_record`, `sweep_finish`, `vulnerabilities`
 - `visualize`, unless the Visuals setting was `off` when the session's harness opened
+
+The Data, Traces, Exposure and Profiles tools are listed only on a daemon that runs that service.
 
 Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop_view`. Polaris reads Developer Mode again each time it lists the tools, and again before and after each call.
 
@@ -55,7 +57,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`request_secret`](#request_secret) | Session | All | No | No |
 | [`visualize`](#visualize) | Session | All, unless Visuals is `off` | Yes | No |
 | [`settings`](#settings) | Settings | All | No | No |
-| [`profile`](#profile) | Profiles | All | No | No |
+| [`profile`](#profile) | Profiles | All | No | Yes |
 | [`data_sources`](#data_sources) | Data | All | Yes | No |
 | [`describe`](#describe) | Data | All | Yes | No |
 | [`query`](#query) | Data | All | Yes | No |
@@ -67,7 +69,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`trace_errors`](#trace_errors) | Traces | All | Yes | No |
 | [`trace_capture`](#trace_capture) | Traces | All | Yes | No |
 | [`trace_compare`](#trace_compare) | Traces | All | Yes | No |
-| [`compare`](#compare) | Traces | All | Yes | No |
+| [`turn_compare`](#turn_compare) | Traces | All | Yes | No |
 | [`send_request`](#send_request) | Requests | All | No (open world) | Yes |
 | [`exposure`](#exposure) | Exposure | All | No (open world) | No |
 | [`sweep_start`](#sweep_start) | Vulnerabilities | All | No | Yes |
@@ -372,8 +374,9 @@ Profiles a Node or Bun command, restarts a process that Polaris launched, attach
 | `attach` | integer, ≥ 1 | one of four | The pid of a registered Node process. Needs the user's approval. |
 | `seconds` | integer, 1–30 | no | With `attach` only. Default 5. |
 | `id` | string | one of four | A recording to read. |
+| `requestId` | string | no | Reuse it with the same input within five minutes to get the same recording, failed ones included, instead of running the command again. |
 
-- A finished recording returns a summary in text and `structuredContent`. A recording still in progress returns its status. The artifact is final when the process exits.
+- A finished recording returns a summary in text and `structuredContent`. The header gives the recording's id and the process's pid. A recording still in progress returns its status and says to call `profile` with its `id` after the command exits. The artifact is final when the process exits.
 - Unregistered processes are refused. The profiler opens no network port.
 - Errors: `E-INPUT`, `E-PROFILE-UNAVAILABLE`, and the Profiles service's own codes.
 
@@ -390,6 +393,7 @@ The data tools work on the data sources of the caller's checkout. They take no p
 | `E-DATA-UNKNOWN-SOURCE` | No data source by that name in this checkout. |
 | `E-DATA-UNREACHABLE` | The connection failed: refused, DNS or authentication. |
 | `E-DATA-DENIED` | The user denied the approval. Do not retry; ask the user. |
+| `E-DATA-EXPIRED` | The approval expired before the user answered. Call again to ask again. |
 | `E-DATA-READ-ONLY` | The database refused a write, or MySQL's allowlist refused a statement. |
 | `E-DATA-TIMEOUT` | The 30-second statement timeout fired. |
 | `E-DATA-SQL` | Any other database error, including more than one statement. |
@@ -397,7 +401,7 @@ The data tools work on the data sources of the caller's checkout. They take no p
 
 ### `data_sources`
 
-Lists the checkout's data sources by name, without credentials. It takes no input. Call it before `describe` or `query`.
+Lists the checkout's data sources by name, without credentials. It takes no input. A source that is down says `unreachable:` and why. With none, it says where Polaris looks for them.
 
 ### `describe`
 
@@ -405,7 +409,7 @@ Describes the schemas of a source, or a table's columns, indexes and constraints
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `source` | string | yes | A name from `data_sources`. |
+| `source` | string | no | A name from `data_sources`. Default: the only readable source; with several, the call fails with `E-INPUT` and lists them. |
 | `table` | string | no | The table to describe. |
 | `sample` | integer, 0–20 | no | Sample rows, read through the logged read-only path. |
 
@@ -415,9 +419,9 @@ Runs one SQL statement in a read-only transaction.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `source` | string | yes | A name from `data_sources`. |
+| `source` | string | no | A name from `data_sources`. Default: the only readable source; with several, the call fails with `E-INPUT` and lists them. |
 | `sql` | string | yes | One statement. |
-| `params` | array | no | Bound parameters: null, boolean, string, number, or a tagged value (`Bytes`, `BigInt`, `Numeric`, `Json`, `Timestamp`). |
+| `params` | array | no | Bound parameters: null, boolean, string, number, or a tagged value (`BigInt`, `Numeric`, `Json`, `Timestamp`, or `Bytes` with `length` and `base64`). |
 | `limit` | integer, 1–200 | no | Default 200. |
 
 - The statement timeout is 30 seconds. Polaris records each query in the Query Log.
@@ -528,11 +532,11 @@ Blocks for a window, then returns every span that started in it, across all serv
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `seconds` | integer, 1–300 | no | Default 30. Under Codex, stay below 50. |
+| `seconds` | integer, 1–300 | no | Default 30. |
 | `until` | string, 1–256 characters | no | Returns early once a span whose name contains this text has ended. |
 | `scope` | `checkout` or `self` | no | |
 
-It returns at most 500 spans. In Polaris's own traces, a Desktop App user action is a `polaris.action.<id>` root.
+Call it in parallel with the command that triggers the action, or ask the user to act: actions after it returns are not captured. It returns at most 500 spans. In Polaris's own traces, a Desktop App user action is a `polaris.action.<id>` root.
 
 ### `trace_compare`
 
@@ -549,16 +553,23 @@ Compares span groups (name and service) between two sides, `a` and `b`: count, e
 
 Counts compare as each side's share of spans, so windows of different lengths compare. Each side reads at most the newest 20,000 matching spans.
 
-### `compare`
+### `turn_compare`
 
-Compares route p50 and p95 timings, counts and the slowest new spans between two turns or two traces.
+Compares this session's turns, before and after a change: route p50 and p95 timings, counts and the slowest new spans.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `a` | selector | no | Default `Baseline`: the earlier retained turns. |
-| `b` | selector | yes | |
+| `a` | side | no | Default: the session's earlier turns. |
+| `b` | side | yes | Usually the turn of the change. |
+| `route` | string, 1–256 characters | no | Only routes whose name contains this, in any case. |
 
-A selector is `{ _tag: "Turn", turnId }`, `{ _tag: "Turns", firstTurnId, lastTurnId }`, `{ _tag: "Trace", traceId }` or `{ _tag: "Baseline" }`. Fewer than three samples on either side means no baseline.
+A side is `{ turn: 12 }`, `{ turns: [10, 12] }` (a range, both ends included) or `{ trace: "4f1c9a2e" }`. Turn numbers are the ones `traces` and `read_history` show.
+
+Compare traces with traces and turns with turns. Leave out `a` only when `b` is a turn; a trace needs a trace on both sides.
+
+- The first line is the verdict: the route whose p95 grew most, and how many routes are 10% slower or more.
+- Routes follow by p95 change, largest first; routes without a baseline come last. Fewer than three samples on either side means no baseline.
+- Past 16,000 characters, the text says how many routes it left out; pass `route` to read one.
 
 ## Requests
 
@@ -595,6 +606,8 @@ Lists what anyone can reach without signing in, for each service of the caller's
 | `probe` | boolean | no | With `service`: send one GET without signing in to each of its read routes. |
 | `environment` | string | no | The `http-client.env.json` environment that holds the service's origin. |
 
+- The first line sums it up, such as `3 Services · 41 routes · 9 public, 4 unclear`. Public and unclear routes come first in each service.
+- The text is capped at 16,000 characters. It ends with how many routes it left out; pass `service` to read one.
 - Each service line gives its id, name, kind, frameworks and origin. Each route gives its method and path, whether the code requires sign-in (`required`, `public` or `unclear`) with the reason, and its handler as `file:line`.
 - A service's origin is its `<name>.origin` variable in the Requests environment, such as `api.origin`. Without one, Polaris infers `http://localhost:<port>`.
 - A probe never sends a write. Each route records one outcome: `open`, `sign-in`, `not-found`, `error` or `unreachable`. Probes go through Requests, so each one is in the Send Log with its trace.
@@ -1028,15 +1041,16 @@ Reads recent lines from this host's daemon service logs.
 | `lines` | integer, 1–200 | no | Default 50. |
 | `stream` | `stdout` or `stderr` | no | Default `stdout`. |
 
-It reads at most the last 64 KiB and returns at most 12,000 characters, with credentials scrubbed.
+It reads at most the last 64 KiB and returns at most 12,000 characters of whole lines, with credentials scrubbed. When the cap cuts lines, the result starts with how many of them it shows.
 
 ### `desktop_view`
 
-Reads a fresh snapshot of the connected Desktop App: window ids, titles, focus and bounds, and the visible text and controls. It takes no input.
+Reads the connected Desktop App's current view as an outline: each window's title, focus and size, focused first, then the role, label and visible text of each control, indented by depth. It takes no input.
 
 - It leaves out input values, drafts and hidden elements.
 - With several Desktop Apps, it reads the one that connected last.
-- The read expires after five seconds. The result is at most 16,000 characters.
+- The read expires after five seconds. The result is at most 16,000 characters: windows past the cap are left out whole and named.
+- With no Desktop App connected, the call fails and asks you to have the user open it.
 
 ## Other tool servers
 

@@ -15,6 +15,7 @@ type ToolInput =
       revision?: number;
       action?: typeof FriendlyReview.Type;
       json?: boolean;
+      graph?: boolean;
       text?: string;
     }
   | ReturnType<typeof claimInputOf>;
