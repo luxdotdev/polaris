@@ -155,6 +155,20 @@ test("wait_for_command reports finished output and what still runs", async () =>
       Effect.succeed(
         WaitOutcome.Running({
           running: [new BackgroundTask({ id: "c2", kind: "command", description: "bun dev" })],
+          finished: [
+            {
+              task: new BackgroundTask({ id: "c3", kind: "command", description: "bun lint" }),
+              command: TurnItem.cases.CommandExecution.make({
+                id: "c3",
+                startedAt: null,
+                command: "bun lint",
+                cwd: "/tmp",
+                output: "clean",
+                exitCode: 0,
+                status: "completed",
+              }),
+            },
+          ],
         })
       ),
   });
@@ -177,7 +191,7 @@ test("wait_for_command reports finished output and what still runs", async () =>
     "Finished: bun test (exit 0)\n12 pass\n0 fail\nNext: Continue with the results."
   );
   expect(still.content[0]?.text).toBe(
-    "Still running after 3s:\n- c2: bun dev\nNext: Call wait_for_command again to keep waiting, or continue other work."
+    "Finished: bun lint (exit 0)\nclean\nStill running after 3s:\n- c2: bun dev\nNext: Call wait_for_command again to keep waiting, or continue other work."
   );
 });
 

@@ -20,25 +20,27 @@
     ]
   },
   "catalogs": {
-    "hash": "628bb3ddecd3e6a7",
+    "hash": "5aae4e13ef71d91d",
     "questions": [
       "which tools does a worker agent get",
-      "why does my agent say E-START-FIRST",
-      "what tools can the lead use",
-      "daemon_logs tool missing",
-      "can an inspector call other tools",
-      "tools every agent session has"
+      "why does plan fail with E-START-FIRST",
+      "tools missing for the review agent that checks a claim",
+      "daemon_logs tool not showing up",
+      "can a normal chat session use the orchestration tools",
+      "visualize tool disappeared from my agent",
+      "difference between lead and worker tools"
     ]
   },
   "all-tools": {
-    "hash": "d22d563967b489e7",
+    "hash": "d85d8c4b62eba14d",
     "questions": [
-      "list of every polaris mcp tool",
-      "which tools run without asking in plan mode",
-      "which tools are read only",
-      "does this tool take a request id",
-      "who is allowed to call claim",
-      "tool table with groups and roles"
+      "list of every polaris agent tool",
+      "which tools run without asking for approval in claude code",
+      "which polaris tools are read only",
+      "which tools are safe to retry without doing it twice",
+      "can i use these tools in plan mode",
+      "is execute destructive",
+      "full table of mcp tools and who has them"
     ]
   },
   "results-and-errors": {
@@ -62,14 +64,15 @@
     ]
   },
   "docs": {
-    "hash": "3ce4091cf1b46413",
+    "hash": "0fed2c9dd30ce5d0",
     "questions": [
-      "how do I search the bundled Polaris documentation?",
-      "can I give docs both a page and a question?",
-      "why does docs return E-DOCS-PAGE?",
-      "how much text can the docs tool return?",
-      "can the local docs tool fetch another release?",
-      "why did my documentation search find nothing?"
+      "let my agent search the polaris documentation",
+      "agent reading docs offline without internet",
+      "E-DOCS-PAGE unknown slug",
+      "docs answer got cut off how to read the rest",
+      "read docs for an older polaris version from an agent",
+      "how to read one section of a docs page by anchor",
+      "E-DOCS-NO-MATCH what do i do"
     ]
   },
   "docs-mcp-server": {
@@ -120,54 +123,37 @@
     ]
   },
   "history": {
-    "hash": "df4e7156dc502017",
+    "hash": "676a1b961453ddb5",
     "questions": [
       "agent forgot earlier context after compaction",
-      "let an agent read past conversations",
-      "E-AMBIGUOUS session name",
-      "refer to a session by id prefix or title",
-      "E-NOT-FOUND no session matches"
+      "can my agent look at my past conversations",
+      "refer to a past chat by short id or title",
+      "E-AMBIGUOUS session name matches several",
+      "E-NOT-FOUND when reading an old session",
+      "search old agent chats on this machine"
     ]
   },
   "sessions": {
-    "hash": "547e24d4d8f4c4c4",
+    "hash": "210e181d83bb7168",
     "questions": [
-      "start another agent from inside an agent",
-      "send a message to a different session",
-      "stop a running agent session from a tool",
-      "start a session in a new worktree",
-      "list recent sessions on this machine",
-      "why did starting a session fail with E-NOT-GRANTED",
-      "pick the permission mode for a session my agent starts"
+      "agent list all chats on this host",
+      "find a session by title from an agent",
+      "show sessions from every project not just this one",
+      "how many sessions does the list return by default",
+      "get the id of a recent conversation"
     ]
   },
-  "search_history": {
-    "hash": "1b89b3ee4f161c6d",
+  "session_control": {
+    "hash": "b300efbf117e5734",
     "questions": [
-      "search old chats for a word",
-      "find which turn mentioned an error",
-      "search across all sessions on the host",
-      "is history search regex",
-      "how many turns does history search read"
-    ]
-  },
-  "read_history": {
-    "hash": "011aa8dfd1557c0f",
-    "questions": [
-      "read the last few turns of a session",
-      "open a specific turn by id",
-      "read history character limit",
-      "agent read another session's transcript"
-    ]
-  },
-  "origins": {
-    "hash": "76d9ef184a083654",
-    "questions": [
-      "which agent wrote these lines",
-      "find the session that made a commit",
-      "blame code to an agent conversation",
-      "why do some lines have no origin",
-      "who wrote this file, agent or me"
+      "can an agent start another agent",
+      "have one agent send a message to another chat",
+      "start a new session in its own worktree from an agent",
+      "stop another agent's current turn",
+      "E-NOT-GRANTED when agent tries to start a session",
+      "retrying start created two agents?",
+      "pick model and permission mode for a spawned agent",
+      "ExistingWorktree with a git worktree i made by hand"
     ]
   },
   "session-tools": {
@@ -180,13 +166,13 @@
     ]
   },
   "wait_for_command": {
-    "hash": "4f4876565dcc14a3",
+    "hash": "6e85692af593de7a",
     "questions": [
       "agent keeps polling a background command",
-      "wait until a background job finishes",
-      "why does wait time out after 50 seconds",
-      "codex tool timeout 60 seconds",
-      "get the output of a long running command"
+      "wait for a long build to finish in the background",
+      "why does the wait stop after 50 seconds",
+      "codex tool timeout waiting on tests",
+      "get output of a background job when it ends"
     ]
   },
   "notify": {
@@ -211,14 +197,16 @@
     ]
   },
   "visualize": {
-    "hash": "fa4ff21ebbd617aa",
+    "hash": "af0e1f8fa412dc8c",
     "questions": [
-      "agent draws a chart in the conversation",
-      "E-VISUAL-EXTERNAL-URL",
-      "max size of an html visualization",
-      "update an earlier visualization",
-      "why was my visualization rejected",
-      "full html document not allowed"
+      "how can my agent show me a chart in the chat",
+      "agent drew an interactive diagram, how does that work",
+      "max size of html an agent can render inline",
+      "can the agent update a chart it already showed me",
+      "visual too large error",
+      "why can't the agent's chart load images from a url",
+      "agent html widget rejected full document",
+      "can i use vh units in an agent-made chart"
     ]
   },
   "host-and-client-settings": {
@@ -231,13 +219,15 @@
     ]
   },
   "settings": {
-    "hash": "4d14d40f95ff55a6",
+    "hash": "d1f5bcb33bcdba3c",
     "questions": [
-      "let an agent change a setting",
-      "NotGranted when agent sets a setting",
+      "can an agent change my polaris preferences",
+      "agent read a host setting value",
+      "E-NOT-GRANTED changing a setting",
+      "setting the agent can't change only i can",
       "undo a setting the agent changed",
-      "userOnly setting can't be changed by agent",
-      "list all host settings from a tool"
+      "E-SETTINGS value doesn't fit",
+      "list all config keys from an agent"
     ]
   },
   "profiles": {
@@ -450,34 +440,27 @@
     ]
   },
   "sweep_start": {
-    "hash": "0474e40edcb35b1e",
+    "hash": "bf599ab3e8706828",
     "questions": [
-      "how do I begin a security check of one folder?",
-      "can a single agent run two security checks at once?",
-      "what does the scope field accept for a new sweep?",
-      "does starting a sweep show previously reported flaws?"
+      "ask the agent to do a security review of the api folder",
+      "start a security audit on the auth routes",
+      "import a sarif file through the agent tool",
+      "why does the agent see old security issues when it starts",
+      "can two security passes run in one chat",
+      "imported scan didn't mark anything fixed"
     ]
   },
   "vulnerability_record": {
-    "hash": "d30d7f187e8f5aad",
+    "hash": "06c78a0125642136",
     "questions": [
-      "what fields are required to save a security flaw?",
-      "how do I attach a reproduction or failing test to a report?",
-      "can I report a vulnerable service route instead of a code line?",
-      "why did my new report return an existing vulnerability ID?",
-      "what makes a vulnerability Proved instead of Reasoned?",
-      "when does finding a fixed flaw reopen it?"
-    ]
-  },
-  "vulnerability_update": {
-    "hash": "c4e6312c28f80e68",
-    "questions": [
-      "how do I link a fix commit to a security flaw?",
-      "can I add evidence to an existing security report?",
-      "how do I merge duplicate security reports?",
-      "why does duplicateOf with proof fail?",
-      "how does an agent propose that a report is a false positive?",
-      "why did recording a fix leave the vulnerability open?"
+      "how does an agent log a security bug",
+      "agent says it fixed the vuln but it's still open",
+      "mark a security issue as false positive",
+      "merge two duplicate security issues",
+      "add a failing test as proof for a security flaw",
+      "difference between proved and reasoned",
+      "fixed issue came back reopened why",
+      "E-INPUT when merging with duplicateOf"
     ]
   },
   "sweep_finish": {
@@ -498,17 +481,6 @@
       "how do I open the full evidence for a recorded flaw?",
       "how are recorded security problems sorted?",
       "can I inspect which areas a previous security check covered?"
-    ]
-  },
-  "vulnerabilities_import": {
-    "hash": "0f5fa6892154d48b",
-    "questions": [
-      "how do I import a SARIF security report?",
-      "can Polaris import a Codex Security scan directory?",
-      "why did importing the same report not add new entries?",
-      "where is an imported report path allowed to be?",
-      "do scanner suppressions automatically dismiss flaws?",
-      "can an imported scan confirm that a vulnerability is fixed?"
     ]
   },
   "constellation-lead-tools": {
@@ -716,15 +688,16 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "487288e3b0e1ea55",
+    "hash": "1867584dc6f74e9f",
     "questions": [
-      "how do I have two models independently look for security holes?",
-      "why can this security worker not read another session?",
-      "can independent reviewers share a branch or worktree?",
-      "why does E-SWEEP-INDEPENDENT block merging reports?",
-      "how many model pairs can a review task run?",
-      "why can I not manually add children to a paired security task?",
-      "when do independent security workers regain access to other results?"
+      "have two different models audit the same code for security",
+      "compare security findings from claude and codex",
+      "E-SWEEP-PAIRS fewer than 2",
+      "why can't the security worker see what the other one found",
+      "E-SWEEP-INDEPENDENT reading another session",
+      "E-SWEEP-WORKTREE two pairs share a branch",
+      "split the code between the reviewers in a paired audit",
+      "second opinion security review from another model"
     ]
   },
   "inspector": {

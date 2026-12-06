@@ -187,13 +187,17 @@ const readable = (reader: Reader, session: AgentSession, reference: string) =>
       )
     : Effect.succeed(session);
 
+/** An id without its `session_`/`ses_` kind, so a prefix compares where ids differ. */
+const bareId = (id: string) => id.replace(/^(?:session_|ses_)/, "");
+
 /** The sessions a prefix or a title names: the id prefix first, then the exact title. */
 const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
   const lower = reference.toLowerCase();
+  const prefix = bareId(reference);
 
   const prefixed =
-    reference.length >= PREFIX_MINIMUM
-      ? sessions.filter((session) => session.id.startsWith(reference))
+    prefix.length >= PREFIX_MINIMUM
+      ? sessions.filter((session) => bareId(session.id).startsWith(prefix))
       : [];
 
   return prefixed.length > 0

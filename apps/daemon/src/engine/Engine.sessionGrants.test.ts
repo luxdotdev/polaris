@@ -1,6 +1,6 @@
 import { hostSettings } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "../mcp/sessions/defaults.ts";
-import { sessionsTool } from "../mcp/tools/history.ts";
+import { sessionControlTool } from "../mcp/tools/history.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
 import { sessionControl } from "../mcp/sessions/control.ts";
 import { EventJson } from "../store/eventJson.ts";
@@ -349,7 +349,7 @@ test("the generated sessions tool starts on the caller's Host with Host session 
         codex: { model: "host-model", effort: "high", permissionMode: "plan" },
       });
 
-      const tool = sessionsTool(root, {
+      const tool = sessionControlTool(root, {
         ...sessionTools(store),
         control: sessionControl(
           store,
@@ -398,7 +398,7 @@ test("a sessions tool cancellation withdraws its Grant Approval", () =>
     Effect.gen(function* () {
       const { store, engine } = yield* setup;
 
-      const tool = sessionsTool(root, {
+      const tool = sessionControlTool(root, {
         ...sessionTools(store),
         control: sessionControl(store, engine),
       });

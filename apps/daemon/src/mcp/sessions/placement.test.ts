@@ -25,7 +25,7 @@ import {
   waitFor,
 } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { sessionsTool } from "../tools/history.ts";
+import { sessionControlTool } from "../tools/history.ts";
 import type { CheckoutProbe } from "./checkout.ts";
 import { sessionControl } from "./control.ts";
 import { unavailableSessions } from "./index.ts";
@@ -195,7 +195,7 @@ const calls = (
               : engine.authorizeSessionAction,
         };
 
-        const tool = sessionsTool(CALLER, {
+        const tool = sessionControlTool(CALLER, {
           ...unavailableSessions,
           control: sessionControl(store, counted, undefined, probe),
         });
@@ -210,7 +210,7 @@ const calls = (
                 .map((part) => ("text" in part ? part.text : ""))
                 .join("\n");
 
-              const id = /Session (\S+) is starting/.exec(text)?.[1];
+              const id = /Session (\S+) [^\n]*is starting/.exec(text)?.[1];
 
               const model = yield* store.model;
 
@@ -260,6 +260,9 @@ describe("sessions start runs where it's told", () => {
 
     expect(results.map((r) => r.cwd)).toEqual([paths.known, paths.late, paths.late]);
     expect(results[0]!.text).toContain(`is starting in ${paths.known} on branch known-branch`);
+    expect(results[0]!.text).toMatch(
+      /^Session (\S+) \(\S+ · [^·]+ · \S+\) is starting in [^\n]+\nNext: Read its reply with read_history \{session: "\1"\} once its Turn ends\.$/
+    );
   });
 
   test("cwd runs in the Worktree or Workspace that holds it, not the caller's", async () => {
@@ -319,9 +322,9 @@ describe("a refused start names the field and the shape it takes", () => {
 
     expect(results.every((r) => r.isError && r.cwd === null)).toBe(true);
     expect(results.map((r) => r.text.split("\n")[0])).toEqual([
-      "E-INPUT: Invalid input for sessions: placement.path isn't the top directory of a Worktree on this Host.",
-      "E-INPUT: Invalid input for sessions: cwd is in no Workspace or Worktree on this Host.",
-      "E-INPUT: Invalid input for sessions: workspaceId matches no Workspace on this Host.",
+      "E-INPUT: Invalid input for session_control: placement.path isn't the top directory of a Worktree on this Host.",
+      "E-INPUT: Invalid input for session_control: cwd is in no Workspace or Worktree on this Host.",
+      "E-INPUT: Invalid input for session_control: workspaceId matches no Workspace on this Host.",
     ]);
     // The fix lists what this Host has, never the value that was sent.
     expect(results[0]!.text).toContain(
@@ -362,7 +365,7 @@ describe("a refused start names the field and the shape it takes", () => {
 
     for (const result of results)
       expect(result.text).toMatch(
-        /^E-INPUT: Invalid input for sessions: workspaceId matches 2 Workspaces with that name\.\nFix: Send workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
+        /^E-INPUT: Invalid input for session_control: workspaceId matches 2 Workspaces with that name\.\nFix: Send workspaceId as one of their ids: polaris \(\S+\), polaris \(\S+\)\./
       );
   });
 
@@ -372,7 +375,7 @@ describe("a refused start names the field and the shape it takes", () => {
     ]);
 
     expect(results[0]!.text.split("\n")[0]).toBe(
-      "E-INPUT: Invalid input for sessions: cwd is in a folder that is its own git checkout, not a Worktree of a Workspace on this Host."
+      "E-INPUT: Invalid input for session_control: cwd is in a folder that is its own git checkout, not a Worktree of a Workspace on this Host."
     );
     expect(results[0]!.text).not.toContain(paths.vendored);
     expect(detections).toBe(0);
@@ -400,10 +403,10 @@ describe("a refused start names the field and the shape it takes", () => {
     ]);
 
     expect(results.map((r) => r.text.split("\n").slice(0, 2).join("\n"))).toEqual([
-      "E-INPUT: Invalid input for sessions: placement.path is missing; expected a string.\nFix: Add placement.path: a string. The tool's input schema lists every field.",
-      'E-INPUT: Invalid input for sessions: placement._tag got a string of 8 characters; expected one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout".\nFix: Set placement._tag to one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout". The tool\'s input schema lists every field.',
-      "E-INPUT: Invalid input for sessions: workdir is not a field here; expected one of the fields sessionId?, workspaceId?, harness?, placement?, permissionMode?, model?, effort?, serviceTier?, prompt, attachments?, cwd?, verb.\nFix: Remove workdir; the fields here are sessionId?, workspaceId?, harness?, placement?, permissionMode?, model?, effort?, serviceTier?, prompt, attachments?, cwd?, verb. The tool's input schema lists every field.",
-      "E-INPUT: Invalid input for sessions: sessionId got a number; expected a string.\nFix: Send sessionId as a string. The tool's input schema lists every field.",
+      "E-INPUT: Invalid input for session_control: placement.path is missing; expected a string.\nFix: Add placement.path: a string. The tool's input schema lists every field.",
+      'E-INPUT: Invalid input for session_control: placement._tag got a string of 8 characters; expected one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout".\nFix: Set placement._tag to one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout". The tool\'s input schema lists every field.',
+      "E-INPUT: Invalid input for session_control: workdir is not a field here; expected one of the fields workspaceId?, harness?, placement?, permissionMode?, model?, effort?, prompt, cwd?, verb.\nFix: Remove workdir; the fields here are workspaceId?, harness?, placement?, permissionMode?, model?, effort?, prompt, cwd?, verb. The tool's input schema lists every field.",
+      "E-INPUT: Invalid input for session_control: sessionId got a number; expected a string.\nFix: Send sessionId as a string. The tool's input schema lists every field.",
     ]);
   });
 });
@@ -413,7 +416,7 @@ describe("a refused send or stop reads as a finding, never a thrown error", () =
     error: CommandRejected | NotFound | NotGranted,
     input: typeof Schema.Json.Type
   ) =>
-    sessionsTool(CALLER, { ...unavailableSessions, control: () => Effect.fail(error) })
+    sessionControlTool(CALLER, { ...unavailableSessions, control: () => Effect.fail(error) })
       .call(input)
       .then((result) => [
         result.isError,
@@ -429,7 +432,7 @@ describe("a refused send or stop reads as a finding, never a thrown error", () =
     [
       new NotFound({ what: "session", id: "session_gone" }),
       { verb: "stop", sessionId: "session_gone" },
-      'E-NOT-FOUND: No session "session_gone" on this Host\nFix: Call sessions with verb list to find its id.',
+      'E-NOT-FOUND: No session "session_gone" on this Host\nFix: Call sessions to find its id.',
     ],
     [
       new CommandRejected({

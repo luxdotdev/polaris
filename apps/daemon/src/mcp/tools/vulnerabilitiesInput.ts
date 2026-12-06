@@ -72,7 +72,9 @@ export const RecordInput = Schema.Struct({
 });
 
 export const UpdateInput = Schema.Struct({
-  id: VulnerabilityId,
+  id: VulnerabilityId.annotate({
+    description: "The recorded Vulnerability to add to (V-1); leave the new-record fields out.",
+  }),
   proof: Schema.optionalKey(Proof),
   suggestedFix: Schema.optionalKey(Text),
   fix: Schema.optionalKey(
@@ -90,9 +92,11 @@ export const UpdateInput = Schema.Struct({
     })
   ),
   commits: Schema.optionalKey(
-    Schema.Array(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i))).check(
-      Schema.isMaxLength(LIMIT.attachments)
-    )
+    Schema.Array(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i)))
+      .check(Schema.isMaxLength(LIMIT.attachments))
+      .annotate({
+        description: "Related commits that are not your fix (use fix.commit for that).",
+      })
   ),
   duplicateOf: Schema.optionalKey(VulnerabilityId).annotate({
     description: "This is the same flaw as that one: merge it into it. Pass it with id alone.",
@@ -225,6 +229,6 @@ export const updateKind = (input: typeof UpdateInput.Type) => {
     ? Effect.succeed({ kind: "merge" as const, into: duplicateOf })
     : bad(
         "duplicateOf goes in a call of its own",
-        "Call vulnerability_update once with { id, duplicateOf }, and again for the rest."
+        "Call vulnerability_record once with { id, duplicateOf }, and again for the rest."
       );
 };

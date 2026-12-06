@@ -13,7 +13,7 @@ import {
   SessionId,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Effect, Schema, Struct } from "effect";
+import { Effect, Predicate, Schema, Struct } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import { type CheckoutProbe, gitCheckout } from "./checkout.ts";
 import { type PreparedStart, prepareStart, type StartEngine } from "./start.ts";
@@ -35,6 +35,30 @@ export const StopInput = Schema.Struct({
 });
 
 export const SessionControlInput = Schema.Union([StartInput, SendInput, StopInput]);
+
+const startFields = Struct.omit(SessionStartInput.fields, [
+  "sessionId",
+  "attachments",
+  "serviceTier",
+]);
+
+/**
+ * The agent's start: no field it can't fill. Polaris mints the session id from the call, and no
+ * tool mints attachment ids (ENG-1237, M19).
+ */
+export const AgentStartInput = Schema.Struct({
+  ...startFields,
+  model: Schema.optionalKey(
+    Command.cases.StartSession.fields.model.annotate({
+      description:
+        "A model the Harness offers, as the Desktop App names it (default: the Host's default).",
+    })
+  ),
+  verb: Schema.Literal("start"),
+});
+
+/** What `session_control` decodes: a start without server-minted fields, a send, a stop. */
+export const AgentControlInput = Schema.Union([AgentStartInput, SendInput, StopInput]);
 
 export type SessionControlInput = typeof SessionControlInput.Type;
 
@@ -169,7 +193,30 @@ export const sessionControl =
 
       const id = "sessionId" in command ? command.sessionId : "";
 
-      return start === undefined
-        ? `Session ${id}: ${input.verb} accepted.`
-        : `Session ${id} is starting in ${start.where}.`;
+      if (start !== undefined) return startedText(start, id);
+
+      if (input.verb === "stop")
+        return `Session ${id}: stop sent; its Turn ends.\nNext: Read where it stopped with read_history {session: "${id}"}.`;
+
+      const target =
+        input.verb === "send" ? model.sessions.get(input.sessionId)?.session.state : undefined;
+
+      return BUSY.has(target)
+        ? `Session ${id} is busy (${target}): your message is queued and starts its next Turn when this one ends.\nNext: Read its reply with read_history {session: "${id}"} once that Turn ends.`
+        : `Session ${id}: your message started a Turn.\nNext: Read its reply with read_history {session: "${id}"} once its Turn ends.`;
     });
+
+const BUSY = new Set<unknown>(["starting", "working", "needs-you"]);
+
+const startedText = (start: PreparedStart, id: string) => {
+  const command = start.command;
+
+  const how = Predicate.isTagged(command, "StartSession")
+    ? ` (${command.harness} · ${command.model ?? "default model"} · ${command.permissionMode})`
+    : "";
+
+  return [
+    `Session ${id}${how} is starting in ${start.where}.`,
+    `Next: Read its reply with read_history {session: "${id}"} once its Turn ends.`,
+  ].join("\n");
+};

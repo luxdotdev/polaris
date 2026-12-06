@@ -71,3 +71,18 @@ test("a Gate retains both skills and names each separate server once", () => {
   expect(text).toContain(lead.instructions);
   expect(text).toContain(worker.instructions);
 });
+
+test("the Plain instructions name the attached tool that starts a session", () => {
+  const plain = attachment(
+    McpBinding.cases.Plain.make({
+      sessionId: leadBinding.sessionId,
+      constellationId: leadBinding.constellationId,
+      workspaceId: WorkspaceId.make("workspace"),
+    })
+  );
+
+  const starter = plain.tools.find((tool) => tool.name === "session_control");
+
+  expect(plain.instructions).toContain("session_control to start a session");
+  expect(JSON.stringify(starter?.inputSchema)).toContain('"start"');
+});

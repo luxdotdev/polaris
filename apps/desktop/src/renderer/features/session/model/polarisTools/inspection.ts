@@ -1,6 +1,6 @@
 /**
  * The rows of the tools that read or change things around a session: the Logbook, the Daemon's
- * logs, settings, docs, origins, profiles, Requests, imports, and `sessions`' start, send, stop.
+ * logs, settings, docs, origins, profiles, Requests, imports, and `session_control`'s start, send, stop.
  */
 import { Match, Predicate, type Schema } from "effect";
 import { row } from "./data.ts";
@@ -258,9 +258,9 @@ export const vulnerabilitiesImport = (
   );
 };
 
-const ACCEPTED = /^Session (\S+): \w+ accepted/;
+const ACCEPTED = /^Session (\S+?)[:\s]/;
 
-/** `sessions` start, send or stop: the session by its title, opened from the foot. */
+/** `session_control` start, send or stop: the session by its title, opened from the foot. */
 export const sessionAction = (
   { verb, sessionId, prompt }: typeof SessionsActInput.Type,
   result: ToolResult | null
