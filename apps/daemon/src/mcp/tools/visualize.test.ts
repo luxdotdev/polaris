@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { SessionId, type VisualsLevel, WorkspaceId } from "@polaris/protocol";
 import { VisualizeResult, validateVisualization, visualizeGuidance } from "@polaris/visualization";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { McpBinding } from "../binding.ts";
 import { McpTokens } from "../tokens.ts";
 import { mcpHttp } from "../http.ts";
@@ -29,10 +29,14 @@ const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) =>
     .map((block) => block.text)
     .join("\n");
 
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(VisualizeResult));
+/**
+ * The released Clients' contract (Desktop 0.14 `polarisTools/visualization.ts`, the TestFlight
+ * Mobile App): the whole trimmed text decodes as a VisualizeResult.
+ */
+const releasedDecoder = Schema.decodeUnknownOption(Schema.fromJsonString(VisualizeResult));
 
-/** The answer leads with prose; Clients read the JSON from its last line. */
-const decodeResult = (text: string) => decodeJson(text.split("\n").at(-1) ?? "");
+const decodeResult = (text: string) =>
+  Option.getOrThrowWith(releasedDecoder(text.trim()), () => new Error(`not a result: ${text}`));
 
 type Transported = "http" | "claude";
 
@@ -106,8 +110,9 @@ for (const transport of ["http", "claude"] as const)
           expect(first.isError).not.toBe(true);
           const shown = decodeResult(textOf(first));
           expect(shown).toMatchObject({ title: "Coverage", bytes: 9 });
-          expect(textOf(first).split("\n")[0]).toBe(
-            `Shown to the user as "Coverage". To revise it, call visualize with replaces: "${shown.id}".`
+          // It answers in words first, inside the one object old Clients still decode.
+          expect(textOf(first)).toStartWith(
+            `{"said":"Shown to the user as \\"Coverage\\". To revise it, call visualize with replaces: \\"${shown.id}\\".","id":"${shown.id}"`
           );
 
           const second = await show(client, {

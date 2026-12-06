@@ -112,16 +112,6 @@ describe("a visualize call in the thread", () => {
     expect(fromClaude?.kind === "visualization" && fromClaude.visualization.id).toBe("viz_call-1");
     expect(fromCodex?.kind === "visualization" && fromCodex.visualization.id).toBe("viz_c");
   });
-
-  test("its id is read from the JSON line after the Daemon's sentence (ENG-1237)", () => {
-    const text = `Shown to the user as "T". To revise it, call visualize with replaces: "viz_d".\n{"id":"viz_d","title":"T","bytes":1}`;
-
-    const [row] = rowsOf([
-      visualize("call-3", { title: "T" }, "completed", [{ type: "text", text }]),
-    ]);
-
-    expect(row?.kind === "visualization" && row.visualization.id).toBe("viz_d");
-  });
 });
 
 describe("revised below", () => {

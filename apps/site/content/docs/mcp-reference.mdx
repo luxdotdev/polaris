@@ -335,7 +335,7 @@ Shows an interactive visualization inline in the conversation. See [Visualizatio
 | `html` | string, at most 128 KiB (UTF-8) | yes | A body fragment: no doctype, `<html>`, `<head>` or `<body>`. |
 | `replaces` | string | no | The id of an earlier visualization in this session, to revise it. |
 
-- The result says the user can see it and how to revise it, then a line of JSON: `{"id", "title", "bytes"}`. The daemon makes the id, `viz_<uuid>`, and keeps it across restarts.
+- The result is one text block with JSON: `{"said", "id", "title", "bytes"}`. `said` tells the agent the user sees it and how to revise it. The daemon makes the id, `viz_<uuid>`, and keeps it across restarts.
 - Each problem is its own finding: `E-VISUAL-TOO-LARGE`, `E-VISUAL-EMPTY`, `E-VISUAL-TITLE`, `E-VISUAL-FULL-DOCUMENT`, `E-VISUAL-EXTERNAL-URL`, `E-VISUAL-NAVIGATION`, `E-VISUAL-VIEWPORT-UNITS`.
 - `E-VISUAL-REPLACES`: `replaces` names an id this session never got. `E-VISUAL-STORE`: the id could not be recorded.
 

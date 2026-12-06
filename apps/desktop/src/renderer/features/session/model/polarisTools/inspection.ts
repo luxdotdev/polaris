@@ -1,6 +1,6 @@
 /**
  * The rows of the tools that read or change things around a session: the Logbook, the Daemon's
- * logs, settings, docs, origins, profiles, Requests, imports, and `sessions`' start, send, stop.
+ * logs, settings, docs, origins, profiles, Requests, imports, and `session_control`'s start, send, stop.
  */
 import { Match, Predicate, type Schema } from "effect";
 import { row } from "./data.ts";

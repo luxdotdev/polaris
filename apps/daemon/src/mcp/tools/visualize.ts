@@ -86,11 +86,12 @@ export const visualizeTool = (sessionId: SessionId, log: VisualizationLog): Boun
 
       yield* log.record(sessionId, result.id);
 
-      // Clients read the JSON from its own line (`tools/README.md`).
+      // One JSON object, its sentence first: released Clients decode the whole text as a
+      // VisualizeResult and ignore the extra key (`tools/README.md`).
       const said = `Shown to the user as ${JSON.stringify(result.title)}. To revise it, call visualize with replaces: "${result.id}".`;
 
       return {
-        content: [{ type: "text", text: `${said}\n${JSON.stringify(result)}` }],
+        content: [{ type: "text", text: JSON.stringify({ said, ...result }) }],
       } satisfies McpToolResult;
     }).pipe(Effect.catchTag("McpTokenError", () => Effect.succeed(refused([UNRECORDED]))));
 

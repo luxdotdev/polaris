@@ -45,7 +45,7 @@ const tool =
   (item, result) =>
     build(decodeInput(schema, item), result);
 
-/** `sessions` lists by default; its start, send and stop verbs act on one session. */
+/** `sessions` lists; older `sessions` calls with start, send or stop acted on one session. */
 const sessionsRow: Builder = (item, result) => {
   const act = decodeInput(inputs.SessionsActInput, item);
 
