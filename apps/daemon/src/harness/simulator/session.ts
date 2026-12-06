@@ -130,7 +130,12 @@ const settledWithin = async <A>(promise: Promise<A>, ms: number): Promise<A | "p
 
 /** agent-device's failure in its own words, with the fix for its class. */
 const failed = (message: string, deviceFix?: string) =>
-  failure(withFix(message, fixFor(message, deviceFix)));
+  failure(
+    withFix(
+      capped(message, "agent-device's error", "The fix below still applies."),
+      fixFor(message, deviceFix)
+    )
+  );
 
 const unwrap = <A>(outcome: Outcome<A>, onOk: (data: A) => ToolResult): ToolResult =>
   outcome.ok ? onOk(outcome.data) : failed(outcome.message);
@@ -201,9 +206,9 @@ export const simulatorSession = (deps: SessionDeps) => {
     return () => Effect.runPromise(Scope.close(scope, Exit.void));
   };
 
-  /** The session's device, else the shown one, else the only booted one. */
+  /** The device the session's Simulator tab shows, else the session's, else the only booted one. */
   const choose = async (): Promise<Target | Refused> => {
-    const known = current ?? (await shown());
+    const known = (await shown()) ?? current;
 
     if (known !== null) return known;
     let run: AgentDeviceRun;

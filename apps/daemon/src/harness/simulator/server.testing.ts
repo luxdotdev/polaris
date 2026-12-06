@@ -45,6 +45,8 @@ export const setup = (
     readonly androidSdk?: string | null;
     readonly answer?: Answer;
     readonly softWaitMs?: number;
+    /** The device the session's Simulator tab shows; null when none. */
+    readonly shown?: () => string | null;
   } = {}
 ) => {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -65,7 +67,7 @@ export const setup = (
         Effect.sync(() => void marks.push(`driving ${sessionId}`)),
         () => Effect.sync(() => void marks.push(`idle ${sessionId}`))
       ),
-    shown: () => Effect.succeed(null),
+    shown: () => Effect.sync(() => options.shown?.() ?? null),
     agentBooted: (id) => Effect.sync(() => void marks.push(`booted ${id}`)),
   };
 

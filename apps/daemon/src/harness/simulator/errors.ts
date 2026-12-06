@@ -14,6 +14,7 @@ export const FIX = {
     "Fix: call simulator_snapshot to see the screen, then retry; if it fails the same way, tell the user what agent-device said.",
   openId: "Fix: call simulator_list for this Host's ids, then simulator_open with one of them.",
   openWithId: "Fix: call simulator_open again with one of these ids.",
+  passId: "Fix: call simulator_open with the id of the device to open, from the list above.",
   install:
     "Fix: retry once; if it fails again, tell the user Polaris couldn't install agent-device on this Host.",
   start:
@@ -39,6 +40,13 @@ export const fixFor = (message: string, deviceFix: string = FIX.device): string 
 /** `message`, then its fix on its own line. */
 export const withFix = (message: string, fix: string) => `${message}\n${fix}`;
 
+/** `body`'s first `length` UTF-16 units, one fewer when that would split a surrogate pair. */
+const codePoints = (body: string, length: number) => {
+  const last = body.charCodeAt(length - 1);
+
+  return last >= 0xd800 && last <= 0xdbff ? body.slice(0, length - 1) : body.slice(0, length);
+};
+
 /**
  * `body` cut to `OUTPUT_CAP` at a line break, saying how many lines were cut and what to do:
  * `next` names the narrower call.
@@ -55,7 +63,7 @@ export const capped = (body: string, what: string, next: string): string => {
     size += line.length + 1;
   }
 
-  const head = kept.length === 0 ? body.slice(0, OUTPUT_CAP) : kept.join("\n");
+  const head = kept.length === 0 ? codePoints(body, OUTPUT_CAP) : kept.join("\n");
   const cut = lines.length - kept.length;
 
   return `${head}\n\nCut: ${cut} ${cut === 1 ? "line" : "lines"} of ${what}. ${next}`;

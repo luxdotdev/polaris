@@ -20,10 +20,10 @@ export interface DeviceSource {
   readonly platforms: () => Promise<ReadonlyArray<Platform>>;
 }
 
-/** One platform's devices, or why it has none to show. */
+/** One platform's devices, or why it has none to show: `failed` when listing them failed. */
 type Section =
   | { readonly platform: Platform; readonly devices: ReadonlyArray<ListedDevice> }
-  | { readonly platform: Platform; readonly reason: string };
+  | { readonly platform: Platform; readonly reason: string; readonly failed: boolean };
 
 const sectionOf = async (
   run: AgentDeviceRun,
@@ -32,7 +32,7 @@ const sectionOf = async (
 ): Promise<Section> => {
   const blocked = await source.blocker(platform);
 
-  if (blocked !== null) return { platform, reason: blocked };
+  if (blocked !== null) return { platform, reason: blocked, failed: false };
 
   const outcome = jsonOutcome(
     await run(["devices", "--platform", platform, "--json"], { timeoutMs: 60_000 }),
@@ -41,7 +41,7 @@ const sectionOf = async (
 
   return outcome.ok
     ? { platform, devices: outcome.data.devices }
-    : { platform, reason: outcome.message };
+    : { platform, reason: outcome.message, failed: true };
 };
 
 const sections = async (run: AgentDeviceRun, source: DeviceSource) =>
@@ -80,6 +80,12 @@ export const onlyBooted = async (
   );
 
   const [only] = booted;
+  const unlisted = found.filter((section) => "failed" in section && section.failed);
+
+  if (unlisted.length > 0)
+    return {
+      error: `simulator_open can't pick a device: listing ${unlisted.map((section) => LABEL[section.platform]).join(" and ")} devices failed, so another may be booted.\n${found.map(textOf).join("\n\n")}\n${FIX.passId}`,
+    };
 
   if (only !== undefined && booted.length === 1) return only;
   const why = booted.length === 0 ? "no device is booted" : `${booted.length} devices are booted`;

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { SimulatorSupport } from "@polaris/protocol";
 import { Schema } from "effect";
 import type { RunResult } from "./agentDevice.ts";
-import { OUTPUT_CAP } from "./errors.ts";
+import { capped, OUTPUT_CAP } from "./errors.ts";
 import { callTool, rpc, textOf } from "./mcp.testing.ts";
 import { type Answer, defaultAnswer, disposeAll, ok, setup, UDID } from "./server.testing.ts";
 
@@ -206,5 +207,74 @@ describe("a call made while another runs", () => {
     const next = await callTool(server!.url, "simulator_list");
 
     expect(textOf(next)).toStartWith("The earlier simulator_open failed: Simulator failed to boot");
+  });
+});
+
+describe("the review's send-backs", () => {
+  test("simulator_open without an id takes the device the tab shows now, not the one opened before", async () => {
+    let tab: string | null = null;
+
+    const { open, calls } = setup({
+      shown: () => tab,
+      answer: withDevices([
+        [UDID, true],
+        [OTHER_UDID, true],
+      ]),
+    });
+
+    const { server } = await open();
+    await callTool(server!.url, "simulator_open", { id: UDID });
+    tab = OTHER_UDID;
+    await callTool(server!.url, "simulator_open", {});
+
+    expect(calls.at(-1)).toContain(OTHER_UDID);
+    expect(calls.at(-1)).not.toContain(UDID);
+  });
+
+  test("a platform whose listing fails stops simulator_open from picking a device", async () => {
+    const { open, calls } = setup({
+      support: {
+        ios: SimulatorSupport.cases.Ready.make({}),
+        android: SimulatorSupport.cases.Ready.make({}),
+      },
+      androidSdk: "/opt/android-sdk",
+      answer: (args) =>
+        args[0] === "devices" && args.includes("android")
+          ? failing("adb: no permissions")
+          : withDevices([[UDID, true]])(args),
+    });
+
+    const { server } = await open();
+    const result = await callTool(server!.url, "simulator_open", {});
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("listing Android devices failed");
+    expect(textOf(result)).toEndWith(
+      "Fix: call simulator_open with the id of the device to open, from the list above."
+    );
+    expect(calls.some((args) => args[0] === "open")).toBe(false);
+  });
+
+  test("a failing command's long error is cut to the budget and keeps its fix", async () => {
+    const error = Array.from({ length: 5_000 }, (_, i) => `frame ${i}: stale ref @e${i}`).join(
+      "\n"
+    );
+
+    const { url } = await opened((args) =>
+      args[0] === "snapshot" ? failing(error) : defaultAnswer(args)
+    );
+
+    const said = textOf(await callTool(url, "simulator_snapshot"));
+
+    expect(said.length).toBeLessThan(OUTPUT_CAP + 300);
+    expect(said).toContain("lines of agent-device's error. The fix below still applies.");
+    expect(said).toEndWith("Fix: call simulator_snapshot for fresh refs, then retry.");
+  });
+
+  test("one long line is cut on a code point, never inside a surrogate pair", () => {
+    const cut = capped(`${"a".repeat(OUTPUT_CAP - 1)}\u{1F600}${"b".repeat(100)}`, "it", "Next.");
+
+    expect(cut.isWellFormed()).toBe(true);
+    expect(cut).toStartWith("a".repeat(OUTPUT_CAP - 1));
   });
 });
