@@ -193,7 +193,7 @@ A Host still on the old release gets the classical session it has today, and no 
 exists for it. The extra init exposes nothing new: it carries the link's static key and an
 empty payload under `es` and `ss`, as the `/3` init's classical part does. It costs a Host two
 X25519 operations per link. The gateway logs which handshake each link used; the `/2` init is
-removed once no Host answers it (follow-up to ENG-1215).
+removed once no Host answers it (ENG-1242).
 
 ### Verification
 

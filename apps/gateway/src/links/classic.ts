@@ -1,7 +1,7 @@
 /**
  * The relay channel's previous handshake, `Noise_IK_25519_ChaChaPoly_BLAKE2b` with prologue
  * `polaris-relay-e2e/2`, kept on the gateway's links only while Hosts older than the hybrid
- * handshake exist (README: The link; ADR 0127). Remove with ENG-1215's follow-up.
+ * handshake exist (README: The link; ADR 0127). Remove with ENG-1242.
  */
 import Noise from "noise-handshake";
 import {

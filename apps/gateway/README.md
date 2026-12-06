@@ -330,7 +330,7 @@ kind of key says so instead of failing to decrypt.
   doesn't speak without a reply. Nothing can be downgraded: a Host on the hybrid handshake
   never answers `/2`, so its sessions are hybrid whatever the network does; only a Host still
   on the old release gets a classical session, as it has today. `gateway.link` logs
-  `handshake: hybrid | classical`; the `/2` init goes when no Host answers it any more.
+  `handshake: hybrid | classical`; the `/2` init goes when no Host answers it any more (ENG-1242).
 - The Daemon recognises the gateway by the link's Noise static key **and** the frame's source
   address, both stored when the route was turned on. That session is served `RemoteAgentRpcs`
   and nothing else: no `hello`, no feeds, no `dispatch`, none of `DaemonRpcs`.
