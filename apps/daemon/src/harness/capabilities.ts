@@ -49,6 +49,7 @@ export const DRIVER_CAPABILITIES = {
     constellations: true,
     constellationWorker: ANTIGRAVITY.constellationWorker ?? false,
     refusedModes: ANTIGRAVITY.refusedModes ?? {},
+    modeOnArgv: ANTIGRAVITY.processPerSession === true && ANTIGRAVITY.modeOnArgv === true,
   },
   copilot: {
     steer: false,
@@ -57,6 +58,7 @@ export const DRIVER_CAPABILITIES = {
     constellations: true,
     constellationWorker: COPILOT.constellationWorker ?? false,
     refusedModes: COPILOT.refusedModes ?? {},
+    modeOnArgv: COPILOT.processPerSession === true && COPILOT.modeOnArgv === true,
   },
   cursor: {
     steer: false,
@@ -65,6 +67,7 @@ export const DRIVER_CAPABILITIES = {
     constellations: true,
     constellationWorker: CURSOR.constellationWorker ?? false,
     refusedModes: CURSOR.refusedModes ?? {},
+    modeOnArgv: CURSOR.processPerSession === true && CURSOR.modeOnArgv === true,
   },
   fx: {
     steer: false,
@@ -73,6 +76,7 @@ export const DRIVER_CAPABILITIES = {
     constellations: FX.constellations ?? true,
     constellationWorker: FX.constellationWorker ?? false,
     refusedModes: FX.refusedModes ?? {},
+    modeOnArgv: FX.processPerSession === true && FX.modeOnArgv === true,
   },
   // It stands in for Codex and Claude only, and serves their Constellation attachments.
   bench: {
