@@ -56,6 +56,7 @@ import {
 } from "./fixtures.ts";
 import { fanOut } from "./fanOutScene.ts";
 import { didntStop, stopping } from "./stoppingScene.ts";
+import { suggestedReply } from "./suggestedReplyScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -195,6 +196,7 @@ const SCENES = {
   "fan-out": fanOut,
   stopping,
   "didnt-stop": didntStop,
+  "suggested-reply": suggestedReply,
   background,
   order,
   polaris: polarisTools,
@@ -230,6 +232,7 @@ const SCENE_NAMES = [
   "fan-out",
   "stopping",
   "didnt-stop",
+  "suggested-reply",
   "background",
   "order",
   "polaris",

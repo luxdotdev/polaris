@@ -134,6 +134,15 @@ describe("Suggested Reply in the composer (ENG-885)", () => {
     expect(announced()).toBe("Suggested reply: go with B. Press Tab to use it.");
   });
 
+  test("shows the whole reply, its own lines kept, with the keycap after it (ENG-1223)", async () => {
+    const long = "Run the release, publish the draft,\nthen move ENG-1221 and ENG-1222 to Done.";
+    await mount({ turnId: "t1", text: long });
+
+    const shown = ghost()?.querySelector('[aria-hidden="true"]');
+    expect(shown?.textContent).toBe(long);
+    expect(shown?.nextElementSibling?.getAttribute("aria-label")).toBe("Use suggested reply");
+  });
+
   test("⇥ inserts it without sending, as one undoable edit", async () => {
     const { sent } = await mount();
 
