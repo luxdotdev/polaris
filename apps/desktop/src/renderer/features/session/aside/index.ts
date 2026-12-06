@@ -4,5 +4,3 @@ export { AsideOutput } from "./AsideOutput.tsx";
 export { AsideOutputTab, useAsideTabVisible } from "./AsideTab.tsx";
 
 export { askFromComposer, showAside } from "./requests.ts";
-
-export { setAsideShown, useAsideOn } from "./state.ts";

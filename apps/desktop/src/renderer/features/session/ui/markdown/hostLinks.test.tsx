@@ -14,8 +14,8 @@ import { AppProvider } from "../../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../../store/store.ts";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
-import { browserUi } from "../../../browser/index.ts";
 import { EditorPlaceProvider } from "../../../editor-links/index.ts";
+import { frontSnapshot } from "../../output/front/index.ts";
 import { uiKey } from "../../state.ts";
 import Streamed from "./Streamed.tsx";
 
@@ -194,7 +194,7 @@ describe("a localhost link in a session (ENG-761)", () => {
         url: "http://localhost:5173/settings",
       },
     ]);
-    expect(browserUi(uiKey(HOST, SESSION)).shown).toBe(true);
+    expect(frontSnapshot(uiKey(HOST, SESSION)).value).toBe("browser");
   });
 
   test("a tab the app can't open says so", async () => {
