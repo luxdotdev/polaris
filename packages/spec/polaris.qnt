@@ -606,6 +606,12 @@ module polaris {
       | _ => false
     })
 
+  pure def queuedUnattendedStop(q: List[Work], s: str): bool =
+    q.indices().exists(i => match q[i] {
+      | HarnessEv(h) => h.session == s and h.ev == HStopUnattended
+      | _ => false
+    })
+
   /**
    * The Harness of a live session reports something about its latest Turn; the
    * engine records it with `recordFor`. Items also model durable deferred-input
@@ -666,16 +672,19 @@ module polaris {
       { events: log, receipts: receipts, settle: [], react: Set() },
       (acc, w) => decideOne(acc, w)
     )
+    val committed = result.events.slice(log.length(), result.events.length())
     all {
       log' = result.events,
       receipts' = result.receipts,
-      toPublish' = result.events.slice(log.length(), result.events.length()),
+      toPublish' = committed,
       toSettle' = result.settle,
       toReact' = result.react,
+      harness' = committed.foldl(harness, (live, e) =>
+        if (e.kind == StateChanged("dormant")) live.exclude(Set(e.session)) else live)
     },
     queue' = [],
     unchangedClients,
-    up' = up, reactor' = reactor, harness' = harness, subs' = subs,
+    up' = up, reactor' = reactor, subs' = subs,
     unchangedGhosts,
   }
 
@@ -702,12 +711,13 @@ module polaris {
 
   /**
    * The reactor of a SendTurn / Continue / Retry opens the Harness (`runTurn`), if the
-   * Turn is still in flight; Archive's stops it (`stopHarness`), and so does an expired Stop's,
-   * which left the session Dormant.
+   * Turn is still in flight; Archive's stops it (`stopHarness`), and an expired Stop's
+   * finishes cleanup after Dormant. Reactions are serialized per session.
    */
   action reactorRuns(s: str): bool = all {
     up,
     reactor.contains(s),
+    not(queuedUnattendedStop(queue, s)),
     reactor' = reactor.exclude(Set(s)),
     val v = viewOf(log, s)
     harness' =
@@ -1049,6 +1059,10 @@ module polaris {
         and log[i - 1].session == log[i].session)
         implies (log[i].cmd == "" and viewOf(log.slice(0, i), log[i].session).stopAsked))
 
+  /** Dormant sessions have no Harness that can start a Turn. */
+  val dormantHasNoHarness: bool =
+    harness.forall(s => viewOf(log, s).state != "dormant")
+
   /**
    * A Stop that ran out is recorded unconfirmed once, by the Daemon, for a Turn in flight whose
    * Stop was recorded: the grace is not taken twice.
@@ -1164,6 +1178,7 @@ module polaris {
     interruptedNeedsYou,
     stopOncePerTurn,
     expiryNeedsAStop,
+    dormantHasNoHarness,
     unconfirmedOncePerStop,
     stuckIsNotStopped,
     stuckBlocksTurns,

@@ -40,6 +40,7 @@
  * The same properties are specified in `packages/spec/polaris.qnt`.
  */
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { toUnits } from "../../../../packages/spec/scripts/replay.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -682,6 +683,19 @@ const sharedServerWorld = () =>
 describe("Engine, model-based", () => {
   test("a Stop during ACP reconnect leaves a trace for replay", async () => {
     const trace = await Effect.runPromise(cancelledReconnectTrace);
+    const previousTurnId = trace.log.find((event) => event.what === "TurnEnded:completed")?.turnId;
+
+    if (previousTurnId === undefined) throw new Error("The capture is missing its first Turn");
+
+    const wrongTurn = {
+      ...trace,
+      log: trace.log.map((event) =>
+        event.tag === "InterruptRequested" ? { ...event, turnId: previousTurnId } : event
+      ),
+    };
+
+    expect(() => toUnits(wrongTurn)).toThrow(/an unattended Stop/);
+    expect(toUnits(trace).units.at(-1)?.label).toBe("s1 HStopUnattended");
 
     if (TRACE_DIR === undefined) return;
     mkdirSync(TRACE_DIR, { recursive: true });

@@ -259,7 +259,8 @@ const REACTS = new Set(["SendTurn", "Continue", "Retry", "ArchiveSession"]);
 class Replayer {
   private readonly state = new Map<string, string>();
   private readonly turns = new Map<string, Set<string>>();
-  private readonly stopAsked = new Set<string>();
+  private readonly activeTurns = new Map<string, string>();
+  private readonly stopAsked = new Map<string, string>();
   private readonly requests = new Map<string, string>();
   private readonly units: Array<Unit> = [];
   private readonly recoveryOf: Map<number, number>;
@@ -294,6 +295,7 @@ class Replayer {
     switch (e.tag) {
       case "TurnStarted": {
         this.stopAsked.delete(s);
+        this.activeTurns.set(s, e.turnId!);
         const continued = this.startTurn(s, e.turnId!);
 
         return out(
@@ -305,10 +307,11 @@ class Replayer {
 
       case "TurnEnded":
         this.stopAsked.delete(s);
+        this.activeTurns.delete(s);
 
         return out(`TurnEnded(${q(e.status!)})`);
       case "InterruptRequested":
-        this.stopAsked.add(s);
+        if (e.turnId !== undefined) this.stopAsked.set(s, e.turnId);
 
         return out("InterruptRequested");
       case "InterruptUnconfirmed":
@@ -555,10 +558,7 @@ class Replayer {
     if (closing === null || report === undefined)
       throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
 
-    if (report === "HStopUnattended" && !this.stopAsked.has(s))
-      throw new Error(
-        `seq ${ended.seq}: an unattended Stop in ${s} needs a recorded InterruptRequested`
-      );
+    if (report === "HStopUnattended") this.requireStopForActiveTurn(s, ended);
 
     // The expiry's `stopHarness` runs once its events are committed.
     this.harness(
@@ -567,6 +567,15 @@ class Replayer {
       [...events, closing],
       report === "HStopExpired" || report === "HStopForced"
     );
+  }
+
+  private requireStopForActiveTurn(s: string, ended: TEvent) {
+    const active = this.activeTurns.get(s);
+
+    if (active === undefined || ended.turnId !== active || this.stopAsked.get(s) !== active)
+      throw new Error(
+        `seq ${ended.seq}: an unattended Stop in ${s} needs a recorded InterruptRequested for its active Turn`
+      );
   }
 
   /** The next Daemon event of session `s` if `pred` holds for it, skipping dropped ones. */

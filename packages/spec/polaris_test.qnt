@@ -574,6 +574,34 @@ module polaris_test {
       .then(publishBatch)
       .expect(answers.get("k4") == [Rejected] and safety)
 
+  /** ENG-1252: a pending start reactor and a Stop that cancels its reconnect. */
+  action unattendedStopPending =
+    turnRunning
+      .then(harnessReports("s1", HTurnEnded))
+      .then(commitBatch).then(publishBatch)
+      .then(clientSends("mac", "k2", SendTurn("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(clientSends("mac", "k3", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .expect(reactor.contains("s1") and harness.contains("s1") and safety)
+      .then(harnessReports("s1", HStopUnattended))
+
+  run unattendedStopSerializesStartTest =
+    unattendedStopPending.then(reactorRuns("s1")).fail()
+
+  run unattendedStopLeavesNoHarnessTest =
+    unattendedStopPending
+      .then(commitBatch).then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(all {
+        viewOf(log, "s1").turns == 2,
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "dormant",
+        not(harness.contains("s1")),
+        safety,
+      })
+      .then(harnessReports("s1", HUserTurnStarted)).fail()
+
   /**
    * ENG-1131: a Harness that never ends the Turn. The grace runs out, the Daemon withdraws
    * what is pending, ends the Turn Interrupted, goes Dormant and closes the Harness; Continue
