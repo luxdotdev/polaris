@@ -9,6 +9,7 @@
 import { CommandId, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Option, Schema } from "effect";
 import { windowCommandId } from "../../constellation/dispatchIdentity.ts";
+import { callOutcomes } from "./singleFlight.ts";
 
 export const RETRY_WINDOW_MS = 5 * 60_000;
 
@@ -58,6 +59,7 @@ interface Recent {
 /** One per tool catalog owner (a Daemon's commands); holds recent implicit ids. */
 export const idempotency = (now: () => number = Date.now) => {
   const recent = new Map<string, Recent>();
+  const outcomes = callOutcomes(now, RETRY_WINDOW_MS, KEPT);
 
   const prune = (at: number) => {
     for (const [key, entry] of recent)
@@ -95,10 +97,34 @@ export const idempotency = (now: () => number = Date.now) => {
     };
   };
 
-  return { begin };
+  return { begin, once: outcomes.once };
 };
 
 export type Idempotency = ReturnType<typeof idempotency>;
+
+/** The `Idempotency` the current mutating call's id came from; none outside one. */
+export class CallIdempotency extends Context.Reference<Idempotency | null>(
+  "polaris/mcp/CallIdempotency",
+  { defaultValue: () => null }
+) {}
+
+/**
+ * For a call that waits on the user instead of committing: a retry under the same call id joins
+ * the run still waiting, or gets the answer it settled with (`keep`), so it never asks twice.
+ */
+export const oncePerCall = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  keep: (value: A) => boolean
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const id = yield* CallCommandId;
+    const ids = yield* CallIdempotency;
+
+    if (id === null || ids === null) return yield* effect;
+    const context = yield* Effect.context<R>();
+
+    return yield* ids.once(id, Effect.provideContext(effect, context), keep);
+  });
 
 /** Separates the key from the tool's own input; a malformed key fails like any input. */
 export const splitRequestId = (

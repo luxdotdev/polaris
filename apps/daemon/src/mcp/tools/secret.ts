@@ -1,6 +1,5 @@
 /** `request_secret` (ADR 0089): the agent asks the user for a secret and gets a file path. */
 import {
-  type ConstellationRejected,
   SECRET_REQUEST_DEFAULT_TIMEOUT_MS,
   SECRET_REQUEST_MAX_TIMEOUT_MS,
   type SessionId,
@@ -8,10 +7,9 @@ import {
 import { Effect, Option, Schema } from "effect";
 import { SecretOutcome } from "../../secrets/requests.ts";
 import type { SessionTools } from "../sessions/index.ts";
-import { CallCommandId } from "./idempotency.ts";
+import { oncePerCall } from "./idempotency.ts";
 import { sessionTool, text } from "./session.ts";
 import { type McpCallMeta, rejection, type ToolCaller } from "./shared.ts";
-import { singleFlight } from "./singleFlight.ts";
 
 const decodeId = Schema.decodeUnknownOption(Schema.NonEmptyString);
 
@@ -88,19 +86,21 @@ const outcomeText = (outcome: SecretOutcome, seconds: number) =>
 const metaId = (meta: McpCallMeta, key: string): string | null =>
   Option.getOrNull(decodeId(meta[key]));
 
+/** The user answered: a retry gets this. A timeout or a cancelled card may ask again. */
+const settles = (outcome: SecretOutcome) =>
+  SecretOutcome.$is("Saved")(outcome) || SecretOutcome.$is("Declined")(outcome);
+
 /** Every binding: a private card on the user's desktop and phone, waited on. */
 export const requestSecretTool = (
   sessionId: SessionId,
   sessions: SessionTools,
   ids: ToolCaller["ids"]
 ) => {
-  const once = singleFlight<SecretOutcome, ConstellationRejected>();
-
   return sessionTool(
     "request_secret",
     `Ask the user for a secret (an API key, auth token or password) in a private card, and wait for the answer. You never see the value: you get the path of a file only your commands read, for 24 hours. Never ask for a secret in chat, and never invent one. Before asking, do the work that doesn't need it. label is the card's title; reason says what it's for and exactly where to get it. Waits up to timeoutSeconds (default ${DEFAULT_SECONDS}, at most ${MAX_SECONDS}).`,
     RequestSecretInput,
-    (input, meta) => {
+    (input, meta, raw) => {
       const seconds = input.timeoutSeconds ?? DEFAULT_SECONDS;
 
       const ask = sessions
@@ -111,7 +111,8 @@ export const requestSecretTool = (
           timeoutMs: seconds * 1000,
           call: {
             id: metaId(meta, "claudecode/toolUseId"),
-            arguments: input,
+            // As sent, so it matches the Harness's recorded ToolCall input (`secretCall.ts`).
+            arguments: raw,
             caller: metaId(meta, "ai.opencode/sessionID"),
           },
         })
@@ -121,9 +122,8 @@ export const requestSecretTool = (
           )
         );
 
-      // A retry of the same call waits on the card already open rather than opening another.
-      return CallCommandId.pipe(
-        Effect.flatMap((id) => once(id, ask)),
+      // A retry joins the card still open, or gets the answer the user gave it.
+      return oncePerCall(ask, settles).pipe(
         Effect.flatMap((outcome) => outcomeText(outcome, seconds))
       );
     },

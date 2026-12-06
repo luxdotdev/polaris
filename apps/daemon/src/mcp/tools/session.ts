@@ -5,7 +5,7 @@ import type { McpBinding } from "../binding.ts";
 import { sessionBinding } from "../binding.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
 import { NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
-import { CallCommandId, splitRequestId, type Idempotency } from "./idempotency.ts";
+import { CallCommandId, CallIdempotency, splitRequestId, type Idempotency } from "./idempotency.ts";
 import type { resolvers } from "./resolve.ts";
 import {
   errorResult,
@@ -66,6 +66,7 @@ const keyedRun = <S extends Schema.Decoder<unknown>>(
 
           return run(value).pipe(
             Effect.provideService(CallCommandId, call.id),
+            Effect.provideService(CallIdempotency, mutates.ids),
             Effect.tapError(() => Effect.sync(call.rejected))
           );
         })
@@ -78,7 +79,12 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
   name: string,
   description: string,
   schema: S,
-  run: (input: S["Type"], meta: McpCallMeta) => Effect.Effect<McpToolResult, ConstellationRejected>,
+  /** `raw` is the call's arguments as the Harness sent them, `requestId` included. */
+  run: (
+    input: S["Type"],
+    meta: McpCallMeta,
+    raw: typeof Schema.Json.Type
+  ) => Effect.Effect<McpToolResult, ConstellationRejected>,
   options: SessionToolOptions = {}
 ): BoundTool => {
   const tool: BoundTool = {
@@ -88,7 +94,7 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
       options.mutates === undefined ? jsonSchema(schema) : withRequestId(jsonSchema(schema)),
     call: (input, signal, meta = {}) =>
       Effect.runPromise(
-        keyedRun(name, schema, options.mutates, input, (decoded) => run(decoded, meta)).pipe(
+        keyedRun(name, schema, options.mutates, input, (decoded) => run(decoded, meta, input)).pipe(
           Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
         ),
         signal === undefined ? undefined : { signal }

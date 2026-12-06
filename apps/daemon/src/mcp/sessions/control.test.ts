@@ -140,12 +140,12 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
         };
 
         const control = sessionControl(store, engine);
-        const tool = sessionsTool(LEAD, { ...unavailableSessions, control });
 
+        // A fresh tool per call, as each HTTP call reads the catalog afresh.
         const texts = yield* Effect.forEach(inputs, (input) =>
-          Effect.promise(() => tool.call(input)).pipe(
-            Effect.map((result) => result.content.map((part) => part.text).join("\n"))
-          )
+          Effect.promise(() =>
+            sessionsTool(LEAD, { ...unavailableSessions, control }).call(input)
+          ).pipe(Effect.map((result) => result.content.map((part) => part.text).join("\n")))
         );
 
         return { texts, dispatched };

@@ -86,11 +86,13 @@ const messageUser = Effect.gen(function* () {
   attachNavigatorHooks(fake.commands, {
     messageUser: messageUserHook(engine.askUser),
   });
-  const tool = constellationTools(binding, fake.commands).find((t) => t.name === "message_user")!;
 
+  // As over HTTP and in Harnesses: every call reads the catalog afresh.
   return (input: Record<string, typeof Schema.Json.Type>) =>
     Effect.promise(() =>
-      tool.call(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input)))
+      constellationTools(binding, fake.commands)
+        .find((t) => t.name === "message_user")!
+        .call(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input)))
     );
 });
 
@@ -291,5 +293,41 @@ describe("message_user", () => {
         "Next: Act on the answer: steer the Lead with message_lead if it changes the plan.",
       ],
     ]);
+  });
+
+  test("a retry after the user answered gets that answer and asks nothing (ENG-1236)", async () => {
+    const { layer } = setup();
+
+    const { first, retry, opened } = await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking;
+        const call = yield* messageUser;
+        const input = { kind: "decision", text: "Ship the beta tonight?", requestId: "q1" };
+        const asking = yield* call(input).pipe(Effect.forkScoped);
+        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
+        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+
+        yield* dispatch(
+          Command.cases.RespondToApproval.make({
+            sessionId: S,
+            requestId: pending.id,
+            decision: ApprovalDecision.cases.Answer.make({ text: "Ship" }),
+          })
+        );
+        const first = yield* Fiber.join(asking);
+        const retry = yield* call(input);
+
+        const opened = (yield* sessionEvents).filter((e) =>
+          Predicate.isTagged(e.event, "ApprovalRequested")
+        ).length;
+
+        return { first, retry, opened };
+      })
+    );
+
+    expect(opened).toBe(1);
+    expect(textOf(retry)).toBe(textOf(first));
+    expect(textOf(retry)).toContain("The user answered: Ship");
   });
 });

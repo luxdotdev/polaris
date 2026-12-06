@@ -15,10 +15,9 @@ import type {
 } from "../../engine/userDecisions.ts";
 import { UserDecisionOutcome } from "../../engine/userDecisions.ts";
 import type { ServiceError } from "../../services.ts";
-import { CallCommandId } from "../tools/idempotency.ts";
+import { oncePerCall } from "../tools/idempotency.ts";
 import type { NavigatorHooks } from "../tools/navigator.ts";
 import { rejection } from "../tools/shared.ts";
-import { singleFlight } from "../tools/singleFlight.ts";
 
 export type AskUser = (
   sessionId: SessionId,
@@ -78,8 +77,9 @@ const resultOf = (reply: Reply) =>
     sequence: null,
   });
 
-/** Decisions in flight by call id, shared by every Navigator on this Daemon. */
-const decisions = singleFlight<Outcome, ConstellationRejected>();
+/** The user answered or dismissed it: a retry gets this. A timeout or cancel may ask again. */
+const settles = (outcome: Outcome) =>
+  UserDecisionOutcome.$is("Answered")(outcome) || UserDecisionOutcome.$is("Dismissed")(outcome);
 
 const UPDATE: Reply = {
   summary: "Shown to the user.",
@@ -106,10 +106,6 @@ export const messageUserHook =
       )
     );
 
-    // A retry of the same call waits on the question already open rather than asking again.
-    return CallCommandId.pipe(
-      Effect.flatMap((id) => decisions(id, ask)),
-      Effect.flatMap(replyOf),
-      Effect.map(resultOf)
-    );
+    // A retry joins the question still open, or gets the answer the user gave it.
+    return oncePerCall(ask, settles).pipe(Effect.flatMap(replyOf), Effect.map(resultOf));
   };

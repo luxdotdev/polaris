@@ -18,7 +18,13 @@ import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
-import { CallCommandId, RequestId, splitRequestId, type Idempotency } from "./idempotency.ts";
+import {
+  CallCommandId,
+  CallIdempotency,
+  RequestId,
+  splitRequestId,
+  type Idempotency,
+} from "./idempotency.ts";
 
 export interface ConstellationCommands {
   readonly command: (
@@ -318,6 +324,7 @@ export const toolFactory = (
 
         return run(rest).pipe(
           Effect.provideService(CallCommandId, call.id),
+          Effect.provideService(CallIdempotency, caller.ids),
           Effect.tapError(() => Effect.sync(call.rejected))
         );
       })
