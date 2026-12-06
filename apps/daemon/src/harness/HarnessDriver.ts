@@ -48,6 +48,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   cause: Schema.optional(Schema.Defect()),
   /** The driver already recorded the refused input and why in its Turn, so the Engine doesn't. */
   recorded: Schema.optional(Schema.Boolean),
+  /** A committed Stop cancelled reconnection before the prompt could be sent. */
+  reconnectStopped: Schema.optional(Schema.Boolean),
   /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
   denied: Schema.optional(ModelAccessDenied),
 }) {}
@@ -203,12 +205,21 @@ export interface OpenOptions {
   readonly serviceTier?: "default" | "priority" | null;
   /** Resume an existing Harness-native session; null starts a fresh one. */
   readonly resumeCursor: string | null;
+  /** The committed Turn that needs this connection when reopening a saved cursor. */
+  readonly delivery?: TurnDelivery | undefined;
   /** A read-only session (the Reviewer): no network and no writes, where the Harness can enforce them. */
   readonly readOnly?: boolean;
   /** Trusted per-session tools and instructions, rebuilt when the Harness resumes. */
   readonly constellation?: ConstellationAttachment;
   readonly constellations?: ReadonlyArray<ConstellationAttachment>;
   readonly environment?: Readonly<Record<string, string>>;
+}
+
+/** The committed Turn's delivery state while a Harness reconnects. */
+export interface TurnDelivery {
+  readonly canDeliver: Effect.Effect<boolean>;
+  readonly stopRequested: Effect.Effect<boolean>;
+  readonly awaitStop: Effect.Effect<void>;
 }
 
 export interface TurnInput {
@@ -238,9 +249,14 @@ export interface ShellCommandRun {
 }
 
 export interface HarnessSession {
+  /** Signal the owned process before the Engine waits for session scopes to close at shutdown. */
+  readonly signalShutdown?: Effect.Effect<void> | undefined;
   /** Every event the Harness emits for this session, until it exits. Single consumer. */
   readonly events: Stream.Stream<HarnessEvent>;
-  readonly sendTurn: (input: TurnInput) => Effect.Effect<void, HarnessError>;
+  readonly sendTurn: (
+    input: TurnInput,
+    delivery?: TurnDelivery
+  ) => Effect.Effect<void, HarnessError>;
   /** Atomically steer input and attachments into this live Turn; false if it ended. */
   readonly steerTurn?: (input: TurnInput) => Effect.Effect<boolean, HarnessError>;
   /**

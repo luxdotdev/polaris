@@ -1,6 +1,6 @@
 /**
  * One ACP agent process and its JSON-RPC connection (newline-delimited JSON on
- * stdio). A process serves every Agent Session of its Harness on this Host:
+ * stdio). A process can serve one or more Agent Sessions:
  * `session/update` notifications and the agent's requests that name a session
  * (`session/request_permission`, `elicitation/create`) are routed to it; anything
  * else the agent asks is refused.
@@ -11,7 +11,7 @@ import { appendFileSync } from "node:fs";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { stopChild } from "../../platform/processes.ts";
+import { killTree, ownProcessGroup, stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
 
 /** What a session receives from the agent. */
@@ -48,6 +48,10 @@ export interface AgentConnection {
   ) => Effect.Effect<void, never, Scope.Scope>;
   /** Completes when the process exits, with why (null when Polaris stopped it). */
   readonly closed: Deferred.Deferred<string | null>;
+  /** Closes the ACP session if supported. The process is owned by its scope. */
+  readonly closeSession: (sessionId: string) => Effect.Effect<void>;
+  /** Waits for the child to exit, even if a descendant still holds its stdio pipe. */
+  readonly awaitExit: Effect.Effect<void>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
@@ -56,6 +60,10 @@ export interface SpawnOptions {
   readonly harness: string;
   readonly argv: ReadonlyArray<string>;
   readonly clientVersion: string;
+  /** Own and stop the child process tree with this connection. */
+  readonly dedicated?: boolean;
+  /** Publish the stop signal before waiting for initialize. */
+  readonly onSpawn?: ((stop: Effect.Effect<void>) => Effect.Effect<void>) | undefined;
 }
 
 /** A JSON-RPC error the agent answered with; `code` tells auth and missing methods apart. */
@@ -143,23 +151,65 @@ export const spawnAgent = (
     let nextId = 1;
     let stopping = false;
 
+    const group = options.dedicated === true && ownProcessGroup();
+    let swept = false;
+
+    const signal = (child: Bun.Subprocess, signal: NodeJS.Signals) =>
+      Effect.promise(() => killTree(child.pid, signal));
+
+    const sweepGroup = (child: Bun.Subprocess) =>
+      Effect.suspend(() => {
+        if (!group || swept) return Effect.void;
+        swept = true;
+
+        return signal(child, "SIGKILL");
+      });
+
+    const awaitExit = (child: Bun.Subprocess) =>
+      Effect.promise(() => child.exited).pipe(Effect.asVoid);
+
+    const stop = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+      Effect.suspend(() => {
+        if (stopping) return Effect.void;
+        stopping = true;
+        void child.stdin.end();
+
+        if ((group && !swept) || (!group && options.dedicated && child.exitCode === null))
+          return signal(child, "SIGTERM");
+
+        return Effect.sync(() => {
+          if (!group && child.exitCode === null) stopChild(child);
+        });
+      });
+
+    const release = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+      stop(child).pipe(
+        Effect.andThen(
+          options.dedicated
+            ? awaitExit(child).pipe(
+                Effect.timeoutOption("1 second"),
+                Effect.andThen(sweepGroup(child)),
+                Effect.andThen(awaitExit(child)),
+                Effect.timeout("2 seconds"),
+                Effect.ignore
+              )
+            : Effect.void
+        )
+      );
+
     const proc = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
           Bun.spawn([...options.argv], {
             env: harnessEnv(),
+            detached: group,
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",
           }),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
-      (child) =>
-        Effect.sync(() => {
-          stopping = true;
-          void child.stdin.end();
-          stopChild(child);
-        })
+      release
     );
 
     if (process.platform !== "win32") {
@@ -173,9 +223,13 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
+    if (group) void proc.exited.then(() => Effect.runPromise(sweepGroup(proc)));
+
+    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
+
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
-        if (Deferred.isDoneUnsafe(closed))
+        if (stopping || Deferred.isDoneUnsafe(closed))
           return Effect.fail(fail(`${options.harness} is no longer running`));
 
         return Effect.try({
@@ -291,14 +345,16 @@ export const spawnAgent = (
         `${options.harness} speaks ACP v${initialized.protocolVersion}; Polaris speaks v${P.PROTOCOL_VERSION}`
       );
 
+    const request: AgentConnection["request"] = (method, params) =>
+      rawRequest(method, params).pipe(
+        Effect.catchTag("AgentRpcError", (e) =>
+          Effect.fail(fail(`${method}: ${e.message} (code ${e.code})`, e))
+        )
+      );
+
     return {
       initialize: initialized,
-      request: (method, params) =>
-        rawRequest(method, params).pipe(
-          Effect.catchTag("AgentRpcError", (e) =>
-            Effect.fail(fail(`${method}: ${e.message} (code ${e.code})`, e))
-          )
-        ),
+      request,
       call: rawRequest,
       notify: (method, params) => writeRaw({ method, params }),
       respond: (id, result) => writeRaw({ id, result }),
@@ -309,10 +365,11 @@ export const spawnAgent = (
           () => Effect.sync(() => void routes.delete(sessionId))
         ),
       closed,
-      stop: Effect.sync(() => {
-        stopping = true;
-        void proc.stdin.end();
-        stopChild(proc);
-      }),
+      closeSession: (sessionId) =>
+        initialized.agentCapabilities?.sessionCapabilities?.close != null
+          ? request("session/close", { sessionId }).pipe(Effect.timeout("2 seconds"), Effect.ignore)
+          : Effect.void,
+      awaitExit: awaitExit(proc),
+      stop: stop(proc),
     } satisfies AgentConnection;
   });

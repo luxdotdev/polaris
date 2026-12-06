@@ -9,7 +9,7 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | File | Role |
 |---|---|
 | `harnesses.ts` | Host-side data per Harness: binary, `POLARIS_<KIND>` override, ACP argv, config directory, scratch-home variable, TUI resume argv, hidden commands, pre-approved tool calls; and the permission mode → session mode ids. Plain data: the availability probe and the registry read it without loading the driver. |
-| `AcpDriver.ts` | `makeAcpDriver`: the shared agent process (an `RcRef`), `probe`, `listModels`, `open`. Loaded by `../registry.ts` on first use (ENG-196). |
+| `AcpDriver.ts` | `makeAcpDriver`: shared and dedicated process acquisition, `probe`, `listModels`, `open`. Loaded by `../registry.ts` on first use (ENG-196). |
 | `AgentConnection.ts` | Spawns the agent, speaks newline-delimited JSON-RPC 2.0, sends `initialize`, and routes `session/update` and `session/request_permission` to the session they name. |
 | `AcpSession.ts` | One Agent Session = one ACP session: start/resume, Turns, approvals, interrupt, settings. |
 | `constellation.ts` | The Constellation tools: each attachment's loopback MCP as a stdio bridge entry in `mcpServers`, and the instructions for the first Turn's context block. |
@@ -26,7 +26,11 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 
 ## Process model
 
-One agent process per Harness per Host serves all of its Agent Sessions (ACP multiplexes sessions by id). It starts with the first `open` and stops when the last session's scope closes; the binary is looked up at each start, so a Harness installed after the Daemon started is found. If it crashes, every open session gets `Exited { error }` (with the last lines of its stderr) and the next `open` starts a new one.
+By default, one agent process per Harness per Host serves all of its Agent Sessions (ACP multiplexes sessions by id). It starts with the first `open` and stops when the last session's scope closes. A crash sends `Exited { error }` (with the last lines of stderr) to every session on that process. The next `open` starts a new one.
+
+With `processPerSession`, each Agent Session owns a process from open to close, and a crash affects only that session. The driver's `sessionArgs` callback supplies additional argv after `acpArgs` using the session's permission mode and Model. Model listing starts a separate short-lived process with just `acpArgs`. The driver looks up the binary on every process start.
+
+On POSIX, each dedicated process leads a process group so tools it started are stopped on close, crash and replacement. On Windows, requested shutdown uses the process tree. During Daemon shutdown, Polaris signals its dedicated agent processes first, then closes their session scopes in parallel.
 
 `initialize` offers the agent no file system and no terminal (`fs` and `terminal` false): the Harness uses its own tools, and Polaris sees them as tool calls. It offers form elicitation (`elicitation: { form: {} }`), not URL mode. Polaris never calls `authenticate` or `logout` (ADR 0001).
 
@@ -35,7 +39,7 @@ One agent process per Harness per Host serves all of its Agent Sessions (ACP mul
 - **Start**: `session/new { cwd, mcpServers }`. An agent that answers `-32000` (auth required) isn't signed in: `open` fails with "\<Harness\> isn't signed in on this host." plus the catalogue's sign-in line. The session id is the cursor (`CursorAssigned`).
 - **Resume**: `session/resume` when the agent declares `sessionCapabilities.resume`, else `session/load` (declared by `loadSession`), whose history replay is dropped: the engine already has it. An agent that declares neither starts a new session, with a new cursor.
 - **Polaris tools**: see "MCP servers" below. The first Turn after start or resume carries the Polaris context block (`polarisInstructions`), with each attachment's instructions.
-- **Close**: `session/close` when declared; the process stops with the last session.
+- **Close**: `session/close` when declared. The process stops when its last session closes.
 
 ## MCP servers
 
@@ -117,6 +121,8 @@ The Harness's own policy still applies on its side: when a session offers modes 
 
 Through session config options (ACP's current way; the unstable `session/set_model` is not used): the `select` option in the `model` category is the Model, the one in `thought_level` the effort. Before each Turn (and at open) the driver sends `session/set_config_option` for a Model or effort that differs from the session's and that the Harness offers; anything else is left as it is. `listModels` opens a throwaway session in `~/.polaris/acp/<kind>` (closed at once when the Harness declares `close`) and lists the Model choices. ACP gives effort choices for the current Model only, so every Model lists those.
 
+A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. A saved cursor requires resume or load support, including on Retry. A committed Stop cancels a pending resume, including a reopen from Dormant. The Daemon closes the connection and ends the Turn as Interrupted without sending the prompt. Effort still uses session config options when offered.
+
 ## Commands
 
 ACP agents announce their commands per session (`available_commands_update`); there is no way to ask without one. The driver keeps the latest report per directory (`commands.ts`) and `listCommands(cwd)` returns it: empty until a session in that directory has reported. Each is a `text` command (sent as `/name args` in the prompt, which ACP agents read), its `input.hint` the argument hint. A Harness's `hiddenCommands` are left out: Antigravity CLI's `/browser`, since `polaris_browser` is the session's browser; its `/goal`, `/teamwork`, `/compact`, `/plan`, `/schedule` and `/boost` pass through as text.
@@ -145,6 +151,8 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 - No terminal handoff: ACP sessions live in `~/.cursor/acp-sessions`, which `cursor-agent --resume` doesn't read.
 
 ## Tests
+
+- `processPerSession.slow.test.ts`: dedicated processes and argv, isolated Model listing, close and crash, and settings changes that reopen the same cursor through resume or load.
 
 - `AcpDriver.slow.test.ts`: the driver against `testing/fakeAgent.ts` run as a real process. A full Turn (text, thoughts, a tool call, a plan, a title); approvals (Allow with remember, Deny marks declined, auto-allowed by mode); interrupt; one Turn at a time and no steer; not signed in; resume by `session/load` (replay dropped) and by `session/resume`; Model and effort via config options and `listModels`; permission mode → session mode; a form elicitation asked, answered and withdrawn; an image inline or linked by `promptCapabilities.image`; one shared process, a crash, and a new process after it; terminal handoff; close.
 - `constellation.slow.test.ts`: a worker's bridge entry in `session/new` and on resume for an agent with no `mcpCapabilities`; the fake agent starts the entry as a real `polaris mcp-bridge` process, lists the tools and calls `progress` through it to the real loopback endpoint; the spawn spec carries no token or URL, the file is 0600 and goes with the session.

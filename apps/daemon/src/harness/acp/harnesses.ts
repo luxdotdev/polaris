@@ -21,6 +21,15 @@ export interface AcpHarness {
   readonly binaryEnv: string;
   /** Arguments that start the Harness as an ACP agent on stdio. */
   readonly acpArgs: ReadonlyArray<string>;
+  /** Give each Agent Session its own process and use a separate process for Model listing. */
+  readonly processPerSession?: boolean;
+  /** Extra argv after acpArgs for an Agent Session when processPerSession is enabled. */
+  readonly sessionArgs?: (s: {
+    permissionMode: PermissionMode;
+    model: string | null;
+  }) => ReadonlyArray<string>;
+  /** With processPerSession, apply mode and Model through argv, restarting and resuming between Turns. */
+  readonly modeOnArgv?: boolean;
   /**
    * The Harness's own config directory, from the user's home or its override
    * variable. A Host where it doesn't exist has never run the Harness.
