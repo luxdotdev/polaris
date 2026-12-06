@@ -22,7 +22,7 @@ import type {
 import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
-import { getDefaults, navigatorOnStart, withStartDefaults } from "./defaults.ts";
+import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
 import { finding, refusal } from "./decision.ts";
 import { navigatorStateOf } from "./messages.ts";
@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
     if (before.constellations.has(given.constellationId) && !Predicate.isTagged(given, "Inspect"))
       yield* authorize(before, given.constellationId, binding);
 
-    const input = yield* withStartDefaults(yield* resolveHeads(before, hostId, given));
+    const input = yield* resolveHeads(before, hostId, given);
 
     const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
       ? yield* prepareVerdict(

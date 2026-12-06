@@ -6,6 +6,7 @@ import {
   SetConstellationStateAction,
   TaskId,
   ConstellationResult,
+  ConstellationSettings,
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
@@ -17,6 +18,24 @@ import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 const C = ConstellationCommand.cases;
 
 const PlanStart = C.Plan.fields.start.schema;
+
+/** The keys a start's settings give, over the Host's defaults; a key left out keeps its default. */
+const overDefaults = (
+  defaults: ConstellationSettings,
+  given: typeof ConstellationSettings.Encoded
+) =>
+  Schema.decodeUnknownEffect(ConstellationSettings)({
+    ...Schema.encodeSync(ConstellationSettings)(defaults),
+    ...given,
+  }).pipe(
+    Effect.mapError(() =>
+      rejection(
+        "E-INPUT",
+        "Invalid input for plan: start.settings don't combine with the Host's defaults.",
+        "Send start.settings with only the keys you change."
+      )
+    )
+  );
 
 /** A send-back's reason, given as `reason` or its alias `feedback`. */
 const sendBackReason = (reason: string | undefined, feedback: string | undefined) => {
@@ -82,7 +101,12 @@ export const leadTools = (
           workspaceId: Schema.optionalKey(
             PlanStart.fields.workspaceId.annotate({ description: "Omit to use your Workspace." })
           ),
-          settings: PlanStart.fields.settings,
+          settings: Schema.optionalKey(
+            Schema.toEncoded(ConstellationSettings).annotate({
+              description:
+                "Only what differs from the Host's Constellation defaults; the rest keep them, and null clears one. navigator: false leads it yourself.",
+            })
+          ),
           brief: PlanStart.fields.brief.annotate({
             description:
               "The new Lead's first Turn when this start makes you its Navigator: the goal and the Tasks you want. Ignored when you lead.",
@@ -101,14 +125,18 @@ export const leadTools = (
 
       if (input.start === undefined) return yield* submit(C.Plan.make(fields));
 
-      const workspaceId = input.start.workspaceId ?? (yield* start.workspaceId);
+      const { settings: given, ...rest } = input.start;
+      const workspaceId = rest.workspaceId ?? (yield* start.workspaceId);
+
+      const base = { ...rest, workspaceId, leadSessionId: binding.sessionId };
+
+      const planStart =
+        given === undefined
+          ? base
+          : { ...base, settings: yield* overDefaults(yield* start.defaults, given) };
 
       return yield* submit(
-        C.Plan.make({
-          ...fields,
-          constellationId: start.constellationId,
-          start: { ...input.start, workspaceId, leadSessionId: binding.sessionId },
-        })
+        C.Plan.make({ ...fields, constellationId: start.constellationId, start: planStart })
       ).pipe(Effect.tap(() => start.started));
     }),
     { summary: "Plan recorded.", mutates: true }

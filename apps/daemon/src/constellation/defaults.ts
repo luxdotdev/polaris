@@ -1,7 +1,7 @@
 import { readGroup, writeGroup } from "../settings/index.ts";
 import { join } from "node:path";
-import { ConstellationCommand, ConstellationSettings } from "@polaris/protocol";
-import { Context, Effect, Predicate, Schema } from "effect";
+import { ConstellationSettings } from "@polaris/protocol";
+import { Context, Effect } from "effect";
 import { polarisHome } from "../paths.ts";
 import { finding, refusal } from "./decision.ts";
 
@@ -19,30 +19,6 @@ export const getDefaults = Effect.gen(function* () {
 
 /** Experimental (ADR 0124): whether a constellation starting now gets a navigator; absent is off. */
 export const navigatorOnStart = Effect.map(getDefaults, (settings) => settings.navigator === true);
-
-/** A start's settings over the Host's defaults, so `{ navigator: false }` keeps the rest of them. */
-export const withStartDefaults = (
-  command: ConstellationCommand
-): Effect.Effect<ConstellationCommand> => {
-  if (!Predicate.isTagged(command, "Plan")) return Effect.succeed(command);
-  const { start } = command;
-
-  if (start?.settings === undefined) return Effect.succeed(command);
-  const given = start.settings;
-
-  return Effect.map(getDefaults, (defaults) =>
-    ConstellationCommand.cases.Plan.make({
-      ...command,
-      start: {
-        ...start,
-        settings: Schema.decodeSync(ConstellationSettings)({
-          ...Schema.encodeSync(ConstellationSettings)(defaults),
-          ...Schema.encodeSync(ConstellationSettings)(given),
-        }),
-      },
-    })
-  );
-};
 
 export const setDefaults = Effect.fn("Constellations.setDefaults")(function* (
   settings: ConstellationSettings

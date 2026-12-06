@@ -4,6 +4,7 @@ import { CommandId, Revision, TaskId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { McpBinding, sessionBinding } from "../binding.ts";
 import { leadTools } from "./lead.ts";
+import { getDefaults } from "../../constellation/defaults.ts";
 import { workerTools } from "./worker.ts";
 import { inspectorTools } from "./inspector.ts";
 import { navigatorHooksFor, navigatorTools } from "./navigator.ts";
@@ -102,7 +103,7 @@ const startTarget = (
 
   const workspaceId = McpBinding.isAnyOf(["Plain", "Navigator"])(binding)
     ? Effect.succeed(binding.workspaceId)
-    : commands.status(sessionBinding(binding), binding.constellationId, false).pipe(
+    : commands.status(sessionBinding(binding), binding.constellationId, true).pipe(
         Effect.map((result) => result.constellation?.workspaceId),
         Effect.flatMap((id) =>
           id === undefined
@@ -120,6 +121,7 @@ const startTarget = (
   return {
     constellationId,
     workspaceId,
+    defaults: commands.defaults ?? getDefaults,
     started: started === undefined ? Effect.void : started(binding.sessionId, constellationId),
   };
 };
