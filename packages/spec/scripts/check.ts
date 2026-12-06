@@ -92,6 +92,8 @@ const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) 
 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
+run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
+
 run("Session Grant and Starter budget scenarios", ["test", "polaris.qnt", "--main=session_grants"]);
 
 run("Session Grant and Starter budget safety", [

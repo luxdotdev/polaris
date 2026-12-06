@@ -14,10 +14,11 @@ import { Effect, Option, Predicate, Schema } from "effect";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
 import type { ConstellationDecision } from "../../engine/constellation.ts";
 import { decideSession } from "../../engine/session.ts";
+import { driverCapabilities } from "../../harness/capabilities.ts";
 import { pickCelestial } from "../../store/celestial.ts";
 import { foldConstellation } from "../../store/constellation.ts";
 import { foldSession, type ReadModel } from "../../store/model.ts";
-import { finding, GraphDecision, refusal } from "../decision.ts";
+import { finding, GraphDecision, refusal, unsupportedRoleHarness } from "../decision.ts";
 import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { plan } from "../plan.ts";
@@ -90,6 +91,15 @@ export const decideNavigatorStart = (
   ctx: ConstellationContext
 ): ConstellationDecision => {
   const navigator = model.sessions.get(command.start.leadSessionId)?.session;
+
+  if (navigator === undefined) return leadRefused();
+
+  if (driverCapabilities(navigator.harness).constellations !== true)
+    return {
+      events: [],
+      rejection: refusal(undefined, [unsupportedRoleHarness(navigator.harness)]),
+    };
+
   const leadId = navigatorLeadId(command.constellationId);
 
   const started = ConstellationEvent.cases.ConstellationStarted.make({
@@ -115,7 +125,7 @@ export const decideNavigatorStart = (
 
   const record = foldConstellation(undefined, started, ctx.now);
 
-  if (record === undefined || navigator === undefined) return leadRefused();
+  if (record === undefined) return leadRefused();
 
   const d = new GraphDecision(record, ctx);
   d.events.push(started);

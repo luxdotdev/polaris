@@ -139,6 +139,7 @@ const merge = (
         locations: update.locations ?? previous.locations,
         rawInput: update.rawInput ?? previous.rawInput,
         rawOutput: update.rawOutput ?? previous.rawOutput,
+        _meta: update._meta ?? previous._meta,
       };
 
 export interface Translator {
@@ -146,6 +147,7 @@ export interface Translator {
   readonly update: (turnId: TurnId | null, update: P.SessionUpdate) => void;
   /** Records a tool call the agent asks permission for (it may not have been announced). */
   readonly toolCall: (turnId: TurnId, fields: P.ToolCallFields) => void;
+  readonly knownToolCall: (id: string) => P.ToolCallFields | undefined;
   /** Marks a tool call the user declined. */
   readonly decline: (turnId: TurnId, toolCallId: string) => void;
   /** Completes whatever the Turn left open: its text and its plan. */
@@ -282,6 +284,7 @@ export const newTranslator = (
     toolCall: (turnId, fields) => {
       if (!toolCalls.has(fields.toolCallId)) applyToolCall(turnId, fields);
     },
+    knownToolCall: (id) => toolCalls.get(id)?.fields,
     decline: (turnId, toolCallId) => {
       const state = toolCalls.get(toolCallId);
 

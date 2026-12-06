@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { Command, type HarnessKind, SessionId, SessionPlacement } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { ConstellationHarness } from "../constellation/composition/attachments.ts";
-import type { ConstellationAttachment } from "../harness/constellation/attachment.ts";
+import { attachmentProvider } from "../constellation/composition/provider.ts";
+import { ConstellationOwner } from "../constellation/runtime.ts";
+import { TransferStorage } from "../constellation/transfers/storage.ts";
+import { McpTokens } from "../mcp/tokens.ts";
+import { fakeCommands } from "../mcp/testing.ts";
+import { VisualsSettingsStore } from "../visuals/index.ts";
+import { HOST } from "./constellation.testing.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -21,27 +27,32 @@ const dispatch = (command: Command) =>
     engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
   );
 
-test("a Harness whose driver declares Constellations gets the attachment; one that doesn't gets none", async () => {
+test("standalone fx receives the Polaris session tools without the Constellation plan tool", async () => {
   const copilot = makeFakeDriver("copilot", { constellations: true });
-  const opencode = makeFakeDriver("opencode");
+  const fx = makeFakeDriver("fx", { constellations: false });
+  const root = tempDir();
 
   const layer = engineLayer({
-    filename: join(tempDir(), "state.sqlite"),
+    filename: join(root, "state.sqlite"),
     fakes: makeFakes(),
-    drivers: [copilot, opencode],
+    drivers: [copilot, fx],
   }).pipe(Layer.provideMerge(ConstellationHarness.layer));
+
+  const composition = attachmentProvider.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layer,
+        Layer.succeed(ConstellationOwner)(HOST),
+        TransferStorage.layer(join(root, "transfers.sqlite")),
+        McpTokens.layer(join(root, "mcp.sqlite")),
+        VisualsSettingsStore.file(join(root, "visuals-settings.json"))
+      )
+    )
+  );
 
   await Effect.runPromise(
     Effect.gen(function* () {
-      yield* (yield* ConstellationHarness).activate({
-        install: () => Effect.void,
-        open: (sessionId) =>
-          Effect.succeed({
-            // SAFETY: the supervisor only forwards the attachment; the driver never calls it here.
-            constellations: [{ sessionId } as ConstellationAttachment],
-            environment: { POLARIS_SESSION_ID: sessionId },
-          }),
-      });
+      yield* (yield* ConstellationHarness).install("http://127.0.0.1:1", fakeCommands().commands);
 
       const repo = fakeRepo();
       yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
@@ -64,13 +75,15 @@ test("a Harness whose driver declares Constellations gets the attachment; one th
         );
 
       yield* start("copilot", "s-copilot");
-      yield* start("opencode", "s-opencode");
-      yield* waitUntil(() => copilot.sessions.length === 1 && opencode.sessions.length === 1);
+      yield* start("fx", "s-fx");
+      yield* waitUntil(() => copilot.sessions.length === 1 && fx.sessions.length === 1);
 
-      expect(copilot.sessions[0]!.options.constellations?.map((a) => a.sessionId)).toEqual([
-        SessionId.make("s-copilot"),
-      ]);
-      expect(opencode.sessions[0]!.options.constellations).toEqual([]);
-    }).pipe(Effect.provide(layer))
+      const toolNames = (driver: typeof fx) =>
+        driver.sessions[0]?.options.constellations?.flatMap((a) => a.tools.map((t) => t.name));
+
+      expect(toolNames(copilot)).toContain("plan");
+      expect(toolNames(fx)).toContain("visualize");
+      expect(toolNames(fx)).not.toContain("plan");
+    }).pipe(Effect.provide(composition))
   );
 });

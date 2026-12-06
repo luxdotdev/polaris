@@ -321,7 +321,7 @@ export interface HarnessDriver {
     readonly liveCoAttach: boolean;
     /** The Harness can change a session's Model between Turns (`SetModel`). */
     readonly switchModel: boolean;
-    /** The driver attaches the Constellation MCP and instructions (`OpenOptions.constellations`). */
+    /** The Harness supports Constellation roles in addition to the shared session tools. */
     readonly constellations?: boolean;
     /** A read-only session keeps an Inspector's verdict server and nothing else (ADR 0119). */
     readonly inspector?: boolean;

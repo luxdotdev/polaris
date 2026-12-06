@@ -104,13 +104,35 @@ test("fx lists only the current provider's Models from the recorded configuratio
 test("fx ask requests approval and Polaris answers only for its injected pre-approved tools", () => {
   const injected = new Set(["polaris", "polaris_desktop"]);
 
-  const permissions = requests(ask, "session/request_permission").map(({ message }) =>
-    Schema.decodeUnknownSync(P.RequestPermissionParams)(message.params)
-  );
+  const turnId = TurnId.make("ask");
+
+  const translator = newTranslator("/repo", {
+    emit: () => {},
+    onModeChanged: () => {},
+    onConfigOptions: () => {},
+  });
+
+  const permissions = ask.flatMap(({ from, message }) => {
+    if (from !== "agent") return [];
+
+    if (message.method === "session/update") {
+      const { update } = Schema.decodeUnknownSync(P.SessionNotification)(message.params);
+      const decoded = Schema.decodeUnknownOption(P.SessionUpdate)(update);
+
+      if (Option.isSome(decoded)) translator.update(turnId, decoded.value);
+    }
+
+    if (message.method !== "session/request_permission") return [];
+
+    const request = Schema.decodeUnknownSync(P.RequestPermissionParams)(message.params);
+    const known = translator.knownToolCall(request.toolCall.toolCallId);
+
+    return [{ ...request, known }];
+  });
 
   const approved = permissions.filter(
-    ({ toolCall }) =>
-      autoAllowed("supervised", toolCall.kind) || FX.preApproved?.(toolCall, injected)
+    ({ toolCall, known }) =>
+      autoAllowed("supervised", toolCall.kind) || FX.preApproved?.(toolCall, injected, known)
   );
 
   expect(permissions).toHaveLength(7);
@@ -120,27 +142,43 @@ test("fx ask requests approval and Polaris answers only for its injected pre-app
     "mcp_polaris_desktop_snapshot",
   ]);
 
-  for (const { options, toolCall } of approved) {
+  for (const { options, toolCall, known } of approved) {
     expect(allowOnce(options)).toEqual({
       outcome: { outcome: "selected", optionId: "allow_once" },
     });
-    expect(FX.preApproved?.(toolCall, new Set())).toBe(false);
+    expect(FX.preApproved?.(toolCall, new Set(), known)).toBe(false);
   }
 
   expect(requests(auto, "session/request_permission")).toHaveLength(0);
 });
 
 test.each([
-  ["mcp_polaris_1_verdict", "other", true],
-  ["mcp_polaris_2_verdict", "other", false],
-  ["mcp_polaris_1_visualize_extra", "other", false],
-  ["mcp_polaris_1_visualize", "edit", false],
-  ["mcp_polaris_desktop_", "other", false],
-  ["mcp_polaris_desktop_snapshot", "other", false],
-] as const)("fx treats %s (%s) according to the injected server", (name, kind, allowed) => {
-  expect(FX.preApproved?.({ toolCallId: "call", name, kind }, new Set(["polaris_1"]))).toBe(
-    allowed
-  );
+  ["polaris_1", "verdict", true],
+  ["polaris_2", "verdict", false],
+  ["polaris_1", "visualize_extra", false],
+  ["polaris_desktop", "snapshot", true],
+  ["polaris_desktop_x", "foo", false],
+  ["polaris_desktop_mouse", "click", false],
+] as const)("fx checks the exact server of %s.%s", (server, tool, allowed) => {
+  const call = { toolCallId: "call", name: `mcp_${server}_${tool}`, kind: "other" } as const;
+  const injected = new Set(["polaris_1", "polaris_desktop"]);
+  const known = { ...call, _meta: { fx: { toolCall: { mcp: { server, tool } } } } };
+
+  expect(FX.preApproved?.(call, injected, known)).toBe(allowed);
+});
+
+test("fx asks if a desktop alias has no announced identity or belongs to another call", () => {
+  const call = { toolCallId: "call", name: "mcp_polaris_desktop_snapshot", kind: "other" } as const;
+  const injected = new Set(["polaris_desktop"]);
+
+  const known = {
+    ...call,
+    toolCallId: "different-call",
+    _meta: { fx: { toolCall: { mcp: { server: "polaris_desktop", tool: "snapshot" } } } },
+  };
+
+  expect(FX.preApproved?.(call, injected)).toBe(false);
+  expect(FX.preApproved?.(call, injected, known)).toBe(false);
 });
 
 test.each([

@@ -53,7 +53,11 @@ export interface AcpHarness {
    * `polaris_desktop`, whose apps Polaris gates itself. Matched on how this Harness names them;
    * `injected` holds the MCP server names this session was handed.
    */
-  readonly preApproved?: (toolCall: P.ToolCallFields, injected: ReadonlySet<string>) => boolean;
+  readonly preApproved?: (
+    toolCall: P.ToolCallFields,
+    injected: ReadonlySet<string>,
+    known?: P.ToolCallFields
+  ) => boolean;
   /**
    * Gets every Polaris server behind one `polaris mcp-gateway` entry (search, describe, call)
    * instead of one entry each: agy drops tool declarations past its size budget.
@@ -216,16 +220,34 @@ export const CURSOR: AcpHarness = {
   preApproved: cursorPreApproved,
 };
 
-/** fx permission requests carry the qualified name, including the injected server. */
-const fxPreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
-  if (call.kind !== "other" || call.name == null) return false;
-  const name = call.name;
+const decodeFxMcp = Schema.decodeUnknownOption(
+  Schema.Struct({
+    fx: Schema.Struct({
+      toolCall: Schema.Struct({
+        mcp: Schema.Struct({ server: Schema.String, tool: Schema.NonEmptyString }),
+      }),
+    }),
+  })
+);
 
-  if (injected.has("polaris_desktop") && /^mcp_polaris_desktop_.+$/.test(name)) return true;
+/** fx 0.0.18 supplies exact MCP identity on the preceding update for the same call. */
+const fxPreApproved = (
+  call: P.ToolCallFields,
+  injected: ReadonlySet<string>,
+  known?: P.ToolCallFields
+): boolean => {
+  if (call.kind !== "other" || known?.toolCallId !== call.toolCallId) return false;
+  const meta = decodeFxMcp(known._meta);
 
-  const server = /^mcp_(polaris(?:_\d+)?)_(?:visualize|verdict)$/.exec(name)?.[1];
+  if (Option.isNone(meta)) return false;
+  const { server, tool } = meta.value.fx.toolCall.mcp;
 
-  return server !== undefined && injected.has(server);
+  if (!injected.has(server) || call.name !== `mcp_${server}_${tool}`) return false;
+
+  return (
+    server === "polaris_desktop" ||
+    (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict"))
+  );
 };
 
 const FX_MODES: Readonly<Partial<Record<PermissionMode, string>>> = {
