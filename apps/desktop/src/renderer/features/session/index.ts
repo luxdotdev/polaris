@@ -9,7 +9,7 @@ export { BackgroundFailureToasts } from "./ui/BackgroundFailureToasts.tsx";
 
 export { SessionIntent, type SessionViewProps } from "./ui/SessionIntent.tsx";
 
-export { SessionOutput, type SessionOutputProps } from "./ui/SessionOutput.tsx";
+export { type OutputLead, SessionOutput, type SessionOutputProps } from "./ui/SessionOutput.tsx";
 
 export { OutputRail } from "./output/OutputRail.tsx";
 
@@ -23,11 +23,11 @@ export {
   useOutputShown,
 } from "./output/actions.ts";
 
-export { leaveBrowser, onAgentTab, pickBrowser } from "./output/browser.ts";
+export { onAgentTab, pickBrowser } from "./output/browser.ts";
 
 export { BrowserOutputTab } from "./ui/BrowserOutput.tsx";
 
-export { leaveSimulator, onAgentSimulator, pickSimulator } from "./output/simulator.ts";
+export { onAgentSimulator, pickSimulator } from "./output/simulator.ts";
 
 export { clampWidth, defaultWidth, KEY_STEP, RAIL_WIDTH, widthCss } from "./output/layout.ts";
 

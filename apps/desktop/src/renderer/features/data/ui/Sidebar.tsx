@@ -4,7 +4,7 @@
  * Host is Reconnecting or Offline it shows the last known state, dimmed (rule/remote-is-normal).
  */
 import type { QueryLogEntry } from "@polaris/protocol";
-import { BranchIcon, cn, SegmentedControl } from "@polaris/ui";
+import { cn, SegmentedControl } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { useDataSources, useQueryLog } from "../data/hooks.tsx";
 import { type SidebarView, setSidebarView, useSidebar } from "../model/sidebar.ts";
@@ -16,6 +16,11 @@ import { useLogLookups } from "./sidebar/useLogLookups.ts";
 import { useRefreshSources } from "./sidebar/useRefreshSources.ts";
 import type { DataSlotProps } from "./slots.ts";
 import { useBranch } from "./useBranch.ts";
+import {
+  SidebarTop,
+  WhereCaption,
+  WorkspaceHeader,
+} from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 const NO_ENTRIES: ReadonlyArray<QueryLogEntry> = [];
 
@@ -23,33 +28,13 @@ const Header = (props: DataSlotProps) => {
   const name = useApp((s) => s.hostModels[props.hostKey]?.workspaces.get(props.workspaceId)?.name);
   const host = useApp((s) => s.hosts.find((h) => h.key === props.hostKey));
   const branch = useBranch(props.at);
-  const state = host?.status.state;
-  const away = state === "reconnecting" || state === "offline";
 
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <h1 className="text-heading text-text-strong min-w-0 truncate" title={name}>
-        {name ?? ""}
-      </h1>
-      <p
-        className="text-caption text-text-subtle flex min-w-0 items-center gap-1"
-        data-testid="data-where"
-      >
-        <span className="shrink-0">{host?.label}</span>
-        {away ? (
-          <span className="shrink-0">· {state === "offline" ? "Offline" : "Reconnecting"}</span>
-        ) : null}
-        {branch === null ? null : (
-          <>
-            <span className="shrink-0">·</span>
-            <BranchIcon size={12} className="shrink-0" />
-            <span className="min-w-0 truncate font-mono" title={branch}>
-              {branch}
-            </span>
-          </>
-        )}
-      </p>
-    </div>
+    <WorkspaceHeader
+      name={name ?? ""}
+      captionTestId="data-where"
+      where={<WhereCaption host={host?.label} state={host?.status.state} branch={branch} />}
+    />
   );
 };
 
@@ -74,7 +59,7 @@ export const DataSidebar = (props: DataSlotProps) => {
       data-testid="data-sidebar"
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-[calc(var(--spacing-panel)*0.5)]">
+      <SidebarTop className="pb-[calc(var(--spacing-panel)*0.5)]">
         <Header {...props} />
         <SegmentedControl<SidebarView>
           aria-label="Sources or query log"
@@ -95,7 +80,7 @@ export const DataSidebar = (props: DataSlotProps) => {
             },
           ]}
         />
-      </div>
+      </SidebarTop>
       <div
         className={cn("flex min-h-0 flex-1 flex-col", !connected && "opacity-(--opacity-dimmed)")}
         data-testid="data-sidebar-body"

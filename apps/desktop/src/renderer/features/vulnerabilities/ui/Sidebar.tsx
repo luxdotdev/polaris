@@ -11,6 +11,7 @@ import type { VulnerabilitiesAt, VulnerabilityBook } from "../model/feed.ts";
 import { type SidebarTab, updateView, useVulnerabilitiesView } from "../model/store.ts";
 import { FacetGroup, FacetRow } from "./Facets.tsx";
 import { SweepFacets } from "./SweepFacets.tsx";
+import { SidebarTop, WorkspaceHeader } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 /** How many Sweeps the Sweep facet lists before pointing at the Sweeps tab. */
 const SWEEPS_LISTED = 4;
@@ -24,14 +25,7 @@ const Header = ({ at }: { readonly at: VulnerabilitiesAt }) => {
   const name = useApp((s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name);
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label);
 
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <h1 className="text-heading text-text-strong min-w-0 truncate" title={name}>
-        {name ?? ""}
-      </h1>
-      <p className="text-caption text-text-subtle">{host} · all branches</p>
-    </div>
-  );
+  return <WorkspaceHeader name={name ?? ""} caption={`${host ?? ""} · all branches`} />;
 };
 
 const STATUSES = [
@@ -137,7 +131,7 @@ export const VulnerabilitiesSidebar = ({
       data-testid="vulnerabilities-sidebar"
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-1">
+      <SidebarTop>
         <Header at={at} />
         <div className="flex flex-col gap-2">
           <SegmentedControl<SidebarTab>
@@ -178,7 +172,7 @@ export const VulnerabilitiesSidebar = ({
             )
           ) : null}
         </div>
-      </div>
+      </SidebarTop>
       <div className="px-panel flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
         {book === null ? null : !recorded ? (
           <p className="text-caption text-text-subtle px-2 py-2">

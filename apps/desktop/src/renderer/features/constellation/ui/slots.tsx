@@ -1,29 +1,23 @@
 /**
  * The shell's session slots, Constellation-aware: a Lead's Intent swaps to a focused worker
- * or handover and shows digest cards; its Output gains the Constellation tab; a worker's
+ * or handover and shows digest cards; its Output gains the Constellation and Logbook tabs; a worker's
  * Intent shows its brief and Claim.
  */
 import type { SessionId } from "@polaris/protocol";
-import { Button, ChevronRightIcon, IconButton, Kbd } from "@polaris/ui";
+import { Button, Kbd } from "@polaris/ui";
 import { useEffect } from "react";
 import { useApp, useCommands } from "../../../shell/hooks.ts";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { sessionKey } from "../../../store/store.ts";
 import {
-  BrowserOutputTab,
-  hideOutput,
   offerOutput,
+  type OutputLead,
   OutputTab,
   type SessionChrome,
   SessionChromeContext,
   SessionIntent,
   SessionOutput,
-  useShownSubagent,
 } from "../../session/index.ts";
-import { browserKey, useBrowserUi } from "../../browser/index.ts";
-import { useDataOutputShown } from "../../data/output/index.ts";
-import { AsideOutputTab, useAsideOn } from "../../session/aside/index.ts";
-import { uiKey as sessionUiKey } from "../../session/state.ts";
 import { useFacts, useLeadConstellation, useWorkerAttempt, type WorkerAttempt } from "../hooks.ts";
 import {
   type ConstellationRecord,
@@ -171,100 +165,57 @@ export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
 
-/** The `SessionOutput` slot: a Lead's Output has the Constellation tab first. */
+/** The `SessionOutput` slot: a Lead's Output has the Constellation and Logbook tabs first. */
 export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
   const record = useLeadConstellation(hostKey, sessionId);
   const key = leadKey(hostKey, sessionId);
   const ui = useLeadUi(key);
   const commands = useCommands();
-  const subagent = useShownSubagent(hostKey, sessionId) !== null;
-  const browser = useBrowserUi(browserKey(hostKey, sessionId)).shown && !subagent;
-  const aside = useAsideOn(sessionUiKey(hostKey, sessionId), !subagent && !browser);
-  const data = useDataOutputShown(sessionUiKey(hostKey, sessionId)) && ui.tab === "changes";
-  const over = subagent || browser || aside;
-
-  const workspaceId = useApp(
-    (s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.workspaceId
-  );
-
-  const harness =
-    useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.harness) ?? null;
 
   if (record === null) return <SessionOutput hostKey={hostKey} sessionId={sessionId} />;
 
   const logbookTask = ui.selected?.startsWith("task:") === true ? ui.selected.slice(5) : null;
+
   const pick = (tab: LeadTab) => showLeadTab(hostKey, sessionId, tab);
 
-  const tabs = (
-    <>
-      <OutputTab
-        id="constellation"
-        on={!over && ui.tab === "constellation"}
-        onClick={() => pick("constellation")}
-      >
-        Constellation
-      </OutputTab>
-      <OutputTab id="logbook" on={!over && ui.tab === "logbook"} onClick={() => pick("logbook")}>
-        Logbook
-        {logbookTask === null ? null : (
-          <span className="text-micro text-text-faint font-mono">{logbookTask}</span>
-        )}
-      </OutputTab>
-      <OutputTab
-        id="changes"
-        on={!over && !data && ui.tab === "changes"}
-        onClick={() => pick("changes")}
-      >
-        Changes
-      </OutputTab>
-    </>
-  );
-
-  if (over || ui.tab === "changes")
-    return <SessionOutput hostKey={hostKey} sessionId={sessionId} tabs={tabs} />;
-
-  return (
-    <section
-      aria-label="Output"
-      className="bg-panel flex h-full min-h-0 min-w-0 flex-col"
-      data-testid="session-output"
-    >
-      <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b px-3">
-        {tabs}
-        <BrowserOutputTab hostKey={hostKey} sessionId={sessionId} on={false} harness={harness} />
-        <AsideOutputTab
-          hostKey={hostKey}
-          sessionId={sessionId}
-          on={false}
-          harness={harness ?? "starlight"}
-        />
-        <span className="flex-1" />
-        {ui.focus?.kind === "task" ? (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              patchLeadUi(key, () => ({ focus: null, review: null }));
-              commands.run("session.focusComposer");
-            }}
-          >
-            Message lead
-            <Kbd variant="plain">M</Kbd>
-          </Button>
-        ) : null}
-        {workspaceId === undefined ? null : (
-          <IconButton
-            size="sm"
-            label="Hide output"
-            icon={<ChevronRightIcon size={14} />}
-            onClick={() => hideOutput({ hostKey, workspaceId }, sessionId)}
-          />
-        )}
-      </div>
-      {ui.tab === "logbook" ? (
+  const lead: OutputLead = {
+    tabs: (on) => (
+      <>
+        <OutputTab
+          id="constellation"
+          on={on === "constellation"}
+          onClick={() => pick("constellation")}
+        >
+          Constellation
+        </OutputTab>
+        <OutputTab id="logbook" on={on === "logbook"} onClick={() => pick("logbook")}>
+          Logbook
+          {logbookTask === null ? null : (
+            <span className="text-micro text-text-faint font-mono">{logbookTask}</span>
+          )}
+        </OutputTab>
+      </>
+    ),
+    pane: (tab) =>
+      tab === "logbook" ? (
         <LogbookTab hostKey={hostKey} record={record} />
       ) : (
         <ConstellationTab hostKey={hostKey} record={record} />
-      )}
-    </section>
-  );
+      ),
+    actions:
+      ui.focus?.kind === "task" ? (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            patchLeadUi(key, () => ({ focus: null, review: null }));
+            commands.run("session.focusComposer");
+          }}
+        >
+          Message lead
+          <Kbd variant="plain">M</Kbd>
+        </Button>
+      ) : null,
+  };
+
+  return <SessionOutput hostKey={hostKey} sessionId={sessionId} lead={lead} />;
 };

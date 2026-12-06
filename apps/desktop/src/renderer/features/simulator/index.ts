@@ -17,6 +17,6 @@ export { useHostSimulators, type HostSimulators } from "./hostSimulators.ts";
 
 export { useSimulatorFeed } from "./feed.ts";
 
-export { markSimulatorActivity, setSimulatorShown, simulatorUi, useSimulatorUi } from "./state.ts";
+export { clearSimulatorDot, markSimulatorActivity, simulatorUi, useSimulatorUi } from "./state.ts";
 
 export { SimulatorPane, type SimulatorPaneProps } from "./ui/SimulatorPane.tsx";

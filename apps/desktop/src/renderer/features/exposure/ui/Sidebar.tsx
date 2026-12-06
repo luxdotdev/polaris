@@ -3,7 +3,7 @@
  * then ORIGINS for the selected Service: where its probes go in each Requests environment.
  */
 import type { ExposureService, ExposureSnapshot } from "@polaris/protocol";
-import { BranchIcon, cn, LockIcon } from "@polaris/ui";
+import { cn, LockIcon } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { FilterWell } from "../../requests/ui/sidebar/FilterWell.tsx";
 import { useEnvironments } from "../data/hooks.tsx";
@@ -11,6 +11,11 @@ import { frameworkLabel, isLocalOrigin, originLabel } from "../model/copy.ts";
 import { countService } from "../model/routes.ts";
 import { type ExposureAt, updateView, useExposureView } from "../model/store.ts";
 import { KICKER } from "./bits.tsx";
+import {
+  SidebarTop,
+  WhereCaption,
+  WorkspaceHeader,
+} from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 const ROW =
   "rounded-row focus-visible:ring-starlight flex w-full cursor-default items-center gap-2 px-2.5 text-left outline-none focus-visible:ring-2";
@@ -28,23 +33,7 @@ const Header = ({ at }: { readonly at: ExposureAt }) => {
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label);
   const branch = useBranch(at);
 
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <h1 className="text-heading text-text-strong min-w-0 truncate" title={name}>
-        {name ?? ""}
-      </h1>
-      <p className="text-caption text-text-subtle flex min-w-0 items-center gap-1">
-        <span className="shrink-0">{host}</span>
-        {branch === null ? null : (
-          <>
-            <span aria-hidden="true">·</span>
-            <BranchIcon size={11} className="shrink-0" />
-            <span className="min-w-0 truncate font-mono">{branch}</span>
-          </>
-        )}
-      </p>
-    </div>
-  );
+  return <WorkspaceHeader name={name ?? ""} where={<WhereCaption host={host} branch={branch} />} />;
 };
 
 const serviceNote = (service: ExposureService, probing: boolean) => {
@@ -177,7 +166,7 @@ export const ExposureSidebar = ({
       data-testid="exposure-sidebar"
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-1">
+      <SidebarTop>
         <Header at={at} />
         {services.length === 0 ? null : (
           <FilterWell
@@ -188,7 +177,7 @@ export const ExposureSidebar = ({
             testId="exposure-filter"
           />
         )}
-      </div>
+      </SidebarTop>
       <div className="px-panel flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
         {services.length === 0 ? null : (
           <Services at={at} services={services} selected={selected?.id ?? null} />
