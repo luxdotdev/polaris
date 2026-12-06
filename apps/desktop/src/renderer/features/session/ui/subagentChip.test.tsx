@@ -16,7 +16,9 @@ import type { SessionModel, SubagentView, TurnView } from "../../../store/sessio
 import { type AppState, type Connection, initialState, sessionKey } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { setOutputOpen, useOutputOpen } from "../output/open.ts";
+import { browserUi } from "../../browser/index.ts";
+import { onAgentTab, pickBrowser } from "../output/browser.ts";
+import { isOutputOpen, setOutputOpen, useOutputOpen } from "../output/open.ts";
 import { patchSessionUi, readSessionUi, uiKey } from "../state.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { SessionOutput } from "./SessionOutput.tsx";
@@ -27,6 +29,8 @@ afterEach(() => {
 });
 
 const sessionId = SessionId.make("s1");
+
+const otherId = SessionId.make("s2");
 
 const at = "2026-10-01T00:00:00.000Z";
 
@@ -69,10 +73,8 @@ const model: SessionModel = {
   pendingApprovals: [],
 };
 
-const Output = ({ hostKey }: { readonly hostKey: string }) =>
-  useOutputOpen(uiKey(hostKey, sessionId)) ? (
-    <SessionOutput hostKey={hostKey} sessionId={sessionId} />
-  ) : null;
+const Output = ({ hostKey, id }: { readonly hostKey: string; readonly id: SessionId }) =>
+  useOutputOpen(uiKey(hostKey, id)) ? <SessionOutput hostKey={hostKey} sessionId={id} /> : null;
 
 let hosts = 0;
 
@@ -101,8 +103,21 @@ const mount = (draft: string) => {
   const store: StoreApi<AppState> = createStore<AppState>(() => ({
     ...initialState,
     hosts: [{ ...view, status: { ...view.status, capabilities: ["session.subagents"] } }],
-    hostModels: { [hostKey]: hostModel([{ id: "w1", sessions: [{ id: "s1", state: "idle" }] }]) },
-    sessions: { [sessionKey(hostKey, sessionId)]: model },
+    hostModels: {
+      [hostKey]: hostModel([
+        {
+          id: "w1",
+          sessions: [
+            { id: "s1", state: "idle" },
+            { id: "s2", state: "idle" },
+          ],
+        },
+      ]),
+    },
+    sessions: {
+      [sessionKey(hostKey, sessionId)]: model,
+      [sessionKey(hostKey, otherId)]: { ...model, session: { ...idle, id: otherId }, turns: [] },
+    },
   }));
 
   const connection: Connection = {
@@ -115,7 +130,8 @@ const mount = (draft: string) => {
   patchSessionUi(key, () => ({ draft }));
   const outbox = { steer: () => {}, queue: () => {}, retry: () => {}, edit: () => {} };
 
-  const screen = render(
+  // The session view keeps one composer and hands it the next session, as Ctrl+Tab does.
+  const element = (id: SessionId) => (
     <AppProvider
       value={{
         connection,
@@ -126,19 +142,21 @@ const mount = (draft: string) => {
       <TooltipProvider>
         <SessionComposer
           hostKey={hostKey}
-          uiKey={key}
+          uiKey={uiKey(hostKey, id)}
           harness="claude"
-          session={idle}
-          model={model}
+          session={{ ...idle, id }}
+          model={id === sessionId ? model : { ...model, turns: [] }}
           branch={undefined}
           outbox={outbox}
         />
-        <Output hostKey={hostKey} />
+        <Output hostKey={hostKey} id={id} />
       </TooltipProvider>
     </AppProvider>
   );
 
-  return { screen, key };
+  const screen = render(element(sessionId));
+
+  return { screen, key, hostKey, switchTo: (id: SessionId) => screen.rerender(element(id)) };
 };
 
 const settle = () => act(async () => await Bun.sleep(5));
@@ -210,4 +228,36 @@ test("from the chip, clicking a row keeps that subagent; ⇥ then ↵ keeps it f
   press(second.screen, "Tab");
   press(second.screen, "Enter");
   expect(second.screen.getByTestId("subagent-tab-mode").textContent).toBe("following");
+});
+
+test("switching session with the chip's list open closes it and leaves the next session's Output alone (ENG-1248)", async () => {
+  const { screen, hostKey, switchTo } = mount("a draft");
+  const other = uiKey(hostKey, otherId);
+
+  act(() => setOutputOpen(other, true));
+  fireEvent.click(chip(screen));
+  expect(screen.getByTestId("subagent-picker")).not.toBeNull();
+
+  switchTo(otherId);
+  await settle();
+  expect(screen.queryByTestId("subagent-picker")).toBeNull();
+  expect(isOutputOpen(other)).toBe(true);
+  // The first session's Output went back to closed, as it was before the list.
+  expect(isOutputOpen(uiKey(hostKey, sessionId))).toBe(false);
+
+  switchTo(sessionId);
+  expect(screen.queryByTestId("subagent-picker")).toBeNull();
+});
+
+test("a preview over the Browser: an agent opening the Browser leaves its activity dot (ENG-1248)", async () => {
+  const { screen, key, hostKey } = mount("");
+
+  act(() => setOutputOpen(key, true));
+  act(() => pickBrowser(hostKey, sessionId));
+  await settle();
+  fireEvent.click(chip(screen));
+  expect(paneTitle(screen)).toBe("Write the regression test");
+
+  act(() => onAgentTab({ hostKey, workspaceId: "w1" }, sessionId));
+  expect(browserUi(key).dot).toBe(true);
 });
