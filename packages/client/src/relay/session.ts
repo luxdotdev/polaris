@@ -1,6 +1,6 @@
 /**
- * One end-to-end session to a Host over a relay socket, as a ByteTransport: a Noise IK
- * handshake to the Host's static key, then sealed records both ways. The session ends
+ * One end-to-end session to a Host over a relay socket, as a ByteTransport: the hybrid Noise
+ * handshake (ADR 0127) to the Host's static key, then sealed records both ways. The session ends
  * when the socket drops or the Host goes offline; the Connection State reconnects and
  * resume picks up from there, as after any dropped connection.
  */
@@ -92,6 +92,8 @@ const handshake = (
       if (timer !== null) clearTimeout(timer);
       unlisten();
       outcome();
+      // Answered or abandoned, this attempt is over: its pending secrets go (ADR 0127).
+      initiator.dispose();
     };
 
     const unlisten = socket.listen(host.address, {

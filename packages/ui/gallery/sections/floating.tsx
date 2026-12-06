@@ -65,6 +65,18 @@ export function ComposerSection() {
         working={{ elapsed: "8s", onStop: () => undefined }}
       />
       <Composer
+        harness="copilot"
+        model="Bench Large"
+        branch="main"
+        working={{ elapsed: "42s", onStop: () => undefined }}
+      />
+      <Composer
+        harness="fx"
+        model="Bench Large"
+        branch="main"
+        working={{ elapsed: "3s", onStop: () => undefined }}
+      />
+      <Composer
         harness="claude"
         model="Opus 5"
         branch="main"

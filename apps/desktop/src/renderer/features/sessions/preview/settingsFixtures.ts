@@ -34,7 +34,15 @@ let snapshot: HostResourcesSnapshot = {
   ],
   waiting: [{ resource: "bench", requestId: "req-b3" }],
   overdueLeaseIds: ["req-b2"],
-  workerCap: { cap: 4, default: 4, working: 4, waiting: 1 },
+  // Load holds the cap back (ENG-1258), so the Capacity card shows held-back slots on fixtures.
+  workerCap: {
+    cap: 6,
+    default: 4,
+    working: 3,
+    waiting: 1,
+    effective: 3,
+    load: { average: 87, cores: 12 },
+  },
 };
 
 const ok = (): Promise<Result<HostResourcesSnapshot>> =>

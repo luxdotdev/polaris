@@ -11,9 +11,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  EmptyState,
   Kbd,
-  PixelSparkleIcon,
   Textarea,
 } from "@polaris/ui";
 import { asideBringInText, type SessionId } from "@polaris/protocol";
@@ -26,6 +24,7 @@ import { Markdown } from "../ui/markdown/index.tsx";
 import { answererNote, type AsideEntryView, asideView, awayText, historyTitle } from "./model.ts";
 import { askAside, type AsideTarget, clearAside, stopAside } from "./requests.ts";
 import { patchAsideUi, useAsideUi } from "./state.ts";
+import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 interface EntryProps {
   readonly entry: AsideEntryView;
@@ -184,13 +183,11 @@ const AsideComposer = ({ draft, onDraft, onAsk, onStop, blocked, away }: Compose
 };
 
 const Empty = () => (
-  <div className="grid flex-1 place-items-center px-6" data-testid="aside-empty">
-    <EmptyState
-      icon={<PixelSparkleIcon size={24} className="text-text-strong" />}
-      title="Ask about this session"
-      fact="Answered from its conversation without interrupting the turn · /btw in the composer"
-    />
-  </div>
+  <OutputEmpty
+    testId="aside-empty"
+    title="Ask about this session"
+    fact="Answered from its conversation without interrupting the turn · /btw in the composer"
+  />
 );
 
 const useAsideTarget = (hostKey: string, sessionId: SessionId) => {

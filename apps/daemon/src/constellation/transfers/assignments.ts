@@ -11,10 +11,10 @@ import { Context, Effect, Layer } from "effect";
 import { ConstellationOwner } from "../runtime.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
+import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
 import { cleanupConstellationWorktrees, cleanupEligible } from "./cleanup.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
-import { samePath } from "../../git/WorktreeTracker.ts";
 import { transferError } from "../worktrees.ts";
 import { assignmentAttempt } from "./outbox.ts";
 
@@ -104,7 +104,7 @@ export class RemoteAssignments extends Context.Service<
           }
 
           const placement = (yield* storage.placements).find((p) =>
-            samePath(p.prepared.worktree, attempt.worktree)
+            placedFor(p, assignment.graph.id, attempt)
           );
 
           const repoPath = placement?.prepared.repoPath ?? assignment.repoPath;
@@ -122,6 +122,7 @@ export class RemoteAssignments extends Context.Service<
             yield* cleanupConstellationWorktrees(
               assignment.graph,
               repoPath,
+              hostId,
               constellationRef(assignment.graph.id, null)
             ).pipe(Effect.provide(context));
         }),

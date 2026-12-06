@@ -59,7 +59,7 @@ export const Segments = ({
           {segment.severity === undefined ? (
             <SegmentText segment={segment} />
           ) : (
-            <SeverityBadge severity={segment.severity} />
+            <SeverityBadge severity={segment.severity} className="pr-2" />
           )}
         </span>
       ))}

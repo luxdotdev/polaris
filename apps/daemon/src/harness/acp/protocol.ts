@@ -187,6 +187,7 @@ export const ToolCallFields = Schema.Struct({
   locations: Schema.optional(Schema.NullOr(Schema.Array(Location))),
   rawInput: Schema.optional(Schema.Unknown),
   rawOutput: Schema.optional(Schema.Unknown),
+  _meta: Schema.optional(Schema.Unknown),
 });
 
 export type ToolCallFields = typeof ToolCallFields.Type;
@@ -395,9 +396,9 @@ conforms<Conforms<Acp.StopReason, typeof PromptResponse.fields.stopReason>>();
 
 conforms<Conforms<Omit<Acp.PlanEntry, "priority">, typeof PlanEntry>>();
 
-conforms<Conforms<Omit<Acp.ToolCallUpdate, "_meta">, typeof ToolCallFields>>();
+conforms<Conforms<Acp.ToolCallUpdate, typeof ToolCallFields>>();
 
-conforms<Conforms<Omit<Update<"tool_call">, "_meta" | "sessionUpdate">, typeof ToolCallFields>>();
+conforms<Conforms<Omit<Update<"tool_call">, "sessionUpdate">, typeof ToolCallFields>>();
 
 conforms<Conforms<Acp.SessionConfigSelectOption["value"], typeof SelectOption.fields.value>>();
 

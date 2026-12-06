@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { ByteTransport } from "@polaris/protocol";
 import { type RelayAddress, relayAddress } from "@polaris/protocol/relay";
 import {
@@ -6,6 +6,7 @@ import {
   generateStaticKeyPair,
   readRecord,
   RecordType,
+  RelayInitiator,
   type RelaySession,
 } from "@polaris/protocol/relay/party";
 import { Effect, Exit, Scope, Stream } from "effect";
@@ -28,6 +29,8 @@ class FakeRelay implements SessionSocket {
   silent = false;
   refusing = false;
   readonly recycled: Array<string> = [];
+  /** The inits a refusing Host left unanswered. */
+  readonly unanswered: Array<Uint8Array> = [];
   readonly received = new Map<string, Array<string>>();
   private heard = 0;
   private readonly sessions = new Map<string, RelaySession>();
@@ -87,7 +90,7 @@ class FakeRelay implements SessionSocket {
     const { type, tag } = readRecord(record);
 
     if (type === RecordType.Init) {
-      if (this.refusing) return;
+      if (this.refusing) return void this.unanswered.push(record);
       const { session, reply } = acceptHandshake(this.hostKeys, record, () => true);
       this.sessions.set(key(tag), session);
       queueMicrotask(() => this.deliver(reply));
@@ -131,7 +134,7 @@ const setup = async () => {
     };
   };
 
-  return { relay, host, connect };
+  return { relay, host, hostKeys, connect };
 };
 
 const next = (transport: ByteTransport, count = 1) =>
@@ -211,5 +214,27 @@ describe("relay sessions sharing one socket", () => {
     expect(failed).toBe("the Host did not answer the handshake");
     expect(relay.recycled).toEqual(["the relay stopped answering"]);
     expect(await workEnded).toBe(true);
+  });
+
+  test("a handshake the Host never answers is wiped: the reply to its init, arriving late, opens nothing", async () => {
+    const { relay, host, hostKeys } = await setup();
+    relay.refusing = true;
+    const spy = spyOn(RelayInitiator.prototype, "dispose");
+    let abandoned: ReadonlyArray<RelayInitiator> = [];
+
+    try {
+      await openSession(relay, host, generateStaticKeyPair(), undefined, 50).catch(() => null);
+      abandoned = spy.mock.contexts.filter((self) => self instanceof RelayInitiator);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const [init] = relay.unanswered;
+
+    if (init === undefined) throw new Error("the Host saw no init");
+    const { reply } = acceptHandshake(hostKeys, init, () => true);
+
+    expect(abandoned).toHaveLength(1);
+    expect(() => abandoned[0]?.finish(reply)).toThrow();
   });
 });

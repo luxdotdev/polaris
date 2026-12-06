@@ -6,6 +6,7 @@
  */
 import type {
   DomainEvent,
+  PermissionMode,
   SessionId,
   TerminalLaunch,
   Turn,
@@ -417,6 +418,7 @@ const make = Effect.gen(function* () {
     config,
     engineScope,
     live,
+    launchingArgvMode: new Map(),
     terminalLaunch: new Map(),
     followers: new Map(),
     progress,
@@ -452,6 +454,10 @@ export class EngineRuntime extends Context.Service<
     /** Fibers forked here live as long as the Engine. */
     readonly engineScope: Scope.Scope;
     readonly live: Map<SessionId, LiveHarness>;
+    readonly launchingArgvMode: Map<
+      SessionId,
+      { readonly turnId: TurnId; readonly mode: PermissionMode }
+    >;
     readonly terminalLaunch: Map<SessionId, TerminalLaunch>;
     readonly followers: Map<SessionId, TerminalFollower>;
     /** Items in progress per session, so a Client that subscribes mid-Turn sees them. */

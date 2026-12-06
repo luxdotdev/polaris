@@ -28,18 +28,24 @@ export const probeEndpoint = (origin: string) =>
     Effect.catch(() => Effect.succeed(false))
   );
 
-const plainBinding = (model: ReadModel, sessionId: SessionId): ReadonlyArray<McpBinding> => {
+const plainBinding = (
+  model: ReadModel,
+  sessionId: SessionId,
+  sessionToolsOnly = false
+): ReadonlyArray<McpBinding> => {
   const session = model.sessions.get(sessionId)?.session;
 
-  return session === undefined || session.state === "archived"
-    ? []
-    : [
-        McpBinding.cases.Plain.make({
-          sessionId,
-          constellationId: ConstellationId.make(crypto.randomUUID()),
-          workspaceId: session.workspaceId,
-        }),
-      ];
+  if (session === undefined || session.state === "archived") return [];
+
+  const fields = {
+    sessionId,
+    constellationId: ConstellationId.make(crypto.randomUUID()),
+    workspaceId: session.workspaceId,
+  };
+
+  return [
+    McpBinding.cases.Plain.make(sessionToolsOnly ? { ...fields, sessionToolsOnly: true } : fields),
+  ];
 };
 
 /** The graph's Lead, and its Navigator (ADR 0124), each bound to it. */
@@ -88,6 +94,20 @@ export const attachmentProvider = Layer.effectDiscard(
     const visuals = yield* VisualsSettingsStore;
     let endpoint: { origin: string; commands: ConstellationCommands } | undefined;
 
+    const attach = Effect.fnUntraced(function* (bindings: ReadonlyArray<McpBinding>) {
+      const installed = endpoint;
+      const { level } = yield* visuals.settings;
+
+      return installed === undefined
+        ? []
+        : yield* Effect.forEach(bindings, (binding) =>
+            attachConstellation(binding, installed.origin, installed.commands, level).pipe(
+              Effect.provideService(McpTokens, tokens),
+              Effect.orDie
+            )
+          );
+    });
+
     const delegate: ConstellationHarnessDelegate = {
       install: (origin, commands) =>
         Effect.sync(() => {
@@ -95,9 +115,16 @@ export const attachmentProvider = Layer.effectDiscard(
         }),
       probe: () =>
         endpoint === undefined ? Effect.succeed(false) : probeEndpoint(endpoint.origin),
-      open: Effect.fnUntraced(function* (sessionId) {
-        const bindings: Array<McpBinding> = [];
+      open: Effect.fnUntraced(function* (sessionId, _readOnly, roles) {
         const model = yield* store.model;
+
+        if (roles === "plain")
+          return {
+            constellations: yield* attach(plainBinding(model, sessionId, true)),
+            environment: {},
+          };
+
+        const bindings: Array<McpBinding> = [];
         let worker: import("@polaris/protocol").Attempt | undefined;
 
         for (const record of model.constellations.values()) {
@@ -106,15 +133,18 @@ export const attachmentProvider = Layer.effectDiscard(
           if (graph.hostId !== owner || graph.state === "archived" || graph.state === "completed")
             continue;
 
-          bindings.push(...steeringBindings(graph, sessionId));
+          if (roles !== "worker") {
+            bindings.push(
+              ...steeringBindings(graph, sessionId),
+              ...inspectorBindings(graph, sessionId)
+            );
+          }
 
           const attempt = graph.attempts.findLast(
             (a) =>
               a.sessionId === sessionId &&
               (a.state === "working" || a.state === "blocked" || a.state === "review")
           );
-
-          bindings.push(...inspectorBindings(graph, sessionId));
 
           if (attempt !== undefined) {
             worker = attempt;
@@ -149,23 +179,11 @@ export const attachmentProvider = Layer.effectDiscard(
           );
         }
 
-        if (bindings.length === 0) bindings.push(...plainBinding(model, sessionId));
-
-        const installed = endpoint;
-        const { level } = yield* visuals.settings;
-
-        const constellations =
-          installed === undefined
-            ? []
-            : yield* Effect.forEach(bindings, (binding) =>
-                attachConstellation(binding, installed.origin, installed.commands, level).pipe(
-                  Effect.provideService(McpTokens, tokens),
-                  Effect.orDie
-                )
-              );
+        if (bindings.length === 0)
+          bindings.push(...plainBinding(model, sessionId, roles === "worker"));
 
         return {
-          constellations,
+          constellations: yield* attach(bindings),
           environment: worker === undefined ? {} : workerEnvironment(worker),
         };
       }),

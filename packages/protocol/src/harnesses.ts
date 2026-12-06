@@ -127,6 +127,17 @@ export const HARNESS_CATALOGUE = [
       docsUrl: "https://cursor.com/docs/cli/overview",
     },
   }),
+  entry("fx", {
+    name: "fx",
+    testedVersion: "0.0.18",
+    minVersion: "0.0.18",
+    setup: {
+      install: "Install fx on this host with curl -fsSL https://fx.sh/setup.sh | bash.",
+      signIn: "Run fx login on this host to connect a provider.",
+      signInCommand: ["fx", "login"],
+      docsUrl: "https://fx.sh/docs",
+    },
+  }),
 ] as const;
 
 /** The kinds this build's catalogue lists. */

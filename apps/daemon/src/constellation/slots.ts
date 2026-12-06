@@ -3,6 +3,7 @@ import {
   type AttemptId,
   type ConstellationId,
   type HostId,
+  type HostResourcesSnapshot,
   type ResourceLease,
   type SessionId,
   type SweepAgreement,
@@ -32,6 +33,8 @@ export interface HostSlots extends SlotSource {
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** What the Workspace's paired Sweeps agree on (`sweeps/status.ts`); absent when not read. */
   readonly agreements?: ReadonlyArray<SweepAgreement>;
+  /** The Daemon's worker cap now (`HostResources.get`); `effective` while load holds it back. */
+  readonly workerCap?: HostResourcesSnapshot["workerCap"] | undefined;
 }
 
 const workerLeases = (resources: ResourcesModel): ReadonlyArray<ResourceLease> =>
@@ -273,6 +276,7 @@ export const slotLine = (host: HostSlots, current: ConstellationId): string | nu
 
   if (leases.length === 0 && waiters.length === 0) return null;
   const cap = host.resources.resources.get(WORKERS_RESOURCE)?.capacity;
+  const shrunk = host.workerCap;
 
   const held = leases.map((lease) => {
     const owner = ownerOf(host, lease.attemptId, lease.sessionId);
@@ -286,7 +290,9 @@ export const slotLine = (host: HostSlots, current: ConstellationId): string | nu
   );
 
   return [
-    `Host slots: ${leases.length}${cap === undefined ? "" : `/${cap}`} held`,
+    shrunk?.effective !== undefined && shrunk.load !== undefined
+      ? `Host slots: ${leases.length}/${shrunk.effective} held (cap ${shrunk.cap} held back by load ${shrunk.load.average} on ${shrunk.load.cores} cores)`
+      : `Host slots: ${leases.length}${cap === undefined ? "" : `/${cap}`} held`,
     ...held,
     ...(queued.length === 0 ? [] : [`waiting: ${queued.join(", ")}`]),
   ].join(" · ");

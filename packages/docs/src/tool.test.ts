@@ -115,3 +115,41 @@ test("the shared input schema refuses neither, both, blank and excessive input",
     expect(Schema.is(DocsInput)(input)).toBe(false);
   expect(answerDocs(bundle, { question: " " }).isError).toBe(true);
 });
+
+test('page "index" lists every page slug by group (ENG-1237)', () => {
+  const answer = answerDocs(bundle, { page: "index" });
+
+  expect(answer.isError).toBe(false);
+  expect(answer.text.length).toBeLessThanOrEqual(8000);
+
+  for (const entry of bundle.json.pages)
+    expect(answer.text).toContain(`- ${entry.slug} — ${entry.title}`);
+});
+
+test("a long page's cut names the section to continue at, and slug#anchor reads from it", () => {
+  const long = bundle.json.pages.find((entry) => entry.markdown.length > 12_000);
+
+  expect(long).toBeDefined();
+  const first = answerDocs(bundle, { page: long!.slug });
+  const next = /Continue with docs \{page: "([^"#]+)#([^"]+)"\}/.exec(first.text);
+
+  expect(first.text.length).toBeLessThanOrEqual(8000);
+  expect(next?.[1]).toBe(long!.slug);
+  expect(first.text).toMatch(/Sections not shown: #/);
+
+  const section = bundle.sections.find((one) => one.slug === long!.slug && one.anchor === next![2]);
+  const second = answerDocs(bundle, { page: `${long!.slug}#${next![2]}` });
+
+  expect(second.isError).toBe(false);
+  expect(second.text).toContain(
+    `/docs/${long!.slug}#${next![2]}\n\n${section!.markdown.split("\n")[0]}`
+  );
+});
+
+test("an unknown anchor names the page's anchors", () => {
+  const answer = answerDocs(bundle, { page: "extensions#nope" });
+
+  expect(answer.isError).toBe(true);
+  expect(answer.text).toContain("E-DOCS-ANCHOR: extensions has no section #nope.");
+  expect(answer.text).toMatch(/Fix: Use one of: extensions#\S+/);
+});

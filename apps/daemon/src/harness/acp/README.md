@@ -2,14 +2,14 @@
 
 One `HarnessDriver` (`../HarnessDriver.ts`) for every curated Harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP v1, stable methods only), driving the user's own, unmodified binary as an ACP agent on stdio. Linear: ENG-208; decisions in ENG-199; research in `docs/research/multi-model-harnesses.md`.
 
-Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`) and **Cursor CLI** (`cursor-agent acp`; see "Cursor CLI" below).
+Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`), **Cursor CLI** (`cursor-agent acp`) and **fx** (`fx acp`).
 
 ## Files
 
 | File | Role |
 |---|---|
 | `harnesses.ts` | Host-side data per Harness: binary, `POLARIS_<KIND>` override, ACP argv, config directory, scratch-home variable, TUI resume argv, hidden commands, pre-approved tool calls; and the permission mode → session mode ids. Plain data: the availability probe and the registry read it without loading the driver. |
-| `AcpDriver.ts` | `makeAcpDriver`: the shared agent process (an `RcRef`), `probe`, `listModels`, `open`. Loaded by `../registry.ts` on first use (ENG-196). |
+| `AcpDriver.ts` | `makeAcpDriver`: shared and dedicated process acquisition, `probe`, `listModels`, `open`. Loaded by `../registry.ts` on first use (ENG-196). |
 | `AgentConnection.ts` | Spawns the agent, speaks newline-delimited JSON-RPC 2.0, sends `initialize`, and routes `session/update` and `session/request_permission` to the session they name. |
 | `AcpSession.ts` | One Agent Session = one ACP session: start/resume, Turns, approvals, interrupt, settings. |
 | `constellation.ts` | The Constellation tools: each attachment's loopback MCP as a stdio bridge entry in `mcpServers`, and the instructions for the first Turn's context block. |
@@ -26,7 +26,11 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 
 ## Process model
 
-One agent process per Harness per Host serves all of its Agent Sessions (ACP multiplexes sessions by id). It starts with the first `open` and stops when the last session's scope closes; the binary is looked up at each start, so a Harness installed after the Daemon started is found. If it crashes, every open session gets `Exited { error }` (with the last lines of its stderr) and the next `open` starts a new one.
+By default, one agent process per Harness per Host serves all of its Agent Sessions (ACP multiplexes sessions by id). It starts with the first `open` and stops when the last session's scope closes. A crash sends `Exited { error }` (with the last lines of stderr) to every session on that process. The next `open` starts a new one.
+
+With `processPerSession`, each Agent Session owns a process from open to close, and a crash affects only that session. The driver's `sessionArgs` callback supplies additional argv after `acpArgs` using the session's permission mode and Model. Model listing starts a separate short-lived process with just `acpArgs`. The driver looks up the binary on every process start.
+
+On POSIX, each dedicated process leads a process group so tools it started are stopped on close, crash and replacement. On Windows, requested shutdown uses the process tree. During Daemon shutdown, Polaris signals its dedicated agent processes first, then closes their session scopes in parallel.
 
 `initialize` offers the agent no file system and no terminal (`fs` and `terminal` false): the Harness uses its own tools, and Polaris sees them as tool calls. It offers form elicitation (`elicitation: { form: {} }`), not URL mode. Polaris never calls `authenticate` or `logout` (ADR 0001).
 
@@ -35,7 +39,7 @@ One agent process per Harness per Host serves all of its Agent Sessions (ACP mul
 - **Start**: `session/new { cwd, mcpServers }`. An agent that answers `-32000` (auth required) isn't signed in: `open` fails with "\<Harness\> isn't signed in on this host." plus the catalogue's sign-in line. The session id is the cursor (`CursorAssigned`).
 - **Resume**: `session/resume` when the agent declares `sessionCapabilities.resume`, else `session/load` (declared by `loadSession`), whose history replay is dropped: the engine already has it. An agent that declares neither starts a new session, with a new cursor.
 - **Polaris tools**: see "MCP servers" below. The first Turn after start or resume carries the Polaris context block (`polarisInstructions`), with each attachment's instructions.
-- **Close**: `session/close` when declared; the process stops with the last session.
+- **Close**: `session/close` when declared. The process stops when its last session closes.
 
 ## MCP servers
 
@@ -117,6 +121,10 @@ The Harness's own policy still applies on its side: when a session offers modes 
 
 Through session config options (ACP's current way; the unstable `session/set_model` is not used): the `select` option in the `model` category is the Model, the one in `thought_level` the effort. Before each Turn (and at open) the driver sends `session/set_config_option` for a Model or effort that differs from the session's and that the Harness offers; anything else is left as it is. `listModels` opens a throwaway session in `~/.polaris/acp/<kind>` (closed at once when the Harness declares `close`) and lists the Model choices. ACP gives effort choices for the current Model only, so every Model lists those.
 
+A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. A saved cursor requires resume or load support, including on Retry. A committed Stop cancels a pending resume, including a reopen from Dormant. The Daemon closes the connection and ends the Turn as Interrupted without sending the prompt. Effort still uses session config options when offered.
+
+For an Engine Turn, Polaris answers permissions from the committed mode and cancels new requests after a committed Stop. During a reopen, any mode change that may be stricter than the running process stops the Turn. The mode change and its Stop are recorded together. A committed Stop cancels a stalled first open as well as a reopen. The next Turn opens with the selected argv. Loosening keeps the current process mode until the next Turn.
+
 ## Commands
 
 ACP agents announce their commands per session (`available_commands_update`); there is no way to ask without one. The driver keeps the latest report per directory (`commands.ts`) and `listCommands(cwd)` returns it: empty until a session in that directory has reported. Each is a `text` command (sent as `/name args` in the prompt, which ACP agents read), its `input.hint` the argument hint. A Harness's `hiddenCommands` are left out: Antigravity CLI's `/browser`, since `polaris_browser` is the session's browser; its `/goal`, `/teamwork`, `/compact`, `/plan`, `/schedule` and `/boost` pass through as text.
@@ -144,7 +152,25 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 - Read-only (the Reviewer) stays refused: its file tools read anywhere and `--sandbox enabled` only covers its shell (and would apply to the shared process).
 - No terminal handoff: ACP sessions live in `~/.cursor/acp-sessions`, which `cursor-agent --resume` doesn't read.
 
+## fx
+
+fx 0.0.18 runs one active Agent Session per ACP process. The driver starts it with `--permission-mode` and, when selected, `--model`. Supervised selects `ask`, auto selects `auto`, and full access selects `full-access`. Auto-edits and plan are refused. A mode or Model change reopens the saved cursor in a fresh process. Model listing reads the current provider's `model` option. Provider selection stays in fx.
+
+Only ask mode forwards permissions to Polaris. Polaris matches the exact MCP server and tool from the preceding `session/update` for that call. It pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. Without that update's structured identity, each request goes to the user for approval, including repeats. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. fx can run as a Constellation Worker under supervised, auto, full access, or a planning Lead (the Worker starts supervised). A held Claim that leaves the Worker idle follows the existing nudge and Stopped notification path. Lead and Navigator support are tracked in ENG-1264.
+
+An Auto Edits Lead cannot dispatch fx Workers. Polaris rechecks the Lead's mode
+when the owner commits a placement and when a local Worker commits its first
+Turn. A remote fx Worker whose placement was committed before the Lead switched
+to Auto Edits starts from its mirrored assignment in its dispatched mode.
+Running Workers keep their dispatched mode.
+
+fx sends tool summaries without ACP diffs or locations. Polaris captures Git checkpoints before and after the Turn, which provide its diff and Review range. Terminal handoff resumes the closed session with `fx --resume <session id>`. Plan Limits and Polaris steering are unavailable.
+
+Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or `~/.fx` and owns provider credentials. A credential storage or refresh refusal during initialization points the user to `fx login` on the Host. See [fx ACP measurements](../../../../../docs/research/fx-acp.md).
+
 ## Tests
+
+- `processPerSession.slow.test.ts`: dedicated processes and argv, isolated Model listing, close and crash, and settings changes that reopen the same cursor through resume or load.
 
 - `AcpDriver.slow.test.ts`: the driver against `testing/fakeAgent.ts` run as a real process. A full Turn (text, thoughts, a tool call, a plan, a title); approvals (Allow with remember, Deny marks declined, auto-allowed by mode); interrupt; one Turn at a time and no steer; not signed in; resume by `session/load` (replay dropped) and by `session/resume`; Model and effort via config options and `listModels`; permission mode → session mode; a form elicitation asked, answered and withdrawn; an image inline or linked by `promptCapabilities.image`; one shared process, a crash, and a new process after it; terminal handoff; close.
 - `constellation.slow.test.ts`: a worker's bridge entry in `session/new` and on resume for an agent with no `mcpCapabilities`; the fake agent starts the entry as a real `polaris mcp-bridge` process, lists the tools and calls `progress` through it to the real loopback endpoint; the spawn spec carries no token or URL, the file is 0600 and goes with the session.
@@ -152,6 +178,8 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 - `bridgeFiles.test.ts`, `../../cli/mcpBridge.test.ts`, `elicitation.test.ts`: the files' lifetime and sweep; the relay's answers, cancellation and errors; forms as questions and decisions as content.
 - `antigravity.test.ts`: frames recorded from the real `agy acp` 1.5.21 (`testing/fixtures/antigravity-turn.jsonl`: one supervised Turn with a file write, a command and two calls on a stdio `polaris` server; paths rewritten to `/repo`, user skills dropped from the command list): mode mapping, Models and effort, `/browser` hidden, which requests Polaris answers per mode and its pre-approvals, and the Turn's items. Record a new one with `POLARIS_ACP_TRACE`.
 - `antigravity.slow.test.ts`: a real agy Turn in full access with a worker's tools: `auto` mode and the effort set by config option, every request agy still sends allowed by Polaris, and `progress` through the real bridge to the Constellation. Skips without `agy`.
+- `fx.test.ts`: replay the recorded ask and auto frames through the translator and permission helpers.
+- `fx.slow.test.ts`: credential setup error and an opt-in signed-in Turn (`POLARIS_E2E_FX=1`).
 - `cursor.slow.test.ts`: Cursor CLI's captured `initialize` and session on the fake agent: modes per permission mode, supervised refused, Polaris tools pre-approved and others asked, Models.
 - `cursor.e2e.slow.test.ts`: one real Turn on the signed-in Cursor CLI (skipped where it's missing or signed out): a worker's `progress` through the real bridge, asked and recorded; `visualize` run unasked.
 - `e2e.test.ts`: one real tiny Turn against an installed Harness (its own sign-in and quota):

@@ -139,6 +139,7 @@ const merge = (
         locations: update.locations ?? previous.locations,
         rawInput: update.rawInput ?? previous.rawInput,
         rawOutput: update.rawOutput ?? previous.rawOutput,
+        _meta: update._meta ?? previous._meta,
       };
 
 export interface Translator {
@@ -146,6 +147,8 @@ export interface Translator {
   readonly update: (turnId: TurnId | null, update: P.SessionUpdate) => void;
   /** Records a tool call the agent asks permission for (it may not have been announced). */
   readonly toolCall: (turnId: TurnId, fields: P.ToolCallFields) => void;
+  /** Fields received through session/update for this tool call. */
+  readonly announcedToolCall: (id: string) => P.ToolCallFields | undefined;
   /** Marks a tool call the user declined. */
   readonly decline: (turnId: TurnId, toolCallId: string) => void;
   /** Completes whatever the Turn left open: its text and its plan. */
@@ -161,7 +164,11 @@ export const newTranslator = (
   let segments = 0;
   let errors = 0;
   let plan: ReadonlyArray<P.PlanEntry> | null = null;
-  const toolCalls = new Map<string, ToolCallState>();
+
+  const toolCalls = new Map<
+    string,
+    ToolCallState & { announcement: P.ToolCallFields | undefined }
+  >();
 
   const closeSegment = (turnId: TurnId) => {
     if (segment === null) return;
@@ -213,12 +220,13 @@ export const newTranslator = (
     );
   };
 
-  const applyToolCall = (turnId: TurnId, fields: P.ToolCallFields) => {
+  const applyToolCall = (turnId: TurnId, fields: P.ToolCallFields, announced: boolean) => {
     closeSegment(turnId);
     const previous = toolCalls.get(fields.toolCallId);
 
-    const state: ToolCallState = {
+    const state = {
       fields: merge(previous?.fields, fields),
+      announcement: announced ? merge(previous?.announcement, fields) : previous?.announcement,
       declined: previous?.declined ?? false,
     };
 
@@ -234,7 +242,7 @@ export const newTranslator = (
         return chunk(turnId, "reasoning", update.messageId ?? null, blockText(update.content));
       case "tool_call":
       case "tool_call_update":
-        return applyToolCall(turnId, update);
+        return applyToolCall(turnId, update, true);
       case "plan":
         plan = update.entries;
 
@@ -280,8 +288,9 @@ export const newTranslator = (
       }
     },
     toolCall: (turnId, fields) => {
-      if (!toolCalls.has(fields.toolCallId)) applyToolCall(turnId, fields);
+      if (!toolCalls.has(fields.toolCallId)) applyToolCall(turnId, fields, false);
     },
+    announcedToolCall: (id) => toolCalls.get(id)?.announcement,
     decline: (turnId, toolCallId) => {
       const state = toolCalls.get(toolCallId);
 

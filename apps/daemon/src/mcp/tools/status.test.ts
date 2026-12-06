@@ -17,6 +17,7 @@ const tools = () => {
 
 interface StatusInput {
   readonly json?: boolean;
+  readonly graph?: boolean;
   readonly task?: string;
   readonly openOnly?: boolean;
 }
@@ -46,10 +47,20 @@ test("status passes task and openOnly through to the outline", async () => {
 });
 
 test("status JSON keeps only each Task's latest Attempt", async () => {
-  const { constellation } = graphJson(await status({ json: true }));
+  const { constellation } = graphJson(await status({ json: true, graph: true }));
 
   expect(constellation.attempts.map((a) => a.id)).toEqual(["a1", "b1", "p1"]);
-  expect(graphJson(await status({ json: true, task: "B" })).constellation.tasks).toEqual([
-    expect.objectContaining({ id: "B" }),
-  ]);
+  expect(
+    graphJson(await status({ json: true, graph: true, task: "B" })).constellation.tasks
+  ).toEqual([expect.objectContaining({ id: "B" })]);
+});
+
+test("status JSON leaves the graph out unless graph: true asks for it", async () => {
+  const line = (await status({ json: true })).split("\n").find((l) => l.startsWith("{"))!;
+
+  const keys = Object.keys(
+    Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(line)
+  );
+
+  expect(keys).toEqual(["tasks", "proposals"]);
 });

@@ -154,24 +154,44 @@ export const Question = Schema.Struct({
   blocking: opt(Schema.Boolean),
 });
 
-export const AskInput = Schema.Struct({ question: opt(Question) });
+/** `ask`, flat as Daemons since ENG-1234 send it, or nested in `question` as older ones did. */
+export const AskInput = Schema.Union([Schema.Struct({ question: Question }), Question]);
 
-export const ClaimInput = Schema.Struct({
-  claim: opt(
-    Schema.Struct({
-      branch: opt(Str),
-      head: opt(Str),
-      commits: List(Str),
-      receipts: List(Receipt),
-      notDone: List(Str),
-      followups: List(Str),
-      questions: List(Question),
-      outsideArea: List(Schema.Struct({ path: opt(Str), reason: opt(Str) })),
-      decisions: List(Str),
-      summary: opt(Str),
-    })
-  ),
+/** A flat `claim` receipt: `{ label, text }` is reported; a command or item reference is checked. */
+const FlatReceipt = Schema.Struct({
+  label: opt(Str),
+  text: opt(Str),
+  exitCode: opt(Schema.NullOr(Schema.Number)),
 });
+
+const claimBody = <R extends Schema.Top>(receipt: R) =>
+  Schema.Struct({
+    branch: opt(Str),
+    head: opt(Str),
+    commits: List(Str),
+    receipts: List(receipt),
+    notDone: List(Str),
+    followups: List(Str),
+    questions: List(Question),
+    outsideArea: List(Schema.Struct({ path: opt(Str), reason: opt(Str) })),
+    decisions: List(Str),
+    summary: opt(Str),
+  });
+
+/** `claim`, flat as Daemons since ENG-1143 send it, or nested in `claim` as older ones did. */
+export const ClaimInput = Schema.Union([
+  Schema.Struct({ claim: claimBody(Receipt) }),
+  claimBody(FlatReceipt),
+]);
+
+/** A flat receipt as the tagged one the checks list reads. */
+export const taggedReceipt = ({
+  text,
+  ...receipt
+}: typeof FlatReceipt.Type): typeof Receipt.Type =>
+  text === undefined
+    ? Receipt.cases.Verified.make(receipt.label === undefined ? {} : { label: receipt.label })
+    : Receipt.cases.Reported.make(receipt);
 
 export const ProposeInput = Schema.Struct({ task: opt(TaskDef) });
 
@@ -181,7 +201,7 @@ export const decodeInput = <S extends Schema.Decoder<object>>(
   item: ToolCallItem
 ): S["Type"] => Option.getOrElse(Schema.decodeUnknownOption(schema)(item.input), () => ({}));
 
-/** `sessions`: list by default; start, send and stop act on a session (`mcp/sessions/control.ts`). */
+/** `session_control` (and older `sessions` calls): start, send and stop act on a session. */
 export const SessionsActInput = Schema.Struct({
   verb: opt(Str),
   sessionId: opt(Str),
@@ -241,3 +261,9 @@ export const ProfileInput = Schema.Struct({
 });
 
 export const ImportInput = Schema.Struct({ path: opt(Str) });
+
+/** `sweep_start {importPath}` imports a report (ENG-1237; was `vulnerabilities_import {path}`). */
+export const SweepImportInput = Schema.Struct({ importPath: opt(Str) });
+
+/** `vulnerability_record {id, …}` updates one (ENG-1237; was `vulnerability_update`). */
+export const RecordUpdateInput = Schema.Struct({ id: opt(Str) });

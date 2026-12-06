@@ -1,6 +1,7 @@
 /**
  * Proves the shared runtime works on the engine running it: Effect 4, the protocol's frame codec
- * and Schemas, the client's Connection State machine and resumable feed, and the Markdown parser.
+ * and Schemas, the client's Connection State machine and resumable feed, the Markdown parser, and
+ * the relay handshake's ML-KEM-768 (ADR 0127).
  * The Hermes test runs this on the `hermes` VM; the app runs it at startup in development.
  */
 import {
@@ -22,6 +23,7 @@ import {
   SelfTraceBatch,
   type SelfTraceBatch as Batch,
 } from "@polaris/protocol";
+import { mlKem768 } from "@polaris/protocol/relay/kem";
 import { Data, Effect, Option, Schema, Stream } from "effect";
 import { alignChange } from "../diff/align.ts";
 import { lineOf } from "../markdown/line.ts";
@@ -252,6 +254,29 @@ const selfTraceCheck = Effect.gen(function* () {
   );
 });
 
+const patternBytes = (length: number, start: number, step: number): Uint8Array =>
+  Uint8Array.from({ length }, (_, i) => (start + i * step) & 0xff);
+
+const hexOf = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** The handshake vector's `d ‖ z` and `m`; the secret is what Web Crypto also gives (hfs.test.ts). */
+const kemCheck = Effect.sync(() => {
+  const pair = mlKem768.keygen(patternBytes(64, 5, 13));
+  const sealed = mlKem768.encapsulate(pair.encapsulationKey, patternBytes(32, 6, 17));
+  const secret = "d97a0d19cf05e8488af947e949e57161667e2e8d9b2bad97d46f2664cba16223";
+
+  return expectEqual(
+    {
+      key: pair.encapsulationKey.byteLength,
+      ciphertext: sealed.ciphertext.byteLength,
+      sealed: hexOf(sealed.sharedSecret),
+      opened: hexOf(mlKem768.decapsulate(sealed.ciphertext, pair.decapsulationKey)),
+    },
+    { key: 1184, ciphertext: 1088, sealed: secret, opened: secret }
+  );
+});
+
 const CHECKS: ReadonlyArray<readonly [string, Effect.Effect<string | null, unknown>]> = [
   ["effect", effectCheck],
   ["frame codec", frameCheck],
@@ -260,6 +285,7 @@ const CHECKS: ReadonlyArray<readonly [string, Effect.Effect<string | null, unkno
   ["markdown", markdownCheck],
   ["diff", diffCheck],
   ["self-traces", selfTraceCheck],
+  ["ml-kem-768", kemCheck],
 ];
 
 const runOne = ([name, check]: (typeof CHECKS)[number]) =>

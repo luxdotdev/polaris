@@ -3,7 +3,8 @@ import { readGroup, writeGroup } from "../settings/index.ts";
  * Auto-archive (ENG-384): an hourly sweep archives Dormant sessions that have gone the Host's
  * `afterDays` without activity, through the same `ArchiveSession` dispatch as the user's.
  * Pinned sessions, Reviewer and walkthrough sessions, and sessions in an open Constellation stay,
- * as do sessions with a Turn still marked working, which Archive refuses.
+ * as do sessions with a Turn still marked working, which Archive refuses. Followers (`follow`) run
+ * on the same triggers and settings, each forked on its own: completed Constellations (ENG-1259).
  */
 import { join } from "node:path";
 import {
@@ -15,7 +16,7 @@ import {
   FileError,
   type SessionId,
 } from "@polaris/protocol";
-import { Clock, Context, Duration, Effect, Layer, Ref, Schedule, Semaphore } from "effect";
+import { Clock, Context, Duration, Effect, Layer, Ref, Schedule, Scope, Semaphore } from "effect";
 import { paths } from "../paths.ts";
 import { type ReadModel, type SessionRecord, workingTurn } from "../store/model.ts";
 import { Dispatcher } from "./dispatch.ts";
@@ -93,6 +94,9 @@ export const dueForArchive = (
     .toSorted((a, b) => Date.parse(a.session.updatedAt) - Date.parse(b.session.updatedAt));
 };
 
+/** A sibling sweep on the same settings and timer; `now` is the sweep's clock. */
+export type ArchiveFollower = (settings: AutoArchiveSettings, now: number) => Effect.Effect<void>;
+
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
   const { dispatch } = yield* Dispatcher;
@@ -100,6 +104,8 @@ const make = Effect.gen(function* () {
   const path = config.autoArchiveSettingsPath ?? join(paths().root, "auto-archive-settings.json");
   const current = yield* Ref.make(yield* loadSettings(path));
   const serial = yield* Semaphore.make(1);
+  /** Each follower and whether a run of it is in flight: one at a time, apart from sessions. */
+  const followers = new Map<ArchiveFollower, { running: boolean }>();
 
   /** Keyed by the session's last activity: a repeat replays the receipt, an Unarchive starts over. */
   const archive = (record: SessionRecord) =>
@@ -118,7 +124,7 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("auto-archive failed", cause))
     );
 
-  const sweep = serial.withPermits(1)(
+  const sessionSweep = serial.withPermits(1)(
     Effect.gen(function* () {
       const due = dueForArchive(
         yield* rt.store.model,
@@ -131,6 +137,34 @@ const make = Effect.gen(function* () {
       if (due.length > 0) yield* Effect.logInfo(`auto-archived ${due.length} dormant sessions`);
     })
   );
+
+  /** Forks a follower unless its last run is still going; a slow one never holds the session sweep. */
+  const runFollower = (follower: ArchiveFollower) =>
+    Effect.gen(function* () {
+      const state = followers.get(follower);
+
+      if (state === undefined || state.running) return;
+      state.running = true;
+      const settings = yield* Ref.get(current);
+      const now = yield* Clock.currentTimeMillis;
+      yield* follower(settings, now).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("auto-archive follower failed", cause)),
+        Effect.ensuring(Effect.sync(() => (state.running = false))),
+        Effect.forkIn(rt.engineScope)
+      );
+    });
+
+  const sweep = Effect.gen(function* () {
+    for (const follower of followers.keys()) yield* runFollower(follower);
+    yield* sessionSweep;
+  });
+
+  const follow = (follower: ArchiveFollower) =>
+    Effect.gen(function* () {
+      followers.set(follower, { running: false });
+      yield* Effect.addFinalizer(() => Effect.sync(() => followers.delete(follower)));
+      yield* runFollower(follower);
+    });
 
   const interval = config.autoArchiveSweepInterval;
 
@@ -150,7 +184,7 @@ const make = Effect.gen(function* () {
       yield* Effect.forkIn(sweep, rt.engineScope);
     });
 
-  return AutoArchive.of({ start, settings: Ref.get(current), setSettings });
+  return AutoArchive.of({ start, settings: Ref.get(current), setSettings, follow });
 });
 
 export class AutoArchive extends Context.Service<
@@ -161,6 +195,8 @@ export class AutoArchive extends Context.Service<
     readonly settings: Effect.Effect<AutoArchiveSettings>;
     /** Saves the settings on the Host and sweeps with them at once. */
     readonly setSettings: (settings: AutoArchiveSettings) => Effect.Effect<void, FileError>;
+    /** Runs `follower` in every sweep while the caller's scope lives, starting with one now. */
+    readonly follow: (follower: ArchiveFollower) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("polaris/daemon/engine/AutoArchive") {
   static readonly layer = Layer.effect(AutoArchive, make);

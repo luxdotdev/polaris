@@ -2,7 +2,7 @@
  * `wait_for_command`: holds the tool call until a session's background commands are done,
  * woken by the session's own commits. No timer runs outside a call.
  */
-import type { BackgroundTask, SessionId, TurnItem } from "@polaris/protocol";
+import { BackgroundTask, type SessionId, type TurnItem } from "@polaris/protocol";
 import { Data, Effect, Option, Predicate, Stream } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
@@ -22,8 +22,11 @@ export type WaitOutcome = Data.TaggedEnum<{
   /** Nothing to wait for: no background command, or not the one named. */
   Idle: { readonly task: string | null };
   Finished: { readonly finished: ReadonlyArray<Finished> };
-  /** The time ran out first. */
-  Running: { readonly running: ReadonlyArray<BackgroundTask> };
+  /** The time ran out first; `finished` holds the watched ones that ended during the wait. */
+  Running: {
+    readonly running: ReadonlyArray<BackgroundTask>;
+    readonly finished: ReadonlyArray<Finished>;
+  };
 }>;
 
 export const WaitOutcome = Data.taggedEnum<WaitOutcome>();
@@ -54,10 +57,40 @@ const commandItems = Effect.fnUntraced(function* (
       .flat()
       .filter(
         (item): item is CommandExecution =>
-          Predicate.isTagged(item, "CommandExecution") && ids.has(item.id)
+          Predicate.isTagged(item, "CommandExecution") &&
+          (ids.has(item.id) || ids.has(item.backgroundTaskId ?? ""))
       )
-      .map((item) => [item.id, item])
+      .flatMap((item) => [
+        [item.id, item] as const,
+        ...(item.backgroundTaskId == null ? [] : [[item.backgroundTaskId, item] as const]),
+      ])
   );
+});
+
+const itemsFor = (store: EventStore["Service"], sessionId: SessionId, ids: ReadonlySet<string>) =>
+  commandItems(store, sessionId, ids).pipe(
+    Effect.option,
+    Effect.map(Option.getOrElse(() => new Map<string, CommandExecution>()))
+  );
+
+/** A named command that no longer runs, answered from its recorded item when it has one. */
+const alreadyFinished = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  sessionId: SessionId,
+  task: string
+) {
+  const command = (yield* itemsFor(store, sessionId, new Set([task]))).get(task);
+
+  if (command === undefined || command.status === "running") return WaitOutcome.Idle({ task });
+
+  return WaitOutcome.Finished({
+    finished: [
+      {
+        task: new BackgroundTask({ id: task, kind: "command", description: command.command }),
+        command,
+      },
+    ],
+  });
 });
 
 export const waitForCommand = (
@@ -83,7 +116,10 @@ export const waitForCommand = (
         (task) => options.task === null || task.id === options.task
       );
 
-      if (watched.length === 0) return WaitOutcome.Idle({ task: options.task });
+      if (watched.length === 0)
+        return options.task === null
+          ? WaitOutcome.Idle({ task: null })
+          : yield* alreadyFinished(store, sessionId, options.task);
 
       const remaining = (model: ReadModel) => {
         const live = new Set(commandsOf(model, sessionId).map((task) => task.id));
@@ -99,16 +135,13 @@ export const waitForCommand = (
       );
 
       const running = remaining(yield* store.model);
+      const live = new Set(running.map((task) => task.id));
+      const ended = watched.filter((task) => !live.has(task.id));
+      const items = yield* itemsFor(store, sessionId, new Set(ended.map((task) => task.id)));
+      const finished = ended.map((task) => ({ task, command: items.get(task.id) ?? null }));
 
-      if (running.length > 0) return WaitOutcome.Running({ running });
-
-      const items = yield* commandItems(store, sessionId, new Set(watched.map((t) => t.id))).pipe(
-        Effect.option,
-        Effect.map(Option.getOrElse(() => new Map<string, CommandExecution>()))
-      );
-
-      return WaitOutcome.Finished({
-        finished: watched.map((task) => ({ task, command: items.get(task.id) ?? null })),
-      });
+      return running.length > 0
+        ? WaitOutcome.Running({ running, finished })
+        : WaitOutcome.Finished({ finished });
     })
   );

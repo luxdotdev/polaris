@@ -4,6 +4,7 @@ import {
   Claim,
   ConstellationEvent,
   ConstellationQuestion,
+  QuestionDraft,
   ReviewAction,
   SessionId,
   TurnId,
@@ -163,5 +164,64 @@ describe("open questions close when their Attempt settles (ENG-273)", () => {
     )!;
 
     expect(open(stopped)).toEqual([]);
+  });
+});
+
+describe("a question asked without an id (ENG-1234)", () => {
+  const draftAsk = (record: ConstellationRecord, text: string) => {
+    const attempt = record.graph.attempts[0]!;
+
+    return apply(
+      record,
+      C.WorkerAsk.make({
+        constellationId: CID,
+        attemptId: attempt.id,
+        question: QuestionDraft.make({ to: "lead", text, blocking: false }),
+      }),
+      ctx({ binding: { kind: "session", sessionId: attempt.sessionId } })
+    );
+  };
+
+  test("gets q1, then q2 after q1 was answered and left the open set", () => {
+    const first = draftAsk(dispatched(), "Which base?");
+    const attemptId = first.graph.attempts[0]!.id;
+
+    expect(first.graph.openQuestions.map((q) => q.question.id)).toEqual(["q1"]);
+
+    const answered = apply(
+      first,
+      C.Answer.make({
+        constellationId: CID,
+        action: AnswerAction.cases.Question.make({ attemptId, questionId: "q1", text: "main" }),
+      })
+    );
+
+    expect(answered.graph.openQuestions).toEqual([]);
+
+    const second = draftAsk(answered, "Which port?");
+
+    expect(second.graph.openQuestions.map((q) => [q.question.id, q.question.text])).toEqual([
+      ["q2", "Which port?"],
+    ]);
+  });
+
+  test("counts past an explicit q-id the Attempt used", () => {
+    const record = dispatched();
+    const attempt = record.graph.attempts[0]!;
+
+    const explicit = apply(
+      record,
+      C.WorkerAsk.make({
+        constellationId: CID,
+        attemptId: attempt.id,
+        question: ConstellationQuestion.make({ id: "q4", to: "lead", text: "A?", blocking: false }),
+      }),
+      ctx({ binding: { kind: "session", sessionId: attempt.sessionId } })
+    );
+
+    expect(draftAsk(explicit, "B?").graph.openQuestions.map((q) => q.question.id)).toEqual([
+      "q4",
+      "q5",
+    ]);
   });
 });

@@ -39,6 +39,7 @@ import { HostStateNote } from "../HostState.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../hooks.ts";
 import { useNow } from "../useNow.ts";
 import { Elsewhere } from "./Elsewhere.tsx";
+import { SidebarTop, WorkspaceHeader } from "./WorkspaceHeader.tsx";
 import { SharedWithYou } from "../../features/sharing/index.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
 import { commandShortcut } from "../../../shared/keymap.ts";
@@ -99,33 +100,9 @@ const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
   const { startNewSession } = useShellActions();
   const inbox = useInboxHeader();
 
-  const heading = (
-    <div className="flex min-w-0 flex-1 flex-col gap-0.5" data-testid="sidebar-heading">
-      <h1
-        className="text-heading text-text-strong truncate"
-        title={inbox === null ? title : undefined}
-      >
-        {inbox === null ? title : "Inbox"}
-      </h1>
-      <p
-        className="text-caption text-text-subtle tabular truncate"
-        title={inbox === null ? caption : undefined}
-      >
-        {inbox === null ? caption : inbox.caption}
-      </p>
-    </div>
-  );
-
-  return (
-    <div className="px-panel pt-panel flex flex-col gap-3 pb-2">
-      <div className="flex items-center gap-2">
-        {workspace === undefined || inbox !== null ? (
-          heading
-        ) : (
-          <WorkspaceChipMenu item={workspace} current>
-            {heading}
-          </WorkspaceChipMenu>
-        )}
+  const actions =
+    inbox?.dismissAll || canStart ? (
+      <>
         {inbox?.dismissAll ? (
           <Button
             variant="ghost"
@@ -145,10 +122,29 @@ const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
             onClick={startNewSession}
           />
         ) : null}
-      </div>
+      </>
+    ) : undefined;
+
+  return (
+    <SidebarTop className="pb-2">
+      <WorkspaceHeader
+        name={inbox === null ? title : "Inbox"}
+        caption={inbox === null ? caption : inbox.caption}
+        captionTitle={inbox === null ? caption : undefined}
+        actions={actions}
+        wrap={
+          workspace === undefined || inbox !== null
+            ? undefined
+            : (heading) => (
+                <WorkspaceChipMenu item={workspace} current>
+                  {heading}
+                </WorkspaceChipMenu>
+              )
+        }
+      />
       {host === undefined ? null : <HostStateNote host={host} />}
       <ViewSwitch />
-    </div>
+    </SidebarTop>
   );
 };
 
@@ -478,13 +474,16 @@ interface FrameProps {
 }
 
 const SidebarFrame = ({ header, footer, children }: FrameProps) => (
-  <aside aria-label="Sessions" className="flex w-[288px] shrink-0 flex-col pt-2 pr-1 pl-2">
+  <aside aria-label="Sessions" className="flex w-[288px] shrink-0 flex-col">
+    {/* The header sits where every view's does (ENG-1246); the rows keep their inset. */}
     {header}
     {/* The list fades out above the horizon, so no legible row sits on its moon or stars. */}
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-128px),transparent_calc(100%-72px))] pb-32">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-128px),transparent_calc(100%-72px))] pr-1 pb-32 pl-2">
       {children}
     </div>
-    <Footer caption={footer} />
+    <div className="pr-1 pl-2">
+      <Footer caption={footer} />
+    </div>
   </aside>
 );
 

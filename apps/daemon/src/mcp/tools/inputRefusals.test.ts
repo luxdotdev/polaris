@@ -59,9 +59,9 @@ test.each([
     case: "a missing field names the field and its shape",
     binding: leadBinding,
     tool: "review",
-    // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- An Accept without receipts, to test its refusal.
-    input: { ...sendBack, action: { _tag: "Accept", mergedHead: "abc" } },
-    says: ["action.receipts is missing", "an array"],
+    // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- A Stop without its reason, to test its refusal.
+    input: { ...sendBack, action: { _tag: "Stop" } },
+    says: ["action.reason is missing", "a string"],
   },
   {
     case: "an array item names its index",

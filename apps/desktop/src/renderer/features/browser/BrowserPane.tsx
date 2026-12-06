@@ -10,7 +10,6 @@ import {
   CodeIcon,
   cn,
   CursorIcon,
-  EmptyState,
   GlobeIcon,
   type Harness,
   harnessHue,
@@ -18,7 +17,6 @@ import {
   IconButton,
   LockIcon,
   PickElementIcon,
-  PixelSparkleIcon,
   PlusIcon,
   ReloadIcon,
   ServerIcon,
@@ -32,6 +30,7 @@ import { displayUrl, tabLabel } from "./model.ts";
 import { attachPick } from "./pick.ts";
 import { useBrowserPlacement, useOverlayOpen } from "./placement.ts";
 import { useBrowserUi } from "./state.ts";
+import { OutputEmpty } from "../../shell/OutputEmpty.tsx";
 
 export interface BrowserPaneProps {
   readonly hostKey: string;
@@ -415,13 +414,11 @@ export const BrowserPane = (props: BrowserPaneProps) => {
       {pick.on ? <Picking onCancel={pick.cancel} /> : null}
       <div ref={area} className="border-hairline relative min-h-0 flex-1 border-t">
         {active === null && tabs.ready ? (
-          <div className="grid h-full place-items-center pb-20" data-testid="browser-empty">
-            <EmptyState
-              icon={<PixelSparkleIcon size={24} className="text-text-strong" />}
-              title="Open a host address, like localhost:3000"
-              fact={`Host addresses load from ${hostLabel}; other URLs from this Mac.`}
-            />
-          </div>
+          <OutputEmpty
+            testId="browser-empty"
+            title="Open a host address, like localhost:3000"
+            fact={`Host addresses load from ${hostLabel}; other URLs from this Mac.`}
+          />
         ) : null}
       </div>
     </div>

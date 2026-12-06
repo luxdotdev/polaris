@@ -29,8 +29,14 @@ export const effortOption = (options: ReadonlyArray<P.ConfigOption>) =>
  * The Models a session offers. ACP gives the effort choices of the current
  * Model only, so every Model lists those.
  */
-export const toModels = (options: ReadonlyArray<P.ConfigOption>): ReadonlyArray<Model> => {
-  const model = modelOption(options);
+export const toModels = (
+  options: ReadonlyArray<P.ConfigOption>,
+  modelOptionId?: string
+): ReadonlyArray<Model> => {
+  const model =
+    modelOptionId === undefined
+      ? modelOption(options)
+      : options.find((option) => option.id === modelOptionId && option.type === "select");
 
   if (model === undefined) return [];
   const effort = effortOption(options);

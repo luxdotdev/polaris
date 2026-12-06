@@ -16,9 +16,9 @@ import {
   type TurnId,
   Worktree,
 } from "@polaris/protocol";
-import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
-import { type HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
+import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import { ApprovalPolicy, type ServiceError } from "../services.ts";
 import {
   ConstellationHarness,
@@ -44,7 +44,12 @@ import {
   type Progress,
   type SignalResult,
 } from "./runtime.ts";
-import { deferredUserTurns, queuedTurnToRun, refuseUserTurn } from "./supervisor.turns.ts";
+import {
+  deferredUserTurns,
+  queuedTurnToRun,
+  refuseUserTurn,
+  turnDelivery,
+} from "./supervisor.turns.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
@@ -124,7 +129,7 @@ const make = (
       return true;
     });
 
-  const openHarness = (sessionId: SessionId) =>
+  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery) =>
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
@@ -143,12 +148,16 @@ const make = (
       if (refusal !== null) return yield* refusal;
 
       const readOnly = inspector || (Option.isSome(policy) && policy.value.readOnly(sessionId));
-      const supportsConstellations = driver.capabilities.constellations === true;
 
       // Read-only drops the Polaris tools, but for an Inspector: its verdict server stays.
       const attachment = yield* attachments.open(
         sessionId,
-        (readOnly && !inspector) || !supportsConstellations
+        readOnly && !inspector,
+        inspector || driver.capabilities.constellations === true
+          ? "all"
+          : driver.capabilities.constellationWorker === true
+            ? "worker"
+            : "plain"
       );
 
       const scope = yield* Scope.make();
@@ -163,6 +172,7 @@ const make = (
           effort: record.session.effort,
           serviceTier: record.session.serviceTier,
           resumeCursor: record.session.harnessCursor,
+          delivery,
           readOnly,
         })
         .pipe(
@@ -571,8 +581,16 @@ const make = (
               ? basePrompt
               : `${basePrompt}\n\n${coAuthors.coAuthorNote(trailers)}`;
 
+          const delivery = turnDelivery(rt, sessionId, turnId);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (rt.launchingArgvMode.get(sessionId)?.turnId === turnId)
+                rt.launchingArgvMode.delete(sessionId);
+            })
+          );
+
           const entry = yield* timedStart(
-            openHarness(sessionId),
+            openHarness(sessionId, delivery),
             session?.harness ?? "harness",
             rt.config.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
             shortHostName(),
@@ -604,18 +622,22 @@ const make = (
                 })
               )
             );
-          yield* entry.session.sendTurn(turnInput);
+          yield* entry.session.sendTurn(turnInput, delivery);
 
           return true;
         })
       ).pipe(
-        Effect.catch((error) =>
-          input.steerExisting === true
+        Effect.catch((error) => {
+          // Let the committed Stop's reactor settle the Turn with no Harness left to ask.
+          if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped)
+            return rt.stopHarness(input.sessionId).pipe(Effect.as(true));
+
+          return input.steerExisting === true
             ? (refusalReported ? Effect.void : refuseUserTurn(rt, input, error.message)).pipe(
                 Effect.as(true)
               )
-            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true))
-        )
+            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true));
+        })
       );
     });
 

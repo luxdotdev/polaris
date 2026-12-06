@@ -52,7 +52,7 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
       });
 
     return WorkerPlacement.cases.New.make({
-      hostId: HostId.make(yield* resolve("host", input.host)),
+      hostId: HostId.make(yield* resolve("host", input.host ?? "local")),
       selection: yield* selection(input.selection),
       base: input.base,
       worktree: input.worktree,
@@ -104,5 +104,33 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
       })
     );
 
-  return { attempt, selection, worker };
+  /** The Attempt as the graph holds it now (its Claim and session), with the graph's revision. */
+  const attemptRecord = (id: AttemptId) =>
+    commands.status(caller, binding.constellationId, true).pipe(
+      Effect.flatMap((current) => {
+        const found = current.constellation?.attempts.find((item) => item.id === id);
+
+        return found === undefined
+          ? Effect.fail(
+              rejection(
+                "E-REFERENCE",
+                `Attempt ${id} is not in this Constellation`,
+                "Use a short Task id from status."
+              )
+            )
+          : Effect.succeed({ attempt: found, graphRevision: current.revision });
+      })
+    );
+
+  /** Every Attempt id the graph holds now, to tell which ones a command starts. */
+  const attemptIds = commands
+    .status(caller, binding.constellationId, true)
+    .pipe(
+      Effect.map(
+        (current): ReadonlySet<AttemptId> =>
+          new Set(current.constellation?.attempts.map((item) => item.id) ?? [])
+      )
+    );
+
+  return { attempt, attemptIds, attemptRecord, selection, worker };
 };

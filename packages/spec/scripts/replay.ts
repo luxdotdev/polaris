@@ -21,7 +21,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Match, Schema } from "effect";
+import { Match, Predicate, Schema } from "effect";
 
 const TEvent = Schema.Struct({
   seq: Schema.Number,
@@ -190,6 +190,20 @@ const specCommand = (
     Match.orElse(() => null)
   );
 
+/** The core model represents the Stop in this command block and abstracts out its mode change. */
+const tighteningStop = (
+  block: ReadonlyArray<TEvent>,
+  session: string,
+  turnId: string | undefined
+) =>
+  block[0]?.tag === "SessionPermissionModeChanged" &&
+  block[0].session === session &&
+  block[1]?.tag === "InterruptRequested" &&
+  block[1].session === session &&
+  turnId !== undefined &&
+  block[1].turnId === turnId &&
+  block.length === 2;
+
 /** The Turn ends a Harness reports: completed goes Idle, failed goes Failed. */
 const ENDS = new Set(["completed", "failed"]);
 
@@ -212,6 +226,8 @@ const INTERRUPTED_ENDS = [
   { report: "HTurnLimited", state: "limited", reason: null },
   // The Harness ended the Turn it was asked to stop.
   { report: "HTurnInterrupted", state: "idle", reason: null },
+  // Stop cancelled a pending reconnect before the Harness could run the Turn.
+  { report: "HStopUnattended", state: "dormant", reason: null },
   // The grace ran out: the Daemon ended it and closes the Harness.
   { report: "HStopExpired", state: "dormant", reason: INTERRUPT_UNCONFIRMED },
   // A forced Stop restarted the server under a Turn that didn't stop.
@@ -230,17 +246,22 @@ const interruptedEndAt = (log: ReadonlyArray<TEvent>, j: number): InterruptedEnd
   while (k < log.length && log[k]!.session === e.session && DROPPED.has(log[k]!.tag)) k++;
   const next = log[k];
 
-  if (next === undefined || next.commandId !== null || next.tag !== "SessionStateChanged")
+  if (
+    next === undefined ||
+    next.session !== e.session ||
+    next.commandId !== null ||
+    next.tag !== "SessionStateChanged"
+  )
     return null;
 
   return (
     INTERRUPTED_ENDS.find(
-      (end) => end.state === next.state && (end.reason === null || end.reason === next.reason)
+      (end) => end.state === next.state && (end.state !== "dormant" || end.reason === next.reason)
     ) ?? null
   );
 };
 
-/** A Turn's end the Harness or a Stop's expiry caused (not a restart's or a Client's). */
+/** A Turn's end the Harness or the Stop reactor caused (not a restart's or a Client's). */
 const harnessEndAt = (log: ReadonlyArray<TEvent>, j: number): boolean =>
   log[j]!.commandId === null &&
   log[j]!.tag === "TurnEnded" &&
@@ -252,6 +273,8 @@ const REACTS = new Set(["SendTurn", "Continue", "Retry", "ArchiveSession"]);
 class Replayer {
   private readonly state = new Map<string, string>();
   private readonly turns = new Map<string, Set<string>>();
+  private readonly activeTurns = new Map<string, string>();
+  private readonly stopAsked = new Map<string, string>();
   private readonly requests = new Map<string, string>();
   private readonly units: Array<Unit> = [];
   private readonly recoveryOf: Map<number, number>;
@@ -285,6 +308,8 @@ class Replayer {
 
     switch (e.tag) {
       case "TurnStarted": {
+        this.stopAsked.delete(s);
+        this.activeTurns.set(s, e.turnId!);
         const continued = this.startTurn(s, e.turnId!);
 
         return out(
@@ -295,8 +320,13 @@ class Replayer {
       }
 
       case "TurnEnded":
+        this.stopAsked.delete(s);
+        this.activeTurns.delete(s);
+
         return out(`TurnEnded(${q(e.status!)})`);
       case "InterruptRequested":
+        if (e.turnId !== undefined) this.stopAsked.set(s, e.turnId);
+
         return out("InterruptRequested");
       case "InterruptUnconfirmed":
         return out("InterruptUnconfirmed");
@@ -393,6 +423,7 @@ class Replayer {
       return;
     }
 
+    const active = e.session === null ? undefined : this.activeTurns.get(e.session);
     const events = this.mapAll(block, id);
 
     if (events.length === 0) return; // RenameSession, PinSession, RegisterWorkspace: nothing the spec models
@@ -400,7 +431,11 @@ class Replayer {
 
     if (sent === undefined) throw new Error(`seq ${e.seq}: unknown command ${id}`);
     const s = "sessionId" in sent.command ? (sent.command.sessionId ?? HOST) : HOST;
-    const command = specCommand(sent.command, s, (turnId) => this.turnNumber(s, turnId));
+
+    const command =
+      Predicate.isTagged(sent.command, "SetPermissionMode") && tighteningStop(block, s, active)
+        ? `Interrupt(${q(s)})`
+        : specCommand(sent.command, s, (turnId) => this.turnNumber(s, turnId));
 
     if (command === null) throw new Error(`seq ${e.seq}: no spec command for ${sent.command._tag}`);
     this.units.push({
@@ -541,6 +576,9 @@ class Replayer {
 
     if (closing === null || report === undefined)
       throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
+
+    if (report === "HStopUnattended") this.requireStopForActiveTurn(s, ended);
+
     // The expiry's `stopHarness` runs once its events are committed.
     this.harness(
       s,
@@ -548,6 +586,15 @@ class Replayer {
       [...events, closing],
       report === "HStopExpired" || report === "HStopForced"
     );
+  }
+
+  private requireStopForActiveTurn(s: string, ended: TEvent) {
+    const active = this.activeTurns.get(s);
+
+    if (active === undefined || ended.turnId !== active || this.stopAsked.get(s) !== active)
+      throw new Error(
+        `seq ${ended.seq}: an unattended Stop in ${s} needs a recorded InterruptRequested for its active Turn`
+      );
   }
 
   /** The next Daemon event of session `s` if `pred` holds for it, skipping dropped ones. */

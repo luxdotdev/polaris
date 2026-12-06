@@ -1,4 +1,4 @@
-import { SessionControlInput } from "../sessions/control.ts";
+import { AgentControlInput, AgentStartInput } from "../sessions/control.ts";
 import {
   compactCommandTool,
   type CommandRejected,
@@ -9,7 +9,7 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 /** Every binding's history tools: `sessions`, `search_history`, `read_history` and `origins`. */
-import { Effect, Match, Schema } from "effect";
+import { Effect, Match, Schema, Struct } from "effect";
 import type { StartRefusal } from "../sessions/placement.ts";
 import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
@@ -66,7 +66,6 @@ const answer = (caller: SessionId, next: string) => (outcome: HistoryOutcome) =>
   });
 
 const ListInput = Schema.Struct({
-  verb: Schema.optionalKey(Schema.Literal("list")),
   scope: Schema.optionalKey(
     Schema.Literals(["workspace", "host"]).annotate({
       description: "Sessions in your Workspace (default) or on the whole Host.",
@@ -78,12 +77,10 @@ const ListInput = Schema.Struct({
   limit: Schema.optionalKey(Limit(50)),
 });
 
-const SessionInput = Schema.Union([ListInput, SessionControlInput]);
-
 const ACTION_FIX = {
   start: "Change what the reason names and start again.",
   send: "If it is working, wait for its Turn to end (read_history shows it) and send again, or stop it first.",
-  stop: "Call sessions with verb list to check the session's state.",
+  stop: "Call sessions to check the session's state.",
 } as const;
 
 /** A refused start, send or stop as a finding that says what failed and what to do. */
@@ -95,7 +92,7 @@ const actionRefusal = (
     Match.tag("StartRefusal", ({ field, problem, expected }) =>
       rejection(
         "E-INPUT",
-        `Invalid input for sessions: ${field} ${problem}.`,
+        `Invalid input for session_control: ${field} ${problem}.`,
         `Send ${field} as ${expected}.`
       )
     ),
@@ -105,7 +102,7 @@ const actionRefusal = (
         `No ${what} "${id}" on this Host`,
         what === "workspace"
           ? "Leave workspaceId out to use yours, or give cwd: a directory in the Workspace."
-          : "Call sessions with verb list to find its id."
+          : "Call sessions to find its id."
       )
     ),
     Match.tag("NotGranted", ({ what, needed, reason }) =>
@@ -121,71 +118,50 @@ const actionRefusal = (
     Match.exhaustive
   );
 
-const DESCRIBE_SESSIONS =
-  "List/start/send/stop agent sessions on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Start where: cwd (a directory in a Workspace or one of its Worktrees: the session runs in that Worktree), placement (NewWorktree, or ExistingWorktree by path), workspaceId (an id or name). The result says where it runs. Grant Approvals and the Starter budget apply.";
+const SESSION_REFERENCE =
+  "A session is named by its id, a unique prefix of at least 6 characters of the part after session_ or ses_, or its exact title.";
 
-const sessionCommands = defineCommands(DaemonRpcs)
-  .filter((command) =>
-    ["session.list", "session.start", "session.send", "session.stop"].includes(command.name)
-  )
-  .map((command) => {
-    if (command.name === "session.list") return { ...command, payloadSchema: ListInput };
+const DESCRIBE_SESSIONS = `List agent sessions on this Host, newest first: id, title, Harness, Session State, Turns. Read one with read_history; start, message or stop one with session_control. ${SESSION_REFERENCE}`;
 
-    return command.name === "session.start"
-      ? { ...command, generated: [...(command.generated ?? []), "workspaceId", "harness"] }
-      : command;
-  });
+const DESCRIBE_CONTROL =
+  "Start, send to or stop an agent session on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Start where: cwd (a directory in a Workspace or one of its Worktrees: the session runs in that Worktree), placement (NewWorktree, or ExistingWorktree by path), workspaceId (an id or name). The result says where it runs and what to call next. send and stop take the session's full id (sessions lists them). Grant Approvals and the Starter budget apply.";
 
-const compactSessions = compactCommandTool("sessions", DESCRIBE_SESSIONS, sessionCommands);
+const controlCommands = defineCommands(DaemonRpcs)
+  .filter((command) => ["session.start", "session.send", "session.stop"].includes(command.name))
+  .map((command) =>
+    command.name === "session.start"
+      ? {
+          ...command,
+          payloadSchema: Schema.Struct(Struct.omit(AgentStartInput.fields, ["verb"])),
+        }
+      : command
+  );
 
-const ACTING_VERBS = new Set<unknown>(["start", "send", "stop"]);
+const compactControl = compactCommandTool("session_control", DESCRIBE_CONTROL, controlCommands);
 
 const requestIdProperty = Schema.toJsonSchemaDocument(RequestId).schema;
 
-/** start, send and stop take `requestId`; the flat SDK projection does too. */
-const withActionRequestId = (tool: typeof compactSessions) => ({
+/** Every verb acts, so each takes `requestId`; the flat SDK projection does too. */
+const withActionRequestId = (tool: typeof compactControl) => ({
   ...tool,
   inputSchema: {
     ...tool.inputSchema,
-    oneOf: tool.inputSchema.oneOf.map((alternative) =>
-      ACTING_VERBS.has(alternative.properties.verb?.const)
-        ? {
-            ...alternative,
-            properties: { ...alternative.properties, requestId: requestIdProperty },
-          }
-        : alternative
-    ),
+    oneOf: tool.inputSchema.oneOf.map((alternative) => ({
+      ...alternative,
+      properties: { ...alternative.properties, requestId: requestIdProperty },
+    })),
   },
   sdkInputSchema: withRequestId(tool.sdkInputSchema),
 });
 
-export const sessionsTool = (
-  caller: SessionId,
-  sessions: SessionTools,
-  ids: Idempotency = idempotency()
-): BoundTool => ({
-  ...withActionRequestId(compactSessions),
-  call: sessionTool(
+/** Read-only: finding a session to read costs no approval (ENG-1237, M17). */
+export const sessionsTool = (caller: SessionId, sessions: SessionTools): BoundTool =>
+  sessionTool(
     "sessions",
     DESCRIBE_SESSIONS,
-    SessionInput,
-    (input) => {
-      if (Schema.is(SessionControlInput)(input)) {
-        const control = sessions.control;
-
-        if (control === undefined)
-          return Effect.fail(
-            rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
-          );
-
-        return CallCommandId.pipe(
-          Effect.flatMap((id) => control(caller, input, id ?? undefined)),
-          Effect.map((body) => text([body])),
-          Effect.mapError((error) => actionRefusal(input.verb, error))
-        );
-      }
-
-      return sessions
+    ListInput,
+    (input) =>
+      sessions
         .listSessions(caller, {
           scope: input.scope ?? "workspace",
           query: input.query ?? null,
@@ -194,9 +170,39 @@ export const sessionsTool = (
         .pipe(
           Effect.mapError(() => readFailed),
           Effect.flatMap(
-            answer(caller, "Search one with search_history, or read it with read_history.")
+            answer(
+              caller,
+              "Search one with search_history, read it with read_history, or act on it with session_control."
+            )
           )
+        ),
+    { annotations: READ_ONLY }
+  );
+
+/** start, send and stop: each commits under the call's id, so a retry never acts twice. */
+export const sessionControlTool = (
+  caller: SessionId,
+  sessions: SessionTools,
+  ids: Idempotency = idempotency()
+): BoundTool => ({
+  ...withActionRequestId(compactControl),
+  call: sessionTool(
+    "session_control",
+    DESCRIBE_CONTROL,
+    AgentControlInput,
+    (input) => {
+      const control = sessions.control;
+
+      if (control === undefined)
+        return Effect.fail(
+          rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
         );
+
+      return CallCommandId.pipe(
+        Effect.flatMap((id) => control(caller, input, id ?? undefined)),
+        Effect.map((body) => text([body])),
+        Effect.mapError((error) => actionRefusal(input.verb, error))
+      );
     },
     { mutates: { sessionId: caller, ids } }
   ).call,
@@ -280,7 +286,8 @@ export const historyTools = (
   sessions: SessionTools,
   ids: Idempotency = idempotency()
 ) => [
-  sessionsTool(caller, sessions, ids),
+  sessionsTool(caller, sessions),
+  sessionControlTool(caller, sessions, ids),
   searchHistoryTool(caller, sessions),
   readHistoryTool(caller, sessions),
   originsTool(caller, sessions),

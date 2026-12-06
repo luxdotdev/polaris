@@ -333,7 +333,11 @@ const reviewMetadata = (
       d.ctx.binding.kind !== "session" ||
       d.ctx.binding.sessionId !== d.record.graph.leadSessionId
     )
-      d.reject("E-AUTHORITY", "Only the current Lead can hand up a Claim", "Use the Lead binding.");
+      d.reject(
+        "E-AUTHORITY",
+        "Only the current Lead can hand up a Claim",
+        "Only the Lead hands up a Claim; ask the Lead to."
+      );
     else if (attempt.handedUpAt === null)
       d.emit(
         ConstellationEvent.cases.ClaimHandedUp.make({
@@ -450,7 +454,7 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
     d.reject(
       "E-MERGED-HEAD",
       `Merged head ${mergedHead} differs from claimed head ${attempt.claim.head}`,
-      `Accept with mergedHead ${attempt.claim.head} (or an unambiguous prefix of it), the claimed head; the Daemon merges it.`
+      `Omit mergedHead to accept the claimed head ${attempt.claim.head}; the Daemon merges it.`
     );
   else {
     const task = d.record.graph.tasks.find((t) => t.id === attempt.taskId);

@@ -291,7 +291,7 @@ export const statusOutline = (
 
   for (const { attemptId, question } of graph.openQuestions.filter((q) => inScope(q.attemptId)))
     lines.push(
-      `Question ${oneLine(question.id)} · ${attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}: ${oneLine(question.text)}`
+      `Question ${oneLine(question.id)} · ${graph.attempts.find((a) => a.id === attemptId)?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}: ${oneLine(question.text)}`
     );
 
   for (const [id, proposal] of [...record.proposals].filter(([, p]) => inScope(p.by))) {

@@ -1,19 +1,41 @@
-import { CheckReceipt, Claim, ToolCallReference } from "@polaris/protocol";
-import { Predicate, Schema } from "effect";
+import {
+  type Attempt,
+  CheckReceipt,
+  Claim,
+  type ConstellationRejected,
+  ToolCallReference,
+} from "@polaris/protocol";
+import { Effect, Predicate, Schema } from "effect";
+import type { SessionBinding } from "../binding.ts";
 import { describeInputError } from "../inputIssues.ts";
-import { rejection } from "./shared.ts";
+import { type ConstellationCommands, rejection } from "./shared.ts";
 
 const R = CheckReceipt.cases;
 
-/** A receipt for a command the Daemon recorded: its label and the item's four ids, side by side. */
-const VerifiedReceipt = Schema.Struct({
-  label: R.Verified.fields.label,
+const Label = R.Verified.fields.label.annotate({
+  description: "What the check proves, e.g. tests.",
+});
+
+/** A receipt for a command the Daemon recorded, by the four ids of its item. */
+export const VerifiedReceipt = Schema.Struct({
+  label: Label,
   ...ToolCallReference.fields,
 });
 
+/** A command you ran in this session, by its text: the newest finished run is the proof. */
+const CommandReceipt = Schema.Struct({
+  label: Label,
+  command: Schema.NonEmptyString.annotate({
+    description: "The command exactly as you ran it in this session.",
+  }),
+});
+
+/** A command item of this session, by its id. */
+const ItemReceipt = Schema.Struct({ label: Label, itemId: Schema.NonEmptyString });
+
 /** A receipt the worker reports in words. */
-const ReportedReceipt = Schema.Struct({
-  label: R.Reported.fields.label,
+export const ReportedReceipt = Schema.Struct({
+  label: Label,
   text: R.Reported.fields.text,
   command: R.Reported.fields.command,
   exitCode: R.Reported.fields.exitCode,
@@ -21,39 +43,126 @@ const ReportedReceipt = Schema.Struct({
 
 const F = Claim.fields;
 
-/** `claim`'s input: the Claim's fields at the top level and flat receipts, no nested objects to encode. */
+const none = <S extends Schema.Top>(field: S, description: string) =>
+  Schema.optionalKey(field.annotate({ description: `${description} Default [].` }));
+
+/**
+ * `claim`'s input: the Claim's fields at the top level and flat receipts. What the server knows
+ * (branch, commits) and the usually empty lists may be left out (ENG-1234).
+ */
 export const ClaimInput = Schema.Struct({
-  branch: F.branch,
+  branch: Schema.optionalKey(
+    F.branch.annotate({ description: "Your Attempt's branch; filled in when left out." })
+  ),
   head: F.head,
-  commits: F.commits,
-  receipts: Schema.Array(Schema.Union([VerifiedReceipt, ReportedReceipt])),
-  notDone: F.notDone,
-  followups: F.followups,
-  questions: F.questions,
-  outsideArea: F.outsideArea,
-  decisions: F.decisions,
+  commits: Schema.optionalKey(
+    F.commits.annotate({ description: "Left out, the commits from your base to head." })
+  ),
+  receipts: Schema.Array(
+    Schema.Union([VerifiedReceipt, ItemReceipt, ReportedReceipt, CommandReceipt])
+  ),
+  notDone: none(F.notDone, "What the brief asked for that you didn't do or run."),
+  followups: none(F.followups, "Work for later."),
+  questions: none(F.questions, "Questions for the reviewer."),
+  outsideArea: none(F.outsideArea, "Paths you changed outside your Area, each with a reason."),
+  decisions: none(F.decisions, "Choices the reviewer should know."),
   summary: F.summary,
 });
 
 export type ClaimInput = typeof ClaimInput.Type;
 
-export const claimOf = ({ receipts, ...fields }: ClaimInput) =>
-  new Claim({
-    ...fields,
-    receipts: receipts.map((receipt) =>
-      "itemId" in receipt
-        ? R.Verified.make({
-            label: receipt.label,
-            item: new ToolCallReference({
-              hostId: receipt.hostId,
-              sessionId: receipt.sessionId,
-              turnId: receipt.turnId,
-              itemId: receipt.itemId,
-            }),
-          })
-        : R.Reported.make(receipt)
+type FlatReceipt = ClaimInput["receipts"][number];
+
+/** What `claim` reads to fill in what the worker left out. */
+export interface ClaimContext {
+  readonly attempt: Effect.Effect<Attempt, ConstellationRejected>;
+  readonly draft: ConstellationCommands["claimDraft"];
+  readonly caller: SessionBinding;
+}
+
+const noDraft = (what: string, fix: string) =>
+  rejection("E-CLAIM-DRAFT", `This Host can't work out ${what}`, fix);
+
+/** A flat receipt that needs no lookup, as the protocol's tagged one; a Lead's Accept takes these. */
+export const flatReceiptOf = (
+  receipt: typeof VerifiedReceipt.Type | typeof ReportedReceipt.Type
+): CheckReceipt =>
+  "hostId" in receipt
+    ? R.Verified.make({
+        label: receipt.label,
+        item: new ToolCallReference({
+          hostId: receipt.hostId,
+          sessionId: receipt.sessionId,
+          turnId: receipt.turnId,
+          itemId: receipt.itemId,
+        }),
+      })
+    : R.Reported.make(receipt);
+
+const receiptOf = (
+  receipt: FlatReceipt,
+  ctx: ClaimContext
+): Effect.Effect<CheckReceipt, ConstellationRejected> => {
+  if ("hostId" in receipt || "text" in receipt) return Effect.succeed(flatReceiptOf(receipt));
+
+  if (ctx.draft === undefined)
+    return Effect.fail(
+      noDraft("a receipt's command item", "Report it as { label, text, command, exitCode }.")
+    );
+
+  return Effect.map(
+    ctx.draft.receipt(
+      ctx.caller,
+      "itemId" in receipt ? { itemId: receipt.itemId } : { command: receipt.command }
     ),
+    (item) => R.Verified.make({ label: receipt.label, item })
+  );
+};
+
+/** The branch and commits, from the Attempt where the input leaves them out. */
+const branchAndCommits = (input: ClaimInput, ctx: ClaimContext) => {
+  const { branch, commits } = input;
+
+  if (branch !== undefined && commits !== undefined) return Effect.succeed({ branch, commits });
+
+  return Effect.flatMap(ctx.attempt, (attempt) =>
+    Effect.map(
+      commits !== undefined
+        ? Effect.succeed(commits)
+        : ctx.draft === undefined
+          ? Effect.fail(noDraft("your commits", "Pass commits."))
+          : ctx.draft.commits(attempt.worktree, attempt.base, input.head),
+      (listed) => ({ branch: branch ?? attempt.branch, commits: listed })
+    )
+  );
+};
+
+/** The Claim the worker meant: its branch, commits and receipts' items filled in. */
+export const claimOf = (input: ClaimInput, ctx: ClaimContext) =>
+  Effect.gen(function* () {
+    const { branch, commits } = yield* branchAndCommits(input, ctx);
+
+    return new Claim({
+      branch,
+      head: input.head,
+      commits,
+      receipts: yield* Effect.forEach(input.receipts, (receipt) => receiptOf(receipt, ctx)),
+      notDone: input.notDone ?? [],
+      followups: input.followups ?? [],
+      questions: input.questions ?? [],
+      outsideArea: input.outsideArea ?? [],
+      decisions: input.decisions ?? [],
+      summary: input.summary,
+    });
   });
+
+/** `Claim recorded for review: abc1234 on b, 2 commits, 1 of 2 receipts verified.` */
+export const claimSummary = (claim: Claim) => {
+  const verified = claim.receipts.filter((r) => Predicate.isTagged(r, "Verified")).length;
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  return `Claim recorded for review: ${claim.head.slice(0, 9)} on ${claim.branch}, ${count(claim.commits.length, "commit")}, ${verified} of ${count(claim.receipts.length, "receipt")} verified.`;
+};
 
 /**
  * The retired `{ claim: { … } }` shape, refused through the shared input formatter (values
@@ -66,6 +175,6 @@ export const nestedClaim = (input: typeof Schema.Json.Type, error: Schema.Schema
   return rejection(
     "E-CLAIM-SHAPE",
     `claim no longer takes a nested claim object. ${described.message}`,
-    "Send its fields at the top level: { branch, head, commits, receipts, notDone, followups, questions, outsideArea, decisions, summary }. A Verified receipt is { label, hostId, sessionId, turnId, itemId }; a Reported one is { label, text }."
+    "Send its fields at the top level: { head, receipts, summary } and any of branch, commits, notDone, followups, questions, outsideArea, decisions. A receipt is { label, command } for a command you ran, or { label, text } for one you report."
   );
 };

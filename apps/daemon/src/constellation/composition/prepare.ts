@@ -10,11 +10,13 @@ import {
   SessionId,
   Starter,
   Workspace,
+  type HarnessKind,
   type HostId,
   type PermissionMode,
   type TaskDefinition,
 } from "@polaris/protocol";
 import { pickCelestial } from "../../store/celestial.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
@@ -22,8 +24,8 @@ import { takesTurn } from "../../engine/session.turns.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
-import { finding, refusal } from "../decision.ts";
-import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
+import { constellationRoleFinding, finding, refusal } from "../decision.ts";
+import { exceedsCeiling, fxWorkerModeFinding, workerMode } from "../permissionCeiling.ts";
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
@@ -37,17 +39,26 @@ export const taskDefaults = (graph: Constellation, task: TaskDefinition) =>
     ? (graph.settings.ui ?? graph.settings.defaults)
     : (graph.settings.backend ?? graph.settings.defaults);
 
-/** A reused Session broader than the Lead's permission mode is refused before any Attempt. */
+/** Check the Lead's ceiling before preparing a Session or Attempt. */
 const withinCeiling = (
   model: ReadModel,
   input: WorkerPreparation,
+  harness: HarnessKind,
   existing: AgentSession | undefined,
   ceiling: PermissionMode | null
-) =>
-  existing === undefined || ceiling === null || !exceedsCeiling(existing.permissionMode, ceiling)
+) => {
+  const record = model.constellations.get(input.graph.id);
+
+  const unsupported = fxWorkerModeFinding(harness, ceiling);
+
+  if (unsupported !== null) return Effect.fail(refusal(record, [unsupported]));
+
+  return existing === undefined ||
+    ceiling === null ||
+    !exceedsCeiling(existing.permissionMode, ceiling)
     ? Effect.void
     : Effect.fail(
-        refusal(model.constellations.get(input.graph.id), [
+        refusal(record, [
           finding(
             "E-PERMISSION-CEILING",
             `Session ${existing.id} runs ${existing.permissionMode}, broader than the Lead's ${ceiling}`,
@@ -55,6 +66,41 @@ const withinCeiling = (
           ),
         ])
       );
+};
+
+/** Check role support before validating the mode the Lead passes down. */
+const validateWorkerHarness = Effect.fnUntraced(function* (
+  session: AgentSession,
+  record: ConstellationRecord | undefined
+) {
+  const registry = yield* HarnessRegistry;
+
+  const driver = yield* registry
+    .get(session.harness)
+    .pipe(
+      Effect.mapError((error) =>
+        refusal(record, [
+          finding("E-HARNESS", error.message, "Choose an available harness and retry dispatch."),
+        ])
+      )
+    );
+
+  const unsupported = constellationRoleFinding(session.harness, "Worker", driver.capabilities);
+
+  if (unsupported !== null) return yield* refusal(record, [unsupported]);
+
+  yield* (driver.validatePermissionMode?.(session) ?? Effect.void).pipe(
+    Effect.mapError((error) =>
+      refusal(record, [
+        finding(
+          "E-HARNESS-PERMISSIONS",
+          error.message,
+          "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
+        ),
+      ])
+    )
+  );
+});
 
 /** Provision only the Session; the committed Attempt's acquired startup hook owns its first Turn. */
 export const prepareSession = Effect.fn("Constellation.prepareSession")(function* (
@@ -103,9 +149,9 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       ),
     ]);
 
-  const ceiling = lead?.permissionMode ?? input.leadPermissionMode ?? null;
+  const ceiling = input.leadPermissionMode ?? lead?.permissionMode ?? null;
 
-  yield* withinCeiling(model, input, existing, ceiling);
+  yield* withinCeiling(model, input, (existing ?? selection).harness, existing, ceiling);
 
   const session =
     existing ??
@@ -134,32 +180,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       updatedAt: at,
     });
 
-  // Every mode: a Harness can refuse one outright (Cursor CLI's supervised), not just auto's model.
-  {
-    const registry = yield* HarnessRegistry;
-
-    const driver = yield* registry
-      .get(session.harness)
-      .pipe(
-        Effect.mapError((error) =>
-          refusal(model.constellations.get(input.graph.id), [
-            finding("E-HARNESS", error.message, "Choose an available harness and retry dispatch."),
-          ])
-        )
-      );
-
-    yield* (driver.validatePermissionMode?.(session) ?? Effect.void).pipe(
-      Effect.mapError((error) =>
-        refusal(model.constellations.get(input.graph.id), [
-          finding(
-            "E-HARNESS-PERMISSIONS",
-            error.message,
-            "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
-          ),
-        ])
-      )
-    );
-  }
+  yield* validateWorkerHarness(session, model.constellations.get(input.graph.id));
 
   if (existing === undefined)
     yield* store
@@ -244,6 +265,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     by: input.graph.leadSessionId,
     sessionId,
     hostId,
+    workerHarness: session.harness,
     worktree: input.worktree.worktree,
     branch: input.worktree.branch,
     base: input.worktree.base,

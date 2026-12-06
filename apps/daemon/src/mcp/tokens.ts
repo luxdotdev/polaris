@@ -70,7 +70,7 @@ export class McpTokens extends Context.Service<
     readonly revokeWorkers: (id: ConstellationId) => Effect.Effect<void, McpTokenError>;
     /** Rebind its Lead and Plain bindings as `Lead` with a fresh `next` id to start under. */
     readonly closeLeads: (id: ConstellationId) => Effect.Effect<void, McpTokenError>;
-    /** Move the session's closed Lead bindings whose `next` is this id onto it, once started. */
+    /** Move the session's closed Lead bindings whose `next` is this id, and its Plain one, onto it as Lead. */
     readonly advanceLeads: (
       sessionId: SessionId,
       id: ConstellationId
@@ -152,7 +152,10 @@ export class McpTokens extends Context.Service<
           ).flatMap((row) =>
             Option.match(decodeBinding(row.binding), {
               onNone: () => [],
-              onSome: (binding) => [{ hash: row.hash, binding }],
+              onSome: (binding) =>
+                McpBinding.isAnyOf(["Plain"])(binding) && binding.sessionToolsOnly === true
+                  ? []
+                  : [{ hash: row.hash, binding }],
             })
           );
 
@@ -262,7 +265,10 @@ export class McpTokens extends Context.Service<
           advanceLeads: (sessionId, id) =>
             run(() => {
               for (const row of leadRows("session_id", sessionId))
-                if (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next === id)
+                if (
+                  (McpBinding.isAnyOf(["Lead"])(row.binding) && row.binding.next === id) ||
+                  (McpBinding.isAnyOf(["Plain"])(row.binding) && row.binding.constellationId === id)
+                )
                   rebind(row.hash, McpBinding.cases.Lead.make({ sessionId, constellationId: id }));
             }),
           navigate: (sessionId, id, workspaceId) =>

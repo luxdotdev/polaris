@@ -2,7 +2,13 @@ import { AttemptId, ConstellationId, SessionId, WorkspaceId } from "@polaris/pro
 import { Schema } from "effect";
 
 export const McpBinding = Schema.TaggedUnion({
-  Plain: { sessionId: SessionId, constellationId: ConstellationId, workspaceId: WorkspaceId },
+  Plain: {
+    sessionId: SessionId,
+    constellationId: ConstellationId,
+    workspaceId: WorkspaceId,
+    /** Harnesses without Constellation support keep only the shared session tools. */
+    sessionToolsOnly: Schema.optionalKey(Schema.Literal(true)),
+  },
   /** `next` is set once the Constellation completes or is archived: the id `plan` starts next. */
   Lead: {
     sessionId: SessionId,

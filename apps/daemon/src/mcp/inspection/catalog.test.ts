@@ -12,7 +12,8 @@ import { sweepingEvents } from "../../constellation/sweeps/testing.ts";
 import { LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { heldFromPairs } from "../sessions/pairs.ts";
-import { attachInspectionTools } from "./catalog.ts";
+import { attachInspectionTools, viewOutline } from "./catalog.ts";
+import { DesktopInspection } from "./relay.ts";
 import { recentDaemonLogs } from "./logs.ts";
 
 const plainBinding = McpBinding.cases.Plain.make({
@@ -40,7 +41,7 @@ test("Developer Mode adds inspection for every role; switching off removes it an
     const tools = await list();
     expect(tools.map((tool) => tool.name)).toContain("daemon_logs");
     const view = tools.find((tool) => tool.name === "desktop_view")!;
-    expect((await view.call({})).content[0]?.text).toContain('"windows": []');
+    expect((await view.call({})).content[0]?.text).toBe("No Desktop App windows are open.");
     enabled = false;
     expect((await list()).map((tool) => tool.name)).not.toContain("daemon_logs");
     expect((await view.call({})).isError).toBe(true);
@@ -73,12 +74,10 @@ test("daemon_logs reads only recent stdout or stderr lines and scrubs credential
     const result = await log.call({ lines: 2 });
 
     expect(result.isError).not.toBe(true);
-    expect(result.content[0]?.text).toStartWith("token=[redacted]\nlast line\n");
+    expect(result.content[0]?.text).toBe("token=[redacted]\nlast line");
     expect(result.content[0]?.text).not.toContain("private-value");
     expect(result.content[0]?.text).not.toContain("old line");
-    expect((await log.call({ lines: 1, stream: "stderr" })).content[0]?.text).toStartWith(
-      "latest error\n"
-    );
+    expect((await log.call({ lines: 1, stream: "stderr" })).content[0]?.text).toBe("latest error");
     expect((await log.call({ lines: 201 })).isError).toBe(true);
     expect((await log.call({ path: "/arbitrary/file" })).isError).toBe(true);
   } finally {
@@ -98,8 +97,16 @@ test("log reads cap their suffix and handle missing or empty service logs", asyn
     writeFileSync(join(root, "daemon.out.log"), "x".repeat(90000) + "\n");
     const clipped = await Effect.runPromise(recentDaemonLogs(root, 1, "stdout"));
 
-    expect(clipped.length).toBe(12000);
-    expect(clipped).toEndWith("xxx");
+    expect(clipped).toStartWith("Showing the last 12000 characters of the newest line");
+    expect(clipped.split("\n")[1]).toBe("x".repeat(12000));
+    writeFileSync(join(root, "daemon.out.log"), `${"y".repeat(5000)}\n`.repeat(4));
+    const lines = await Effect.runPromise(recentDaemonLogs(root, 4, "stdout"));
+
+    // Whole lines are dropped from the oldest, and the cut is named.
+    expect(lines.split("\n")[0]).toBe(
+      "Showing the last 2 of 4 lines; the text is capped at 12000 characters."
+    );
+    expect(lines.split("\n").slice(1)).toEqual(["y".repeat(5000), "y".repeat(5000)]);
   } finally {
     removeTempDir(root);
   }
@@ -164,7 +171,7 @@ test("a pair's worker of running paired Sweeps reads neither the Desktop App's v
         lead.find((tool) => tool.name === "desktop_view")!.call({})
       );
 
-      expect(view.content[0]?.text).toContain('"windows": []');
+      expect(view.content[0]?.text).toBe("No Desktop App windows are open.");
     }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );
 });
@@ -192,4 +199,74 @@ test("turning Developer Mode off during a snapshot drops the pending result", as
   const answer = await pending;
   expect(answer.isError).toBe(true);
   expect(answer.content[0]?.text).not.toContain("999");
+});
+
+const desktopWindow = (title: string, focused: boolean, view: string) => ({
+  id: title.length,
+  title,
+  focused,
+  bounds: { x: 0, y: 0, width: 1440, height: 900 },
+  view,
+});
+
+test("desktop_view is an outline, focused window first, dropping whole windows past the cap and naming them (ENG-1238)", () => {
+  const outline = viewOutline({
+    capturedAt: 1,
+    windows: [
+      desktopWindow("Settings", false, "dialog [Settings]\n tab selected=true: General"),
+      desktopWindow("Polaris", true, "main\n button [New agent session]"),
+    ],
+  });
+
+  expect(outline).toBe(
+    [
+      'Window "Polaris" · focused · 1440×900',
+      "main",
+      " button [New agent session]",
+      'Window "Settings" · 1440×900',
+      "dialog [Settings]",
+      " tab selected=true: General",
+    ].join("\n")
+  );
+
+  const wide = "x".repeat(9000);
+
+  const cut = viewOutline({
+    capturedAt: 1,
+    windows: [
+      desktopWindow("Polaris", true, wide),
+      desktopWindow("Review", false, wide),
+      desktopWindow("Logs", false, wide),
+    ],
+  });
+
+  expect(cut.length).toBeLessThanOrEqual(16_000);
+  expect(cut).toStartWith('Window "Polaris" · focused');
+  expect(cut).toEndWith('… 2 more windows not shown: "Review", "Logs".');
+});
+
+test("desktop_view without a Desktop App asks the agent to have the user open one (ENG-1238)", async () => {
+  const commands = fakeCommands().commands;
+
+  attachInspectionTools(commands, {
+    enabled: Effect.succeed(true),
+    logs: () => Effect.die("not read"),
+    snapshot: (sessionId) =>
+      Effect.scoped(Effect.flatMap(DesktopInspection, (relay) => relay.snapshot(sessionId))).pipe(
+        Effect.provide(DesktopInspection.layer)
+      ),
+    held: () => Effect.succeed(null),
+  });
+
+  const view = (await availableConstellationTools(workerBinding, commands)).find(
+    (tool) => tool.name === "desktop_view"
+  )!;
+
+  const result = await view.call({});
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]?.text).toContain(
+    "Ask the user to open the Polaris Desktop App on this Host, then call again."
+  );
+  expect(result.content[0]?.text).not.toContain("Next:");
 });

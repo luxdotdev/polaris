@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   CommandId,
   DomainEvent,
+  type HarnessKind,
   PreparedWorktree,
   SessionId,
   WorkerPlacement,
@@ -10,6 +11,7 @@ import { Effect, Layer, Result } from "effect";
 import { HOST, LEAD, planned } from "../../engine/constellation.testing.ts";
 import { decideSession } from "../../engine/session.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
+import { driverCapabilities } from "../../harness/capabilities.ts";
 import { HarnessError } from "../../harness/HarnessDriver.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -44,7 +46,7 @@ test.each(REFUSALS)(
     let checked = 0;
 
     const driver = {
-      ...makeFakeDriver(refused.harness).driver,
+      ...makeFakeDriver(refused.harness, { constellations: true }).driver,
       validatePermissionMode: (requested: { permissionMode: string; model: string | null }) => {
         checked++;
         expect(requested.permissionMode).toBe(refused.mode);
@@ -138,6 +140,7 @@ const ceilingCase = (input: {
   readonly lead: "supervised" | "auto-edits" | "auto" | "full-access" | null;
   readonly worker: "supervised" | "auto-edits" | "auto" | "full-access";
   readonly remoteCeiling?: "supervised" | "auto-edits" | "auto" | "full-access";
+  readonly harness?: HarnessKind;
 }) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -146,6 +149,7 @@ const ceilingCase = (input: {
 
       const worker = patchSession(session(SessionId.make("reused")), {
         permissionMode: input.worker,
+        harness: input.harness ?? "codex",
       });
 
       yield* store.commit({
@@ -194,7 +198,11 @@ const ceilingCase = (input: {
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(HarnessRegistry)({
-            get: () => Effect.succeed(makeFakeDriver("codex").driver),
+            get: (kind) =>
+              Effect.succeed({
+                ...makeFakeDriver(kind).driver,
+                capabilities: driverCapabilities(kind),
+              }),
             all: Effect.succeed([makeFakeDriver("codex").driver]),
           }),
           WorktreeSetupService.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")))
@@ -216,5 +224,62 @@ test("a reused worker Session may not run broader than the Lead; equal or narrow
   // On a worker Host the Lead's Session is absent; the owner sends its mode with the request.
   expect(await ceilingCase({ lead: null, worker: "auto", remoteCeiling: "auto-edits" })).toContain(
     "E-PERMISSION-CEILING"
+  );
+});
+
+test("Auto Edits refuses even a reused supervised fx Session, locally or on a Worker Host", async () => {
+  for (const ceiling of [
+    { lead: "auto-edits" },
+    { lead: null, remoteCeiling: "auto-edits" },
+  ] as const) {
+    expect(await ceilingCase({ ...ceiling, harness: "fx", worker: "supervised" })).toEqual([
+      "E-HARNESS-PERMISSIONS",
+    ]);
+  }
+});
+
+test("a Harness without Worker support is refused before a Session or Attempt is committed", async () => {
+  const driver = makeFakeDriver("fx", { constellations: false }).driver;
+
+  const layer = Layer.mergeAll(
+    Layer.succeed(HarnessRegistry)({
+      get: () => Effect.succeed(driver),
+      all: Effect.succeed([driver]),
+    }),
+    WorktreeSetupService.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")))
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const graph = planned().graph;
+
+      const result = yield* Effect.result(
+        prepareSession(
+          {
+            key: "dispatch:fx",
+            graph,
+            task: graph.tasks[0]!,
+            previous: null,
+            placement: WorkerPlacement.cases.New.make({
+              hostId: HOST,
+              selection: { harness: "fx" },
+            }),
+            worktree: new PreparedWorktree({
+              repoPath: "/tmp/repo",
+              worktree: "/tmp/repo.fx",
+              branch: "fx",
+              base: "base",
+              managed: true,
+              managedBranch: true,
+            }),
+          },
+          HOST
+        )
+      );
+
+      expect(Result.isFailure(result) && result.failure.findings[0]?.code).toBe("E-HARNESS");
+      expect((yield* store.model).sessions.size).toBe(0);
+    }).pipe(Effect.provide(layer))
   );
 });

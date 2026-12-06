@@ -48,6 +48,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   cause: Schema.optional(Schema.Defect()),
   /** The driver already recorded the refused input and why in its Turn, so the Engine doesn't. */
   recorded: Schema.optional(Schema.Boolean),
+  /** A committed Stop cancelled reconnection before the prompt could be sent. */
+  reconnectStopped: Schema.optional(Schema.Boolean),
   /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
   denied: Schema.optional(ModelAccessDenied),
 }) {}
@@ -203,12 +205,25 @@ export interface OpenOptions {
   readonly serviceTier?: "default" | "priority" | null;
   /** Resume an existing Harness-native session; null starts a fresh one. */
   readonly resumeCursor: string | null;
+  /** The committed Turn that needs this connection when reopening a saved cursor. */
+  readonly delivery?: TurnDelivery | undefined;
   /** A read-only session (the Reviewer): no network and no writes, where the Harness can enforce them. */
   readonly readOnly?: boolean;
   /** Trusted per-session tools and instructions, rebuilt when the Harness resumes. */
   readonly constellation?: ConstellationAttachment;
   readonly constellations?: ReadonlyArray<ConstellationAttachment>;
   readonly environment?: Readonly<Record<string, string>>;
+}
+
+/** The committed Turn's delivery state while a Harness reconnects. */
+export interface TurnDelivery {
+  readonly canDeliver: Effect.Effect<boolean>;
+  /** The mode of the committed Turn, absent once it cannot take a permission answer. */
+  readonly permissionMode: Effect.Effect<PermissionMode | null>;
+  /** Record the mode chosen for this Turn before waiting on a dedicated process. */
+  readonly selectArgvMode: (mode: PermissionMode) => void;
+  readonly stopRequested: Effect.Effect<boolean>;
+  readonly awaitStop: Effect.Effect<void>;
 }
 
 export interface TurnInput {
@@ -238,9 +253,14 @@ export interface ShellCommandRun {
 }
 
 export interface HarnessSession {
+  /** Signal the owned process before the Engine waits for session scopes to close at shutdown. */
+  readonly signalShutdown?: Effect.Effect<void> | undefined;
   /** Every event the Harness emits for this session, until it exits. Single consumer. */
   readonly events: Stream.Stream<HarnessEvent>;
-  readonly sendTurn: (input: TurnInput) => Effect.Effect<void, HarnessError>;
+  readonly sendTurn: (
+    input: TurnInput,
+    delivery?: TurnDelivery
+  ) => Effect.Effect<void, HarnessError>;
   /** Atomically steer input and attachments into this live Turn; false if it ended. */
   readonly steerTurn?: (input: TurnInput) => Effect.Effect<boolean, HarnessError>;
   /**
@@ -279,6 +299,11 @@ export interface HarnessSession {
     decision: ApprovalDecision
   ) => Effect.Effect<void, HarnessError>;
   readonly setPermissionMode: (mode: PermissionMode) => Effect.Effect<void, HarnessError>;
+  /** Argv mode of the process running this Turn, if a prompt is in flight. */
+  readonly runningPermissionMode?: () => {
+    readonly turnId: TurnId;
+    readonly mode: PermissionMode;
+  } | null;
   /**
    * argv for "Open in terminal": the Harness's own TUI attached to this session.
    * Codex co-attaches live to the shared app-server; Claude hands off sequentially,
@@ -305,8 +330,10 @@ export interface HarnessDriver {
     readonly liveCoAttach: boolean;
     /** The Harness can change a session's Model between Turns (`SetModel`). */
     readonly switchModel: boolean;
-    /** The driver attaches the Constellation MCP and instructions (`OpenOptions.constellations`). */
+    /** The Harness supports Lead, Navigator and Worker bindings. */
     readonly constellations?: boolean;
+    /** The Harness supports Worker bindings when Lead and Navigator are unavailable. */
+    readonly constellationWorker?: boolean;
     /** A read-only session keeps an Inspector's verdict server and nothing else (ADR 0119). */
     readonly inspector?: boolean;
     /** The Harness can stop its background tasks (`StopBackgroundTasks`). */
@@ -324,6 +351,8 @@ export interface HarnessDriver {
      * and `open` refuse them, and the engine refuses them at decide time (ENG-1052).
      */
     readonly refusedModes?: Partial<Record<PermissionMode, string>>;
+    /** Permission mode is fixed for the lifetime of the Harness process. */
+    readonly modeOnArgv?: boolean;
   };
   /**
    * For Harnesses that hand off sequentially (`liveCoAttach: false`): what the

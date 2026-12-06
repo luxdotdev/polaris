@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { HostId } from "@polaris/protocol";
 import {
   capLine,
+  heldBackLine,
   holdLine,
   isAutomatic,
   type HostResourcesSnapshot,
@@ -65,6 +66,19 @@ describe("resourceRows", () => {
     expect(capLine(snapshot.workerCap)).toBe("2 of 4 working");
     expect(isAutomatic(snapshot.workerCap)).toBe(true);
     expect(isAutomatic({ cap: 2, default: 4, working: 2, waiting: 1 })).toBe(false);
+    expect(heldBackLine(snapshot.workerCap)).toBeNull();
+
+    const held = {
+      cap: 12,
+      default: 4,
+      working: 2,
+      waiting: 1,
+      effective: 3,
+      load: { average: 87, cores: 12 },
+    };
+
+    expect(capLine(held)).toBe("2 of 3 working · 1 waiting for a slot");
+    expect(heldBackLine(held)).toBe("Load 87 on 12 cores holds the cap of 12 at 3");
     expect(capLine({ cap: 2, default: 4, working: 2, waiting: 1 })).toBe(
       "2 of 2 working · 1 waiting for a slot"
     );

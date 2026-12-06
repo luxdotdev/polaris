@@ -4,6 +4,8 @@ import {
   DomainEvent,
   type Attempt,
   type Constellation,
+  type ConstellationFinding,
+  type HarnessKind,
   type ResourceError,
   type ConstellationTransferError,
 } from "@polaris/protocol";
@@ -26,6 +28,8 @@ import { mergeFirst, reviewFeedback } from "./feedback.ts";
 import { StartupAbandoned } from "./startupAbandoned.ts";
 import { ConstellationHarness } from "./attachments.ts";
 import { sessionRestartNote } from "../restartNote.ts";
+import { refusal } from "../decision.ts";
+import { fxWorkerModeFinding } from "../permissionCeiling.ts";
 import { setupInterrupted } from "../../engine/session.setup.ts";
 
 export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
@@ -35,6 +39,35 @@ export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
   graph.attempts.some((a) => a.id === attempt.id && a.state === "working");
 
 type StartupGuard = (model: ReadModel) => Effect.Effect<boolean>;
+
+const refuseStartup = Effect.fnUntraced(function* (
+  attempt: Attempt,
+  findings: ReadonlyArray<ConstellationFinding>
+) {
+  const error = new ServiceError({
+    service: "Constellation",
+    message: findings
+      .map((finding) => `${finding.code} ${finding.message} ${finding.fix}`)
+      .join(" "),
+  });
+
+  yield* recordStartupFailure(attempt, error);
+
+  return yield* error;
+});
+
+const checkLocalStartupMode = (graph: Constellation, harness: HarnessKind, current: ReadModel) => {
+  const local = current.constellations.get(graph.id);
+
+  const leadMode =
+    local === undefined
+      ? undefined
+      : current.sessions.get(local.graph.leadSessionId)?.session.permissionMode;
+
+  const unsupported = fxWorkerModeFinding(harness, leadMode);
+
+  return unsupported === null ? Effect.void : Effect.fail(refusal(local, [unsupported]));
+};
 
 const startupAllowed = (graph: Constellation, attempt: Attempt, model: ReadModel) => {
   const local = model.constellations.get(graph.id);
@@ -202,6 +235,8 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                       reason: "Worker startup is no longer eligible",
                     });
 
+                  yield* checkLocalStartupMode(graph, record.session.harness, current);
+
                   const decision = decideSession(record, {
                     type: "turn.send",
                     turn: newTurn(
@@ -231,7 +266,10 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
               Effect.catchTag("CommandRejected", (error) =>
                 Effect.succeed(error.reason === "Worker startup is queued" ? null : false)
               ),
-              Effect.orDie
+              Effect.catchTag("ServiceError", Effect.die),
+              Effect.catchTag("ConstellationRejected", (error) =>
+                refuseStartup(attempt, error.findings)
+              )
             );
 
           if (result === null) {

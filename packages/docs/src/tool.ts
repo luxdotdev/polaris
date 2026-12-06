@@ -12,7 +12,8 @@ export const DocsInput = Schema.Struct({
   ),
   page: Schema.optionalKey(
     Text.annotate({
-      description: "A docs page slug, such as agent-tools. Supply page or question, exactly one.",
+      description:
+        'A docs page slug, such as agent-tools; slug#anchor reads from that section on; "index" lists every page. Supply page or question, exactly one.',
     })
   ),
 }).check(
@@ -26,7 +27,7 @@ export const DocsInput = Schema.Struct({
 export type DocsInput = typeof DocsInput.Type;
 
 const describing =
-  "Ask how Polaris works: its features, CLI or MCP tools. Supply exactly one of question or page (a docs slug). Returns the top 5 matching sections or the page's Markdown, capped at 8,000 characters with cut notices and source URLs.";
+  "Ask how Polaris works: its features, CLI or MCP tools. Supply exactly one of question or page (a docs slug; page \"index\" lists them all). Returns the top 5 matching sections or the page's Markdown, capped at 8,000 characters with source URLs; a long page's cut notice names the slug#anchor to read next.";
 
 /** The Daemon's copy: its bundle ships with the release, so it reads offline. */
 export const docsDescription = `${describing} Offline, versioned documentation; the first line states the version.`;
@@ -87,6 +88,72 @@ function capped(header: string, blocks: readonly string[], hint: string): string
   return `${visible}${notice}`;
 }
 
+const INDEX = "index";
+
+/** Every page by group, in reading order, so a model can pick a slug. */
+function contents(bundle: DocsBundle, header: string): DocsAnswer {
+  const lines: string[] = [];
+  let group = "";
+
+  for (const entry of bundle.json.pages) {
+    if (entry.group !== group) {
+      group = entry.group;
+      lines.push(`## ${group}`);
+    }
+
+    lines.push(`- ${entry.slug} — ${entry.title}`);
+  }
+
+  return {
+    text: capped(
+      header,
+      [lines.join("\n"), 'Next: Read one with docs {page: "slug"}.'],
+      "Ask a question instead."
+    ),
+    isError: false,
+  };
+}
+
+/** The page's headed sections (not its opening text), with where each starts in its Markdown. */
+function anchorsOf(bundle: DocsBundle, slug: string) {
+  const index = bundle.json.pages.findIndex((entry) => entry.slug === slug);
+
+  return bundle.json.sections.filter((section) => section.page === index && section.anchor !== "");
+}
+
+/** A page from `from` on; over the cap, the notice names the section to continue at. */
+function pageText(
+  header: string,
+  link: string,
+  markdown: string,
+  slug: string,
+  sections: ReadonlyArray<{ readonly anchor: string; readonly start: number }>,
+  from: number
+): string {
+  const lead = `${header}\n\n${link}\n\n`;
+  const full = `${lead}${markdown.slice(from)}`;
+
+  if (full.length <= limit) return full;
+  const visible = full.slice(0, limit - 1200).trimEnd();
+  const reached = from + visible.length - lead.length;
+  const later = sections.filter((section) => section.start > from);
+  const left = later.filter((section) => section.start >= reached);
+  const resume = later.findLast((section) => section.start < reached) ?? left[0];
+  const shown = left.slice(0, 20).map((section) => `#${section.anchor}`);
+
+  const next =
+    resume === undefined
+      ? "Ask a narrower question to retrieve a section."
+      : `Continue with docs {page: "${slug}#${resume.anchor}"}.`;
+
+  const listed =
+    shown.length === 0
+      ? ""
+      : ` Sections not shown: ${shown.join(", ")}${left.length > shown.length ? ` and ${left.length - shown.length} more` : ""}.`;
+
+  return `${visible}\n\nCut: ${full.length - visible.length} characters omitted from the end. ${next}${listed}`;
+}
+
 /** Answer from a caller-provided bundle without I/O, clocks, timers or transport dependencies. */
 export function answerDocs(
   bundle: DocsBundle,
@@ -106,21 +173,40 @@ export function answerDocs(
     );
 
   if (input.page !== undefined) {
-    const found = page(bundle, input.page);
+    const [slug = "", anchor = ""] = input.page.trim().split("#", 2);
+
+    if (slug === INDEX) return contents(bundle, header);
+    const found = page(bundle, slug);
 
     if (found === undefined)
       return failure(
         version,
         "E-DOCS-PAGE",
-        `Unknown docs page: ${input.page}.`,
-        `Use a page slug. Close slugs: ${closeSlugs(bundle, input.page)}.`
+        `Unknown docs page: ${slug}.`,
+        `Use a page slug (docs {page: "index"} lists them). Close slugs: ${closeSlugs(bundle, slug)}.`
+      );
+    const sections = anchorsOf(bundle, found.slug);
+    const at = anchor === "" ? undefined : sections.find((section) => section.anchor === anchor);
+
+    if (anchor !== "" && at === undefined)
+      return failure(
+        version,
+        "E-DOCS-ANCHOR",
+        `${found.slug} has no section #${anchor}.`,
+        `Use one of: ${sections
+          .slice(0, 30)
+          .map((section) => `${found.slug}#${section.anchor}`)
+          .join(", ")}.`
       );
 
     return {
-      text: capped(
+      text: pageText(
         header,
-        [`${origin}/docs/${found.slug}\n\n${found.markdown}`],
-        "Ask a narrower question to retrieve a section."
+        `${origin}/docs/${found.slug}${anchor === "" ? "" : `#${anchor}`}`,
+        found.markdown,
+        found.slug,
+        sections,
+        at?.start ?? 0
       ),
       isError: false,
     };

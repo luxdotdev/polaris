@@ -103,7 +103,7 @@ const idCalls = (call: Call) => [
   ),
   call(
     "f6",
-    "mcp__polaris__sessions",
+    "mcp__polaris__session_control",
     '{"verb":"start","prompt":"Lead the usability constellation","placement":{"_tag":"ExistingWorktree","path":"/code/polaris"}}',
     "Error: Schema validation failed",
     "failed"

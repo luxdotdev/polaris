@@ -11,6 +11,7 @@ import { decodeToolInput } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { LATE_ATTACH_LIMIT, type Profiles } from "../../traces/profiles/index.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
+import { idempotency, RequestId, type Idempotency } from "./idempotency.ts";
 import { duration, inline, TRACE_CAP } from "./traceFormat.ts";
 import { profileMetadata, profileSummary } from "./profileSummary.ts";
 
@@ -26,14 +27,19 @@ export interface ProfileSessionTools extends Pick<
 }
 
 export const ProfileInput = Schema.Struct({
+  requestId: Schema.optionalKey(RequestId),
   command: Schema.optionalKey(
     Schema.Array(Schema.String.check(Schema.isMaxLength(8192)))
       .check(Schema.isMinLength(1), Schema.isMaxLength(128))
-      .annotate({ description: "A Node or Bun command as an argv array, run in this checkout." })
+      .annotate({
+        description:
+          "A Node or Bun command as an argv array, run in this checkout under a private in-process profiler (no network port).",
+      })
   ),
   attach: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-      description: "The pid of a registered Node process to attach to; the user approves first.",
+      description:
+        "The pid of a registered Node process to attach to; the user approves first. It can miss loops optimised before it, so prefer process or command for those.",
     })
   ),
   seconds: Schema.optionalKey(
@@ -44,7 +50,7 @@ export const ProfileInput = Schema.Struct({
   process: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
       description:
-        "The pid of a process the Profiles service launched, to restart under the profiler.",
+        "The pid (a profile result's header shows it) of a process Polaris's Profiles service launched, to restart under the profiler. Ask the user before restarting one they started.",
     })
   ),
   id: Schema.optionalKey(
@@ -95,7 +101,7 @@ export const profileView = (
   overlap: { traces: ReadonlyArray<TraceSummary>; total: number }
 ): string => {
   const { profile, hotFunctions, hotPath } = detail;
-  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
+  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
 
   const location = (f: ProfileDetail["hotFunctions"][number]) =>
     `${inline(f.name).slice(0, 256)}${f.file === null ? "" : `  ${inline(f.file).slice(0, 256)}${f.line === null ? "" : `:${f.line}`}`}`;
@@ -144,7 +150,9 @@ export const profileView = (
   return sections.join("\n").slice(0, TRACE_CAP);
 };
 
-const validSelector = (value: typeof ProfileInput.Type) =>
+type ProfileInput = Omit<typeof ProfileInput.Type, "requestId">;
+
+const validSelector = (value: ProfileInput) =>
   [value.command, value.process, value.attach, value.id].filter((v) => v !== undefined).length ===
     1 &&
   (value.waitSeconds === undefined || value.command !== undefined) &&
@@ -153,7 +161,7 @@ const validSelector = (value: typeof ProfileInput.Type) =>
 const recordingFor = Effect.fnUntraced(function* (
   profiles: ProfileSessionTools,
   sessionId: SessionId,
-  value: typeof ProfileInput.Type
+  value: ProfileInput
 ): Effect.fn.Return<{ profile: Profile; retained?: ProfileDetail }, ProfileError> {
   if (value.id !== undefined) {
     const retained = yield* profiles.get(sessionId, value.id);
@@ -178,10 +186,20 @@ const recordingFor = Effect.fnUntraced(function* (
   return { profile: yield* profiles.capture(sessionId, value.command!, value.waitSeconds) };
 });
 
-export const profileTool = (sessionId: SessionId, sessions: SessionTools): BoundTool => ({
+/**
+ * Any recording returned ran its command, `failed` included (no valid artifact after the run), so a
+ * retry under the same requestId gets it; failures before launch fail the effect and stay retryable.
+ */
+const launched = () => true;
+
+export const profileTool = (
+  sessionId: SessionId,
+  sessions: SessionTools,
+  ids: Idempotency = idempotency()
+): BoundTool => ({
   name: "profile",
   description:
-    "Profile a Node or Bun command, restart a process Polaris's Profiles service launched, attach to a registered Node process, or read a recording by id. Give one of command, process, attach or id. Ask the user before restarting a process they started. Artifacts finalize on process exit. attach can miss loops already optimised before it, so use process or command for those. Capture uses a private in-process profiler without opening a network port. Unregistered processes are refused.",
+    "Profile CPU time: run a Node or Bun command, restart a process Polaris launched, attach to a registered Node process, or read a recording by id. Give exactly one of command, process, attach or id. Returns hot functions, the hot path and overlapping traces once the recording completes. Unregistered processes are refused.",
   inputSchema: jsonSchema(ProfileInput),
   annotations: { readOnlyHint: false },
   call: (input, signal) =>
@@ -195,7 +213,7 @@ export const profileTool = (sessionId: SessionId, sessions: SessionTools): Bound
             decoded.failure.message,
             `${decoded.failure.fix} Use exactly one of command, process, attach or id.`
           );
-        const value = decoded.success;
+        const { requestId, ...value } = decoded.success;
 
         if (!validSelector(value))
           return failure(
@@ -211,14 +229,24 @@ export const profileTool = (sessionId: SessionId, sessions: SessionTools): Bound
             "Check Traces (⌘5) on the host and retry."
           );
         const profiles = sessions.profiles;
-        const { profile, retained } = yield* recordingFor(profiles, sessionId, value);
+        const record = recordingFor(profiles, sessionId, value);
+
+        // A retry with the same requestId joins or returns the first recording; reads need no key.
+        const { profile, retained } =
+          requestId === undefined || value.id !== undefined
+            ? yield* record
+            : yield* ids.once(
+                ids.begin(sessionId, "profile", requestId, value).id,
+                record,
+                launched
+              );
 
         if (profile.status !== "completed")
           return {
             content: [
               {
                 type: "text",
-                text: `${profile.status} · ${profile.runtime} · profile ${profile.id}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\n${profile.status === "recording" ? "The artifact finalizes on process exit. Read it with profile id." : "No valid artifact was produced. Run a shorter Node or Bun command and retry."}`,
+                text: `${profile.status} · ${profile.runtime} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\n${profile.status === "recording" ? `Still recording pid ${profile.pid}; the artifact finalizes when it exits. Call profile {"id": "${profile.id}"} after the command exits.` : "No valid artifact was produced. Run a shorter Node or Bun command and retry."}`,
               },
             ],
             structuredContent: { profile: profileMetadata(profile) },

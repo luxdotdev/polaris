@@ -4,20 +4,25 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Option, Predicate, Schema } from "effect";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
+
+const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) });
 
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
   Schema.Struct({ update: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
-  Schema.Struct({
-    permission: Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }),
-  }),
+  Schema.Struct({ permission: Permission }),
+  /** Waits until the test lets the next prompt step run. */
+  Schema.Struct({ waitForFile: Schema.String }),
   /** Waits for `session/cancel`, then ends the Turn `cancelled`. */
-  Schema.Struct({ waitForCancel: Schema.Literal(true) }),
+  Schema.Struct({
+    waitForCancel: Schema.Literal(true),
+    latePermission: Schema.optional(Permission),
+  }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -34,6 +39,16 @@ const Step = Schema.Union([
 
 export const Scenario = Schema.Struct({
   initialize: Schema.optional(Json),
+  initializeError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
+  /** Refuse a second session/new and record startup argv and PID as fake/spawn. */
+  oneSessionPerConnection: Schema.optional(Schema.Boolean),
+  /** A file the test creates to let the agent answer session/resume. */
+  resumeGate: Schema.optional(Schema.String),
+  /** A file the test creates to let the agent answer session/new. */
+  newSessionGate: Schema.optional(Schema.String),
+  resumeError: Schema.optional(Schema.Boolean),
+  /** Start a long-lived tool subprocess that inherits the agent's stdout. */
+  spawnTool: Schema.optional(Schema.Boolean),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
@@ -84,8 +99,32 @@ const decodeReceived = Schema.decodeUnknownOption(Schema.fromJsonString(Received
 
 const log = process.env.FAKE_ACP_LOG;
 
+if (log && scenario.oneSessionPerConnection === true)
+  appendFileSync(
+    log,
+    `${JSON.stringify({ method: "fake/spawn", params: { pid: process.pid, argv: process.argv.slice(2) } })}\n`
+  );
+
+if (log && scenario.spawnTool)
+  Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `import { appendFileSync } from "node:fs";
+         process.on("SIGTERM", () => {});
+         appendFileSync(process.argv[1], JSON.stringify({ method: "fake/tool", params: { pid: process.pid } }) + "\\n");
+         setTimeout(() => {}, 60_000);`,
+      log,
+    ],
+    { stdin: "ignore", stdout: "inherit", stderr: "inherit" }
+  );
+
 /** The session the agent serves: its own, or the one a client resumed. */
-let sessionId = scenario.sessionId ?? "fake-session";
+let sessionId =
+  scenario.sessionId ??
+  (scenario.oneSessionPerConnection === true ? `fake-${process.pid}` : "fake-session");
+
+let opened = false;
 
 const HttpServer = Schema.Struct({
   type: Schema.Literal("http"),
@@ -254,13 +293,24 @@ const waitForCancel = () =>
     cancelled = () => resolve("cancelled");
   });
 
+const waitForFile = async (path: string) => {
+  while (!existsSync(path)) await Bun.sleep(10);
+};
+
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
   if ("update" in step) update(step.update);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
-  else if ("waitForCancel" in step) return waitForCancel();
-  else if ("mcp" in step) await mcpStep(step.mcp);
+  else if ("waitForFile" in step) await waitForFile(step.waitForFile);
+  else if ("waitForCancel" in step) {
+    const stop = await waitForCancel();
+
+    if (step.latePermission !== undefined)
+      await request("session/request_permission", { sessionId, ...step.latePermission });
+
+    return stop;
+  } else if ("mcp" in step) await mcpStep(step.mcp);
   else if ("elicitation" in step)
     await request("elicitation/create", { sessionId, ...step.elicitation });
   else process.exit(step.exit);
@@ -291,29 +341,52 @@ const setConfigOption = (message: Received) => {
   send({ id: message.id, result: { configOptions } });
 };
 
+const resumeSession = async (message: Received) => {
+  adopt(message);
+  opened = true;
+  const gate = scenario.resumeGate;
+
+  if (gate !== undefined) await waitForFile(gate);
+
+  if (scenario.resumeError)
+    return send({ id: message.id, error: { code: -32600, message: "Cannot resume" } });
+  send({ id: message.id, result: { ...scenario.setup } });
+};
+
+const newSession = async (message: Received) => {
+  if (opened && scenario.oneSessionPerConnection === true)
+    return send({
+      id: message.id,
+      error: { code: -32600, message: "One session per connection" },
+    });
+
+  if (scenario.newSessionError) return send({ id: message.id, error: scenario.newSessionError });
+
+  adoptServers(message);
+  opened = true;
+
+  if (scenario.newSessionGate !== undefined) await waitForFile(scenario.newSessionGate);
+  send({ id: message.id, result: { sessionId, ...scenario.setup } });
+};
+
 const handlers = {
   initialize: (m) =>
     send({
       id: m.id,
-      result: scenario.initialize ?? { protocolVersion: 1, agentCapabilities: {} },
+      ...(scenario.initializeError === undefined
+        ? { result: scenario.initialize ?? { protocolVersion: 1, agentCapabilities: {} } }
+        : { error: scenario.initializeError }),
     }),
-  "session/new": (m) => {
-    adoptServers(m);
-
-    if (scenario.newSessionError) send({ id: m.id, error: scenario.newSessionError });
-    else send({ id: m.id, result: { sessionId, ...scenario.setup } });
-  },
+  "session/new": (m) => void newSession(m),
   "session/load": (m) => {
     adopt(m);
+    opened = true;
 
     for (const value of scenario.replay ?? []) update(value);
 
     send({ id: m.id, result: { ...scenario.setup } });
   },
-  "session/resume": (m) => {
-    adopt(m);
-    send({ id: m.id, result: { ...scenario.setup } });
-  },
+  "session/resume": (m) => void resumeSession(m),
   "session/close": (m) => send({ id: m.id, result: {} }),
   "session/set_mode": (m) => send({ id: m.id, result: {} }),
   "session/set_config_option": setConfigOption,

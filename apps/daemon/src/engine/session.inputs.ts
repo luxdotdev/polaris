@@ -102,6 +102,12 @@ export const eventSchemas = {
       permissionMode: PermissionMode,
       /** Why the session's Harness can't keep the mode (ENG-1052); null if it can. */
       modeRefusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      argvMode: Schema.NullOr(
+        Schema.Struct({
+          running: Schema.NullOr(Schema.Struct({ turnId: TurnId, mode: PermissionMode })),
+        })
+      ),
+      ...At,
     })
   ),
   "model.set": standard(

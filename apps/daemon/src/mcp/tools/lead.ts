@@ -1,19 +1,33 @@
 import {
   AnswerAction,
+  type Attempt,
   ConstellationCommand,
   MessageTarget,
   ReviewAction,
   SetConstellationStateAction,
   TaskId,
-  ConstellationResult,
+  type ConstellationResult,
   ConstellationSettings,
+  WorkerPlacement,
   type ConstellationRejected,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
+import { flatReceiptOf } from "./claimInput.ts";
+import { defaultAcceptRefusal } from "../../constellation/defaultAccept.ts";
+import {
+  answered,
+  dispatched,
+  looped,
+  messaged,
+  planned,
+  restated,
+  reviewed,
+  stated,
+} from "./outcomes.ts";
 
 const C = ConstellationCommand.cases;
 
@@ -64,20 +78,38 @@ const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
 
+/**
+ * The head an Accept that names none merges: the Claim's own, when `revision` shows the Lead
+ * reviewed that Claim (`defaultAcceptRefusal`).
+ */
+const claimedHead = (
+  { attempt, graphRevision }: { readonly attempt: Attempt; readonly graphRevision: number },
+  revision: number
+) => {
+  if (attempt.claim === null || attempt.claim === undefined)
+    return Effect.fail(
+      rejection(
+        "E-REVIEW",
+        `Attempt ${attempt.id} has no Claim to review`,
+        "Wait for a Claim or stop the Attempt."
+      )
+    );
+  const refused = defaultAcceptRefusal(attempt, revision, graphRevision);
+
+  return refused === null
+    ? Effect.succeed(attempt.claim.head)
+    : Effect.fail(rejection("E-REVISION", refused.message, refused.fix));
+};
+
 /** The retarget's answer in words: where Accepts merge now. */
 const retargeted = (result: ConstellationResult): ConstellationResult => {
   const graph = result.constellation;
   const where = graph?.leadCheckout === undefined ? "" : ` (lead checkout ${graph.leadCheckout})`;
 
-  return new ConstellationResult({
-    summary: `Retargeted. Accepts now merge into ${graph?.leadBranch ?? "the lead branch"}${where}.`,
-    next: result.next,
-    revision: result.revision,
-    sequence: result.sequence,
-    constellation: result.constellation,
-    projections: result.projections,
-    proposals: result.proposals,
-  });
+  return restated(
+    result,
+    `Retargeted. Accepts now merge into ${graph?.leadBranch ?? "the lead branch"}${where}.`
+  );
 };
 
 export const leadTools = (
@@ -93,7 +125,7 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time.",
+    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time. Accepting a Gate or the final Task removes the worker worktrees Polaris created that are merged, clean and idle (branches kept); its result lists removed and kept worktrees.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
@@ -123,7 +155,8 @@ export const leadTools = (
         constellationId: binding.constellationId,
       };
 
-      if (input.start === undefined) return yield* submit(C.Plan.make(fields));
+      if (input.start === undefined)
+        return planned(yield* submit(C.Plan.make(fields)), input.operations, null);
 
       const { settings: given, ...rest } = input.start;
       const workspaceId = rest.workspaceId ?? (yield* start.workspaceId);
@@ -137,13 +170,18 @@ export const leadTools = (
 
       return yield* submit(
         C.Plan.make({ ...fields, constellationId: start.constellationId, start: planStart })
-      ).pipe(Effect.tap(() => start.started));
+      ).pipe(
+        Effect.tap(() => start.started),
+        Effect.map((result) =>
+          planned(result, input.operations, { name: rest.name, lead: binding.sessionId })
+        )
+      );
     }),
-    { summary: "Plan recorded.", mutates: true }
+    { mutates: true }
   ),
   define(
     "dispatch",
-    "Dispatch named Tasks, or all ready Tasks with defaultWorker. Use {host, selection?} for new workers or {session} for existing workers.",
+    "Start workers on named Tasks, or on every ready Task with defaultWorker. A worker is { selection?, host? } for a new session on this Host (host defaults to local), or { session } to reuse one. Answers which Task started in which session and branch; their Claims arrive later as Turns.",
     Schema.Struct({
       tasks: Schema.optionalKey(
         Schema.Array(Schema.Struct({ taskId: TaskId, worker: FriendlyWorker }))
@@ -161,45 +199,72 @@ export const leadTools = (
       const defaultWorker =
         input.defaultWorker === undefined ? null : yield* resolve.worker(input.defaultWorker);
 
-      return yield* submit(
-        C.Dispatch.make({ constellationId: binding.constellationId, tasks, defaultWorker })
+      const before = yield* resolve.attemptIds;
+
+      return dispatched(
+        yield* submit(
+          C.Dispatch.make({ constellationId: binding.constellationId, tasks, defaultWorker })
+        ),
+        before
       );
     }),
-    { summary: "Dispatch recorded.", mutates: true }
+    { mutates: true }
   ),
   define(
     "review",
-    "Accept the exact claimed head (Polaris merges it into your branch, refusing on conflicts or a dirty checkout) with receipts, send back with a reason and worker placement, stop, or hand a Claim to the user. revision is the Attempt revision from status, or the Constellation revision (the Revision line) of any result since the Claim. Only the user grants approval.",
+    "Accept a Claim (Polaris merges its claimed head into your branch, refusing on conflicts or a dirty checkout; the Claim's receipts already count), send it back with a reason (to the same worker unless you name one), stop it, or hand it to the user. revision is the Attempt revision from status, or the Constellation revision (the Revision line) of any result since the Claim. Only the user grants approval.",
     Schema.Struct({
       task: Schema.NonEmptyString,
       revision: C.Review.fields.revision,
       action: FriendlyReview,
     }),
     Effect.fnUntraced(function* (input) {
+      const attemptId = yield* resolve.attempt(input.task);
+      const attempt = () => resolve.attemptRecord(attemptId);
+
       const action = yield* FriendlyReview.match(input.action, {
-        Accept: (value): Effect.Effect<ReviewAction, ConstellationRejected> =>
-          Effect.succeed(R.Accept.make(value)),
+        Accept: Effect.fnUntraced(function* (value): Effect.fn.Return<
+          ReviewAction,
+          ConstellationRejected
+        > {
+          return R.Accept.make({
+            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* attempt(), input.revision)),
+            receipts: (value.receipts ?? []).map((receipt) =>
+              "_tag" in receipt ? receipt : flatReceiptOf(receipt)
+            ),
+          });
+        }),
         Stop: (value) => Effect.succeed(R.Stop.make(value)),
         HandUp: (value) => Effect.succeed(R.HandUp.make(value)),
-        SendBack: Effect.fnUntraced(function* ({ feedback, reason, ...value }) {
+        SendBack: Effect.fnUntraced(function* ({ feedback, reason, worker, ...value }) {
           return R.SendBack.make({
             ...value,
             reason: yield* sendBackReason(reason, feedback),
-            worker: yield* resolve.worker(value.worker),
+            worker:
+              worker === undefined
+                ? WorkerPlacement.cases.Existing.make({
+                    sessionId: (yield* attempt()).attempt.sessionId,
+                  })
+                : yield* resolve.worker(worker),
           });
         }),
       });
 
-      return yield* submit(
-        C.Review.make({
-          constellationId: binding.constellationId,
-          attemptId: yield* resolve.attempt(input.task),
-          revision: input.revision,
-          action,
-        })
+      return reviewed(
+        yield* submit(
+          C.Review.make({
+            constellationId: binding.constellationId,
+            attemptId,
+            revision: input.revision,
+            action,
+          })
+        ),
+        input.task,
+        attemptId,
+        action
       );
     }),
-    { summary: "Review recorded.", mutates: true }
+    { mutates: true }
   ),
   define(
     "answer",
@@ -208,7 +273,7 @@ export const leadTools = (
     Effect.fnUntraced(function* (input) {
       const action = yield* FriendlyAnswer.match(input.action, {
         Proposal: (value): Effect.Effect<AnswerAction, ConstellationRejected> =>
-          Effect.succeed(A.Proposal.make(value)),
+          Effect.succeed(A.Proposal.make({ ...value, reason: value.reason ?? "" })),
         Question: Effect.fnUntraced(function* (value) {
           return A.Question.make({
             attemptId: yield* resolve.attempt(value.task),
@@ -218,9 +283,13 @@ export const leadTools = (
         }),
       });
 
-      return yield* submit(C.Answer.make({ constellationId: binding.constellationId, action }));
+      return answered(
+        yield* submit(C.Answer.make({ constellationId: binding.constellationId, action })),
+        Predicate.isTagged(input.action, "Question") ? input.action.task : null,
+        action
+      );
     }),
-    { summary: "Answer recorded.", mutates: true }
+    { mutates: true }
   ),
   define(
     "message",
@@ -232,11 +301,14 @@ export const leadTools = (
           ? MessageTarget.cases.All.make({})
           : MessageTarget.cases.Worker.make({ attemptId: yield* resolve.attempt(input.to) });
 
-      return yield* submit(
-        C.Message.make({ constellationId: binding.constellationId, target, text: input.text })
+      return messaged(
+        yield* submit(
+          C.Message.make({ constellationId: binding.constellationId, target, text: input.text })
+        ),
+        input.to
       );
     }),
-    { summary: "Message queued.", mutates: true }
+    { mutates: true }
   ),
   define(
     "loop",
@@ -249,8 +321,8 @@ export const leadTools = (
           taskId: input.task,
           action: input.action,
         })
-      ),
-    { summary: "Loop action recorded.", mutates: true }
+      ).pipe(Effect.map((result) => looped(result, input.task, input.action))),
+    { mutates: true }
   ),
   define(
     "retarget",
@@ -273,7 +345,7 @@ export const leadTools = (
   status,
   define(
     "set_state",
-    "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met; accepting a final Task (plan) completes it too. HandOver accepts Harness and model names in selection.",
+    "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met (accepting a final Task completes it too); your Lead tools then start the next one through plan. Archive closes every worker's tools. HandOver gives the graph to a new Lead session with your summary, and your Lead tools close; selection takes Harness and model names.",
     Schema.Struct({
       action: C.SetState.fields.action.annotate({
         description:
@@ -295,8 +367,11 @@ export const leadTools = (
         }),
       });
 
-      return yield* submit(C.SetState.make({ constellationId: binding.constellationId, action }));
+      return stated(
+        yield* submit(C.SetState.make({ constellationId: binding.constellationId, action })),
+        action
+      );
     }),
-    { summary: "Constellation state action recorded.", mutates: true }
+    { mutates: true }
   ),
 ];

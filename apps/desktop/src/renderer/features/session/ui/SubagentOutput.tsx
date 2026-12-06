@@ -18,7 +18,7 @@ import { useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
 import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
 import { useFrontSnapshot } from "../output/front/store.ts";
-import { reportShown, showSubagent, uiKey, useSessionUi } from "../state.ts";
+import { reportShown, showSubagent, uiKey } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
 import { type SessionTarget, SessionTargetContext } from "./polarisTool/target.ts";
 import { SubagentElapsed, SubagentMoon } from "./subagentRow.tsx";
@@ -59,9 +59,8 @@ export interface ShownSubagent {
 /** The Subagent Output shows for this session, ↓'s preview first; null when none or gone. */
 export const useShownSubagent = (hostKey: string, sessionId: SessionId): ShownSubagent | null => {
   const model = useSession(hostKey, sessionId);
-  const { subagentPreview } = useSessionUi(uiKey(hostKey, sessionId));
-  const subagent = useFrontSnapshot(uiKey(hostKey, sessionId)).context.subagent;
-  const preview = subagentPreview === null ? null : findSubagent(model.turns, subagentPreview);
+  const { subagent, preview: previewId } = useFrontSnapshot(uiKey(hostKey, sessionId)).context;
+  const preview = previewId === null ? null : findSubagent(model.turns, previewId);
 
   if (preview !== null) return { ...preview, preview: true, follow: false };
   const kept = findSubagent(model.turns, subagent?.id ?? null);

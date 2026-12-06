@@ -1,0 +1,228 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  Attempt,
+  Constellation,
+  ConstellationId,
+  HostId,
+  SessionId,
+  TaskDefinition,
+  TaskId,
+} from "@polaris/protocol";
+import { Effect, Layer, Struct } from "effect";
+import { CID, draft, HOST, planned, task } from "../../engine/constellation.testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
+import { TransferStorage } from "../transfers/storage.ts";
+import { ConstellationWorktrees } from "../worktrees.ts";
+import { leadWorktreePath } from "../leadCheckout.ts";
+import { CleanupReports } from "./reports.ts";
+import { branchExists, git, initRepo, place, prepared, workerTree } from "./repo.testing.ts";
+
+let dir = "";
+
+let repo = "";
+
+let lead = "";
+
+beforeEach(() => {
+  dir = newTempDir("cleanup-guards-");
+  ({ repo, lead } = initRepo(dir));
+});
+
+afterEach(() => removeTempDir(dir));
+
+type Trigger = "gate" | "final";
+
+const T = TaskId.make("T");
+
+/** A graph whose Tasks `ids` are accepted in `paths`, with its Gate or final Task `T` accepted. */
+const graphOf = (
+  trigger: Trigger,
+  entries: ReadonlyArray<{ id: string; path: string; branch: string; hostId?: string }>
+) => {
+  const ids = entries.map((e) => TaskId.make(e.id));
+
+  const closing =
+    trigger === "gate"
+      ? task(T, ids, "gate")
+      : new TaskDefinition({ id: T, title: "T", brief: "Wrap up", kind: "task", final: true });
+
+  const base = planned([...ids.map((id) => task(id)), closing]).graph;
+
+  const attempts = [{ id: "T", path: lead, branch: "main" }, ...entries].map((e) =>
+    Attempt.make(
+      Struct.assign(
+        draft(TaskId.make(e.id), `${e.id.toLowerCase()}1`, SessionId.make(`w-${e.id}`)),
+        {
+          worktree: e.path,
+          branch: e.branch,
+          state: "accepted" as const,
+          hostId: HostId.make(e.hostId ?? HOST),
+        }
+      )
+    )
+  );
+
+  return Constellation.make(
+    Struct.assign(base, {
+      attempts,
+      leadBranch: "main",
+      state: trigger === "final" ? ("completed" as const) : ("running" as const),
+    })
+  );
+};
+
+const layer = () =>
+  Layer.mergeAll(ConstellationWorktrees.layer, CleanupReports.layer).pipe(
+    Layer.provideMerge(TransferStorage.layer(join(dir, "transfers.sqlite"))),
+    Layer.provideMerge(EventStore.layerSqlite(join(dir, "state.sqlite")))
+  );
+
+const run = <A, E>(
+  effect: Effect.Effect<
+    A,
+    E,
+    ConstellationWorktrees | TransferStorage | EventStore | CleanupReports
+  >
+) => Effect.runPromise(effect.pipe(Effect.provide(layer())));
+
+/** A merged, clean worker worktree for `id` under trees/. */
+const merged = (id: string) => {
+  const branch = `polaris/${id}`;
+
+  return { id, branch, path: workerTree(lead, join(dir, "trees", id), branch, true) };
+};
+
+describe.each(["gate", "final"] as const)("cleanup after the %s is accepted", (trigger) => {
+  test("removes the merged clean worktree and keeps every guarded one, each with its reason", async () => {
+    const removable = merged("A");
+    const foreign = merged("X");
+    const dirty = merged("D");
+    writeFileSync(join(dirty.path, "notes.txt"), "untracked");
+
+    const locked = merged("K");
+    git(lead, "worktree", "lock", locked.path);
+
+    const unmerged = {
+      id: "U",
+      branch: "polaris/U",
+      path: workerTree(lead, join(dir, "trees", "U"), "polaris/U", false),
+    };
+
+    // The symlink's target is a registered worktree on the recorded branch, merged and clean.
+    const target = workerTree(lead, join(dir, "elsewhere", "S"), "polaris/S", true);
+    const link = { id: "S", branch: "polaris/S", path: join(dir, "trees", "S") };
+    symlinkSync(target, link.path);
+    // The Daemon-owned lead worktree, clean and on a merged branch.
+    const ownLead = { id: "W", branch: "lead-copy", path: leadWorktreePath(lead, CID) };
+    git(lead, "worktree", "add", "-q", "-b", "lead-copy", ownLead.path, "main");
+    const leadEntry = { id: "L", branch: "main", path: lead };
+    const mainEntry = { id: "M", branch: "trunk", path: repo };
+
+    const entries = [
+      removable,
+      foreign,
+      dirty,
+      locked,
+      unmerged,
+      link,
+      ownLead,
+      leadEntry,
+      mainEntry,
+    ];
+
+    const graph = graphOf(
+      trigger,
+      entries.map((e) => (e.id === "X" ? { ...e, hostId: "other-host" } : e))
+    );
+
+    const results = await run(
+      Effect.gen(function* () {
+        for (const e of entries) yield* place(CID, prepared(repo, e.path, e.branch), e.id);
+
+        return yield* cleanupConstellationWorktrees(graph, lead, HOST);
+      })
+    );
+
+    expect(
+      Object.fromEntries(results.map((r) => [r.taskId, r.removed ? "removed" : r.reason]))
+    ).toEqual({
+      A: "removed",
+      X: "The worktree is on another Host",
+      D: "The worktree has uncommitted changes",
+      K: "The worktree is locked",
+      U: "The worktree has unmerged commits",
+      S: "The recorded path is a symlink",
+      W: "The worktree is the lead checkout",
+      L: "The worktree is the lead checkout",
+      M: "The worktree is the main worktree",
+    });
+    expect(existsSync(removable.path)).toBe(false);
+    expect(branchExists(repo, removable.branch)).toBe(true);
+
+    for (const e of entries.filter((e) => e.id !== "A")) expect(existsSync(e.path)).toBe(true);
+    expect(existsSync(join(target, ".gitignore"))).toBe(true);
+  });
+});
+
+test("a worktree the user supplied (no managed placement) is kept", async () => {
+  const a = merged("A");
+
+  const results = await run(
+    Effect.gen(function* () {
+      yield* place(CID, prepared(repo, a.path, a.branch, false), "A");
+
+      return yield* cleanupConstellationWorktrees(graphOf("final", [a]), lead, HOST);
+    })
+  );
+
+  expect(results.map((r) => r.reason)).toEqual(["The worktree was supplied by the user"]);
+  expect(existsSync(a.path)).toBe(true);
+});
+
+test("before its Gate or a final Task is accepted, nothing is removed", async () => {
+  const a = merged("A");
+  const graph = graphOf("gate", [a]);
+
+  const open = Constellation.make(
+    Struct.assign(graph, {
+      attempts: graph.attempts.map((x) =>
+        x.taskId === T ? Attempt.make(Struct.assign(x, { state: "review" as const })) : x
+      ),
+    })
+  );
+
+  const results = await run(
+    Effect.gen(function* () {
+      yield* place(CID, prepared(repo, a.path, a.branch), "A");
+
+      return yield* cleanupConstellationWorktrees(open, lead, HOST);
+    })
+  );
+
+  expect(results).toEqual([]);
+  expect(existsSync(a.path)).toBe(true);
+});
+
+// V-3: a placement counts only for the Attempt it was made for, never by path alone.
+test.each([
+  { name: "another Constellation", owner: "c-victim", key: "A", branch: "polaris/A" },
+  { name: "another Task", owner: CID, key: "V", branch: "polaris/A" },
+  { name: "another branch", owner: CID, key: "A", branch: "polaris/other" },
+])("a placement made for $name is never this Attempt's to clean", async (c) => {
+  const a = merged("A");
+
+  const results = await run(
+    Effect.gen(function* () {
+      yield* place(ConstellationId.make(c.owner), prepared(repo, a.path, c.branch), c.key);
+
+      return yield* cleanupConstellationWorktrees(graphOf("final", [a]), lead, HOST);
+    })
+  );
+
+  expect(results).toEqual([]);
+  expect(existsSync(a.path)).toBe(true);
+});

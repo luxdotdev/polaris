@@ -14,6 +14,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
+  completesTurns,
   engineLayer,
   fakeRepo,
   makeFakeDriver,
@@ -122,6 +123,59 @@ test("a switch to a mode the Harness can't keep is refused; the record and the H
       expect(model.sessions.get(s)?.session.permissionMode).toBe("plan");
       yield* waitUntil(() => cursor.latest(s)?.modes.length === 1);
       expect(cursor.latest(s)?.modes).toEqual(["plan"]);
+    })
+  );
+});
+
+test.each([
+  ["plan", "fx has no read-only mode: pick supervised, auto or full access."],
+  ["auto-edits", "fx has no edits-only mode: pick supervised, auto or full access."],
+] as const)("a Fork to fx refuses the parent's %s mode before committing", async (mode, reason) => {
+  const parentDriver = makeFakeDriver("cursor", { onTurn: completesTurns() });
+  const fx = makeFakeDriver("fx", { refusedModes: { [mode]: reason } });
+
+  const layer = engineLayer({
+    filename: join(tempDir(), "state.sqlite"),
+    fakes: makeFakes(),
+    drivers: [parentDriver, fx],
+  });
+
+  await run(
+    layer,
+    Effect.gen(function* () {
+      const workspaceId = yield* registerWorkspace;
+      const fromSessionId = SessionId.make("fork-parent");
+      const sessionId = SessionId.make("fork-child");
+      yield* start(workspaceId, fromSessionId, mode);
+      const before = yield* waitFor((m) => m.sessions.get(fromSessionId)?.session.state === "idle");
+      const fromTurnId = before.sessions.get(fromSessionId)!.turns[0]!.id;
+
+      const fork = Command.cases.ForkSession.make({
+        sessionId,
+        fromSessionId,
+        fromTurnId,
+        harness: "fx",
+        model: null,
+        effort: null,
+      });
+
+      const result = yield* Effect.flip(dispatch(fork));
+
+      expect(result).toBeInstanceOf(CommandRejected);
+      expect(result).toMatchObject({ reason });
+      const store = yield* EventStore;
+      expect((yield* store.model).sessions.has(sessionId)).toBe(false);
+
+      yield* dispatch(
+        Command.cases.SetPermissionMode.make({
+          sessionId: fromSessionId,
+          permissionMode: "supervised",
+        })
+      );
+      yield* dispatch(fork);
+      expect((yield* store.model).sessions.get(sessionId)?.session.permissionMode).toBe(
+        "supervised"
+      );
     })
   );
 });

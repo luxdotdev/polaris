@@ -1,45 +1,53 @@
-import type { Attempt, PreparedWorktree, Constellation, DomainEvent } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import type { Constellation, EventEnvelope, HostId } from "@polaris/protocol";
+import { Effect, Option, Predicate } from "effect";
 import { samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import type { CleanupCandidate } from "../cleanup/inspect.ts";
+import { occupancyOf } from "../cleanup/occupancy.ts";
+import { CleanupReports } from "../cleanup/reports.ts";
+import { finalTask } from "../final.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { leadRef, ownLeadPath } from "../leadCheckout.ts";
+import { accepted } from "../projections.ts";
+import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
 
-export const cleanupEligible = (graph: Constellation) =>
-  graph.state === "archived" ||
-  graph.tasks.some(
-    (task) =>
-      task.kind === "gate" &&
-      graph.attempts.findLast((a) => a.taskId === task.id)?.state === "accepted"
-  );
+/** Archived, a Gate accepted, or the final Task accepted (ENG-1250): worktrees may then go. */
+export const cleanupEligible = (graph: Constellation) => {
+  const final = finalTask(graph.tasks);
 
-/** Run after working scopes close; remote callers supply the fetched owner head reference. */
+  return (
+    graph.state === "archived" ||
+    (final !== undefined && accepted(graph, final.id)) ||
+    graph.tasks.some(
+      (task) =>
+        task.kind === "gate" &&
+        graph.attempts.findLast((a) => a.taskId === task.id)?.state === "accepted"
+    )
+  );
+};
+
+/**
+ * Run after working scopes close; remote callers supply the fetched owner head reference.
+ * `sequence` names the commit that triggered it, for its report (null on a worker Host).
+ */
 export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
   graph: Constellation,
   leadPath: string,
-  mergedRef: string = leadRef(graph)
+  hostId: HostId,
+  mergedRef: string = leadRef(graph),
+  sequence: number | null = null
 ) {
-  if (!cleanupEligible(graph)) return;
+  if (!cleanupEligible(graph)) return [];
   const storage = yield* TransferStorage;
   const worktrees = yield* ConstellationWorktrees;
   const store = yield* EventStore;
-  const model = yield* store.model;
-
-  const busy = new Set(
-    [...model.sessions.values()].flatMap((s) =>
-      s.session.state !== "idle" && s.session.state !== "archived" ? [s.session.id] : []
-    )
-  );
-
-  const candidates: Array<{ attempt: Attempt; prepared: PreparedWorktree }> = [];
+  const candidates: Array<CleanupCandidate> = [];
 
   for (const placement of yield* storage.placements) {
     if (placement.removed) continue;
 
-    const attempt = graph.attempts.findLast((a) =>
-      samePath(a.worktree, placement.prepared.worktree)
-    );
+    const attempt = graph.attempts.findLast((a) => placedFor(placement, graph.id, a));
 
     if (
       attempt !== undefined &&
@@ -48,20 +56,37 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
       candidates.push({ attempt, prepared: placement.prepared });
   }
 
-  return yield* worktrees.cleanup(graph, leadPath, candidates, busy, mergedRef);
+  // Read afresh for each check: occupancy spans every Constellation and session on this Host.
+  const occupancy = Effect.map(store.model, (model) =>
+    occupancyOf(model, hostId, model.constellations.get(graph.id)?.graph ?? graph)
+  );
+
+  const results = yield* worktrees.cleanup(graph, leadPath, candidates, occupancy, mergedRef);
+
+  const reports = yield* Effect.serviceOption(CleanupReports);
+
+  if (Option.isSome(reports)) yield* reports.value.record(graph.id, sequence, results);
+
+  for (const result of results)
+    if (!result.removed && result.reason?.startsWith("The removal failed") === true)
+      yield* Effect.logWarning(`Worktree cleanup: ${result.worktree}: ${result.reason}`);
+
+  return results;
 });
 
 export const cleanupCommittedWorktrees = Effect.fnUntraced(function* (
-  events: ReadonlyArray<DomainEvent>
+  envelopes: ReadonlyArray<EventEnvelope>,
+  hostId: HostId
 ) {
   const ids = new Set(
-    events.flatMap((e) =>
+    envelopes.flatMap(({ event: e }) =>
       Predicate.isTagged(e, "AttemptAccepted") || Predicate.isTagged(e, "ConstellationStateChanged")
         ? [e.constellationId]
         : []
     )
   );
 
+  const sequence = envelopes.reduce((last, e) => Math.max(last, e.sequence), 0);
   const store = yield* EventStore;
   const model = yield* store.model;
 
@@ -76,6 +101,6 @@ export const cleanupCommittedWorktrees = Effect.fnUntraced(function* (
           );
 
     if (graph !== undefined && path !== undefined)
-      yield* cleanupConstellationWorktrees(graph, path);
+      yield* cleanupConstellationWorktrees(graph, path, hostId, leadRef(graph), sequence);
   }
 });

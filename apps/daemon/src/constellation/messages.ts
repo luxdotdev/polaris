@@ -4,9 +4,10 @@ import {
   type Constellation,
   type ConstellationCommand,
   ConstellationEvent,
-  type ConstellationQuestion,
+  ConstellationQuestion,
   MessageTarget,
   NotificationItem,
+  QuestionDraft,
   type QuestionRoute,
   type SessionId,
   type SessionState,
@@ -14,7 +15,11 @@ import {
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationContext, GraphCommand } from "../engine/constellation.inputs.ts";
-import { type GraphQuestion, questionKey } from "../store/constellation.ts";
+import {
+  type ConstellationRecord,
+  type GraphQuestion,
+  questionKey,
+} from "../store/constellation.ts";
 import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { HELD_PER_TASK, holdForNextAttempt, liveWorkers, waitingFor } from "./heldMessages.ts";
@@ -103,6 +108,34 @@ export const routeOf = (
   if (question.to !== "user" || graph.navigatorSessionId == null) return null;
 
   return navigatorState !== undefined && !AWAY.has(navigatorState) ? "navigator" : "user";
+};
+
+const MINTED = /^q(\d+)$/;
+
+/**
+ * A draft's id: the next `q<n>` past every `q`-id its Attempt used, from the durable question
+ * record, so answered questions and other Hosts' asks count too (ENG-1234).
+ */
+export const withQuestionId = (
+  record: ConstellationRecord,
+  attemptId: AttemptId,
+  question: ConstellationQuestion | QuestionDraft
+): ConstellationQuestion => {
+  if (!(question instanceof QuestionDraft)) return question;
+  let highest = 0;
+
+  for (const asked of record.questions.values()) {
+    const n = asked.attemptId === attemptId ? MINTED.exec(asked.question.id)?.[1] : undefined;
+
+    if (n !== undefined) highest = Math.max(highest, Number(n));
+  }
+
+  return new ConstellationQuestion({
+    id: `q${highest + 1}`,
+    to: question.to,
+    text: question.text,
+    blocking: question.blocking,
+  });
 };
 
 /** Queues a worker's question for the Lead's digest, with its routing recorded beside it. */

@@ -23,6 +23,7 @@ import {
   DomainEvent,
   isKnownHarness,
   NotFound,
+  type PermissionMode,
   type RiskSummary,
   type SessionId,
   SessionPlacement,
@@ -103,6 +104,11 @@ export interface DecideContext {
   readonly canCompact?: boolean;
   /** For StartSession and SetPermissionMode: why the Harness can't keep the mode; null if it can. */
   readonly modeRefusal?: string | null;
+  readonly argvMode?: {
+    readonly running: { readonly turnId: TurnId; readonly mode: PermissionMode } | null;
+  };
+  /** Fork mode depends on the parent's mode in the commit's current model. */
+  readonly forkRefusedModes?: Partial<Record<PermissionMode, string>> | undefined;
   /**
    * The Turn the command names, looked up in memory or SQL (null if unknown):
    * ForkSession's `fromTurnId`, AcceptTurns' `throughTurnId`, AddComment's anchor Turn.
@@ -400,6 +406,9 @@ const forkSession = (d: Deciding, command: CommandOf<"ForkSession">): Decision =
     if (turn === undefined) return d.notFound("turn", command.fromTurnId);
 
     if (turn.status === "working") return d.reject("the Turn is still in flight");
+    const modeRefusal = d.ctx.forkRefusedModes?.[parent.session.permissionMode];
+
+    if (modeRefusal !== undefined) return d.reject(modeRefusal);
     // Its own Worktree at the Turn's after-checkpoint, or the parent's directory.
     // See docs/adr/0005-a-fork-gets-its-own-worktree.md.
     const workspace = d.model.workspaces.get(parent.session.workspaceId);
@@ -715,6 +724,8 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         type: "permissionMode.set",
         permissionMode: c.permissionMode,
         modeRefusal: ctx.modeRefusal ?? null,
+        argvMode: ctx.argvMode ?? null,
+        at: ctx.now,
       }),
     SetSessionStartLimit: (c) =>
       d.withSession(c.sessionId, () => {

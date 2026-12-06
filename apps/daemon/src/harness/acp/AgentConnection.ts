@@ -1,6 +1,6 @@
 /**
  * One ACP agent process and its JSON-RPC connection (newline-delimited JSON on
- * stdio). A process serves every Agent Session of its Harness on this Host:
+ * stdio). A process can serve one or more Agent Sessions:
  * `session/update` notifications and the agent's requests that name a session
  * (`session/request_permission`, `elicitation/create`) are routed to it; anything
  * else the agent asks is refused.
@@ -11,8 +11,9 @@ import { appendFileSync } from "node:fs";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { stopChild } from "../../platform/processes.ts";
+import { ownProcessGroup, stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
+import { DedicatedProcessTree, stopPosixTree, stopWindowsTree } from "./dedicatedProcess.ts";
 
 /** What a session receives from the agent. */
 export interface SessionRoute {
@@ -48,6 +49,10 @@ export interface AgentConnection {
   ) => Effect.Effect<void, never, Scope.Scope>;
   /** Completes when the process exits, with why (null when Polaris stopped it). */
   readonly closed: Deferred.Deferred<string | null>;
+  /** Closes the ACP session if supported. The process is owned by its scope. */
+  readonly closeSession: (sessionId: string) => Effect.Effect<void>;
+  /** Waits for the child and the descendants captured during teardown to exit. */
+  readonly awaitExit: Effect.Effect<void>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
@@ -56,6 +61,10 @@ export interface SpawnOptions {
   readonly harness: string;
   readonly argv: ReadonlyArray<string>;
   readonly clientVersion: string;
+  /** Own and stop the child process tree with this connection. */
+  readonly dedicated?: boolean;
+  /** Publish the stop signal before waiting for initialize. */
+  readonly onSpawn?: ((stop: Effect.Effect<void>) => Effect.Effect<void>) | undefined;
 }
 
 /** A JSON-RPC error the agent answered with; `code` tells auth and missing methods apart. */
@@ -143,23 +152,69 @@ export const spawnAgent = (
     let nextId = 1;
     let stopping = false;
 
+    const group = options.dedicated === true && ownProcessGroup();
+    let tree: DedicatedProcessTree | undefined;
+    let retirement: Promise<void> | undefined;
+
+    const retire = (child: Bun.Subprocess) =>
+      (retirement ??= tree === undefined ? stopWindowsTree(child) : stopPosixTree(child, tree));
+
+    const awaitExit = (child: Bun.Subprocess) =>
+      Effect.promise(() => child.exited).pipe(Effect.asVoid);
+
+    const stop = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+      Effect.suspend(() => {
+        if (stopping) return Effect.void;
+        stopping = true;
+
+        if (options.dedicated) {
+          return Effect.promise(async () => {
+            const retiring = retire(child);
+
+            // On Windows, keep stdin open until taskkill has found the live root.
+            if (!group) await retiring;
+            void child.stdin.end();
+          });
+        }
+
+        return Effect.sync(() => {
+          void child.stdin.end();
+
+          if (child.exitCode === null) stopChild(child);
+        });
+      });
+
+    const release = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+      stop(child).pipe(
+        Effect.andThen(
+          options.dedicated
+            ? Effect.promise(() => retire(child)).pipe(
+                Effect.andThen(awaitExit(child)),
+                Effect.timeout("2 seconds"),
+                Effect.ignore
+              )
+            : Effect.void
+        )
+      );
+
     const proc = yield* Effect.acquireRelease(
       Effect.try({
-        try: () =>
-          Bun.spawn([...options.argv], {
+        try: () => {
+          const child = Bun.spawn([...options.argv], {
             env: harnessEnv(),
+            detached: group,
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",
-          }),
+          });
+
+          if (group) tree = new DedicatedProcessTree(child.pid);
+
+          return child;
+        },
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
-      (child) =>
-        Effect.sync(() => {
-          stopping = true;
-          void child.stdin.end();
-          stopChild(child);
-        })
+      release
     );
 
     if (process.platform !== "win32") {
@@ -173,9 +228,13 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
+    if (options.dedicated) void proc.exited.then(() => retire(proc));
+
+    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
+
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
-        if (Deferred.isDoneUnsafe(closed))
+        if (stopping || Deferred.isDoneUnsafe(closed))
           return Effect.fail(fail(`${options.harness} is no longer running`));
 
         return Effect.try({
@@ -241,6 +300,8 @@ export const spawnAgent = (
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
 
+      if (options.dedicated) await retire(proc);
+
       const reason = stopping
         ? null
         : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
@@ -278,7 +339,22 @@ export const spawnAgent = (
       clientInfo: { name: "polaris", title: "Polaris", version: options.clientVersion },
     } satisfies P.ClientParams["initialize"]).pipe(
       Effect.timeout("30 seconds"),
-      Effect.mapError((e) => fail(`${options.harness} did not initialize: ${e.message}`, e)),
+      Effect.mapError((e) => {
+        if (
+          options.harness === "fx" &&
+          isAgentRpcError(e) &&
+          e.code === -32600 &&
+          /^(Saved credential storage is unavailable|Credential refresh is temporarily unavailable)\b/.test(
+            e.message
+          )
+        )
+          return fail(
+            "fx couldn't access or refresh its saved credentials. Run fx login on this host and check that the daemon can access the credential store, then retry.",
+            e
+          );
+
+        return fail(`${options.harness} did not initialize: ${e.message}`, e);
+      }),
       Effect.flatMap((result) =>
         Schema.decodeUnknownEffect(P.InitializeResponse)(result).pipe(
           Effect.mapError((e) => fail(`Unexpected initialize response from ${options.harness}`, e))
@@ -291,14 +367,16 @@ export const spawnAgent = (
         `${options.harness} speaks ACP v${initialized.protocolVersion}; Polaris speaks v${P.PROTOCOL_VERSION}`
       );
 
+    const request: AgentConnection["request"] = (method, params) =>
+      rawRequest(method, params).pipe(
+        Effect.catchTag("AgentRpcError", (e) =>
+          Effect.fail(fail(`${method}: ${e.message} (code ${e.code})`, e))
+        )
+      );
+
     return {
       initialize: initialized,
-      request: (method, params) =>
-        rawRequest(method, params).pipe(
-          Effect.catchTag("AgentRpcError", (e) =>
-            Effect.fail(fail(`${method}: ${e.message} (code ${e.code})`, e))
-          )
-        ),
+      request,
       call: rawRequest,
       notify: (method, params) => writeRaw({ method, params }),
       respond: (id, result) => writeRaw({ id, result }),
@@ -309,10 +387,23 @@ export const spawnAgent = (
           () => Effect.sync(() => void routes.delete(sessionId))
         ),
       closed,
-      stop: Effect.sync(() => {
-        stopping = true;
-        void proc.stdin.end();
-        stopChild(proc);
-      }),
+      closeSession: (sessionId) =>
+        initialized.agentCapabilities?.sessionCapabilities?.close != null
+          ? Effect.sync(() => tree?.capture()).pipe(
+              Effect.andThen(request("session/close", { sessionId })),
+              Effect.timeout("2 seconds"),
+              Effect.ignore
+            )
+          : Effect.void,
+      awaitExit: awaitExit(proc).pipe(
+        Effect.andThen(
+          Effect.suspend(function check(): Effect.Effect<void> {
+            return tree?.hasLiveDescendants()
+              ? Effect.sleep("10 millis").pipe(Effect.andThen(Effect.suspend(check)))
+              : Effect.void;
+          })
+        )
+      ),
+      stop: stop(proc),
     } satisfies AgentConnection;
   });

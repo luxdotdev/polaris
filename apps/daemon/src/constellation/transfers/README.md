@@ -75,11 +75,11 @@ BlobChannels and imported only into `refs/polaris/constellations/*`. Claims pin 
 worker commit before enqueue. Origin transfer is explicit per Constellation and uses
 immutable branches under its prefix; default bundle transfer requires no Git remote.
 
-`ConstellationWorktrees.cleanup(graph, leadPath, candidates, busySessions, mergedRef?)`
-and `cleanupConstellationWorktrees(graph, leadPath, mergedRef?)` remove only managed,
-registered, clean, merged worktrees after the merging Gate is accepted or on archive.
-Active Attempts, busy Sessions and unmerged commits block removal. User worktrees and
-branches survive. Remote relay imports the owner's merged head before mirroring the
+`ConstellationWorktrees.cleanup(graph, leadPath, candidates, occupancy, mergedRef?)`
+and `cleanupConstellationWorktrees(graph, leadPath, hostId, mergedRef?, sequence?)` remove only
+managed, registered, clean, merged worktrees on this Host after the merging Gate or the final
+Task is accepted, or on archive. The guards and the re-check before removal are in
+`../cleanup/` (see the Constellation README). User worktrees and branches survive. Remote relay imports the owner's merged head before mirroring the
 cleanup boundary; worker cleanup checks that fetched ref without changing its branch.
 
 `BranchFetched` is live, unsequenced and ungated within the Constellation feed. Snapshot

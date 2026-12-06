@@ -4,6 +4,17 @@ import type { Span, TraceDetail } from "@polaris/protocol";
 
 export const TRACE_CAP = 16_000;
 
+/**
+ * Why a list stopped short of `total`: the text cap dropped rows it fetched (narrow filters), or
+ * `limit` stopped the fetch (raise it, up to `max`). Empty when nothing was cut.
+ */
+export const cutNotice = (shown: number, fetched: number, total: number, max: number) => {
+  if (shown < fetched)
+    return ` (${shown} shown of ${total}; narrow filters: the 16,000-character cap cut ${fetched - shown} rows)`;
+
+  return shown < total ? ` (${shown} shown of ${total}; raise limit, at most ${max})` : "";
+};
+
 export const inline = (value: string) =>
   Array.from(value.toWellFormed(), (char) =>
     char.charCodeAt(0) < 32 ||

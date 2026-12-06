@@ -160,6 +160,26 @@ const world = (
   return { build, sessions, host };
 };
 
+test("while load holds the cap back, status names the slots granted, the configured cap and the load", () => {
+  const { build, sessions, host } = world();
+
+  const text = statusOutline(build, sessions, {
+    ...host,
+    workerCap: {
+      cap: 12,
+      default: 4,
+      working: 2,
+      waiting: 1,
+      effective: 3,
+      load: { average: 87, cores: 12 },
+    },
+  });
+
+  expect(text).toContain(
+    "Host slots: 2/3 held (cap 12 held back by load 87 on 12 cores) · Release flow/X2 40m stalled"
+  );
+});
+
 test("status reads a slot holder with no Turn as stalled, as the Desktop App does, and a waiter's age", () => {
   const { build, sessions, host } = world();
   const text = statusOutline(build, sessions, host);

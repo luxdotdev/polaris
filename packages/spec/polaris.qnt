@@ -123,6 +123,7 @@ module polaris {
     | HTurnFailed
     | HTurnLimited // failed at a usage limit: Interrupted, so Continue picks it up
     | HTurnInterrupted // the Harness ends the Turn it was asked to stop
+    | HStopUnattended // the Daemon: Stop cancelled a reconnect before the Harness could run the Turn
     | HStopExpired // the Daemon: the grace after InterruptRequested ran out (`interruptDeadline`)
     | HStopStuck // the Daemon: the grace ran out on a server that closing wouldn't stop
     | HStopForced // the Daemon: a forced Stop restarted the server (`reactors.ts` `forceStop`)
@@ -342,6 +343,11 @@ module polaris {
     v.requested.foldl([], (l, r) =>
       if (v.pending.contains(r)) l.append(ApprovalWithdrawn({ req: r, by: by })) else l)
 
+  pure def endStoppedTurn(v: SessionView): List[EventKind] =
+    withdrawAll(v, "daemon").concat([TurnEnded("interrupted")]).concat(
+      if (v.state == "archived") [] else [StateChanged("dormant")]
+    )
+
   /**
    * A Harness report about Turn `turn`, decided against the session's view:
    * requests and Turn ends count only for the Turn in flight. Archived records a Turn's end without leaving Archived and
@@ -396,23 +402,17 @@ module polaris {
             if (v.state == "archived") [] else [StateChanged("idle")]
           )
         else []
+      | HStopUnattended =>
+        if (inFlight(v, turn) and v.stopAsked and not(v.stuck)) endStoppedTurn(v) else []
       | HStopExpired =>
         // Only the Turn the Stop was for, still in flight: one that ended meanwhile is left alone.
-        if (inFlight(v, turn) and v.stopAsked and not(v.stuck))
-          withdrawAll(v, "daemon").concat([TurnEnded("interrupted")]).concat(
-            if (v.state == "archived") [] else [StateChanged("dormant")]
-          )
-        else []
+        if (inFlight(v, turn) and v.stopAsked and not(v.stuck)) endStoppedTurn(v) else []
       | HStopStuck =>
         // The Turn stays in flight with its Harness: nothing ends, so nothing new starts.
         if (inFlight(v, turn) and v.stopAsked and not(v.stuck)) [InterruptUnconfirmed] else []
       | HStopForced =>
         // The server was restarted under it: now the work is over, and the Turn ends.
-        if (inFlight(v, turn) and v.stuck)
-          withdrawAll(v, "daemon").concat([TurnEnded("interrupted")]).concat(
-            if (v.state == "archived") [] else [StateChanged("dormant")]
-          )
-        else []
+        if (inFlight(v, turn) and v.stuck) endStoppedTurn(v) else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
       | HServerLost => recovery(v)
     }
@@ -606,6 +606,12 @@ module polaris {
       | _ => false
     })
 
+  pure def queuedUnattendedStop(q: List[Work], s: str): bool =
+    q.indices().exists(i => match q[i] {
+      | HarnessEv(h) => h.session == s and h.ev == HStopUnattended
+      | _ => false
+    })
+
   /**
    * The Harness of a live session reports something about its latest Turn; the
    * engine records it with `recordFor`. Items also model durable deferred-input
@@ -615,7 +621,7 @@ module polaris {
    */
   action harnessReports(s: str, ev: HarnessEvent): bool = all {
     up,
-    harness.contains(s) or ev == HInputRefused,
+    harness.contains(s) or ev == HInputRefused or ev == HStopUnattended,
     queue.length() < MAX_QUEUE,
     log.length() < MAX_LOG,
     val v = viewOf(log, s)
@@ -636,6 +642,7 @@ module polaris {
       | HTurnFailed => v.turn == "working"
       | HTurnLimited => v.turn == "working"
       | HTurnInterrupted => v.turn == "working" and v.stopAsked
+      | HStopUnattended => v.turn == "working" and v.stopAsked and not(v.stuck)
       // The grace is taken once per Stop; after it, only the Harness or a forced Stop ends the Turn.
       | HStopExpired => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopStuck => v.turn == "working" and v.stopAsked and not(v.stuck)
@@ -645,7 +652,9 @@ module polaris {
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0) })),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
-    toReact' = toReact, reactor' = reactor, harness' = harness, subs' = subs,
+    // A cancelled reconnect leaves no Harness to run the Turn before the Daemon records its end.
+    harness' = if (ev == HStopUnattended) harness.exclude(Set(s)) else harness,
+    toReact' = toReact, reactor' = reactor, subs' = subs,
     unchangedGhosts,
   }
 
@@ -663,16 +672,19 @@ module polaris {
       { events: log, receipts: receipts, settle: [], react: Set() },
       (acc, w) => decideOne(acc, w)
     )
+    val committed = result.events.slice(log.length(), result.events.length())
     all {
       log' = result.events,
       receipts' = result.receipts,
-      toPublish' = result.events.slice(log.length(), result.events.length()),
+      toPublish' = committed,
       toSettle' = result.settle,
       toReact' = result.react,
+      harness' = committed.foldl(harness, (live, e) =>
+        if (e.kind == StateChanged("dormant")) live.exclude(Set(e.session)) else live)
     },
     queue' = [],
     unchangedClients,
-    up' = up, reactor' = reactor, harness' = harness, subs' = subs,
+    up' = up, reactor' = reactor, subs' = subs,
     unchangedGhosts,
   }
 
@@ -699,12 +711,13 @@ module polaris {
 
   /**
    * The reactor of a SendTurn / Continue / Retry opens the Harness (`runTurn`), if the
-   * Turn is still in flight; Archive's stops it (`stopHarness`), and so does an expired Stop's,
-   * which left the session Dormant.
+   * Turn is still in flight; Archive's stops it (`stopHarness`), and an expired Stop's
+   * finishes cleanup after Dormant. Reactions are serialized per session.
    */
   action reactorRuns(s: str): bool = all {
     up,
     reactor.contains(s),
+    not(queuedUnattendedStop(queue, s)),
     reactor' = reactor.exclude(Set(s)),
     val v = viewOf(log, s)
     harness' =
@@ -909,6 +922,7 @@ module polaris {
   /**
    * `step`, with Stop's own choices once more: each kind of event added to `step` thins the
    * walk, and a Stop needs several in a row (asked, unanswered, forced or continued).
+   * The Engine trace exercises HStopUnattended directly, keeping this walk's witnesses.
    */
   action stopStep = any {
     step,
@@ -1037,14 +1051,17 @@ module polaris {
     })
 
   /**
-   * Only the Daemon's expiry ends a Turn Interrupted straight into Dormant, and only a Turn
-   * whose Stop was recorded: a Harness that never answers a Stop cannot hold the Turn open.
+   * Only the Daemon ends a Turn Interrupted straight into Dormant, and only after a recorded Stop.
    */
   val expiryNeedsAStop: bool =
     log.indices().forall(i =>
       (i > 0 and log[i].kind == StateChanged("dormant") and log[i - 1].kind == TurnEnded("interrupted")
         and log[i - 1].session == log[i].session)
         implies (log[i].cmd == "" and viewOf(log.slice(0, i), log[i].session).stopAsked))
+
+  /** Dormant sessions have no Harness that can start a Turn. */
+  val dormantHasNoHarness: bool =
+    harness.forall(s => viewOf(log, s).state != "dormant")
 
   /**
    * A Stop that ran out is recorded unconfirmed once, by the Daemon, for a Turn in flight whose
@@ -1161,6 +1178,7 @@ module polaris {
     interruptedNeedsYou,
     stopOncePerTurn,
     expiryNeedsAStop,
+    dormantHasNoHarness,
     unconfirmedOncePerStop,
     stuckIsNotStopped,
     stuckBlocksTurns,
@@ -1213,7 +1231,7 @@ module polaris {
   val witnessStopConfirmed: bool =
     log.indices().exists(i => log[i].kind == StateChanged("idle")
       and viewOf(log.slice(0, i), log[i].session).turn == "interrupted")
-  /** The grace ran out: the Daemon ended the Turn and the session went Dormant. */
+  /** After an expiry or a cancelled reconnect, the Daemon ended the Turn and went Dormant. */
   val witnessStopExpired: bool =
     log.indices().exists(i => i > 0 and log[i].kind == StateChanged("dormant")
       and log[i - 1].kind == TurnEnded("interrupted") and log[i - 1].session == log[i].session
@@ -1962,3 +1980,87 @@ module session_grants {
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
 }
 
+
+// ForkSession reads the parent mode from the commit fold; preparation supplies the destination's refusals.
+module fork_permission_mode {
+  type State = { parentMode: str, childMode: str, rejected: bool }
+  var s: State
+
+  val fxRefusals = Set("plan", "auto-edits")
+
+  action init = s' = { parentMode: "supervised", childMode: "", rejected: false }
+  action setMode(mode: str): bool = s' = { ...s, parentMode: mode }
+  action fork(refusedModes: Set[str]): bool =
+    if (refusedModes.contains(s.parentMode))
+      s' = { ...s, rejected: true }
+    else
+      s' = { ...s, childMode: s.parentMode, rejected: false }
+
+  run planForkRefusedTest = init.then(setMode("plan")).then(fork(fxRefusals))
+    .expect(s.rejected and s.childMode == "")
+  run autoEditsForkRefusedTest = init.then(setMode("auto-edits")).then(fork(fxRefusals))
+    .expect(s.rejected and s.childMode == "")
+  run compatibleForkInheritsLatestModeTest = init.then(setMode("plan")).then(setMode("auto")).then(fork(fxRefusals))
+    .expect(not(s.rejected) and s.childMode == "auto")
+}
+
+// An argv-mode Harness keeps its process mode for the current Turn.
+module argv_permission_mode {
+  type State = {
+    mode: int, argv: int, turn: str, clientWaiting: bool, askedHarness: bool, log: List[str]
+  }
+  var s: State
+
+  val supervised = 0
+  val auto = 1
+  val fullAccess = 2
+  def stops = s.log.select(x => x == "InterruptRequested").length()
+  def answer = if (stops > 0) -1 else s.mode
+  action init = s' = {
+    mode: fullAccess, argv: fullAccess, turn: "idle", clientWaiting: true, askedHarness: false, log: []
+  }
+
+  action startTurn(phase: str): bool = all {
+    s.turn != "working" and s.turn != "resuming",
+    s' = { ...s, argv: s.mode, turn: phase, askedHarness: false, log: ["TurnStarted"] },
+  }
+
+  action setMode(mode: int): bool = {
+    val stop = Set("working", "resuming").contains(s.turn) and mode < s.argv and stops == 0
+    val events =
+      if (mode == s.mode) []
+      else if (stop) ["SessionPermissionModeChanged", "InterruptRequested"]
+      else ["SessionPermissionModeChanged"]
+
+    s' = { ...s, mode: mode, log: s.log.concat(events) }
+  }
+
+  action disconnectClient = s' = { ...s, clientWaiting: false }
+  action askHarnessToStop = all {
+    stops > 0 and not(s.askedHarness),
+    s' = { ...s, askedHarness: true },
+  }
+  action harnessCancelled = all {
+    s.turn == "working" and s.askedHarness,
+    s' = { ...s, turn: "interrupted", log: s.log.append("TurnEnded(interrupted)") },
+  }
+
+  run tighteningStopsBeforeReopeningTest = init.then(startTurn("working")).then(setMode(supervised))
+    .expect(s.argv == fullAccess and s.mode == supervised and answer == -1
+      and s.log == ["TurnStarted", "SessionPermissionModeChanged", "InterruptRequested"])
+    .then(disconnectClient).then(askHarnessToStop)
+    .then(harnessCancelled).expect(not(s.clientWaiting) and s.log[3] == "TurnEnded(interrupted)")
+    .then(startTurn("working")).expect(s.argv == supervised)
+
+  run turningDownADeferredLooseningDoesNotStopTest = init.then(setMode(supervised))
+    .then(startTurn("resuming")).then(setMode(fullAccess)).then(setMode(auto))
+    .expect(s.argv == supervised and answer == auto and stops == 0)
+
+  run restoredSupervisedPolicyDoesNotStopTest = init.then(setMode(supervised))
+    .then(startTurn("working")).then(setMode(auto)).then(setMode(supervised))
+    .expect(s.argv == supervised and answer == supervised and stops == 0)
+
+  run repeatedTighteningRecordsOneStopTest = init.then(startTurn("working")).then(setMode(auto))
+    .then(setMode(supervised))
+    .expect(stops == 1)
+}

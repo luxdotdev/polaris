@@ -9,10 +9,11 @@ import {
   ConstellationSettings,
   type CheckReceipt,
   type Sequence,
+  type SessionId,
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Predicate } from "effect";
+import { Context, Effect, Layer, Option, Predicate } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
   ConstellationBinding,
@@ -24,13 +25,16 @@ import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
-import { finding, refusal } from "./decision.ts";
+import { IDLE_NEXT } from "./nextStep.ts";
+import { constellationRoleFinding, finding, refusal } from "./decision.ts";
+import { checkPlacedWorkerModes } from "./permissionCeiling.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
 import { activeAttempt, projectTasks, enrichProjections } from "./projections.ts";
 import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { emptyResources } from "../resources/model.ts";
+import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
@@ -60,6 +64,8 @@ import {
 import { fenced, reviewStep } from "./inspection/fence.ts";
 import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
+import { CleanupReports, cleanupText } from "./cleanup/reports.ts";
+import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
   decideNavigatorStart,
@@ -75,13 +81,31 @@ export const canRead = (binding: ConstellationBinding, record: ConstellationReco
   binding.sessionId === record.graph.navigatorSessionId ||
   record.graph.attempts.some((a) => a.sessionId === binding.sessionId && activeAttempt(a));
 
-const nextAction = (record: ConstellationRecord) => {
+/** A worker's next step, by its own Attempt's state; it never dispatches or reviews (ENG-1234). */
+const workerNext = (state: string) => {
+  if (state === "review")
+    return "Your Claim is in review. Wait for the Lead; claim again only if your branch head changes.";
+
+  if (state === "blocked")
+    return "You are blocked. End this Turn; acceptance or a Lead message resumes you.";
+
+  return "Continue your Task; claim when your branch holds the work.";
+};
+
+const nextAction = (record: ConstellationRecord, reader?: SessionId) => {
+  const own =
+    reader === undefined || reader === record.graph.leadSessionId
+      ? undefined
+      : record.graph.attempts.findLast((a) => a.sessionId === reader && activeAttempt(a));
+
+  if (own !== undefined) return workerNext(own.state);
+
   if (record.graph.attempts.some((a) => a.state === "review" && !inspecting(a)))
     return "Review the pending claims.";
 
   if (record.graph.openQuestions.length > 0) return "Answer the open questions.";
 
-  return "Dispatch ready tasks or update the graph.";
+  return IDLE_NEXT;
 };
 
 export const graphResult = (
@@ -110,7 +134,7 @@ const graphFullResult = (
 ) =>
   new ConstellationResult({
     summary: statusOutline(record, sessions, host, view),
-    next: nextAction(record),
+    next: nextAction(record, view.reader),
     revision: record.graph.revision,
     sequence,
     constellation: json ? record.graph : null,
@@ -165,7 +189,7 @@ const authorize = (model: ReadModel, id: ConstellationId, binding: Constellation
           finding(
             "E-AUTHORITY",
             "This session is not the current lead or an active worker",
-            "Use the current session binding."
+            "This session no longer holds these tools for this Constellation; end this Turn."
           ),
         ])
       );
@@ -179,6 +203,25 @@ const make = Effect.gen(function* () {
   const branches = yield* ConstellationBranchStatus;
   // Absent only where no Harness runs Turns; the Lead's first Turn is then committed, not run.
   const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
+  // Absent where no worktrees are placed: no worktree cleanup runs, so none is reported.
+  const cleanupReports = yield* Effect.serviceOption(CleanupReports);
+  // Absent in tests without Host resources; status then shows the configured cap only.
+  const hostResources = yield* Effect.serviceOption(HostResources);
+
+  /** The worktree cleanup a commit triggered (`sequence`), or the last one; as result lines. */
+  const cleanupLines = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    sequence?: Sequence | null
+  ) {
+    if (Option.isNone(cleanupReports)) return [];
+
+    const results =
+      sequence === undefined
+        ? yield* cleanupReports.value.last(id)
+        : yield* cleanupReports.value.forCommit(id, sequence);
+
+    return results === null ? [] : [cleanupText(results)];
+  });
 
   const status = Effect.fn("Constellations.status")(function* (
     binding: ConstellationBinding,
@@ -194,11 +237,14 @@ const make = Effect.gen(function* () {
     const record = seenRecord(visibility, full);
     const { since, task } = input;
 
+    const reader = binding.kind === "session" ? binding.sessionId : undefined;
+
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? input
+        ? { ...input, reader }
         : {
             ...input,
+            reader,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -212,6 +258,13 @@ const make = Effect.gen(function* () {
       ]);
     const observed = yield* liveness.read(record);
 
+    const workerCap = Option.isSome(hostResources)
+      ? yield* hostResources.value.get.pipe(
+          Effect.map((snapshot) => snapshot.workerCap),
+          Effect.option
+        )
+      : Option.none();
+
     const host: HostSlots = {
       hostId,
       resources: model.hostResources ?? emptyResources(),
@@ -222,6 +275,7 @@ const make = Effect.gen(function* () {
       agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
         (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
       ),
+      workerCap: Option.getOrUndefined(workerCap),
     };
 
     const result = graphResult(
@@ -239,7 +293,20 @@ const make = Effect.gen(function* () {
       view
     );
 
-    if (since === undefined) return result;
+    const cleaned = yield* cleanupLines(id);
+
+    if (since === undefined)
+      return cleaned.length === 0
+        ? result
+        : new ConstellationResult({
+            summary: [result.summary, ...cleaned].join("\n"),
+            next: result.next,
+            revision: result.revision,
+            sequence: result.sequence,
+            constellation: result.constellation,
+            projections: result.projections,
+            proposals: result.proposals,
+          });
 
     // A read of this graph's own stream; the Lead asks for it, no timer does.
     const events = yield* store
@@ -261,7 +328,9 @@ const make = Effect.gen(function* () {
     });
 
     return new ConstellationResult({
-      summary: statusSince(record, shown, since, model.sessions, host, view),
+      summary: [statusSince(record, shown, since, model.sessions, host, view), ...cleaned].join(
+        "\n"
+      ),
       next: result.next,
       revision: result.revision,
       sequence: result.sequence,
@@ -310,7 +379,7 @@ const make = Effect.gen(function* () {
         finding(
           "E-REFERENCE",
           `${kind} ${name} is unknown or ambiguous`,
-          "Use an exact id from status."
+          kind === "host" ? "Use local (this Host), or omit host." : "Use an exact id from status."
         ),
       ]);
 
@@ -349,7 +418,7 @@ const make = Effect.gen(function* () {
 
     const storeRefused = (error: { readonly message: string }) =>
       refusal(before.constellations.get(given.constellationId), [
-        finding("E-STORE", error.message, "Retry the command with the same id."),
+        finding("E-STORE", error.message, "Retry the same call with the same requestId."),
       ]);
 
     // A verdict names its own writer; the decider checks the Inspector's binding itself.
@@ -406,10 +475,16 @@ const make = Effect.gen(function* () {
                   finding(
                     "E-LEAD",
                     "Start requires a live lead in the registered workspace",
-                    "Choose the lead session in this workspace."
+                    "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
                   ),
                 ]);
+
+              const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
+
+              if (unsupported !== null) return yield* refusal(record, [unsupported]);
             }
+
+            yield* checkPlacedWorkerModes(record, model, hostId, prepared.attempts);
 
             // A verdict's Accept stands on the Claim's own receipts, as a Lead's Accept does.
             const claimReceipts =
@@ -459,7 +534,7 @@ const make = Effect.gen(function* () {
           Effect.catchTag("ServiceError", (error) =>
             Effect.fail(
               refusal(before.constellations.get(input.constellationId), [
-                finding("E-STORE", error.message, "Retry with the same command id."),
+                finding("E-STORE", error.message, "Retry the same call with the same requestId."),
               ])
             )
           )
@@ -535,8 +610,11 @@ const make = Effect.gen(function* () {
       )
     );
 
+    let cleanup: ReadonlyArray<string> = [];
+
     if (Predicate.isTagged(commit, "Committed")) {
       yield* runtime.afterCommit(binding, resolved, commit.envelopes);
+      cleanup = yield* cleanupLines(input.constellationId, commit.sequence);
 
       if (navigatorStart !== null)
         yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);
@@ -583,10 +661,10 @@ const make = Effect.gen(function* () {
       ...(conflict === null ? [] : [conflict]),
     ];
 
-    return notes.length === 0
+    return notes.length === 0 && cleanup.length === 0
       ? result
       : new ConstellationResult({
-          summary: result.summary,
+          summary: [result.summary, ...cleanup].join("\n"),
           next: [...notes, result.next].join(" "),
           revision: result.revision,
           sequence: result.sequence,
@@ -648,6 +726,18 @@ const make = Effect.gen(function* () {
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.
      */
+    /** What a worker's claim may leave out: a receipt's item in its own session, its commits. */
+    claimDraft: {
+      receipt: (binding: ConstellationBinding, match: ReceiptMatch) =>
+        binding.kind === "session"
+          ? receiptItem(store, hostId, binding.sessionId, match)
+          : Effect.fail(
+              refusal(undefined, [
+                finding("E-AUTHORITY", "Only a worker's session claims", "Claim as the worker."),
+              ])
+            ),
+      commits: claimCommits,
+    },
     logbook: {
       read: (binding: ConstellationBinding, scope: LogbookScope) =>
         readLogbook(store, binding, scope),

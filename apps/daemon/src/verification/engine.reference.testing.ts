@@ -77,6 +77,7 @@ export const abstractEvent = (envelope: EventEnvelope): AEvent => {
         autonomous: harnessTriggered(c.turn.trigger),
       }),
       TurnEnded: (c) => ({ ...base, ...turnFields(c) }),
+      InterruptRequested: (c) => ({ ...base, what: c._tag, turnId: c.turnId }),
       TurnItemCompleted: (c) => ({
         ...base,
         what: c._tag,

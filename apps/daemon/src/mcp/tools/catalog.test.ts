@@ -19,8 +19,15 @@ import {
 } from "@polaris/protocol";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
 import { Effect, Predicate, Schema } from "effect";
-import { constellationTools } from "./index.ts";
-import { WORKER_TOOL_NAMES, fakeCommands, leadBinding, workerBinding } from "../testing.ts";
+import { attachSessionTools, constellationTools } from "./index.ts";
+import {
+  SERVICE_TOOL_NAMES,
+  WORKER_TOOL_NAMES,
+  everyServiceSessions,
+  fakeCommands,
+  leadBinding,
+  workerBinding,
+} from "../testing.ts";
 import { McpBinding } from "../binding.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
@@ -38,6 +45,20 @@ const invoke = <A>(tools: ReturnType<typeof constellationTools>, name: string, i
     Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input))
   );
 };
+
+test("Data, Trace, Profile and Exposure tools load only where their service runs (ENG-1238)", () => {
+  const absent = fakeCommands().commands;
+  const present = fakeCommands().commands;
+  attachSessionTools(present, everyServiceSessions());
+
+  const names = (commands: typeof absent) =>
+    constellationTools(workerBinding, commands).map((tool) => tool.name);
+
+  expect(names(absent).filter((name) => SERVICE_TOOL_NAMES.includes(name))).toEqual([]);
+  expect(names(present).filter((name) => SERVICE_TOOL_NAMES.includes(name))).toEqual(
+    SERVICE_TOOL_NAMES
+  );
+});
 
 test("worker tools cannot forge role, Constellation, Attempt or operator authority", async () => {
   const fake = fakeCommands();
@@ -181,6 +202,7 @@ test("a refusal with no graph behind it shows only its findings and fixes (ENG-1
 /** Every tool each role is offered, by name. */
 const everyTool = () => {
   const fake = fakeCommands();
+  attachSessionTools(fake.commands, everyServiceSessions());
 
   return new Map(
     [workerBinding, leadBinding, navigatorBinding].flatMap((binding) =>
@@ -239,6 +261,7 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
     "status",
     "read_worker",
     "wait_for_command",
+    "sessions",
     "search_history",
     "read_history",
     "logbook_read",
@@ -250,7 +273,7 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
       { readOnlyHint: true, openWorldHint: false },
     ]);
 
-  for (const name of ["claim", "sessions", "notify", "request_secret"])
+  for (const name of ["claim", "session_control", "notify", "request_secret"])
     expect([name, tools.get(name)?.annotations?.readOnlyHint]).not.toEqual([name, true]);
 });
 
@@ -310,7 +333,7 @@ test("the retired nested claim shape is refused with the flat shape as its fix",
 
   expect(result.isError).toBe(true);
   expect(result.content[0]?.text).toContain("E-CLAIM-SHAPE");
-  expect(result.content[0]?.text).toContain("{ label, hostId, sessionId, turnId, itemId }");
+  expect(result.content[0]?.text).toContain("{ label, command }");
   expect(result.content[0]?.text).not.toContain("sk-live-1234567890");
   expect(fake.calls).toEqual([]);
 });
@@ -318,7 +341,7 @@ test("the retired nested claim shape is refused with the flat shape as its fix",
 test("status emits JSON only when asked and every result ends in Next", async () => {
   const tools = constellationTools(workerBinding, fakeCommands().commands);
   const plain = await invoke(tools, "status", {});
-  const json = await invoke(tools, "status", { json: true });
+  const json = await invoke(tools, "status", { json: true, graph: true });
   expect(plain.content[0]?.text).not.toContain('"constellation"');
   expect(json.content[0]?.text).toContain('"constellation"');
   expect(json.content[0]?.text).toEndWith("Next: Review the Claim.");
@@ -339,8 +362,8 @@ test("review shares friendly worker placement with dispatch and keeps merge-conf
   });
 
   expect(result.isError).not.toBe(true);
-  expect(result.content[0]?.text).toStartWith("Review recorded.\nRevision: 7\n");
-  expect(fake.references).toEqual(["host:local", "model:Sol", "attempt:A1"]);
+  expect(result.content[0]?.text).toStartWith("Sent A1 back.\nRevision: 7\n");
+  expect(fake.references).toEqual(["attempt:A1", "host:local", "model:Sol"]);
   expect(fake.calls[0]?.command).toMatchObject({
     attemptId: "attempt-A1",
     revision: 3,
@@ -491,7 +514,7 @@ test("the session, Data, Traces and Profile tools describe each field (ENG-1236)
     "trace_errors",
     "trace_capture",
     "trace_compare",
-    "compare",
+    "turn_compare",
   ];
 
   expect(names.flatMap((name) => undescribed(tools.get(name)!))).toEqual([]);
@@ -513,4 +536,14 @@ test("trace and span advertise the hex shape their ids decode with (ENG-1236)", 
     "^[0-9a-f]{8,32}$",
     "^[0-9a-f]{8,16}$",
   ]);
+});
+
+test("trace_capture says to act in parallel and asks nothing about the Harness (ENG-1238)", () => {
+  const capture = everyTool().get("trace_capture")!;
+  const schema = JSON.stringify(capture.inputSchema);
+
+  expect(capture.description).toContain(
+    "Call it in parallel with the command that triggers the action, or ask the user to act; actions after it returns are not captured."
+  );
+  expect(`${capture.description} ${schema}`).not.toContain("Codex");
 });

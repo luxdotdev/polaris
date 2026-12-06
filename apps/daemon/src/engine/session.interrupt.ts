@@ -2,7 +2,7 @@
  * Stop in the Session machine (README.md here): the request, its end with no Harness to ask,
  * and what happens when the Harness never answers.
  */
-import { DomainEvent, type TurnId } from "@polaris/protocol";
+import { DomainEvent, type Turn, type TurnId } from "@polaris/protocol";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { endTurn, withdrawPending } from "./session.events.ts";
 import { type Enqueue, HANDLED, reject, settle } from "./session.settle.ts";
@@ -16,6 +16,15 @@ export const INTERRUPT_FORCED = "interrupt-forced";
 
 const FORCE_TOO_EARLY =
   "the Harness may still stop this Turn; force is for a Turn that didn't stop";
+
+export const stopRequest = (turn: Turn, at: string) =>
+  turn.interruptRequestedAt == null
+    ? DomainEvent.cases.InterruptRequested.make({
+        sessionId: turn.sessionId,
+        turnId: turn.id,
+        requestedAt: at,
+      })
+    : null;
 
 /**
  * `Interrupt`: recorded once for the Turn in flight; again while it is pending, nothing.
@@ -33,15 +42,9 @@ export const interruptRequested = (
   if (event.force)
     return turn.interruptUnconfirmedAt == null ? reject(enq, FORCE_TOO_EARLY) : HANDLED;
 
-  if (turn.interruptRequestedAt != null) return HANDLED;
+  const requested = stopRequest(turn, event.at);
 
-  return settle(enq, record, [
-    DomainEvent.cases.InterruptRequested.make({
-      sessionId: record.session.id,
-      turnId: turn.id,
-      requestedAt: event.at,
-    }),
-  ]);
+  return requested === null ? HANDLED : settle(enq, record, [requested]);
 };
 
 /** The Turn in flight ends Interrupted here, and the session goes Dormant (`enter`). */

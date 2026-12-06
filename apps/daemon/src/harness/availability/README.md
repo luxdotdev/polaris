@@ -39,6 +39,7 @@ Each catalogue entry has a `testedVersion`, the one its driver was built and tes
 | Codex | `0.158.0`, the codex-cli the app-server bindings in `../codex/generated/` came from | `0.154.0` | The app-server's params (the JSON schemas `codex app-server generate-json-schema` writes) allow unknown fields, so an older one ignores the newer optional ones. An enum value it doesn't know (`approvalsReviewer: "auto_review"`) is refused with "invalid params": then `thread/start`, `thread/resume` and `turn/start` are sent once more without `approvalsReviewer` (approvals go to the user), `effort` and `excludeTurns` (`../codex/compat.ts`). `model/list` failing leaves the Model list unavailable; Subagents need multi-agent items, which an older one simply doesn't send. |
 | OpenCode | `2.4.3`, the opencode the server types in `../opencode/generated/` came from | `2.4.3` | The driver speaks OpenCode 2's `/api` only (ADR 0118), so an OpenCode 1 is `outdated`. |
 | Antigravity CLI, Copilot CLI | `1.5.21`, `1.0.89` (measured) | see `../acp/README.md` | Their floors are the ACP features they need. |
+| fx | `0.0.18` (measured) | `0.0.18` | Tested with the ACP startup flags, Model listing and terminal resume. |
 | Cursor CLI | `2026.12.01` (measured, build `2cce722`) | `2026.12.01` | The only build checked; its ACP surface (modes, MCP naming) is undocumented, so older ones aren't assumed. |
 
 ## Detecting sign-in without credentials
@@ -51,7 +52,7 @@ Each Harness reports its own sign-in state. Polaris never opens, reads or parses
 | OpenCode | none | Installed is `ready`: OpenCode's free models (OpenCode Zen) work without any provider. `signInArgv` is `opencode auth login`, for connecting a provider. | `opencode providers list`: nothing to decide from it, since zero providers is still usable, and it reads OpenCode's credential store. |
 | Codex | `codex login status` | Exit 0 when signed in; exit 1 with `Not logged in` on stderr when not; anything else → `unknown`. | app-server `account/read`: it needs the app-server, which starts a long-lived process and loads the Codex bindings. |
 | Cursor CLI | `cursor-agent status` | "Logged in as …" (exit 0) is `ready`, "Not logged in" (also exit 0) `needs-sign-in`, else `unknown`; the email is never kept. Not run where its config directory (`$CURSOR_CONFIG_DIR`, else `~/.cursor`) doesn't exist. | ACP `session/new`. |
-| Antigravity CLI, GitHub Copilot CLI (ACP) | none | No status command exists: without its config directory the Harness has never run here (`needs-sign-in`); otherwise `unknown`, and an `open` that isn't signed in fails with the sign-in hint. See `../acp/README.md`. | ACP `session/new`, which answers "auth required": it starts the agent and a session. |
+| Antigravity CLI, GitHub Copilot CLI, fx (ACP) | none | The probe uses the config directory: without its config directory the Harness has never run here (`needs-sign-in`); otherwise `unknown`, and an `open` that isn't signed in fails with the sign-in hint. See `../acp/README.md`. | ACP `session/new`, which answers "auth required": it starts the agent and a session. |
 
 Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 
@@ -61,6 +62,7 @@ Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 - **OpenCode**: any `opencode` invocation, `--version` included, creates its XDG directories (`~/.config/opencode`, `~/.local/share/opencode`, …). So `--version` runs with `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` under `$TMPDIR/polaris-opencode-probe`, and nothing else runs.
 - Claude probes also run with `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so a probe never starts an update or phones home.
 - **Antigravity CLI:** `agy --version` writes nothing, even in an empty home; it has run once `~/.gemini/antigravity-cli` (its app data) exists. **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does. Measured with Antigravity CLI 1.5.21 and Copilot CLI 1.0.89.
+- **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. Saved credentials are checked by fx when the agent initializes.
 - **Cursor CLI:** `--version` writes `~/.cursor/cli-config.json`, so it runs with `CURSOR_CONFIG_DIR` on an empty scratch directory; both commands also write its compile cache under `~/Library/Caches/cursor-compile-cache`, as every start does. `status` leaves `cli-config.json` unchanged. Measured with 2026.12.01-2cce722.
 - Every command runs in the user's home directory with stdin closed and a 5 s timeout. A timeout is `unknown`.
 

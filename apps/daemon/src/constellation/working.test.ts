@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test";
 import { Cause, Effect, Exit, Layer, Semaphore, Predicate } from "effect";
 import {
+  AgentSession,
   CommandId,
+  ConstellationId,
   ConstellationSettings,
+  SetConstellationStateAction,
   DomainEvent,
   PlanOperation,
   SessionId,
 } from "@polaris/protocol";
 import {
   A,
+  AT,
   B,
   C,
   CID,
@@ -380,3 +384,230 @@ test("resumeWorking reacquires an existing assignment once without starting a fi
   );
   expect(held).toBe(0);
 });
+
+const CID2 = ConstellationId.make("c2");
+
+test("Complete releases a still-working worker's slot so another Constellation's waiter starts", async () => {
+  const started: Array<string> = [];
+  let held = 0;
+
+  const program = Effect.gen(function* () {
+    // One Host slot: the first Constellation's worker holds it, the second's waits.
+    const slot = yield* Semaphore.make(1);
+    const store = yield* EventStore;
+
+    const built = yield* Layer.build(
+      workingAttemptsLayer({
+        runtime: {
+          prepare: () =>
+            Effect.succeed({
+              attempts: [],
+              newLeadSessionId: null,
+              claimProbe: null,
+              recordedChecks: [],
+            }),
+          afterCommit: () => Effect.void,
+          resumeWorking: () => Effect.void,
+        },
+        acquireWorker: () =>
+          Effect.acquireRelease(
+            slot.take(1).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  held++;
+                })
+              )
+            ),
+            () =>
+              Effect.sync(() => {
+                held--;
+              }).pipe(Effect.andThen(slot.release(1)))
+          ),
+        startWorker: (attempt) =>
+          Effect.sync(() => {
+            started.push(attempt.sessionId);
+          }),
+        resumeWorker: () => Effect.void,
+        failed: () => Effect.void,
+      }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+    );
+
+    const runtime = yield* ConstellationRuntime.pipe(Effect.provide(built));
+
+    const commit = Effect.fnUntraced(function* (
+      id: ConstellationId,
+      command: import("@polaris/protocol").ConstellationCommand,
+      context: import("../engine/constellation.inputs.ts").ConstellationContext = ctx()
+    ) {
+      const result = yield* store.commit({
+        commandId: CommandId.make(`${id}:${command._tag}`),
+        decide: (model) => {
+          const decision = decideConstellation(model.constellations.get(id), command, context);
+
+          return decision.rejection === null
+            ? Effect.succeed(decision.events)
+            : Effect.fail(decision.rejection);
+        },
+      });
+
+      if (Predicate.isTagged(result, "Committed"))
+        yield* runtime.afterCommit({ kind: "user" }, command, result.envelopes);
+    });
+
+    for (const [id, worker] of [
+      [CID, "worker-one"],
+      [CID2, "worker-two"],
+    ] as const) {
+      yield* commit(
+        id,
+        C.Plan.make({
+          constellationId: id,
+          start: {
+            name: id,
+            workspaceId: WS,
+            leadSessionId: LEAD,
+            settings: ConstellationSettings.make({}),
+          },
+          operations: [PlanOperation.cases.Add.make({ task: task(A) })],
+        })
+      );
+      yield* commit(
+        id,
+        C.Dispatch.make({ constellationId: id }),
+        ctx({ attempts: [draft(A, `${id}-a`, SessionId.make(worker))] })
+      );
+    }
+
+    yield* waitFor(() => started.length === 1);
+    expect(started).toEqual(["worker-one"]);
+
+    // The first worker's Attempt is still working when its Constellation ends.
+    yield* commit(
+      CID,
+      C.SetState.make({
+        constellationId: CID,
+        action: SetConstellationStateAction.cases.Complete.make({}),
+      })
+    );
+    yield* waitFor(() => started.length === 2);
+    expect(started).toEqual(["worker-one", "worker-two"]);
+    expect(held).toBe(1);
+  });
+
+  await Effect.runPromise(
+    Effect.scoped(program).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});
+
+test.each(["archived worker session", "completed Constellation"] as const)(
+  "after a restart, a working Attempt of an %s takes no slot",
+  async (ended) => {
+    let admissions = 0;
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          const worker = SessionId.make("worker");
+
+          const decide = (
+            command: import("@polaris/protocol").ConstellationCommand,
+            context: import("../engine/constellation.inputs.ts").ConstellationContext = ctx()
+          ) =>
+            store.commit({
+              commandId: null,
+              decide: (model) =>
+                Effect.succeed(
+                  decideConstellation(model.constellations.get(CID), command, context).events
+                ),
+            });
+
+          yield* decide(
+            C.Plan.make({
+              constellationId: CID,
+              start: {
+                name: "ended",
+                workspaceId: WS,
+                leadSessionId: LEAD,
+                settings: ConstellationSettings.make({}),
+              },
+              operations: [PlanOperation.cases.Add.make({ task: task(A) })],
+            })
+          );
+          yield* decide(
+            C.Dispatch.make({ constellationId: CID }),
+            ctx({ attempts: [draft(A, "a1", worker)] })
+          );
+
+          if (ended === "completed Constellation")
+            yield* decide(
+              C.SetState.make({
+                constellationId: CID,
+                action: SetConstellationStateAction.cases.Complete.make({}),
+              })
+            );
+          else
+            yield* store.commit({
+              commandId: null,
+              decide: () =>
+                Effect.succeed([
+                  DomainEvent.cases.SessionCreated.make({ session: archivedSession(worker) }),
+                ]),
+            });
+
+          const built = yield* Layer.build(
+            workingAttemptsLayer({
+              runtime: {
+                prepare: () =>
+                  Effect.succeed({
+                    attempts: [],
+                    newLeadSessionId: null,
+                    claimProbe: null,
+                    recordedChecks: [],
+                  }),
+                afterCommit: () => Effect.void,
+                resumeWorking: () => Effect.void,
+              },
+              acquireWorker: () =>
+                Effect.sync(() => {
+                  admissions++;
+                }),
+              startWorker: () => Effect.void,
+              resumeWorker: () => Effect.void,
+              failed: () => Effect.void,
+            }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+          );
+
+          const runtime = yield* ConstellationRuntime.pipe(Effect.provide(built));
+          expect((yield* store.model).constellations.get(CID)?.graph.attempts[0]?.state).toBe(
+            "working"
+          );
+          yield* runtime.resumeWorking();
+          yield* Effect.sleep(20);
+        })
+      ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+    );
+    expect(admissions).toBe(0);
+  }
+);
+
+const archivedSession = (id: SessionId) =>
+  new AgentSession({
+    id,
+    workspaceId: WS,
+    harness: "codex",
+    title: id,
+    cwd: "/tmp",
+    worktreeId: null,
+    state: "archived",
+    permissionMode: "supervised",
+    model: null,
+    effort: null,
+    parentSessionId: null,
+    forkedFromTurnId: null,
+    harnessCursor: null,
+    turnCount: 0,
+    contextUsage: null,
+    lastError: null,
+    createdAt: AT,
+    updatedAt: AT,
+  });
