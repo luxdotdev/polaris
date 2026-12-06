@@ -1,9 +1,7 @@
 /**
  * The generic ACP Harness driver: drives the user's own, unmodified Harness
- * binary as an Agent Client Protocol agent on stdio. One agent process per
- * Harness serves all of its Agent Sessions on this Host; it starts with the
- * first session and stops when the last one closes. Polaris never calls
- * `authenticate` and never sees credentials: sign-in stays in the Harness.
+ * binary as an Agent Client Protocol agent on stdio. A Harness can share a
+ * process across sessions or use one per session. Sign-in stays in the Harness.
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -13,13 +11,12 @@ import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
 import { HarnessError, type HarnessDriver, type HarnessProbe } from "../HarnessDriver.ts";
 import { AcpCommands } from "./commands.ts";
-import { newSession, openSession } from "./AcpSession.ts";
+import { newSession, openSession, type SessionSettings } from "./AcpSession.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
 import { bridgeFiles } from "./bridgeFiles.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import { toModels } from "./models.ts";
-import type * as P from "./protocol.ts";
 
 export interface AcpDriverOptions extends ToolServers {
   readonly harness: AcpHarness;
@@ -65,11 +62,9 @@ export const makeAcpDriver = (
     const { harness } = options;
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string) => new HarnessError({ harness: harness.kind, message });
-    // Set right after `RcRef.make`; the agent's watcher only runs once one has started.
-    let invalidate: Effect.Effect<void> = Effect.void;
 
-    const agent = yield* RcRef.make({
-      acquire: Effect.gen(function* () {
+    const startAgent = (extraArgs: ReadonlyArray<string> = []) =>
+      Effect.gen(function* () {
         const path = options.binaryPath();
 
         if (path === null)
@@ -77,16 +72,30 @@ export const makeAcpDriver = (
 
         const conn = yield* spawnAgent({
           harness: harness.kind,
-          argv: [path, ...harness.acpArgs],
+          argv: [path, ...harness.acpArgs, ...extraArgs],
           clientVersion: options.clientVersion ?? "0.0.0",
+          waitForStop: harness.processPerSession === true,
         });
 
-        // A crashed agent is replaced by the next session, not handed out again.
-        yield* Deferred.await(conn.closed).pipe(Effect.andThen(invalidate), Effect.forkScoped);
-
-        running = conn;
-
         return { conn, path } satisfies Agent;
+      });
+
+    // Set right after `RcRef.make`; the agent's watcher only runs once one has started.
+    let invalidate: Effect.Effect<void> = Effect.void;
+
+    const agent = yield* RcRef.make({
+      acquire: Effect.gen(function* () {
+        const started = yield* startAgent();
+
+        // A crashed agent is replaced by the next session, not handed out again.
+        yield* Deferred.await(started.conn.closed).pipe(
+          Effect.andThen(invalidate),
+          Effect.forkScoped
+        );
+
+        running = started.conn;
+
+        return started;
       }),
     });
 
@@ -94,7 +103,20 @@ export const makeAcpDriver = (
     /** The sessions open on the agent process, and the process they are on. */
     let open = 0;
     let running: AgentConnection | null = null;
-    const sole = Effect.sync(() => open === 1);
+    const sole = harness.processPerSession ? Effect.succeed(true) : Effect.sync(() => open === 1);
+
+    const acquireAgent = (settings: SessionSettings) =>
+      harness.processPerSession
+        ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings)))
+        : RcRef.get(agent).pipe(
+            Effect.tap(() =>
+              Effect.acquireRelease(
+                Effect.sync(() => void (open += 1)),
+                () => Effect.sync(() => void (open -= 1))
+              )
+            )
+          );
+
     const commands = new AcpCommands();
 
     const bridge = bridgeFiles(
@@ -109,17 +131,12 @@ export const makeAcpDriver = (
 
     const listModels = Effect.scoped(
       Effect.gen(function* () {
-        const { conn } = yield* RcRef.get(agent);
+        const { conn } = yield* harness.processPerSession ? startAgent() : RcRef.get(agent);
         const cwd = options.listCwd ?? join(polarisHome(), "acp", harness.kind);
         mkdirSync(cwd, { recursive: true });
         const session = yield* newSession(conn, harness, cwd);
 
-        if (conn.initialize.agentCapabilities?.sessionCapabilities?.close != null)
-          yield* conn
-            .request("session/close", {
-              sessionId: session.sessionId,
-            } satisfies P.ClientParams["session/close"])
-            .pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        yield* conn.closeSession(session.sessionId);
 
         return toModels(session.configOptions ?? []);
       })
@@ -154,15 +171,9 @@ export const makeAcpDriver = (
               `${name} can't keep the reviewer to its checkout. Choose Claude Code or Codex as the reviewer.`
             );
           yield* refusedMode(openOptions.permissionMode);
-          const { conn, path } = yield* RcRef.get(agent);
-
-          yield* Effect.acquireRelease(
-            Effect.sync(() => void (open += 1)),
-            () => Effect.sync(() => void (open -= 1))
-          );
 
           return yield* openSession(
-            { harness, binaryPath: path, conn, sole, commands, bridge, toolServers },
+            { harness, acquireAgent, sole, commands, bridge, toolServers },
             openOptions
           );
         }),

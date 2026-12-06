@@ -1,5 +1,5 @@
 /**
- * One Agent Session as one ACP session on the Harness's shared agent process.
+ * One Agent Session as one ACP session on the Harness's agent process.
  * Starts (`session/new`) or resumes (`session/resume`, else `session/load` with
  * its replay dropped) the session, runs each Turn as a `session/prompt`, and
  * translates the agent's updates, permission requests and questions into `HarnessEvent`s.
@@ -13,14 +13,16 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import {
-  type Cause,
+  Cause,
   Deferred,
   Effect,
+  Exit,
   Match,
   Option,
   Queue,
   Schema,
-  type Scope,
+  Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import {
@@ -50,10 +52,20 @@ import * as P from "./protocol.ts";
 
 import { newTranslator } from "./translate.ts";
 
+export interface SessionSettings {
+  readonly permissionMode: PermissionMode;
+  readonly model: string | null;
+}
+
 export interface SessionConfig {
   readonly harness: AcpHarness;
-  readonly binaryPath: string;
-  readonly conn: AgentConnection;
+  readonly acquireAgent: (
+    settings: SessionSettings
+  ) => Effect.Effect<
+    { readonly conn: AgentConnection; readonly path: string },
+    HarnessError,
+    Scope.Scope
+  >;
   /** Whether this is the only session on the agent process: closing it ends the process. */
   readonly sole?: Effect.Effect<boolean>;
   /** Where the commands the session reports go (`commands.ts`). */
@@ -164,20 +176,20 @@ export const openSession = (
   options: OpenOptions
 ): Effect.Effect<HarnessSession, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
-    const { conn, harness } = config;
+    const { harness } = config;
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string, cause?: unknown) => harnessError(harness, message, cause);
-    const caps = conn.initialize.agentCapabilities;
+    const modeOnArgv = harness.processPerSession === true && harness.modeOnArgv === true;
     const scope = yield* Effect.scope;
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
+    const turnLock = yield* Semaphore.make(1);
     const emit = (event: HarnessEvent) => void Queue.offerUnsafe(events, event);
 
     let configOptions: ReadonlyArray<P.ConfigOption> = [];
     let modes: P.ModeState | null = null;
-    let permissionMode: PermissionMode = options.permissionMode;
+    let permissionMode = options.permissionMode;
+    let requestedMode = permissionMode;
     let activeTurn: TurnId | null = null;
-    /** True while `session/load` replays history the engine already has. */
-    let replaying = false;
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
@@ -192,10 +204,14 @@ export const openSession = (
       },
     });
 
-    const onPermission = (rpcId: P.RpcId, params: P.RequestPermissionParams) => {
+    const onPermission = (
+      conn: AgentConnection,
+      rpcId: P.RpcId,
+      params: P.RequestPermissionParams
+    ) => {
       const turnId = activeTurn;
 
-      if (turnId === null || replaying) return conn.respond(rpcId, permissionCancelled);
+      if (turnId === null) return conn.respond(rpcId, permissionCancelled);
       translator.toolCall(turnId, params.toolCall);
 
       const once =
@@ -233,10 +249,10 @@ export const openSession = (
     };
 
     /** A form the agent asks the user to fill in becomes a question (Needs You). */
-    const onElicitation = (rpcId: P.RpcId, params: P.ElicitationParams) => {
+    const onElicitation = (conn: AgentConnection, rpcId: P.RpcId, params: P.ElicitationParams) => {
       const turnId = activeTurn;
 
-      if (turnId === null || replaying) return conn.respond(rpcId, elicitationCancelled);
+      if (turnId === null) return conn.respond(rpcId, elicitationCancelled);
 
       // Only form mode is offered in `initialize`.
       if (params.mode !== "form") return conn.respond(rpcId, { action: "decline" });
@@ -252,35 +268,40 @@ export const openSession = (
       return Effect.void;
     };
 
-    const refuse = (rpcId: P.RpcId, method: string) =>
+    const refuse = (conn: AgentConnection, rpcId: P.RpcId, method: string) =>
       conn.respondError(rpcId, P.ErrorCode.methodNotFound, `Polaris does not handle ${method}`);
 
-    const onRequest = (rpcId: P.RpcId, method: string, params: P.RpcPayload) => {
+    const onRequest = (
+      conn: AgentConnection,
+      rpcId: P.RpcId,
+      method: string,
+      params: P.RpcPayload
+    ) => {
       const handled = Match.value(method).pipe(
         Match.when("session/request_permission", () =>
-          Option.map(decodePermission(params), (p) => onPermission(rpcId, p))
+          Option.map(decodePermission(params), (p) => onPermission(conn, rpcId, p))
         ),
         Match.when("elicitation/create", () =>
-          Option.map(decodeElicitation(params), (p) => onElicitation(rpcId, p))
+          Option.map(decodeElicitation(params), (p) => onElicitation(conn, rpcId, p))
         ),
         Match.orElse(() => Option.none())
       );
 
-      Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(rpcId, method))));
+      Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(conn, rpcId, method))));
     };
 
-    const route = (sessionId: string) =>
+    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) =>
       conn.route(sessionId, {
         onUpdate: (raw) => {
           const update = decodeUpdate(raw);
 
-          if (Option.isSome(update) && !replaying) translator.update(activeTurn, update.value);
+          if (Option.isSome(update) && !isReplaying()) translator.update(activeTurn, update.value);
           const commands = decodeCommands(raw);
 
           if (Option.isSome(commands))
             config.commands?.record(options.cwd, commands.value, harness.hiddenCommands);
         },
-        onRequest,
+        onRequest: (id, method, params) => onRequest(conn, id, method, params),
       });
 
     // --- Start or resume -------------------------------------------------
@@ -289,54 +310,132 @@ export const openSession = (
     const mcpServers = [...polaris.mcpServers];
 
     injected = new Set(mcpServers.map((server) => server.name));
-    const start = newSession(conn, harness, options.cwd, mcpServers);
 
-    const resume = (sessionId: string) =>
+    const openOn = (conn: AgentConnection, cursor: string | null, requireResume: boolean) =>
       Effect.gen(function* () {
-        const params = { sessionId, cwd: options.cwd, mcpServers };
+        const caps = conn.initialize.agentCapabilities;
+        const canResume = caps?.sessionCapabilities?.resume != null;
+        const canLoad = caps?.loadSession === true;
 
-        yield* route(sessionId);
+        if (cursor === null || (!canResume && !canLoad)) {
+          if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
+          const session = yield* newSession(conn, harness, options.cwd, mcpServers);
+          yield* route(conn, session.sessionId, () => false);
 
-        if (caps?.sessionCapabilities?.resume != null)
-          return yield* conn.request(
-            "session/resume",
-            params satisfies P.ClientParams["session/resume"]
-          );
-        replaying = true;
+          return session;
+        }
 
-        return yield* conn
-          .request("session/load", params satisfies P.ClientParams["session/load"])
+        const params = { sessionId: cursor, cwd: options.cwd, mcpServers };
+        let replaying = !canResume;
+        yield* route(conn, cursor, () => replaying);
+
+        const result = yield* conn
+          .request(canResume ? "session/resume" : "session/load", params)
           .pipe(Effect.ensuring(Effect.sync(() => (replaying = false))));
-      }).pipe(
-        Effect.flatMap((result) =>
-          Effect.mapError(decodeLoad(result), (e) =>
-            fail(`Unexpected resume response from ${name}`, e)
+
+        const setup = yield* Effect.mapError(decodeLoad(result), (e) =>
+          fail(`Unexpected resume response from ${name}`, e)
+        );
+
+        return { sessionId: cursor, ...setup };
+      });
+
+    const withdraw = (conn: AgentConnection, filter: (approval: PendingApproval) => boolean) =>
+      Effect.forEach([...pending], ([requestId, approval]) => {
+        if (!filter(approval)) return Effect.void;
+        pending.delete(requestId);
+        emit(HarnessEvent.ApprovalWithdrawn({ requestId }));
+
+        return Effect.ignore(conn.respond(approval.rpcId, approval.cancelled));
+      });
+
+    const cancel = (conn: AgentConnection, sessionId: string, turnId: TurnId) =>
+      conn
+        .notify("session/cancel", { sessionId })
+        .pipe(Effect.andThen(withdraw(conn, (approval) => approval.turnId === turnId)));
+
+    let finished = false;
+
+    const finish = (error: string | null) => {
+      if (finished) return;
+      finished = true;
+      emit(HarnessEvent.Exited({ error }));
+      Queue.endUnsafe(events);
+    };
+
+    yield* Effect.addFinalizer(() => Effect.sync(() => finish(null)));
+
+    const connect = (settings: SessionSettings, cursor: string | null, requireResume = false) =>
+      Effect.gen(function* () {
+        const connectionScope = yield* Scope.fork(scope);
+
+        const open = Effect.gen(function* () {
+          const { conn, path } = yield* config.acquireAgent(settings);
+          const session = yield* openOn(conn, cursor, requireResume);
+          const { sessionId } = session;
+          configOptions = session.configOptions ?? [];
+          modes = session.modes ?? null;
+
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              if (activeTurn !== null) yield* Effect.ignore(cancel(conn, sessionId, activeTurn));
+              yield* conn.closeSession(sessionId);
+            })
+          );
+
+          // Closing this scope for replacement retires the exit watcher before the process stops.
+          yield* Deferred.await(conn.closed).pipe(
+            Effect.tap((reason) => Effect.sync(() => finish(reason))),
+            Effect.forkScoped
+          );
+
+          return { conn, path, sessionId, settings, scope: connectionScope };
+        });
+
+        return yield* Scope.provide(connectionScope)(open).pipe(
+          Effect.onError(() => Scope.close(connectionScope, Exit.void))
+        );
+      });
+
+    let agent = yield* connect({ permissionMode, model: options.model }, options.resumeCursor);
+    emit(HarnessEvent.CursorAssigned({ cursor: agent.sessionId }));
+
+    const restartForSettings = (model: string | null) =>
+      Effect.gen(function* () {
+        const settings = { permissionMode: requestedMode, model };
+
+        if (
+          agent.settings.permissionMode === settings.permissionMode &&
+          agent.settings.model === model
+        )
+          return;
+
+        const previous = agent;
+        yield* Scope.close(previous.scope, Exit.void);
+        yield* previous.conn.awaitExit.pipe(
+          Effect.timeout("2 seconds"),
+          Effect.mapError(() => fail(`${name} did not stop before restarting the session`))
+        );
+        agent = yield* connect(settings, previous.sessionId, true).pipe(
+          Effect.timeout("30 seconds"),
+          Effect.catchTag("TimeoutError", () =>
+            Effect.fail(fail(`${name} did not reopen the session`))
           )
-        ),
-        Effect.map((setup) => ({ sessionId, ...setup }))
+        );
+        permissionMode = settings.permissionMode;
+      }).pipe(
+        Effect.onError((cause) =>
+          Effect.sync(() => finish(Cause.prettyErrors(cause)[0]?.message ?? null))
+        )
       );
-
-    const canResume = caps?.loadSession === true || caps?.sessionCapabilities?.resume != null;
-
-    const session =
-      options.resumeCursor !== null && canResume
-        ? yield* resume(options.resumeCursor)
-        : yield* start;
-
-    const sessionId = session.sessionId;
-
-    if (options.resumeCursor === null || !canResume) yield* route(sessionId);
-    configOptions = session.configOptions ?? [];
-    modes = session.modes ?? null;
-    emit(HarnessEvent.CursorAssigned({ cursor: sessionId }));
 
     // --- Settings ----------------------------------------------------------
     const setConfig = (change: { readonly configId: string; readonly value: string } | null) =>
       change === null
         ? Effect.void
-        : conn
+        : agent.conn
             .request("session/set_config_option", {
-              sessionId,
+              sessionId: agent.sessionId,
               ...change,
             } satisfies P.ClientParams["session/set_config_option"])
             .pipe(
@@ -374,9 +473,9 @@ export const openSession = (
 
       if (modes === null || id === null || id === modes.currentModeId) return Effect.void;
 
-      return conn
+      return agent.conn
         .request("session/set_mode", {
-          sessionId,
+          sessionId: agent.sessionId,
           modeId: id,
         } satisfies P.ClientParams["session/set_mode"])
         .pipe(
@@ -391,30 +490,23 @@ export const openSession = (
 
     /** Model first: a Model's effort choices can change with it. */
     const applyModel = (model: string | null, effort: string | null) =>
-      Effect.suspend(() => setConfig(configChange(modelOption(configOptions), model))).pipe(
+      Effect.suspend(() =>
+        modeOnArgv ? Effect.void : setConfig(configChange(modelOption(configOptions), model))
+      ).pipe(
         Effect.andThen(
           Effect.suspend(() => setConfig(configChange(effortOption(configOptions), effort)))
         )
       );
 
     // A session mode is a second line of defence: Polaris answers requests by the mode anyway.
-    yield* Effect.ignore(applyPermissionMode);
+    if (!modeOnArgv) yield* Effect.ignore(applyPermissionMode);
     yield* applyModel(options.model, options.effort);
 
     // --- Turns -------------------------------------------------------------
-    const withdraw = (filter: (approval: PendingApproval) => boolean) =>
-      Effect.forEach([...pending], ([requestId, approval]) => {
-        if (!filter(approval)) return Effect.void;
-        pending.delete(requestId);
-        emit(HarnessEvent.ApprovalWithdrawn({ requestId }));
-
-        return Effect.ignore(conn.respond(approval.rpcId, approval.cancelled));
-      });
-
     const endTurn = (turnId: TurnId, end: TurnEnd) =>
       Effect.gen(function* () {
         if (activeTurn !== turnId) return;
-        yield* withdraw((approval) => approval.turnId === turnId);
+        yield* withdraw(agent.conn, (approval) => approval.turnId === turnId);
         translator.endTurn(turnId);
         activeTurn = null;
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
@@ -422,17 +514,15 @@ export const openSession = (
 
     let preamblePending = true;
 
-    const inlineImages = caps?.promptCapabilities?.image === true;
-
     const runPrompt = (input: TurnInput, blocks: ReadonlyArray<P.PromptBlock>) =>
       Effect.suspend(() => {
         const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
 
         preamblePending = false;
 
-        return conn
+        return agent.conn
           .request("session/prompt", {
-            sessionId,
+            sessionId: agent.sessionId,
             prompt: [...context, ...blocks],
           } satisfies P.ClientParams["session/prompt"])
           .pipe(
@@ -448,28 +538,31 @@ export const openSession = (
       });
 
     const sendTurn = (input: TurnInput) =>
-      Effect.gen(function* () {
-        if (activeTurn !== null)
-          return yield* fail("A Turn is already in progress; interrupt it first");
-        yield* applyModel(input.model, input.effort);
-        // Read before the Turn starts: nothing waits between its start and `session/prompt`.
-        const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
-        activeTurn = input.turnId;
-        emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
-        // Started now, so `session/prompt` is written before any `session/cancel` can be.
-        yield* Effect.forkIn(runPrompt(input, blocks), scope, { startImmediately: true });
-      });
+      turnLock.withPermit(
+        Effect.gen(function* () {
+          if (finished) return yield* fail(`${name} is no longer running`);
 
-    const interrupt = Effect.suspend(() => {
-      const turnId = activeTurn;
+          if (activeTurn !== null)
+            return yield* fail("A Turn is already in progress; interrupt it first");
 
-      if (turnId === null) return Effect.void;
+          if (modeOnArgv) yield* restartForSettings(input.model);
+          yield* applyModel(input.model, input.effort);
 
-      // ACP: after `session/cancel` the client answers its open permission requests as cancelled.
-      return conn
-        .notify("session/cancel", { sessionId } satisfies P.ClientParams["session/cancel"])
-        .pipe(Effect.andThen(withdraw((approval) => approval.turnId === turnId)));
-    });
+          // Read before the Turn starts: nothing waits between its start and `session/prompt`.
+          const inlineImages =
+            agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
+
+          const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
+          activeTurn = input.turnId;
+          emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
+          // Started now, so `session/prompt` is written before any `session/cancel` can be.
+          yield* Effect.forkIn(runPrompt(input, blocks), scope, { startImmediately: true });
+        })
+      );
+
+    const interrupt = Effect.suspend(() =>
+      activeTurn === null ? Effect.void : cancel(agent.conn, agent.sessionId, activeTurn)
+    );
 
     const respond = (requestId: RequestId, decision: ApprovalDecision) =>
       Effect.gen(function* () {
@@ -478,35 +571,8 @@ export const openSession = (
         if (approval === undefined)
           return yield* fail(`No open ${name} request ${requestId}; it may have been resolved`);
         pending.delete(requestId);
-        yield* conn.respond(approval.rpcId, approval.resolve(decision));
+        yield* agent.conn.respond(approval.rpcId, approval.resolve(decision));
       });
-
-    // --- Lifetime ----------------------------------------------------------
-    let finished = false;
-
-    const finish = (error: string | null) => {
-      if (finished) return;
-      finished = true;
-      emit(HarnessEvent.Exited({ error }));
-      Queue.endUnsafe(events);
-    };
-
-    yield* Deferred.await(conn.closed).pipe(
-      Effect.tap((reason) => Effect.sync(() => finish(reason))),
-      Effect.forkScoped
-    );
-
-    yield* Effect.addFinalizer(() =>
-      Effect.gen(function* () {
-        if (activeTurn !== null) yield* Effect.ignore(interrupt);
-
-        if (caps?.sessionCapabilities?.close != null)
-          yield* conn
-            .request("session/close", { sessionId } satisfies P.ClientParams["session/close"])
-            .pipe(Effect.timeout("2 seconds"), Effect.ignore);
-        finish(null);
-      })
-    );
 
     return {
       events: Stream.fromQueue(events),
@@ -522,6 +588,9 @@ export const openSession = (
 
           // The Harness's mode and Polaris's answers stay as they were.
           if (refused !== undefined) return Effect.fail(fail(refused));
+          requestedMode = mode;
+
+          if (modeOnArgv) return Effect.void;
           permissionMode = mode;
 
           return applyPermissionMode;
@@ -529,6 +598,6 @@ export const openSession = (
       terminalCommand:
         harness.resumeArgs === null
           ? Effect.fail(fail(`${name} can't reopen this session in its own terminal`))
-          : Effect.succeed([config.binaryPath, ...harness.resumeArgs(sessionId)]),
+          : Effect.succeed([agent.path, ...harness.resumeArgs(agent.sessionId)]),
     } satisfies HarnessSession;
   });
