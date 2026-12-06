@@ -26,5 +26,8 @@ describe("what a Contributor's Turns run on", () => {
     expect(shareConsequences("@alex", "contributor", "codex")[1]).toBe(
       "@alex can send turns and answer approvals. @alex's turns run on your ChatGPT login and count against your plan."
     );
+    expect(loginWarning("contributor", harnessLogin([], "fx"), "fx")).toContain(
+      "Polaris can't tell which fx login"
+    );
   });
 });

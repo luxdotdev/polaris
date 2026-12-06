@@ -32,12 +32,14 @@ describe("harnessHue", () => {
     }
   });
 
-  test("Antigravity CLI and Cursor CLI are hued by kind, before the catalogue lists them", () => {
+  test("Antigravity CLI, Cursor CLI and fx are hued by kind, before the catalogue lists them", () => {
     expect(harnessHue("antigravity").hue).toBe("antigravity");
     expect(resolveTint("cursor")).toBe("cursor");
     expect(hueVar("cursor")).toBe("var(--color-harness-cursor)");
     expect(washVar("antigravity")).toBe("var(--wash-antigravity, none)");
     expect(harnessHueToken("claude")).toBe("harnessClaudeCode");
+    expect(hueVar("fx")).toBe("var(--color-harness-fx)");
+    expect(harnessHueToken("fx")).toBe("harnessFx");
   });
 
   test("a catalogue Harness without a hue is neutral, named from the catalogue", () => {

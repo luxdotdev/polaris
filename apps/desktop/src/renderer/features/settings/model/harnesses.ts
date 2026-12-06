@@ -67,6 +67,7 @@ const HOW_DRIVEN = new Map([
   ["antigravity", "Driven through the Agent Client Protocol"],
   ["copilot", "Driven through the Agent Client Protocol"],
   ["cursor", "Driven through the Agent Client Protocol"],
+  ["fx", "Driven through the Agent Client Protocol · one process per agent session"],
 ]);
 
 const NOT_REPORTED: Readonly<Record<Exclude<HostProbe["kind"], "reported">, string>> = {

@@ -122,6 +122,7 @@ function Choice() {
           { kind: "opencode", caption: "Bench Large · medium" },
           { kind: "antigravity", caption: "Bench Large · medium" },
           { kind: "cursor", caption: "Bench Large · medium" },
+          { kind: "fx", caption: "Bench Large · medium" },
           { kind: "copilot", caption: "Bench Large · medium" },
         ]}
         others={[

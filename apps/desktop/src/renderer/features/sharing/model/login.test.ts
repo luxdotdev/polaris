@@ -46,6 +46,10 @@ describe("what a Contributor's turns run on", () => {
     expect(roleStatement("contributor", "They", "codex")).toBe(
       "They can send turns and answer approvals. Their turns run on your ChatGPT login and count against your plan."
     );
+    // fx signs in to one of several providers, so the login is fx's, in its lowercase name.
+    expect(roleStatement("contributor", "They", "fx")).toBe(
+      "They can send turns and answer approvals. Their turns run on your fx login and count against your plan."
+    );
     expect(roleStatement("commenter", "@alex", "claude")).toBe(
       "@alex can comment on messages and changes, and can't send turns or answer approvals."
     );

@@ -8,6 +8,7 @@ const HUE_SLUGS = new Map<string, string>([
   ["opencode", "opencode"],
   ["antigravity", "antigravity"],
   ["cursor", "cursor"],
+  ["fx", "fx"],
 ]);
 
 /** The hued kinds, in DESIGN.md's order. */

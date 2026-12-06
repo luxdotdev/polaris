@@ -70,6 +70,7 @@ extension ThemePalette {
     case "opencode": harnessOpencode
     case "antigravity": harnessAntigravity
     case "cursor": harnessCursor
+    case "fx": harnessFx
     default: textSubtle
     }
   }

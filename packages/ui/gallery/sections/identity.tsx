@@ -56,6 +56,7 @@ export function IdentitySection() {
         ))}
         <HarnessMark harness="copilot" named />
         <HarnessMark harness="cursor" named state="working" />
+        <HarnessMark harness="fx" named state="working" />
         <HarnessMark harness="claude" named state="working" />
       </div>
     </Section>

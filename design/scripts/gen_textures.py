@@ -364,12 +364,15 @@ def main():
     for seed,(hue,n) in enumerate([('#D97757','claude'),('#6FCBA0','codex'),('#9DBAF5','starlight'),('#F2C84B','needs'),('#E59AC1','opencode'),('#1DCAF7','antigravity'),('#B394F5','cursor')]):
         wash(hue,'#222327',f'wash-{n}-dark.png',seed=20+seed,strength=(0.16,0.62))
         wash(hue,'#FFFFFF',f'wash-{n}-light.png',seed=20+seed,strength=(0.08,0.40))
+    # fx is monochrome: white on the dark ground, black on the light one.
+    wash('#FFFFFF','#222327','wash-fx-dark.png',seed=27,strength=(0.16,0.62))
+    wash('#000000','#FFFFFF','wash-fx-light.png',seed=27,strength=(0.08,0.40))
     # wide wash for toast/banner
     wash('#6FCBA0','#222327','wash-codex-dark-wide.png',w=90,h=24,seed=5,strength=(0.05,0.30))
     wash('#D97757','#FFFFFF','wash-claude-light-wide.png',w=90,h=24,seed=6,strength=(0.06,0.34))
 
     # one per identity hue and theme; light halos use the -light hue on bg-light
-    for n,dark,light in (('claude','#D97757','#C4562F'),('codex','#6FCBA0','#1E8A5C'),('opencode','#E59AC1','#B8466A'),('antigravity','#1DCAF7','#1880A0'),('cursor','#B394F5','#6E47CC')):
+    for n,dark,light in (('claude','#D97757','#C4562F'),('codex','#6FCBA0','#1E8A5C'),('opencode','#E59AC1','#B8466A'),('antigravity','#1DCAF7','#1880A0'),('cursor','#B394F5','#6E47CC'),('fx','#FFFFFF','#000000')):
         halo(dark,f'halo-{n}.png')
         halo(light,f'halo-{n}-light.png')
     halo('#BCD3FF','halo-starlight.png',peak=0.6)
