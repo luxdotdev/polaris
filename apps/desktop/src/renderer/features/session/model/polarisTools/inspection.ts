@@ -258,9 +258,9 @@ export const vulnerabilitiesImport = (
   );
 };
 
-const ACCEPTED = /^Session (\S+): \w+ accepted/;
+const ACCEPTED = /^Session (\S+?)[:\s]/;
 
-/** `sessions` start, send or stop: the session by its title, opened from the foot. */
+/** `session_control` start, send or stop: the session by its title, opened from the foot. */
 export const sessionAction = (
   { verb, sessionId, prompt }: typeof SessionsActInput.Type,
   result: ToolResult | null

@@ -29,7 +29,10 @@ const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) =>
     .map((block) => block.text)
     .join("\n");
 
-const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(VisualizeResult));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(VisualizeResult));
+
+/** The answer leads with prose; Clients read the JSON from its last line. */
+const decodeResult = (text: string) => decodeJson(text.split("\n").at(-1) ?? "");
 
 type Transported = "http" | "claude";
 
@@ -103,6 +106,9 @@ for (const transport of ["http", "claude"] as const)
           expect(first.isError).not.toBe(true);
           const shown = decodeResult(textOf(first));
           expect(shown).toMatchObject({ title: "Coverage", bytes: 9 });
+          expect(textOf(first).split("\n")[0]).toBe(
+            `Shown to the user as "Coverage". To revise it, call visualize with replaces: "${shown.id}".`
+          );
 
           const second = await show(client, {
             title: "Coverage, by package",

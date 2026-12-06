@@ -21,7 +21,7 @@ import { SecretOutcome, type SecretRequestInput } from "../../secrets/requests.t
 
 export { TRANSCRIPT_LIMIT, transcriptText } from "./transcript.ts";
 
-export { WaitOutcome } from "./wait.ts";
+export { type Finished, WaitOutcome } from "./wait.ts";
 
 export {
   HistoryOutcome,

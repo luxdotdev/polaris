@@ -37,6 +37,7 @@ export const WORKER_TOOL_NAMES = [
   "notify",
   "request_secret",
   "sessions",
+  "session_control",
   "search_history",
   "read_history",
   "origins",
@@ -58,10 +59,8 @@ export const WORKER_TOOL_NAMES = [
   "profile",
   "sweep_start",
   "vulnerability_record",
-  "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
-  "vulnerabilities_import",
   "visualize",
 ];
 
@@ -83,6 +82,7 @@ export const LEAD_TOOL_NAMES = [
   "notify",
   "request_secret",
   "sessions",
+  "session_control",
   "search_history",
   "read_history",
   "origins",
@@ -104,10 +104,8 @@ export const LEAD_TOOL_NAMES = [
   "profile",
   "sweep_start",
   "vulnerability_record",
-  "vulnerability_update",
   "sweep_finish",
   "vulnerabilities",
-  "vulnerabilities_import",
   "visualize",
 ];
 

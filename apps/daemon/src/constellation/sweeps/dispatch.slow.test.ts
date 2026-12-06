@@ -413,7 +413,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             })
           ).toContain("E-UNKNOWN");
           expect(
-            yield* refused(claude, "vulnerability_update", { id: "V-2", suggestedFix: "Bind it." })
+            yield* refused(claude, "vulnerability_record", { id: "V-2", suggestedFix: "Bind it." })
           ).toContain("E-UNKNOWN");
 
           // The same flaw, found on its own: one record in the store, shown as its own find.

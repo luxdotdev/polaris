@@ -90,25 +90,29 @@
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {
-    "hash": "eb05a883ef05eab0",
+    "hash": "43331e9a2980a1a7",
     "questions": [
-      "what does recorded a fix open until confirmed mean in chat?",
-      "how do I open a security record from an agent message?",
-      "can I see the raw input and result of a security tool?",
-      "where does a finished audit card show unconfirmed fixes?",
-      "how do I tell if the agent recorded a new bug or an existing one?"
+      "what do the security cards in the chat mean",
+      "agent said recorded V-12 what does that mean",
+      "how do i see the raw input of a security tool call",
+      "card says open until confirmed after the agent fixed it",
+      "jump from the chat to the security issue the agent logged",
+      "why does the card say proposed dismissing, you decide",
+      "what does merged V-9 into V-4 mean",
+      "security pass finished but some parts not checked"
     ]
   },
   "import-sarif-and-codex-security-results": {
-    "hash": "1c02921381840d5b",
+    "hash": "d7f2895c0918e792",
     "questions": [
-      "how do I bring Semgrep results into Polaris?",
-      "can I import CodeQL SARIF files?",
-      "how do I load a Codex Security scan folder?",
-      "why didn’t a clean scanner report mark the flaw fixed?",
-      "will importing the same security report create duplicates?",
-      "why can’t my agent import a symlinked report?",
-      "do scanner suppressions automatically dismiss bugs?"
+      "import semgrep results",
+      "load a codeql sarif file into polaris",
+      "bring codex security scan findings in",
+      "scanner stopped flagging it but issue still open",
+      "how is severity picked from a sarif report",
+      "importing the same scan twice creates duplicates?",
+      "sarif import says file not found symlink",
+      "suppressed results in my scanner report what happens"
     ]
   },
   "import-limits": {

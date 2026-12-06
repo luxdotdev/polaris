@@ -239,6 +239,7 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
     "status",
     "read_worker",
     "wait_for_command",
+    "sessions",
     "search_history",
     "read_history",
     "logbook_read",
@@ -250,7 +251,7 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
       { readOnlyHint: true, openWorldHint: false },
     ]);
 
-  for (const name of ["claim", "sessions", "notify", "request_secret"])
+  for (const name of ["claim", "session_control", "notify", "request_secret"])
     expect([name, tools.get(name)?.annotations?.readOnlyHint]).not.toEqual([name, true]);
 });
 

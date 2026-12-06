@@ -55,6 +55,20 @@ const sessionsRow: Builder = (item, result) => {
   return inspection.sessionAction(act, result);
 };
 
+/** An import through `sweep_start {importPath}` reads as `vulnerabilities_import` did. */
+const isImport = (name: string, item: ToolCallItem) =>
+  name === "sweep_start" && decodeInput(inputs.SweepImportInput, item).importPath !== undefined;
+
+/** An update through `vulnerability_record {id}` reads as `vulnerability_update` did. */
+const isUpdate = (name: string, item: ToolCallItem) =>
+  name === "vulnerability_record" && decodeInput(inputs.RecordUpdateInput, item).id !== undefined;
+
+const sweepStartRow = vulnerabilities.viewed("sweep_start", vulnerabilities.sweepStart);
+
+const recordRow = vulnerabilities.viewed("vulnerability_record", vulnerabilities.record);
+
+const updateRow = vulnerabilities.viewed("vulnerability_update", vulnerabilities.update);
+
 const BUILDERS = new Map<string, Builder>([
   ["plan", tool(inputs.PlanInput, lead.plan)],
   ["dispatch", tool(inputs.DispatchInput, lead.dispatch)],
@@ -65,6 +79,10 @@ const BUILDERS = new Map<string, Builder>([
   ["loop", tool(inputs.LoopInput, loop)],
   ["read_worker", tool(inputs.ReadWorkerInput, lead.readWorker)],
   ["sessions", (item, result) => sessionsRow(item, result)],
+  [
+    "session_control",
+    (item, result) => inspection.sessionAction(decodeInput(inputs.SessionsActInput, item), result),
+  ],
   ["search_history", tool(inputs.SearchHistoryInput, history.searchHistory)],
   ["read_history", tool(inputs.ReadHistoryInput, history.readHistory)],
   ["message", tool(inputs.MessageInput, worker.message)],
@@ -100,9 +118,21 @@ const BUILDERS = new Map<string, Builder>([
   ["trace_capture", tool(inputs.TracesInput, data.traceCapture)],
   ["trace_compare", tool(inputs.TracesInput, data.traceCompare)],
   ["compare", () => data.compare()],
-  ["sweep_start", vulnerabilities.viewed("sweep_start", vulnerabilities.sweepStart)],
-  ["vulnerability_record", vulnerabilities.viewed("vulnerability_record", vulnerabilities.record)],
-  ["vulnerability_update", vulnerabilities.viewed("vulnerability_update", vulnerabilities.update)],
+  [
+    "sweep_start",
+    (item, result) =>
+      isImport("sweep_start", item)
+        ? inspection.vulnerabilitiesImport(
+            { path: decodeInput(inputs.SweepImportInput, item).importPath ?? "" },
+            result
+          )
+        : sweepStartRow(item),
+  ],
+  [
+    "vulnerability_record",
+    (item) => (isUpdate("vulnerability_record", item) ? updateRow(item) : recordRow(item)),
+  ],
+  ["vulnerability_update", updateRow],
   ["sweep_finish", vulnerabilities.viewed("sweep_finish", vulnerabilities.sweepFinish)],
   ["vulnerabilities", vulnerabilities.viewed("vulnerabilities", vulnerabilities.query)],
 ]);
@@ -137,7 +167,7 @@ const VULNERABILITY_TOOLS = new Set([
 
 /** Polaris's reply as the row reads it; the Vulnerability tools' rows read only their view. */
 const resultOf = (name: string, item: ToolCallItem, text: string) =>
-  VULNERABILITY_TOOLS.has(name) ? viewResult(item) : parseResult(text);
+  VULNERABILITY_TOOLS.has(name) && !isImport(name, item) ? viewResult(item) : parseResult(text);
 
 /** A failed call's message: the Harness's failure in words, else Polaris's first line. */
 const failureMessage = (result: ToolResult | null, text: string) => {

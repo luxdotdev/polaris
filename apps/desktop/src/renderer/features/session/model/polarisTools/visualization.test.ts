@@ -57,6 +57,13 @@ describe("the visualize call", () => {
     expect(view?.phase === "shown" ? view.id : null).toBe("viz_a");
   });
 
+  test("the id is read from the JSON line after Polaris's sentence (ENG-1237)", () => {
+    const text = `Shown to the user as "Loan". To revise it, call visualize with replaces: "viz_b".\n${drawn("viz_b", "Loan")}`;
+    const view = visualizationView(call("b", { output: [{ type: "text", text }] }));
+
+    expect(view?.phase === "shown" ? view.id : null).toBe("viz_b");
+  });
+
   test.each([
     ["refused by Polaris", { output: "E-VISUAL-STORE: The Visualization couldn't be recorded" }],
     ["failed in the Harness", { status: "failed" as const, output: null }],

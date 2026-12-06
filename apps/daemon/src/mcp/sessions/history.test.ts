@@ -218,6 +218,27 @@ test("read_history opens another session by id prefix or title, and its own by d
   expect(missing).toBe("NotFound nobody");
 });
 
+test("an agent-started session opens by a prefix of the id after session_ (ENG-1237, L4)", async () => {
+  const [byPrefix, whole, kindOnly] = await run(
+    Effect.gen(function* () {
+      const tools = yield* world;
+      const one = SessionId.make("session_9fbb3f02-5612-4b33-8392-483c4d1c127c");
+      const two = SessionId.make("session_1c2d3e4f-5612-4b33-8392-483c4d1c127c");
+      yield* create(one, "First agent", HOME);
+      yield* create(two, "Second agent", HOME);
+
+      const read = (session: string) =>
+        tools.readHistory(SELF, { session, turns: 1, since: null }).pipe(Effect.map(textOf));
+
+      return [yield* read("9fbb3f"), yield* read("session_9fbb3f"), yield* read("sessio")];
+    })
+  );
+
+  expect(byPrefix).toContain("Session session_9fbb3f02");
+  expect(whole).toContain("Session session_9fbb3f02");
+  expect(kindOnly).toBe("NotFound sessio");
+});
+
 test("sessions lists the Workspace's sessions by default and the Host's on request", async () => {
   const [workspace, host, filtered] = await run(
     Effect.gen(function* () {

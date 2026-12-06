@@ -44,7 +44,13 @@ const decodeObject = Schema.decodeUnknownOption(VisualizeResult);
 const resultIn = (output: ToolPayload, depth = 0): VisualizeResult | null => {
   if (depth > 4 || output === null || output === undefined) return null;
 
-  if (Predicate.isString(output)) return Option.getOrNull(decodeResult(output));
+  // The whole text from older Daemons, else the JSON on its own line after the prose.
+  if (Predicate.isString(output))
+    return (
+      [output, ...output.split("\n")]
+        .map((line) => Option.getOrNull(decodeResult(line.trim())))
+        .find((found) => found !== null) ?? null
+    );
 
   if (Array.isArray(output)) {
     for (const part of output) {

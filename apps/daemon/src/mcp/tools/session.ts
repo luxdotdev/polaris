@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { sessionBinding } from "../binding.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
-import { NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
+import { type Finished, NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
 import { CallCommandId, CallIdempotency, splitRequestId, type Idempotency } from "./idempotency.ts";
 import type { resolvers } from "./resolve.ts";
 import {
@@ -167,7 +167,7 @@ export const readWorkerTool = (
     { annotations: READ_ONLY }
   );
 
-const describeFinished = (outcome: Extract<WaitOutcome, { _tag: "Finished" }>) =>
+const describeFinished = (outcome: { readonly finished: ReadonlyArray<Finished> }) =>
   outcome.finished.flatMap(({ task, command }) => {
     if (command === null) return [`Finished: ${task.description}`];
     const exit = command.exitCode === null ? command.status : `exit ${command.exitCode}`;
@@ -189,15 +189,16 @@ const waitText = (outcome: WaitOutcome, seconds: number) =>
         text([
           task === null
             ? "No background commands are running."
-            : `No background command ${task} is running; it may have finished already.`,
+            : `No background command ${task} is running, and none with that id is in the last few Turns.`,
           "Next: Continue.",
         ])
       ),
     Finished: (finished) =>
       Effect.succeed(text([...describeFinished(finished), "Next: Continue with the results."])),
-    Running: ({ running }) =>
+    Running: ({ running, finished }) =>
       Effect.succeed(
         text([
+          ...describeFinished({ finished }),
           `Still running after ${seconds}s:`,
           ...running.map((task) => `- ${task.id}: ${task.description}`),
           "Next: Call wait_for_command again to keep waiting, or continue other work.",

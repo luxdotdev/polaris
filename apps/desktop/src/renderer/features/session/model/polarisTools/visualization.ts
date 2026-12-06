@@ -29,7 +29,14 @@ export type VisualizationView =
 
 const decodeInput = Schema.decodeUnknownOption(Input);
 
-const decodeResult = Schema.decodeUnknownOption(Schema.fromJsonString(VisualizeResult));
+const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(VisualizeResult));
+
+/** The result's JSON: the whole output from older Daemons, else its own line after the prose. */
+const decodeResult = (output: string) =>
+  [output, ...output.split("\n").toReversed()].reduce<Option.Option<VisualizeResult>>(
+    (found, line) => (Option.isSome(found) ? found : decodeLine(line.trim())),
+    Option.none()
+  );
 
 export const isVisualize = (name: string) => polarisTool(name) === "visualize";
 

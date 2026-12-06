@@ -227,10 +227,60 @@ test("waiting times out with what still runs, and is idle when nothing runs", as
   expect(running).toEqual(
     WaitOutcome.Running({
       running: [new BackgroundTask({ id: "c1", kind: "command", description: "run c1" })],
+      finished: [],
     })
   );
   expect(idle).toEqual(WaitOutcome.Idle({ task: null }));
   expect(missing).toEqual(WaitOutcome.Idle({ task: "gone" }));
+});
+
+test("a timed-out wait keeps the commands that finished during it, with their output", async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+      yield* send(WORKER);
+      yield* signal(WORKER, { type: "harness.opened" });
+      yield* tasks("c1", "c2");
+
+      const waiting = yield* Effect.forkChild(
+        sessionTools(store).waitForCommand(WORKER, { task: null, timeoutMs: 150 })
+      );
+
+      yield* Effect.sleep(20);
+      yield* item(WORKER, command("c1", "12 pass"));
+      yield* tasks("c2");
+
+      return yield* Fiber.join(waiting);
+    })
+  );
+
+  const { running, finished } = WaitOutcome.$is("Running")(outcome)
+    ? outcome
+    : { running: [], finished: [] };
+
+  expect(running.map((task) => task.id)).toEqual(["c2"]);
+  expect(finished.map((entry) => [entry.task.id, entry.command?.output])).toEqual([
+    ["c1", "12 pass"],
+  ]);
+});
+
+test("waiting on a named command that already finished answers with its output", async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+      yield* send(WORKER);
+      yield* signal(WORKER, { type: "harness.opened" });
+      yield* item(WORKER, command("c1", "12 pass"));
+
+      return yield* sessionTools(store).waitForCommand(WORKER, { task: "c1", timeoutMs: 10 });
+    })
+  );
+
+  const finished = WaitOutcome.$is("Finished")(outcome) ? outcome.finished : [];
+  expect(finished.map((entry) => [entry.task.id, entry.task.description])).toEqual([
+    ["c1", "bun test"],
+  ]);
+  expect(finished[0]?.command?.output).toBe("12 pass");
 });
 
 test("notify records SessionNotified once per id, at most once per interval per session", async () => {

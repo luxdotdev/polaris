@@ -16,7 +16,7 @@ import {
   type SessionControlInput,
   sessionStartCommand,
 } from "./control.ts";
-import { sessionsTool } from "../tools/history.ts";
+import { sessionControlTool } from "../tools/history.ts";
 import { unavailableSessions } from "./index.ts";
 import type { StartEngine } from "./start.ts";
 
@@ -144,7 +144,7 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
         // A fresh tool per call, as each HTTP call reads the catalog afresh.
         const texts = yield* Effect.forEach(inputs, (input) =>
           Effect.promise(() =>
-            sessionsTool(LEAD, { ...unavailableSessions, control }).call(input)
+            sessionControlTool(LEAD, { ...unavailableSessions, control }).call(input)
           ).pipe(Effect.map((result) => result.content.map((part) => part.text).join("\n")))
         );
 
@@ -157,6 +157,12 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
     const { texts, dispatched } = await retried([send, send]);
 
     expect(dispatched).toBe(1);
+    // The first answer says what happened and the call to make next (ENG-1237, M18).
+    expect(texts[0]).toMatch(
+      new RegExp(
+        `^Session ${ONE}(: your message started a Turn| is busy \\(\\S+\\): your message is queued)[^\\n]*\\nNext: Read its reply with read_history \\{session: "${ONE}"\\}`
+      )
+    );
     expect(texts[1]).toContain("was already accepted for this request; nothing was sent again.");
   });
 
