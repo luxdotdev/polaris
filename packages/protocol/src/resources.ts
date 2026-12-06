@@ -22,6 +22,10 @@ export class HostResourcesSnapshot extends Schema.Class<HostResourcesSnapshot>(
     default: positive,
     working: Schema.Int,
     waiting: Schema.Int,
+    /** While load holds the cap back (ENG-1258): the slots granted now, under `cap`. */
+    effective: Schema.optional(positive),
+    /** While held back: the one-minute load average and the cores it is measured against. */
+    load: Schema.optional(Schema.Struct({ average: Schema.Number, cores: positive })),
   }),
 }) {}
 

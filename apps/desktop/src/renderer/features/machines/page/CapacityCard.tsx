@@ -6,6 +6,8 @@
 import { cn, SettingsButton, SettingsCard, SettingsStepper, SettingsWell } from "@polaris/ui";
 import {
   capInForce,
+  capNow,
+  heldBackLine,
   type HostResourcesSnapshot,
   isAutomatic,
   validCapacity,
@@ -49,6 +51,8 @@ export const CapacityCard = ({ hostKey, resourcesOpen, onResources }: CapacityCa
   if (state.kind !== "loaded") return null;
   const { snapshot } = state;
   const cap = capInForce(snapshot.workerCap);
+  const open = capNow(snapshot.workerCap);
+  const heldBack = heldBackLine(snapshot.workerCap);
   const working = snapshot.workerCap.working;
 
   return (
@@ -79,7 +83,7 @@ export const CapacityCard = ({ hostKey, resourcesOpen, onResources }: CapacityCa
           <span className="flex items-baseline gap-1.5">
             <span className="text-text-strong tabular text-[22px] leading-[26px]">{working}</span>
             <span className="text-body text-text-subtle min-w-0 flex-1">
-              of {cap} {cap === 1 ? "worker" : "workers"} working
+              of {open} {open === 1 ? "worker" : "workers"} working
               {snapshot.workerCap.waiting > 0 ? ` · ${snapshot.workerCap.waiting} waiting` : ""}
             </span>
             {isAutomatic(snapshot.workerCap) ? null : (
@@ -93,7 +97,12 @@ export const CapacityCard = ({ hostKey, resourcesOpen, onResources }: CapacityCa
               </SettingsButton>
             )}
           </span>
-          <Slots working={Math.min(working, cap)} cap={cap} />
+          <Slots working={Math.min(working, open)} cap={open} />
+          {heldBack === null ? null : (
+            <span className="text-caption text-text-subtle" data-testid="capacity-held-back">
+              {heldBack}
+            </span>
+          )}
           {snapshot.resources.length === 0 ? null : (
             <div className="flex flex-wrap gap-1.5">
               {snapshot.resources.map((r) => (
