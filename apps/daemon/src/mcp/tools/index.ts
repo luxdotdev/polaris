@@ -4,6 +4,7 @@ import { CommandId, Revision, TaskId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { McpBinding, sessionBinding } from "../binding.ts";
 import { leadTools } from "./lead.ts";
+import { getDefaults } from "../../constellation/defaults.ts";
 import { workerTools } from "./worker.ts";
 import { inspectorTools } from "./inspector.ts";
 import { navigatorHooksFor, navigatorTools } from "./navigator.ts";
@@ -92,12 +93,36 @@ export interface CatalogOptions {
 }
 
 /** A closed Lead binding starts its `next` Constellation; any other starts its own id. */
-const startTarget = (binding: McpBinding, started?: LeadStarted): StartTarget => {
+/** Where `plan` starts: a Lead's next id and Workspace come from the graph it led. */
+const startTarget = (
+  binding: McpBinding,
+  commands: ConstellationCommands,
+  started?: LeadStarted
+): StartTarget => {
   const next = McpBinding.isAnyOf(["Lead"])(binding) ? binding.next : undefined;
   const constellationId = next ?? binding.constellationId;
 
+  const workspaceId = McpBinding.isAnyOf(["Plain", "Navigator"])(binding)
+    ? Effect.succeed(binding.workspaceId)
+    : commands.status(sessionBinding(binding), binding.constellationId, true).pipe(
+        Effect.map((result) => result.constellation?.workspaceId),
+        Effect.flatMap((id) =>
+          id === undefined
+            ? Effect.fail(
+                rejection(
+                  "E-LEAD",
+                  "This session's Workspace is unknown",
+                  "Pass start.workspaceId."
+                )
+              )
+            : Effect.succeed(id)
+        )
+      );
+
   return {
     constellationId,
+    workspaceId,
+    defaults: commands.defaults ?? getDefaults,
     started: started === undefined ? Effect.void : started(binding.sessionId, constellationId),
   };
 };
@@ -173,7 +198,7 @@ export const constellationTools = (
         submit,
         resolve,
         status,
-        startTarget(binding, started),
+        startTarget(binding, commands, started),
         leadLogbookTools(binding, commands, define, submit)
       ),
       readWorkerTool(binding, commands, resolve, sessions),
@@ -197,7 +222,7 @@ export const constellationTools = (
               rejection(
                 "E-START-FIRST",
                 "Start a Constellation first",
-                "Call plan with start { name, workspaceId } and operations []."
+                "Call plan with start { name } and operations []."
               )
             );
           }),

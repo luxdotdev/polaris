@@ -20,7 +20,7 @@ export const NO_HOSTS =
   "No host allows remote agents yet. The user turns it on in the Polaris Desktop App: Settings › Remote Access › Remote agents.";
 
 const NEXT =
-  "Next: delegate {host, workspace, prompt} starts work; session {host, session} reads a session.";
+  "Next: delegate {host, workspace, prompt} starts work, or delegate {session, prompt} gives one of your sessions more; session {host, session} reads one.";
 
 const stateLabel = (state: RemoteSessionState) =>
   Match.value(state).pipe(
@@ -90,7 +90,7 @@ const summaryLines = (summary: RemoteHostSummary, now: number) => {
 
 const offlineLines = (view: HostView, now: number) => [
   `${view.name} · offline · ${view.lastSeenAt === null ? "not reached yet" : `last online ${ago(view.lastSeenAt, now)} ago`}`,
-  "  Turn it on, or start Polaris there, to use it.",
+  "  Ask the user to turn it on, or start Polaris there, to use it.",
 ];
 
 /** The Host answered, but refused this agent's token or account. */

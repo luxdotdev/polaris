@@ -762,7 +762,7 @@ Starts a constellation, and adds, edits or cancels tasks in one batch.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `operations` | array | yes | `Add { task }`, `Edit { taskId, revision, task }` or `Cancel { taskId, revision }`. Pass `[]` with `start`. |
-| `start` | `{ name, workspaceId, settings? }` | no | Starts the constellation. |
+| `start` | `{ name, workspaceId?, settings?, brief? }` | no | Starts the constellation. `workspaceId` defaults to your workspace. |
 | `resources` | array of `{ hostId, name, capacity, holdLimitMs? }` | no | Leases the tasks share. `capacity` ≥ 1. |
 | `requestId` | string | no | |
 
@@ -771,6 +771,7 @@ Starts a constellation, and adds, edits or cancels tasks in one batch.
 - `sweep { _tag: "Paired", scope, pairs }` makes a task a review that runs paired sweeps. See [Paired sweeps](#paired-sweeps).
 - An edit changes only the fields it gives. `null` or `[]` clears a field.
 - A task id with other characters fails with `E-TASK-ID`.
+- When the host's navigator setting is on, or `settings.navigator` is `true`, the start makes you the constellation's navigator: a new lead session starts with `brief` as its first turn and owns the graph. Send `operations: []` and put the tasks you want in `brief`. Operations with such a start fail with `E-NAVIGATOR-GRAPH`. Send `settings: { navigator: false }` to lead it yourself; the host's other defaults still apply.
 
 ### `dispatch`
 

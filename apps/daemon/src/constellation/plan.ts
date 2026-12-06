@@ -113,8 +113,8 @@ const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) =
   )
     d.reject(
       "E-NAVIGATOR-GRAPH",
-      "A Navigator's start can't add, edit or cancel Tasks: its Lead owns the graph",
-      "Start with name, workspaceId and brief only; put the Tasks you want in the brief."
+      "This start makes you a Navigator (the Host's Navigator setting is on), and a Navigator's start can't add, edit or cancel Tasks: its new Lead owns the graph",
+      "Either hand the plan to a new Lead: call plan with start { name, brief } and operations [], putting the Tasks you want in brief. Or lead it yourself: call plan again with start.settings { navigator: false } and the same operations."
     );
 };
 

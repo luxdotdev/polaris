@@ -151,7 +151,8 @@ test("session shows each changed file's +/- lines and the diff, and only the end
 
         const name = started.session!.name;
         yield* idle;
-        const read = yield* call("session", { session: name, reply: "Also add a test", wait: 10 });
+        yield* call("delegate", { session: name, prompt: "Also add a test" });
+        const read = yield* call("session", { session: name, wait: 10 });
 
         expect(read.isError).toBe(false);
         expect(read.text).toContain(

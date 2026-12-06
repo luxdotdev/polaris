@@ -7,7 +7,9 @@ import {
   ConstellationRejected,
   type ConstellationCommand,
   type ConstellationId,
+  type ConstellationSettings,
   type LogbookPage,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Option, Schema, SchemaIssue } from "effect";
 import { graphData } from "../../constellation/data.ts";
@@ -44,11 +46,16 @@ export interface ConstellationCommands {
       scope: LogbookScope
     ) => Effect.Effect<LogbookPage, ConstellationRejected>;
   };
+  /** The Host's Constellation defaults a start's settings lie over; left out, the Daemon's own. */
+  readonly defaults?: Effect.Effect<ConstellationSettings>;
 }
 
 /** Where a Lead's `plan` start goes, and what follows a successful start. */
 export interface StartTarget {
   readonly constellationId: ConstellationId;
+  /** The caller's Workspace, which a start must name; the input may leave it out. */
+  readonly workspaceId: Effect.Effect<WorkspaceId, ConstellationRejected>;
+  readonly defaults: Effect.Effect<ConstellationSettings>;
   readonly started: Effect.Effect<void>;
 }
 

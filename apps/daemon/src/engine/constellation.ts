@@ -97,7 +97,7 @@ export const constellationTransition = (
 /** A closed Constellation's refusal names it and points its Lead at the next one. */
 const refuseLifecycle = (d: GraphDecision, input: LifecycleInput) => {
   const { name, state } = d.record.graph;
-  const start = "start a new Constellation with plan start { name, workspaceId }";
+  const start = "start a new Constellation with plan start { name }";
 
   if (state === "archived")
     d.reject(
