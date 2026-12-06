@@ -122,6 +122,7 @@ export class RemoteAssignments extends Context.Service<
             yield* cleanupConstellationWorktrees(
               assignment.graph,
               repoPath,
+              hostId,
               constellationRef(assignment.graph.id, null)
             ).pipe(Effect.provide(context));
         }),

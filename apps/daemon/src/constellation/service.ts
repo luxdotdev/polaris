@@ -13,7 +13,7 @@ import {
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Predicate } from "effect";
+import { Context, Effect, Layer, Option, Predicate } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
   ConstellationBinding,
@@ -62,6 +62,7 @@ import {
 import { fenced, reviewStep } from "./inspection/fence.ts";
 import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
+import { CleanupReports, cleanupText } from "./cleanup/reports.ts";
 import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
@@ -200,6 +201,23 @@ const make = Effect.gen(function* () {
   const branches = yield* ConstellationBranchStatus;
   // Absent only where no Harness runs Turns; the Lead's first Turn is then committed, not run.
   const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
+  // Absent where no worktrees are placed: no worktree cleanup runs, so none is reported.
+  const cleanupReports = yield* Effect.serviceOption(CleanupReports);
+
+  /** The worktree cleanup a commit triggered (`sequence`), or the last one; as result lines. */
+  const cleanupLines = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    sequence?: Sequence | null
+  ) {
+    if (Option.isNone(cleanupReports)) return [];
+
+    const results =
+      sequence === undefined
+        ? yield* cleanupReports.value.last(id)
+        : yield* cleanupReports.value.forCommit(id, sequence);
+
+    return results === null ? [] : [cleanupText(results)];
+  });
 
   const status = Effect.fn("Constellations.status")(function* (
     binding: ConstellationBinding,
@@ -263,7 +281,20 @@ const make = Effect.gen(function* () {
       view
     );
 
-    if (since === undefined) return result;
+    const cleaned = yield* cleanupLines(id);
+
+    if (since === undefined)
+      return cleaned.length === 0
+        ? result
+        : new ConstellationResult({
+            summary: [result.summary, ...cleaned].join("\n"),
+            next: result.next,
+            revision: result.revision,
+            sequence: result.sequence,
+            constellation: result.constellation,
+            projections: result.projections,
+            proposals: result.proposals,
+          });
 
     // A read of this graph's own stream; the Lead asks for it, no timer does.
     const events = yield* store
@@ -285,7 +316,9 @@ const make = Effect.gen(function* () {
     });
 
     return new ConstellationResult({
-      summary: statusSince(record, shown, since, model.sessions, host, view),
+      summary: [statusSince(record, shown, since, model.sessions, host, view), ...cleaned].join(
+        "\n"
+      ),
       next: result.next,
       revision: result.revision,
       sequence: result.sequence,
@@ -559,8 +592,11 @@ const make = Effect.gen(function* () {
       )
     );
 
+    let cleanup: ReadonlyArray<string> = [];
+
     if (Predicate.isTagged(commit, "Committed")) {
       yield* runtime.afterCommit(binding, resolved, commit.envelopes);
+      cleanup = yield* cleanupLines(input.constellationId, commit.sequence);
 
       if (navigatorStart !== null)
         yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);
@@ -607,10 +643,10 @@ const make = Effect.gen(function* () {
       ...(conflict === null ? [] : [conflict]),
     ];
 
-    return notes.length === 0
+    return notes.length === 0 && cleanup.length === 0
       ? result
       : new ConstellationResult({
-          summary: result.summary,
+          summary: [result.summary, ...cleanup].join("\n"),
           next: [...notes, result.next].join(" "),
           revision: result.revision,
           sequence: result.sequence,

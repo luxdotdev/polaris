@@ -37,11 +37,10 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
     afterCommit: (binding, command, envelopes) =>
       runtime.afterCommit(binding, command, envelopes).pipe(
         Effect.andThen(
-          cleanupCommittedWorktrees(envelopes.map((e) => e.event)).pipe(
+          cleanupCommittedWorktrees(envelopes, hostId).pipe(
             Effect.provide(context),
-            Effect.catchTag("ConstellationTransferError", (error) =>
-              Effect.logWarning(error.message)
-            )
+            // Best-effort: the commit already stands, so no cleanup failure reaches its caller.
+            Effect.catchCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
           )
         )
       ),

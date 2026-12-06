@@ -37,6 +37,13 @@ const graph = (attempt: Attempt) =>
     updatedAt: AT,
   });
 
+const idle = Effect.succeed({ hostId: HOST, occupied: () => null });
+
+const busy = Effect.succeed({
+  hostId: HOST,
+  occupied: () => "Its worker session has a running Turn",
+});
+
 const run = <T, E>(program: Effect.Effect<T, E, ConstellationWorktrees>) =>
   Effect.runPromise(
     program.pipe(
@@ -127,7 +134,7 @@ test(
               graph(accepted),
               root,
               [{ attempt: accepted, prepared }],
-              new Set([accepted.sessionId])
+              busy
             ))[0]?.removed
           ).toBe(false);
 
@@ -136,7 +143,7 @@ test(
           );
 
           expect(
-            (yield* trees.cleanup(running, root, [{ attempt: accepted, prepared }], new Set()))[0]
+            (yield* trees.cleanup(running, root, [{ attempt: accepted, prepared }], idle))[0]
               ?.reason
           ).toContain("Gate");
           write(path, "extra", "unmerged commit");
@@ -146,7 +153,7 @@ test(
               graph(accepted),
               root,
               [{ attempt: accepted, prepared }],
-              new Set()
+              idle
             ))[0]?.reason
           ).toContain("unmerged");
           yield* Effect.promise(() => gitText(root, ["merge", "--ff-only", prepared.branch]));
@@ -156,7 +163,7 @@ test(
               graph(accepted),
               root,
               [{ attempt: accepted, prepared }],
-              new Set()
+              idle
             ))[0]?.reason
           ).toContain("uncommitted");
           yield* Effect.promise(() => gitText(path, ["clean", "-f"]));
@@ -165,7 +172,7 @@ test(
               graph(accepted),
               root,
               [{ attempt: accepted, prepared }],
-              new Set()
+              idle
             ))[0]?.removed
           ).toBe(true);
           yield* trees.prepare(request);
@@ -221,8 +228,7 @@ test(
           );
 
           expect(
-            (yield* trees.cleanup(graph(attempt), root, [{ attempt, prepared }], new Set()))[0]
-              ?.reason
+            (yield* trees.cleanup(graph(attempt), root, [{ attempt, prepared }], idle))[0]?.reason
           ).toContain("supplied");
           expect(
             yield* trees

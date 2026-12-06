@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import {
   type Attempt,
   type Constellation,
-  type SessionId,
   ConstellationTransferError,
   PreparedWorktree,
   WorktreeRequest,
@@ -12,10 +11,12 @@ import { Context, Effect, Layer, Schema, Semaphore } from "effect";
 import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
 import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
-import { listWorktrees, samePath } from "../git/WorktreeTracker.ts";
-import { mergedInto } from "../git/constellationBundles.ts";
+import { listWorktrees, removeWorktree, samePath } from "../git/WorktreeTracker.ts";
 import { mergeClaim, type MergeOutcome } from "./merge.ts";
 import { leadCheckout } from "./leadCheckout.ts";
+import { type CleanupCandidate, inspectCandidate, recheck } from "./cleanup/inspect.ts";
+import type { Occupancy } from "./cleanup/occupancy.ts";
+import type { CleanupResult } from "./cleanup/reports.ts";
 import { TransferStorage, decodePlacement, encodePlacement } from "./transfers/storage.ts";
 
 const requestJson = Schema.encodeSync(Schema.fromJsonString(WorktreeRequest));
@@ -123,11 +124,7 @@ const ensure = async (prepared: PreparedWorktree) => {
   ]);
 };
 
-export interface CleanupResult {
-  readonly worktree: string;
-  readonly removed: boolean;
-  readonly reason: string | null;
-}
+export type { CleanupResult } from "./cleanup/reports.ts";
 
 export class ConstellationWorktrees extends Context.Service<
   ConstellationWorktrees,
@@ -155,11 +152,15 @@ export class ConstellationWorktrees extends Context.Service<
       /** Teammates' `Co-authored-by` lines for a merge commit's message. */
       trailers?: ReadonlyArray<string>
     ) => Effect.Effect<MergeOutcome, ConstellationTransferError>;
+    /**
+     * Removes each candidate that `cleanup/inspect.ts` finds removable, re-reading `occupancy` and
+     * git right before `git worktree remove` (no --force, branch kept), one at a time with placements.
+     */
     readonly cleanup: (
       graph: Constellation,
       leadPath: string,
-      candidates: ReadonlyArray<{ attempt: Attempt; prepared: PreparedWorktree }>,
-      busySessions: ReadonlySet<SessionId>,
+      candidates: ReadonlyArray<CleanupCandidate>,
+      occupancy: Effect.Effect<Occupancy>,
       mergedRef?: string
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;
   }
@@ -263,38 +264,19 @@ export class ConstellationWorktrees extends Context.Service<
               return yield* mergeClaim(graph, attempt, checkout, mergedHead, trailers);
             })
           ),
-        cleanup: (graph, leadPath, candidates, busySessions, mergedRef = "HEAD") =>
+        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD") =>
           serial.withPermits(1)(
             Effect.gen(function* () {
-              const removed = yield* gitOperation(async () => {
-                const results: Array<CleanupResult> = [];
+              const removed: Array<CleanupResult> = [];
 
-                for (const { attempt, prepared } of candidates) {
-                  const blocked = await cleanupBlock(
-                    graph,
-                    attempt,
-                    prepared,
-                    leadPath,
-                    busySessions,
-                    mergedRef
-                  );
-
-                  if (blocked !== null) {
-                    results.push({ worktree: prepared.worktree, removed: false, reason: blocked });
-                    continue;
-                  }
-
-                  await gitText(prepared.repoPath, [
-                    ...HOOKS_OFF,
-                    "worktree",
-                    "remove",
-                    prepared.worktree,
-                  ]);
-                  results.push({ worktree: prepared.worktree, removed: true, reason: null });
-                }
-
-                return results;
-              });
+              for (const candidate of candidates)
+                removed.push(
+                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef).pipe(
+                    Effect.catchTag("ConstellationTransferError", (error) =>
+                      Effect.succeed(kept(candidate, `The cleanup check failed: ${error.message}`))
+                    )
+                  )
+                );
 
               for (const result of removed) {
                 if (!result.removed) continue;
@@ -347,59 +329,56 @@ const gateWorktree = async (repoPath: string, checkout: string) => {
   });
 };
 
-const cleanupBlock = async (
+const kept = (candidate: CleanupCandidate, reason: string): CleanupResult => ({
+  taskId: candidate.attempt.taskId,
+  worktree: candidate.prepared.worktree,
+  removed: false,
+  reason,
+});
+
+/** One candidate: inspect, re-read who is in it, re-check git, then remove (ENG-1250). */
+const cleanOne = Effect.fnUntraced(function* (
   graph: Constellation,
-  attempt: Attempt,
-  prepared: PreparedWorktree,
   leadPath: string,
-  busy: ReadonlySet<SessionId>,
+  candidate: CleanupCandidate,
+  occupancy: Effect.Effect<Occupancy>,
   mergedRef: string
-): Promise<string | null> => {
-  if (!prepared.managed) return "The worktree was supplied by the user";
+) {
+  const before = yield* occupancy;
+  const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
+  const busy = before.occupied(candidate.prepared.worktree);
 
-  if (
-    graph.attempts.some(
-      (a) =>
-        samePath(a.worktree, prepared.worktree) &&
-        (a.state === "working" || a.state === "blocked" || a.state === "review")
+  if (busy !== null) return kept(candidate, busy);
+
+  const first = yield* gitOperation(() => inspectCandidate(input));
+
+  if (first.kept !== null) return kept(candidate, first.kept);
+
+  // A Turn or an Attempt may have started while git ran: read the model again.
+  const now = (yield* occupancy).occupied(candidate.prepared.worktree);
+
+  if (now !== null) return kept(candidate, now);
+
+  const again = yield* gitOperation(() => recheck(input, first));
+
+  if (again !== null) return kept(candidate, again);
+
+  return yield* gitOperation(() =>
+    removeWorktree({
+      repoPath: candidate.prepared.repoPath,
+      path: first.entry.path,
+      branch: first.entry.branch,
+      deleteBranchIfMerged: false,
+    })
+  ).pipe(
+    Effect.as<CleanupResult>({
+      taskId: candidate.attempt.taskId,
+      worktree: candidate.prepared.worktree,
+      removed: true,
+      reason: null,
+    }),
+    Effect.catchTag("ConstellationTransferError", (error) =>
+      Effect.succeed(kept(candidate, `The removal failed: ${error.message}`))
     )
-  )
-    return "The worktree carries active work";
-
-  if (
-    attempt.state === "working" ||
-    attempt.state === "blocked" ||
-    attempt.state === "review" ||
-    busy.has(attempt.sessionId)
-  )
-    return "The worker still has active work";
-
-  const mergingGate = graph.tasks.some(
-    (t) =>
-      t.kind === "gate" &&
-      t.deps.includes(attempt.taskId) &&
-      graph.attempts.findLast((a) => a.taskId === t.id)?.state === "accepted"
   );
-
-  if (graph.state !== "archived" && !mergingGate) return "The merging Gate has not been accepted";
-
-  if (!existsSync(prepared.worktree)) return "The worktree is already absent";
-
-  const registered = (await listWorktrees(prepared.repoPath)).find((w) =>
-    samePath(w.path, prepared.worktree)
-  );
-
-  if (registered === undefined || registered.isMain || registered.branch !== prepared.branch)
-    return "The worktree registration changed";
-  const status = await gitStatus(prepared.worktree);
-
-  if (status.entries.length > 0) return "The worktree has uncommitted changes";
-
-  if ((await resolveCommit(leadPath, mergedRef)) === null)
-    return "The merged Lead head is unavailable";
-
-  if (status.head === null || !(await mergedInto(leadPath, status.head, mergedRef)))
-    return "The worktree has unmerged commits";
-
-  return null;
-};
+});

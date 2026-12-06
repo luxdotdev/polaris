@@ -1,3 +1,4 @@
+import { CleanupReports } from "../cleanup/reports.ts";
 import { Layer } from "effect";
 import { TransferStorage } from "./storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -12,7 +13,8 @@ export const constellationGitLayer = (path: string) =>
   Layer.mergeAll(
     ConstellationWorktrees.layer,
     ConstellationBranchStatus.layer,
-    RemotePlacements.layer
+    RemotePlacements.layer,
+    CleanupReports.layer
   ).pipe(Layer.provideMerge(TransferStorage.layer(path)));
 
 /** Provide the captured final Runtime and RemoteWorkers after preparation services are built. */
