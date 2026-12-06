@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import { Capability, HostId } from "@polaris/protocol";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
@@ -14,7 +14,6 @@ import type { TracesApi } from "../data/api.ts";
 import { TracesLayer } from "../data/hooks.tsx";
 import { fixtureTracesApi } from "../preview/fixtureApi.ts";
 import { FIXTURE_SESSION, FIXTURE_TURNS } from "../preview/fixtures.ts";
-import { setTracesOutputShown } from "./state.ts";
 import { useTracesTab } from "./tab.tsx";
 
 afterEach(cleanup);
@@ -47,8 +46,6 @@ const host = (capabilities: ReadonlyArray<Capability>): HostView => ({
   },
 });
 
-let keys = 0;
-
 const mount = (capabilities: ReadonlyArray<Capability>, turnIds: ReadonlyArray<string>) => {
   const store = createStore<AppState>(() => ({ ...initialState, hosts: [host(capabilities)] }));
   const watches: Array<unknown> = [];
@@ -62,8 +59,6 @@ const mount = (capabilities: ReadonlyArray<Capability>, turnIds: ReadonlyArray<s
       return base.watch(at, filter, on);
     },
   };
-
-  const uiKey = `ui-${++keys}`;
 
   const wrapper = ({ children }: { children: ReactNode }) => (
     <AppProvider
@@ -83,18 +78,15 @@ const mount = (capabilities: ReadonlyArray<Capability>, turnIds: ReadonlyArray<s
   );
 
   const hook = renderHook(
-    ({ free }: { free: boolean }) =>
-      useTracesTab(
-        "local",
-        FIXTURE_SESSION,
-        uiKey,
-        { number: 12, views: turnIds.map((id) => ({ turn: { id } })) },
-        free
-      ),
-    { wrapper, initialProps: { free: true } }
+    () =>
+      useTracesTab("local", FIXTURE_SESSION, {
+        number: 12,
+        views: turnIds.map((id) => ({ turn: { id } })),
+      }),
+    { wrapper }
   );
 
-  return { ...hook, watches, uiKey };
+  return { ...hook, watches };
 };
 
 test("a Daemon without traces watches nothing and shows no tab", () => {
@@ -110,7 +102,7 @@ test("a Daemon without traces watches nothing and shows no tab", () => {
 test("the tab shows while the Turn has traces, counting them and their errors", () => {
   const { result } = mount(Capability.literals, [FIXTURE_TURNS[12].id]);
 
-  expect(result.current).toMatchObject({ visible: true, total: 4, errors: 1, shown: null });
+  expect(result.current).toMatchObject({ visible: true, total: 4, errors: 1 });
 });
 
 test("a Turn with no traces has no tab", () => {
@@ -119,12 +111,8 @@ test("a Turn with no traces has no tab", () => {
   expect(result.current.visible).toBe(false);
 });
 
-test("picked, it shows the Turn's traces until a Subagent, the Browser or Data takes Output", () => {
-  const { result, rerender, uiKey } = mount(Capability.literals, [FIXTURE_TURNS[12].id]);
+test("its body has the Turn's traces, the failing one first", () => {
+  const { result } = mount(Capability.literals, [FIXTURE_TURNS[12].id]);
 
-  act(() => setTracesOutputShown(uiKey, true));
-  expect(result.current.shown?.traces.failing).toHaveLength(1);
-
-  rerender({ free: false });
-  expect(result.current.shown).toBeNull();
+  expect(result.current.props?.traces.failing).toHaveLength(1);
 });
