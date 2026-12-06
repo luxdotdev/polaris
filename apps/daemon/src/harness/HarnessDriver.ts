@@ -218,6 +218,10 @@ export interface OpenOptions {
 /** The committed Turn's delivery state while a Harness reconnects. */
 export interface TurnDelivery {
   readonly canDeliver: Effect.Effect<boolean>;
+  /** The mode of the committed Turn, absent once it cannot take a permission answer. */
+  readonly permissionMode: Effect.Effect<PermissionMode | null>;
+  /** Record the mode chosen for this Turn before waiting on a dedicated process. */
+  readonly selectArgvMode: (mode: PermissionMode) => void;
   readonly stopRequested: Effect.Effect<boolean>;
   readonly awaitStop: Effect.Effect<void>;
 }

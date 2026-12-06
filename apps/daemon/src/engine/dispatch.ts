@@ -30,7 +30,7 @@ import { isSessionShared } from "../shares/shared.ts";
 import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
 import { CommitResult } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import { decide } from "./decider.ts";
+import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
@@ -299,45 +299,12 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const commitCommand: Dispatch = Effect.fn("Engine.dispatch")(function* (input: DispatchInput) {
+  const commitPrepared = Effect.fnUntraced(function* (
+    input: DispatchInput,
+    ctx: DecideContext,
+    argvSession: SessionId | null
+  ) {
     const { commandId, command } = input;
-    yield* refuseSharedRevert(commandId, command);
-
-    const modes = yield* permissionSettings(command);
-
-    const ctx = {
-      commandId,
-      agentSessionId: input.agentSessionId,
-      starter: input.starter,
-      now: yield* rt.now,
-      deviceLabel: input.deviceLabel,
-      actor: input.actor ?? Actor.cases.Client.make({}),
-      extensionGrant: input.extensionGrant ?? null,
-      shareRole: input.shareRole ?? null,
-      shared: yield* isShared(command),
-      teammateApproves: yield* approvesNow(command, input.actor),
-      barred: Predicate.isTagged(command, "ResumeQueue")
-        ? yield* queueAccess(store, book, pairings, command.sessionId)
-        : [],
-      newTurnId: TurnId.make(`turn_${crypto.randomUUID()}`),
-      newWorkspaceId: WorkspaceId.make(`ws_${crypto.randomUUID()}`),
-      attachments: yield* resolveAttachments(commandId, command),
-      pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,
-      canSteer: yield* driverCan(command, "Steer", "steer"),
-      canSteerAttachments: yield* driverCan(command, "Steer", "steerAttachments"),
-      canSwitchModel: yield* driverCan(command, "SetModel", "switchModel"),
-      canStopBackground: yield* driverCan(command, "StopBackgroundTasks", "stopBackground"),
-      canBackgroundCommand: yield* driverCan(command, "BackgroundCommand", "backgroundCommand"),
-      canStopSubagent: yield* driverCan(command, "StopSubagent", "stopSubagent"),
-      runningCommands: runningCommands(command),
-      canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
-      canCompact: yield* driverCan(command, "CompactSession", "compact"),
-      modeRefusal: modes?.refusal ?? null,
-      forkRefusedModes: yield* forkRefusedModes(command),
-      namedTurn: yield* namedTurn(command),
-      judgedSummary: yield* judgedSummary(command),
-    };
-
     let before: ReadModel | null = null;
 
     const result = yield* store
@@ -346,8 +313,10 @@ const make = Effect.gen(function* () {
         decide: (model) => {
           before = model;
 
-          if (modes?.argvSession != null) {
-            const running = rt.live.get(modes.argvSession)?.session.runningPermissionMode?.();
+          if (argvSession !== null) {
+            const running =
+              rt.launchingArgvMode.get(argvSession) ??
+              rt.live.get(argvSession)?.session.runningPermissionMode?.();
 
             return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
           }
@@ -394,6 +363,59 @@ const make = Effect.gen(function* () {
     return recall === undefined
       ? { sequence: result.sequence }
       : { sequence: result.sequence, recall };
+  });
+
+  const commitCommand: Dispatch = Effect.fn("Engine.dispatch")(function* (input: DispatchInput) {
+    const { commandId, command } = input;
+    yield* refuseSharedRevert(commandId, command);
+
+    const modes = yield* permissionSettings(command);
+
+    const ctx = {
+      commandId,
+      agentSessionId: input.agentSessionId,
+      starter: input.starter,
+      now: yield* rt.now,
+      deviceLabel: input.deviceLabel,
+      actor: input.actor ?? Actor.cases.Client.make({}),
+      extensionGrant: input.extensionGrant ?? null,
+      shareRole: input.shareRole ?? null,
+      shared: yield* isShared(command),
+      teammateApproves: yield* approvesNow(command, input.actor),
+      barred: Predicate.isTagged(command, "ResumeQueue")
+        ? yield* queueAccess(store, book, pairings, command.sessionId)
+        : [],
+      newTurnId: TurnId.make(`turn_${crypto.randomUUID()}`),
+      newWorkspaceId: WorkspaceId.make(`ws_${crypto.randomUUID()}`),
+      attachments: yield* resolveAttachments(commandId, command),
+      pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,
+      canSteer: yield* driverCan(command, "Steer", "steer"),
+      canSteerAttachments: yield* driverCan(command, "Steer", "steerAttachments"),
+      canSwitchModel: yield* driverCan(command, "SetModel", "switchModel"),
+      canStopBackground: yield* driverCan(command, "StopBackgroundTasks", "stopBackground"),
+      canBackgroundCommand: yield* driverCan(command, "BackgroundCommand", "backgroundCommand"),
+      canStopSubagent: yield* driverCan(command, "StopSubagent", "stopSubagent"),
+      runningCommands: runningCommands(command),
+      canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
+      canCompact: yield* driverCan(command, "CompactSession", "compact"),
+      modeRefusal: modes?.refusal ?? null,
+      forkRefusedModes: yield* forkRefusedModes(command),
+      namedTurn: yield* namedTurn(command),
+      judgedSummary: yield* judgedSummary(command),
+    };
+
+    const prepared = commitPrepared(input, ctx, modes?.argvSession ?? null);
+
+    if (
+      !Predicate.isTagged(command, "Interrupt") &&
+      !Predicate.isTagged(command, "SetPermissionMode")
+    )
+      return yield* prepared;
+
+    // Once submitted, the commit and Stop handoff belong to the Engine.
+    const owned = yield* Effect.forkIn(prepared, rt.engineScope, { startImmediately: true });
+
+    return yield* Fiber.join(owned);
   });
 
   const dispatchAuthorized: Dispatch = (input) => {

@@ -1,7 +1,9 @@
 /** Stop through the Engine (README.md, "Stop"): the request is recorded, and a silent Harness is closed. */
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Command } from "@polaris/protocol";
-import { Duration, Effect } from "effect";
+import { Deferred, Duration, Effect, Fiber } from "effect";
+import { Engine } from "./Engine.ts";
 import {
   confirms,
   dispatch,
@@ -14,12 +16,78 @@ import {
   tagsFor,
   working,
 } from "./Engine.interrupt.testing.ts";
-import { type FakeDriver, makeFakeDriver, makeFakes, waitFor, waitUntil } from "./testing.ts";
+import {
+  cid,
+  engineLayer,
+  type FakeDriver,
+  makeFakeDriver,
+  makeFakes,
+  tempDir,
+  waitFor,
+  waitUntil,
+} from "./testing.ts";
 
 const layerFor = (driver: FakeDriver, interruptGrace: Duration.Input = GRACE) =>
   layerOn(makeFakes(), driver, interruptGrace);
 
 describe("Stop", () => {
+  test("an admitted Stop still cancels and expires after its Client disconnects", async () => {
+    const driver = makeFakeDriver("claude");
+    const commandId = cid("disconnect-stop");
+    const admitted = Effect.runSync(Deferred.make<void>());
+    const finish = Effect.runSync(Deferred.make<void>());
+
+    const layer = engineLayer({
+      filename: join(tempDir(), "state.sqlite"),
+      drivers: [driver],
+      fakes: makeFakes(),
+      interruptGrace: GRACE,
+      wrapStore: (store) => ({
+        ...store,
+        commit: (options) =>
+          options.commandId !== commandId
+            ? store.commit(options)
+            : store.commit({
+                ...options,
+                decide: (model) =>
+                  Deferred.succeed(admitted, undefined).pipe(
+                    Effect.andThen(Deferred.await(finish)),
+                    Effect.andThen(options.decide(model))
+                  ),
+              }),
+      }),
+    });
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        const harness = yield* working(driver);
+        const engine = yield* Engine;
+
+        const request = {
+          commandId,
+          command: Command.cases.Interrupt.make({ sessionId: S }),
+          deviceLabel: "MacBook",
+        };
+
+        const caller = yield* Effect.forkChild(engine.dispatch(request));
+
+        yield* Deferred.await(admitted);
+        yield* Fiber.interrupt(caller);
+        yield* Deferred.succeed(finish, undefined);
+        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptRequestedAt != null);
+        yield* engine.dispatch(request);
+        yield* waitFor(
+          (m) => m.sessions.get(S)?.turns[0]?.status === "interrupted",
+          1000,
+          "admitted Stop expires after Client disconnect"
+        );
+        expect(harness.interrupts).toBe(1);
+        yield* waitUntil(() => harness.closed);
+      }).pipe(Effect.ensuring(Deferred.succeed(finish, undefined)))
+    );
+  });
+
   test("a Harness that never ends the Turn is closed after the grace, and the Turn ends Interrupted", async () => {
     const driver = makeFakeDriver("claude");
 

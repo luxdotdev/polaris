@@ -221,17 +221,13 @@ const make = Effect.gen(function* () {
   const interrupt = (
     sessionId: SessionId,
     force: boolean,
-    request?: Extract<DomainEvent, { _tag: "InterruptRequested" }>
+    request: Pick<Extract<DomainEvent, { _tag: "InterruptRequested" }>, "turnId" | "requestedAt">
   ) =>
     Effect.gen(function* () {
       const record = (yield* rt.store.model).sessions.get(sessionId);
       const turn = record === undefined ? undefined : workingTurn(record);
 
-      if (
-        request !== undefined &&
-        (turn?.id !== request.turnId || turn.interruptRequestedAt !== request.requestedAt)
-      )
-        return;
+      if (turn?.id !== request.turnId || turn.interruptRequestedAt !== request.requestedAt) return;
 
       // A shell command still running (or not yet read) is the Turn's to stop.
       const shell = rt.shellJobs.get(sessionId);
@@ -246,17 +242,30 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      if (force && turn !== undefined) return yield* forceStop(sessionId, entry, turn);
+      if (force) return yield* forceStop(sessionId, entry, turn);
 
       const grace = rt.config.interruptGrace ?? DEFAULT_INTERRUPT_GRACE;
-      const requestedAt = turn?.interruptRequestedAt ?? null;
 
       // The grace starts when the Harness is asked, once per Stop: not again for one that ran out.
-      if (turn !== undefined && requestedAt !== null && turn.interruptUnconfirmedAt == null)
-        yield* rt.interruptDeadline({ sessionId, turnId: turn.id, requestedAt });
+      if (turn.interruptUnconfirmedAt == null)
+        yield* rt.interruptDeadline({ sessionId, ...request });
       // A call that hangs must not keep the session's lock.
       yield* entry.session.interrupt.pipe(Effect.timeoutOption(grace));
     });
+
+  const recordedStop = (committed: Committed) =>
+    committed.result.envelopes
+      .map(({ event }) => event)
+      .find(DomainEvent.guards.InterruptRequested);
+
+  const repeatStop = (committed: Committed, sessionId: SessionId) => {
+    const record = committed.before.sessions.get(sessionId);
+    const turn = record === undefined ? undefined : workingTurn(record);
+
+    return turn?.interruptRequestedAt == null
+      ? undefined
+      : { turnId: turn.id, requestedAt: turn.interruptRequestedAt };
+  };
 
   /** The live Harness stops the tasks; its next `BackgroundTasksChanged` drops them. */
   const stopBackground = (sessionId: SessionId, taskIds: ReadonlyArray<string> | null) =>
@@ -419,7 +428,13 @@ const make = Effect.gen(function* () {
         }),
       // `dispatch` answers with the recall itself (`steerRecall.ts`).
       RecallSteer: () => Effect.void,
-      Interrupt: (command) => interrupt(command.sessionId, command.force === true),
+      Interrupt: (command) => {
+        const request = recordedStop(committed) ?? repeatStop(committed, command.sessionId);
+
+        return request === undefined
+          ? Effect.void
+          : interrupt(command.sessionId, command.force === true, request);
+      },
       StopBackgroundTasks: (command) => stopBackground(command.sessionId, command.taskIds),
       BackgroundCommand: (command) => backgroundCommand(command.sessionId, command.itemId),
       StopSubagent: (command) =>
@@ -443,9 +458,7 @@ const make = Effect.gen(function* () {
               Effect.void
           );
 
-          const request = committed.result.envelopes
-            .map(({ event }) => event)
-            .find(DomainEvent.guards.InterruptRequested);
+          const request = recordedStop(committed);
 
           if (request !== undefined) yield* interrupt(command.sessionId, false, request);
         }),

@@ -201,7 +201,7 @@ export const openSession = (
     let modes: P.ModeState | null = null;
     let permissionMode = options.permissionMode;
     let activeTurn: TurnId | null = null;
-    let canAnswer: Effect.Effect<boolean> | undefined;
+    let committedPermissionMode: TurnDelivery["permissionMode"] | undefined;
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
@@ -220,13 +220,14 @@ export const openSession = (
       conn: AgentConnection,
       rpcId: P.RpcId,
       params: P.RequestPermissionParams,
-      turnId: TurnId
+      turnId: TurnId,
+      mode: PermissionMode
     ) => {
       const announced = translator.announcedToolCall(params.toolCall.toolCallId);
       translator.toolCall(turnId, params.toolCall);
 
       const once =
-        autoAllowed(permissionMode, params.toolCall.kind) ||
+        autoAllowed(mode, params.toolCall.kind) ||
         harness.preApproved?.(params.toolCall, injected, announced) === true
           ? allowOnce(params.options)
           : null;
@@ -268,11 +269,12 @@ export const openSession = (
 
       if (turnId === null) return conn.respond(rpcId, permissionCancelled);
 
-      if (canAnswer === undefined) return requestPermission(conn, rpcId, params, turnId);
+      if (committedPermissionMode === undefined)
+        return requestPermission(conn, rpcId, params, turnId, permissionMode);
 
-      return Effect.flatMap(canAnswer, (ready) =>
-        ready && activeTurn === turnId
-          ? requestPermission(conn, rpcId, params, turnId)
+      return Effect.flatMap(committedPermissionMode, (mode) =>
+        mode !== null && activeTurn === turnId
+          ? requestPermission(conn, rpcId, params, turnId, mode)
           : conn.respond(rpcId, permissionCancelled)
       );
     };
@@ -464,6 +466,8 @@ export const openSession = (
       );
     };
 
+    if (modeOnArgv) options.delivery?.selectArgvMode(permissionMode);
+
     let agent = yield* reconnect(
       connect({ permissionMode, model: options.model }, options.resumeCursor),
       modeOnArgv && options.resumeCursor !== null ? options.delivery : undefined
@@ -491,6 +495,7 @@ export const openSession = (
     const restartForSettings = (model: string | null, delivery: TurnDelivery | undefined) =>
       Effect.gen(function* () {
         const settings = { permissionMode, model };
+        delivery?.selectArgvMode(settings.permissionMode);
 
         if (
           agent.settings.permissionMode === settings.permissionMode &&
@@ -659,7 +664,7 @@ export const openSession = (
             agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
 
           const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
-          canAnswer = committedDelivery;
+          committedPermissionMode = delivery?.permissionMode;
           activeTurn = input.turnId;
 
           // Check for a committed Stop and write the prompt before reacting to session/cancel.

@@ -16,6 +16,8 @@ const Step = Schema.Union([
   Schema.Struct({ update: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
   Schema.Struct({ permission: Permission }),
+  /** Waits until the test lets the next prompt step run. */
+  Schema.Struct({ waitForFile: Schema.String }),
   /** Waits for `session/cancel`, then ends the Turn `cancelled`. */
   Schema.Struct({
     waitForCancel: Schema.Literal(true),
@@ -289,11 +291,16 @@ const waitForCancel = () =>
     cancelled = () => resolve("cancelled");
   });
 
+const waitForFile = async (path: string) => {
+  while (!existsSync(path)) await Bun.sleep(10);
+};
+
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
   if ("update" in step) update(step.update);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
+  else if ("waitForFile" in step) await waitForFile(step.waitForFile);
   else if ("waitForCancel" in step) {
     const stop = await waitForCancel();
 
@@ -337,7 +344,7 @@ const resumeSession = async (message: Received) => {
   opened = true;
   const gate = scenario.resumeGate;
 
-  if (gate !== undefined) while (!existsSync(gate)) await Bun.sleep(10);
+  if (gate !== undefined) await waitForFile(gate);
 
   if (scenario.resumeError)
     return send({ id: message.id, error: { code: -32600, message: "Cannot resume" } });
