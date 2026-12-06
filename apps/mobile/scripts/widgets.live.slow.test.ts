@@ -3,6 +3,7 @@
  * extension's own Swift (targets/widgets/LiveSlices.swift). Needs swiftc and Apple's SDK, so it runs only on macOS.
  */
 import { CELESTIAL_PLANETS, CELESTIAL_RARE } from "@polaris/protocol";
+import { HUED_HARNESS_KINDS } from "@polaris/ui/tokens";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import {
   summary,
 } from "../src/home/fixtures.testing.ts";
 import { type LiveHost, liveContent } from "../src/live/content.ts";
+import { themes } from "../src/theme/appearance.ts";
 import { LIVE_CELESTIALS_PATH, liveCelestialsSwift, TONES } from "./liveCelestials.ts";
 
 // Apple-only frameworks: Linux toolchains have swiftc but no SwiftUI, CryptoKit or os.
@@ -130,4 +132,11 @@ test("every body a session can get has its runs, in tones every palette has", ()
   expect(Math.max(...used)).toBe(TONES.length - 1);
   expect(palettes.every((tones) => tones.length === TONES.length)).toBe(true);
   expect(table("liveBodyTones").has("death-star")).toBe(true);
+});
+
+test("every hued Harness has its tones, fx included before the catalogue lists it", () => {
+  const tones = table("liveHarnessTones");
+
+  expect(HUED_HARNESS_KINDS.filter((kind) => !tones.has(kind))).toEqual([]);
+  expect(tones.get("fx")?.[1]).toBe(Number.parseInt(themes.midnight.harnessFx.slice(1), 16));
 });

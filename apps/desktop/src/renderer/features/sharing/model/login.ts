@@ -13,8 +13,6 @@ const LOGIN_NAMES = new Map<string, string>([
   ["antigravity", "Google"],
   ["copilot", "GitHub Copilot"],
   ["cursor", "Cursor"],
-  // fx signs in to one of several providers (`fx login vercel|codex|google|grok`): name fx itself.
-  ["fx", "fx"],
 ]);
 
 export const loginName = (harness: HarnessKind): string =>
