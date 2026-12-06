@@ -16,7 +16,8 @@ import { standInBridge } from "../../bridge.ts";
 import { showOutput } from "../../session/index.ts";
 import { installConstellationClient } from "../client.ts";
 import { type ConstellationRecord, startedRecord, type WorkerFacts } from "../model/index.ts";
-import { type LeadUi, leadKey, patchLeadUi, setSignals } from "../state.ts";
+import { showLeadTab } from "../leadTab.ts";
+import { type LeadTab, type LeadUi, leadKey, patchLeadUi, setSignals } from "../state.ts";
 import { fakeClient } from "./fakeClient.ts";
 import { addLongEntries, resetLogbook, subscribeLogbook } from "./logbook.ts";
 import {
@@ -254,7 +255,7 @@ const TREE_FOLDS = new Map([
   ["daemon", false],
 ]);
 
-const UI: Readonly<Record<Scene, Partial<LeadUi>>> = {
+const UI: Readonly<Record<Scene, Partial<LeadUi> & { readonly tab?: LeadTab }>> = {
   lead: {},
   "asks-you": {},
   digests: {},
@@ -455,7 +456,10 @@ export const mountConstellationPreview = (root: HTMLElement, hash: string) => {
   setPreviewSignals(scene);
   const lead = scene === "site" ? SITE_LEAD : LEAD;
 
-  patchLeadUi(leadKey(LOCAL, lead), () => UI[scene]);
+  const { tab, ...ui } = UI[scene];
+
+  patchLeadUi(leadKey(LOCAL, lead), () => ui);
+  showLeadTab(LOCAL, lead, tab ?? "constellation");
   navigation.actions.selectSession({ hostKey: LOCAL, sessionId: lead });
   showOutput({ hostKey: LOCAL, workspaceId: scene === "site" ? SITE_WORKSPACE : WORKSPACE }, lead);
 

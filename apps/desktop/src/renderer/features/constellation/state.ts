@@ -44,7 +44,6 @@ export interface LeadUi {
   readonly query: string;
   /** The Round each Loop's stepper shows, by its Task id; absent shows the current one. */
   readonly rounds: ReadonlyMap<string, number>;
-  readonly tab: LeadTab;
   /** The Stats popover is open. */
   readonly stats: boolean;
   /** The row whose ⋯ menu is open (the a / s keys and previews open it too). */
@@ -65,7 +64,6 @@ const EMPTY: LeadUi = {
   filter: "all",
   query: "",
   rounds: new Map(),
-  tab: "constellation",
   stats: false,
   menu: null,
   review: null,

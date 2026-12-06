@@ -14,4 +14,4 @@ export { BrowserForget } from "./forget.tsx";
 
 export { BrowserWorking } from "./working.tsx";
 
-export { browserUi, markBrowserActivity, setBrowserShown, useBrowserUi } from "./state.ts";
+export { browserUi, clearBrowserDot, markBrowserActivity, useBrowserUi } from "./state.ts";
