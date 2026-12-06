@@ -173,8 +173,9 @@ describe("simulator_open without an id", () => {
 
   test("reopens the session's own device without listing", async () => {
     const { url, calls } = await opened();
-    await callTool(url, "simulator_open", { app: "com.apple.Preferences" });
+    const again = await callTool(url, "simulator_open", { app: "com.apple.Preferences" });
 
+    expect(textOf(again)).toContain("Opened iPhone 17 with com.apple.Preferences");
     expect(calls.some((args) => args[0] === "devices")).toBe(false);
     expect(calls.at(-1)).toContain(UDID);
   });
