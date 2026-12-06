@@ -38,6 +38,7 @@ import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
+import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
   constellationAgreements,
   loopReadingsHeld,
@@ -325,6 +326,19 @@ const make = Effect.gen(function* () {
       receipts.flatMap((r) => (Predicate.isTagged(r, "Verified") ? [r.item] : []))
     );
 
+  const nothingPrepared: VerdictPreparation = {
+    attempts: [],
+    newLeadSessionId: null,
+    claimProbe: null,
+    recordedChecks: [],
+  };
+
+  /** A Dispatch whose id already committed is a duplicate: preparing it again could only refuse. */
+  const dispatchedBefore = (input: ConstellationCommand, commandId: CommandId) =>
+    Predicate.isTagged(input, "Dispatch")
+      ? store.hasCommandReceipt(commandId).pipe(Effect.orElseSucceed(() => false))
+      : Effect.succeed(false);
+
   /** Prepare against the model as it stands, then commit; a review step runs this fenced. */
   const committed = Effect.fnUntraced(function* (
     binding: ConstellationBinding,
@@ -355,7 +369,9 @@ const make = Effect.gen(function* () {
             ),
           { binding, input, model: before, commandId }
         )
-      : yield* runtime.prepare(binding, input, before, commandId);
+      : (yield* dispatchedBefore(input, commandId))
+        ? nothingPrepared
+        : yield* runtime.prepare(binding, input, before, commandId);
 
     const defaults =
       Predicate.isTagged(input, "Plan") &&
@@ -493,9 +509,11 @@ const make = Effect.gen(function* () {
 
   const decided = Effect.fn("Constellations.command")(function* (
     binding: ConstellationBinding,
-    commandId: CommandId,
+    callerId: CommandId,
     input: ConstellationCommand
   ) {
+    const graph = (yield* store.model).constellations.get(input.constellationId)?.graph;
+    const commandId = dispatchCommandId(graph, callerId, input);
     const verdict = Predicate.isTagged(input, "Inspect");
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
