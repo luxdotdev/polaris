@@ -30,6 +30,8 @@ By default, one agent process per Harness per Host serves all of its Agent Sessi
 
 With `processPerSession`, each Agent Session owns a process from open to close, and a crash affects only that session. The driver's `sessionArgs` callback supplies additional argv after `acpArgs` using the session's permission mode and Model. Model listing starts a separate short-lived process with just `acpArgs`. The driver looks up the binary on every process start.
 
+On POSIX, each dedicated process leads a process group so tools it started are stopped on close, crash and replacement. On Windows, requested shutdown uses the process tree. During Daemon shutdown, Polaris signals its dedicated agent processes first, then closes their session scopes in parallel.
+
 `initialize` offers the agent no file system and no terminal (`fs` and `terminal` false): the Harness uses its own tools, and Polaris sees them as tool calls. It offers form elicitation (`elicitation: { form: {} }`), not URL mode. Polaris never calls `authenticate` or `logout` (ADR 0001).
 
 ## Sessions
@@ -119,7 +121,7 @@ The Harness's own policy still applies on its side: when a session offers modes 
 
 Through session config options (ACP's current way; the unstable `session/set_model` is not used): the `select` option in the `model` category is the Model, the one in `thought_level` the effort. Before each Turn (and at open) the driver sends `session/set_config_option` for a Model or effort that differs from the session's and that the Harness offers; anything else is left as it is. `listModels` opens a throwaway session in `~/.polaris/acp/<kind>` (closed at once when the Harness declares `close`) and lists the Model choices. ACP gives effort choices for the current Model only, so every Model lists those.
 
-A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. Effort still uses session config options when offered.
+A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. A saved cursor requires resume or load support, including on Retry. A Stop committed while the agent reopens the session ends that Turn as Interrupted before the prompt is sent. Effort still uses session config options when offered.
 
 ## Commands
 

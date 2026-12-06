@@ -60,7 +60,8 @@ export interface SessionSettings {
 export interface SessionConfig {
   readonly harness: AcpHarness;
   readonly acquireAgent: (
-    settings: SessionSettings
+    settings: SessionSettings,
+    onSpawn: (stop: Effect.Effect<void>) => Effect.Effect<void>
   ) => Effect.Effect<
     { readonly conn: AgentConnection; readonly path: string },
     HarnessError,
@@ -180,6 +181,16 @@ export const openSession = (
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string, cause?: unknown) => harnessError(harness, message, cause);
     const modeOnArgv = harness.processPerSession === true && harness.modeOnArgv === true;
+
+    const validateModel = (model: string | null) =>
+      harness.processPerSession &&
+      model !== null &&
+      (harness.modeOnArgv || harness.sessionArgs) &&
+      (model.length === 0 || model.startsWith("-"))
+        ? Effect.fail(fail("The Model id must be nonempty and must not start with '-'"))
+        : Effect.void;
+
+    yield* validateModel(options.model);
     const scope = yield* Effect.scope;
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const turnLock = yield* Semaphore.make(1);
@@ -365,13 +376,30 @@ export const openSession = (
 
     yield* Effect.addFinalizer(() => Effect.sync(() => finish(null)));
 
-    const connect = (settings: SessionSettings, cursor: string | null, requireResume = false) =>
+    let stopProcess = Effect.void;
+    let shuttingDown = false;
+
+    const signalShutdown = Effect.suspend(() => {
+      shuttingDown = true;
+
+      return stopProcess;
+    });
+
+    const onSpawn = (stop: Effect.Effect<void>) =>
+      Effect.suspend(() => {
+        stopProcess = stop;
+
+        return shuttingDown ? stop : Effect.void;
+      });
+
+    const connect = (settings: SessionSettings, cursor: string | null) =>
       Effect.gen(function* () {
+        if (shuttingDown) return yield* fail(`${name} is shutting down`);
         const connectionScope = yield* Scope.fork(scope);
 
         const open = Effect.gen(function* () {
-          const { conn, path } = yield* config.acquireAgent(settings);
-          const session = yield* openOn(conn, cursor, requireResume);
+          const { conn, path } = yield* config.acquireAgent(settings, onSpawn);
+          const session = yield* openOn(conn, cursor, modeOnArgv && cursor !== null);
           const { sessionId } = session;
           configOptions = session.configOptions ?? [];
           modes = session.modes ?? null;
@@ -400,7 +428,7 @@ export const openSession = (
     let agent = yield* connect({ permissionMode, model: options.model }, options.resumeCursor);
     emit(HarnessEvent.CursorAssigned({ cursor: agent.sessionId }));
 
-    const restartForSettings = (model: string | null) =>
+    const restartForSettings = (model: string | null, canDeliver: Effect.Effect<boolean>) =>
       Effect.gen(function* () {
         const settings = { permissionMode: requestedMode, model };
 
@@ -410,13 +438,21 @@ export const openSession = (
         )
           return;
 
+        yield* validateModel(model);
+
+        // Exited reports a failed replacement. A second failure could end a subsequent Retry.
+        yield* Effect.ignore(replaceAgent(settings, canDeliver));
+      });
+
+    const replaceAgent = (settings: SessionSettings, canDeliver: Effect.Effect<boolean>) =>
+      Effect.gen(function* () {
         const previous = agent;
         yield* Scope.close(previous.scope, Exit.void);
         yield* previous.conn.awaitExit.pipe(
           Effect.timeout("2 seconds"),
           Effect.mapError(() => fail(`${name} did not stop before restarting the session`))
         );
-        agent = yield* connect(settings, previous.sessionId, true).pipe(
+        agent = yield* connect(settings, previous.sessionId).pipe(
           Effect.timeout("30 seconds"),
           Effect.catchTag("TimeoutError", () =>
             Effect.fail(fail(`${name} did not reopen the session`))
@@ -425,7 +461,11 @@ export const openSession = (
         permissionMode = settings.permissionMode;
       }).pipe(
         Effect.onError((cause) =>
-          Effect.sync(() => finish(Cause.prettyErrors(cause)[0]?.message ?? null))
+          Effect.flatMap(canDeliver, (ready) =>
+            Effect.sync(() =>
+              finish(ready ? (Cause.prettyErrors(cause)[0]?.message ?? null) : null)
+            )
+          )
         )
       );
 
@@ -514,11 +554,19 @@ export const openSession = (
 
     let preamblePending = true;
 
-    const runPrompt = (input: TurnInput, blocks: ReadonlyArray<P.PromptBlock>) =>
-      Effect.suspend(() => {
+    const runPrompt = (
+      input: TurnInput,
+      blocks: ReadonlyArray<P.PromptBlock>,
+      canDeliver: Effect.Effect<boolean>
+    ) =>
+      Effect.flatMap(canDeliver, (ready) => {
+        if (!ready || shuttingDown)
+          return endTurn(input.turnId, { status: "interrupted", error: null });
+
         const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
 
         preamblePending = false;
+        emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
         return agent.conn
           .request("session/prompt", {
@@ -537,7 +585,7 @@ export const openSession = (
           );
       });
 
-    const sendTurn = (input: TurnInput) =>
+    const sendTurn = (input: TurnInput, canDeliver?: Effect.Effect<boolean>) =>
       turnLock.withPermit(
         Effect.gen(function* () {
           if (finished) return yield* fail(`${name} is no longer running`);
@@ -545,7 +593,11 @@ export const openSession = (
           if (activeTurn !== null)
             return yield* fail("A Turn is already in progress; interrupt it first");
 
-          if (modeOnArgv) yield* restartForSettings(input.model);
+          const delivery = (modeOnArgv ? canDeliver : undefined) ?? Effect.succeed(true);
+
+          if (modeOnArgv) yield* restartForSettings(input.model, delivery);
+
+          if (finished) return;
           yield* applyModel(input.model, input.effort);
 
           // Read before the Turn starts: nothing waits between its start and `session/prompt`.
@@ -554,9 +606,11 @@ export const openSession = (
 
           const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
           activeTurn = input.turnId;
-          emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
-          // Started now, so `session/prompt` is written before any `session/cancel` can be.
-          yield* Effect.forkIn(runPrompt(input, blocks), scope, { startImmediately: true });
+
+          // Check for a committed Stop and write the prompt before reacting to session/cancel.
+          yield* Effect.forkIn(runPrompt(input, blocks, delivery), scope, {
+            startImmediately: true,
+          });
         })
       );
 
@@ -576,6 +630,7 @@ export const openSession = (
 
     return {
       events: Stream.fromQueue(events),
+      signalShutdown: harness.processPerSession ? signalShutdown : undefined,
       sendTurn,
       steer: () => Effect.fail(fail(`${name} can't take guidance mid-Turn; wait or interrupt`)),
       interrupt,

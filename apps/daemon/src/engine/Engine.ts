@@ -223,7 +223,23 @@ const make = Effect.gen(function* () {
   yield* idleCompaction.start;
 
   yield* Effect.addFinalizer(() =>
-    Effect.forEach([...runtime.live.keys()], (id) => runtime.stopHarness(id), { discard: true })
+    Effect.gen(function* () {
+      const dedicated = [...runtime.live].filter(([, entry]) => entry.session.signalShutdown);
+
+      for (const [, entry] of dedicated) entry.stopping = true;
+
+      const concurrent = { concurrency: "unbounded", discard: true } as const;
+
+      yield* Effect.forEach(
+        dedicated,
+        ([, entry]) => entry.session.signalShutdown ?? Effect.void,
+        concurrent
+      );
+      yield* Effect.forEach(dedicated, ([id]) => runtime.stopHarness(id), concurrent);
+      yield* Effect.forEach([...runtime.live.keys()], (id) => runtime.stopHarness(id), {
+        discard: true,
+      });
+    })
   );
 
   return Engine.of({

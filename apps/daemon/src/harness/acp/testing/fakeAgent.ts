@@ -4,7 +4,7 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Option, Predicate, Schema } from "effect";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
@@ -36,6 +36,11 @@ export const Scenario = Schema.Struct({
   initialize: Schema.optional(Json),
   /** Refuse a second session/new and record startup argv and PID as fake/spawn. */
   oneSessionPerConnection: Schema.optional(Schema.Boolean),
+  /** A file the test creates to let the agent answer session/resume. */
+  resumeGate: Schema.optional(Schema.String),
+  resumeError: Schema.optional(Schema.Boolean),
+  /** Start a long-lived tool subprocess that inherits the agent's stdout. */
+  spawnTool: Schema.optional(Schema.Boolean),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
@@ -90,6 +95,20 @@ if (log && scenario.oneSessionPerConnection === true)
   appendFileSync(
     log,
     `${JSON.stringify({ method: "fake/spawn", params: { pid: process.pid, argv: process.argv.slice(2) } })}\n`
+  );
+
+if (log && scenario.spawnTool)
+  Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `import { appendFileSync } from "node:fs";
+         process.on("SIGTERM", () => {});
+         appendFileSync(process.argv[1], JSON.stringify({ method: "fake/tool", params: { pid: process.pid } }) + "\\n");
+         setTimeout(() => {}, 60_000);`,
+      log,
+    ],
+    { stdin: "ignore", stdout: "inherit", stderr: "inherit" }
   );
 
 /** The session the agent serves: its own, or the one a client resumed. */
@@ -303,6 +322,18 @@ const setConfigOption = (message: Received) => {
   send({ id: message.id, result: { configOptions } });
 };
 
+const resumeSession = async (message: Received) => {
+  adopt(message);
+  opened = true;
+  const gate = scenario.resumeGate;
+
+  if (gate !== undefined) while (!existsSync(gate)) await Bun.sleep(10);
+
+  if (scenario.resumeError)
+    return send({ id: message.id, error: { code: -32600, message: "Cannot resume" } });
+  send({ id: message.id, result: { ...scenario.setup } });
+};
+
 const handlers = {
   initialize: (m) =>
     send({
@@ -327,11 +358,7 @@ const handlers = {
 
     send({ id: m.id, result: { ...scenario.setup } });
   },
-  "session/resume": (m) => {
-    adopt(m);
-    opened = true;
-    send({ id: m.id, result: { ...scenario.setup } });
-  },
+  "session/resume": (m) => void resumeSession(m),
   "session/close": (m) => send({ id: m.id, result: {} }),
   "session/set_mode": (m) => send({ id: m.id, result: {} }),
   "session/set_config_option": setConfigOption,

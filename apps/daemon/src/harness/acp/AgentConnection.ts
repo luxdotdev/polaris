@@ -11,7 +11,7 @@ import { appendFileSync } from "node:fs";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { stopChild } from "../../platform/processes.ts";
+import { killTree, ownProcessGroup, stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
 
 /** What a session receives from the agent. */
@@ -60,8 +60,10 @@ export interface SpawnOptions {
   readonly harness: string;
   readonly argv: ReadonlyArray<string>;
   readonly clientVersion: string;
-  /** Wait for a dedicated child to stop when its scope closes. */
-  readonly waitForStop?: boolean;
+  /** Own and stop the child process tree with this connection. */
+  readonly dedicated?: boolean;
+  /** Publish the stop signal before waiting for initialize. */
+  readonly onSpawn?: ((stop: Effect.Effect<void>) => Effect.Effect<void>) | undefined;
 }
 
 /** A JSON-RPC error the agent answered with; `code` tells auth and missing methods apart. */
@@ -149,33 +151,47 @@ export const spawnAgent = (
     let nextId = 1;
     let stopping = false;
 
+    const group = options.dedicated === true && ownProcessGroup();
+    let swept = false;
+
+    const signal = (child: Bun.Subprocess, signal: NodeJS.Signals) =>
+      Effect.promise(() => killTree(child.pid, signal));
+
+    const sweepGroup = (child: Bun.Subprocess) =>
+      Effect.suspend(() => {
+        if (!group || swept) return Effect.void;
+        swept = true;
+
+        return signal(child, "SIGKILL");
+      });
+
     const awaitExit = (child: Bun.Subprocess) =>
       Effect.promise(() => child.exited).pipe(Effect.asVoid);
 
     const stop = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
-      Effect.sync(() => {
-        if (stopping) return;
+      Effect.suspend(() => {
+        if (stopping) return Effect.void;
         stopping = true;
         void child.stdin.end();
 
-        if (child.exitCode === null) stopChild(child);
+        if ((group && !swept) || (!group && options.dedicated && child.exitCode === null))
+          return signal(child, "SIGTERM");
+
+        return Effect.sync(() => {
+          if (!group && child.exitCode === null) stopChild(child);
+        });
       });
 
     const release = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
       stop(child).pipe(
         Effect.andThen(
-          options.waitForStop
+          options.dedicated
             ? awaitExit(child).pipe(
-                Effect.timeout("1 second"),
-                Effect.catchTag("TimeoutError", () =>
-                  Effect.sync(() => {
-                    if (child.exitCode === null) stopChild(child, "SIGKILL");
-                  }).pipe(
-                    Effect.andThen(awaitExit(child)),
-                    Effect.timeout("1 second"),
-                    Effect.ignore
-                  )
-                )
+                Effect.timeoutOption("1 second"),
+                Effect.andThen(sweepGroup(child)),
+                Effect.andThen(awaitExit(child)),
+                Effect.timeout("2 seconds"),
+                Effect.ignore
               )
             : Effect.void
         )
@@ -186,6 +202,7 @@ export const spawnAgent = (
         try: () =>
           Bun.spawn([...options.argv], {
             env: harnessEnv(),
+            detached: group,
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",
@@ -206,9 +223,13 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
+    if (group) void proc.exited.then(() => Effect.runPromise(sweepGroup(proc)));
+
+    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
+
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
-        if (Deferred.isDoneUnsafe(closed))
+        if (stopping || Deferred.isDoneUnsafe(closed))
           return Effect.fail(fail(`${options.harness} is no longer running`));
 
         return Effect.try({

@@ -63,7 +63,10 @@ export const makeAcpDriver = (
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string) => new HarnessError({ harness: harness.kind, message });
 
-    const startAgent = (extraArgs: ReadonlyArray<string> = []) =>
+    const startAgent = (
+      extraArgs: ReadonlyArray<string> = [],
+      onSpawn?: (stop: Effect.Effect<void>) => Effect.Effect<void>
+    ) =>
       Effect.gen(function* () {
         const path = options.binaryPath();
 
@@ -74,7 +77,8 @@ export const makeAcpDriver = (
           harness: harness.kind,
           argv: [path, ...harness.acpArgs, ...extraArgs],
           clientVersion: options.clientVersion ?? "0.0.0",
-          waitForStop: harness.processPerSession === true,
+          dedicated: harness.processPerSession === true,
+          onSpawn,
         });
 
         return { conn, path } satisfies Agent;
@@ -105,9 +109,12 @@ export const makeAcpDriver = (
     let running: AgentConnection | null = null;
     const sole = harness.processPerSession ? Effect.succeed(true) : Effect.sync(() => open === 1);
 
-    const acquireAgent = (settings: SessionSettings) =>
+    const acquireAgent = (
+      settings: SessionSettings,
+      onSpawn: (stop: Effect.Effect<void>) => Effect.Effect<void>
+    ) =>
       harness.processPerSession
-        ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings)))
+        ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings), onSpawn))
         : RcRef.get(agent).pipe(
             Effect.tap(() =>
               Effect.acquireRelease(

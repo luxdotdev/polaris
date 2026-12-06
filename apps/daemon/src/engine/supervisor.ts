@@ -604,7 +604,14 @@ const make = (
                 })
               )
             );
-          yield* entry.session.sendTurn(turnInput);
+          yield* entry.session.sendTurn(
+            turnInput,
+            Effect.map(store.model, (latest) => {
+              const current = latest.sessions.get(sessionId)?.turns.find((t) => t.id === turnId);
+
+              return current?.status === "working" && current.interruptRequestedAt == null;
+            })
+          );
 
           return true;
         })

@@ -238,9 +238,15 @@ export interface ShellCommandRun {
 }
 
 export interface HarnessSession {
+  /** Signal the owned process before the Engine waits for session scopes to close at shutdown. */
+  readonly signalShutdown?: Effect.Effect<void> | undefined;
   /** Every event the Harness emits for this session, until it exits. Single consumer. */
   readonly events: Stream.Stream<HarnessEvent>;
-  readonly sendTurn: (input: TurnInput) => Effect.Effect<void, HarnessError>;
+  readonly sendTurn: (
+    input: TurnInput,
+    /** Check the committed Turn before sending after a reconnect. */
+    canDeliver?: Effect.Effect<boolean>
+  ) => Effect.Effect<void, HarnessError>;
   /** Atomically steer input and attachments into this live Turn; false if it ended. */
   readonly steerTurn?: (input: TurnInput) => Effect.Effect<boolean, HarnessError>;
   /**
