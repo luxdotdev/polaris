@@ -2003,3 +2003,51 @@ module fork_permission_mode {
   run compatibleForkInheritsLatestModeTest = init.then(setMode("plan")).then(setMode("auto")).then(fork(fxRefusals))
     .expect(not(s.rejected) and s.childMode == "auto")
 }
+
+// An argv-mode Harness keeps its process mode for the current Turn.
+module argv_permission_mode {
+  type State = { mode: int, argv: int, answer: int, turn: str, log: List[str] }
+  var s: State
+
+  val supervised = 0
+  val auto = 1
+  val fullAccess = 2
+  def stops = s.log.select(x => x == "InterruptRequested").length()
+  action init = s' = {
+    mode: fullAccess, argv: fullAccess, answer: fullAccess, turn: "idle", log: []
+  }
+
+  action startTurn = all {
+    s.turn != "working",
+    s' = { ...s, argv: s.mode, turn: "working", log: ["TurnStarted"] },
+  }
+
+  action setMode(mode: int): bool = {
+    val stop = s.turn == "working" and mode < s.argv and stops == 0
+    val events =
+      if (mode == s.mode) []
+      else if (stop) ["SessionPermissionModeChanged", "InterruptRequested"]
+      else ["SessionPermissionModeChanged"]
+
+    s' = { ...s, mode: mode, answer: mode, log: s.log.concat(events) }
+  }
+
+  action harnessCancelled = all {
+    s.turn == "working" and stops > 0,
+    s' = { ...s, turn: "interrupted", log: s.log.append("TurnEnded(interrupted)") },
+  }
+
+  run tighteningStopsBeforeReopeningTest = init.then(startTurn).then(setMode(supervised))
+    .expect(s.argv == fullAccess and s.answer == supervised
+      and s.log == ["TurnStarted", "SessionPermissionModeChanged", "InterruptRequested"])
+    .then(harnessCancelled).expect(s.log[3] == "TurnEnded(interrupted)")
+    .then(startTurn).expect(s.argv == supervised)
+
+  run turningDownADeferredLooseningDoesNotStopTest = init.then(setMode(supervised))
+    .then(startTurn).then(setMode(fullAccess)).then(setMode(auto))
+    .expect(s.argv == supervised and s.answer == auto and stops == 0)
+
+  run repeatedTighteningRecordsOneStopTest = init.then(startTurn).then(setMode(auto))
+    .then(setMode(supervised))
+    .expect(stops == 1)
+}

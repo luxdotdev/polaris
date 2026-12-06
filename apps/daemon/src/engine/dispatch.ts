@@ -195,8 +195,7 @@ const make = Effect.gen(function* () {
       return Option.isSome(driver) && driver.value.capabilities[can] === true;
     });
 
-  /** For StartSession and SetPermissionMode: why the Harness can't keep the mode (ENG-1052). */
-  const modeRefusal = (command: Command) =>
+  const permissionSettings = (command: Command) =>
     Effect.gen(function* () {
       if (
         !Predicate.isTagged(command, "StartSession") &&
@@ -211,9 +210,15 @@ const make = Effect.gen(function* () {
       if (harness === undefined) return null;
       const driver = yield* rt.registry.get(harness).pipe(Effect.option);
 
-      return Option.isSome(driver)
-        ? (driver.value.capabilities.refusedModes?.[command.permissionMode] ?? null)
-        : null;
+      const capabilities = Option.getOrUndefined(driver)?.capabilities;
+
+      return {
+        refusal: capabilities?.refusedModes?.[command.permissionMode] ?? null,
+        argvSession:
+          capabilities?.modeOnArgv && Predicate.isTagged(command, "SetPermissionMode")
+            ? command.sessionId
+            : null,
+      };
     });
 
   const forkRefusedModes = (command: Command) =>
@@ -298,6 +303,8 @@ const make = Effect.gen(function* () {
     const { commandId, command } = input;
     yield* refuseSharedRevert(commandId, command);
 
+    const modes = yield* permissionSettings(command);
+
     const ctx = {
       commandId,
       agentSessionId: input.agentSessionId,
@@ -325,7 +332,7 @@ const make = Effect.gen(function* () {
       runningCommands: runningCommands(command),
       canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
       canCompact: yield* driverCan(command, "CompactSession", "compact"),
-      modeRefusal: yield* modeRefusal(command),
+      modeRefusal: modes?.refusal ?? null,
       forkRefusedModes: yield* forkRefusedModes(command),
       namedTurn: yield* namedTurn(command),
       judgedSummary: yield* judgedSummary(command),
@@ -338,6 +345,12 @@ const make = Effect.gen(function* () {
         commandId,
         decide: (model) => {
           before = model;
+
+          if (modes?.argvSession != null) {
+            const running = rt.live.get(modes.argvSession)?.session.runningPermissionMode?.();
+
+            return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
+          }
 
           return decide(model, command, ctx);
         },

@@ -5,6 +5,7 @@ import {
   ApprovalDecision,
   Command,
   DomainEvent,
+  type PermissionMode,
   SessionId,
   SessionPlacement,
   TurnId,
@@ -25,7 +26,7 @@ import { LiveItem } from "../../store/EventStore.ts";
 import type { HarnessDriver } from "../HarnessDriver.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
-import { type AcpHarness, COPILOT } from "./harnesses.ts";
+import { type AcpHarness, COPILOT, FX } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
 import { collect, fakeBinary } from "./testing/harness.ts";
 
@@ -51,7 +52,7 @@ const spawnRecord = Schema.decodeUnknownSync(
 
 const toolRecord = Schema.decodeUnknownSync(Schema.Struct({ pid: Schema.Int }));
 
-const start = async (scenario: Scenario) => {
+const start = async (scenario: Scenario, harness = dedicated) => {
   const fake = fakeBinary({ ...scenario, oneSessionPerConnection: true });
   const scope = Effect.runSync(Scope.make());
   cleanups.push(async () => {
@@ -64,7 +65,7 @@ const start = async (scenario: Scenario) => {
   const driver = await run(
     Scope.provide(
       makeAcpDriver({
-        harness: dedicated,
+        harness,
         binaryPath: () => fake.binary,
         listCwd: fake.dir,
         bridgeDir: fake.dir,
@@ -280,15 +281,15 @@ test("a crash only fails the session on that process", async () => {
   expect(agent.processes()).toHaveLength(2);
 });
 
-test("changing permission mode during a Turn preserves its approval policy and cancel route", async () => {
-  const ask = {
-    toolCall: { toolCallId: "shell", title: "Run tests", kind: "execute", status: "pending" },
-    options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
-  };
+const ask = {
+  toolCall: { toolCallId: "shell", title: "Run tests", kind: "execute", status: "pending" },
+  options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
+};
 
+test("loosening during a Turn keeps the process and cancel route while Polaris answers in the new mode", async () => {
   const agent = await start({
     initialize: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } },
-    prompts: [{ steps: [{ permission: ask }, { permission: ask }] }],
+    prompts: [{ steps: [{ permission: ask }, { permission: ask }, { waitForCancel: true }] }],
   });
 
   const open = await agent.open();
@@ -301,21 +302,56 @@ test("changing permission mode during a Turn preserves its approval policy and c
   await run(
     open.session.respond(first.requestId, ApprovalDecision.cases.Allow.make({ remember: false }))
   );
-  const second = await open.waitFor("ApprovalRequested", 2);
-
-  if (!HarnessEvent.$is("ApprovalRequested")(second)) throw new Error("Missing Approval request");
+  await run(waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 2));
   expect(agent.processes()).toHaveLength(1);
+  expect(agent.processes()[0]?.argv).toContain("supervised");
 
+  await run(open.session.interrupt);
+  expect(await open.waitFor("TurnEnded")).toEqual(
+    HarnessEvent.TurnEnded({ turnId: turn(1).turnId, status: "interrupted", error: null })
+  );
+
+  await run(open.session.sendTurn(turn(2)));
+  await run(waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 4));
+  expect(agent.processes()).toHaveLength(2);
+  expect(agent.processes()[1]?.argv).toContain("full-access");
+  expect(open.events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(1);
+  await run(open.session.interrupt);
+  await open.waitFor("TurnEnded", 2);
+});
+
+test("Polaris asks for approval on a permission request received after auto tightens to supervised", async () => {
+  const deleteRequest = {
+    ...ask,
+    toolCall: { ...ask.toolCall, toolCallId: "delete", kind: "delete" },
+  };
+
+  const agent = await start({
+    prompts: [{ steps: [{ permission: deleteRequest }, { permission: ask }] }],
+  });
+
+  const open = await agent.open({ permissionMode: "auto" });
+  await run(open.session.sendTurn(turn(1)));
+  const first = await open.waitFor("ApprovalRequested");
+
+  if (!HarnessEvent.$is("ApprovalRequested")(first)) throw new Error("Missing Approval request");
+  await run(open.session.setPermissionMode("supervised"));
+  await run(
+    open.session.respond(first.requestId, ApprovalDecision.cases.Allow.make({ remember: false }))
+  );
+  const approvals = () => open.events.filter(HarnessEvent.$is("ApprovalRequested"));
+  await run(
+    waitUntil(() => approvals().length === 2 || open.events.some(HarnessEvent.$is("TurnEnded")))
+  );
+  const second = approvals()[1];
+
+  if (second === undefined) throw new Error("Polaris answered the execute request automatically");
+  expect(second.kind).toBe("command");
+  expect(agent.received().filter((m) => m.result !== undefined)).toHaveLength(1);
   await run(open.session.interrupt);
   expect(await open.waitFor("ApprovalWithdrawn")).toEqual(
     HarnessEvent.ApprovalWithdrawn({ requestId: second.requestId })
   );
-  await open.waitFor("TurnEnded");
-
-  await run(open.session.sendTurn(turn(2)));
-  await open.waitFor("TurnEnded", 2);
-  expect(agent.processes()).toHaveLength(2);
-  expect(open.events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(2);
 });
 
 test("if the replacement cannot resume, it stops and preserves the saved cursor", async () => {
@@ -405,7 +441,8 @@ const dispatch = (command: Command) =>
 
 const startEngineSession = Effect.fnUntraced(function* (
   driver: HarnessDriver,
-  sessionId: SessionId
+  sessionId: SessionId,
+  permissionMode: PermissionMode = "supervised"
 ) {
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
   const model = yield* waitFor((m) => m.workspaces.size > 0);
@@ -416,7 +453,7 @@ const startEngineSession = Effect.fnUntraced(function* (
       workspaceId: [...model.workspaces.keys()][0]!,
       harness: driver.kind,
       placement: SessionPlacement.cases.InPlace.make({}),
-      permissionMode: "supervised",
+      permissionMode,
       model: null,
       effort: null,
       prompt: "first Turn",
@@ -442,6 +479,82 @@ const onEngine = (
   );
 
 const sessionId = SessionId.make("acp-settings");
+
+test("reducing a deferred loosening keeps fx's supervised Turn running", async () => {
+  const agent = await start({ prompts: [{ steps: [{ waitForCancel: true }] }] }, FX);
+  await run(
+    Effect.gen(function* () {
+      yield* startEngineSession(agent.driver, sessionId);
+      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+
+      for (const permissionMode of ["full-access", "auto"] as const)
+        yield* dispatch(Command.cases.SetPermissionMode.make({ sessionId, permissionMode }));
+
+      const model = yield* waitFor(
+        (m) => m.sessions.get(sessionId)?.session.permissionMode === "auto"
+      );
+
+      const current = model.sessions.get(sessionId)?.turns[0];
+
+      expect(current?.status).toBe("working");
+      expect(current?.interruptRequestedAt ?? null).toBeNull();
+      expect(agent.processes()).toHaveLength(1);
+
+      yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
+      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted");
+    }).pipe(onEngine(agent.driver))
+  );
+});
+
+test("tightening fx to supervised interrupts the Turn and starts the next with ask on argv", async () => {
+  const agent = await start(
+    {
+      initialize: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
+      },
+      prompts: [{ steps: [{ waitForCancel: true, latePermission: ask }] }],
+    },
+    FX
+  );
+
+  await run(
+    Effect.gen(function* () {
+      yield* startEngineSession(agent.driver, sessionId, "full-access");
+      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+      yield* dispatch(
+        Command.cases.SetPermissionMode.make({ sessionId, permissionMode: "supervised" })
+      );
+
+      const changed = yield* waitFor(
+        (m) => m.sessions.get(sessionId)?.session.permissionMode === "supervised"
+      );
+
+      expect(changed.sessions.get(sessionId)?.turns[0]?.interruptRequestedAt).toBeString();
+
+      const stopped = yield* waitFor(
+        (m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted"
+      );
+
+      expect(stopped.sessions.get(sessionId)?.pending.size).toBe(0);
+      expect(agent.methods()).toContain("session/cancel");
+      expect(agent.received().flatMap((m) => (m.result === undefined ? [] : [m.result]))).toEqual([
+        { outcome: { outcome: "cancelled" } },
+      ]);
+      expect(agent.processes()).toHaveLength(1);
+
+      yield* dispatch(Command.cases.SendTurn.make({ sessionId, prompt: "next", attachments: [] }));
+      yield* waitUntil(() => agent.methods().filter((m) => m === "session/prompt").length === 2);
+      expect(agent.processes().map(({ argv }) => argv.slice(FX.acpArgs.length))).toEqual([
+        ["--permission-mode", "full-access"],
+        ["--permission-mode", "ask"],
+      ]);
+      expect(agent.methods().filter((m) => m === "session/resume")).toHaveLength(1);
+      expect(agent.methods()).not.toContain("session/set_mode");
+      expect(agent.methods()).not.toContain("session/set_config_option");
+    }).pipe(onEngine(agent.driver))
+  );
+});
 
 const sendAfterModeChange = Effect.gen(function* () {
   yield* dispatch(

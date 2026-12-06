@@ -123,6 +123,8 @@ Through session config options (ACP's current way; the unstable `session/set_mod
 
 A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. A saved cursor requires resume or load support, including on Retry. A committed Stop cancels a pending resume, including a reopen from Dormant. The Daemon closes the connection and ends the Turn as Interrupted without sending the prompt. Effort still uses session config options when offered.
 
+Polaris applies the new approval policy as soon as it sets the mode. When an argv-mode change tightens the mode during a Turn, the mode change and its Stop are recorded together. The ACP session cancels further permission requests after the committed Stop, and the next Turn reopens the cursor with the tighter argv. Loosening keeps the current process mode until the next Turn.
+
 ## Commands
 
 ACP agents announce their commands per session (`available_commands_update`); there is no way to ask without one. The driver keeps the latest report per directory (`commands.ts`) and `listCommands(cwd)` returns it: empty until a session in that directory has reported. Each is a `text` command (sent as `/name args` in the prompt, which ACP agents read), its `input.hint` the argument hint. A Harness's `hiddenCommands` are left out: Antigravity CLI's `/browser`, since `polaris_browser` is the session's browser; its `/goal`, `/teamwork`, `/compact`, `/plan`, `/schedule` and `/boost` pass through as text.

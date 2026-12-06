@@ -9,15 +9,18 @@ import { Option, Predicate, Schema } from "effect";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
 
+const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) });
+
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
   Schema.Struct({ update: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
-  Schema.Struct({
-    permission: Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }),
-  }),
+  Schema.Struct({ permission: Permission }),
   /** Waits for `session/cancel`, then ends the Turn `cancelled`. */
-  Schema.Struct({ waitForCancel: Schema.Literal(true) }),
+  Schema.Struct({
+    waitForCancel: Schema.Literal(true),
+    latePermission: Schema.optional(Permission),
+  }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -291,8 +294,14 @@ const runStep = async (step: Step): Promise<string | null> => {
   if ("update" in step) update(step.update);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
-  else if ("waitForCancel" in step) return waitForCancel();
-  else if ("mcp" in step) await mcpStep(step.mcp);
+  else if ("waitForCancel" in step) {
+    const stop = await waitForCancel();
+
+    if (step.latePermission !== undefined)
+      await request("session/request_permission", { sessionId, ...step.latePermission });
+
+    return stop;
+  } else if ("mcp" in step) await mcpStep(step.mcp);
   else if ("elicitation" in step)
     await request("elicitation/create", { sessionId, ...step.elicitation });
   else process.exit(step.exit);

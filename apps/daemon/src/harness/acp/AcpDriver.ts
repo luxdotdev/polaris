@@ -156,6 +156,7 @@ export const makeAcpDriver = (
       constellations: harness.constellations ?? true,
       constellationWorker: harness.constellationWorker ?? false,
       refusedModes: harness.refusedModes ?? {},
+      modeOnArgv: harness.processPerSession === true && harness.modeOnArgv === true,
     };
 
     const refusedMode = (mode: PermissionMode) => {

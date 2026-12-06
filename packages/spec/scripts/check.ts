@@ -94,6 +94,8 @@ run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
 run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
 
+run("Argv permission-mode scenarios", ["test", "polaris.qnt", "--main=argv_permission_mode"]);
+
 run("Session Grant and Starter budget scenarios", ["test", "polaris.qnt", "--main=session_grants"]);
 
 run("Session Grant and Starter budget safety", [

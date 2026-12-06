@@ -218,15 +218,26 @@ const make = Effect.gen(function* () {
       }
     });
 
-  const interrupt = (sessionId: SessionId, force: boolean) =>
+  const interrupt = (
+    sessionId: SessionId,
+    force: boolean,
+    request?: Extract<DomainEvent, { _tag: "InterruptRequested" }>
+  ) =>
     Effect.gen(function* () {
+      const record = (yield* rt.store.model).sessions.get(sessionId);
+      const turn = record === undefined ? undefined : workingTurn(record);
+
+      if (
+        request !== undefined &&
+        (turn?.id !== request.turnId || turn.interruptRequestedAt !== request.requestedAt)
+      )
+        return;
+
       // A shell command still running (or not yet read) is the Turn's to stop.
       const shell = rt.shellJobs.get(sessionId);
 
       if (shell !== undefined) return shell.interrupt();
       const entry = live.get(sessionId);
-      const record = (yield* rt.store.model).sessions.get(sessionId);
-      const turn = record === undefined ? undefined : workingTurn(record);
 
       if (entry === undefined) {
         // No Harness is running the Turn; end it here.
@@ -426,11 +437,18 @@ const make = Effect.gen(function* () {
           : respond(command.sessionId, command.requestId, command.decision);
       },
       SetPermissionMode: (command) =>
-        Effect.suspend(
-          () =>
+        Effect.gen(function* () {
+          yield* (
             live.get(command.sessionId)?.session.setPermissionMode(command.permissionMode) ??
-            Effect.void
-        ),
+              Effect.void
+          );
+
+          const request = committed.result.envelopes
+            .map(({ event }) => event)
+            .find(DomainEvent.guards.InterruptRequested);
+
+          if (request !== undefined) yield* interrupt(command.sessionId, false, request);
+        }),
       // The next Turn carries the Model and effort to the Harness (TurnInput).
       SetSessionStartLimit: () => Effect.void,
       SetModel: () => Effect.void,
