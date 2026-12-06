@@ -4,7 +4,7 @@ import { readGroup, writeGroup } from "../settings/index.ts";
  * `afterDays` without activity, through the same `ArchiveSession` dispatch as the user's.
  * Pinned sessions, Reviewer and walkthrough sessions, and sessions in an open Constellation stay,
  * as do sessions with a Turn still marked working, which Archive refuses. Followers (`follow`) run
- * in the same sweep with the same settings: completed Constellations archive this way (ENG-1259).
+ * on the same triggers and settings, each forked on its own: completed Constellations (ENG-1259).
  */
 import { join } from "node:path";
 import {
@@ -104,7 +104,8 @@ const make = Effect.gen(function* () {
   const path = config.autoArchiveSettingsPath ?? join(paths().root, "auto-archive-settings.json");
   const current = yield* Ref.make(yield* loadSettings(path));
   const serial = yield* Semaphore.make(1);
-  const followers = new Set<ArchiveFollower>();
+  /** Each follower and whether a run of it is in flight: one at a time, apart from sessions. */
+  const followers = new Map<ArchiveFollower, { running: boolean }>();
 
   /** Keyed by the session's last activity: a repeat replays the receipt, an Unarchive starts over. */
   const archive = (record: SessionRecord) =>
@@ -123,25 +124,46 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("auto-archive failed", cause))
     );
 
-  const sweep = serial.withPermits(1)(
+  const sessionSweep = serial.withPermits(1)(
     Effect.gen(function* () {
-      const settings = yield* Ref.get(current);
-      const now = yield* Clock.currentTimeMillis;
-      const due = dueForArchive(yield* rt.store.model, settings, now);
+      const due = dueForArchive(
+        yield* rt.store.model,
+        yield* Ref.get(current),
+        yield* Clock.currentTimeMillis
+      );
 
       yield* Effect.forEach(due, archive, { discard: true });
 
       if (due.length > 0) yield* Effect.logInfo(`auto-archived ${due.length} dormant sessions`);
-
-      for (const follower of followers) yield* follower(settings, now);
     })
   );
 
+  /** Forks a follower unless its last run is still going; a slow one never holds the session sweep. */
+  const runFollower = (follower: ArchiveFollower) =>
+    Effect.gen(function* () {
+      const state = followers.get(follower);
+
+      if (state === undefined || state.running) return;
+      state.running = true;
+      const settings = yield* Ref.get(current);
+      const now = yield* Clock.currentTimeMillis;
+      yield* follower(settings, now).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("auto-archive follower failed", cause)),
+        Effect.ensuring(Effect.sync(() => (state.running = false))),
+        Effect.forkIn(rt.engineScope)
+      );
+    });
+
+  const sweep = Effect.gen(function* () {
+    for (const follower of followers.keys()) yield* runFollower(follower);
+    yield* sessionSweep;
+  });
+
   const follow = (follower: ArchiveFollower) =>
     Effect.gen(function* () {
-      followers.add(follower);
+      followers.set(follower, { running: false });
       yield* Effect.addFinalizer(() => Effect.sync(() => followers.delete(follower)));
-      yield* Effect.forkIn(sweep, rt.engineScope);
+      yield* runFollower(follower);
     });
 
   const interval = config.autoArchiveSweepInterval;

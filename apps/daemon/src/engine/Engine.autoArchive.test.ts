@@ -227,6 +227,38 @@ test("a follower sweeps with the session sweep: once on follow, on the timer, an
   );
 });
 
+test("a follower that never finishes runs once and holds up no session archive, on the timer or a settings change", async () => {
+  const time = skippingClock();
+  let starts = 0;
+
+  await runAt(
+    time,
+    archiveLayer(
+      makeFakeDriver("claude", { onTurn: completesTurns() }),
+      time,
+      join(tempDir(), "state.sqlite")
+    ),
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        yield* engine.followAutoArchive(() =>
+          Effect.sync(() => void starts++).pipe(Effect.andThen(Effect.never))
+        );
+        const workspace = yield* registerWorkspace;
+        const old = yield* dormantSession(workspace, "s-timer");
+        time.skip(Duration.days(8));
+        yield* waitFor((m) => m.sessions.get(old)?.session.state === "archived");
+
+        const short = yield* dormantSession(workspace, "s-setting");
+        time.skip(Duration.days(2));
+        yield* engine.setAutoArchiveSettings(AutoArchiveSettings.make({ afterDays: 1 }));
+        yield* waitFor((m) => m.sessions.get(short)?.session.state === "archived");
+        expect(starts).toBe(1);
+      })
+    )
+  );
+});
+
 const record = (id: string, patch: Partial<AgentSession> = {}): SessionRecord => ({
   session: AgentSession.make({
     id: SessionId.make(id),
