@@ -3,12 +3,8 @@
  * vector's fixed randomness and must give its bytes. `polaris selftest` and the Mobile App's
  * check run it on their own libsodium; the test also checks it against a second implementation.
  */
-import {
-  acceptHandshake,
-  RelayInitiator,
-  staticKeyPairFromSecret,
-  type RelaySession,
-} from "./channel.ts";
+import { acceptWithRandomness, InitiatorWithRandomness } from "./handshake.ts";
+import { staticKeyPairFromSecret, type RelaySession } from "./record.ts";
 import vector from "./vectors/ikhfs-mlkem768.json";
 
 export const HANDSHAKE_VECTOR = vector;
@@ -48,7 +44,7 @@ export const handshakeKnownAnswer = (): string | null => {
   try {
     const host = staticKeyPairFromSecret(fromHex(vector.hostStatic));
 
-    const initiator = new RelayInitiator(
+    const initiator = new InitiatorWithRandomness(
       staticKeyPairFromSecret(fromHex(vector.deviceStatic)),
       host.publicKey,
       fromHex(vector.initPayload),
@@ -61,7 +57,7 @@ export const handshakeKnownAnswer = (): string | null => {
 
     let payload = new Uint8Array();
 
-    const accepted = acceptHandshake(
+    const accepted = acceptWithRandomness(
       host,
       initiator.init,
       (_device, sent) => ((payload = Uint8Array.from(sent)), true),

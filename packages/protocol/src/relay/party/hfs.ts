@@ -95,6 +95,14 @@ const finish = (state: SymmetricState, remoteStatic: Uint8Array): HfsResult => {
   return { toResponder, toInitiator, handshakeHash, remoteStatic };
 };
 
+/** Zeroes a state's chaining key and cipher key, whether or not Split already cleared them. */
+const wipe = (state: SymmetricState): void => {
+  state.chainingKey?.fill(0);
+  state.key?.fill(0);
+  state.chainingKey = null;
+  state.key = null;
+};
+
 /** The device's half: `init` once, then `finish` with the reply's body. */
 export class HfsInitiator {
   private readonly state: SymmetricState;
@@ -116,7 +124,9 @@ export class HfsInitiator {
     const { state } = this;
     state.mixHash(this.ephemeral.publicKey);
     state.mixKey(this.remoteStatic, this.ephemeral);
-    const pair = this.kem.keygen(this.fixed?.kemSeed ?? random(KEM_SEED_BYTES));
+    const seed = this.fixed?.kemSeed.slice() ?? random(KEM_SEED_BYTES);
+    const pair = this.kem.keygen(seed);
+    seed.fill(0);
     this.decapsulationKey = pair.decapsulationKey;
     const encapsulationKey = state.encryptAndHash(pair.encapsulationKey);
     const staticKey = state.encryptAndHash(this.local.publicKey);
@@ -130,24 +140,38 @@ export class HfsInitiator {
     ]);
   }
 
-  /** Throws when the reply does not authenticate; the ML-KEM key is used once and wiped. */
+  /**
+   * Throws when the reply does not authenticate. Either way the ML-KEM key, the ephemeral
+   * key and the chaining key are wiped: a handshake gets one reply.
+   */
   finish(reply: Uint8Array): HfsResult {
     const { state, decapsulationKey } = this;
 
-    if (decapsulationKey === null) throw new Error("finish before init");
-    const remoteEphemeral = reply.slice(0, DH_BYTES);
-    state.mixHash(remoteEphemeral);
-    state.mixKey(remoteEphemeral, this.ephemeral);
-    const ciphertext = state.decryptAndHash(reply.subarray(DH_BYTES, CT_END));
-    const secret = this.kem.decapsulate(ciphertext, decapsulationKey);
-    decapsulationKey.fill(0);
-    this.decapsulationKey = null;
-    state.mixKeyNormal(secret);
-    secret.fill(0);
-    state.mixKey(remoteEphemeral, this.local);
-    state.decryptAndHash(reply.subarray(CT_END));
+    if (decapsulationKey === null) throw new Error("the handshake is over or was never started");
 
-    return finish(state, this.remoteStatic);
+    try {
+      const remoteEphemeral = reply.slice(0, DH_BYTES);
+      state.mixHash(remoteEphemeral);
+      state.mixKey(remoteEphemeral, this.ephemeral);
+      const ciphertext = state.decryptAndHash(reply.subarray(DH_BYTES, CT_END));
+      const secret = this.kem.decapsulate(ciphertext, decapsulationKey);
+      state.mixKeyNormal(secret);
+      secret.fill(0);
+      state.mixKey(remoteEphemeral, this.local);
+      state.decryptAndHash(reply.subarray(CT_END));
+
+      return finish(state, this.remoteStatic);
+    } finally {
+      this.dispose();
+    }
+  }
+
+  /** Wipes what a pending handshake holds; for one that is abandoned. Safe to repeat. */
+  dispose(): void {
+    this.decapsulationKey?.fill(0);
+    this.decapsulationKey = null;
+    this.ephemeral.secretKey.fill(0);
+    wipe(this.state);
   }
 }
 
@@ -202,10 +226,9 @@ export class HfsResponder {
       throw new Error("reply before readInit");
     const ephemeral = generateKeyPair(fixed?.ephemeralSecret.slice());
 
-    const { ciphertext, sharedSecret } = this.kem.encapsulate(
-      encapsulationKey,
-      fixed?.kemMessage ?? random(KEM_MESSAGE_BYTES)
-    );
+    const message = fixed?.kemMessage.slice() ?? random(KEM_MESSAGE_BYTES);
+    const { ciphertext, sharedSecret } = this.kem.encapsulate(encapsulationKey, message);
+    message.fill(0);
 
     state.mixHash(ephemeral.publicKey);
     state.mixKey(remoteEphemeral, ephemeral);
@@ -213,6 +236,7 @@ export class HfsResponder {
     state.mixKeyNormal(sharedSecret);
     sharedSecret.fill(0);
     state.mixKey(remoteStatic, ephemeral);
+    ephemeral.secretKey.fill(0);
 
     const body = concat([
       ephemeral.publicKey,
@@ -221,5 +245,11 @@ export class HfsResponder {
     ]);
 
     return { body, result: finish(state, remoteStatic) };
+  }
+
+  /** Wipes the chaining key of an init that gets no reply. Safe to repeat. */
+  dispose(): void {
+    wipe(this.state);
+    this.encapsulationKey = null;
   }
 }

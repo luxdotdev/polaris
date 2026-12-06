@@ -92,6 +92,8 @@ const handshake = (
       if (timer !== null) clearTimeout(timer);
       unlisten();
       outcome();
+      // Answered or abandoned, this attempt is over: its pending secrets go (ADR 0127).
+      initiator.dispose();
     };
 
     const unlisten = socket.listen(host.address, {

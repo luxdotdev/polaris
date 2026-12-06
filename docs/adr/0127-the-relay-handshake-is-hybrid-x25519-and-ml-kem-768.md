@@ -153,6 +153,13 @@ noble's and are kept. A Host that gets an `ek` failing them answers nothing (`ma
   `Noise` class has a closed token table and can't express `e1`. We still write no primitives.
 - `channel.ts` keeps its interface: `RelayInitiator`, `acceptHandshake`, `RelaySession`,
   `RelayChannelError` and its reasons. No caller's code changes.
+- The exported `RelayInitiator` and `acceptHandshake` take no randomness: they always draw it.
+  Fixed values go in only through `handshake.ts` (`InitiatorWithRandomness`,
+  `acceptWithRandomness`), which the package does not export and only `knownAnswer.ts` uses: a
+  connection made with the published vector's seed or `m` would have no post-quantum secrecy.
+- A handshake's one-time secrets (the decapsulation key, the seed, `m`, the ephemeral X25519
+  keys, `ck` and `k`) are zeroed when `finish` returns or throws, and by `dispose()`, which
+  callers run on an init that gets no reply.
 - `vendor.d.ts` declares `noise-handshake/symmetric-state`. `THIRD_PARTY_NOTICES.md` and
   `bun run licenses:check` take the new dependency.
 - `polaris selftest` gains an ML-KEM line next to `libsodium: ok`.

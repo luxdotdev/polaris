@@ -35,6 +35,8 @@ declare module "noise-handshake/symmetric-state" {
     constructor();
     readonly digest: Uint8Array;
     chainingKey: Uint8Array | null;
+    /** The cipher key of the handshake so far; null before the first MixKey. */
+    key: Uint8Array | null;
     mixHash(data: Uint8Array): void;
     /** MixKey over the X25519 of `remoteKey` and `localKey`'s secret. */
     mixKey(remoteKey: Uint8Array, localKey: NoiseKeyPair): void;

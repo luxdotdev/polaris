@@ -16,6 +16,7 @@ import {
   type ReferenceInput,
 } from "./hfsReference.testing.ts";
 import { mlKem768, type Kem } from "./kem.ts";
+import * as party from "./index.ts";
 import { handshakeKnownAnswer } from "./knownAnswer.ts";
 import acvp from "./vectors/acvp-mlkem768.json";
 import vector from "./vectors/ikhfs-mlkem768.json";
@@ -298,5 +299,124 @@ describe("older handshakes get no reply", () => {
     expect(
       reason(() => acceptHandshake(host, record(1, new Uint8Array(8), old.init()), () => true))
     ).toBe("decrypt-failed");
+  });
+});
+
+describe("randomness", () => {
+  const fixedDevice = {
+    tag: unhex(vector.tag),
+    ephemeralSecret: unhex(vector.deviceEphemeral),
+    kemSeed: unhex(vector.kemSeed),
+  };
+
+  const fixedHost = {
+    ephemeralSecret: unhex(vector.hostEphemeral),
+    kemMessage: unhex(vector.kemMessage),
+  };
+
+  test("the exported initiator can't be given randomness: the vector's values change nothing", () => {
+    const device = staticKeyPairFromSecret(unhex(vector.deviceStatic));
+    const host = staticKeyPairFromSecret(unhex(vector.hostStatic));
+    const payload = unhex(vector.initPayload);
+    // @ts-expect-error -- the constructor takes no fourth argument.
+    const forced = new RelayInitiator(device, host.publicKey, payload, fixedDevice);
+    const again = new RelayInitiator(device, host.publicKey, payload);
+
+    expect(RelayInitiator.length).toBe(3);
+    expect(hex(forced.init)).not.toBe(vector.init);
+    expect(hex(forced.tag)).not.toBe(vector.tag);
+    expect(hex(forced.init.subarray(9))).not.toBe(hex(again.init.subarray(9)));
+  });
+
+  test("the exported acceptHandshake can't be given randomness: the vector's init gets another reply each time", () => {
+    const host = staticKeyPairFromSecret(unhex(vector.hostStatic));
+    // @ts-expect-error -- acceptHandshake takes no fourth argument.
+    const forced = acceptHandshake(host, unhex(vector.init), () => true, fixedHost);
+    const again = acceptHandshake(host, unhex(vector.init), () => true);
+
+    expect(acceptHandshake.length).toBe(3);
+    expect(hex(forced.reply)).not.toBe(vector.reply);
+    expect(hex(forced.reply)).not.toBe(hex(again.reply));
+  });
+
+  test("the package entry exports no way to fix a handshake's randomness", () => {
+    const names = Object.keys(party);
+
+    expect(names).toContain("RelayInitiator");
+    expect(names).toContain("handshakeKnownAnswer");
+    expect(names.filter((name) => /random|fresh|fixed|hfs/i.test(name))).toEqual([]);
+  });
+});
+
+describe("a handshake's secrets", () => {
+  /** ML-KEM-768 that keeps a view of each decapsulation key it hands out. */
+  const watched = () => {
+    const keys: Array<Uint8Array> = [];
+
+    const kem: Kem = {
+      ...mlKem768,
+      keygen: (seed) => {
+        const pair = mlKem768.keygen(seed);
+        keys.push(pair.decapsulationKey);
+
+        return pair;
+      },
+    };
+
+    return { kem, keys };
+  };
+
+  const zeroed = (bytes: Uint8Array | undefined) =>
+    bytes !== undefined && bytes.byteLength === 2400 && bytes.every((byte) => byte === 0);
+
+  const pending = () => {
+    const host = generateStaticKeyPair();
+    const { kem, keys } = watched();
+
+    const initiator = new HfsInitiator(
+      generateStaticKeyPair(),
+      host.publicKey,
+      PROLOGUE,
+      undefined,
+      kem
+    );
+
+    const responder = new HfsResponder(host, PROLOGUE);
+    responder.readInit(initiator.init());
+
+    return { initiator, reply: responder.reply().body, keys };
+  };
+
+  test("a reply with a corrupted ML-KEM ciphertext leaves the decapsulation key zeroed, and the handshake over", () => {
+    const { initiator, reply, keys } = pending();
+
+    expect(zeroed(keys[0])).toBe(false);
+    expect(() => initiator.finish(flipped(reply, 32 + 500))).toThrow();
+    expect(zeroed(keys[0])).toBe(true);
+    expect(() => initiator.finish(reply)).toThrow("the handshake is over");
+  });
+
+  test("a finished handshake leaves the decapsulation key zeroed", () => {
+    const { initiator, reply, keys } = pending();
+    initiator.finish(reply);
+
+    expect(zeroed(keys[0])).toBe(true);
+  });
+
+  test("an abandoned handshake is wiped by dispose, and can't be finished after", () => {
+    const { initiator, reply, keys } = pending();
+    initiator.dispose();
+
+    expect(zeroed(keys[0])).toBe(true);
+    expect(() => initiator.finish(reply)).toThrow("the handshake is over");
+  });
+
+  test("a disposed RelayInitiator refuses its own reply", () => {
+    const host = generateStaticKeyPair();
+    const initiator = new RelayInitiator(generateStaticKeyPair(), host.publicKey);
+    const { reply } = acceptHandshake(host, initiator.init, () => true);
+    initiator.dispose();
+
+    expect(reason(() => initiator.finish(reply))).toBe("decrypt-failed");
   });
 });
