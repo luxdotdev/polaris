@@ -1,6 +1,7 @@
 /**
- * One open Host link (README: The link): the relay socket, the Noise IK session the gateway
+ * One open Host link (README: The link): the relay socket, the hybrid Noise session the gateway
  * starts with the Host's static key, and an effect/rpc client for `RemoteAgentRpcs` over it.
+ * A `/2` init goes out beside the hybrid one, for Hosts that predate it (ADR 0127).
  * The Host refusing the link, or not being there, is answered at once by the relay's
  * `unreachable`; nothing is retried.
  */
@@ -16,6 +17,7 @@ import {
 import { Cause, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
 import type { RpcGroup } from "effect/rpc";
 import type { LinkKeys } from "../registry/keys.ts";
+import { ClassicInitiator } from "./classic.ts";
 import { type DialOptions, LinkSocket, RelayDialError, type SocketEnd } from "./socket.ts";
 
 /** How long the Host has to answer the handshake (README: Timeouts). */
@@ -49,6 +51,15 @@ export interface HostLink {
   readonly close: (why: LinkEnd) => void;
   /** Milliseconds the handshake took. */
   readonly handshakeMs: number;
+  /** `classical` when the Host answered only the `/2` init: it predates the hybrid handshake. */
+  readonly handshake: HandshakeKind;
+}
+
+export type HandshakeKind = "hybrid" | "classical";
+
+interface Opened {
+  readonly session: RelaySession;
+  readonly kind: HandshakeKind;
 }
 
 const sameTag = (a: Uint8Array, b: Uint8Array) =>
@@ -62,8 +73,10 @@ interface Router {
 }
 
 const handshake = (socket: LinkSocket, target: LinkTarget, router: Router) =>
-  new Promise<RelaySession>((resolve, reject) => {
-    const initiator = new RelayInitiator(target.keys.noise, target.hostNoiseKey);
+  new Promise<Opened>((resolve, reject) => {
+    const hybrid = new RelayInitiator(target.keys.noise, target.hostNoiseKey);
+    // A Host on the hybrid handshake refuses this one, so it can only open a link to an older Host.
+    const classic = new ClassicInitiator(target.keys.noise, target.hostNoiseKey);
 
     const settle = (outcome: () => void) => {
       clearTimeout(timer);
@@ -74,6 +87,8 @@ const handshake = (socket: LinkSocket, target: LinkTarget, router: Router) =>
       router.ended = () => {};
 
       outcome();
+      // The handshake is over either way: the unanswered init's secrets go (ADR 0127).
+      hybrid.dispose();
     };
 
     const offline = (message: string) =>
@@ -87,13 +102,22 @@ const handshake = (socket: LinkSocket, target: LinkTarget, router: Router) =>
       HANDSHAKE_TIMEOUT_MS
     );
 
+    const replied = (record: Uint8Array, tag: Uint8Array): Opened | null => {
+      if (sameTag(tag, hybrid.tag)) return { session: hybrid.finish(record), kind: "hybrid" };
+
+      if (sameTag(tag, classic.tag)) return { session: classic.finish(record), kind: "classical" };
+
+      return null;
+    };
+
     router.record = (record) => {
       try {
         const { type, tag } = readRecord(record);
 
-        if (type !== RecordType.Reply || !sameTag(tag, initiator.tag)) return;
-        const session = initiator.finish(record);
-        settle(() => resolve(session));
+        if (type !== RecordType.Reply) return;
+        const opened = replied(record, tag);
+
+        if (opened !== null) settle(() => resolve(opened));
       } catch {
         offline("the Host's handshake reply failed");
       }
@@ -102,7 +126,7 @@ const handshake = (socket: LinkSocket, target: LinkTarget, router: Router) =>
     router.unreachable = () => offline("the relay could not reach the Host");
     router.ended = () => offline("the relay socket ended during the handshake");
 
-    void socket.send([initiator.init]).then((sent) => {
+    void socket.send([hybrid.init, classic.init]).then((sent) => {
       if (!sent) offline("the relay socket ended during the handshake");
     });
   });
@@ -186,16 +210,17 @@ export const openHostLink = async (
   }
 
   const started = Date.now();
-  let session: RelaySession;
+  let opened: Opened;
 
   try {
-    session = await handshake(socket, target, router);
+    opened = await handshake(socket, target, router);
   } catch (error) {
     socket.close();
     throw error;
   }
 
   const handshakeMs = Date.now() - started;
+  const { session } = opened;
 
   const scope = Effect.runSync(Scope.make());
   let open = true;
@@ -218,5 +243,5 @@ export const openHostLink = async (
     connectRpcWith(RemoteAgentRpcs, transport).pipe(Scope.provide(scope))
   );
 
-  return { rpc, open: () => open, close, handshakeMs };
+  return { rpc, open: () => open, close, handshakeMs, handshake: opened.kind };
 };

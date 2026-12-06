@@ -28,7 +28,7 @@ Verdicts: **this release** (the one that carries ENG-1215), **follow-up** (an is
 | 2 | Sealed pushes and Live Activity slices | HPKE, DHKEM(P-256) | Yes | **Follow-up**: X-Wing HPKE |
 | 3 | SSH to Hosts | The user's OpenSSH | Yes | **Not needed** in code; hybrid by default since OpenSSH 9.0 |
 | 4 | TLS to the relay, gateway, Account Server, site | The provider's edge | Yes | **Not needed**: already `X25519MLKEM768`; one **follow-up** for the relay's own client |
-| 5 | Remote Access (Tailscale) | WireGuard, Curve25519 | Yes | **Not needed**: Tailscale's to change |
+| 5 | Remote Access (Tailscale) | WireGuard, Curve25519; plus ML-KEM-768 when both peers run Tailscale v1.106+ | Only with a peer older than v1.106 | **Not needed**: Tailscale's to change |
 | 6 | Relay key proofs, gateway key, push and live tickets | Ed25519 | Signature | **Not needed** yet |
 | 7 | Account statements, Remote Agent and registration tokens | EdDSA JWT | Signature | **Not needed** yet |
 | 8 | Linking a device (link string) | 256-bit secret, keyed BLAKE2b | Symmetric | **Not needed** |
@@ -149,11 +149,20 @@ What isn't hybrid:
   `tailscale serve --https=443`; Extensions and `@polaris/sdk` dial
   `wss://<machine>.<tailnet>.ts.net/polaris/rpc`.
 - **Primitive**: WireGuard (Curve25519, ChaCha20-Poly1305) under TLS to Tailscale's own
-  certificate. Neither is ours, and WireGuard's handshake is classical.
-- **Exposure**: yes, where tailnet traffic crosses the internet or a DERP relay.
-- **Change**: none available to Polaris short of an end-to-end channel inside the tailnet,
-  which would duplicate item 1 for a route the user chose because Tailscale secures it.
-- **Verdict**: **not needed**; Tailscale's to change.
+  certificate. Neither is ours. From Tailscale v1.106 (released 2026-12-02) the tunnel's
+  handshake adds an ephemeral ML-KEM-768 key agreement to WireGuard's own, automatically,
+  **when both peers run v1.106 or later**; if either runs an earlier version the connection
+  falls back to the standard, classical WireGuard handshake
+  (tailscale.com/blog/pqc-key-exchange, 2026-12-03; read, not tested here).
+- **Exposure**: none for the tunnel's content between two peers on v1.106 or later, while
+  either WireGuard or ML-KEM-768 holds. Yes for any pair with an older peer, where tailnet
+  traffic crosses the internet or a DERP relay, and for everything recorded before both
+  updated. The post doesn't say what else is covered (the control plane, authentication).
+- **Change**: none in Polaris: keep Tailscale at v1.106 or later on the Host and on every
+  device that reaches it. An end-to-end channel inside the tailnet would duplicate item 1 for
+  a route the user chose because Tailscale secures it.
+- **Verdict**: **not needed**; hybrid once both peers are on Tailscale v1.106, classical
+  until then. Tailscale's to change.
 
 ## 6. Relay key proofs and tickets
 
