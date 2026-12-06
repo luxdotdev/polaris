@@ -72,7 +72,7 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop { until, cap } is a Loop: each round gives its children new Attempts until the exit condition holds, checked by the Daemon after the round, or the cap stops it. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks you add under a started Loop are that round's fix Tasks.",
+    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop { until, cap } is a Loop: each round gives its children new Attempts until the exit condition holds, checked by the Daemon after the round, or the cap stops it. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks you add under a started Loop are that round's fix Tasks. Mark one top-level Task final: true (on add, or by edit) to end the Constellation on its own: it waits on every other Task, ones added later too, and accepting it completes the Constellation; set_state Complete ends it at any time.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
@@ -235,7 +235,7 @@ export const leadTools = (
   status,
   define(
     "set_state",
-    "Pause, resume, complete, archive or hand over the Constellation. HandOver accepts Harness and model names in selection.",
+    "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met; accepting a final Task (plan) completes it too. HandOver accepts Harness and model names in selection.",
     Schema.Struct({ action: C.SetState.fields.action }),
     Effect.fnUntraced(function* (input) {
       const action = yield* SetConstellationStateAction.match(input.action, {

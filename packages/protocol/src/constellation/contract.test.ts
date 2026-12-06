@@ -121,7 +121,7 @@ describe("Constellation contract", () => {
         kind: "task",
         brief: "Build",
       })
-    ).toMatchObject({ deps: [], area: [], criteria: [], suggested: null });
+    ).toMatchObject({ deps: [], area: [], criteria: [], suggested: null, final: false });
     expect(Schema.decodeUnknownSync(ConstellationSettings)({})).toMatchObject({ defaults: null });
   });
 

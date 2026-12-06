@@ -12,6 +12,7 @@ import { Match, Option, Predicate } from "effect";
 import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
+import { finalOpen, refuseFinalWaiting } from "./final.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
 import { enclosingLoop, loopOf } from "./loop/model.ts";
@@ -222,6 +223,8 @@ export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) =>
         `Task ${id} is a parent container`,
         "Dispatch its ready children instead."
       );
+    else if (task.final && finalOpen(d.record.graph, task).length > 0)
+      refuseFinalWaiting(d, task, "dispatched");
     else if (!dispatchable(d.record, task, named))
       d.reject(
         "E-NOT-READY",
@@ -449,6 +452,11 @@ const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
       `Merged head ${mergedHead} differs from claimed head ${attempt.claim.head}`,
       `Accept with mergedHead ${attempt.claim.head} (or an unambiguous prefix of it), the claimed head; the Daemon merges it.`
     );
+  else {
+    const task = d.record.graph.tasks.find((t) => t.id === attempt.taskId);
+
+    if (task !== undefined) refuseFinalWaiting(d, task, "accepted");
+  }
 };
 
 /** Inside a Loop that exits on its Round's checks, a Claim's failed check is its finding. */
