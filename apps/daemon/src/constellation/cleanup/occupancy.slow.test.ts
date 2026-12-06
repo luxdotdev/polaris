@@ -297,7 +297,8 @@ test("a removal git refuses is kept with git's reason", async () => {
   const results = await withRead(2, () => null);
 
   expect(results[0]?.reason).toStartWith("The removal failed:");
-  expect(existsSync(join(tree, "cache", "blob"))).toBe(true);
+  // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
+  expect(existsSync(join(tree, "cache"))).toBe(true);
 });
 
 test("a Turn that starts after git's re-check keeps the worktree (V-6)", async () => {

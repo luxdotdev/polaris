@@ -34,13 +34,15 @@ export const git = (cwd: string, ...args: ReadonlyArray<string>): string => {
 
 /**
  * A repository whose main worktree sits on `trunk` while the Lead works in a linked checkout
- * of `main` (the lead branch); `.gitignore` ignores `cache/`.
+ * of `main` (the lead branch); `.gitignore` ignores `cache/`. `* -text` keeps checkouts byte-equal
+ * under any `core.autocrlf`: the Daemon's git reads the Host's config, these helpers' git none.
  */
 export const initRepo = (dir: string) => {
   const repo = join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
   writeFileSync(join(repo, ".gitignore"), "cache/\n");
+  writeFileSync(join(repo, ".gitattributes"), "* -text\n");
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "base");
   git(repo, "checkout", "-q", "-b", "trunk");

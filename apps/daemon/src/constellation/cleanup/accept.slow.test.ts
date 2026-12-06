@@ -297,7 +297,8 @@ test("a removal that fails leaves the completion committed and lists the worktre
       expect(result.constellation?.state).toBe("completed");
       expect(result.summary).toContain(`- kept A ${tree}: The removal failed:`);
       expect((yield* graphs.status(user, CID, true)).constellation?.state).toBe("completed");
-      expect(existsSync(join(tree, "cache", "blob"))).toBe(true);
+      // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
+      expect(existsSync(join(tree, "cache"))).toBe(true);
     })
   );
 });
