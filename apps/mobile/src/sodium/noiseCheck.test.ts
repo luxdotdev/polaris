@@ -58,10 +58,10 @@ const runThroughShim = async () => {
 };
 
 describe("the relay's cryptography", () => {
-  test("matches the Noise IK vector and sodium-native's answers", async () => {
+  test("matches the Noise IK and hybrid handshake vectors and sodium-native's answers", async () => {
     const results = await runNoiseChecks();
 
-    expect(results.length).toBe(3);
+    expect(results.length).toBe(5);
     expect(failures(results)).toEqual([]);
   });
 
@@ -69,7 +69,7 @@ describe("the relay's cryptography", () => {
     const { results, nativeCalls } = await runThroughShim();
 
     expect(failures(results)).toEqual([]);
-    expect(results.length).toBe(3);
+    expect(results.length).toBe(5);
     // The checks ran on the shim's native side, not on a sodium-universal left in the bundle.
     expect(nativeCalls).toBeGreaterThan(50);
   }, 60_000);

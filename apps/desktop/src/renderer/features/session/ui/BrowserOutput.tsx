@@ -11,10 +11,6 @@ import { pickBrowser } from "../output/browser.ts";
 import { uiKey } from "../state.ts";
 import { OutputTab } from "./SubagentOutput.tsx";
 
-/** True while the Browser is the Output tab on screen (a Subagent's tab takes its place). */
-export const useBrowserShown = (hostKey: string, sessionId: string, subagentShown: boolean) =>
-  useBrowserUi(uiKey(hostKey, sessionId)).shown && !subagentShown;
-
 export const BrowserOutputTab = ({
   hostKey,
   sessionId,

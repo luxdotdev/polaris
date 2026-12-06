@@ -17,7 +17,7 @@ below in `code`. The code is in `src/` (start at `server.ts`).
 
 ```
 Remote Agent ──HTTPS, OAuth bearer──▶ Gateway ──WSS──▶ Relay ◀──WSS── Daemon (Host)
-                                         └────── Noise IK, RemoteAgentRpcs ──────┘
+                                         └──── Noise IKhfs, RemoteAgentRpcs ─────┘
 Account Server: issues the agent's token; the gateway and the Host each verify it. Off the data path.
 ```
 
@@ -345,8 +345,17 @@ kind of key says so instead of failing to decrypt.
   gateway key its sockets also carry a gateway proof, which only changes their socket cap (see
   Running it).
 - The gateway dials the relay the Host registered (`relayUrl`), proves the link's key, and
-  starts `Noise_IK_25519_ChaChaPoly_BLAKE2b` as a Linked Device does, with the Host's Noise
+  starts the relay channel's hybrid handshake (`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_BLAKE2b`,
+  ADR 0127) as a Linked Device does, with the Host's Noise
   static key from the registry and an empty payload.
+- **Hosts that predate the hybrid handshake.** The gateway deploys apart from Host releases, so
+  for a transition it sends two inits together: the hybrid one (prologue `/3`) and the previous
+  `Noise_IK_25519_ChaChaPoly_BLAKE2b` one (prologue `/2`, `src/links/classic.ts`), each with
+  its own tag, and uses the session of whichever the Host answers. A Host refuses the one it
+  doesn't speak without a reply. Nothing can be downgraded: a Host on the hybrid handshake
+  never answers `/2`, so its sessions are hybrid whatever the network does; only a Host still
+  on the old release gets a classical session, as it has today. `gateway.link` logs
+  `handshake: hybrid | classical`; the `/2` init goes when no Host answers it any more (ENG-1242).
 - The Daemon recognises the gateway by the link's Noise static key **and** the frame's source
   address, both stored when the route was turned on. That session is served `RemoteAgentRpcs`
   and nothing else: no `hello`, no feeds, no `dispatch`, none of `DaemonRpcs`.
@@ -591,7 +600,7 @@ carried.
 | Line | Fields |
 |---|---|
 | `gateway.request` | a random request id, the JSON-RPC method, the tool, the person ID, the client id (`azp`), the Host ID, the outcome (`ok`, a finding's code, or an HTTP status), the duration, the `wait` asked for, request and response sizes in bytes, whether a `requestId` was sent |
-| `gateway.link` | the Host ID, `opened`/`closed`, why (`idle`, `presence`, `replaced`, `error`), handshake duration |
+| `gateway.link` | the Host ID, `opened`/`closed`, why (`idle`, `presence`, `replaced`, `error`), handshake duration and kind (`hybrid`, or `classical` for a Host that predates ADR 0127) |
 | `gateway.registry` | the person ID, the Host ID, `registered`/`updated`/`rotated`/`deleted` |
 | `gateway.start`, `gateway.refused {reason}` | |
 

@@ -21,6 +21,7 @@ import { FilterWell } from "./sidebar/FilterWell.tsx";
 import { Header } from "./sidebar/Header.tsx";
 import { TraceList } from "./sidebar/TraceList.tsx";
 import type { TracesSlotProps } from "./slots.ts";
+import { SidebarTop } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 const Quiet = ({ children }: { readonly children: string }) => (
   <p className="text-caption text-text-subtle px-2 py-2" data-testid="traces-sidebar-quiet">
@@ -140,7 +141,7 @@ export const TracesSidebar = (props: TracesSlotProps) => {
       data-testid="traces-sidebar"
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-1">
+      <SidebarTop>
         <Header {...props} />
         {props.polaris === undefined ? null : <PolarisSwitch polaris={props.polaris} />}
         <SegmentedControl<SidebarView>
@@ -166,7 +167,7 @@ export const TracesSidebar = (props: TracesSlotProps) => {
         <div hidden={view !== "traces"}>
           <FilterWell onFilter={setFilter} />
         </div>
-      </div>
+      </SidebarTop>
       <div
         className={cn(
           "px-panel flex min-h-0 flex-1 flex-col overflow-y-auto pb-2",

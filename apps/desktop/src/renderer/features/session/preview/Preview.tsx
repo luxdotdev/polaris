@@ -70,8 +70,7 @@ import {
   startSharingScene,
   teammateState,
 } from "../../sharing/preview/scene.ts";
-import { setDataOutputShown } from "../../data/output/index.ts";
-import { setTracesOutputShown } from "../../traces/output/index.ts";
+import { pickTab } from "../output/front/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
@@ -570,8 +569,7 @@ const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
 
   if (scene === "shared") return sharedDraft(HOST);
 
-  if (scene === "data-output") setDataOutputShown(uiKey(HOST, sessionId), true);
-  else setTracesOutputShown(uiKey(HOST, sessionId), true);
+  pickTab(HOST, sessionId, scene === "data-output" ? "data" : "traces");
 };
 
 /** `windows` shows the default session, on "This PC". */

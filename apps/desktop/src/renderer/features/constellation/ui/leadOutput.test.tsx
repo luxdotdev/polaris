@@ -5,10 +5,13 @@ import {
   AgentSession,
   AsideAnswerer,
   AsideEntryId,
+  type Capability,
   AsideId,
   DomainEvent,
   type SessionId,
   SessionStreamItem,
+  SimulatorSupport,
+  SimulatorWatchItem,
 } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -53,13 +56,13 @@ const at = "2026-12-05T10:00:00.000Z";
 let hosts = 0;
 
 /** A Lead's Output on its Constellation tab, the default, with its feed synchronized. */
-const mount = () => {
+const mount = (capabilities: ReadonlyArray<Capability> = ["session.asides"]) => {
   hosts += 1;
   const hostKey = `lead-host-${hosts}`;
   const key = sessionKey(hostKey, sessionId);
   const view = hostView(hostKey, "connected");
 
-  installFakeBridge();
+  const bridge = installFakeBridge();
 
   const snapshot = SessionStreamItem.cases.Snapshot.make({
     sequence: seq(1),
@@ -71,7 +74,7 @@ const mount = () => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [{ ...view, status: { ...view.status, capabilities: ["session.asides"] } }],
+    hosts: [{ ...view, status: { ...view.status, capabilities: [...capabilities] } }],
     constellations: {
       [hostKey]: { ...emptyConstellations, byId: new Map([[record.constellation.id, record]]) },
     },
@@ -122,7 +125,7 @@ const mount = () => {
       }))
     );
 
-  return { screen, hostKey, deliver };
+  return { screen, hostKey, deliver, bridge };
 };
 
 describe("a Lead's Output and its Aside", () => {
@@ -157,4 +160,71 @@ describe("a Lead's Output and its Aside", () => {
       screen.getByTestId("output-tab-changes").getAttribute("aria-pressed"),
     ]).toEqual([null, "true"]);
   });
+});
+
+/** A Lead on a Mac whose Simulator probe has answered: iOS ready, no Android. */
+const mountOnMac = () => {
+  const mounted = mount(["session.asides", "simulator"]);
+
+  act(() => {
+    for (const feed of mounted.bridge.feeds("simulator.watch"))
+      feed.listener.items([
+        SimulatorWatchItem.cases.Snapshot.make({
+          support: {
+            ios: SimulatorSupport.cases.Ready.make({}),
+            android: SimulatorSupport.cases.Unsupported.make({}),
+          },
+          simulators: [],
+        }),
+      ]);
+  });
+
+  return mounted;
+};
+
+const pressed = (screen: ReturnType<typeof mount>["screen"]) =>
+  ["constellation", "logbook", "changes", "browser", "simulator", "aside"].filter(
+    (id) => screen.queryByTestId(`output-tab-${id}`)?.getAttribute("aria-pressed") === "true"
+  );
+
+describe("a Lead's Output and the Simulator", () => {
+  test("the Constellation tab's header offers the Simulator and Aside tabs", () => {
+    const { screen } = mountOnMac();
+
+    expect([
+      screen.queryByTestId("output-tab-simulator") !== null,
+      screen.queryByTestId("output-tab-aside") !== null,
+    ]).toEqual([true, true]);
+  });
+
+  test.each(["constellation", "changes"])("from %s, the Simulator is the one tab on", (from) => {
+    const { screen } = mountOnMac();
+
+    fireEvent.click(screen.getByTestId(`output-tab-${from}`));
+    fireEvent.click(screen.getByTestId("output-tab-simulator"));
+
+    expect(pressed(screen)).toEqual(["simulator"]);
+  });
+
+  test("Constellation after the Simulator leaves it", () => {
+    const { screen } = mountOnMac();
+
+    fireEvent.click(screen.getByTestId("output-tab-simulator"));
+    fireEvent.click(screen.getByTestId("output-tab-constellation"));
+
+    expect(pressed(screen)).toEqual(["constellation"]);
+  });
+});
+
+test("whichever tab is picked, in any order, it is the one tab on", () => {
+  const { screen } = mountOnMac();
+  const order = ["browser", "logbook", "aside", "simulator", "changes", "aside", "constellation"];
+
+  const seen = order.map((id) => {
+    fireEvent.click(screen.getByTestId(`output-tab-${id}`));
+
+    return pressed(screen);
+  });
+
+  expect(seen).toEqual(order.map((id) => [id]));
 });

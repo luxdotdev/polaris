@@ -26,6 +26,7 @@ import { Header } from "./sidebar/Header.tsx";
 import { RequestList } from "./sidebar/RequestList.tsx";
 import { SendLog, SendLogFilter } from "./SendLog.tsx";
 import type { RequestsSlotProps } from "./slots.ts";
+import { SidebarTop } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 const Quiet = ({ children }: { readonly children: string }) => (
   <p className="text-caption text-text-subtle px-2 py-2" data-testid="requests-sidebar-quiet">
@@ -115,7 +116,7 @@ export const RequestsSidebar = (props: RequestsSidebarProps) => {
       data-testid="requests-sidebar"
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
-      <div className="px-panel pt-panel flex flex-col gap-[calc(var(--spacing-panel)*0.75)] pb-1">
+      <SidebarTop>
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <Header {...props} />
@@ -143,7 +144,7 @@ export const RequestsSidebar = (props: RequestsSidebarProps) => {
           </div>
           {sidebar === "send-log" ? <SendLogFilter {...props} /> : null}
         </div>
-      </div>
+      </SidebarTop>
       <div
         className={cn(
           "px-panel flex min-h-0 flex-1 flex-col overflow-y-auto pb-2",

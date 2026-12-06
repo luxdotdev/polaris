@@ -3,30 +3,19 @@
  * Pane empty-state tier, the empty bezel while starting or booting, and the hub's failure.
  */
 import type { HostSimulatorSupport } from "@polaris/protocol";
-import { Button, CodeWell, CopyButton, EmptyState, MobileIcon, PixelAlertIcon } from "@polaris/ui";
+import { Button, CodeWell, CopyButton, MobileIcon, PixelAlertIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { polaris } from "../../bridge.ts";
 import { checkAgain } from "../hostSimulators.ts";
 import { emptyFact, isMac, type Setup } from "../model.ts";
+import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 const XCODE_URL = "https://apps.apple.com/app/xcode/id497799835";
 
 const ANDROID_GUIDE_URL = "https://developer.android.com/studio";
 
 /** The pane's centre: states sit in the middle of the panel ground. */
-const Centre = ({
-  children,
-  testId,
-}: {
-  readonly children: ReactNode;
-  readonly testId: string;
-}) => (
-  <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto" data-testid={testId}>
-    {children}
-  </div>
-);
-
-const Tile = <MobileIcon size={18} className="text-text-strong" />;
+const Tile = <MobileIcon size={24} className="text-text-strong" />;
 
 /** A command to paste, with Copy beside it. */
 const Command = ({ command }: { readonly command: string }) => (
@@ -71,93 +60,88 @@ export const SetupState = ({
 
   if (setup.kind === "updating")
     return (
-      <Centre testId="simulator-setup">
-        <EmptyState
-          icon={Tile}
-          title="Xcode is finishing an update"
-          fact={`iOS Simulators on ${hostLabel} are ready when it's done.`}
-        />
-      </Centre>
+      <OutputEmpty
+        testId="simulator-setup"
+        icon={Tile}
+        title="Xcode is finishing an update"
+        fact={`iOS Simulators on ${hostLabel} are ready when it's done.`}
+      />
     );
 
   switch (setup.requirement) {
     case "xcode":
       return (
-        <Centre testId="simulator-setup">
-          <EmptyState
-            icon={Tile}
-            title="iOS Simulators need Xcode"
-            fact={`Xcode isn't installed on ${hostLabel}. Install it from the App Store and open it once to add a Simulator.`}
-            action={
-              <div className="flex gap-2">
-                <Button onClick={() => open(XCODE_URL)}>Open the App Store</Button>
-                {again}
-              </div>
-            }
-          />
-        </Centre>
+        <OutputEmpty
+          testId="simulator-setup"
+          icon={Tile}
+          title="iOS Simulators need Xcode"
+          fact={`Xcode isn't installed on ${hostLabel}. Install it from the App Store and open it once to add a Simulator.`}
+          action={
+            <div className="flex gap-2">
+              <Button onClick={() => open(XCODE_URL)}>Open the App Store</Button>
+              {again}
+            </div>
+          }
+        />
       );
     case "android-sdk":
       return (
-        <Centre testId="simulator-setup">
-          <EmptyState
-            icon={Tile}
-            title="Android Simulators need the Android SDK"
-            fact={`No Android SDK found on ${hostLabel}. Install Android Studio or its command-line tools, then set ANDROID_HOME.`}
-            action={
-              <div className="flex gap-2">
-                <Button onClick={() => checkAgain(hostKey)}>Check again</Button>
-                <Button variant="ghost" onClick={() => open(ANDROID_GUIDE_URL)}>
-                  Setup guide
-                </Button>
-              </div>
-            }
-          />
-        </Centre>
+        <OutputEmpty
+          testId="simulator-setup"
+          icon={Tile}
+          title="Android Simulators need the Android SDK"
+          fact={`No Android SDK found on ${hostLabel}. Install Android Studio or its command-line tools, then set ANDROID_HOME.`}
+          action={
+            <div className="flex gap-2">
+              <Button onClick={() => checkAgain(hostKey)}>Check again</Button>
+              <Button variant="ghost" onClick={() => open(ANDROID_GUIDE_URL)}>
+                Setup guide
+              </Button>
+            </div>
+          }
+        />
       );
     case "ffmpeg": {
       const command = ffmpegCommand(support);
 
       return (
-        <Centre testId="simulator-setup">
-          <EmptyState
-            icon={Tile}
-            title="Android Simulators need ffmpeg"
-            fact={`${hostLabel} has the Android SDK, but not ffmpeg to stream it. Install it with one line:`}
-            action={
-              <div className="flex w-full flex-col items-center gap-3">
-                <Command command={command} />
-                <div className="flex gap-2">
-                  {onTypeInTerminal === null ? null : (
-                    <Button onClick={() => onTypeInTerminal(command)}>Run in terminal</Button>
-                  )}
-                  {again}
-                </div>
+        <OutputEmpty
+          testId="simulator-setup"
+          icon={Tile}
+          title="Android Simulators need ffmpeg"
+          fact={`${hostLabel} has the Android SDK, but not ffmpeg to stream it. Install it with one line:`}
+          action={
+            <div className="flex w-full flex-col items-center gap-3">
+              <Command command={command} />
+              <div className="flex gap-2">
+                {onTypeInTerminal === null ? null : (
+                  <Button onClick={() => onTypeInTerminal(command)}>Run in terminal</Button>
+                )}
+                {again}
               </div>
-            }
-          />
-        </Centre>
+            </div>
+          }
+        />
       );
     }
 
     case "kvm":
       return (
-        <Centre testId="simulator-setup">
-          <EmptyState
-            icon={Tile}
-            title="Android Simulators need KVM"
-            fact={`${hostLabel} can't open /dev/kvm. Add yourself to the kvm group, or turn on nested virtualization where this VM runs.`}
-            action={
-              <div className="flex w-full flex-col items-center gap-3">
-                <Command command={KVM_COMMAND} />
-                <p className="text-caption text-text-subtle">
-                  Sign out and back in on {hostLabel} after joining the group.
-                </p>
-                <Button onClick={() => checkAgain(hostKey)}>Check again</Button>
-              </div>
-            }
-          />
-        </Centre>
+        <OutputEmpty
+          testId="simulator-setup"
+          icon={Tile}
+          title="Android Simulators need KVM"
+          fact={`${hostLabel} can't open /dev/kvm. Add yourself to the kvm group, or turn on nested virtualization where this VM runs.`}
+          action={
+            <div className="flex w-full flex-col items-center gap-3">
+              <Command command={KVM_COMMAND} />
+              <p className="text-caption text-text-subtle">
+                Sign out and back in on {hostLabel} after joining the group.
+              </p>
+              <Button onClick={() => checkAgain(hostKey)}>Check again</Button>
+            </div>
+          }
+        />
       );
   }
 };
@@ -171,14 +155,13 @@ export const NoSimulators = ({
   readonly hostLabel: string;
   readonly support: HostSimulatorSupport;
 }) => (
-  <Centre testId="simulator-empty">
-    <EmptyState
-      icon={Tile}
-      title={`No Simulators on ${hostLabel}`}
-      fact={emptyFact(support)}
-      action={<Button onClick={() => checkAgain(hostKey)}>Check again</Button>}
-    />
-  </Centre>
+  <OutputEmpty
+    testId="simulator-empty"
+    icon={Tile}
+    title={`No Simulators on ${hostLabel}`}
+    fact={emptyFact(support)}
+    action={<Button onClick={() => checkAgain(hostKey)}>Check again</Button>}
+  />
 );
 
 /** A 14px ring that turns; Reduce Motion holds it still. */
@@ -248,29 +231,28 @@ export const Failed = ({ hostLabel, device, detail, onRestart }: FailedProps) =>
   const details = `Simulators stopped on ${hostLabel}\n${detail}`;
 
   return (
-    <Centre testId="simulator-failed">
-      <EmptyState
-        hue="neutral"
-        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-        title={`Simulators stopped on ${hostLabel}`}
-        fact={`${device} is still booted. Agents' Simulator tools fail until you restart.`}
-        action={
-          <div className="flex w-full flex-col items-center gap-3">
-            {detail === "" ? null : (
-              <CodeWell className="w-full max-w-[320px] text-left">{detail}</CodeWell>
-            )}
-            <div className="flex gap-2">
-              <Button onClick={onRestart}>Restart</Button>
-              <CopyButton
-                text={details}
-                label="Copy details"
-                variant="button"
-                buttonVariant="ghost"
-              />
-            </div>
+    <OutputEmpty
+      testId="simulator-failed"
+      hue="neutral"
+      icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+      title={`Simulators stopped on ${hostLabel}`}
+      fact={`${device} is still booted. Agents' Simulator tools fail until you restart.`}
+      action={
+        <div className="flex w-full flex-col items-center gap-3">
+          {detail === "" ? null : (
+            <CodeWell className="w-full max-w-[320px] text-left">{detail}</CodeWell>
+          )}
+          <div className="flex gap-2">
+            <Button onClick={onRestart}>Restart</Button>
+            <CopyButton
+              text={details}
+              label="Copy details"
+              variant="button"
+              buttonVariant="ghost"
+            />
           </div>
-        }
-      />
-    </Centre>
+        </div>
+      }
+    />
   );
 };

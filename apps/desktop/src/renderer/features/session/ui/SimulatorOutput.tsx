@@ -28,14 +28,6 @@ export const useSimulatorTab = (hostKey: string) => {
   return tabVisible(useHostSimulators(hostKey, capable)?.support ?? null);
 };
 
-/** True while the Simulator is the Output tab on screen (a Subagent's tab takes its place). */
-export const useSimulatorShown = (hostKey: string, sessionId: string, subagentShown: boolean) => {
-  const { shown } = useSimulatorUi(uiKey(hostKey, sessionId));
-  const visible = useSimulatorTab(hostKey);
-
-  return shown && visible && !subagentShown;
-};
-
 export const SimulatorOutputTab = ({
   hostKey,
   sessionId,
