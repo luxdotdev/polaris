@@ -522,14 +522,16 @@
     ]
   },
   "plan": {
-    "hash": "a145f5cfff3b03c6",
+    "hash": "7efbaaaabe92640d",
     "questions": [
       "how do I create a constellation with the MCP?",
-      "can I add and cancel several tasks in one call?",
+      "add and cancel several tasks in one call",
       "which fields define a task and its dependencies?",
       "how do I clear a field when editing a task?",
-      "why does my task ID fail validation?",
-      "how do I declare shared resource capacity for workers?"
+      "why does my task id fail validation",
+      "share a limited resource between workers",
+      "plan start says E-NAVIGATOR-GRAPH",
+      "lead the constellation myself instead of a navigator"
     ]
   },
   "dispatch": {
