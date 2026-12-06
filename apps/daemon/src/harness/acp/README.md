@@ -123,7 +123,7 @@ Through session config options (ACP's current way; the unstable `session/set_mod
 
 A dedicated Harness with `modeOnArgv` uses argv for both permission mode and Model. When either changes, the next Turn stops the old process and reopens the same cursor with `session/resume`, or `session/load` with replay suppressed. The session keeps its MCP entries and its event stream across the restart. A saved cursor requires resume or load support, including on Retry. A committed Stop cancels a pending resume, including a reopen from Dormant. The Daemon closes the connection and ends the Turn as Interrupted without sending the prompt. Effort still uses session config options when offered.
 
-For an Engine Turn, Polaris answers permissions from the committed mode and cancels new requests after a committed Stop. A tighter argv-mode change compares against the mode selected for the process, including during resume. The mode change and its Stop are recorded together. The next Turn reopens the cursor with the tighter argv. Loosening keeps the current process mode until the next Turn.
+For an Engine Turn, Polaris answers permissions from the committed mode and cancels new requests after a committed Stop. During a reopen, any mode change that may be stricter than the running process stops the Turn. The mode change and its Stop are recorded together. A committed Stop cancels a stalled first open as well as a reopen. The next Turn opens with the selected argv. Loosening keeps the current process mode until the next Turn.
 
 ## Commands
 

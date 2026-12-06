@@ -470,7 +470,7 @@ export const openSession = (
 
     let agent = yield* reconnect(
       connect({ permissionMode, model: options.model }, options.resumeCursor),
-      modeOnArgv && options.resumeCursor !== null ? options.delivery : undefined
+      modeOnArgv ? options.delivery : undefined
     );
 
     emit(HarnessEvent.CursorAssigned({ cursor: agent.sessionId }));

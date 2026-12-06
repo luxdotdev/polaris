@@ -64,7 +64,10 @@ const onAgent = (harness: AcpHarness, scenario: Scenario) =>
 
 const onEngine = (
   driver: HarnessDriver,
-  settings: Pick<Parameters<typeof engineLayer>[0], "idleTimeout" | "wrapStore"> = {}
+  settings: Pick<
+    Parameters<typeof engineLayer>[0],
+    "harnessStartTimeout" | "idleTimeout" | "wrapStore"
+  > = {}
 ) =>
   Effect.provide(
     engineLayer({
@@ -318,3 +321,29 @@ test.each(["Dormant reopen", "settings replacement"] as const)(
       )
     )
 );
+
+test("tightening fx during its first session/new ends the Turn Interrupted before the prompt", async () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fake, driver } = yield* onAgent(FX, {
+          newSessionGate: join(tempDir(), "new-session"),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* start(FX, "full-access");
+          yield* waitUntil(() => fake.methods().includes("session/new"));
+          yield* dispatch(setMode("supervised"));
+
+          const model = yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.endedAt != null);
+
+          const record = model.sessions.get(sessionId);
+
+          expect(record?.turns[0]?.status).toBe("interrupted");
+          expect(record?.turns[0]?.interruptRequestedAt).toBeString();
+          expect(record?.session.state).toBe("dormant");
+          expect(fake.methods()).not.toContain("session/prompt");
+        }).pipe(onEngine(driver, { harnessStartTimeout: "1 second" }));
+      })
+    )
+  ));
