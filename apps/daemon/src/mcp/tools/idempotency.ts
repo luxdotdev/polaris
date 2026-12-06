@@ -3,10 +3,12 @@
  * `requestId` makes the id a pure function of the session, tool, key and input, so the
  * store's receipts deduplicate it for good. Without one, an identical call from the same
  * session within `RETRY_WINDOW_MS` of an unrejected one reuses its id: a Harness retry
- * after a timeout lands on the same receipt, while the same note sent later still acts.
+ * after a timeout lands on the same receipt, while the same note sent later still acts. A
+ * Dispatch under such an id acts again once its Tasks' Attempts end (`dispatchIdentity.ts`).
  */
 import { CommandId, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Option, Schema } from "effect";
+import { windowCommandId } from "../../constellation/dispatchIdentity.ts";
 
 export const RETRY_WINDOW_MS = 5 * 60_000;
 
@@ -82,7 +84,7 @@ export const idempotency = (now: () => number = Date.now) => {
     prune(at);
     const key = digest([sessionId, tool, body]);
     const known = recent.get(key);
-    const id = known?.id ?? CommandId.make(`mcp:${crypto.randomUUID()}`);
+    const id = known?.id ?? windowCommandId(crypto.randomUUID());
     recent.set(key, { id, at });
 
     return {
