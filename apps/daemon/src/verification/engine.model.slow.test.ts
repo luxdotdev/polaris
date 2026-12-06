@@ -40,7 +40,7 @@
  * The same properties are specified in `packages/spec/polaris.qnt`.
  */
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -56,6 +56,7 @@ import fc from "fast-check";
 import { Engine } from "../engine/Engine.ts";
 import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "../engine/session.interrupt.ts";
 import { type FakeDriver, fakeRepo, makeFakeDriver, makeFakes } from "../engine/testing.ts";
+import { cancelledReconnectTrace } from "./engine.cancelledReconnect.testing.ts";
 import { checkInvariants } from "./engine.invariants.testing.ts";
 import {
   type AEvent,
@@ -679,6 +680,14 @@ const sharedServerWorld = () =>
   });
 
 describe("Engine, model-based", () => {
+  test("a Stop during ACP reconnect leaves a trace for replay", async () => {
+    const trace = await Effect.runPromise(cancelledReconnectTrace);
+
+    if (TRACE_DIR === undefined) return;
+    mkdirSync(TRACE_DIR, { recursive: true });
+    writeFileSync(join(TRACE_DIR, "engine-cancelled-reconnect.json"), JSON.stringify(trace));
+  }, 10_000);
+
   // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
   posixTest(WINDOWS_SQLITE_BUG)(
     "a forced Stop and the session beside it match the reference model",

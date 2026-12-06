@@ -212,6 +212,8 @@ const INTERRUPTED_ENDS = [
   { report: "HTurnLimited", state: "limited", reason: null },
   // The Harness ended the Turn it was asked to stop.
   { report: "HTurnInterrupted", state: "idle", reason: null },
+  // Stop cancelled a pending reconnect before the Harness could run the Turn.
+  { report: "HStopUnattended", state: "dormant", reason: null },
   // The grace ran out: the Daemon ended it and closes the Harness.
   { report: "HStopExpired", state: "dormant", reason: INTERRUPT_UNCONFIRMED },
   // A forced Stop restarted the server under a Turn that didn't stop.
@@ -230,17 +232,22 @@ const interruptedEndAt = (log: ReadonlyArray<TEvent>, j: number): InterruptedEnd
   while (k < log.length && log[k]!.session === e.session && DROPPED.has(log[k]!.tag)) k++;
   const next = log[k];
 
-  if (next === undefined || next.commandId !== null || next.tag !== "SessionStateChanged")
+  if (
+    next === undefined ||
+    next.session !== e.session ||
+    next.commandId !== null ||
+    next.tag !== "SessionStateChanged"
+  )
     return null;
 
   return (
     INTERRUPTED_ENDS.find(
-      (end) => end.state === next.state && (end.reason === null || end.reason === next.reason)
+      (end) => end.state === next.state && (end.state !== "dormant" || end.reason === next.reason)
     ) ?? null
   );
 };
 
-/** A Turn's end the Harness or a Stop's expiry caused (not a restart's or a Client's). */
+/** A Turn's end the Harness or the Stop reactor caused (not a restart's or a Client's). */
 const harnessEndAt = (log: ReadonlyArray<TEvent>, j: number): boolean =>
   log[j]!.commandId === null &&
   log[j]!.tag === "TurnEnded" &&
@@ -252,6 +259,7 @@ const REACTS = new Set(["SendTurn", "Continue", "Retry", "ArchiveSession"]);
 class Replayer {
   private readonly state = new Map<string, string>();
   private readonly turns = new Map<string, Set<string>>();
+  private readonly stopAsked = new Set<string>();
   private readonly requests = new Map<string, string>();
   private readonly units: Array<Unit> = [];
   private readonly recoveryOf: Map<number, number>;
@@ -285,6 +293,7 @@ class Replayer {
 
     switch (e.tag) {
       case "TurnStarted": {
+        this.stopAsked.delete(s);
         const continued = this.startTurn(s, e.turnId!);
 
         return out(
@@ -295,8 +304,12 @@ class Replayer {
       }
 
       case "TurnEnded":
+        this.stopAsked.delete(s);
+
         return out(`TurnEnded(${q(e.status!)})`);
       case "InterruptRequested":
+        this.stopAsked.add(s);
+
         return out("InterruptRequested");
       case "InterruptUnconfirmed":
         return out("InterruptUnconfirmed");
@@ -541,6 +554,12 @@ class Replayer {
 
     if (closing === null || report === undefined)
       throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
+
+    if (report === "HStopUnattended" && !this.stopAsked.has(s))
+      throw new Error(
+        `seq ${ended.seq}: an unattended Stop in ${s} needs a recorded InterruptRequested`
+      );
+
     // The expiry's `stopHarness` runs once its events are committed.
     this.harness(
       s,
