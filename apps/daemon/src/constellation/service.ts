@@ -38,6 +38,7 @@ import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
+import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
   constellationAgreements,
   loopReadingsHeld,
@@ -493,9 +494,11 @@ const make = Effect.gen(function* () {
 
   const decided = Effect.fn("Constellations.command")(function* (
     binding: ConstellationBinding,
-    commandId: CommandId,
+    callerId: CommandId,
     input: ConstellationCommand
   ) {
+    const graph = (yield* store.model).constellations.get(input.constellationId)?.graph;
+    const commandId = dispatchCommandId(graph, callerId, input);
     const verdict = Predicate.isTagged(input, "Inspect");
 
     // Preparing a verdict merges: nothing that could end its Inspection runs beside it.
