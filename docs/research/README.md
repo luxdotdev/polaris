@@ -20,6 +20,7 @@ Source research behind the Polaris planning map ([ENG-167](https://linear.app/lu
 | [github-review-apis.md](github-review-apis.md) | [ENG-219](https://linear.app/luxdev/issue/ENG-219): GitHub's OAuth device flow and the pull request APIs M2 needs |
 | [review-checkout.md](review-checkout.md) | [ENG-221](https://linear.app/luxdev/issue/ENG-221): how the Daemon fetches, checks out, updates and removes a Review Checkout |
 | [pierre-diffs.md](pierre-diffs.md) | [ENG-218](https://linear.app/luxdev/issue/ENG-218): whether Pierre Diffs can carry M2's Review view |
+| [mcp-review-2026-12.md](mcp-review-2026-12.md) | [ENG-1227](https://linear.app/luxdev/issue/ENG-1227): every MCP tool Polaris serves reviewed against the mcp-design skill, with fix batches |
 
 Additional planning research: [Editor language tooling](editor-language-tooling.md)
 records the 2026-10-02 interview's checkout facts, upstream catalog, and
@@ -38,3 +39,4 @@ The original `research/*` branches remain.
 - [computer-use-spike.md](computer-use-spike.md): agent-desktop under the macOS Daemon: TCC identity, prompts, overlay, headless actions, ScreenCaptureKit cost, Linux status ([ENG-846](https://linear.app/luxdev/issue/ENG-846), 2026-11-09).
 - [remote-agents-oauth.md](remote-agents-oauth.md): Claude's connector and the MCP SDK client through Better Auth's `mcp()` and `cimd()` on the Account Server, tokens bound to the Polaris Gateway; config, gaps and risks ([ENG-1184](https://linear.app/luxdev/issue/ENG-1184), 2026-12-05).
 - [remote-agents-live-check.md](remote-agents-live-check.md): the live rig (Account Server, gateway, relay and a throwaway Daemon behind cloudflared quick tunnels) and the runbook for connecting claude.ai's custom connector ([ENG-1183](https://linear.app/luxdev/issue/ENG-1183), 2026-12-05).
+- [post-quantum-inventory.md](post-quantum-inventory.md): every key agreement, cipher and signature in Polaris with its harvest-now-decrypt-later exposure and a verdict, the TLS and SSH measurements, and the ML-KEM library benchmark behind ADR 0127 ([ENG-1228](https://linear.app/luxdev/issue/ENG-1228), 2026-12-05).
