@@ -207,7 +207,7 @@ const Label = ({
   readonly star: ChartStar;
   readonly segment: Segment | undefined;
   readonly step: number;
-  /** A gate's second line: "gate · waits 5". */
+  /** A gate's or the final Task's second line: "gate · waits 5", "final · ready". */
   readonly note: string | null;
 }) => {
   const tone = segment?.tone ?? "waiting";
@@ -245,12 +245,15 @@ const Label = ({
   );
 };
 
+/** A gate's or the final Task's second line: what it still waits on. */
 const gateNote = (chart: StarChart, states: Lookup, gate: ChartStar) => {
-  if (toneAt(states, gate.id) === "accepted") return "gate · accepted";
+  const kind = gate.final ? "final" : "gate";
+
+  if (toneAt(states, gate.id) === "accepted") return `${kind} · accepted`;
 
   const waits = chart.edges.filter((e) => e.to === gate.id && !doneAt(states, e)).length;
 
-  return waits === 0 ? "gate · ready" : `gate · waits ${waits}`;
+  return waits === 0 ? `${kind} · ready` : `${kind} · waits ${waits}`;
 };
 
 const BandLabels = ({ chart }: { readonly chart: StarChart }) => (
@@ -483,7 +486,7 @@ export const StarChartHero = ({
           star={s}
           segment={states.get(s.id)}
           step={chart.step}
-          note={s.gate ? gateNote(chart, states, s) : null}
+          note={s.gate || s.final ? gateNote(chart, states, s) : null}
         />
       ))}
       <Legend segments={segments} top={chart.height - CHART.bottom + 10} />

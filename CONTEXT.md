@@ -305,6 +305,10 @@ _Avoid_: Ownership, scope
 A Task that waits for several other Tasks to finish (fan-in), such as "tiles merged to main", before the Constellation moves on.
 _Avoid_: Milestone, checkpoint
 
+**Final Task**:
+The one Task a Lead may mark to end its Constellation: it waits on every other Task, including ones added later, and accepting it completes the Constellation. A Constellation has at most one.
+_Avoid_: Last task, finish gate
+
 **Future**:
 Intent for work not yet started. In Constellations v1, a pending Task proposal shows this intent; a mapped unstarted Task projects ready or waiting from its dependencies, without a separate Future state.
 

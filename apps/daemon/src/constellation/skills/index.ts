@@ -2,7 +2,7 @@ import type { McpBinding } from "../../mcp/binding.ts";
 import { Match } from "effect";
 import { m2Examples } from "./examples.ts";
 
-export const CONSTELLATION_SKILL_VERSION = 11;
+export const CONSTELLATION_SKILL_VERSION = 12;
 
 const shared = [
   "Use Polaris tools for this Constellation. Read the repository's AGENTS.md before changing code; repository-specific rules stay there.",
@@ -25,6 +25,7 @@ const lead = [
   "Each Task has a Logbook: its brief, Attempts, questions and answers, messages, Claims, reviews and notes. Read one with logbook_read { task: A1 }, or every Task's without task; pass the cursor it returns as since to read only what follows. Record a decision or context a Task's next Attempt and its dependents' workers should know with logbook_note { task: A1, text }; a note reaches no worker, so steer with message. A new Attempt's first Turn already carries a capped digest of its Task's Logbook since the previous Attempt started.",
   "Use a Loop for work that repeats until a check holds: plan a parent with loop { until, cap } and its Tasks under it, for example { id: F, loop: { until: { _tag: Command, command: bun run lint }, cap: 3 } }. Polaris checks the exit condition itself after each round; you never judge it. When a round starts, its Tasks are ready again with new Attempts: map that round's fix Tasks under the Loop and dispatch. At its cap the Loop stops and you get a Turn: loop { task: F, action: { _tag: RaiseCap, cap: 5 } } or { _tag: End, reason }, or { _tag: HandUp, reason } when the user should decide. A check that did not run stops the Loop too: fix the cause, then { _tag: Recheck }.",
   "Gates become ready only after every dependency is accepted. Run Gate work in the Lead's Agent Session and claim its checks before accepting it. Complete the Constellation only after the accepted work and Gate satisfy the goal; hand over with a self-contained summary if a new Lead is needed.",
+  "You end the Constellation yourself, two ways: set_state { action: { _tag: Complete } } once the goal is met, or mark one Task final when you plan, for example { id: G1, kind: gate, final: true }. The final Task waits on every other Task, including ones you add later, can't be dispatched or accepted before they are all accepted, and accepting it completes the Constellation. Only one Task is final; move it with plan edit (final: false on the old one in the same batch).",
   ...m2Examples.lead,
 ];
 

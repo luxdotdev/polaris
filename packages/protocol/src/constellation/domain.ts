@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import { HarnessKind } from "../harnesses.ts";
 import { HostId, SessionId, Timestamp, TurnId, WorkspaceId } from "../ids.ts";
@@ -323,6 +323,14 @@ export class TaskDefinition extends Schema.Class<TaskDefinition>("TaskDefinition
   loop: optionalNullable(LoopDefinition),
   /** Set on a paired Sweeps review Task and on its workers' Tasks; an Edit never changes it. */
   sweep: optionalNullable(TaskSweep),
+  /**
+   * The final Task (ENG-1226): it waits on every other Task, and accepting it completes the
+   * Constellation. At most one per Constellation; absent in older logs.
+   */
+  final: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false))
+  ),
 }) {}
 
 /**
@@ -342,6 +350,7 @@ export const TaskPatch = Schema.Struct({
   parent: Schema.optionalKey(Schema.NullOr(TaskId)),
   inspect: Schema.optionalKey(Schema.NullOr(TaskInspection)),
   loop: Schema.optionalKey(Schema.NullOr(LoopDefinition)),
+  final: Schema.optionalKey(Schema.Boolean),
 });
 
 export type TaskPatch = typeof TaskPatch.Type;

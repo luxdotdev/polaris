@@ -10,6 +10,7 @@ export interface Node {
   readonly deps: ReadonlyArray<TaskId>;
   readonly group?: string | null;
   readonly canceled?: boolean;
+  readonly final?: boolean;
 }
 
 /** A Task's ancestors, nearest first; stops at a missing parent or a cycle. */
@@ -33,12 +34,27 @@ export const ancestors = <T extends Node>(
   return out;
 };
 
-/** Its own deps, then each ancestor's, without repeats. */
+/** The final Task waits on every other live top-level Task, later ones too (ENG-1226). */
+const finalDeps = <T extends Node>(byId: ReadonlyMap<string, T>, task: T) => {
+  if (task.final !== true) return [];
+  const lineage = new Set(ancestors(byId, task.id).map((t) => t.id));
+
+  return [...byId.values()].flatMap((t) =>
+    (t.parent ?? null) === null && t.canceled !== true && t.final !== true && !lineage.has(t.id)
+      ? [t.id]
+      : []
+  );
+};
+
+/** Its own deps, then each ancestor's, then a final Task's, without repeats. */
 export const effectiveDeps = <T extends Node>(
   byId: ReadonlyMap<string, T>,
   task: T
 ): ReadonlyArray<TaskId> => [
-  ...new Set([task, ...ancestors(byId, task.id)].flatMap((t) => t.deps)),
+  ...new Set([
+    ...[task, ...ancestors(byId, task.id)].flatMap((t) => t.deps),
+    ...finalDeps(byId, task),
+  ]),
 ];
 
 /** The group a Task sits in: its outermost ancestor's, so a subtree never splits across groups. */

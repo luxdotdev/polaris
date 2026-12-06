@@ -61,6 +61,7 @@ interface TaskSpec {
   readonly brief?: string;
   readonly ui?: boolean;
   readonly parent?: string;
+  readonly final?: boolean;
 }
 
 export const task = (spec: TaskSpec) =>
@@ -77,6 +78,7 @@ export const task = (spec: TaskSpec) =>
     parent: spec.parent === undefined ? null : TaskId.make(spec.parent),
     revision: 1,
     canceled: false,
+    final: spec.final ?? false,
   });
 
 const verified = (label: string, item: string, session: SessionId = LEAD) =>
@@ -512,6 +514,7 @@ export const c1Record = (
           group: B,
           parent: null,
           sweep: null,
+          final: false,
         },
         at: ago(2),
       },
