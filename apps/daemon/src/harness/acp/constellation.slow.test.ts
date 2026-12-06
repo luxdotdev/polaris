@@ -2,8 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  Command,
   CommandId,
   Constellation,
+  ConstellationId,
+  ConstellationRejected,
+  ConstellationRelayReceipt,
+  RemoteWorkerAssignment,
   DomainEvent,
   HostId,
   HostResourcesSnapshot,
@@ -17,15 +22,19 @@ import {
   Workspace,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream, Struct } from "effect";
+import { Effect, Exit, Fiber, Latch, Layer, Option, Schema, Scope, Stream, Struct } from "effect";
 import { ConstellationHarness } from "../../constellation/composition/attachments.ts";
 import { constellationServices } from "../../constellation/composition/index.ts";
 import { session as fixtureSession } from "../../constellation/delivery/testing.ts";
 import { ConstellationLiveness } from "../../constellation/liveness.ts";
+import { fxWorkerModeFinding } from "../../constellation/permissionCeiling.ts";
 import { ConstellationOwner } from "../../constellation/runtime.ts";
 import { Constellations } from "../../constellation/service.ts";
 import {
   constellationGitLayer,
+  ConstellationOutbox,
+  RemoteAssignments,
+  TransferStorage,
   RemotePlacements,
   RemoteWorkers,
 } from "../../constellation/transfers/index.ts";
@@ -247,7 +256,11 @@ test("a resumed worker gets its bridge entry again, on a file holding its URL", 
   });
 });
 
-const workerWorld = async (mode: PermissionMode, script: (head: string) => Scenario) => {
+const workerWorld = async (
+  mode: PermissionMode,
+  script: (head: string) => Scenario,
+  acquireWorker: HostResources["Service"]["acquireWorker"] = () => Effect.void
+) => {
   const repo = await makeRepo();
   cleanups.push(async () => {
     removeTempDir(`${repo}.worktrees`);
@@ -300,7 +313,7 @@ const workerWorld = async (mode: PermissionMode, script: (head: string) => Scena
       release: () => Effect.die("unused"),
       setWorkerCap: () => Effect.die("unused"),
       acquire: () => Effect.die("unused"),
-      acquireWorker: () => Effect.void,
+      acquireWorker,
     }),
     pendingReviewCheckoutGit,
     Layer.succeed(EngineConfig)({ idleTimeout: "1 hour", checkpointSweepInterval: null })
@@ -549,6 +562,240 @@ test("Auto Edits refuses fx dispatch and remote placement before a Worker Sessio
       expect(model.constellations.get(CID)?.graph.attempts).toEqual([]);
       expect([...model.sessions.keys()]).toEqual([LEAD]);
       expect(fake.received()).toEqual([]);
+    }).pipe(Effect.provide(layer))
+  );
+}, 15_000);
+
+const leadAutoEdits = Effect.gen(function* () {
+  yield* (yield* Engine).dispatch({
+    commandId: CommandId.make("lead-auto-edits"),
+    command: Command.cases.SetPermissionMode.make({
+      sessionId: LEAD,
+      permissionMode: "auto-edits",
+    }),
+    deviceLabel: "Test",
+  });
+  const model = yield* (yield* EventStore).model;
+
+  expect(model.sessions.get(LEAD)?.session.permissionMode).toBe("auto-edits");
+});
+
+test("fx placement prepared under auto is refused if the Lead changes modes before owner commit", async () => {
+  const { layer, seed, fake, head, repo } = await workerWorld("auto", () => ({}));
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* seed;
+      const placements = yield* RemotePlacements;
+
+      const pending = yield* dispatchFx(HostId.make("worker-host")).pipe(
+        Effect.flip,
+        Effect.forkChild
+      );
+
+      const requests = yield* placements.watch.pipe(
+        Stream.filter((items) => items.length > 0),
+        Stream.runHead
+      );
+
+      const request = Option.getOrThrow(requests)[0]!;
+
+      const attempt = yield* (yield* RemoteWorkers).prepare(
+        request,
+        PreparedWorktree.make({
+          repoPath: repo,
+          worktree: repo,
+          branch: "main",
+          base: head,
+          managed: false,
+          managedBranch: false,
+        })
+      );
+
+      yield* leadAutoEdits;
+      yield* placements.resolve(
+        request.id,
+        RemotePlacementResponse.cases.Prepared.make({
+          attempt: Struct.assign(attempt, { hostId: request.worker.hostId }),
+        })
+      );
+
+      const rejected = yield* Fiber.join(pending);
+
+      expect(rejected.findings[0]).toMatchObject({
+        code: "E-HARNESS-PERMISSIONS",
+        message: "fx has no edits-only mode.",
+      });
+      const model = yield* (yield* EventStore).model;
+
+      expect(model.constellations.get(CID)?.graph.attempts).toEqual([]);
+      expect(fake.methods()).not.toContain("session/prompt");
+    }).pipe(Effect.provide(layer))
+  );
+}, 15_000);
+
+test("an fx Attempt queued for a worker slot refuses its first Turn after the Lead switches to Auto Edits", async () => {
+  const gate = Latch.makeUnsafe(false);
+
+  const { layer, seed, fake } = await workerWorld(
+    "auto",
+    () => ({}),
+    () => gate.await
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* seed;
+      yield* dispatchFx();
+      const initial = yield* (yield* EventStore).model;
+      const worker = initial.constellations.get(CID)!.graph.attempts[0]!.sessionId;
+
+      yield* leadAutoEdits;
+      yield* Latch.open(gate);
+
+      const final = yield* waitFor(
+        (model) => model.sessions.get(worker)?.session.state === "failed",
+        5_000,
+        "fx startup permission refusal"
+      );
+
+      expect(final.sessions.get(worker)?.session.lastError).toContain(
+        "E-HARNESS-PERMISSIONS fx has no edits-only mode."
+      );
+      expect(final.sessions.get(worker)?.session.permissionMode).toBe("auto");
+      expect(final.sessions.get(worker)?.turns).toEqual([]);
+      expect(fake.methods()).not.toContain("session/prompt");
+    }).pipe(Effect.provide(layer))
+  );
+}, 15_000);
+
+test("a running fx Worker retains its dispatched mode and Turn when the Lead switches to Auto Edits", async () => {
+  const { layer, seed, fake } = await workerWorld("auto", () => ({
+    oneSessionPerConnection: true,
+    prompts: [{ steps: [{ waitForCancel: true }] }],
+  }));
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* seed;
+      yield* dispatchFx();
+      yield* waitUntil(() => fake.methods().includes("session/prompt"));
+      const store = yield* EventStore;
+      const initial = yield* store.model;
+      const attempt = initial.constellations.get(CID)!.graph.attempts[0]!;
+
+      yield* leadAutoEdits;
+      const final = yield* store.model;
+      const worker = final.sessions.get(attempt.sessionId)!;
+
+      expect(worker.session.permissionMode).toBe("auto");
+      expect(worker.turns.map((turn) => turn.status)).toEqual(["working"]);
+      expect(final.constellations.get(CID)?.graph.attempts[0]).toEqual(attempt);
+      expect(sent(fake.received(), "fake/spawn")?.argv).toEqual([
+        "acp",
+        "--permission-mode",
+        "auto",
+      ]);
+      expect(fake.methods()).not.toContain("session/cancel");
+    }).pipe(Effect.provide(layer))
+  );
+}, 15_000);
+
+test("a queued remote fx Worker requests owner admission before sending its first Turn", async () => {
+  const gate = Latch.makeUnsafe(false);
+
+  const { layer, seed, fake, repo, head } = await workerWorld(
+    "auto",
+    () => ({}),
+    () => gate.await
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* EventStore;
+      const seedGraph = (yield* store.model).constellations.get(CID)!.graph;
+
+      const graph = Constellation.make(
+        Struct.assign(seedGraph, {
+          id: ConstellationId.make("remote-graph"),
+          hostId: HostId.make("owner-host"),
+          leadSessionId: SessionId.make("remote-lead"),
+        })
+      );
+
+      const attempt = yield* (yield* RemoteWorkers).prepare(
+        RemotePlacementRequest.make({
+          id: "remote-fx",
+          graph,
+          task: task(),
+          worker: WorkerPlacement.cases.New.make({ hostId: HOST, selection: { harness: "fx" } }),
+          sessionId: null,
+          previous: null,
+          baseHead: head,
+          leadPermissionMode: "auto",
+        }),
+        PreparedWorktree.make({
+          repoPath: repo,
+          worktree: repo,
+          branch: "main",
+          base: head,
+          managed: false,
+          managedBranch: false,
+        })
+      );
+
+      yield* (yield* RemoteAssignments).set(
+        RemoteWorkerAssignment.make({
+          graph: Constellation.make(Struct.assign(graph, { attempts: [attempt] })),
+          attemptId: attempt.id,
+          repoPath: repo,
+        })
+      );
+      const storage = yield* TransferStorage;
+
+      expect(yield* storage.packets).toEqual([]);
+      yield* Latch.open(gate);
+
+      const outbox = yield* ConstellationOutbox;
+
+      const packets = yield* outbox.watch.pipe(
+        Stream.filter((items) => items.length > 0),
+        Stream.runHead,
+        Effect.timeout("5 seconds")
+      );
+
+      const { entry } = Option.getOrThrow(packets)[0]!;
+
+      expect(entry.command).toEqual(
+        C.WorkerStartup.make({
+          constellationId: graph.id,
+          attemptId: attempt.id,
+        })
+      );
+      expect(fake.methods()).not.toContain("session/prompt");
+
+      const copy = fxWorkerModeFinding("fx", "auto-edits")!;
+      yield* storage.ack(
+        ConstellationRelayReceipt.cases.Refused.make({
+          id: entry.id,
+          rejection: ConstellationRejected.make({
+            findings: [copy],
+            revision: graph.revision,
+            graph: null,
+          }),
+        })
+      );
+
+      const final = yield* waitFor(
+        (model) => model.sessions.get(attempt.sessionId)?.session.state === "failed",
+        5_000
+      );
+
+      expect(final.sessions.get(attempt.sessionId)?.turns).toEqual([]);
+      expect(final.sessions.get(attempt.sessionId)?.session.lastError).toContain(
+        "fx has no edits-only mode."
+      );
     }).pipe(Effect.provide(layer))
   );
 }, 15_000);

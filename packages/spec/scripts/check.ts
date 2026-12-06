@@ -290,6 +290,12 @@ run("User access safety", [
 
 run("typecheck constellations.qnt", ["typecheck", "constellations.qnt"]);
 
+run("fx Worker permission scenarios", [
+  "test",
+  "constellations.qnt",
+  "--main=constellation_fx_startup",
+]);
+
 run("typecheck constellations_test.qnt", ["typecheck", "constellations_test.qnt"]);
 
 run("typecheck file-edits.qnt", ["typecheck", "file-edits.qnt"]);

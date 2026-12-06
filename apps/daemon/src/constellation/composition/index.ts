@@ -60,6 +60,7 @@ import { ConstellationStatsService } from "../stats/index.ts";
 import { McpTokens } from "../../mcp/tokens.ts";
 import { loadHostInfo } from "../../transport/hostInfo.ts";
 import { constellationTransferPath } from "./startup.ts";
+import { requestRemoteStartup } from "../transfers/startup.ts";
 import { validateRemoteDelivery } from "./remoteDelivery.ts";
 
 export { StartupAbandoned } from "./startupAbandoned.ts";
@@ -147,6 +148,26 @@ const remoteWorkers = Layer.unwrap(
         );
       });
 
+    const startAssigned = (
+      assignment: import("@polaris/protocol").RemoteWorkerAssignment,
+      resume: boolean
+    ) => {
+      const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
+
+      if (attempt === undefined) return Effect.void;
+
+      const start = resume ? startPendingAttempt : startAttempt;
+
+      return start(
+        assignment.graph,
+        attempt,
+        () => currentAssignment(assignment),
+        requestRemoteStartup(assignment.graph, attempt).pipe(
+          Effect.provideService(TransferStorage, storage)
+        )
+      ).pipe(Effect.asVoid);
+    };
+
     return remoteWorkingAttemptsLayer({
       prepare: (request, worktree) =>
         prepareSession(
@@ -172,30 +193,18 @@ const remoteWorkers = Layer.unwrap(
           Effect.mapError(
             (error) =>
               new ConstellationTransferError({
-                code: "E-SESSION",
+                code:
+                  error.findings.find((finding) => finding.code === "E-HARNESS-PERMISSIONS")
+                    ?.code ?? "E-SESSION",
                 message: error.findings.map((f) => f.message).join("; "),
                 fix: error.findings.map((f) => f.fix).join(" "),
                 retryable: false,
               })
           )
         ),
-      start: (assignment) => {
-        const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
-
-        return attempt === undefined
-          ? Effect.void
-          : startAttempt(assignment.graph, attempt, () => currentAssignment(assignment));
-      },
+      start: (assignment) => startAssigned(assignment, false),
       // Existing remote Turns still wait for verified interruption/continued-Turn receipts.
-      resume: (assignment) => {
-        const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
-
-        return attempt === undefined
-          ? Effect.void
-          : startPendingAttempt(assignment.graph, attempt, () =>
-              currentAssignment(assignment)
-            ).pipe(Effect.asVoid);
-      },
+      resume: (assignment) => startAssigned(assignment, true),
       failed: workerFailed,
     });
   })

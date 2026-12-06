@@ -28,6 +28,7 @@ import { ConstellationRuntime, ConstellationOwner } from "../runtime.ts";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { ConstellationWorktrees, transferError } from "../worktrees.ts";
 import { asStored, resolveClaimHead } from "../heads.ts";
+import { decideRemoteStartup } from "./startup.ts";
 import { collectClaimFacts } from "./claimFacts.ts";
 import { RemoteWorkers } from "./assignments.ts";
 import { TransferStorage, decodeReceipt, encodeReceipt } from "./storage.ts";
@@ -261,6 +262,9 @@ export class ConstellationOutbox extends Context.Service<
                 .commit({
                   commandId,
                   decide: (latest) => {
+                    if (Predicate.isTagged(packet.entry.command, "WorkerStartup"))
+                      return decideRemoteStartup(graph, attempt, latest);
+
                     const record = latest.constellations.get(packet.entry.constellationId);
 
                     const decision = decideConstellation(record, packet.entry.command, {
@@ -287,7 +291,10 @@ export class ConstellationOutbox extends Context.Service<
                 .pipe(
                   Effect.flatMap(
                     Effect.fnUntraced(function* (committed) {
-                      if (Predicate.isTagged(committed, "Committed"))
+                      if (
+                        Predicate.isTagged(committed, "Committed") &&
+                        !Predicate.isTagged(packet.entry.command, "WorkerStartup")
+                      )
                         yield* runtime.afterCommit(
                           binding,
                           packet.entry.command,

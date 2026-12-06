@@ -25,7 +25,7 @@ import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { constellationRoleFinding, finding, refusal } from "../decision.ts";
-import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
+import { exceedsCeiling, fxWorkerModeFinding, workerMode } from "../permissionCeiling.ts";
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
@@ -49,16 +49,9 @@ const withinCeiling = (
 ) => {
   const record = model.constellations.get(input.graph.id);
 
-  if (ceiling === "auto-edits" && harness === "fx")
-    return Effect.fail(
-      refusal(record, [
-        finding(
-          "E-HARNESS-PERMISSIONS",
-          "fx has no edits-only mode.",
-          "Set the Lead to supervised, auto or full access to dispatch fx workers."
-        ),
-      ])
-    );
+  const unsupported = fxWorkerModeFinding(harness, ceiling);
+
+  if (unsupported !== null) return Effect.fail(refusal(record, [unsupported]));
 
   return existing === undefined ||
     ceiling === null ||
@@ -272,6 +265,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     by: input.graph.leadSessionId,
     sessionId,
     hostId,
+    workerHarness: session.harness,
     worktree: input.worktree.worktree,
     branch: input.worktree.branch,
     base: input.worktree.base,

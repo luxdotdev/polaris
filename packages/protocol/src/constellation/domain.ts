@@ -489,6 +489,8 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   worktree: Schema.NonEmptyString,
   branch: Schema.NonEmptyString,
   base: Schema.NonEmptyString,
+  /** The prepared Session's Harness, including for placements on another Host. */
+  workerHarness: Schema.optionalKey(HarnessKind),
   /** The Round of its Task's Loop this Attempt runs in; null outside a Loop. */
   round: optionalNullable(RoundNumber),
   /** Deferred setup policy, used before the durable first-Turn receipt. */

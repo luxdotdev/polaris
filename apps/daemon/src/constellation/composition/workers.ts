@@ -4,6 +4,8 @@ import {
   DomainEvent,
   type Attempt,
   type Constellation,
+  type ConstellationFinding,
+  type HarnessKind,
   type ResourceError,
   type ConstellationTransferError,
 } from "@polaris/protocol";
@@ -26,6 +28,8 @@ import { mergeFirst, reviewFeedback } from "./feedback.ts";
 import { StartupAbandoned } from "./startupAbandoned.ts";
 import { ConstellationHarness } from "./attachments.ts";
 import { sessionRestartNote } from "../restartNote.ts";
+import { refusal } from "../decision.ts";
+import { fxWorkerModeFinding } from "../permissionCeiling.ts";
 import { setupInterrupted } from "../../engine/session.setup.ts";
 
 export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
@@ -35,6 +39,60 @@ export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
   graph.attempts.some((a) => a.id === attempt.id && a.state === "working");
 
 type StartupGuard = (model: ReadModel) => Effect.Effect<boolean>;
+
+type RemoteAdmission = Effect.Effect<
+  void,
+  import("@polaris/protocol").ConstellationRejected | ConstellationTransferError
+>;
+
+const refuseStartup = Effect.fnUntraced(function* (
+  attempt: Attempt,
+  findings: ReadonlyArray<ConstellationFinding>
+) {
+  const error = new ServiceError({
+    service: "Constellation",
+    message: findings
+      .map((finding) => `${finding.code} ${finding.message} ${finding.fix}`)
+      .join(" "),
+  });
+
+  yield* recordStartupFailure(attempt, error);
+
+  return yield* error;
+});
+
+const checkRemoteStartupMode = Effect.fnUntraced(function* (
+  harness: HarnessKind,
+  attempt: Attempt,
+  admitRemote: RemoteAdmission | undefined
+) {
+  if (harness === "fx" && admitRemote !== undefined)
+    yield* admitRemote.pipe(
+      Effect.catchTags({
+        ConstellationRejected: (error) =>
+          error.findings.some((f) => f.code === "E-STARTUP")
+            ? recordAbandonedStartup(attempt).pipe(
+                Effect.andThen(Effect.fail(new StartupAbandoned({ attemptId: attempt.id })))
+              )
+            : refuseStartup(attempt, error.findings),
+        ConstellationTransferError: (error) =>
+          Effect.fail(new ServiceError({ service: "Constellation", message: error.message })),
+      })
+    );
+});
+
+const checkLocalStartupMode = (graph: Constellation, harness: HarnessKind, current: ReadModel) => {
+  const local = current.constellations.get(graph.id);
+
+  const leadMode =
+    local === undefined
+      ? undefined
+      : current.sessions.get(local.graph.leadSessionId)?.session.permissionMode;
+
+  const unsupported = fxWorkerModeFinding(harness, leadMode);
+
+  return unsupported === null ? Effect.void : Effect.fail(refusal(local, [unsupported]));
+};
 
 const startupAllowed = (graph: Constellation, attempt: Attempt, model: ReadModel) => {
   const local = model.constellations.get(graph.id);
@@ -99,7 +157,8 @@ const rerunInterruptedSetup = Effect.fnUntraced(function* (graph: Constellation,
 const start = Effect.fn("Constellation.startAttempt")(function* (
   graph: Constellation,
   attempt: Attempt,
-  guard: StartupGuard = () => Effect.succeed(true)
+  guard: StartupGuard = () => Effect.succeed(true),
+  admitRemote?: RemoteAdmission
 ) {
   const store = yield* EventStore;
   const effects = yield* ConstellationSessionEffects;
@@ -179,6 +238,8 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
     .join("\n\n");
 
   while (true) {
+    yield* checkRemoteStartupMode(session.harness, attempt, admitRemote);
+
     const done = yield* Effect.scoped(
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -201,6 +262,8 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                       commandId: CommandId.make(`${attempt.id}:start`),
                       reason: "Worker startup is no longer eligible",
                     });
+
+                  yield* checkLocalStartupMode(graph, record.session.harness, current);
 
                   const decision = decideSession(record, {
                     type: "turn.send",
@@ -231,7 +294,10 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
               Effect.catchTag("CommandRejected", (error) =>
                 Effect.succeed(error.reason === "Worker startup is queued" ? null : false)
               ),
-              Effect.orDie
+              Effect.catchTag("ServiceError", Effect.die),
+              Effect.catchTag("ConstellationRejected", (error) =>
+                refuseStartup(attempt, error.findings)
+              )
             );
 
           if (result === null) {
@@ -264,13 +330,18 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
   }
 });
 
-export const startAttempt = (graph: Constellation, attempt: Attempt, guard?: StartupGuard) =>
+export const startAttempt = (
+  graph: Constellation,
+  attempt: Attempt,
+  guard?: StartupGuard,
+  admitRemote?: RemoteAdmission
+) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     yield* withWorkerAdmission(
       store,
       attempt.sessionId,
-      withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard))
+      withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard, admitRemote))
     );
   });
 
@@ -299,7 +370,8 @@ export const resumeAttempt = Effect.fn("Constellation.resumeAttempt")(function* 
 export const startPendingAttempt = Effect.fn("Constellation.startPendingAttempt")(function* (
   graph: Constellation,
   attempt: Attempt,
-  guard: StartupGuard = () => Effect.succeed(true)
+  guard: StartupGuard = () => Effect.succeed(true),
+  admitRemote?: RemoteAdmission
 ) {
   const store = yield* EventStore;
 
@@ -311,7 +383,7 @@ export const startPendingAttempt = Effect.fn("Constellation.startPendingAttempt"
   if (!startupAllowed(graph, attempt, yield* store.model) || !(yield* guard(yield* store.model)))
     return false;
 
-  yield* startAttempt(graph, attempt, guard);
+  yield* startAttempt(graph, attempt, guard, admitRemote);
 
   return true;
 });

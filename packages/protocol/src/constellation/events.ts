@@ -366,6 +366,7 @@ export class ConstellationOutboxEntry extends Schema.Class<ConstellationOutboxEn
   command: Schema.Union([
     ConstellationCommand.cases.WorkerBlock,
     ConstellationCommand.cases.WorkerClaim,
+    ConstellationCommand.cases.WorkerStartup,
     ConstellationCommand.cases.WorkerAsk,
     ConstellationCommand.cases.WorkerProgress,
     ConstellationCommand.cases.WorkerPropose,

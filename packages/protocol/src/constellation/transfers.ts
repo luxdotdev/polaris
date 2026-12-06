@@ -144,7 +144,7 @@ export const ConstellationAssignmentList = Rpc.make("constellation.assignment.li
 });
 
 export const ConstellationOutboxWatch = Rpc.make("constellation.outbox.watch", {
-  payload: {},
+  payload: { workerStartup: Schema.optionalKey(Schema.Boolean) },
   success: Schema.Array(ConstellationOutboxPacket),
   error,
   stream: true,

@@ -27,6 +27,7 @@ import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
 import { IDLE_NEXT } from "./nextStep.ts";
 import { constellationRoleFinding, finding, refusal } from "./decision.ts";
+import { checkPlacedWorkerModes } from "./permissionCeiling.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
@@ -482,6 +483,8 @@ const make = Effect.gen(function* () {
 
               if (unsupported !== null) return yield* refusal(record, [unsupported]);
             }
+
+            yield* checkPlacedWorkerModes(record, model, hostId, prepared.attempts);
 
             // A verdict's Accept stands on the Claim's own receipts, as a Lead's Accept does.
             const claimReceipts =

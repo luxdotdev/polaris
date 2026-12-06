@@ -72,6 +72,11 @@ Worker preparation requires Worker support. Plan start (including Navigator
 starts) and Lead handover require Lead support. fx supports the Worker role.
 Local dispatch and remote placement refuse fx under an Auto Edits Lead before
 preparing a Session, including when reusing a supervised fx Session.
+The owner checks the current Lead mode again when committing a placement and
+when admitting its first Turn. A remote fx Worker requests that first-Turn
+decision through the durable outbox after it has a slot and is ready to start.
+The owner orders admission against Lead mode changes in the event store.
+The Worker's chosen mode stays fixed when the Lead changes modes after admission.
 Standalone fx Sessions receive the shared Polaris tools.
 
 Worker preparation validates inherited Claude `auto` permissions against the

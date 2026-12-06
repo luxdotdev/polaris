@@ -177,7 +177,7 @@ export class ConstellationRelay extends Context.Service<
       ) {
         connected.set(connection.key, session);
         yield* signal;
-        yield* session.client["constellation.outbox.watch"]({}).pipe(
+        yield* session.client["constellation.outbox.watch"]({ workerStartup: true }).pipe(
           Stream.runForEach((values) =>
             Effect.gen(function* () {
               for (const [id, pending] of packets)
