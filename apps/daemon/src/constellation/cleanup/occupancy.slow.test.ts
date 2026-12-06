@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -239,8 +239,11 @@ test("a worktree whose worker session has a running Turn (Session State working)
   expect(existsSync(tree)).toBe(true);
 });
 
-/** Runs the production cleanup with an occupancy whose second read (after git's first look) acts. */
-const withSecondRead = (second: () => string | null) =>
+/**
+ * Runs the production cleanup with an occupancy whose `nth` read acts: the second follows git's
+ * first look, the third git's re-check.
+ */
+const withRead = (nth: number, act: () => string | null) =>
   run(
     Effect.gen(function* () {
       yield* seed("idle");
@@ -249,7 +252,7 @@ const withSecondRead = (second: () => string | null) =>
 
       const occupancy = Effect.sync((): Occupancy => ({
         hostId: HOST,
-        occupied: () => (++reads === 2 ? second() : null),
+        occupied: () => (++reads === nth ? act() : null),
       }));
 
       const graph = completed();
@@ -266,14 +269,14 @@ const withSecondRead = (second: () => string | null) =>
   );
 
 test("a Turn that starts after the first check keeps the worktree", async () => {
-  const results = await withSecondRead(() => "Its worker session has a running Turn");
+  const results = await withRead(2, () => "Its worker session has a running Turn");
 
   expect(reasons(results)).toEqual(["Its worker session has a running Turn"]);
   expect(existsSync(tree)).toBe(true);
 });
 
 test("a HEAD that advances to an unmerged commit after the first check keeps the worktree", async () => {
-  const results = await withSecondRead(() => {
+  const results = await withRead(2, () => {
     writeFileSync(join(tree, "late.txt"), "late");
     git(tree, "add", ".");
     git(tree, "commit", "-q", "-m", "late");
@@ -291,8 +294,34 @@ test("a removal git refuses is kept with git's reason", async () => {
   writeFileSync(join(tree, "cache", "blob"), "x");
   chmodSync(join(tree, "cache"), 0o555);
 
-  const results = await withSecondRead(() => null);
+  const results = await withRead(2, () => null);
 
   expect(results[0]?.reason).toStartWith("The removal failed:");
   expect(existsSync(join(tree, "cache", "blob"))).toBe(true);
+});
+
+test("a Turn that starts after git's re-check keeps the worktree (V-6)", async () => {
+  const results = await withRead(3, () => "Its worker session has a running Turn");
+
+  expect(reasons(results)).toEqual(["Its worker session has a running Turn"]);
+  expect(existsSync(tree)).toBe(true);
+});
+
+test("a symlink swapped in after git's re-check never retargets removal (V-2)", async () => {
+  // A clean, merged worktree of another Task, registered beside the candidate.
+  const victim = workerTree(lead, join(dir, "trees", "0-victim"), "polaris/victim", true);
+  const moved = join(dir, "trees", "A-moved");
+
+  const results = await withRead(3, () => {
+    renameSync(tree, moved);
+    symlinkSync(victim, tree);
+
+    return null;
+  });
+
+  expect(results[0]?.reason).toBe(
+    "The removal failed: the worktree path now passes through a symlink"
+  );
+  expect(existsSync(join(victim, "polaris-victim.txt"))).toBe(true);
+  expect(existsSync(join(moved, "polaris-A.txt"))).toBe(true);
 });

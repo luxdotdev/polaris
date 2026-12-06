@@ -226,6 +226,48 @@ export const removeWorktree = async (options: {
   return { branchDeleted: await deleteIfMerged(mainPath, removedBranch) };
 };
 
+const realOrNull = (path: string): string | null => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Removes exactly the registry entry already checked (V-2): matched by git's own path string,
+ * branch and HEAD; the path and every alias must resolve to it with no symlink on the way.
+ * git is given the registry string, so it selects that entry and validates it points back.
+ */
+export const removeRegisteredWorktree = async (options: {
+  readonly repoPath: string;
+  /** The path exactly as `git worktree list` printed it. */
+  readonly path: string;
+  readonly branch: string;
+  readonly head: string;
+  /** Recorded paths (placement, Attempt) that must still resolve to `path`. */
+  readonly aliases: ReadonlyArray<string>;
+}): Promise<void> => {
+  const worktrees = await listWorktrees(options.repoPath);
+  const entry = worktrees.find((w) => w.path === options.path);
+  const mainPath = worktrees.find((w) => w.isMain)?.path ?? options.repoPath;
+
+  if (entry === undefined || entry.isMain || entry.lockReason !== undefined)
+    throw new Error("the checked worktree is no longer registered as it was");
+
+  if (entry.branch !== options.branch || entry.head !== options.head)
+    throw new Error("the registered worktree's branch or HEAD changed");
+
+  // realpath equal to git's own (already real) path: no component of it is a symlink.
+  if (realOrNull(entry.path) !== entry.path)
+    throw new Error("the worktree path now passes through a symlink");
+
+  if (options.aliases.some((alias) => realOrNull(alias) !== entry.path))
+    throw new Error("a recorded path no longer resolves to the checked worktree");
+
+  await gitText(mainPath, ["worktree", "remove", entry.path]);
+};
+
 const commonDir = (repoPath: string): Promise<string> =>
   gitText(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 

@@ -11,7 +11,7 @@ import { Context, Effect, Layer, Schema, Semaphore } from "effect";
 import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
 import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
-import { listWorktrees, removeWorktree, samePath } from "../git/WorktreeTracker.ts";
+import { listWorktrees, removeRegisteredWorktree, samePath } from "../git/WorktreeTracker.ts";
 import { mergeClaim, type MergeOutcome } from "./merge.ts";
 import { leadCheckout } from "./leadCheckout.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./cleanup/inspect.ts";
@@ -194,8 +194,10 @@ export class ConstellationWorktrees extends Context.Service<
 
               const calculated = yield* gitOperation(() => calculate(request));
 
+              // A removed placement's record ends with it: a new one starts its own (V-9).
               const previous = (yield* storage.placements).find(
                 (p) =>
+                  !p.removed &&
                   samePath(p.prepared.worktree, calculated.worktree) &&
                   p.prepared.branch === calculated.branch
               );
@@ -363,12 +365,18 @@ const cleanOne = Effect.fnUntraced(function* (
 
   if (again !== null) return kept(candidate, again);
 
+  // V-6: the last model read, after git's re-check and right before removal.
+  const last = (yield* occupancy).occupied(candidate.prepared.worktree);
+
+  if (last !== null) return kept(candidate, last);
+
   return yield* gitOperation(() =>
-    removeWorktree({
+    removeRegisteredWorktree({
       repoPath: candidate.prepared.repoPath,
       path: first.entry.path,
-      branch: first.entry.branch,
-      deleteBranchIfMerged: false,
+      branch: candidate.prepared.branch,
+      head: first.head,
+      aliases: [candidate.prepared.worktree, candidate.attempt.worktree],
     })
   ).pipe(
     Effect.as<CleanupResult>({

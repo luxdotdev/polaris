@@ -9,6 +9,7 @@ import { finalTask } from "../final.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { leadRef, ownLeadPath } from "../leadCheckout.ts";
 import { accepted } from "../projections.ts";
+import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
 
 /** Archived, a Gate accepted, or the final Task accepted (ENG-1250): worktrees may then go. */
@@ -46,9 +47,7 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
   for (const placement of yield* storage.placements) {
     if (placement.removed) continue;
 
-    const attempt = graph.attempts.findLast((a) =>
-      samePath(a.worktree, placement.prepared.worktree)
-    );
+    const attempt = graph.attempts.findLast((a) => placedFor(placement, graph.id, a));
 
     if (
       attempt !== undefined &&
