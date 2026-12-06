@@ -1,6 +1,6 @@
 /**
  * The Suggested Reply in the empty prompt, where the placeholder would be (DESIGN.md,
- * "Suggested Replies in the composer"): ghost text, then a `⇥ Tab` keycap that accepts it.
+ * "Suggested Replies in the composer"): the whole reply as ghost text, then a `⇥ Tab` keycap.
  */
 import { Kbd } from "@polaris/ui";
 import type { OfferedReply } from "../model/suggestion.ts";
@@ -17,16 +17,16 @@ export const SuggestedReplyGhost = ({
 }) => (
   <div
     data-testid="suggested-reply"
-    className="text-body pointer-events-none absolute inset-x-0 top-0 flex min-w-0 items-center gap-1.5 select-none"
+    className="text-body pointer-events-none min-w-0 break-words whitespace-pre-wrap select-none [grid-area:1/1]"
   >
-    <span aria-hidden="true" className="text-text-subtle min-w-0 truncate">
-      {reply.text.replaceAll(/\s+/g, " ")}
+    <span aria-hidden="true" className="text-text-subtle">
+      {reply.text}
     </span>
     <button
       type="button"
       aria-label="Use suggested reply"
       data-testid="suggested-reply-accept"
-      className="focus-visible:ring-starlight pointer-events-auto shrink-0 cursor-default rounded-[4px] outline-none focus-visible:ring-2"
+      className="focus-visible:ring-starlight pointer-events-auto ml-1.5 inline-flex cursor-default rounded-[4px] align-middle outline-none focus-visible:ring-2"
       // The prompt keeps focus, so the caret lands after the inserted text.
       onMouseDown={(event) => event.preventDefault()}
       onClick={onAccept}

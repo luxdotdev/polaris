@@ -376,7 +376,7 @@ export default function PromptEditor(props: PromptEditorProps) {
   );
 
   return (
-    <div className={cn("relative min-w-0", props.disabled && "opacity-(--opacity-dimmed)")}>
+    <div className={cn("relative grid min-w-0", props.disabled && "opacity-(--opacity-dimmed)")}>
       <div
         ref={root}
         role="textbox"
@@ -391,7 +391,7 @@ export default function PromptEditor(props: PromptEditorProps) {
         data-slot="prompt"
         onFocus={props.onFocus}
         className={cn(
-          "text-body text-text-default composer-prompt max-h-60 min-h-(--text-body--line-height) w-full min-w-0 overflow-y-auto break-words whitespace-pre-wrap outline-none",
+          "text-body text-text-default composer-prompt max-h-60 [grid-area:1/1] min-h-(--text-body--line-height) w-full min-w-0 overflow-y-auto break-words whitespace-pre-wrap outline-none",
           props.mono === true && "font-mono"
         )}
         data-shell={props.mono === true ? "" : undefined}
