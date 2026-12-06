@@ -2,14 +2,20 @@
 import { setDataOutputShown } from "../data/output/state.ts";
 import { setAsideShown } from "../session/aside/state.ts";
 import { leaveBrowser } from "../session/output/browser.ts";
+import { leaveSimulator } from "../session/output/simulator.ts";
 import { showSubagent, uiKey } from "../session/state.ts";
+import { setTracesOutputShown } from "../traces/output/state.ts";
 import { type LeadTab, leadKey, patchLeadUi } from "./state.ts";
 
-/** Puts a Lead's Output on `tab`, closing a subagent, the browser, Data or the Aside over it. */
+/** Puts a Lead's Output on `tab`, closing whichever other tab was over it. */
 export const showLeadTab = (hostKey: string, sessionId: string, tab: LeadTab) => {
-  showSubagent(uiKey(hostKey, sessionId), null);
+  const key = uiKey(hostKey, sessionId);
+
+  showSubagent(key, null);
   leaveBrowser(hostKey, sessionId);
-  setDataOutputShown(uiKey(hostKey, sessionId), false);
-  setAsideShown(uiKey(hostKey, sessionId), false);
+  leaveSimulator(hostKey, sessionId);
+  setDataOutputShown(key, false);
+  setTracesOutputShown(key, false);
+  setAsideShown(key, false);
   patchLeadUi(leadKey(hostKey, sessionId), () => ({ tab }));
 };

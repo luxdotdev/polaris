@@ -455,9 +455,19 @@ const Changes = ({
     </>
   );
 
+/** A Lead's own tabs, before Changes, and the pane its chosen one shows. */
+export interface OutputLead {
+  /** `front`: nothing else (a subagent, Browser, Simulator, Data, Traces, Aside) is shown. */
+  readonly tabs: (front: boolean) => ReactNode;
+  /** The chosen Lead tab's pane, or null while the Lead is on Changes. */
+  readonly pane: ReactNode | null;
+  /** Actions in the header while the Lead's pane shows. */
+  readonly actions: ReactNode;
+  readonly onChanges: () => void;
+}
+
 export interface SessionOutputProps extends SessionViewProps {
-  /** Tabs in place of the lone Changes label (a Lead's Constellation tab). */
-  readonly tabs?: ReactNode;
+  readonly lead?: OutputLead;
 }
 
 /** Output's Data tab, after Changes: only while the Turn shown touched data. */
@@ -610,7 +620,16 @@ const toolPane = ({
   ) : null;
 };
 
-export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) => {
+/** Once no other tab covers them: the Aside, else a Lead's chosen pane, else Changes. */
+const useFrontTab = (key: string, front: boolean, lead: OutputLead | undefined) => {
+  const aside = useAsideOn(key, front);
+  const leadFront = front && !aside;
+  const leadPane = leadFront ? (lead?.pane ?? null) : null;
+
+  return { aside, leadFront, leadPane, onChanges: leadFront && leadPane === null };
+};
+
+export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) => {
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
   const ui = useSessionUi(key);
@@ -638,8 +657,7 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
   const tracesTab = useTracesTab(hostKey, sessionId, key, current, free && !data);
   const picked = pickedPane(hostKey, sessionId, dataTab.shown, tracesTab.shown);
   const front = picked === null && free;
-  const aside = useAsideOn(key, front);
-  const onChanges = front && !aside;
+  const { aside, leadFront, leadPane, onChanges } = useFrontTab(key, front, lead);
 
   const session = model.session;
   const cwd = session?.cwd ?? null;
@@ -667,6 +685,7 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
   const changes = () => {
     leaveOthers();
     setAsideShown(key, false);
+    lead?.onChanges();
   };
 
   const fold = (path: string) => {
@@ -684,7 +703,7 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
   const place = placeOf(hostKey, session, isWindowsHost(host));
   const tool = toolPane({ hostKey, sessionId, session, harness, browser, simulator });
   const asidePane = aside ? <AsideOutput hostKey={hostKey} sessionId={sessionId} /> : null;
-  const shownPane = tool ?? picked ?? asidePane;
+  const shownPane = tool ?? picked ?? asidePane ?? leadPane;
 
   return (
     <EditorPlaceProvider value={place}>
@@ -694,11 +713,10 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
         data-testid="session-output"
       >
         <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b px-3">
-          {tabs ?? (
-            <OutputTab id="changes" on={onChanges} onClick={changes}>
-              Changes
-            </OutputTab>
-          )}
+          {lead?.tabs(leadFront)}
+          <OutputTab id="changes" on={onChanges} onClick={changes}>
+            Changes
+          </OutputTab>
           <DataOutputTab
             uiKey={key}
             on={data}
@@ -733,6 +751,7 @@ export const SessionOutput = ({ hostKey, sessionId, tabs }: SessionOutputProps) 
             <SubagentTab shown={subagent} harness={harness} onClose={close} />
           )}
           <span className="flex-1" />
+          {leadPane === null ? null : lead?.actions}
           {onChanges ? (
             <DiffSummary
               groups={groups}
