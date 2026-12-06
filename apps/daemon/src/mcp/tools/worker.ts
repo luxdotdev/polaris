@@ -1,15 +1,82 @@
 import {
   ConstellationCommand,
+  ConstellationQuestion,
+  ConstellationResult,
   TaskId,
-  type ConstellationResult,
   type ConstellationRejected,
+  type LogbookPage,
 } from "@polaris/protocol";
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect, Option, Predicate, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
-import { ClaimInput, claimOf, nestedClaim } from "./claimInput.ts";
-import type { toolFactory, BoundTool } from "./shared.ts";
+import { type ClaimContext, ClaimInput, claimOf, claimSummary, nestedClaim } from "./claimInput.ts";
+import { Summary, type toolFactory, type BoundTool } from "./shared.ts";
 
 const C = ConstellationCommand.cases;
+
+/** What the worker tools read beyond the command they submit. */
+export interface WorkerContext extends Omit<ClaimContext, "attempt"> {
+  readonly attempt: ClaimContext["attempt"];
+  /** Its own Task's Logbook, where every question it asked is listed. */
+  readonly logbook: (taskId: TaskId) => Effect.Effect<LogbookPage, ConstellationRejected>;
+}
+
+/** `ask`'s input: the server mints the id (M11). */
+const AskInput = Schema.Struct({
+  text: Schema.NonEmptyString.annotate({ description: "The question, answerable on its own." }),
+  to: Schema.optionalKey(
+    Schema.Literals(["lead", "user"]).annotate({
+      description: "lead (default) or user; only the user grants approvals.",
+    })
+  ),
+  blocking: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "true when you can do nothing more until it is answered. Default false.",
+    })
+  ),
+});
+
+const QUESTION_ID = /^q(\d+)$/;
+
+/** The next free `q<n>` among the ids this Attempt's questions already use. */
+export const nextQuestionId = (used: ReadonlyArray<string>) =>
+  `q${
+    Math.max(
+      0,
+      ...used.flatMap((id) => {
+        const n = QUESTION_ID.exec(id)?.[1];
+
+        return n === undefined ? [] : [Number(n)];
+      })
+    ) + 1
+  }`;
+
+/** The question ids this Attempt used: in its Logbook, its open questions and its Claim. */
+const usedQuestionIds = (bound: Extract<McpBinding, { _tag: "Worker" }>, ctx: WorkerContext) =>
+  Effect.gen(function* () {
+    const attempt = yield* ctx.attempt;
+    const page = yield* ctx.logbook(attempt.taskId).pipe(Effect.option);
+
+    const logged = Option.isSome(page)
+      ? page.value.entries.flatMap((e) =>
+          Predicate.isTagged(e, "Question") && e.attemptId === bound.attemptId
+            ? [e.question.id]
+            : []
+        )
+      : [];
+
+    return [...logged, ...(attempt.claim?.questions.map((q) => q.id) ?? [])];
+  });
+
+const withSummary = (result: ConstellationResult, summary: string) =>
+  new ConstellationResult({
+    summary,
+    next: result.next,
+    revision: result.revision,
+    sequence: result.sequence,
+    constellation: result.constellation,
+    projections: result.projections,
+    proposals: result.proposals,
+  });
 
 /** `waiting_on`: what the worker waits on and about how long; `waiting.ts` caps it at 60 minutes. */
 const WaitingOnInput = Schema.Struct({
@@ -24,7 +91,8 @@ export const workerTools = (
     command: ConstellationCommand
   ) => Effect.Effect<ConstellationResult, ConstellationRejected>,
   status: BoundTool,
-  logbook: ReadonlyArray<BoundTool>
+  logbook: ReadonlyArray<BoundTool>,
+  ctx: WorkerContext
 ): ReadonlyArray<BoundTool> => [
   define(
     "block",
@@ -40,7 +108,11 @@ export const workerTools = (
       ),
     {
       mutates: true,
-      summary: "Attempt blocked; the Lead will hear why.",
+      summary: new Summary((input) =>
+        input.on.length === 0
+          ? "Attempt blocked on the Lead; the Lead will hear why."
+          : `Attempt blocked on ${input.on.join(", ")}; the Lead will hear why.`
+      ),
       next: "End this Turn. Acceptance or a Lead message resumes the Attempt.",
     }
   ),
@@ -62,7 +134,11 @@ export const workerTools = (
       ),
     {
       mutates: true,
-      summary: "Progress recorded.",
+      summary: new Summary((input) =>
+        input.completed === null || input.total === null
+          ? "Progress recorded."
+          : `Progress recorded: ${input.completed}/${input.total}.`
+      ),
       next: "Continue the assignment; report the next useful milestone.",
     }
   ),
@@ -94,44 +170,58 @@ export const workerTools = (
   ),
   define(
     "ask",
-    "Ask the Lead or user a question. Only the user grants approvals.",
-    Schema.Struct({ question: C.WorkerAsk.fields.question }),
+    "Ask the Lead or the user a question; Polaris gives it an id and returns it. blocking: true says you can do nothing more until it is answered. Only the user grants approvals. Continue unblocked work; the answer arrives as a Turn.",
+    AskInput,
     (input) =>
-      submit(
-        C.WorkerAsk.make({
-          ...input,
-          constellationId: bound.constellationId,
-          attemptId: bound.attemptId,
-        })
-      ),
+      Effect.gen(function* () {
+        const question = new ConstellationQuestion({
+          id: nextQuestionId(yield* usedQuestionIds(bound, ctx)),
+          to: input.to ?? "lead",
+          text: input.text,
+          blocking: input.blocking ?? false,
+        });
+
+        const result = yield* submit(
+          C.WorkerAsk.make({
+            question,
+            constellationId: bound.constellationId,
+            attemptId: bound.attemptId,
+          })
+        );
+
+        return withSummary(
+          result,
+          `Question ${question.id} recorded for the ${question.to === "lead" ? "Lead" : "user"}${question.blocking ? " (blocking)" : ""}.`
+        );
+      }),
     {
       mutates: true,
-      summary: "Question recorded.",
       next: "Continue unblocked work; the answer arrives through Polaris.",
     }
   ),
   define(
     "claim",
-    "Submit your Attempt's report for review: branch, head (the full SHA or an unambiguous prefix; an ambiguous one is refused naming its commits), commits, receipts, notDone, followups, questions, outsideArea, decisions and summary, all at the top level. A receipt is { label, hostId, sessionId, turnId, itemId } for a command the Daemon recorded, or { label, text } for one you report. In review, a clean changed branch head can be claimed again on the same Attempt; it supersedes the earlier Claim and requires fresh review. Identical still-open questions may be repeated with the same id, recipient, text and blocking value; answered or changed questions need a new id.",
+    "Submit your Attempt's report for review. Give head (the full SHA or an unambiguous prefix), receipts and summary; branch and commits are filled in from your Attempt, and notDone, followups, questions, outsideArea and decisions default to []. A receipt is { label, command } for a command you ran in this session (its newest finished run is the proof, and must have exited 0), or { label, text } for one you report. In review, a clean changed head can be claimed again on the same Attempt; it supersedes the earlier Claim and needs a fresh review.",
     ClaimInput,
     (input) =>
-      submit(
-        C.WorkerClaim.make({
-          claim: claimOf(input),
-          constellationId: bound.constellationId,
-          attemptId: bound.attemptId,
-        })
+      Effect.flatMap(claimOf(input, ctx), (claim) =>
+        submit(
+          C.WorkerClaim.make({
+            claim,
+            constellationId: bound.constellationId,
+            attemptId: bound.attemptId,
+          })
+        ).pipe(Effect.map((result) => withSummary(result, claimSummary(claim))))
       ),
     {
       mutates: true,
       misuse: nestedClaim,
-      summary: "Claim recorded for review.",
       next: "Await the Lead’s review; a send-back creates a new Attempt.",
     }
   ),
   define(
     "propose",
-    "Propose a new Task for the Lead to accept or decline.",
+    "Propose a new Task for the Lead to accept or decline. task is { id, title, kind: task|gate, brief, deps? }; pick an id not in status.",
     Schema.Struct({ task: C.WorkerPropose.fields.task }),
     (input) =>
       submit(
@@ -143,7 +233,7 @@ export const workerTools = (
       ),
     {
       mutates: true,
-      summary: "Proposal recorded.",
+      summary: new Summary((input) => `Proposal recorded: ${input.task.id} · ${input.task.title}.`),
       next: "Continue the assigned Task; the Lead will review the proposal.",
     }
   ),
@@ -161,7 +251,7 @@ export const workerTools = (
       ),
     {
       mutates: true,
-      summary: "Peer message queued.",
+      summary: new Summary((input) => `Message queued for ${input.to}.`),
       next: "Continue the assignment; the peer receives a Polaris message.",
     }
   ),

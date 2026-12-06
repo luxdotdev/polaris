@@ -376,9 +376,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             severity: "critical",
             known: "V-1",
           });
-          yield* tool(codex, "ask", {
-            question: { id: "tenants", to: "lead", text: QUESTION, blocking: false },
-          });
+          yield* tool(codex, "ask", { text: QUESTION });
 
           // The second pair starts after: it is shown the earlier record, and nothing of the first's.
           const started = yield* tool(claude, "sweep_start", { scope: "apps/api" });

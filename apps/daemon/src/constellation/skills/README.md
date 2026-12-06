@@ -17,3 +17,5 @@ Version 7 (after the M3.1 retrospective) asks the Lead for a producer/consumer m
 Version 9 adds the Logbook (ADR 0119): `logbook_read { task?, since? }` and `logbook_note`. Workers read their own Task's Logbook and those of the Tasks theirs depends on, and note only on their own; the Lead reads any (or every) Task's and notes on any. A new Attempt's first Turn carries a capped digest of the Logbook since the previous Attempt started (`../delivery/logbook.ts`).
 
 Version 12 (ENG-1226) teaches the Lead that it ends the Constellation itself: `set_state` Complete, or a final Task (`final: true` on one top-level Task) whose acceptance completes it.
+
+Version 13 (ENG-1234) shortens the worker's tools: `ask { text, to?, blocking? }` with the id minted by Polaris, `claim` with only `head`, `receipts` and `summary` required (branch and commits are filled in, the lists default to empty), receipts by `{ label, command }`, and `status json` without the graph unless `graph: true`.
