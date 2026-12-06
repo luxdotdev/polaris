@@ -196,6 +196,14 @@ const TaskTitle = ({ row }: { readonly row: TaskRow }) => (
       </span>
     )}
     <span className="truncate">{row.task.title}</span>
+    {row.task.final ? (
+      <span
+        className="border-hairline text-micro text-text-subtle flex h-4 shrink-0 items-center rounded-[4px] border px-1 whitespace-nowrap"
+        title="Accepting this task completes the constellation"
+      >
+        final
+      </span>
+    ) : null}
     {row.task.round == null ? null : (
       <span className="border-hairline text-micro text-text-subtle flex h-4 shrink-0 items-center rounded-[4px] border px-1 whitespace-nowrap">
         round {row.task.round}

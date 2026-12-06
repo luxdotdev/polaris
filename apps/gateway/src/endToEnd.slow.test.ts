@@ -229,7 +229,7 @@ const Delegated = Schema.Struct({
   session: Schema.Struct({ name: Schema.String, yours: Schema.Boolean }),
 });
 
-test("an MCP client signs in, delegates to a real Daemon, follows and replies; off cuts it", async () => {
+test("an MCP client signs in, delegates to a real Daemon, follows and sends more work; off cuts it", async () => {
   const { token: browserSession } = await accounts.signIn(ada);
   const repo = await registerWorkspace();
   await turnOn(browserSession);
@@ -286,12 +286,18 @@ test("an MCP client signs in, delegates to a real Daemon, follows and replies; o
     expect(text(followed)).toContain(`${session.name} on studio is Idle`);
     expect(text(followed)).toContain("Fix the redirect");
 
-    const replied = await agent.callTool({
-      name: "session",
-      arguments: { session: session.name, reply: "Also add a test", wait: 30 },
+    const sent = await agent.callTool({
+      name: "delegate",
+      arguments: { session: session.name, prompt: "Also add a test" },
     });
 
-    expect(replied.isError, text(replied)).toBeFalsy();
+    expect(sent.isError, text(sent)).toBeFalsy();
+
+    const replied = await agent.callTool({
+      name: "session",
+      arguments: { session: session.name, wait: 30 },
+    });
+
     expect(text(replied)).toContain("Also add a test");
     expect(text(replied)).toContain("is Idle");
 
@@ -309,8 +315,8 @@ test("an MCP client signs in, delegates to a real Daemon, follows and replies; o
     await run(desktop["remoteAgents.disable"]());
 
     const cut = await agent.callTool({
-      name: "session",
-      arguments: { session: session.name, reply: "One more thing" },
+      name: "delegate",
+      arguments: { session: session.name, prompt: "One more thing" },
     });
 
     expect(cut.isError).toBe(true);

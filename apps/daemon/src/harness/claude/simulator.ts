@@ -11,6 +11,7 @@ import {
   type SimulatorMcp,
   type SimulatorMcpServer,
 } from "../../simulator/service.ts";
+import { SIMULATOR_INSTRUCTIONS } from "../simulator/tools.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
@@ -18,6 +19,7 @@ const sdkServer = (server: SimulatorMcpServer) =>
   createSdkMcpServer({
     name: SIMULATOR_MCP_NAME,
     version: "1",
+    instructions: SIMULATOR_INSTRUCTIONS,
     tools: server.tools.map((simulatorTool) => {
       const schema = z.fromJSONSchema(simulatorTool.inputSchema);
 
@@ -29,7 +31,7 @@ const sdkServer = (server: SimulatorMcpServer) =>
         simulatorTool.description,
         schema.shape,
         async (input) => ({ ...(await server.call(simulatorTool.name, decodeJson(input))) }),
-        { annotations: { readOnlyHint: simulatorTool.readOnly } }
+        { annotations: simulatorTool.annotations }
       );
     }),
   });

@@ -17,12 +17,22 @@ const Input = Schema.Struct({
     Name.annotate({ description: "A saved Request's .http file, relative to the checkout." })
   ),
   name: Schema.optionalKey(Name.annotate({ description: "The saved Request's name in file." })),
-  method: Schema.optionalKey(HttpMethod),
+  method: Schema.optionalKey(
+    HttpMethod.annotate({ description: "An inline Request's HTTP method." })
+  ),
   url: Schema.optionalKey(
     Name.annotate({ description: "An inline Request's absolute URL; {{variables}} resolve." })
   ),
-  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  body: Schema.optionalKey(Schema.String),
+  headers: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String).annotate({
+      description: "An inline Request's headers by name; {{variables}} resolve.",
+    })
+  ),
+  body: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "An inline Request's body as text; {{variables}} resolve.",
+    })
+  ),
   environment: Schema.optionalKey(
     Name.annotate({ description: "The http-client.env.json environment for {{variables}}." })
   ),

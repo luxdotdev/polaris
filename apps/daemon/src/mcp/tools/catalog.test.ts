@@ -15,11 +15,19 @@ import {
   SetConstellationStateAction,
   TaskDefinition,
   TaskId,
+  WorkspaceId,
 } from "@polaris/protocol";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
 import { Effect, Predicate, Schema } from "effect";
 import { constellationTools } from "./index.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, leadBinding, workerBinding } from "../testing.ts";
+import { McpBinding } from "../binding.ts";
+
+const navigatorBinding = McpBinding.cases.Navigator.make({
+  sessionId: leadBinding.sessionId,
+  constellationId: leadBinding.constellationId,
+  workspaceId: WorkspaceId.make("ws"),
+});
 
 const invoke = <A>(tools: ReturnType<typeof constellationTools>, name: string, input: A) => {
   const tool = tools.find((entry) => entry.name === name);
@@ -151,7 +159,99 @@ test("domain rejections retain every finding and current revision", async () => 
   expect(result.content[0]?.text).toContain("E-REVISION");
   expect(result.content[0]?.text).toContain("Revision: 12");
   expect(result.structuredContent).toEqual({ findings, revision: 12, graph: null });
-  expect(result.content[0]?.text).toMatch(/Next: .+$/);
+  // Each finding carries its own fix, so no generic Next line contradicts them (ENG-1236).
+  expect(result.content[0]?.text).not.toContain("Next:");
+});
+
+test("a refusal with no graph behind it shows only its findings and fixes (ENG-1236)", async () => {
+  const fake = fakeCommands();
+
+  const wait = constellationTools(workerBinding, fake.commands).find(
+    (tool) => tool.name === "wait_for_command"
+  )!;
+
+  const result = await wait.call({});
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]?.text).toBe(
+    "E-NOT-READY: Waiting isn't connected\nFix: Continue without waiting."
+  );
+});
+
+/** Every tool each role is offered, by name. */
+const everyTool = () => {
+  const fake = fakeCommands();
+
+  return new Map(
+    [workerBinding, leadBinding, navigatorBinding].flatMap((binding) =>
+      constellationTools(binding, fake.commands).map((tool) => [tool.name, tool] as const)
+    )
+  );
+};
+
+const JsonObject = Schema.Record(Schema.String, Schema.Json);
+
+const JsonArray = Schema.Array(Schema.Json);
+
+/** Paths to object schemas that list properties yet leave other fields open. */
+const openObjects = (schema: Schema.Json, path: string): ReadonlyArray<string> => {
+  if (Schema.is(JsonArray)(schema))
+    return schema.flatMap((item, i) => openObjects(item, `${path}[${i}]`));
+
+  if (!Schema.is(JsonObject)(schema)) return [];
+
+  // A verb switch lists only `verb`; each `oneOf` branch is closed on its own.
+  const own =
+    schema.properties !== undefined &&
+    schema.oneOf === undefined &&
+    schema.additionalProperties !== false
+      ? [path]
+      : [];
+
+  return [
+    ...own,
+    ...Object.entries(schema).flatMap(([key, value]) => openObjects(value, `${path}.${key}`)),
+  ];
+};
+
+test("every advertised input schema refuses the unknown fields decoding refuses (ENG-1236)", async () => {
+  const tools = everyTool();
+
+  const json = Schema.decodeUnknownSync(Schema.Json);
+
+  const open = [...tools.values()].flatMap((tool) => [
+    ...openObjects(json(tool.inputSchema), tool.name),
+    ...openObjects(json(tool.sdkInputSchema ?? null), `${tool.name}(sdk)`),
+  ]);
+
+  expect(open).toEqual([]);
+
+  const extra = await tools.get("progress")!.call({ note: "Ready", priority: "high" });
+
+  expect(extra.isError).toBe(true);
+  expect(extra.content[0]?.text).toContain("priority");
+});
+
+test("the tools that only read are annotated read-only and closed-world (ENG-1236)", () => {
+  const tools = everyTool();
+
+  for (const name of [
+    "status",
+    "read_worker",
+    "wait_for_command",
+    "search_history",
+    "read_history",
+    "logbook_read",
+    "origins",
+    "vulnerabilities",
+  ])
+    expect([name, tools.get(name)?.annotations]).toEqual([
+      name,
+      { readOnlyHint: true, openWorldHint: false },
+    ]);
+
+  for (const name of ["claim", "sessions", "notify", "request_secret"])
+    expect([name, tools.get(name)?.annotations?.readOnlyHint]).not.toEqual([name, true]);
 });
 
 const flatClaim = {
@@ -346,4 +446,71 @@ test("the Lead plans a Loop with plan and acts on it with loop, bound to its own
     expect((await invoke(tools, "loop", input)).isError).toBe(true);
   expect(fake.calls).toHaveLength(2);
   expect(constellationTools(workerBinding, fake.commands).map((t) => t.name)).not.toContain("loop");
+});
+
+/** Top-level input fields with no description of their own. */
+const undescribed = (tool: { readonly name: string; readonly inputSchema: unknown }) => {
+  const Properties = Schema.Struct({
+    properties: Schema.Record(
+      Schema.String,
+      Schema.Struct({ description: Schema.optionalKey(Schema.String) })
+    ),
+  });
+
+  const schema = Schema.decodeUnknownSync(Properties)(tool.inputSchema);
+
+  return Object.entries(schema.properties)
+    .filter(([key, field]) => key !== "verb" && field.description === undefined)
+    .map(([key]) => `${tool.name}.${key}`);
+};
+
+test("the session, Data, Traces and Profile tools describe each field (ENG-1236)", () => {
+  const tools = everyTool();
+
+  const names = [
+    "read_worker",
+    "wait_for_command",
+    "notify",
+    "request_secret",
+    "message_user",
+    "search_history",
+    "read_history",
+    "origins",
+    "logbook_read",
+    "logbook_note",
+    "describe",
+    "query",
+    "execute",
+    "send_request",
+    "profile",
+    "set_state",
+    "traces",
+    "trace",
+    "span",
+    "trace_stats",
+    "trace_errors",
+    "trace_capture",
+    "trace_compare",
+    "compare",
+  ];
+
+  expect(names.flatMap((name) => undescribed(tools.get(name)!))).toEqual([]);
+});
+
+test("trace and span advertise the hex shape their ids decode with (ENG-1236)", () => {
+  const tools = everyTool();
+
+  const Ids = Schema.Struct({
+    properties: Schema.Record(
+      Schema.String,
+      Schema.Struct({ pattern: Schema.optionalKey(Schema.String) })
+    ),
+  });
+
+  const span = Schema.decodeUnknownSync(Ids)(tools.get("span")!.inputSchema).properties;
+
+  expect([span.trace?.pattern, span.span?.pattern]).toEqual([
+    "^[0-9a-f]{8,32}$",
+    "^[0-9a-f]{8,16}$",
+  ]);
 });

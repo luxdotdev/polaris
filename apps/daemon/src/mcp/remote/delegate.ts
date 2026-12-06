@@ -1,6 +1,7 @@
 /**
  * `delegate` (apps/gateway/README.md): starts an Agent Session as the Remote Agent, with its
  * Starter, in the route's Permission Mode. A retry with the same `requestId` starts nothing more.
+ * With `session`, sends more work to one it started instead (`moreWork.ts`).
  */
 import {
   Actor,
@@ -24,6 +25,7 @@ import {
   sessionName,
   sessionRef,
 } from "./ports.ts";
+import { moreWork } from "./moreWork.ts";
 import { fail, ok } from "./results.ts";
 
 const close = (wanted: string, names: ReadonlyArray<string>) =>
@@ -103,7 +105,7 @@ const pickHarness = (
       harness === undefined
         ? `No harness is ready on ${host}`
         : `${harness.kind} is ${harness.status} on ${host}`,
-      "Use another harness, or the user signs in on that host."
+      "Use another harness, or ask the user to sign in on that host."
     ),
   };
 };
@@ -130,13 +132,19 @@ export const delegate = Effect.fn("remote.delegate")(function* (
 ) {
   const host = caller.config.hostName;
 
+  if (input.session !== undefined)
+    return yield* moreWork(ports, caller, { ...input, session: input.session }, raw);
+
   if (!caller.config.grant.includes("start"))
     return fail(
       "E-NOT-GRANTED",
       `Remote agents may not start sessions on ${host}`,
-      "The user changes what remote agents may do in Settings › Remote Access."
+      "The user changes what remote agents may do in Settings › Remote Access.",
+      null,
+      "user"
     );
-  const pickedWorkspace = pickWorkspace(yield* ports.store.model, input.workspace, host);
+  // DelegateInput's check: without `session`, `workspace` is present.
+  const pickedWorkspace = pickWorkspace(yield* ports.store.model, input.workspace ?? "", host);
 
   if ("error" in pickedWorkspace) return pickedWorkspace.error;
   const workspace = pickedWorkspace.value;

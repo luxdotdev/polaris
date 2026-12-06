@@ -426,9 +426,13 @@ export const toolCounter = () => {
 
     calls.push(name);
     stats.calls++;
-    // Session tools read sessions, not the graph: they end in Next without a Revision.
+    // Session tools read sessions, not the graph: no Revision. A refusal ends in its own Fix.
     expect(result.content[0]?.text).toMatch(
-      sessionToolNames.has(name) ? /\nNext: .+$/ : /Revision: \d+\n[\s\S]*Next: .+$/
+      result.isError === true
+        ? /\nFix: .+(\nRevision: \d+)?$/
+        : sessionToolNames.has(name)
+          ? /\nNext: .+$/
+          : /Revision: \d+\n[\s\S]*Next: .+$/
     );
 
     if (expected === undefined) expect(result.isError).not.toBe(true);

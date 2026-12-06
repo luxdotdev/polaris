@@ -79,13 +79,15 @@ interface PlacementInput {
   readonly model: ReadModel;
 }
 
+/** An agent's dispatch or review reads this as readily as the Desktop App does. */
+const fixFor = (input: PlacementInput, code: string) =>
+  code === "E-IDEMPOTENCY"
+    ? `Read status for ${input.task.id}. If it has no running Attempt, dispatch it again with a new requestId (or none); reuse a requestId only to retry identical input.`
+    : "Reconnect the Desktop App, verify the placement and retry with the same command ID.";
+
 const fail = (input: PlacementInput, code: string, message: string) =>
   refusal(input.model.constellations.get(input.graph.id), [
-    finding(
-      code,
-      message,
-      "Reconnect the Desktop App, verify the placement and retry with the same command ID."
-    ),
+    finding(code, message, fixFor(input, code)),
   ]);
 
 const transferFailure =

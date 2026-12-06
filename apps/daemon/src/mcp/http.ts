@@ -262,7 +262,7 @@ const attachMessageUser = (commands: ConstellationCommands) =>
 
     if (Option.isSome(engine))
       attachNavigatorHooks(commands, {
-        messageUser: messageUserHook(commands, engine.value.askUser),
+        messageUser: messageUserHook(engine.value.askUser),
       });
   });
 

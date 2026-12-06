@@ -13,13 +13,19 @@ import { Effect, Match, Schema } from "effect";
 import type { StartRefusal } from "../sessions/placement.ts";
 import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
-import { rejection, type BoundTool } from "./shared.ts";
+import { CallCommandId, idempotency, RequestId, type Idempotency } from "./idempotency.ts";
+import { READ_ONLY, rejection, withRequestId, type BoundTool } from "./shared.ts";
 import { sessionTool, text } from "./session.ts";
 import { originsTool } from "./origins.ts";
 
-const Scope = Schema.Literals(["session", "workspace", "host"]);
+const Scope = Schema.Literals(["session", "workspace", "host"]).annotate({
+  description: "Where to search: session (default), workspace or host.",
+});
 
-const Limit = (maximum: number) => Schema.Int.check(Schema.isBetween({ minimum: 1, maximum }));
+const Limit = (maximum: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum: 1, maximum })).annotate({
+    description: `How many to return: 1 to ${maximum}, default 20.`,
+  });
 
 const readFailed = rejection("E-READ", "The history couldn't be read", "Try again shortly.");
 
@@ -61,8 +67,14 @@ const answer = (caller: SessionId, next: string) => (outcome: HistoryOutcome) =>
 
 const ListInput = Schema.Struct({
   verb: Schema.optionalKey(Schema.Literal("list")),
-  scope: Schema.optionalKey(Schema.Literals(["workspace", "host"])),
-  query: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(
+    Schema.Literals(["workspace", "host"]).annotate({
+      description: "Sessions in your Workspace (default) or on the whole Host.",
+    })
+  ),
+  query: Schema.optionalKey(
+    Schema.String.annotate({ description: "Only sessions whose title or id contains this." })
+  ),
   limit: Schema.optionalKey(Limit(50)),
 });
 
@@ -124,34 +136,70 @@ const sessionCommands = defineCommands(DaemonRpcs)
       : command;
   });
 
-export const sessionsTool = (caller: SessionId, sessions: SessionTools): BoundTool => ({
-  ...compactCommandTool("sessions", DESCRIBE_SESSIONS, sessionCommands),
-  call: sessionTool("sessions", DESCRIBE_SESSIONS, SessionInput, (input) => {
-    if (Schema.is(SessionControlInput)(input)) {
-      if (sessions.control === undefined)
-        return Effect.fail(
-          rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
+const compactSessions = compactCommandTool("sessions", DESCRIBE_SESSIONS, sessionCommands);
+
+const ACTING_VERBS = new Set<unknown>(["start", "send", "stop"]);
+
+const requestIdProperty = Schema.toJsonSchemaDocument(RequestId).schema;
+
+/** start, send and stop take `requestId`; the flat SDK projection does too. */
+const withActionRequestId = (tool: typeof compactSessions) => ({
+  ...tool,
+  inputSchema: {
+    ...tool.inputSchema,
+    oneOf: tool.inputSchema.oneOf.map((alternative) =>
+      ACTING_VERBS.has(alternative.properties.verb?.const)
+        ? {
+            ...alternative,
+            properties: { ...alternative.properties, requestId: requestIdProperty },
+          }
+        : alternative
+    ),
+  },
+  sdkInputSchema: withRequestId(tool.sdkInputSchema),
+});
+
+export const sessionsTool = (
+  caller: SessionId,
+  sessions: SessionTools,
+  ids: Idempotency = idempotency()
+): BoundTool => ({
+  ...withActionRequestId(compactSessions),
+  call: sessionTool(
+    "sessions",
+    DESCRIBE_SESSIONS,
+    SessionInput,
+    (input) => {
+      if (Schema.is(SessionControlInput)(input)) {
+        const control = sessions.control;
+
+        if (control === undefined)
+          return Effect.fail(
+            rejection("E-UNAVAILABLE", "Session actions are unavailable", "Use the Desktop App.")
+          );
+
+        return CallCommandId.pipe(
+          Effect.flatMap((id) => control(caller, input, id ?? undefined)),
+          Effect.map((body) => text([body])),
+          Effect.mapError((error) => actionRefusal(input.verb, error))
         );
+      }
 
-      return sessions.control(caller, input).pipe(
-        Effect.map((body) => text([body])),
-        Effect.mapError((error) => actionRefusal(input.verb, error))
-      );
-    }
-
-    return sessions
-      .listSessions(caller, {
-        scope: input.scope ?? "workspace",
-        query: input.query ?? null,
-        limit: input.limit ?? 20,
-      })
-      .pipe(
-        Effect.mapError(() => readFailed),
-        Effect.flatMap(
-          answer(caller, "Search one with search_history, or read it with read_history.")
-        )
-      );
-  }).call,
+      return sessions
+        .listSessions(caller, {
+          scope: input.scope ?? "workspace",
+          query: input.query ?? null,
+          limit: input.limit ?? 20,
+        })
+        .pipe(
+          Effect.mapError(() => readFailed),
+          Effect.flatMap(
+            answer(caller, "Search one with search_history, or read it with read_history.")
+          )
+        );
+    },
+    { mutates: { sessionId: caller, ids } }
+  ).call,
 });
 
 export const searchHistoryTool = (caller: SessionId, sessions: SessionTools): BoundTool =>
@@ -159,9 +207,15 @@ export const searchHistoryTool = (caller: SessionId, sessions: SessionTools): Bo
     "search_history",
     "Search session history for words and get short snippets with their Turn numbers, instead of reading whole transcripts: earlier work in your own session (including what compaction dropped) or past sessions. Matches prompts, replies, steers, commands with output, tool calls, file changes and plans that contain every word of query (case-insensitive). scope is session (default: yours, or the one named by session), workspace or host. Newest first.",
     Schema.Struct({
-      query: Schema.NonEmptyString,
+      query: Schema.NonEmptyString.annotate({
+        description: "Words that must all appear, case-insensitive.",
+      }),
       scope: Schema.optionalKey(Scope),
-      session: Schema.optionalKey(Schema.NonEmptyString),
+      session: Schema.optionalKey(
+        Schema.NonEmptyString.annotate({
+          description: "With scope session: a session id, id prefix or exact title; default yours.",
+        })
+      ),
       limit: Schema.optionalKey(Limit(50)),
     }),
     (input) =>
@@ -175,7 +229,8 @@ export const searchHistoryTool = (caller: SessionId, sessions: SessionTools): Bo
         .pipe(
           Effect.mapError(() => readFailed),
           Effect.flatMap(answer(caller, "Read a match in full with read_history and since."))
-        )
+        ),
+    { annotations: READ_ONLY }
   );
 
 export const readHistoryTool = (caller: SessionId, sessions: SessionTools): BoundTool =>
@@ -183,10 +238,27 @@ export const readHistoryTool = (caller: SessionId, sessions: SessionTools): Boun
     "read_history",
     "Read a session's Turns as compact text: prompts, replies, commands with output tails, file changes. session is an id, id prefix or exact title (default: your own). turns is how many (default 2, at most 10); since starts from that Turn number, so search_history's Turn numbers open here. turn is a Turn id, as origins gives it: it opens that Turn in whichever session holds it (default turns 1; more reads the Turns after it), so origins then read_history shows the full request behind a line.",
     Schema.Struct({
-      session: Schema.optionalKey(Schema.NonEmptyString),
-      turns: Schema.optionalKey(Limit(10)),
-      since: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-      turn: Schema.optionalKey(Schema.NonEmptyString),
+      session: Schema.optionalKey(
+        Schema.NonEmptyString.annotate({
+          description: "A session id, id prefix or exact title; default your own.",
+        })
+      ),
+      turns: Schema.optionalKey(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })).annotate({
+          description: "How many Turns: 1 to 10, default 2 (1 with turn).",
+        })
+      ),
+      since: Schema.optionalKey(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
+          description: "The Turn number to start from, as search_history gives it.",
+        })
+      ),
+      turn: Schema.optionalKey(
+        Schema.NonEmptyString.annotate({
+          description:
+            "A Turn id, as origins gives it; opens that Turn in whichever session holds it.",
+        })
+      ),
     }),
     (input) =>
       sessions
@@ -199,11 +271,16 @@ export const readHistoryTool = (caller: SessionId, sessions: SessionTools): Boun
         .pipe(
           Effect.mapError(() => readFailed),
           Effect.flatMap(answer(caller, "Continue with what you found."))
-        )
+        ),
+    { annotations: READ_ONLY }
   );
 
-export const historyTools = (caller: SessionId, sessions: SessionTools) => [
-  sessionsTool(caller, sessions),
+export const historyTools = (
+  caller: SessionId,
+  sessions: SessionTools,
+  ids: Idempotency = idempotency()
+) => [
+  sessionsTool(caller, sessions, ids),
   searchHistoryTool(caller, sessions),
   readHistoryTool(caller, sessions),
   originsTool(caller, sessions),

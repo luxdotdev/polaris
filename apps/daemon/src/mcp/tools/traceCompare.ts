@@ -17,26 +17,54 @@ const WEEK_MINUTES = 7 * 24 * 60;
 const Minutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: WEEK_MINUTES }));
 
 export const TraceCompareSideInput = Schema.Struct({
-  /** Minutes back from now where the side starts; default 60, or a week with `version`. */
   sinceMinutes: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: WEEK_MINUTES }))
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: WEEK_MINUTES })).annotate({
+      description: "Minutes back where the side starts: default 60, or a week with version.",
+    })
   ),
-  /** Minutes back from now where it ends; default 0, now. */
-  untilMinutes: Schema.optionalKey(Minutes),
-  /** Only spans whose resource `service.version` is this build. */
-  version: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
+  untilMinutes: Schema.optionalKey(
+    Minutes.annotate({ description: "Minutes back where it ends; default 0, now." })
+  ),
+  version: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)).annotate({
+      description: "Only spans from this build (the resource's service.version).",
+    })
+  ),
 });
 
 export type TraceCompareSideInput = typeof TraceCompareSideInput.Type;
 
+const Side = (which: string) => TraceCompareSideInput.annotate({ description: which });
+
 export const TraceCompareInput = Schema.Struct({
-  a: Schema.optionalKey(TraceCompareSideInput),
-  b: Schema.optionalKey(TraceCompareSideInput),
-  name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
-  service: Schema.optionalKey(Schema.String),
-  attributes: Schema.optionalKey(AttributeFilters),
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-  scope: Schema.optionalKey(Schema.Literals(["checkout", "self"])),
+  a: Schema.optionalKey(
+    Side("The baseline window; default the window of the same length just before b.")
+  ),
+  b: Schema.optionalKey(Side("The window to compare; default the last 60 minutes.")),
+  name: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(256)).annotate({
+      description: "Span name: a case-insensitive substring.",
+    })
+  ),
+  service: Schema.optionalKey(
+    Schema.String.annotate({ description: "Only spans from this service.name." })
+  ),
+  attributes: Schema.optionalKey(
+    AttributeFilters.annotate({
+      description: "Up to 5 {key, value} equalities a span's attributes must all match.",
+    })
+  ),
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })).annotate({
+      description: "Most changes to list: 1 to 100, default 20.",
+    })
+  ),
+  scope: Schema.optionalKey(
+    Schema.Literals(["checkout", "self"]).annotate({
+      description:
+        "checkout (default) reads this checkout's spans; self reads Polaris's own, in Developer Mode.",
+    })
+  ),
 });
 
 export type TraceCompareInput = typeof TraceCompareInput.Type;

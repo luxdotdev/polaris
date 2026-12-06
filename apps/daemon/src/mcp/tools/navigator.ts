@@ -31,15 +31,19 @@ export const NavigatorEscalate = Schema.Struct({
 });
 
 export const NavigatorMessageUser = Schema.Struct({
-  kind: Schema.Literals(["update", "decision"]),
-  text: Schema.NonEmptyString,
+  kind: Schema.Literals(["update", "decision"]).annotate({
+    description: "update shows text and notifies no one; decision asks and waits for the answer.",
+  }),
+  text: Schema.NonEmptyString.annotate({ description: "What the user reads." }),
   options: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        label: Schema.NonEmptyString,
-        description: Schema.optionalKey(Schema.String),
+        label: Schema.NonEmptyString.annotate({ description: "The choice as the user picks it." }),
+        description: Schema.optionalKey(
+          Schema.String.annotate({ description: "A line under the label." })
+        ),
       })
-    )
+    ).annotate({ description: "With decision: the choices offered." })
   ),
 });
 
@@ -156,7 +160,8 @@ export const navigatorTools = (
     "message_user",
     "Reach the user. It is the only way out of a Watch Turn, where everything else you write stays folded away; a Turn the user started may use it too. kind update shows text in the transcript and notifies no one. kind decision puts you in Needs You, notifies the user with text and optional options [{label, description?}] as choices, and waits: the user's answer is this call's result.",
     NavigatorMessageUser,
-    (input) => hooks.messageUser(input, context)
+    (input) => hooks.messageUser(input, context),
+    { mutates: true, revision: false }
   ),
   define(
     "request_handover",

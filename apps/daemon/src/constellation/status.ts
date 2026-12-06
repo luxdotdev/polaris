@@ -180,7 +180,7 @@ const taskLines = (
   const loop = loopOf(graph, task.id);
 
   lines.push(
-    `${task.id} · ${task.title} · ${task.kind} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
+    `${task.id} · ${task.title} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
   );
 
   if (held?.tasks.has(task.id) === true)

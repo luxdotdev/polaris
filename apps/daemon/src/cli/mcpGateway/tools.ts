@@ -9,29 +9,46 @@ import { GATEWAY_TOOLS, parseTarget } from "./file.ts";
 const SERVERS =
   "polaris (Constellation, status, visualize…), polaris_browser, polaris_desktop and polaris_simulator";
 
+const DEFAULT_LIMIT = 25;
+
+/** Search shows input schemas when this many tools or fewer match, so the next step is call. */
+const SCHEMA_HITS = 5;
+
+/** A schema longer than this is left to describe. */
+const SCHEMA_CHARS = 4_000;
+
 /** The declarations agy sees: kept small, since agy drops tools past its budget. */
 export const DECLARATIONS: ReadonlyArray<JsonObject> = [
   {
     name: GATEWAY_TOOLS.search,
-    description: `Find Polaris tools: ${SERVERS}. Search first: returns server.tool names with one line each; then describe, then call. mcp__server__tool names work as server.tool.`,
+    description: `Find Polaris tools: ${SERVERS}. Search first: returns server.tool names with one line each, and their input schemas when ${SCHEMA_HITS} or fewer match; then call. mcp__server__tool names work as server.tool.`,
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Words to match; empty lists all" },
-        server: { type: "string" },
-        limit: { type: "integer", minimum: 1, maximum: 200 },
+        server: { type: "string", description: "Only this server's tools, e.g. polaris_browser" },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+          default: DEFAULT_LIMIT,
+          description: "Most tools to list",
+        },
       },
       required: ["query"],
     },
+    annotations: { readOnlyHint: true },
   },
   {
     name: GATEWAY_TOOLS.describe,
-    description: "Full description and input schema of Polaris tools, by server.tool name.",
+    description:
+      "Full description and input schema of Polaris tools, by server.tool name. Only when search showed no schema.",
     inputSchema: {
       type: "object",
       properties: { tools: { type: "array", items: { type: "string" } } },
       required: ["tools"],
     },
+    annotations: { readOnlyHint: true },
   },
   {
     name: GATEWAY_TOOLS.call,
@@ -51,11 +68,12 @@ export const DECLARATIONS: ReadonlyArray<JsonObject> = [
       },
       required: ["calls"],
     },
+    annotations: { readOnlyHint: false },
   },
 ];
 
 export const INSTRUCTIONS =
-  "Every Polaris tool is behind this server. Search for a tool, describe it for its arguments, then call it as server.tool (polaris.status, polaris_browser.agent_browser_open).";
+  "Every Polaris tool is behind this server. Search for a tool, then call it as server.tool (polaris.status, polaris_browser.agent_browser_open); search shows the input schemas of a few matches, and describe gives any other.";
 
 const text = (body: string): JsonObject => ({ type: "text", text: body });
 
@@ -98,8 +116,6 @@ const score = (terms: ReadonlyArray<string>, name: string, description: string) 
   );
 };
 
-const DEFAULT_LIMIT = 25;
-
 interface SearchInput {
   readonly terms: ReadonlyArray<string>;
   readonly server: string | null;
@@ -114,6 +130,27 @@ const decodeSearch = (args: JsonObject): SearchInput => ({
   server: stringOf(args.server),
   limit: Math.max(1, Math.min(200, Math.floor(numberOf(args.limit) ?? DEFAULT_LIMIT))),
 });
+
+/** A tool's input schema on one line, or where to read it when it is long. */
+const schemaLine = (name: string, schema: Json) => {
+  const json = JSON.stringify(schema);
+
+  return json.length > SCHEMA_CHARS
+    ? `input: ${json.length} characters of schema; describe ${name} for it`
+    : `input: ${json}`;
+};
+
+/** The required fields `args` lacks, by the schema's own `required` list. */
+const missingFields = (schema: Json, args: JsonObject) =>
+  (isObject(schema) ? (arrayOf(schema.required) ?? []) : [])
+    .flatMap((field) => {
+      const key = stringOf(field);
+
+      return key === null ? [] : [key];
+    })
+    .filter((key) => !(key in args));
+
+const INVALID_INPUT = /invalid input|invalid params|E-INPUT/i;
 
 const search = async (backends: ReadonlyArray<Backend>, args: JsonObject) => {
   const input = decodeSearch(args);
@@ -130,7 +167,12 @@ const search = async (backends: ReadonlyArray<Backend>, args: JsonObject) => {
     .map(({ entry, t }) => {
       const name = `${entry.backend.name}.${t.name}`;
 
-      return { name, line: summary(t.description), score: score(input.terms, name, t.description) };
+      return {
+        name,
+        line: summary(t.description),
+        schema: t.inputSchema,
+        score: score(input.terms, name, t.description),
+      };
     })
     .filter((hit) => input.terms.length === 0 || hit.score > 0)
     .toSorted((a, b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -138,7 +180,11 @@ const search = async (backends: ReadonlyArray<Backend>, args: JsonObject) => {
   const shown = hits.slice(0, input.limit);
 
   const lines = [
-    ...shown.map((hit) => `${hit.name}: ${hit.line}`),
+    ...shown.map((hit) =>
+      shown.length <= SCHEMA_HITS
+        ? `${hit.name}: ${hit.line}\n  ${schemaLine(hit.name, hit.schema)}`
+        : `${hit.name}: ${hit.line}`
+    ),
     ...(hits.length > shown.length
       ? [`(${hits.length - shown.length} more: narrow the query)`]
       : []),
@@ -192,6 +238,10 @@ const describe = async (backends: ReadonlyArray<Backend>, args: JsonObject) => {
   return { content: [text(JSON.stringify(described))] };
 };
 
+/** Whether a backend's error result is a refusal of the arguments. */
+const saysInvalidInput = (content: ReadonlyArray<Json>) =>
+  content.some((block) => isObject(block) && INVALID_INPUT.test(stringOf(block.text) ?? ""));
+
 interface CallOutcome {
   readonly ok: boolean;
   readonly content: ReadonlyArray<Json>;
@@ -209,14 +259,25 @@ const runOne = async (
     name === null ? { error: "Each call needs a tool" } : await resolve(backends, name);
 
   if ("error" in found) return { ok: false, content: [text(found.error)] };
+  const schema = text(`Input schema of ${name}: ${JSON.stringify(found.tool.inputSchema)}`);
+  const missing = missingFields(found.tool.inputSchema, args);
+
+  if (missing.length > 0)
+    return { ok: false, content: [text(`${name} needs ${missing.join(", ")}.`), schema] };
 
   try {
     const result = await found.backend.call(found.tool.name, args, signal);
     const content = isObject(result) ? (arrayOf(result.content) ?? []) : [];
+    const ok = !(isObject(result) && result.isError === true);
 
-    return { ok: !(isObject(result) && result.isError === true), content };
+    return { ok, content: !ok && saysInvalidInput(content) ? [...content, schema] : content };
   } catch (error) {
-    return { ok: false, content: [text(error instanceof Error ? error.message : String(error))] };
+    const message = error instanceof Error ? error.message : String(error);
+
+    return {
+      ok: false,
+      content: INVALID_INPUT.test(message) ? [text(message), schema] : [text(message)],
+    };
   }
 };
 
