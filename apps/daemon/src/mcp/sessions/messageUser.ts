@@ -15,9 +15,10 @@ import type {
 } from "../../engine/userDecisions.ts";
 import { UserDecisionOutcome } from "../../engine/userDecisions.ts";
 import type { ServiceError } from "../../services.ts";
-import { sessionBinding } from "../binding.ts";
+import { CallCommandId } from "../tools/idempotency.ts";
 import type { NavigatorHooks } from "../tools/navigator.ts";
-import { type ConstellationCommands, rejection } from "../tools/shared.ts";
+import { rejection } from "../tools/shared.ts";
+import { singleFlight } from "../tools/singleFlight.ts";
 
 export type AskUser = (
   sessionId: SessionId,
@@ -68,6 +69,18 @@ const replyOf = (outcome: Outcome): Effect.Effect<Reply, ConstellationRejected> 
       ),
   });
 
+/** No graph behind it: the tool shows no Revision line (`revision: false` on `message_user`). */
+const resultOf = (reply: Reply) =>
+  new ConstellationResult({
+    summary: reply.summary,
+    next: reply.next,
+    revision: 0,
+    sequence: null,
+  });
+
+/** Decisions in flight by call id, shared by every Navigator on this Daemon. */
+const decisions = singleFlight<Outcome, ConstellationRejected>();
+
 const UPDATE: Reply = {
   summary: "Shown to the user.",
   next: "Carry on. An update notifies no one; use kind decision when you need an answer.",
@@ -75,42 +88,28 @@ const UPDATE: Reply = {
 
 /** The `messageUser` hook for `attachNavigatorHooks`, over the Engine's decisions. */
 export const messageUserHook =
-  (
-    commands: ConstellationCommands,
-    askUser: AskUser,
-    timeoutMs = DECISION_TIMEOUT_MS
-  ): NavigatorHooks["messageUser"] =>
-  (input, { binding }) =>
-    Effect.gen(function* () {
-      const reply =
-        input.kind === "update"
-          ? UPDATE
-          : yield* askUser(binding.sessionId, {
-              text: input.text,
-              options: input.options ?? [],
-              timeoutMs,
-            }).pipe(
-              Effect.mapError(() =>
-                rejection(
-                  "E-UNAVAILABLE",
-                  "Polaris couldn't put the question to the user",
-                  "Try again, or say it in your reply."
-                )
-              ),
-              Effect.flatMap(replyOf)
-            );
+  (askUser: AskUser, timeoutMs = DECISION_TIMEOUT_MS): NavigatorHooks["messageUser"] =>
+  (input, { binding }) => {
+    if (input.kind === "update") return Effect.succeed(resultOf(UPDATE));
 
-      // The graph's revision, so the result reads like every other Navigator tool's.
-      const current = yield* commands.status(
-        sessionBinding(binding),
-        binding.constellationId,
-        false
-      );
+    const ask = askUser(binding.sessionId, {
+      text: input.text,
+      options: input.options ?? [],
+      timeoutMs,
+    }).pipe(
+      Effect.mapError(() =>
+        rejection(
+          "E-UNAVAILABLE",
+          "Polaris couldn't put the question to the user",
+          "Try again, or say it in your reply."
+        )
+      )
+    );
 
-      return new ConstellationResult({
-        summary: reply.summary,
-        next: reply.next,
-        revision: current.revision,
-        sequence: null,
-      });
-    });
+    // A retry of the same call waits on the question already open rather than asking again.
+    return CallCommandId.pipe(
+      Effect.flatMap((id) => decisions(id, ask)),
+      Effect.flatMap(replyOf),
+      Effect.map(resultOf)
+    );
+  };

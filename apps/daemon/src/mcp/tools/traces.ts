@@ -11,7 +11,7 @@ import {
 import { Clock, Effect, Match, Result, Schema } from "effect";
 import { decodeToolInput } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
-import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
+import { jsonSchema, READ_ONLY, type BoundTool, type McpToolResult } from "./shared.ts";
 import { duration, inline, clipped, TRACE_CAP } from "./traceFormat.ts";
 import { compareView } from "./compareFormat.ts";
 import { spanView } from "./spanFormat.ts";
@@ -31,38 +31,85 @@ import { compareSidesView, resolveSides, TraceCompareInput } from "./traceCompar
 const MAX_STATS_MINUTES = 7 * 24 * 60;
 
 /** `self` reads Polaris's own Self-Traces; allowed only while Developer Mode is on. */
-const TraceScopeInput = Schema.Literals(["checkout", "self"]);
+const TraceScopeInput = Schema.Literals(["checkout", "self"]).annotate({
+  description:
+    "checkout (default) reads this checkout's traces; self reads Polaris's own, in Developer Mode.",
+});
+
+const Service = Schema.String.annotate({ description: "Only spans from this service.name." });
+
+const Status = Schema.Literals(["error", "ok"]).annotate({
+  description: "Only errored spans, or only ok ones.",
+});
+
+const Attributes = AttributeFilters.annotate({
+  description: "Up to 5 {key, value} equalities a span's attributes must all match.",
+});
+
+const Since = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MAX_STATS_MINUTES })
+).annotate({ description: "Minutes back to read: 1 to a week (10080), default 60." });
+
+const NameMatch = Schema.String.check(Schema.isMaxLength(256)).annotate({
+  description: "Span name: a case-insensitive substring.",
+});
+
+const Groups = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })).annotate({
+  description: "Most groups to return: 1 to 100, default 20.",
+});
 
 export const TracesInput = Schema.Struct({
   turn: Schema.optionalKey(
     Schema.Union([
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
       Schema.Literals(["current", "all"]),
-    ])
+    ]).annotate({ description: "A Turn number, current (default) or all." })
   ),
-  route: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
-  service: Schema.optionalKey(Schema.String),
-  status: Schema.optionalKey(Schema.Literals(["error", "ok"])),
-  minMs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
-  attributes: Schema.optionalKey(AttributeFilters),
+  route: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(256)).annotate({
+      description: "A glob over the root span's route, such as /api/*.",
+    })
+  ),
+  service: Schema.optionalKey(Service),
+  status: Schema.optionalKey(Status),
+  minMs: Schema.optionalKey(
+    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
+      description: "Only traces at least this many milliseconds long.",
+    })
+  ),
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })).annotate({
+      description: "Most traces to return: 1 to 50, default 20.",
+    })
+  ),
+  attributes: Schema.optionalKey(Attributes),
   scope: Schema.optionalKey(TraceScopeInput),
 });
 
 export type TracesInput = typeof TracesInput.Type;
 
 export const TraceStatsInput = Schema.Struct({
-  sinceMinutes: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_STATS_MINUTES }))
+  sinceMinutes: Schema.optionalKey(Since),
+  name: Schema.optionalKey(NameMatch),
+  service: Schema.optionalKey(Service),
+  status: Schema.optionalKey(Status),
+  attributes: Schema.optionalKey(Attributes),
+  byAttribute: Schema.optionalKey(
+    AttributeKey.annotate({
+      description: "Group by this attribute's value instead (alone, unless by is given).",
+    })
   ),
-  name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
-  service: Schema.optionalKey(Schema.String),
-  status: Schema.optionalKey(Schema.Literals(["error", "ok"])),
-  attributes: Schema.optionalKey(AttributeFilters),
-  byAttribute: Schema.optionalKey(AttributeKey),
-  by: Schema.optionalKey(Schema.Literals(["name", "service", "both"])),
-  sort: Schema.optionalKey(Schema.Literals(["count", "errors", "slow"])),
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  by: Schema.optionalKey(
+    Schema.Literals(["name", "service", "both"]).annotate({
+      description: "Group by span name, service or both (default).",
+    })
+  ),
+  sort: Schema.optionalKey(
+    Schema.Literals(["count", "errors", "slow"]).annotate({
+      description: "count (default), errors, or slow (by p95).",
+    })
+  ),
+  limit: Schema.optionalKey(Groups),
   scope: Schema.optionalKey(TraceScopeInput),
 });
 
@@ -75,9 +122,15 @@ const DEFAULT_CAPTURE_SECONDS = 30;
 
 export const TraceCaptureInput = Schema.Struct({
   seconds: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CAPTURE_LIMIT_SECONDS }))
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CAPTURE_LIMIT_SECONDS })).annotate({
+      description: `Seconds to capture: 1 to ${CAPTURE_LIMIT_SECONDS}, default ${DEFAULT_CAPTURE_SECONDS}; under Codex stay below 50.`,
+    })
   ),
-  until: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+  until: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)).annotate({
+      description: "Stop early once a span whose name contains this (any case) has ended.",
+    })
+  ),
   scope: Schema.optionalKey(TraceScopeInput),
 });
 
@@ -87,7 +140,9 @@ export const TraceErrorsInput = Schema.Struct({
   sinceMinutes: TraceStatsInput.fields.sinceMinutes,
   name: TraceStatsInput.fields.name,
   service: TraceStatsInput.fields.service,
-  limit: TraceStatsInput.fields.limit,
+  limit: Schema.optionalKey(
+    Groups.annotate({ description: "Most fingerprints to return: 1 to 100, default 20." })
+  ),
   scope: Schema.optionalKey(TraceScopeInput),
 });
 
@@ -276,7 +331,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     name,
     description,
     inputSchema: jsonSchema(schema),
-    annotations: { readOnlyHint: true },
+    annotations: READ_ONLY,
     call: (input, signal) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -309,7 +364,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
   return [
     make(
       "traces",
-      "List this checkout's traces, newest first. Defaults to the current turn; turn all includes every turn. Filter by root route glob, service, status, minMs or attributes (up to 5 {key, value} equalities; a trace matches when one of its spans among the newest 20,000 has them all); limit defaults to 20, at most 50. scope self lists Polaris's own traces (Daemon and apps) while Developer Mode is on.",
+      "List this checkout's traces, newest first, for the current Turn unless turn says otherwise. A trace matches attributes when one of its spans among the newest 20,000 has them all.",
       TracesInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -320,10 +375,16 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace",
-      "Summarise a trace as a tree with errors, critical path and repeated siblings collapsed. Use a full or unique prefix id (at least 8 hex). Focus slow (default), errors or all. Finds Polaris's own traces too while Developer Mode is on; scope self reads only those.",
+      "Summarise a trace as a tree with errors, critical path and repeated siblings collapsed. Finds Polaris's own traces too while Developer Mode is on.",
       Schema.Struct({
-        id: TraceIdPrefix,
-        focus: Schema.optionalKey(Schema.Literals(["slow", "errors", "all"])),
+        id: TraceIdPrefix.annotate({
+          description: "A trace id, or a unique prefix of at least 8 lowercase hex characters.",
+        }),
+        focus: Schema.optionalKey(
+          Schema.Literals(["slow", "errors", "all"]).annotate({
+            description: "What to expand: slow (default), errors or all.",
+          })
+        ),
         scope: Schema.optionalKey(TraceScopeInput),
       }),
       (input, traces) =>
@@ -335,10 +396,14 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "span",
-      "Read one full span, grouped attributes, events, exception stack, newest 20 logs, links and code location. Database spans name a matching data source. Both ids take unique prefixes of at least 8 hex. Finds Polaris's own spans too while Developer Mode is on; scope self reads only those.",
+      "Read one full span, grouped attributes, events, exception stack, newest 20 logs, links and code location. Database spans name a matching data source. Finds Polaris's own spans too while Developer Mode is on.",
       Schema.Struct({
-        trace: TraceIdPrefix,
-        span: SpanIdPrefix,
+        trace: TraceIdPrefix.annotate({
+          description: "The trace id, or a unique prefix of at least 8 lowercase hex characters.",
+        }),
+        span: SpanIdPrefix.annotate({
+          description: "The span id, or a unique prefix of at least 8 lowercase hex characters.",
+        }),
         scope: Schema.optionalKey(TraceScopeInput),
       }),
       (input, traces) =>
@@ -351,7 +416,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace_stats",
-      "Count spans by name and/or service over the last sinceMinutes (default 60, at most a week): count, errors, p50/p95/max ms, latest start and an example trace and span (an errored one when there are errors). name matches a case-insensitive substring; filter by service, status or attributes (up to 5 {key, value} equalities on span attributes); by name, service or both (default); byAttribute groups by one attribute's value (alone, unless by is given); sort count (default), errors or slow (p95); limit groups (default 20, at most 100). Reads at most the newest 20,000 matching spans. scope self reads Polaris's own spans while Developer Mode is on.",
+      "Count spans in groups over a recent window: count, errors, p50/p95/max ms, latest start and an example trace and span (an errored one when there are errors). Reads at most the newest 20,000 matching spans.",
       TraceStatsInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -373,7 +438,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace_errors",
-      "Group error spans over the last sinceMinutes (default 60, at most a week) by fingerprint: the message's first line with ids, numbers, quoted text, paths and URLs replaced. Each fingerprint has one raw example message, count, first and last seen, services, its top span names and the newest trace and span. name matches a case-insensitive substring; filter by service; limit fingerprints (default 20, at most 100). Reads at most the newest 20,000 error spans. scope self reads Polaris's own spans while Developer Mode is on.",
+      "Group recent error spans by fingerprint: the message's first line with ids, numbers, quoted text, paths and URLs replaced. Each has one raw example message, count, first and last seen, services, its top span names and the newest trace and span. Reads at most the newest 20,000 error spans.",
       TraceErrorsInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -392,7 +457,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace_capture",
-      `Capture what happens next: block for seconds (default ${DEFAULT_CAPTURE_SECONDS}, at most ${CAPTURE_LIMIT_SECONDS}; under Codex stay below 50), or less with until, a case-insensitive span name substring that returns once a matching span has ended. Then, after a short wait for late batches, returns every span that started in the window across all services, grouped by trace in time order as trees, with span ids for span. In Polaris's own traces a Desktop App user action is a polaris.action.<id> root. At most ${CAPTURE_SPAN_CAP} spans. scope self captures Polaris's own spans while Developer Mode is on.`,
+      `Capture what happens next: block for seconds, or until a named span ends, then (after a short wait for late batches) return every span that started in the window across all services, grouped by trace in time order as trees, with span ids for span. In Polaris's own traces a Desktop App user action is a polaris.action.<id> root. At most ${CAPTURE_SPAN_CAP} spans.`,
       TraceCaptureInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -416,7 +481,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace_compare",
-      "Compare span groups (name and service) between two sides, a and b: count, error rate and p95, listing groups that appeared, disappeared or changed by 10% or more, largest change first (counts as each side's share of spans, so unequal windows compare). A side is sinceMinutes..untilMinutes ago (default the last 60 minutes) and/or a build version (the resource's service.version; then sinceMinutes defaults to a week). Omit a to compare b with the window of the same length just before it. Filter by name substring, service or attributes; limit changes (default 20, at most 100). Each side reads at most the newest 20,000 matching spans. scope self reads Polaris's own spans while Developer Mode is on.",
+      "Compare span groups (name and service) between two sides, a and b: count, error rate and p95, listing groups that appeared, disappeared or changed by 10% or more, largest change first (counts as each side's share of spans, so unequal windows compare). Omit a to compare b with the window of the same length just before it. Each side reads at most the newest 20,000 matching spans.",
       TraceCompareInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -436,7 +501,18 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     make(
       "compare",
       "Compare route p50/p95 timings, counts and slowest new spans. Select two turns (a Turn, or a Turns range from firstTurnId through lastTurnId) or two trace ids; omit a for earlier retained turns against turn b. Fewer than three samples on either side means no baseline.",
-      Schema.Struct({ a: Schema.optionalKey(TraceCompareSelector), b: TraceCompareSelector }),
+      Schema.Struct({
+        a: Schema.optionalKey(
+          TraceCompareSelector.annotate({
+            description:
+              "The baseline: a Turn, a Turns range or a trace; default earlier retained Turns.",
+          })
+        ),
+        b: TraceCompareSelector.annotate({
+          description:
+            "What to compare: a Turn, a Turns range (firstTurnId..lastTurnId) or a trace.",
+        }),
+      }),
       (input, traces) =>
         Effect.gen(function* () {
           yield* traces.context(sessionId, { turn: "all" });

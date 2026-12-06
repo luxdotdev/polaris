@@ -5,7 +5,7 @@ import type { McpBinding } from "../binding.ts";
 import { sessionBinding } from "../binding.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
 import { NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
-import { splitRequestId, type Idempotency } from "./idempotency.ts";
+import { CallCommandId, splitRequestId, type Idempotency } from "./idempotency.ts";
 import type { resolvers } from "./resolve.ts";
 import {
   errorResult,
@@ -14,7 +14,10 @@ import {
   jsonSchema,
   rejection,
   withRequestId,
+  READ_ONLY,
   type BoundTool,
+  type ToolAnnotations,
+  type ToolCaller,
   type McpCallMeta,
   type McpToolResult,
   type ConstellationCommands,
@@ -29,25 +32,71 @@ export const text = (lines: ReadonlyArray<string>) => ({
   content: [{ type: "text" as const, text: lines.join("\n") }],
 });
 
+export interface SessionToolOptions {
+  /** MCP annotations; every tool that only reads takes `READ_ONLY`. */
+  readonly annotations?: ToolAnnotations;
+  /**
+   * It acts: it takes a `requestId`, and `run` reads the call's id from `CallCommandId`, the
+   * same for a retry of the same input (see `idempotency.ts`).
+   */
+  readonly mutates?: ToolCaller;
+}
+
+/** Decodes `input` and runs it, the call's id provided when the tool acts. */
+const keyedRun = <S extends Schema.Decoder<unknown>>(
+  name: string,
+  schema: S,
+  mutates: ToolCaller | undefined,
+  input: typeof Schema.Json.Type,
+  run: (decoded: S["Type"]) => Effect.Effect<McpToolResult, ConstellationRejected>
+) => {
+  const decoded = (rest: typeof Schema.Json.Type) =>
+    Schema.decodeUnknownEffect(schema)(rest, inputDecodeOptions).pipe(
+      Effect.mapError((error) => inputRejection(name, error, rest))
+    );
+
+  if (mutates === undefined) return Effect.flatMap(decoded(input), run);
+
+  return splitRequestId(input).pipe(
+    Effect.mapError((error) => requestIdRejection(name, error, input)),
+    Effect.flatMap(({ requestId, rest }) =>
+      decoded(rest).pipe(
+        Effect.flatMap((value) => {
+          const call = mutates.ids.begin(mutates.sessionId, name, requestId, rest);
+
+          return run(value).pipe(
+            Effect.provideService(CallCommandId, call.id),
+            Effect.tapError(() => Effect.sync(call.rejected))
+          );
+        })
+      )
+    )
+  );
+};
+
 export const sessionTool = <S extends Schema.Decoder<unknown>>(
   name: string,
   description: string,
   schema: S,
-  run: (input: S["Type"], meta: McpCallMeta) => Effect.Effect<McpToolResult, ConstellationRejected>
-): BoundTool => ({
-  name,
-  description,
-  inputSchema: jsonSchema(schema),
-  call: (input, signal, meta = {}) =>
-    Effect.runPromise(
-      Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
-        Effect.mapError((error) => inputRejection(name, error, input)),
-        Effect.flatMap((decoded) => run(decoded, meta)),
-        Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
+  run: (input: S["Type"], meta: McpCallMeta) => Effect.Effect<McpToolResult, ConstellationRejected>,
+  options: SessionToolOptions = {}
+): BoundTool => {
+  const tool: BoundTool = {
+    name,
+    description,
+    inputSchema:
+      options.mutates === undefined ? jsonSchema(schema) : withRequestId(jsonSchema(schema)),
+    call: (input, signal, meta = {}) =>
+      Effect.runPromise(
+        keyedRun(name, schema, options.mutates, input, (decoded) => run(decoded, meta)).pipe(
+          Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
+        ),
+        signal === undefined ? undefined : { signal }
       ),
-      signal === undefined ? undefined : { signal }
-    ),
-});
+  };
+
+  return options.annotations === undefined ? tool : { ...tool, annotations: options.annotations };
+};
 
 const notHere = rejection(
   "E-NOT-HERE",
@@ -66,9 +115,19 @@ export const readWorkerTool = (
     "read_worker",
     "Read a worker's recent Turns as text: its prompts, replies, commands with their output tails, and file changes. Name it by short Task id or worker session name. turns is how many (default 2, at most 10); since starts from that Turn number to page back.",
     Schema.Struct({
-      task: Schema.NonEmptyString,
-      turns: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
-      since: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+      task: Schema.NonEmptyString.annotate({
+        description: "The worker's short Task id (A1) or its session name.",
+      }),
+      turns: Schema.optionalKey(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })).annotate({
+          description: "How many Turns to read: 1 to 10, default 2.",
+        })
+      ),
+      since: Schema.optionalKey(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
+          description: "The Turn number to start from, to page back; default the latest Turns.",
+        })
+      ),
     }),
     Effect.fnUntraced(function* (input) {
       const attemptId = yield* resolve.attempt(input.task);
@@ -98,7 +157,8 @@ export const readWorkerTool = (
         transcript,
         "Next: Steer with message, or review its Claim when it arrives.",
       ]);
-    })
+    }),
+    { annotations: READ_ONLY }
   );
 
 const describeFinished = (outcome: Extract<WaitOutcome, { _tag: "Finished" }>) =>
@@ -145,9 +205,15 @@ export const waitForCommandTool = (sessionId: SessionId, sessions: SessionTools)
     "wait_for_command",
     `Wait until this session's background commands finish, instead of polling them: all of them, or the one whose id is task. Returns each finished command's exit and output tail, or what is still running after timeoutSeconds (default ${DEFAULT_WAIT_SECONDS}, at most ${WAIT_LIMIT_SECONDS}); call again to keep waiting.`,
     Schema.Struct({
-      task: Schema.optionalKey(Schema.NonEmptyString),
+      task: Schema.optionalKey(
+        Schema.NonEmptyString.annotate({
+          description: "One background command's id; default all of this session's.",
+        })
+      ),
       timeoutSeconds: Schema.optionalKey(
-        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: WAIT_LIMIT_SECONDS }))
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: WAIT_LIMIT_SECONDS })).annotate({
+          description: `Seconds to wait: 1 to ${WAIT_LIMIT_SECONDS}, default ${DEFAULT_WAIT_SECONDS}.`,
+        })
       ),
     }),
     (input) => {
@@ -156,12 +222,19 @@ export const waitForCommandTool = (sessionId: SessionId, sessions: SessionTools)
       return sessions
         .waitForCommand(sessionId, { task: input.task ?? null, timeoutMs: seconds * 1000 })
         .pipe(Effect.flatMap((outcome) => waitText(outcome, seconds)));
-    }
+    },
+    { annotations: READ_ONLY }
   );
 
 const NotifyInputSchema = Schema.Struct({
-  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
-  body: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)).annotate({
+    description: "The notification's title: 1 to 80 characters.",
+  }),
+  body: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(400)).annotate({
+      description: "Optional detail under the title, up to 400 characters.",
+    })
+  ),
 });
 
 const notifyText = (outcome: NotifyOutcome) =>

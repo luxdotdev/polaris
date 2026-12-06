@@ -112,7 +112,7 @@ test("compare is read-only and callable on every Plain/Lead/Worker binding", () 
       const commands = fakeCommands().commands;
       attachSessionTools(commands, toolsFor(store));
       const tool = constellationTools(binding, commands).find((t) => t.name === "compare")!;
-      expect(tool.annotations).toEqual({ readOnlyHint: true });
+      expect(tool.annotations).toEqual({ readOnlyHint: true, openWorldHint: false });
       const result = await tool.call({ b: turnSelector(2) });
       expect(result.content[0]!.text).toContain("no baseline  runs 0 → 1");
       expect(result.structuredContent).toMatchObject({

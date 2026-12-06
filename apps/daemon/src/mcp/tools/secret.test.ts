@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { callClaudeTool } from "../../harness/claude/constellation.ts";
 import { toolEndpoint } from "../../harness/opencode/clientMcp.ts";
 import { SecretOutcome, type SecretRequestInput } from "../../secrets/requests.ts";
 import { sessionTools } from "../sessions/index.ts";
+import { idempotency } from "./idempotency.ts";
 import { requestSecretTool } from "./secret.ts";
 import type { BoundTool, McpCallMeta } from "./shared.ts";
 
@@ -26,7 +27,7 @@ const secretTool = () => {
       })
   );
 
-  return { tool: requestSecretTool(SessionId.make("s"), sessions), calls };
+  return { tool: requestSecretTool(SessionId.make("s"), sessions, idempotency()), calls };
 };
 
 /** Claude Code's in-process server, as the Agent SDK calls a handler. */
@@ -70,5 +71,59 @@ describe("request_secret tells its request which call asked (ENG-1141)", () => {
     await through(tool, meta);
 
     expect(calls).toEqual([{ id, arguments: INPUT, caller }]);
+  });
+});
+
+describe("request_secret acts once per requestId (ENG-1236)", () => {
+  /** A card that stays open until `answer` saves the secret. */
+  const pendingCard = () => {
+    const answer = Deferred.makeUnsafe<SecretOutcome>();
+    let opened = 0;
+
+    const sessions = sessionTools(
+      // SAFETY: request_secret reads no history; only requestSecret is called.
+      {} as Parameters<typeof sessionTools>[0],
+      undefined,
+      () =>
+        Effect.suspend(() => {
+          opened += 1;
+
+          return Deferred.await(answer);
+        })
+    );
+
+    return {
+      tool: requestSecretTool(SessionId.make("s"), sessions, idempotency()),
+      opened: () => opened,
+      save: () => Effect.runSync(Deferred.succeed(answer, SecretOutcome.Saved({ file: "/k" }))),
+    };
+  };
+
+  test("a retry while the card is open waits on it instead of opening another", async () => {
+    const card = pendingCard();
+    const first = card.tool.call({ ...INPUT, requestId: "key-1" });
+    const retry = card.tool.call({ ...INPUT, requestId: "key-1" });
+
+    await Bun.sleep(5);
+    card.save();
+    const results = await Promise.all([first, retry]);
+
+    expect(card.opened()).toBe(1);
+    expect(results.map((result) => result.content[0]?.text.split("\n")[0])).toEqual([
+      "Saved. The secret is in /k, readable by your commands for 24 hours.",
+      "Saved. The secret is in /k, readable by your commands for 24 hours.",
+    ]);
+  });
+
+  test("a different requestId opens its own card", async () => {
+    const card = pendingCard();
+    const first = card.tool.call({ ...INPUT, requestId: "key-1" });
+    const other = card.tool.call({ ...INPUT, requestId: "key-2" });
+
+    await Bun.sleep(5);
+    card.save();
+    await Promise.all([first, other]);
+
+    expect(card.opened()).toBe(2);
   });
 });

@@ -236,7 +236,12 @@ export const leadTools = (
   define(
     "set_state",
     "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met; accepting a final Task (plan) completes it too. HandOver accepts Harness and model names in selection.",
-    Schema.Struct({ action: C.SetState.fields.action }),
+    Schema.Struct({
+      action: C.SetState.fields.action.annotate({
+        description:
+          "{ _tag: Pause | Resume | Complete | Archive }, or HandOver { summary, interrupt, selection? }.",
+      }),
+    }),
     Effect.fnUntraced(function* (input) {
       const action = yield* SetConstellationStateAction.match(input.action, {
         Pause: (value): Effect.Effect<SetConstellationStateAction, ConstellationRejected> =>

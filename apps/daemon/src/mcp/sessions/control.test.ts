@@ -6,7 +6,7 @@ import {
   type SessionId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Result } from "effect";
+import { Effect, Result, type Schema } from "effect";
 import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
 import { AT, LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -16,6 +16,9 @@ import {
   type SessionControlInput,
   sessionStartCommand,
 } from "./control.ts";
+import { sessionsTool } from "../tools/history.ts";
+import { unavailableSessions } from "./index.ts";
+import type { StartEngine } from "./start.ts";
 
 const workspaceId = WorkspaceId.make("ws");
 
@@ -111,5 +114,59 @@ describe("a pair's worker of running paired Sweeps works alone", () => {
       expect(refused).toContain("works alone until SR settles");
 
     expect(lead).toBe("sent");
+  });
+});
+
+describe("sessions send and stop act once per requestId (ENG-1236)", () => {
+  /** Each call's text, and how many commands reached the Engine, which records each one's receipt. */
+  const retried = (inputs: ReadonlyArray<typeof Schema.Json.Type>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        let dispatched = 0;
+
+        yield* store.commit({
+          commandId: null,
+          decide: () => Effect.succeed([session(ONE), session(LEAD)]),
+        });
+
+        const engine: StartEngine = {
+          dispatch: ({ commandId }) =>
+            Effect.sync(() => dispatched++).pipe(
+              Effect.andThen(store.commit({ commandId, decide: () => Effect.succeed([]) })),
+              Effect.orDie,
+              Effect.as({ sequence: null })
+            ),
+        };
+
+        const control = sessionControl(store, engine);
+        const tool = sessionsTool(LEAD, { ...unavailableSessions, control });
+
+        const texts = yield* Effect.forEach(inputs, (input) =>
+          Effect.promise(() => tool.call(input)).pipe(
+            Effect.map((result) => result.content.map((part) => part.text).join("\n"))
+          )
+        );
+
+        return { texts, dispatched };
+      }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+    );
+
+  test("a retry with the same requestId sends nothing again and says so", async () => {
+    const send = { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r1" };
+    const { texts, dispatched } = await retried([send, send]);
+
+    expect(dispatched).toBe(1);
+    expect(texts[1]).toContain("was already accepted for this request; nothing was sent again.");
+  });
+
+  test("another requestId, or a stop, acts on its own", async () => {
+    const { dispatched } = await retried([
+      { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r1" },
+      { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r2" },
+      { verb: "stop", sessionId: ONE, requestId: "r1" },
+    ]);
+
+    expect(dispatched).toBe(3);
   });
 });

@@ -32,6 +32,7 @@ import {
   type LeadStarted,
   type StartTarget,
   latestAttemptsOnly,
+  READ_ONLY,
 } from "./shared.ts";
 
 export { errorResult } from "./shared.ts";
@@ -138,7 +139,7 @@ export const constellationTools = (
       commands
         .status(caller, binding.constellationId, json ?? false, view)
         .pipe(Effect.map(latestAttemptsOnly)),
-    { json: (input) => input.json ?? false }
+    { json: (input) => input.json ?? false, annotations: READ_ONLY }
   );
 
   /** The Task of the worker's Attempt, as the graph it may read names it. */
@@ -226,8 +227,8 @@ export const constellationTools = (
     docsTool(),
     wait,
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
-    requestSecretTool(binding.sessionId, sessions),
-    ...historyTools(binding.sessionId, sessions),
+    requestSecretTool(binding.sessionId, sessions, idsFor(commands)),
+    ...historyTools(binding.sessionId, sessions, idsFor(commands)),
     ...dataTools(binding.sessionId, sessions),
     settingsTool(binding.sessionId, sessions),
     ...traceTools(binding.sessionId, sessions),

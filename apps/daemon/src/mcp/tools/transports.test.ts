@@ -123,7 +123,7 @@ for (const transport of ["http", "claude"] as const) {
                 expect(error.content).toEqual([
                   {
                     type: "text",
-                    text: "E-REVISION: Attempt changed\nFix: Read status and review the current Claim.\nRevision: 12\nNext: Apply these fixes and retry; read status if the graph changed.",
+                    text: "E-REVISION: Attempt changed\nFix: Read status and review the current Claim.\nRevision: 12",
                   },
                 ]);
               } finally {

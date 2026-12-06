@@ -84,7 +84,7 @@ const messageUser = Effect.gen(function* () {
   const engine = yield* Engine;
   const fake = fakeCommands();
   attachNavigatorHooks(fake.commands, {
-    messageUser: messageUserHook(fake.commands, engine.askUser),
+    messageUser: messageUserHook(engine.askUser),
   });
   const tool = constellationTools(binding, fake.commands).find((t) => t.name === "message_user")!;
 
@@ -245,5 +245,51 @@ describe("message_user", () => {
 
     expect(textOf(dismissed)).toContain("The user dismissed it: not now");
     expect(textOf(ended)).toContain("The question ended unanswered");
+  });
+
+  test("a retried decision with the same requestId waits on the open question (ENG-1236)", async () => {
+    const { layer } = setup();
+
+    const { results, opened } = await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking;
+        const call = yield* messageUser;
+        const input = { kind: "decision", text: "Ship the beta tonight?", requestId: "q1" };
+        const first = yield* call(input).pipe(Effect.forkScoped);
+        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
+        const retry = yield* call(input).pipe(Effect.forkScoped);
+        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+
+        yield* Effect.sleep("20 millis");
+        yield* dispatch(
+          Command.cases.RespondToApproval.make({
+            sessionId: S,
+            requestId: pending.id,
+            decision: ApprovalDecision.cases.Answer.make({ text: "Ship" }),
+          })
+        );
+
+        const results = [yield* Fiber.join(first), yield* Fiber.join(retry)];
+
+        const opened = (yield* sessionEvents).filter((e) =>
+          Predicate.isTagged(e.event, "ApprovalRequested")
+        ).length;
+
+        return { results, opened };
+      })
+    );
+
+    expect(opened).toBe(1);
+    expect(results.map((result) => textOf(result).split("\n"))).toEqual([
+      [
+        "The user answered: Ship",
+        "Next: Act on the answer: steer the Lead with message_lead if it changes the plan.",
+      ],
+      [
+        "The user answered: Ship",
+        "Next: Act on the answer: steer the Lead with message_lead if it changes the plan.",
+      ],
+    ]);
   });
 });

@@ -18,13 +18,16 @@ import {
   inputRejection,
   jsonSchema,
   type McpToolResult,
+  READ_ONLY,
   type toolFactory,
   withoutGraph,
 } from "./shared.ts";
 
 const C = ConstellationCommand.cases;
 
-const NoteText = C.Note.fields.text;
+const NoteText = C.Note.fields.text.annotate({
+  description: "The note: a decision, finding or dead end the next Attempt should know.",
+});
 
 const pageText = (page: LogbookPage) =>
   [
@@ -48,15 +51,21 @@ const readTool = (
   description: string
 ): BoundTool => {
   const schema = Schema.Struct({
-    task: Schema.optionalKey(TaskId),
-    since: Schema.optionalKey(Sequence),
+    task: Schema.optionalKey(
+      TaskId.annotate({
+        description: "A short Task id such as A1; default every Task's (Lead only).",
+      })
+    ),
+    since: Schema.optionalKey(
+      Sequence.annotate({ description: "The cursor the last read returned; only later entries." })
+    ),
   });
 
   return {
     name: "logbook_read",
     description,
     inputSchema: jsonSchema(schema),
-    annotations: { readOnlyHint: true },
+    annotations: READ_ONLY,
     call: (input) =>
       Effect.runPromise(
         Schema.decodeUnknownEffect(schema)(input, inputDecodeOptions).pipe(
@@ -130,7 +139,10 @@ export const leadLogbookTools = (
   define(
     "logbook_note",
     "Write a note on a Task's Logbook: a decision or context its next Attempt and the workers of dependent Tasks should read. A note is a record only; use message to steer a worker.",
-    Schema.Struct({ task: TaskId, text: NoteText }),
+    Schema.Struct({
+      task: TaskId.annotate({ description: "The short Task id the note lands on, such as A1." }),
+      text: NoteText,
+    }),
     (input) =>
       submit(
         C.Note.make({

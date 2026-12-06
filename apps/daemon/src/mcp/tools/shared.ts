@@ -92,12 +92,19 @@ export interface BoundTool {
     meta?: McpCallMeta
   ) => Promise<McpToolResult>;
   /** MCP tool annotations; `readOnlyHint` lets a Harness run the tool unasked, in plan mode too. */
-  readonly annotations?: {
-    readonly readOnlyHint?: boolean;
-    readonly destructiveHint?: boolean;
-    readonly openWorldHint?: boolean;
-  };
+  readonly annotations?: ToolAnnotations;
 }
+
+/** MCP tool annotations, as `define`, `sessionTool` and hand-built tools take them. */
+export interface ToolAnnotations {
+  readonly readOnlyHint?: boolean;
+  readonly destructiveHint?: boolean;
+  readonly idempotentHint?: boolean;
+  readonly openWorldHint?: boolean;
+}
+
+/** A tool that only reads this Host's state: Harnesses may run it unasked, in plan mode too. */
+export const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 
 export const rejection = (code: string, message: string, fix: string) =>
   new ConstellationRejected({
@@ -160,12 +167,13 @@ const resultText = (
   result: ConstellationResult,
   json: boolean,
   summary?: string,
-  next?: string
+  next?: string,
+  revision = true
 ): McpToolResult => ({
   content: [
     {
       type: "text",
-      text: `${summary ?? result.summary}\nRevision: ${result.revision}\n${json ? `${statusJson(result)}\n` : ""}Next: ${next ?? result.next}`,
+      text: `${summary ?? result.summary}\n${revision ? `Revision: ${result.revision}\n` : ""}${json ? `${statusJson(result)}\n` : ""}Next: ${next ?? result.next}`,
     },
   ],
 });
@@ -174,25 +182,54 @@ const resultText = (
 export const withoutGraph = (error: ConstellationRejected) =>
   new ConstellationRejected({ findings: error.findings, graph: null, revision: 0 });
 
-export const errorResult = (error: ConstellationRejected): McpToolResult => ({
+const findingLines = (findings: ReadonlyArray<ConstellationFinding>) =>
+  findings.map((finding) =>
+    finding.fix.trim() === ""
+      ? `${finding.code}: ${finding.message}`
+      : `${finding.code}: ${finding.message}\nFix: ${finding.fix}`
+  );
+
+/** The generic step, only when some finding has no fix of its own to follow. */
+const genericNext = (findings: ReadonlyArray<ConstellationFinding>) =>
+  findings.some((finding) => finding.fix.trim() === "")
+    ? ["Next: Apply these fixes and retry; read status if the graph changed."]
+    : [];
+
+/** A refusal with no graph: each finding and its fix, with no Revision line. */
+export const findingsResult = (findings: ReadonlyArray<ConstellationFinding>): McpToolResult => ({
   isError: true,
-  structuredContent: { findings: error.findings, graph: error.graph, revision: error.revision },
+  structuredContent: { findings, graph: null, revision: 0 },
   content: [
-    {
-      type: "text",
-      text: [
-        ...error.findings.map(
-          (finding) => `${finding.code}: ${finding.message}\nFix: ${finding.fix}`
-        ),
-        `Revision: ${error.revision}`,
-        "Next: Apply these fixes and retry; read status if the graph changed.",
-      ].join("\n"),
-    },
+    { type: "text", text: [...findingLines(findings), ...genericNext(findings)].join("\n") },
   ],
 });
 
+/** A refusal; with a graph behind it, it also names the revision the fixes apply to. */
+export const errorResult = (error: ConstellationRejected): McpToolResult =>
+  error.graph === null && error.revision === 0
+    ? findingsResult(error.findings)
+    : {
+        isError: true,
+        structuredContent: {
+          findings: error.findings,
+          graph: error.graph,
+          revision: error.revision,
+        },
+        content: [
+          {
+            type: "text",
+            text: [
+              ...findingLines(error.findings),
+              `Revision: ${error.revision}`,
+              ...genericNext(error.findings),
+            ].join("\n"),
+          },
+        ],
+      };
+
+/** A tool's input schema; Structs refuse unknown fields here as decoding does (`inputDecodeOptions`). */
 export const jsonSchema = (schema: Schema.Constraint) => {
-  const document = Schema.toJsonSchemaDocument(schema);
+  const document = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
 
   return { ...document.schema, $defs: document.definitions };
 };
@@ -201,14 +238,16 @@ const requestIdSchema = Schema.toJsonSchemaDocument(RequestId).schema;
 
 const WithProperties = Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) });
 
-const propertiesOf = (schema: ReturnType<typeof jsonSchema>) =>
+type JsonSchemaObject = ReturnType<typeof Schema.toJsonSchemaDocument>["schema"];
+
+const propertiesOf = (schema: JsonSchemaObject) =>
   Option.match(Schema.decodeUnknownOption(WithProperties)(schema), {
     onNone: () => ({}),
     onSome: ({ properties }) => properties,
   });
 
 /** A mutating tool's schema also takes `requestId`, the call's idempotency key. */
-export const withRequestId = (schema: ReturnType<typeof jsonSchema>) => ({
+export const withRequestId = <T extends JsonSchemaObject>(schema: T) => ({
   ...schema,
   properties: {
     ...propertiesOf(schema),
@@ -290,6 +329,10 @@ export const toolFactory = (
       readonly mutates?: boolean;
       /** A refusal carries its findings only, never a graph slice from the command or status. */
       readonly graphFree?: boolean;
+      /** False when the result has nothing to do with the graph: no `Revision:` line. */
+      readonly revision?: boolean;
+      /** MCP annotations; every tool that only reads takes `READ_ONLY`. */
+      readonly annotations?: ToolAnnotations;
       /** A specific refusal for an input the schema rejects, such as a retired shape. */
       readonly misuse?: (
         input: typeof Schema.Json.Type,
@@ -305,13 +348,19 @@ export const toolFactory = (
         Effect.flatMap((decoded) =>
           execute(decoded).pipe(
             Effect.map((result) =>
-              resultText(result, options.json?.(decoded) ?? false, options.summary, options.next)
+              resultText(
+                result,
+                options.json?.(decoded) ?? false,
+                options.summary,
+                options.next,
+                options.revision
+              )
             )
           )
         )
       );
 
-    return {
+    const tool: BoundTool = {
       name,
       description,
       inputSchema:
@@ -327,5 +376,7 @@ export const toolFactory = (
           )
         ),
     };
+
+    return options.annotations === undefined ? tool : { ...tool, annotations: options.annotations };
   };
 };

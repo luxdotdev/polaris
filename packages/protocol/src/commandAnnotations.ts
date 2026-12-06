@@ -82,8 +82,10 @@ export const compactCommandTool = (
       },
       required: ["verb"],
       oneOf: commands.map((command) => {
+        // Closed objects: the Daemon decodes tool input refusing unknown fields.
         const document = Schema.toJsonSchemaDocument(command.payloadSchema, {
           referencePolicy: () => undefined,
+          onExcessProperty: "error",
         });
 
         const schema = Schema.decodeUnknownSync(
