@@ -48,6 +48,7 @@ describe("harnessGroups", () => {
       "antigravity",
       "copilot",
       "cursor",
+      "fx",
     ]);
     expect(groups.every((g) => g.rows.length === 2)).toBe(true);
   });
