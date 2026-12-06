@@ -11,6 +11,7 @@ import { createStore } from "zustand/vanilla";
 import { type Folds, noFolds } from "./model/conversation.ts";
 import type { Outgoing } from "./model/outbox.ts";
 import type { Recallable } from "./model/recall.ts";
+import { sendFront } from "./output/front/store.ts";
 
 export interface StagedAttachment {
   readonly id: AttachmentId;
@@ -39,14 +40,8 @@ export interface SessionUi {
   readonly diffTurnId: string | null;
   /** A file the Changes list scrolls to once it lists it (the rail's file rows); then null. */
   readonly revealPath: string | null;
-  /** The Subagent Output's Subagent tab shows; null shows Changes (or a Lead's tab). */
-  readonly subagentId: string | null;
   /** The Subagent ↓'s list previews in Output over whatever it showed; null when none. */
   readonly subagentPreview: string | null;
-  /** The Subagent tab follows the newest running Subagent (the list's follow mode, kept). */
-  readonly subagentFollow: boolean;
-  /** The Subagent tab opens at the report (a finished card's Report) until it scrolls there. */
-  readonly subagentReport: boolean;
   readonly draft: string;
   readonly docsPrefill: { readonly title: string; readonly prompt: string } | null;
   readonly docsNotice: string | null;
@@ -67,10 +62,7 @@ const EMPTY: SessionUi = {
   folds: noFolds,
   diffTurnId: null,
   revealPath: null,
-  subagentId: null,
   subagentPreview: null,
-  subagentFollow: false,
-  subagentReport: false,
   draft: "",
   docsPrefill: null,
   docsNotice: null,
@@ -121,20 +113,21 @@ export const revealFile = (key: string, path: string | null) =>
     path === null ? { revealPath: null } : { revealPath: path, diffTurnId: null }
   );
 
-/** Shows a Subagent's tab, or Changes with null; anything but follow mode itself stops following. */
+/** Shows a Subagent's tab over Output's tab, or closes it with null; only follow mode follows. */
 export const showSubagent = (key: string, subagentId: string | null, follow = false) =>
-  patchSessionUi(key, () => ({
-    subagentId,
-    subagentFollow: subagentId !== null && follow,
-    subagentReport: false,
-  }));
+  sendFront(
+    key,
+    subagentId === null
+      ? { type: "subagent.close" }
+      : { type: "subagent.show", id: subagentId, follow, report: false }
+  );
 
 /** Shows a finished Subagent's tab scrolled to its report. */
 export const showSubagentReport = (key: string, subagentId: string) =>
-  patchSessionUi(key, () => ({ subagentId, subagentFollow: false, subagentReport: true }));
+  sendFront(key, { type: "subagent.show", id: subagentId, follow: false, report: true });
 
 /** The tab has scrolled to the report: it scrolls freely from here. */
-export const reportShown = (key: string) => patchSessionUi(key, () => ({ subagentReport: false }));
+export const reportShown = (key: string) => sendFront(key, { type: "subagent.reportShown" });
 
 /** Output previews this Subagent while ↓'s list is open; null puts back what it showed. */
 export const previewSubagent = (key: string, subagentId: string | null) =>

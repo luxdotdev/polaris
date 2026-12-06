@@ -23,6 +23,7 @@ import { PullGlyph } from "../../pulls/ui/glyphs.tsx";
 import { useCompare } from "../checkout/newCommits.ts";
 import { type QueueGroup, type QueuePull, type QueueRow, visibleRows } from "../model/queue.ts";
 import { PullMenu } from "./pullMenu.tsx";
+import { SidebarTop, WorkspaceHeader } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
 export interface QueueProps {
   readonly groups: ReadonlyArray<QueueGroup>;
@@ -270,66 +271,76 @@ export const Queue = ({
     <nav
       aria-label="Review queue"
       data-testid="review-queue"
-      className="flex w-[288px] shrink-0 flex-col pt-2 pr-3 pl-4"
+      className="flex w-[288px] shrink-0 flex-col"
     >
-      <button
-        type="button"
-        onClick={onList}
-        aria-label="Pull requests"
-        title="All pull requests"
-        className="px-gap flex cursor-default flex-col gap-0.5 pb-1.5 text-left"
-      >
-        <span className="text-title text-text-strong font-semibold">Review</span>
-        <span className="text-caption text-text-subtle">{caption}</span>
-      </button>
-      <div
-        className={cn(
-          "pb-gap -mx-gap min-h-0 overflow-y-auto",
-          files === undefined ? "flex-1" : "max-h-[55%] shrink"
-        )}
-      >
-        {groups.map((group) => {
-          const open = group.collapsible !== true || reviewedOpen;
-
-          return (
-            <section
-              key={group.id}
-              data-testid="review-queue-group"
-              data-group={group.id}
-              className="px-gap flex flex-col gap-0.5"
+      <SidebarTop className="pb-1.5">
+        <WorkspaceHeader
+          name="Review"
+          caption={caption}
+          as="span"
+          wrap={(heading) => (
+            <button
+              type="button"
+              onClick={onList}
+              aria-label="Pull requests"
+              title="All pull requests"
+              className="flex min-w-0 flex-1 cursor-default"
             >
-              <GroupHeader
-                group={group}
-                open={open}
-                onToggle={() => onReviewedOpen(!reviewedOpen)}
-              />
-              {open &&
-                group.rows.map((row) => {
-                  const digit = order.indexOf(row);
+              {heading}
+            </button>
+          )}
+        />
+      </SidebarTop>
+      <div className="flex min-h-0 flex-1 flex-col pr-3 pl-4">
+        <div
+          className={cn(
+            "pb-gap -mx-gap min-h-0 overflow-y-auto",
+            files === undefined ? "flex-1" : "max-h-[55%] shrink"
+          )}
+        >
+          {groups.map((group) => {
+            const open = group.collapsible !== true || reviewedOpen;
 
-                  return (
-                    <Row
-                      key={row.id}
-                      row={row}
-                      compact={group.compact}
-                      selected={row.id === selected}
-                      digit={held && digit !== -1 && digit < 9 ? digit : null}
-                      mark={markOf(row)}
-                      onOpen={onOpen}
-                    />
-                  );
-                })}
-            </section>
-          );
-        })}
-      </div>
-      {files}
-      <div className="gap-gap flex h-12 shrink-0 items-center">
-        <ByUrl onOpen={onOpenPull} />
-        <span className="flex-1" />
-        <span className="text-caption text-text-subtle tabular shrink-0 whitespace-nowrap">
-          {shortcutLabel(0)}–9 to jump
-        </span>
+            return (
+              <section
+                key={group.id}
+                data-testid="review-queue-group"
+                data-group={group.id}
+                className="px-gap flex flex-col gap-0.5"
+              >
+                <GroupHeader
+                  group={group}
+                  open={open}
+                  onToggle={() => onReviewedOpen(!reviewedOpen)}
+                />
+                {open &&
+                  group.rows.map((row) => {
+                    const digit = order.indexOf(row);
+
+                    return (
+                      <Row
+                        key={row.id}
+                        row={row}
+                        compact={group.compact}
+                        selected={row.id === selected}
+                        digit={held && digit !== -1 && digit < 9 ? digit : null}
+                        mark={markOf(row)}
+                        onOpen={onOpen}
+                      />
+                    );
+                  })}
+              </section>
+            );
+          })}
+        </div>
+        {files}
+        <div className="gap-gap flex h-12 shrink-0 items-center">
+          <ByUrl onOpen={onOpenPull} />
+          <span className="flex-1" />
+          <span className="text-caption text-text-subtle tabular shrink-0 whitespace-nowrap">
+            {shortcutLabel(0)}–9 to jump
+          </span>
+        </div>
       </div>
     </nav>
   );

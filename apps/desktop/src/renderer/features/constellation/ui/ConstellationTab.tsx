@@ -3,7 +3,7 @@
  * rail list (virtualized), filters past 100 Tasks, the key-hint row, the empty state (C7).
  */
 import { AnswerAction, LoopAction as LoopCommand } from "@polaris/protocol";
-import { Button, cn, ContextMenu, ContextMenuTrigger, EmptyState } from "@polaris/ui";
+import { Button, cn, ContextMenu, ContextMenuTrigger } from "@polaris/ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Match } from "effect";
 import { type KeyboardEvent, useMemo, useRef } from "react";
@@ -48,6 +48,7 @@ import { type MenuActions, RowContextMenu, RowMenu } from "./menu.tsx";
 import { type MessageDraft, MessageLeadDialog } from "./MessageLead.tsx";
 import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
+import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 export interface ConstellationTabProps {
   /** The Lead's Host, where the Constellation lives. */
@@ -240,18 +241,17 @@ const runKey = (
 };
 
 const Empty = ({ onAdd }: { readonly onAdd: () => void }) => (
-  <div className="grid flex-1 place-items-center" data-testid="constellation-empty">
-    <EmptyState
-      icon={<ConstellationMark size={24} />}
-      title="No tasks yet"
-      fact="The lead is drafting a plan. Tasks appear here as it adds them."
-      action={
-        <Button variant="secondary" onClick={onAdd}>
-          Add a task
-        </Button>
-      }
-    />
-  </div>
+  <OutputEmpty
+    testId="constellation-empty"
+    icon={<ConstellationMark size={24} />}
+    title="No tasks yet"
+    fact="The lead is drafting a plan. Tasks appear here as it adds them."
+    action={
+      <Button variant="secondary" onClick={onAdd}>
+        Add a task
+      </Button>
+    }
+  />
 );
 
 export const ConstellationTab = (props: ConstellationTabProps) => {

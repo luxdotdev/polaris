@@ -3,8 +3,6 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
 export interface AsideUi {
-  /** The Aside tab is picked in Output. */
-  readonly shown: boolean;
   /** The tab's own composer. */
   readonly draft: string;
   /** An `aside.ask` is on its way. */
@@ -16,7 +14,6 @@ export interface AsideUi {
 }
 
 export const EMPTY_ASIDE_UI: AsideUi = {
-  shown: false,
   draft: "",
   asking: false,
   refusal: null,
@@ -32,9 +29,3 @@ export const useAsideUi = (key: string): AsideUi =>
 
 export const patchAsideUi = (key: string, change: Partial<AsideUi>) =>
   store.setState((s) => ({ ...s, [key]: { ...(s[key] ?? EMPTY_ASIDE_UI), ...change } }));
-
-export const setAsideShown = (key: string, shown: boolean) => patchAsideUi(key, { shown });
-
-/** Whether Output shows the Aside tab: picked, and nothing in front of it (`available`). */
-export const useAsideOn = (key: string, available: boolean) =>
-  useStore(store, (s) => s[key]?.shown === true) && available;
