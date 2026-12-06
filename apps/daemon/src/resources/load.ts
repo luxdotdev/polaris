@@ -27,6 +27,12 @@ export const LOAD_RECHECK_MS = 5000;
 /** Load per core below which a shrunk cap is restored; it shrinks only above 1.0, so it can't flap. */
 export const LOAD_RESTORE = 0.85;
 
+/** Hosts with this many cores keep a floor under the backoff; smaller ones (a Pi 4) go down to one. */
+export const FLOOR_CORES = 8;
+
+/** The fewest worker slots load leaves: a quarter of the cores from `FLOOR_CORES` up, else one. */
+export const loadFloor = (cores: number) => (cores >= FLOOR_CORES ? Math.floor(cores / 4) : 1);
+
 export interface LoadCap {
   readonly cap: number;
   readonly shrunk: boolean;
@@ -34,7 +40,8 @@ export interface LoadCap {
 
 /**
  * The worker cap at this load. It shrinks once load passes the cores, in proportion (twice the
- * cores halves it) and by at least one slot, never below one; it is restored below `LOAD_RESTORE`.
+ * cores halves it) and by at least one slot, never below `loadFloor` nor above the configured cap;
+ * it is restored below `LOAD_RESTORE`. A cap already at the floor never shrinks.
  */
 export const capUnderLoad = (
   cap: number,
@@ -42,9 +49,13 @@ export const capUnderLoad = (
   cores: number,
   shrunk: boolean
 ): LoadCap => {
+  const floor = Math.min(cap, loadFloor(cores));
   const under = cores > 0 && (shrunk ? load >= cores * LOAD_RESTORE : load > cores);
 
-  if (!under) return { cap, shrunk: false };
+  if (!under || cap <= floor) return { cap, shrunk: false };
 
-  return { cap: Math.max(1, Math.min(cap - 1, Math.floor((cap * cores) / load))), shrunk: true };
+  return {
+    cap: Math.max(floor, Math.min(cap - 1, Math.floor((cap * cores) / load))),
+    shrunk: true,
+  };
 };

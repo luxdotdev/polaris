@@ -104,6 +104,17 @@ export const resourcesLayer = Layer.effect(
       return next.cap;
     };
 
+    // The cap the next grant would use; only `capNow`, on the grant path, moves `shrunk`.
+    const heldBack = () => {
+      const { load: average, cores } = load.sample();
+      const cap = workerCap();
+      const next = capUnderLoad(cap, average, cores, shrunk);
+
+      return next.shrunk
+        ? { cap, effective: next.cap, load: { average: Math.round(average * 10) / 10, cores } }
+        : { cap };
+    };
+
     const serialized = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       lock.withPermits(1)(Effect.andThen(refresh, effect));
 
@@ -129,7 +140,7 @@ export const resourcesLayer = Layer.effect(
             : []
         ),
         workerCap: {
-          cap: workerCap(),
+          ...heldBack(),
           default: defaultCap,
           working: workers.size,
           waiting: workerWaiters.size,

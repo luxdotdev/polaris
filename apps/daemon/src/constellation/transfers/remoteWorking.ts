@@ -143,7 +143,11 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           return;
         }
 
-        if ((yield* storage.claimedAttempts).has(attempt.id)) {
+        // An archived worker session runs no Turn, so it holds no slot (ENG-1258).
+        if (
+          (yield* storage.claimedAttempts).has(attempt.id) ||
+          (yield* store.model).sessions.get(attempt.sessionId)?.session.state === "archived"
+        ) {
           yield* stop(attempt.id);
 
           return;

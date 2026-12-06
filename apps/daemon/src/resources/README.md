@@ -43,6 +43,17 @@ Resetting the cap declares its automatic capacity without removing held slots.
 Startup releases all recovered worker holders and cancels worker waiters before
 the Layer is ready; E's `resumeWorking` then reacquires fresh scopes. Worker slots
 never run the process monitor or hold warnings.
+A completed or archived Constellation closes every worker scope it owns, whatever
+its Attempts' states, and `resumeWorking` skips it, so its workers never count.
+
+## Load backoff
+
+`load.ts` shrinks the worker cap while the one-minute load average is above the
+cores (in proportion, restored below 0.85× the cores) and waiters recheck every
+5 s only while one is held back by load. Hosts with 8 cores or more keep a floor
+of a quarter of their cores (8 → 2, 12 → 3); smaller Hosts, a Pi 4 among them, go
+down to one. While shrunk, `get.workerCap` carries `effective` and `load`, which
+`status` and the Capacity card show next to the configured cap (ENG-1258).
 
 Pass `POLARIS_HOST_SOCKET`, `POLARIS_SESSION_ID`, and optionally `POLARIS_BINARY`
 to worker commands. `tooling/leases.ts` makes the bench and Desktop smoke entry

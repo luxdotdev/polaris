@@ -100,8 +100,12 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
       let sequence = 0;
       const ready = yield* Deferred.make<void>();
 
-      const closeArchived = Effect.fnUntraced(function* (event: DomainEvent) {
-        if (Predicate.isTagged(event, "ConstellationStateChanged") && event.state === "archived") {
+      // A completed or archived Constellation's workers hold no slot, whatever their Attempt's state.
+      const closeEnded = Effect.fnUntraced(function* (event: DomainEvent) {
+        if (
+          Predicate.isTagged(event, "ConstellationStateChanged") &&
+          (event.state === "completed" || event.state === "archived")
+        ) {
           const record = (yield* store.model).constellations.get(event.constellationId);
 
           for (const attempt of record?.graph.attempts ?? []) yield* close(attempt.id);
@@ -117,7 +121,7 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
       const committed = Effect.fnUntraced(function* (event: DomainEvent) {
         if (hooks.eventCommitted !== undefined) yield* hooks.eventCommitted(event);
 
-        yield* closeArchived(event);
+        yield* closeEnded(event);
 
         for (const entry of working.values()) yield* entry.observe(event);
 
@@ -210,9 +214,11 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
           .flatMap((record) => record.graph.attempts)
           .find((a) => a.id === attempt.id);
 
+        // An archived worker session runs no Turn, so it must not take a slot back on restart.
         if (
           (current?.state !== "working" && current?.state !== "blocked") ||
-          working.has(attempt.id)
+          working.has(attempt.id) ||
+          model.sessions.get(attempt.sessionId)?.session.state === "archived"
         )
           return;
         const scope = yield* Scope.fork(parent);

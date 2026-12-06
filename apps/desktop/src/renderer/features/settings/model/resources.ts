@@ -14,6 +14,10 @@ export interface WorkerCap {
   readonly working: number;
   /** Attempts waiting for a slot on this Host. */
   readonly waiting: number;
+  /** While load holds the cap back: the slots granted now, under `cap` (ENG-1258). */
+  readonly effective?: number | undefined;
+  /** While held back: the one-minute load average and the cores it is measured against. */
+  readonly load?: { readonly average: number; readonly cores: number } | undefined;
 }
 
 export interface HostResourcesSnapshot {
@@ -87,9 +91,18 @@ export const capInForce = (cap: WorkerCap) => cap.cap;
 /** The snapshot doesn't say whether the user set it, so a cap equal to the default reads as automatic. */
 export const isAutomatic = (cap: WorkerCap) => cap.cap === cap.default;
 
-/** "2 of 4 working · 1 waiting for a slot". */
+/** The slots a worker can take now: the cap in force, or fewer while load holds it back. */
+export const capNow = (cap: WorkerCap) => cap.effective ?? cap.cap;
+
+/** "Load 87 on 12 cores holds the cap of 12 at 3", or null while nothing holds it back. */
+export const heldBackLine = (cap: WorkerCap): string | null =>
+  cap.effective === undefined || cap.load === undefined
+    ? null
+    : `Load ${cap.load.average} on ${cap.load.cores} cores holds the cap of ${cap.cap} at ${cap.effective}`;
+
+/** "2 of 4 working · 1 waiting for a slot", counted against the slots open now. */
 export const capLine = (cap: WorkerCap) => {
-  const working = `${cap.working} of ${capInForce(cap)} working`;
+  const working = `${cap.working} of ${capNow(cap)} working`;
 
   return cap.waiting === 0 ? working : `${working} · ${cap.waiting} waiting for a slot`;
 };

@@ -33,6 +33,7 @@ import { ConstellationLiveness } from "./liveness.ts";
 import { activeAttempt, projectTasks, enrichProjections } from "./projections.ts";
 import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { emptyResources } from "../resources/model.ts";
+import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
@@ -203,6 +204,8 @@ const make = Effect.gen(function* () {
   const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
   // Absent where no worktrees are placed: no worktree cleanup runs, so none is reported.
   const cleanupReports = yield* Effect.serviceOption(CleanupReports);
+  // Absent in tests without Host resources; status then shows the configured cap only.
+  const hostResources = yield* Effect.serviceOption(HostResources);
 
   /** The worktree cleanup a commit triggered (`sequence`), or the last one; as result lines. */
   const cleanupLines = Effect.fnUntraced(function* (
@@ -254,6 +257,13 @@ const make = Effect.gen(function* () {
       ]);
     const observed = yield* liveness.read(record);
 
+    const workerCap = Option.isSome(hostResources)
+      ? yield* hostResources.value.get.pipe(
+          Effect.map((snapshot) => snapshot.workerCap),
+          Effect.option
+        )
+      : Option.none();
+
     const host: HostSlots = {
       hostId,
       resources: model.hostResources ?? emptyResources(),
@@ -264,6 +274,7 @@ const make = Effect.gen(function* () {
       agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
         (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
       ),
+      workerCap: Option.getOrUndefined(workerCap),
     };
 
     const result = graphResult(
