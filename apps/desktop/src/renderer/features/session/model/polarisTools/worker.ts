@@ -117,8 +117,13 @@ type Claim = Omit<Extract<typeof ClaimInput.Type, { claim: unknown }>["claim"], 
 };
 
 /** Either shape as the nested one, with tagged receipts. */
-const claimOf = (input: typeof ClaimInput.Type): Claim =>
-  "claim" in input ? input.claim : { ...input, receipts: input.receipts?.map(taggedReceipt) };
+const claimOf = (input: typeof ClaimInput.Type): Claim => {
+  if ("claim" in input) return input.claim;
+
+  const { receipts, ...rest } = input;
+
+  return receipts === undefined ? rest : { ...rest, receipts: receipts.map(taggedReceipt) };
+};
 
 const listRow = (label: string, items: ReadonlyArray<string> | undefined): Array<FieldRow> =>
   (items ?? []).map((text, i) => ({ label: i === 0 ? label : "", value: [{ text }] }));
