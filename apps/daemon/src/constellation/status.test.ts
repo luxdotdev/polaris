@@ -11,6 +11,7 @@ import {
   ConstellationNotification,
   ConstellationQuestion,
   NotificationItem,
+  OpenQuestion,
   ReviewAction,
   SessionId,
   WorkerPlacement,
@@ -29,6 +30,7 @@ import {
   report,
 } from "../engine/constellation.testing.ts";
 import { reviewFeedback } from "./composition/feedback.ts";
+import { graphData } from "./data.ts";
 import { assignment } from "../harness/constellation/testing.ts";
 import { workerBrief } from "../harness/constellation/worker.ts";
 import { stampKey } from "../store/constellation.ts";
@@ -269,4 +271,29 @@ test("a Lead update quotes a worker question with the id answer needs", () => {
   expect(notificationLine(record, n)).toBe(
     "A asks lead (questionId q-dmg, blocking): Sign with the team identity?"
   );
+});
+
+test("an open question's row names its Task, not the opaque Attempt id answer can't take (ENG-1235)", () => {
+  const record = dispatched();
+
+  const asked = {
+    ...record,
+    graph: new Constellation({
+      ...graphData(record.graph),
+      openQuestions: [
+        new OpenQuestion({
+          attemptId: record.graph.attempts[0]!.id,
+          question: new ConstellationQuestion({
+            id: "base",
+            to: "lead",
+            text: "Which base?",
+            blocking: false,
+          }),
+          askedAt: record.graph.updatedAt,
+        }),
+      ],
+    }),
+  };
+
+  expect(statusOutline(asked)).toContain("Question base · A · to lead: Which base?");
 });

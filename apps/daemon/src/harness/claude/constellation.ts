@@ -107,13 +107,16 @@ export const claudeConstellationOptions = (
               ? closedResult(missingToolFinding(request.params.name, []))
               : { ...(await attachment.refuse(request.params.name)) };
 
-          return {
-            ...(await callClaudeTool(
-              bound,
-              Schema.decodeUnknownSync(Schema.Json)(request.params.arguments ?? {}),
-              Schema.decodeUnknownSync(HandlerContext)(extra)
-            )),
-          };
+          const result = await callClaudeTool(
+            bound,
+            Schema.decodeUnknownSync(Schema.Json)(request.params.arguments ?? {}),
+            Schema.decodeUnknownSync(HandlerContext)(extra)
+          );
+
+          // A call that rebinds this session (a plan start) lists its new tools at once.
+          await current();
+
+          return { ...result };
         });
       }
 

@@ -24,6 +24,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
+import { IDLE_NEXT } from "./nextStep.ts";
 import { finding, refusal } from "./decision.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
@@ -81,7 +82,7 @@ const nextAction = (record: ConstellationRecord) => {
 
   if (record.graph.openQuestions.length > 0) return "Answer the open questions.";
 
-  return "Dispatch ready tasks or update the graph.";
+  return IDLE_NEXT;
 };
 
 export const graphResult = (
@@ -165,7 +166,7 @@ const authorize = (model: ReadModel, id: ConstellationId, binding: Constellation
           finding(
             "E-AUTHORITY",
             "This session is not the current lead or an active worker",
-            "Use the current session binding."
+            "This session no longer holds these tools for this Constellation; end this Turn."
           ),
         ])
       );
@@ -310,7 +311,7 @@ const make = Effect.gen(function* () {
         finding(
           "E-REFERENCE",
           `${kind} ${name} is unknown or ambiguous`,
-          "Use an exact id from status."
+          kind === "host" ? "Use local (this Host), or omit host." : "Use an exact id from status."
         ),
       ]);
 
@@ -349,7 +350,7 @@ const make = Effect.gen(function* () {
 
     const storeRefused = (error: { readonly message: string }) =>
       refusal(before.constellations.get(given.constellationId), [
-        finding("E-STORE", error.message, "Retry the command with the same id."),
+        finding("E-STORE", error.message, "Retry the same call with the same requestId."),
       ]);
 
     // A verdict names its own writer; the decider checks the Inspector's binding itself.
@@ -406,7 +407,7 @@ const make = Effect.gen(function* () {
                   finding(
                     "E-LEAD",
                     "Start requires a live lead in the registered workspace",
-                    "Choose the lead session in this workspace."
+                    "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
                   ),
                 ]);
             }
@@ -459,7 +460,7 @@ const make = Effect.gen(function* () {
           Effect.catchTag("ServiceError", (error) =>
             Effect.fail(
               refusal(before.constellations.get(input.constellationId), [
-                finding("E-STORE", error.message, "Retry with the same command id."),
+                finding("E-STORE", error.message, "Retry the same call with the same requestId."),
               ])
             )
           )

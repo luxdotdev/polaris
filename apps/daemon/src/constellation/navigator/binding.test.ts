@@ -16,7 +16,7 @@ const plain = McpBinding.cases.Plain.make({
 
 test.each([
   ["with a Navigator, the caller is rebound as its Navigator", true, "Navigator"],
-  ["without one, the caller stays the Lead's Plain binding", false, "Plain"],
+  ["without one, the caller is rebound as its Lead (ENG-1235)", false, "Lead"],
 ] as const)("after plan start %s", async (_, on, tag) => {
   await withStore(async (run, _ran, dir) => {
     const bound = await run(

@@ -324,7 +324,7 @@ const handUp = (d: GraphDecision, loop: Loop, reason: string | null) => {
     return d.reject(
       "E-AUTHORITY",
       "Only the current Lead can hand up a Loop",
-      "Use the Lead binding."
+      "Only the Lead hands up a Loop; ask the Lead to."
     );
 
   if (loopTransition(loop.status, { type: "HandUp" }) === null)

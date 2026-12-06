@@ -6,13 +6,13 @@ import { rejection } from "./shared.ts";
 const R = CheckReceipt.cases;
 
 /** A receipt for a command the Daemon recorded: its label and the item's four ids, side by side. */
-const VerifiedReceipt = Schema.Struct({
+export const VerifiedReceipt = Schema.Struct({
   label: R.Verified.fields.label,
   ...ToolCallReference.fields,
 });
 
 /** A receipt the worker reports in words. */
-const ReportedReceipt = Schema.Struct({
+export const ReportedReceipt = Schema.Struct({
   label: R.Reported.fields.label,
   text: R.Reported.fields.text,
   command: R.Reported.fields.command,
@@ -37,23 +37,24 @@ export const ClaimInput = Schema.Struct({
 
 export type ClaimInput = typeof ClaimInput.Type;
 
+/** A flat receipt as the protocol's tagged one. */
+export const receiptOf = (
+  receipt: typeof VerifiedReceipt.Type | typeof ReportedReceipt.Type
+): CheckReceipt =>
+  "itemId" in receipt
+    ? R.Verified.make({
+        label: receipt.label,
+        item: new ToolCallReference({
+          hostId: receipt.hostId,
+          sessionId: receipt.sessionId,
+          turnId: receipt.turnId,
+          itemId: receipt.itemId,
+        }),
+      })
+    : R.Reported.make(receipt);
+
 export const claimOf = ({ receipts, ...fields }: ClaimInput) =>
-  new Claim({
-    ...fields,
-    receipts: receipts.map((receipt) =>
-      "itemId" in receipt
-        ? R.Verified.make({
-            label: receipt.label,
-            item: new ToolCallReference({
-              hostId: receipt.hostId,
-              sessionId: receipt.sessionId,
-              turnId: receipt.turnId,
-              itemId: receipt.itemId,
-            }),
-          })
-        : R.Reported.make(receipt)
-    ),
-  });
+  new Claim({ ...fields, receipts: receipts.map(receiptOf) });
 
 /**
  * The retired `{ claim: { … } }` shape, refused through the shared input formatter (values

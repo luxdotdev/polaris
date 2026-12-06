@@ -65,13 +65,16 @@ interface ToolClient {
   readonly close: () => Promise<void>;
 }
 
-/** Claude's in-process server calls the attachment's tools. */
+/** Claude's in-process server lists the attachment's tools afresh on every request. */
 const inProcess = (attachment: ConstellationAttachment): ToolClient => ({
-  names: async () => attachment.tools.map((tool) => tool.name),
+  names: async () =>
+    ((await attachment.listTools?.()) ?? attachment.tools).map((tool) => tool.name),
   call: async (name, input) => {
-    const tool = attachment.tools.find((item) => item.name === name);
+    const tool = (await attachment.listTools?.())?.find((item) => item.name === name);
 
-    return tool === undefined ? "missing" : outcome(await tool.call(input));
+    if (tool !== undefined) return outcome(await tool.call(input));
+
+    return attachment.refuse === undefined ? "missing" : outcome(await attachment.refuse(name));
   },
   close: async () => {},
 });
@@ -200,16 +203,10 @@ for (const kind of ["claude", "codex"] as const) {
             // The archived Constellation's worker stays revoked, says why, and never gains Lead tools.
             expect(yield* Effect.promise(() => worker.call("status", {}))).toBe("E-ARCHIVED");
 
-            if (kind === "claude")
-              expect(yield* Effect.promise(() => worker.call("plan", { operations: [] }))).toBe(
-                "missing"
-              );
-            else {
-              expect(yield* Effect.promise(() => worker.names())).toEqual([]);
-              expect(yield* Effect.promise(() => worker.call("plan", { operations: [] }))).toBe(
-                "E-ARCHIVED"
-              );
-            }
+            expect(yield* Effect.promise(() => worker.names())).toEqual([]);
+            expect(yield* Effect.promise(() => worker.call("plan", { operations: [] }))).toBe(
+              "E-ARCHIVED"
+            );
 
             expect(yield* start("Phase 2")).toBe("ok");
 

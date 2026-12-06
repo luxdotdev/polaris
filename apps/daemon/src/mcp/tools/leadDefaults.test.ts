@@ -1,0 +1,250 @@
+import { expect, test } from "bun:test";
+import {
+  CheckReceipt,
+  ConstellationFinding,
+  ConstellationRejected,
+  ConstellationResult,
+  PlanOperation,
+  ReviewAction,
+  SessionId,
+  WorkerPlacement,
+  type ConstellationCommand,
+} from "@polaris/protocol";
+import { Effect, Predicate, Schema } from "effect";
+import { decideConstellation } from "../../engine/constellation.ts";
+import {
+  A,
+  B,
+  CID,
+  HOST,
+  LEAD,
+  claimed,
+  ctx,
+  dispatched,
+  draft,
+  foldDecision,
+  planned,
+  task,
+} from "../../engine/constellation.testing.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import { McpBinding } from "../binding.ts";
+import { unavailableCommands } from "./unavailable.ts";
+import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
+
+const Review = FriendlyReview.cases;
+
+import { constellationTools, type ConstellationCommands } from "./index.ts";
+
+const lead = McpBinding.cases.Lead.make({ sessionId: LEAD, constellationId: CID });
+
+const refused = (code: string, fix: string) =>
+  new ConstellationRejected({
+    findings: [new ConstellationFinding({ code, message: code, fix })],
+    graph: null,
+    revision: 0,
+  });
+
+/** The real decider over one graph; a Dispatch starts a2, a3… in sessions named for their Task. */
+const graphCommands = (start: ConstellationRecord) => {
+  let record = start;
+  const sent: Array<ConstellationCommand> = [];
+
+  const result = () =>
+    new ConstellationResult({
+      summary: "Recorded.",
+      next: "Dispatch ready tasks or update the graph.",
+      revision: record.graph.revision,
+      sequence: null,
+      constellation: record.graph,
+    });
+
+  const prepared = (command: ConstellationCommand) => {
+    const n = record.graph.attempts.length + 2;
+
+    if (Predicate.isTagged(command, "Dispatch"))
+      return ctx({
+        attempts: command.tasks.map((t, i) =>
+          draft(t.taskId, `a${n + i}`, SessionId.make(`worker-${t.taskId}`))
+        ),
+      });
+
+    if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "SendBack"))
+      return ctx({ attempts: [draft(A, `a${n}`, SessionId.make("worker"))] });
+
+    return ctx();
+  };
+
+  const commands: ConstellationCommands = {
+    command: (_binding, _id, command) => {
+      sent.push(command);
+      const decision = decideConstellation(record, command, prepared(command));
+
+      if (decision.rejection !== null) return Effect.fail(decision.rejection);
+      record = foldDecision(record, decision.events);
+
+      return Effect.succeed(result());
+    },
+    status: () => Effect.succeed(result()),
+    resolve: (_binding, _id, kind, name) => {
+      if (kind === "attempt") {
+        const found = record.graph.attempts.findLast((a) => a.taskId === name || a.id === name);
+
+        return found === undefined
+          ? Effect.fail(refused("E-REFERENCE", "Use an exact id from status."))
+          : Effect.succeed(found.id);
+      }
+
+      if (kind === "host")
+        return name === "local" ? Effect.succeed(HOST) : Effect.fail(refused("E-REFERENCE", "x"));
+
+      return Effect.succeed(name);
+    },
+    logbook: unavailableCommands.logbook,
+  };
+
+  return { commands, sent };
+};
+
+const call = async <A>(commands: ConstellationCommands, name: string, input: A) => {
+  const tool = constellationTools(lead, commands).find((t) => t.name === name);
+
+  if (tool === undefined) throw new Error(`No ${name}`);
+
+  const result = await tool.call(
+    Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input))
+  );
+
+  return { result, text: result.content[0]?.text ?? "" };
+};
+
+const claimedRevision = (record: ConstellationRecord) => record.graph.revision;
+
+test("Accept with no mergedHead or receipts merges the claimed head on the Claim's own receipts", async () => {
+  const record = claimed();
+  const { commands, sent } = graphCommands(record);
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: claimedRevision(record),
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(sent[0]).toMatchObject({
+    action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+  });
+  expect(text).toStartWith("Accepted A at head; merged into the lead branch.");
+});
+
+test("Accept takes an extra receipt in claim's flat shape", async () => {
+  const record = claimed();
+  const { commands, sent } = graphCommands(record);
+
+  await call(commands, "review", {
+    task: "A",
+    revision: claimedRevision(record),
+    action: Review.Accept.make({ receipts: [{ label: "lead rerun", text: "12 pass" }] }),
+  });
+
+  expect(sent[0]).toMatchObject({
+    action: {
+      receipts: [CheckReceipt.cases.Reported.make({ label: "lead rerun", text: "12 pass" })],
+    },
+  });
+});
+
+test("Accept with no mergedHead before any Claim is refused with what to do, and sends nothing", async () => {
+  const { commands, sent } = graphCommands(dispatched());
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: 1,
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).toBe(true);
+  expect(text).toContain("E-REVIEW: Attempt a1 has no Claim to review");
+  expect(text).toContain("Fix: Wait for a Claim or stop the Attempt.");
+  expect(sent).toHaveLength(0);
+});
+
+test("SendBack with no worker goes back to the same worker session and names the new Attempt", async () => {
+  const record = claimed();
+  const { commands, sent } = graphCommands(record);
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: claimedRevision(record),
+    action: Review.SendBack.make({ reason: "Add the regression test." }),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(sent[0]).toMatchObject({
+    action: {
+      worker: WorkerPlacement.cases.Existing.make({ sessionId: SessionId.make("worker") }),
+    },
+  });
+  expect(text).toStartWith("Sent A back; Attempt a3 runs in session worker on polaris/A.");
+});
+
+test("dispatch without a host starts local workers and says which Task runs where", async () => {
+  const { commands, sent } = graphCommands(planned());
+
+  const { result, text } = await call(commands, "dispatch", {
+    tasks: [{ taskId: "A", worker: {} }],
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(sent[0]).toMatchObject({
+    tasks: [{ worker: WorkerPlacement.cases.New.make({ hostId: HOST }) }],
+  });
+  expect(text).toStartWith("Dispatched A → session worker-A on polaris/A.");
+  expect(text).toEndWith("Next: Workers are running; their Claims arrive as Turns.");
+});
+
+test("dispatch that starts nothing says so instead of claiming a dispatch", async () => {
+  const { commands } = graphCommands(dispatched());
+
+  const { text } = await call(commands, "dispatch", { defaultWorker: {} });
+
+  expect(text).toStartWith("No new Attempt started");
+});
+
+test("plan names each Task it changed with the revision Edit needs next", async () => {
+  const record = planned([task(A)]);
+  const { commands } = graphCommands(record);
+
+  const { text } = await call(commands, "plan", {
+    operations: [
+      Schema.encodeSync(PlanOperation)(PlanOperation.cases.Add.make({ task: task(B) })),
+      Schema.encodeSync(PlanOperation)(
+        PlanOperation.cases.Edit.make({ taskId: A, revision: 0, task: { title: "Renamed" } })
+      ),
+    ],
+  });
+
+  expect(text).toStartWith("Added B (rev 0). Edited A (rev 1).");
+});
+
+test("a proposal is accepted without a reason", async () => {
+  const sent: Array<ConstellationCommand> = [];
+
+  const commands: ConstellationCommands = {
+    ...graphCommands(planned()).commands,
+    command: (_b, _i, command) => {
+      sent.push(command);
+
+      return Effect.succeed(
+        new ConstellationResult({ summary: "", next: "", revision: 1, sequence: null })
+      );
+    },
+  };
+
+  const { result, text } = await call(commands, "answer", {
+    action: FriendlyAnswer.cases.Proposal.make({ proposalId: "p1", accept: true }),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(sent[0]).toMatchObject({ action: { proposalId: "p1", accept: true, reason: "" } });
+  expect(text).toStartWith("Accepted proposal p1.");
+});

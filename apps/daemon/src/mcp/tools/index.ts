@@ -206,27 +206,32 @@ export const constellationTools = (
   };
 
   const catalog = McpBinding.match(binding, {
+    // Only plan until a start rebinds this session as Lead (`McpTokens.advanceLeads`).
     Plain: () =>
-      lead().map((tool): BoundTool => ({
-        ...tool,
-        call: (input) =>
-          tool.call(input).then((result) => {
-            if (
-              result.structuredContent?.graph !== null ||
-              result.structuredContent.revision !== 0 ||
-              !result.structuredContent.findings?.some((finding) => finding.code === "E-NOT-FOUND")
-            )
-              return result;
-
-            return errorResult(
-              rejection(
-                "E-START-FIRST",
-                "Start a Constellation first",
-                "Call plan with start { name } and operations []."
+      lead()
+        .filter((tool) => tool.name === "plan")
+        .map((tool): BoundTool => ({
+          ...tool,
+          call: (input) =>
+            tool.call(input).then((result) => {
+              if (
+                result.structuredContent?.graph !== null ||
+                result.structuredContent.revision !== 0 ||
+                !result.structuredContent.findings?.some(
+                  (finding) => finding.code === "E-NOT-FOUND"
+                )
               )
-            );
-          }),
-      })),
+                return result;
+
+              return errorResult(
+                rejection(
+                  "E-START-FIRST",
+                  "Start a Constellation first",
+                  "Call plan with start { name } and operations []."
+                )
+              );
+            }),
+        })),
     Lead: lead,
     Navigator: (bound) =>
       navigatorTools(

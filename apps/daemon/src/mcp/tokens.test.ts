@@ -318,3 +318,35 @@ test("a closed Lead that starts its next Constellation with a Navigator becomes 
     removeTempDir(root);
   }
 });
+
+test("a Plain session's URL answers as Lead once the Constellation it started commits (ENG-1235)", async () => {
+  const root = newTempDir("polaris-mcp-plain-", { short: true });
+  const started = ConstellationId.make("started");
+
+  const plain = (constellationId: ConstellationId) =>
+    McpBinding.cases.Plain.make({
+      sessionId: SessionId.make("plain"),
+      constellationId,
+      workspaceId: WorkspaceId.make("workspace"),
+    });
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const tokens = yield* McpTokens;
+        const starter = yield* tokens.issue(plain(started));
+        const other = yield* tokens.issue(plain(ConstellationId.make("unstarted")));
+        yield* tokens.advanceLeads(SessionId.make("plain"), started);
+        expect(yield* tokens.authenticate(starter)).toEqual(
+          McpBinding.cases.Lead.make({
+            sessionId: SessionId.make("plain"),
+            constellationId: started,
+          })
+        );
+        expect(yield* tokens.authenticate(other)).toEqual(plain(ConstellationId.make("unstarted")));
+      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+});

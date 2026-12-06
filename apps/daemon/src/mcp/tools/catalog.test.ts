@@ -339,8 +339,8 @@ test("review shares friendly worker placement with dispatch and keeps merge-conf
   });
 
   expect(result.isError).not.toBe(true);
-  expect(result.content[0]?.text).toStartWith("Review recorded.\nRevision: 7\n");
-  expect(fake.references).toEqual(["host:local", "model:Sol", "attempt:A1"]);
+  expect(result.content[0]?.text).toStartWith("Sent A1 back.\nRevision: 7\n");
+  expect(fake.references).toEqual(["attempt:A1", "host:local", "model:Sol"]);
   expect(fake.calls[0]?.command).toMatchObject({
     attemptId: "attempt-A1",
     revision: 3,

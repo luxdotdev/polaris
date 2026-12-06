@@ -13,7 +13,7 @@ import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { McpBinding } from "../binding.ts";
 import { McpTokens } from "../tokens.ts";
-import { LEAD_TOOL_NAMES } from "../testing.ts";
+import { LEAD_TOOL_NAMES, PLAIN_TOOL_NAMES } from "../testing.ts";
 import { revokeMcpBindings } from "../revoke.ts";
 import { DomainEvent } from "@polaris/protocol";
 import { CID, HOST, LEAD, WS, seed, runtime, repo } from "./eval.fixture.ts";
@@ -56,9 +56,8 @@ for (const kind of ["codex", "claude"] as const) {
             );
 
             const names = attachment.tools.map((tool) => tool.name);
-            expect(names).toEqual(LEAD_TOOL_NAMES);
+            expect(names).toEqual(PLAIN_TOOL_NAMES);
             const plan = attachment.tools.find((tool) => tool.name === "plan")!;
-            const status = attachment.tools.find((tool) => tool.name === "status")!;
             const early = yield* Effect.promise(() => plan.call({ operations: [] }));
             expect(early.structuredContent?.findings?.[0]?.code).toBe("E-START-FIRST");
             expect((yield* store.model).constellations.size).toBe(0);
@@ -108,6 +107,9 @@ for (const kind of ["codex", "claude"] as const) {
             });
             expect(readdirSync(repo(root, "G1"))).toEqual(before);
             expect((yield* store.model).constellations.get(CID)?.graph.leadSessionId).toBe(LEAD);
+            const started = yield* Effect.promise(attachment.listTools);
+            expect(started.map((tool) => tool.name)).toEqual(LEAD_TOOL_NAMES);
+            const status = started.find((tool) => tool.name === "status")!;
             expect((yield* Effect.promise(() => status.call({ json: true }))).isError).not.toBe(
               true
             );
@@ -134,10 +136,8 @@ for (const kind of ["codex", "claude"] as const) {
             expect(mapped.isError).not.toBe(true);
 
             const dispatched = yield* Effect.promise(() =>
-              attachment.tools
-
+              started
                 .find((tool) => tool.name === "dispatch")!
-
                 .call({ tasks: [{ taskId: "A1", worker: { session: "worker-A1" } }] })
             );
 
@@ -146,7 +146,9 @@ for (const kind of ["codex", "claude"] as const) {
 
             const token = attachment.url.split("/").at(-1)!;
             const tokens = yield* McpTokens;
-            expect(yield* tokens.authenticate(token)).toEqual(binding);
+            expect(yield* tokens.authenticate(token)).toEqual(
+              McpBinding.cases.Lead.make({ sessionId: LEAD, constellationId: CID })
+            );
             yield* revokeMcpBindings(
               DomainEvent.cases.SessionStateChanged.make({
                 sessionId: LEAD,

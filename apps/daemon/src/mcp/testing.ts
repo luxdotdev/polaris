@@ -111,6 +111,9 @@ export const LEAD_TOOL_NAMES = [
   "visualize",
 ];
 
+/** A Plain session's tools: plan, then the tools every session has; the rest come with its start. */
+export const PLAIN_TOOL_NAMES = ["plan", ...LEAD_TOOL_NAMES.slice(LEAD_TOOL_NAMES.indexOf("docs"))];
+
 export const fakeCommands = () => {
   const calls: Array<{ binding: SessionBinding; command: ConstellationCommand; id: string }> = [];
   const references: Array<string> = [];

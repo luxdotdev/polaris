@@ -19,7 +19,7 @@ export const StatusClaim = Schema.Struct({
   head: Schema.String,
   branch: Schema.String,
   commits: Schema.Array(Schema.String),
-  /** The worker's receipts, as `review` Accept takes them. */
+  /** The worker's receipts; Accept already counts them, so never send them back. */
   checks: Schema.Array(CheckReceipt),
   notDone: Schema.Array(Schema.String),
   followups: Schema.Array(Schema.String),
