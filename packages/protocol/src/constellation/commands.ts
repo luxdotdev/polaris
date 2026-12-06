@@ -110,8 +110,12 @@ export const SetConstellationStateAction = Schema.TaggedUnion({
   Complete: {},
   Archive: {},
   HandOver: {
-    summary: Schema.String,
-    interrupt: Schema.Boolean,
+    summary: Schema.String.annotate({
+      description: "What the new Lead should know: state, open decisions, next steps.",
+    }),
+    interrupt: Schema.Boolean.annotate({
+      description: "true stops the current Lead's Turn in flight now; false waits for it to end.",
+    }),
     selection: optionalNullable(HarnessSelection),
   },
 });

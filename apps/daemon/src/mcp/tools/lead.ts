@@ -6,6 +6,7 @@ import {
   SetConstellationStateAction,
   TaskId,
   ConstellationResult,
+  ConstellationSettings,
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
@@ -15,6 +16,26 @@ import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 
 const C = ConstellationCommand.cases;
+
+const PlanStart = C.Plan.fields.start.schema;
+
+/** The keys a start's settings give, over the Host's defaults; a key left out keeps its default. */
+const overDefaults = (
+  defaults: ConstellationSettings,
+  given: typeof ConstellationSettings.Encoded
+) =>
+  Schema.decodeUnknownEffect(ConstellationSettings)({
+    ...Schema.encodeSync(ConstellationSettings)(defaults),
+    ...given,
+  }).pipe(
+    Effect.mapError(() =>
+      rejection(
+        "E-INPUT",
+        "Invalid input for plan: start.settings don't combine with the Host's defaults.",
+        "Send start.settings with only the keys you change."
+      )
+    )
+  );
 
 /** A send-back's reason, given as `reason` or its alias `feedback`. */
 const sendBackReason = (reason: string | undefined, feedback: string | undefined) => {
@@ -72,35 +93,52 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation with start { name, workspaceId }, then batch add, edit or cancel Tasks with short ids. Edit and cancel require the current Task revision. Edit changes only the fields you give; pass null or [] to clear one. Nest related Tasks with parent (for example F1–F3 under fix round F), to any depth; use group for the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop { until, cap } is a Loop: each round gives its children new Attempts until the exit condition holds, checked by the Daemon after the round, or the cap stops it. until is { _tag: Command, command } (must exit 0), { _tag: Count, of: { _tag: OpenVulnerabilities, severity }, atMost }, or { _tag: Checks } (every check on the round's Claims passes). Tasks you add under a started Loop are that round's fix Tasks.",
+    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
           name: Schema.NonEmptyString,
-          workspaceId: C.Plan.fields.start.schema.fields.workspaceId,
-          settings: C.Plan.fields.start.schema.fields.settings,
+          workspaceId: Schema.optionalKey(
+            PlanStart.fields.workspaceId.annotate({ description: "Omit to use your Workspace." })
+          ),
+          settings: Schema.optionalKey(
+            Schema.toEncoded(ConstellationSettings).annotate({
+              description:
+                "Only what differs from the Host's Constellation defaults; the rest keep them, and null clears one. navigator: false leads it yourself.",
+            })
+          ),
+          brief: PlanStart.fields.brief.annotate({
+            description:
+              "The new Lead's first Turn when this start makes you its Navigator: the goal and the Tasks you want. Ignored when you lead.",
+          }),
         })
       ),
       operations: C.Plan.fields.operations,
       resources: C.Plan.fields.resources,
     }),
-    (input) => {
+    Effect.fnUntraced(function* (input) {
       const fields = {
         operations: input.operations,
         resources: input.resources,
         constellationId: binding.constellationId,
       };
 
-      if (input.start === undefined) return submit(C.Plan.make(fields));
+      if (input.start === undefined) return yield* submit(C.Plan.make(fields));
 
-      return submit(
-        C.Plan.make({
-          ...fields,
-          constellationId: start.constellationId,
-          start: { ...input.start, leadSessionId: binding.sessionId },
-        })
+      const { settings: given, ...rest } = input.start;
+      const workspaceId = rest.workspaceId ?? (yield* start.workspaceId);
+
+      const base = { ...rest, workspaceId, leadSessionId: binding.sessionId };
+
+      const planStart =
+        given === undefined
+          ? base
+          : { ...base, settings: yield* overDefaults(yield* start.defaults, given) };
+
+      return yield* submit(
+        C.Plan.make({ ...fields, constellationId: start.constellationId, start: planStart })
       ).pipe(Effect.tap(() => start.started));
-    },
+    }),
     { summary: "Plan recorded.", mutates: true }
   ),
   define(
@@ -235,8 +273,13 @@ export const leadTools = (
   status,
   define(
     "set_state",
-    "Pause, resume, complete, archive or hand over the Constellation. HandOver accepts Harness and model names in selection.",
-    Schema.Struct({ action: C.SetState.fields.action }),
+    "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met; accepting a final Task (plan) completes it too. HandOver accepts Harness and model names in selection.",
+    Schema.Struct({
+      action: C.SetState.fields.action.annotate({
+        description:
+          "{ _tag: Pause | Resume | Complete | Archive }, or HandOver { summary, interrupt, selection? }.",
+      }),
+    }),
     Effect.fnUntraced(function* (input) {
       const action = yield* SetConstellationStateAction.match(input.action, {
         Pause: (value): Effect.Effect<SetConstellationStateAction, ConstellationRejected> =>

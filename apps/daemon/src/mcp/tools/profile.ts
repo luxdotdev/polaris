@@ -27,16 +27,35 @@ export interface ProfileSessionTools extends Pick<
 
 export const ProfileInput = Schema.Struct({
   command: Schema.optionalKey(
-    Schema.Array(Schema.String.check(Schema.isMaxLength(8192))).check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(128)
-    )
+    Schema.Array(Schema.String.check(Schema.isMaxLength(8192)))
+      .check(Schema.isMinLength(1), Schema.isMaxLength(128))
+      .annotate({ description: "A Node or Bun command as an argv array, run in this checkout." })
   ),
-  attach: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-  seconds: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 }))),
-  process: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-  id: Schema.optionalKey(ProfileId),
-  waitSeconds: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120 }))),
+  attach: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
+      description: "The pid of a registered Node process to attach to; the user approves first.",
+    })
+  ),
+  seconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).annotate({
+      description: "With attach: seconds to record, 1 to 30, default 5.",
+    })
+  ),
+  process: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
+      description:
+        "The pid of a process the Profiles service launched, to restart under the profiler.",
+    })
+  ),
+  id: Schema.optionalKey(
+    ProfileId.annotate({ description: "A recording's id, to read it again." })
+  ),
+  waitSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120 })).annotate({
+      description:
+        "Seconds to wait for the recording: 1 to 120, default 30; the command keeps running.",
+    })
+  ),
 });
 
 const failure = (code: string, message: string, fix: string): McpToolResult => ({
@@ -162,7 +181,7 @@ const recordingFor = Effect.fnUntraced(function* (
 export const profileTool = (sessionId: SessionId, sessions: SessionTools): BoundTool => ({
   name: "profile",
   description:
-    "Profile a Node or Bun command (argv array), restart a process Polaris's Profiles service launched, or read a recording by id. Ask the user before restarting a process they started. Commands run in this checkout; waitSeconds defaults to 30 and does not stop long-running commands. Artifacts finalize on process exit. attach profiles a cooperatively registered Node pid for seconds (default 5, maximum 30), only after the user approves a Pending Approval; it can miss loops already optimised before the attach, so use process or command for those. Capture uses a private in-process profiler without opening a network port. Unregistered processes are refused.",
+    "Profile a Node or Bun command, restart a process Polaris's Profiles service launched, attach to a registered Node process, or read a recording by id. Give one of command, process, attach or id. Ask the user before restarting a process they started. Artifacts finalize on process exit. attach can miss loops already optimised before it, so use process or command for those. Capture uses a private in-process profiler without opening a network port. Unregistered processes are refused.",
   inputSchema: jsonSchema(ProfileInput),
   annotations: { readOnlyHint: false },
   call: (input, signal) =>

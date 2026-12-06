@@ -14,6 +14,8 @@ export interface ChartTask {
   readonly parent?: TaskId | null;
   readonly group?: string | null;
   readonly canceled: boolean;
+  /** The final Task: it waits on every other Task (ENG-1226). */
+  readonly final?: boolean;
 }
 
 export interface ChartBand {
@@ -30,6 +32,8 @@ export interface ChartStar {
   readonly id: string;
   readonly title: string;
   readonly gate: boolean;
+  /** The final Task, labelled "final · …" instead of "gate · …". */
+  readonly final: boolean;
   /** One-based. */
   readonly wave: number;
   /** Null for a gate that floats where its inputs converge. */
@@ -517,6 +521,7 @@ export const starChart = (tasks: ReadonlyArray<ChartTask>): StarChart => {
     id: p.task.id,
     title: p.task.title,
     gate: p.task.kind === "gate",
+    final: p.task.final === true,
     wave: p.wave,
     band: p.band === "" ? null : p.band,
     x: Math.round(columnX(p.wave, waves)),

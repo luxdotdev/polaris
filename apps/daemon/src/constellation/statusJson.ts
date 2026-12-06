@@ -73,6 +73,8 @@ export const StatusTask = Schema.Struct({
   id: TaskId,
   title: Schema.String,
   kind: Schema.Literals(["task", "gate"]),
+  /** Present on the final Task: accepting it completes the Constellation (ENG-1226). */
+  final: Schema.optionalKey(Schema.Literal(true)),
   state: TaskState,
   /** The revision `plan` edit and cancel require. */
   revision: Revision,
@@ -141,7 +143,7 @@ export const statusTasks = (result: ConstellationResult): ReadonlyArray<StatusTa
     const projection = result.projections.find((p) => p.taskId === task.id);
     const attempt = graph.attempts.findLast((a) => a.taskId === task.id);
 
-    return {
+    const row = {
       id: task.id,
       title: task.title,
       kind: task.kind,
@@ -150,6 +152,8 @@ export const statusTasks = (result: ConstellationResult): ReadonlyArray<StatusTa
       blockedBy: projection?.blockedBy ?? [],
       attempt: attempt === undefined ? null : statusAttempt(attempt),
     };
+
+    return task.final ? { ...row, final: true as const } : row;
   });
 };
 

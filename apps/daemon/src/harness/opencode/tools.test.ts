@@ -173,7 +173,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
                 name: "simulator_tap",
                 description: "Taps.",
                 inputSchema: { type: "object" },
-                readOnly: false,
+                annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
                 call: () => Promise.resolve(text("tapped")),
               },
             ],

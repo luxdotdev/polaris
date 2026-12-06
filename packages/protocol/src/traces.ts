@@ -12,9 +12,10 @@ export const TraceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/));
 
 export const SpanId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/));
 
-export const TraceIdPrefix = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,32}$/));
+// The `u` flag lets the pattern reach JSON Schema, so tool callers see the hex shape.
+export const TraceIdPrefix = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,32}$/u));
 
-export const SpanIdPrefix = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,16}$/));
+export const SpanIdPrefix = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,16}$/u));
 
 /** Exact Unix nanoseconds as a decimal string; never round through a JavaScript number. */
 export const TraceNanoseconds = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]*)$/));

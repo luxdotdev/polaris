@@ -103,7 +103,7 @@ const serversFor = Effect.fnUntraced(function* (
                 name: tool.name,
                 description: tool.description,
                 inputSchema: tool.inputSchema,
-                annotations: { readOnlyHint: tool.readOnly },
+                annotations: tool.annotations,
                 call: (input) => simulator.call(tool.name, input),
               }))
             ),

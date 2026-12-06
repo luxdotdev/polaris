@@ -351,7 +351,7 @@ const main = async (command: string | undefined, flags: ReadonlyArray<string>) =
     case "user-session":
       return withDesktop(async (state, desktop) => {
         const id = await startUserSession(desktop.client, state.workspaceId);
-        console.log(`Started ${id} as the user; a Remote Agent may read it but not reply.`);
+        console.log(`Started ${id} as the user; a Remote Agent may read it but not send it work.`);
       });
     case "off":
       return withDesktop(async (_, desktop) => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { TurnItem } from "@polaris/protocol";
 import { polarisToolView, withBanner } from "./index.ts";
+import { scrubIds, sessionSegment } from "./ids.ts";
 
 type Status = "running" | "completed" | "failed" | "declined";
 
@@ -417,6 +418,17 @@ describe("history tools", () => {
   });
 });
 
+const CALL = "mcp:4f1c9a2e-7b3d-5e60-8a91-c2d4e6f80b13";
+
+describe("worker refs from a call without a requestId", () => {
+  test("its worker reads as its Task's and keeps its session link", () => {
+    const ref = `${CALL}:B1:worker`;
+
+    expect(sessionSegment(ref)).toEqual({ text: "B1's worker", session: ref });
+    expect(scrubIds(`Sent to ${ref}.`)).toBe("Sent to B1's worker.");
+  });
+});
+
 describe("no raw ids outside Show raw", () => {
   const attempt = "mcp:e531f023593d6dc1738e4c1a9b2f5d7e8a0c3b6d:G:attempt";
 
@@ -432,6 +444,8 @@ describe("no raw ids outside Show raw", () => {
       "merge conflicts in DESIGN.md",
     ],
     [`E-TASK-ACTIVE: Task G has active Attempt ${attempt}`, "already has an active Attempt"],
+    // An MCP call without a requestId commits under `mcp:<uuid>`, a Loop's later Round too.
+    [`E-TASK-ACTIVE: Task G has active Attempt ${CALL}:G:attempt`, "already has an active Attempt"],
   ])("a refusal says what was wrong without its refs (%s)", (finding, detail) => {
     const view = call(
       "mcp__polaris__review",

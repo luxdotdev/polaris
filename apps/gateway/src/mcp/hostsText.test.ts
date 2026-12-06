@@ -40,7 +40,7 @@ test("hosts shows each host online, refusing or offline, and ends in Next", () =
     "work · online · not available: work does not accept this account for remote agents (person)"
   );
   expect(text).toContain(
-    "rpi · offline · last online 2 h ago\n  Turn it on, or start Polaris there, to use it."
+    "rpi · offline · last online 2 h ago\n  Ask the user to turn it on, or start Polaris there, to use it."
   );
   expect(text.split("\n").at(-1)).toStartWith("Next: delegate {host, workspace, prompt}");
 });

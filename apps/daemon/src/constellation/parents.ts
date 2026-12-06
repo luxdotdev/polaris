@@ -20,17 +20,30 @@ export const ancestors = (tasks: ReadonlyArray<Task>, id: TaskId): ReadonlySet<T
   return result;
 };
 
+/** The final Task waits on every other live top-level Task, later additions included (ENG-1226). */
+const finalDeps = (tasks: ReadonlyArray<Task>, task: Task): ReadonlyArray<TaskId> => {
+  if (!task.final) return [];
+  const lineage = ancestors(tasks, task.id);
+
+  return tasks.flatMap((t) =>
+    t.parent === null && !t.canceled && !t.final && !lineage.has(t.id) ? [t.id] : []
+  );
+};
+
 /** Own prerequisites first, then the nearest ancestor outward; duplicates keep their first position. */
 export const effectiveDeps = (tasks: ReadonlyArray<Task>, id: TaskId): ReadonlyArray<TaskId> => {
   const task = tasks.find((t) => t.id === id);
 
   if (task === undefined) return [];
 
-  if (task.parent === null) return task.deps;
+  if (task.parent === null && !task.final) return task.deps;
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
   return [
-    ...new Set([id, ...ancestors(tasks, id)].flatMap((owner) => byId.get(owner)?.deps ?? [])),
+    ...new Set([
+      ...[id, ...ancestors(tasks, id)].flatMap((owner) => byId.get(owner)?.deps ?? []),
+      ...finalDeps(tasks, task),
+    ]),
   ];
 };
 

@@ -12,7 +12,7 @@ const PLANTED = "sk-live-PLANTED-9f3a1c";
 const tools = [
   ...requestTools(workerBinding.sessionId, unavailableSessions, idempotency()),
   settingsTool(workerBinding.sessionId, unavailableSessions),
-  requestSecretTool(workerBinding.sessionId, unavailableSessions),
+  requestSecretTool(workerBinding.sessionId, unavailableSessions, idempotency()),
 ];
 
 const call = (name: string, input: Schema.Json) => {

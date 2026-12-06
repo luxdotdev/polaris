@@ -7,6 +7,7 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import type { GraphCommand } from "../engine/constellation.inputs.ts";
+import { validateFinal } from "./final.ts";
 import { declaredTaskData, patchedTaskData, taskData } from "./data.ts";
 import { stampRounds, validateLoops } from "./loop/plan.ts";
 import { GraphDecision } from "./decision.ts";
@@ -53,6 +54,7 @@ export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   validateParents(d, tasks);
   validateLoops(d, tasks);
   validateSweeps(d, tasks);
+  validateFinal(d, tasks);
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks.filter((t) => !t.canceled)) {
@@ -111,8 +113,8 @@ const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) =
   )
     d.reject(
       "E-NAVIGATOR-GRAPH",
-      "A Navigator's start can't add, edit or cancel Tasks: its Lead owns the graph",
-      "Start with name, workspaceId and brief only; put the Tasks you want in the brief."
+      "This start makes you a Navigator (the Host's Navigator setting is on), and a Navigator's start can't add, edit or cancel Tasks: its new Lead owns the graph",
+      "Either hand the plan to a new Lead: call plan with start { name, brief } and operations [], putting the Tasks you want in brief. Or lead it yourself: call plan again with start.settings { navigator: false } and the same operations."
     );
 };
 

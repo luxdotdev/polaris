@@ -172,7 +172,7 @@ const BUCKET: Readonly<Record<TaskState, Bucket>> = {
 const wordFor = (task: TaskData, p: ProjectionData, attempt: AttemptData | null, now: number) => {
   if (p.state === "working" && attempt !== null) return `working · ${span(attempt.startedAt, now)}`;
 
-  if (task.kind === "gate" && (p.state === "waiting" || p.state === "ready"))
+  if ((task.kind === "gate" || task.final) && (p.state === "waiting" || p.state === "ready"))
     return p.blockedBy.length > 0 ? `after ${idRanges(p.blockedBy)}` : "ready";
 
   return STATE_WORD[p.state];

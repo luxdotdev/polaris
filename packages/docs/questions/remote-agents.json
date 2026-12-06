@@ -12,7 +12,7 @@
     ]
   },
   "what-a-remote-agent-can-do": {
-    "hash": "efac55d28ae548d6",
+    "hash": "dd4a25b91418c097",
     "questions": [
       "what can claude do with my machines from the cloud",
       "can a cloud agent start a coding session on my mac",
@@ -21,7 +21,7 @@
       "why does my session say from claude in the header",
       "can a remote agent see my files or run terminal commands",
       "check progress of a session from another ai chat",
-      "can it message sessions i started myself"
+      "give a session claude started a follow-up task"
     ]
   },
   "turn-remote-agents-on-for-a-host": {
@@ -37,7 +37,7 @@
     ]
   },
   "what-remote-agents-may-do": {
-    "hash": "8d56b21ca3810ce5",
+    "hash": "fa526c906538937c",
     "questions": [
       "stop claude from starting new sessions",
       "what permission mode do cloud agent sessions use",
@@ -72,7 +72,7 @@
     ]
   },
   "signing-in-and-tokens": {
-    "hash": "d0be65b8f8014530",
+    "hash": "5ced80599aab9c41",
     "questions": [
       "how long does claude stay connected",
       "why does the connect page show a different address",
@@ -119,7 +119,7 @@
     ]
   },
   "when-a-call-fails": {
-    "hash": "fdb56586cef4467d",
+    "hash": "6b7518d2f5be3587",
     "questions": [
       "E-HOST-OFFLINE what does it mean",
       "cloud agent says my machine is offline but it's on",
@@ -128,7 +128,7 @@
       "agent hit too many calls rate error",
       "error says host needs update for this tool",
       "connector says wrong account not admitted",
-      "agent can't reply because session is waiting on approval"
+      "agent can't send more work because session is waiting on approval"
     ]
   }
 }
