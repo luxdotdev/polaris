@@ -43,7 +43,7 @@ const OPENERS = {
     await page.getByTestId("model-option").first().click();
   },
   permission: click("composer-permission"),
-  subagents: click("composer-subagents"),
+  subagents: click("composer-subagents-list"),
   notices: click("notice-more"),
   hosts: click("hosts-trigger"),
   "needs-you": click("needs-you-trigger"),
