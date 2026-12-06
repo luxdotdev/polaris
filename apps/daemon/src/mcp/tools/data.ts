@@ -1,5 +1,6 @@
 /** Data tools bind checkout, Turn and credentials to the authenticated Agent Session. */
 import {
+  DataValueTags,
   DescribeData,
   QueryData,
   ExecuteDataInput,
@@ -15,12 +16,35 @@ import { text } from "./session.ts";
 import { RequestId as RetryKey } from "./idempotency.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
 
-const SOURCE = "A data source's name, as data_sources lists it.";
+const SOURCE = "A data source's name, as data_sources lists it; default the only one.";
 
-const PARAMS = "Values bound to the statement's placeholders, in order.";
+const PARAMS =
+  "Values bound to the statement's placeholders, in order: null, booleans, strings, numbers, or a tagged BigInt, Numeric, Json, Timestamp or Bytes {length, base64}.";
+
+/** What a caller may bind: a DataValue without its output-only previews (`Truncated`, `Bytes` without base64). */
+const ParamValue = Schema.Union([
+  Schema.Null,
+  Schema.Boolean,
+  Schema.String,
+  Schema.Finite,
+  DataValueTags.cases.BigInt,
+  DataValueTags.cases.Numeric,
+  DataValueTags.cases.Json,
+  DataValueTags.cases.Timestamp,
+  Schema.TaggedStruct("Bytes", {
+    length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    base64: Schema.String,
+  }),
+]);
+
+const Params = Schema.Array(ParamValue).check(Schema.isMaxLength(10000));
+
+const OptionalSource = Schema.optionalKey(
+  DescribeData.payloadSchema.fields.source.annotate({ description: SOURCE })
+);
 
 const DescribeInput = Schema.Struct({
-  source: DescribeData.payloadSchema.fields.source.annotate({ description: SOURCE }),
+  source: OptionalSource,
   table: DescribeData.payloadSchema.fields.table.annotate({
     description: "One table to describe; default every schema and its tables.",
   }),
@@ -30,9 +54,9 @@ const DescribeInput = Schema.Struct({
 });
 
 const QueryInput = Schema.Struct({
-  source: QueryData.payloadSchema.fields.source.annotate({ description: SOURCE }),
+  source: OptionalSource,
   sql: QueryData.payloadSchema.fields.sql.annotate({ description: "One read-only SQL statement." }),
-  params: QueryData.payloadSchema.fields.params.annotate({ description: PARAMS }),
+  params: Schema.optionalKey(Params.annotate({ description: PARAMS })),
   limit: QueryData.payloadSchema.fields.limit.annotate({
     description: "Most rows to return: 1 to 200, default 200.",
   }),
@@ -44,11 +68,14 @@ const ExecuteInput = Schema.Struct({
   sql: ExecuteDataInput.fields.sql.annotate({
     description: "One SQL write: previewed, then committed only once the user approves.",
   }),
-  params: ExecuteDataInput.fields.params.annotate({ description: PARAMS }),
+  params: Schema.optionalKey(Params.annotate({ description: PARAMS })),
   reason: ExecuteDataInput.fields.reason.annotate({
     description: "Why the write is needed, shown to the user with the approval.",
   }),
 });
+
+const NO_SOURCES =
+  "Polaris looks in .env, compose and config files; the user can add a source in Data (⌘4).";
 
 const failure = (code: string, message: string, fix: string): McpToolResult => ({
   isError: true,
@@ -111,9 +138,11 @@ export const withDataApproval = <A>(
           Match.when({ status: "expired" }, ({ reason }) =>
             Effect.succeed(
               failure(
-                "E-DATA-DENIED",
+                "E-DATA-EXPIRED",
                 safeDataText(reason, known),
-                "Request a new preview in the current turn."
+                operation === "execute"
+                  ? "Call execute again for a new preview; the user is asked again."
+                  : `Call ${operation} again; the user is asked again.`
               )
             )
           ),
@@ -149,7 +178,7 @@ const handle = (error: Failure, known: Parameters<typeof safeDataText>[1] = []) 
       failure(
         "E-NOT-READY",
         "Data isn't connected on this host",
-        "The user can check it in Data (⌘4)."
+        "Continue without it: read the schema from the code or migrations. The user can check Data (⌘4)."
       )
     ),
     Match.tag("NotFound", () =>
@@ -180,8 +209,10 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
     description,
     inputSchema:
       name === "data_sources" ? { ...jsonSchema(schema), properties: {} } : jsonSchema(schema),
+    // describe, query and execute reach Remote Data Sources too.
     annotations: {
       readOnlyHint: name !== "execute",
+      openWorldHint: name !== "data_sources",
       ...(name === "execute" ? { destructiveHint: true } : undefined),
     },
     call: (input, signal) =>
@@ -197,7 +228,7 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
             return failure(
               "E-NOT-READY",
               "Data isn't connected on this host",
-              "The user can check it in Data (⌘4)."
+              "Continue without it: read the schema from the code or migrations. The user can check Data (⌘4)."
             );
 
           return yield* run(decoded.success, sessions.data, started);
@@ -205,6 +236,36 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
         { signal }
       ),
   });
+
+  /** The named source, or the only one this session may read; several or none are refused. */
+  const sourceOf = (data: DataSessionTools, source: string | undefined) =>
+    source === undefined
+      ? Effect.map(data.sources(sessionId), ({ sources }) => {
+          const readable = sources.filter((s) => s.access !== "denied").map((s) => s.name);
+
+          if (readable.length === 1) return Result.succeed(readable[0]!);
+
+          return Result.fail(
+            readable.length === 0
+              ? failure("E-INPUT", "This checkout has no readable data source", NO_SOURCES)
+              : failure(
+                  "E-INPUT",
+                  `source is needed: ${readable.length} sources are readable`,
+                  `Pass source as one of: ${readable.join(", ")}.`
+                )
+          );
+        })
+      : Effect.succeed(Result.succeed(source));
+
+  /** Runs `then` on the resolved source, or answers why there is none. */
+  const withSource = (
+    data: DataSessionTools,
+    source: string | undefined,
+    then: (source: string) => Effect.Effect<McpToolResult, Failure>
+  ) =>
+    Effect.flatMap(sourceOf(data, source), (resolved) =>
+      Result.match(resolved, { onSuccess: then, onFailure: Effect.succeed })
+    );
 
   const read = <A>(
     data: DataSessionTools,
@@ -247,21 +308,24 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
       "Describe schemas or a table's columns, indexes and constraints. Optional sample (0–20) uses the logged read-only path. Remote sources need the user's approval.",
       DescribeInput,
       (input, data, started) =>
-        read(
-          data,
-          input.source,
-          (approvalId) =>
-            data.describe({
-              sessionId,
-              ...input,
-              ...(approvalId === undefined ? undefined : { approvalId }),
-            }),
-          (value, known) => {
-            const view = describeView(value, known);
+        withSource(data, input.source, (source) =>
+          read(
+            data,
+            source,
+            (approvalId) =>
+              data.describe({
+                sessionId,
+                ...input,
+                source,
+                ...(approvalId === undefined ? undefined : { approvalId }),
+              }),
+            (value, known) => {
+              const view = describeView(value, known);
 
-            return { ...text([cappedLines(view.lines)]), structuredContent: view.data };
-          },
-          started
+              return { ...text([cappedLines(view.lines)]), structuredContent: view.data };
+            },
+            started
+          )
         )
     ),
     make(
@@ -269,21 +333,24 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
       "Run one SQL statement in a read-only transaction with a 30 s timeout. Binds params; limit defaults to 200 and cannot exceed 200. Remote sources need the user's approval. MySQL SHOW/DESCRIBE/EXPLAIN are refused; use describe for metadata.",
       QueryInput,
       (input, data, started) =>
-        read(
-          data,
-          input.source,
-          (approvalId) =>
-            data.query({
-              sessionId,
-              ...input,
-              ...(approvalId === undefined ? undefined : { approvalId }),
-            }),
-          (value, known) => {
-            const view = queryView(value, known);
+        withSource(data, input.source, (source) =>
+          read(
+            data,
+            source,
+            (approvalId) =>
+              data.query({
+                sessionId,
+                ...input,
+                source,
+                ...(approvalId === undefined ? undefined : { approvalId }),
+              }),
+            (value, known) => {
+              const view = queryView(value, known);
 
-            return { ...text([view.text]), structuredContent: view.data };
-          },
-          started
+              return { ...text([view.text]), structuredContent: view.data };
+            },
+            started
+          )
         )
     ),
     make(

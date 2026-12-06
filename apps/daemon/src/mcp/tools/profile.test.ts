@@ -8,8 +8,8 @@ import { TraceSessions, TraceStore } from "../../traces/index.ts";
 import { sessionProfileTools } from "../sessions/profiles.ts";
 import { unavailableSessions } from "../sessions/index.ts";
 import { profileTool, profileView } from "./profile.ts";
-import { constellationTools } from "./index.ts";
-import { fakeCommands } from "../testing.ts";
+import { attachSessionTools, constellationTools } from "./index.ts";
+import { everyServiceSessions, fakeCommands } from "../testing.ts";
 import { bindings } from "./data.testing.ts";
 
 const text = (result: Awaited<ReturnType<ReturnType<typeof profileTool>["call"]>>) =>
@@ -17,9 +17,9 @@ const text = (result: Awaited<ReturnType<ReturnType<typeof profileTool>["call"]>
 
 test("profile is available on every binding with strict selectors and execution annotation", async () => {
   for (const binding of bindings) {
-    const tool = constellationTools(binding, fakeCommands().commands).find(
-      (t) => t.name === "profile"
-    )!;
+    const commands = fakeCommands().commands;
+    attachSessionTools(commands, everyServiceSessions());
+    const tool = constellationTools(binding, commands).find((t) => t.name === "profile")!;
 
     expect(tool.annotations?.readOnlyHint).toBe(false);
 
@@ -37,10 +37,59 @@ test("profile is available on every binding with strict selectors and execution 
       { command: ["bun"], sessionId: "forged" },
     ])
       expect((await tool.call(input)).structuredContent?.code).toBe("E-INPUT");
-    expect((await tool.call({ command: ["bun", "test"] })).structuredContent?.code).toBe(
-      "E-PROFILE-UNAVAILABLE"
-    );
   }
+
+  const unattached = profileTool(TEST_SESSION, unavailableSessions);
+
+  expect((await unattached.call({ command: ["bun", "test"] })).structuredContent?.code).toBe(
+    "E-PROFILE-UNAVAILABLE"
+  );
+});
+
+test("profile with a requestId records once across retries, and names the pid and the next call (ENG-1238)", async () => {
+  let runs = 0;
+
+  const recording = Profile.make({
+    id: ProfileId.make("p-1"),
+    command: "bun server.ts",
+    runtime: "bun",
+    pid: 4242,
+    turn: null,
+    startedAt: Timestamp.make(new Date().toISOString()),
+    durationMs: 0,
+    path: null,
+    status: "recording",
+  });
+
+  const capture = () =>
+    Effect.sync(() => {
+      runs += 1;
+
+      return recording;
+    });
+
+  const tool = profileTool(TEST_SESSION, {
+    ...unavailableSessions,
+    profiles: {
+      capture,
+      restart: capture,
+      get: () => Effect.die("a recording is not read"),
+      overlapping: () => Effect.succeed({ traces: [], total: 0 }),
+    },
+  });
+
+  const input = { command: ["bun", "server.ts"], requestId: "profile-1" };
+  const first = await tool.call(input);
+
+  expect(text(await tool.call(input))).toBe(text(first));
+  expect(runs).toBe(1);
+  expect(text(first)).toContain("profile p-1 · pid 4242");
+  expect(text(first)).toContain('Call profile {"id": "p-1"} after the command exits.');
+
+  // Without a key each call records anew: a later run of the same command is a new recording.
+  await tool.call({ command: ["bun", "server.ts"] });
+  await tool.call({ command: ["bun", "server.ts"] });
+  expect(runs).toBe(3);
 });
 
 test(
@@ -158,6 +207,9 @@ test("profile text ranks project locations first in each view, preserves functio
   const detail = { profile, hotFunctions, hotPath: [0, 50], nodes: [] };
   const before = JSON.stringify(detail);
   const output = profileView(detail, { traces: [], total: 0 });
+
+  // The pid process takes is in the header (ENG-1238).
+  expect(output.split("\n")[0]).toEndWith("profile test · pid 123");
   expect(output.length).toBeLessThanOrEqual(16000);
   expect(output.indexOf("src/work.ts:10")).toBeLessThan(output.indexOf("node:internal:10"));
   expect(output).toContain("lines omitted");

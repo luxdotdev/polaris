@@ -3,6 +3,8 @@ import { Context, Deferred, Effect, Layer, Queue, Schema, Stream, type Scope } f
 
 export class InspectionError extends Schema.TaggedError<InspectionError>()("InspectionError", {
   message: Schema.String,
+  /** What the agent does next, when it isn't simply to try again. */
+  fix: Schema.optionalKey(Schema.String),
 }) {}
 
 interface Client {
@@ -35,7 +37,11 @@ export class DesktopInspection extends Context.Service<
         { client: Client; result: Deferred.Deferred<DesktopSnapshot, InspectionError> }
       >();
 
-      const unavailable = () => new InspectionError({ message: "No Desktop App connected" });
+      const unavailable = () =>
+        new InspectionError({
+          message: "No Desktop App connected",
+          fix: "Ask the user to open the Polaris Desktop App on this Host, then call again.",
+        });
 
       return DesktopInspection.of({
         register: (id) =>

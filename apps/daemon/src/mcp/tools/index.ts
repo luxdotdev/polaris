@@ -254,12 +254,15 @@ export const constellationTools = (
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions, idsFor(commands)),
     ...historyTools(binding.sessionId, sessions, idsFor(commands)),
-    ...dataTools(binding.sessionId, sessions),
+    // Each group loads only where its service runs; the Daemon attaches them before serving.
+    ...(sessions.data === undefined ? [] : dataTools(binding.sessionId, sessions)),
     settingsTool(binding.sessionId, sessions),
-    ...traceTools(binding.sessionId, sessions),
+    ...(sessions.traces === undefined ? [] : traceTools(binding.sessionId, sessions)),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
-    exposureTool(binding.sessionId, sessions),
-    profileTool(binding.sessionId, sessions),
+    ...(sessions.exposure === undefined ? [] : [exposureTool(binding.sessionId, sessions)]),
+    ...(sessions.profiles === undefined
+      ? []
+      : [profileTool(binding.sessionId, sessions, idsFor(commands))]),
     ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ...(options.visualize === false
       ? []

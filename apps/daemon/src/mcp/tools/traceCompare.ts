@@ -9,7 +9,7 @@ import {
   type SpanGroupChange,
 } from "../../traces/spanCompare.ts";
 import { STATS_SCAN_CAP } from "../../traces/stats.ts";
-import { clipped, duration, inline, TRACE_CAP } from "./traceFormat.ts";
+import { clipped, cutNotice, duration, inline, TRACE_CAP } from "./traceFormat.ts";
 
 /** A week, the trace store's retention. */
 const WEEK_MINUTES = 7 * 24 * 60;
@@ -166,7 +166,7 @@ export const compareSidesView = (result: SpanCompare, sides: ResolvedSides) => {
     [
       sideLabel("A", sides.a, result.a),
       sideLabel("B", sides.b, result.b),
-      `${result.appeared} appeared, ${result.disappeared} disappeared, ${result.changed} changed by ${percent(CHANGE_THRESHOLD)} or more, ${result.unchanged} unchanged${count < total ? ` (${count} shown; add limit or narrow filters)` : ""}`,
+      `${result.appeared} appeared, ${result.disappeared} disappeared, ${result.changed} changed by ${percent(CHANGE_THRESHOLD)} or more, ${result.unchanged} unchanged${cutNotice(count, rows.length, total, 100)}`,
     ].join("\n");
 
   while (count > 0 && [title(), ...rows.slice(0, count)].join("\n").length > TRACE_CAP) count--;

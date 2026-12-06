@@ -1,7 +1,7 @@
 import type { Schema } from "effect";
 import type { SpanErrorGroup, SpanErrors } from "../../traces/errors.ts";
 import { STATS_SCAN_CAP } from "../../traces/stats.ts";
-import { clipped, inline, TRACE_CAP } from "./traceFormat.ts";
+import { clipped, cutNotice, inline, TRACE_CAP } from "./traceFormat.ts";
 
 interface ErrorsView {
   readonly text: string;
@@ -43,7 +43,7 @@ export const errorsView = (
     : "";
 
   const title = () =>
-    `${scope} · ${errors.spans} spans in ${errors.groupCount} fingerprints${count < errors.groupCount ? ` (${count} shown; add limit or narrow filters)` : ""}${capped}`;
+    `${scope} · ${errors.spans} spans in ${errors.groupCount} fingerprints${cutNotice(count, blocks.length, errors.groupCount, 100)}${capped}`;
 
   while (count > 0 && [title(), ...blocks.slice(0, count)].join("\n").length > TRACE_CAP) count--;
 

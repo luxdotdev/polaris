@@ -4,7 +4,7 @@ import {
   type TraceComparison,
   TraceIdPrefix,
   type SessionId,
-  type TraceError,
+  TraceError,
   type TraceFilter,
   type TraceSummary,
 } from "@polaris/protocol";
@@ -12,7 +12,7 @@ import { Clock, Effect, Match, Result, Schema } from "effect";
 import { decodeToolInput } from "../inputIssues.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { jsonSchema, READ_ONLY, type BoundTool, type McpToolResult } from "./shared.ts";
-import { duration, inline, clipped, TRACE_CAP } from "./traceFormat.ts";
+import { duration, inline, clipped, cutNotice, TRACE_CAP } from "./traceFormat.ts";
 import { compareView } from "./compareFormat.ts";
 import { spanView } from "./spanFormat.ts";
 import { statsView } from "./statsFormat.ts";
@@ -115,7 +115,7 @@ export const TraceStatsInput = Schema.Struct({
 
 export type TraceStatsInput = typeof TraceStatsInput.Type;
 
-/** The longest `trace_capture` window; Codex stops a tool call at 60 s, so stay under 50 there. */
+/** The longest `trace_capture` window; Codex's Polaris server allows an hour (`polarisServers.ts`). */
 export const CAPTURE_LIMIT_SECONDS = 300;
 
 const DEFAULT_CAPTURE_SECONDS = 30;
@@ -123,7 +123,7 @@ const DEFAULT_CAPTURE_SECONDS = 30;
 export const TraceCaptureInput = Schema.Struct({
   seconds: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CAPTURE_LIMIT_SECONDS })).annotate({
-      description: `Seconds to capture: 1 to ${CAPTURE_LIMIT_SECONDS}, default ${DEFAULT_CAPTURE_SECONDS}; under Codex stay below 50.`,
+      description: `Seconds to capture: 1 to ${CAPTURE_LIMIT_SECONDS}, default ${DEFAULT_CAPTURE_SECONDS}.`,
     })
   ),
   until: Schema.optionalKey(
@@ -258,7 +258,9 @@ const listView = (
     errors: Record<string, string>;
     coveredSince?: string;
   },
-  turn: TraceToolContext["turn"]
+  turn: TraceToolContext["turn"],
+  /** Matching traces in every Turn, read when this Turn had none. */
+  elsewhere?: number
 ) => {
   const cell = (value: string) => clipped(inline(value), 200, "value", "traces");
 
@@ -280,8 +282,15 @@ const listView = (
 
   let count = rows.length;
 
+  const others =
+    elsewhere === undefined
+      ? ""
+      : elsewhere === 0
+        ? "; none in other Turns either"
+        : `; ${elsewhere} in other Turns. Pass turn: "all"`;
+
   const title = () =>
-    `${label} · ${page.total} traces${count < page.total ? ` (${count} shown of ${page.total}; add limit or narrow filters)` : ""}${scanned}`;
+    `${label} · ${page.total} traces${cutNotice(count, rows.length, page.total, 50)}${others}${scanned}`;
 
   while (count > 0 && [title(), ...rows.slice(0, count)].join("\n").length > TRACE_CAP) count--;
 
@@ -317,6 +326,49 @@ const windowOf = Effect.fnUntraced(function* (sinceMinutes: number | undefined) 
 
   return { minutes, sinceMs, since: new Date(sinceMs).toISOString() };
 });
+
+const TurnNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+const CompareSide = Schema.Union([
+  Schema.Struct({
+    turn: TurnNumber.annotate({ description: "A Turn number, as traces and read_history show." }),
+  }),
+  Schema.Struct({
+    turns: Schema.Tuple([TurnNumber, TurnNumber]).annotate({
+      description: "The first and last Turn numbers of a range, both included.",
+    }),
+  }),
+  Schema.Struct({
+    trace: TraceIdPrefix.annotate({
+      description: "A trace id, or a unique prefix of at least 8 lowercase hex characters.",
+    }),
+  }),
+]);
+
+type CompareSide = typeof CompareSide.Type;
+
+export const TurnCompareInput = Schema.Struct({
+  a: Schema.optionalKey(
+    CompareSide.annotate({ description: "The baseline; default the session's earlier Turns." })
+  ),
+  b: CompareSide.annotate({ description: "What to compare, usually the Turn of your change." }),
+  route: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)).annotate({
+      description: "Only routes whose name contains this (any case).",
+    })
+  ),
+});
+
+/** Routes whose name contains `route`, any case; every route without one. */
+const onRoute = (comparison: TraceComparison, route: string | undefined): TraceComparison => {
+  if (route === undefined) return comparison;
+  const needle = route.toLowerCase();
+
+  return {
+    ...comparison,
+    routes: comparison.routes.filter((r) => r.route.toLowerCase().includes(needle)),
+  };
+};
 
 const scoped = (scope: "checkout" | "self" | undefined): TracesInput =>
   scope === undefined ? { turn: "all" } : { turn: "all", scope };
@@ -361,16 +413,60 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
       ),
   });
 
+  /** A Turn number's id, as `traces` resolves it; an unknown number fails E-TRACE-NOT-FOUND. */
+  const turnId = (turn: number, traces: TraceSessionTools) =>
+    Effect.flatMap(traces.context(sessionId, { turn }), (context) =>
+      context.filter.turn == null
+        ? Effect.fail(
+            new TraceError({
+              code: "E-TRACE-NOT-FOUND",
+              message: `Turn ${turn} isn't in this agent session.`,
+              fix: "Use a Turn number traces or read_history shows.",
+            })
+          )
+        : Effect.succeed(context.filter.turn)
+    );
+
+  const selectorOf = (side: CompareSide, traces: TraceSessionTools) => {
+    if ("trace" in side)
+      return Effect.succeed(TraceCompareSelector.cases.Trace.make({ traceId: side.trace }));
+
+    if ("turn" in side)
+      return Effect.map(turnId(side.turn, traces), (id) =>
+        TraceCompareSelector.cases.Turn.make({ turnId: id })
+      );
+    const [first, last] = side.turns;
+
+    if (first > last)
+      return Effect.fail(
+        new TraceError({
+          code: "E-INPUT",
+          message: `turns [${first}, ${last}] runs backwards.`,
+          fix: `Pass the earlier Turn first: [${last}, ${first}].`,
+        })
+      );
+
+    return Effect.zipWith(turnId(first, traces), turnId(last, traces), (firstTurnId, lastTurnId) =>
+      TraceCompareSelector.cases.Turns.make({ firstTurnId, lastTurnId })
+    );
+  };
+
   return [
     make(
       "traces",
-      "List this checkout's traces, newest first, for the current Turn unless turn says otherwise. A trace matches attributes when one of its spans among the newest 20,000 has them all.",
+      'List this checkout\'s traces, newest first, for the current Turn unless turn says otherwise (turn: "all" for every Turn). A trace matches attributes when one of its spans among the newest 20,000 has them all.',
       TracesInput,
       (input, traces) =>
         Effect.gen(function* () {
           const context = yield* traces.context(sessionId, input);
+          const page = yield* traces.list(context);
 
-          return viewResult(listView(yield* traces.list(context), context.turn));
+          if (page.total > 0 || context.turn === "all")
+            return viewResult(listView(page, context.turn));
+          const { turn: _turn, ...filter } = context.filter;
+          const all = yield* traces.list({ ...context, filter, turn: "all" });
+
+          return viewResult(listView(page, context.turn, all.total));
         })
     ),
     make(
@@ -457,7 +553,7 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     ),
     make(
       "trace_capture",
-      `Capture what happens next: block for seconds, or until a named span ends, then (after a short wait for late batches) return every span that started in the window across all services, grouped by trace in time order as trees, with span ids for span. In Polaris's own traces a Desktop App user action is a polaris.action.<id> root. At most ${CAPTURE_SPAN_CAP} spans.`,
+      `Capture what happens next: block for seconds, or until a named span ends, then (after a short wait for late batches) return every span that started in the window across all services, grouped by trace in time order as trees, with span ids for span. Call it in parallel with the command that triggers the action, or ask the user to act; actions after it returns are not captured. In Polaris's own traces a Desktop App user action is a polaris.action.<id> root. At most ${CAPTURE_SPAN_CAP} spans.`,
       TraceCaptureInput,
       (input, traces) =>
         Effect.gen(function* () {
@@ -499,33 +595,20 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
         })
     ),
     make(
-      "compare",
-      "Compare route p50/p95 timings, counts and slowest new spans. Select two turns (a Turn, or a Turns range from firstTurnId through lastTurnId) or two trace ids; omit a for earlier retained turns against turn b. Fewer than three samples on either side means no baseline.",
-      Schema.Struct({
-        a: Schema.optionalKey(
-          TraceCompareSelector.annotate({
-            description:
-              "The baseline: a Turn, a Turns range or a trace; default earlier retained Turns.",
-          })
-        ),
-        b: TraceCompareSelector.annotate({
-          description:
-            "What to compare: a Turn, a Turns range (firstTurnId..lastTurnId) or a trace.",
-        }),
-      }),
+      "turn_compare",
+      'Compare this session\'s Turns (before and after your change): route p50/p95 timings, run counts and the slowest new span, most-regressed route first. a and b are each {turn: 12}, {turns: [10, 12]} or {trace: "4f1c9a2e"}; omit a to compare b with the earlier Turns. Fewer than three samples on either side means no baseline. For span groups across time windows or versions, use trace_compare.',
+      TurnCompareInput,
       (input, traces) =>
         Effect.gen(function* () {
-          yield* traces.context(sessionId, { turn: "all" });
+          const a =
+            input.a === undefined
+              ? TraceCompareSelector.cases.Baseline.make({})
+              : yield* selectorOf(input.a, traces);
 
-          return viewResult(
-            compareView(
-              yield* traces.compare(
-                sessionId,
-                input.a ?? TraceCompareSelector.cases.Baseline.make({}),
-                input.b
-              )
-            )
-          );
+          const b = yield* selectorOf(input.b, traces);
+          const comparison = yield* traces.compare(sessionId, a, b);
+
+          return viewResult(compareView(onRoute(comparison, input.route)));
         })
     ),
   ];

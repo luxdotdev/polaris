@@ -20,25 +20,26 @@
     ]
   },
   "catalogs": {
-    "hash": "628bb3ddecd3e6a7",
+    "hash": "a4bf5d5cb0840447",
     "questions": [
-      "which tools does a worker agent get",
-      "why does my agent say E-START-FIRST",
-      "what tools can the lead use",
-      "daemon_logs tool missing",
-      "can an inspector call other tools",
-      "tools every agent session has"
+      "why can't my agent see the dispatch tool",
+      "which tools does a worker agent get vs the lead",
+      "E-START-FIRST error what does it mean",
+      "daemon_logs tool missing from my agent",
+      "why don't the trace tools show up on my remote machine",
+      "can a reviewer session use the history tools",
+      "turn off the visualize tool for agents"
     ]
   },
   "all-tools": {
-    "hash": "d22d563967b489e7",
+    "hash": "b730ed1c2026380c",
     "questions": [
-      "list of every polaris mcp tool",
-      "which tools run without asking in plan mode",
-      "which tools are read only",
-      "does this tool take a request id",
-      "who is allowed to call claim",
-      "tool table with groups and roles"
+      "list of every mcp tool polaris has",
+      "which polaris tools run without asking for permission",
+      "does claude code prompt me before running query",
+      "which tools can i retry safely without doing it twice",
+      "what tools work in plan mode",
+      "is execute destructive"
     ]
   },
   "results-and-errors": {
@@ -250,54 +251,59 @@
     ]
   },
   "profile": {
-    "hash": "eca0b8f825bc62e6",
+    "hash": "673ebdfbcff38d5a",
     "questions": [
-      "profile a node script with an agent",
-      "flame graph of a bun command",
-      "attach profiler to running node process",
+      "find out why my node script is slow",
+      "cpu profile a bun command from an agent",
+      "attach profiler to a running node process",
+      "agent says process is not registered when profiling",
+      "profiling result still in progress how do i get it",
       "E-PROFILE-UNAVAILABLE",
-      "why was profiling my process refused",
-      "does the profiler open a network port"
+      "flame graph of my server from claude"
     ]
   },
   "data": {
-    "hash": "2b89fbded1780e9a",
+    "hash": "0726e44087fd49c3",
     "questions": [
-      "let my agent query the database",
-      "agent waiting on database approval",
-      "E-DATA-DENIED",
-      "E-DATA-TIMEOUT query took too long",
-      "are database passwords shown to the agent",
-      "pending true approvalId from a database tool"
+      "let my agent read the database",
+      "agent stuck waiting for approval to query prod db",
+      "E-DATA-DENIED what now",
+      "query result cut off rows missing",
+      "are db passwords hidden from the agent",
+      "E-DATA-READ-ONLY on insert",
+      "approval expired before i clicked allow"
     ]
   },
   "data_sources": {
-    "hash": "2202b7a3279d7295",
+    "hash": "6e88f78c2b75e7a8",
     "questions": [
-      "which databases can the agent see",
-      "list database connections for the project",
-      "E-DATA-UNKNOWN-SOURCE",
-      "what to call before running sql"
+      "how does the agent know which databases exist",
+      "agent says no databases found in my project",
+      "database shows unreachable",
+      "see what dbs my checkout has connected",
+      "where does polaris look for database config"
     ]
   },
   "describe": {
-    "hash": "a0c482acb4aafa1d",
+    "hash": "35183b2cee7076f6",
     "questions": [
-      "agent looks at table columns",
-      "show schema and indexes of a table",
-      "sample rows from a table",
-      "inspect database structure from a tool"
+      "show the columns of a table to my agent",
+      "list indexes and constraints on a table",
+      "get a few sample rows from a table",
+      "error asks me to pick a database when there are several",
+      "see the schema of my postgres db"
     ]
   },
   "query": {
-    "hash": "b60c354adf0c6bb0",
+    "hash": "80b18d9292bb0b56",
     "questions": [
       "run a select from the agent",
-      "is the agent's sql read only",
-      "mysql show tables refused",
+      "can the agent change data with sql",
+      "SHOW TABLES refused on mysql",
+      "query timed out after 30 seconds",
+      "pass parameters to a sql query",
       "max rows returned by a query",
-      "bound parameters in agent sql",
-      "where are agent queries logged"
+      "multiple statements in one query fails"
     ]
   },
   "execute": {
@@ -368,13 +374,14 @@
     ]
   },
   "trace_capture": {
-    "hash": "a3afb0affe2cc94d",
+    "hash": "cd94b70179b31034",
     "questions": [
-      "record everything that happens while i click",
-      "capture spans for 30 seconds",
-      "stop capturing when a span ends",
-      "trace a desktop app user action",
-      "trace capture timeout under codex"
+      "record what happens when i click a button",
+      "capture spans while running my test",
+      "agent missed the request i made",
+      "stop recording once a certain span finishes",
+      "how long can a capture window be",
+      "trace a desktop app action end to end"
     ]
   },
   "trace_compare": {
@@ -387,13 +394,15 @@
       "error rate change between windows"
     ]
   },
-  "compare": {
-    "hash": "10995d2a5f4e45af",
+  "turn_compare": {
+    "hash": "0a90e3c707dad551",
     "questions": [
-      "compare route timings between two turns",
-      "baseline performance before vs after edit",
-      "no baseline fewer than three samples",
-      "compare two traces p50 p95"
+      "did my change make the app slower",
+      "compare timings before and after an edit",
+      "p95 latency regression between turns",
+      "no baseline shown for a route",
+      "compare against a specific trace id",
+      "find the slowest new spans after a change"
     ]
   },
   "requests": {
@@ -426,16 +435,15 @@
     ]
   },
   "exposure": {
-    "hash": "fdcfc5ca08b3dae8",
+    "hash": "24a7408ca8dc1625",
     "questions": [
-      "how do I list routes that do not require login?",
-      "which exposure inputs let me test a single service live?",
-      "why does probe without a service fail?",
-      "how do I choose the origin used to check API routes?",
-      "what does a pending approval response from exposure mean?",
-      "does checking route access send any write requests?",
-      "can I find the handler file for a public endpoint?",
-      "why does the route list say it may be incomplete?"
+      "which api routes are public without login",
+      "find endpoints anyone can hit unauthenticated",
+      "check if my routes actually require sign in",
+      "probe routes on a remote server needs approval",
+      "route marked unclear what does it mean",
+      "set the base url for a service probe",
+      "does probing send post requests"
     ]
   },
   "track-vulnerabilities": {
@@ -522,14 +530,15 @@
     ]
   },
   "plan": {
-    "hash": "a145f5cfff3b03c6",
+    "hash": "7efbaaaabe92640d",
     "questions": [
-      "how do I create a constellation with the MCP?",
-      "can I add and cancel several tasks in one call?",
-      "which fields define a task and its dependencies?",
-      "how do I clear a field when editing a task?",
-      "why does my task ID fail validation?",
-      "how do I declare shared resource capacity for workers?"
+      "start a multi agent job from the mcp",
+      "add tasks to a running plan",
+      "cancel a task in the graph",
+      "E-NAVIGATOR-GRAPH error",
+      "lead it myself instead of a navigator",
+      "E-TASK-ID invalid characters",
+      "share a lease or capacity between tasks"
     ]
   },
   "dispatch": {
@@ -753,21 +762,23 @@
     ]
   },
   "daemon_logs": {
-    "hash": "427863a1559586b6",
+    "hash": "50891941c5137a36",
     "questions": [
-      "agent reads the daemon logs",
-      "see polaris background service errors",
-      "read stderr of the daemon",
-      "how many log lines can the agent read"
+      "read the polaris background service logs",
+      "see stderr of the daemon from an agent",
+      "why are daemon log lines truncated",
+      "agent can't find the logs tool",
+      "how many log lines can i fetch"
     ]
   },
   "desktop_view": {
-    "hash": "2eb6897989efd77d",
+    "hash": "766f28348b0218b2",
     "questions": [
-      "agent sees what's on the desktop app screen",
-      "snapshot of the app window for debugging",
-      "which app is read with several desktop apps open",
-      "does the snapshot include my drafts"
+      "let the agent see what's on my screen in polaris",
+      "read the desktop app window as text",
+      "agent says open the desktop app first",
+      "which window is read with two apps open",
+      "does it see what i typed in the input box"
     ]
   },
   "other-tool-servers": {
