@@ -104,6 +104,9 @@ export interface DecideContext {
   readonly canCompact?: boolean;
   /** For StartSession and SetPermissionMode: why the Harness can't keep the mode; null if it can. */
   readonly modeRefusal?: string | null;
+  readonly argvMode?: {
+    readonly running: { readonly turnId: TurnId; readonly mode: PermissionMode } | null;
+  };
   /** Fork mode depends on the parent's mode in the commit's current model. */
   readonly forkRefusedModes?: Partial<Record<PermissionMode, string>> | undefined;
   /**
@@ -721,6 +724,8 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         type: "permissionMode.set",
         permissionMode: c.permissionMode,
         modeRefusal: ctx.modeRefusal ?? null,
+        argvMode: ctx.argvMode ?? null,
+        at: ctx.now,
       }),
     SetSessionStartLimit: (c) =>
       d.withSession(c.sessionId, () => {

@@ -51,6 +51,7 @@ import {
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem, turnEndState } from "./session.failure.ts";
+import { changePermissionMode } from "./session.permissionMode.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
 
@@ -297,6 +298,17 @@ const approvalRequested = (
   );
 };
 
+const setLivePermissionMode = (
+  {
+    context,
+    event,
+  }: {
+    context: Context;
+    event: Extract<SessionInput, { type: "permissionMode.set" }>;
+  },
+  enq: Enqueue
+) => changePermissionMode(need(context), event, enq);
+
 export const sessionMachine = createMachine({
   id: "session",
   schemas: {
@@ -374,21 +386,8 @@ export const sessionMachine = createMachine({
         resolvedApproval(record, event),
       ]);
     },
-    "permissionMode.set": ({ context, event }, enq) => {
-      const record = need(context);
-
-      if (record.session.permissionMode === event.permissionMode) return undefined;
-
-      // The Harness would keep its old mode while the record said the new one.
-      if (event.modeRefusal !== null) return reject(enq, event.modeRefusal);
-
-      return settle(enq, record, [
-        DomainEvent.cases.SessionPermissionModeChanged.make({
-          sessionId: record.session.id,
-          permissionMode: event.permissionMode,
-        }),
-      ]);
-    },
+    "permissionMode.set": ({ context, event }, enq) =>
+      changePermissionMode(need(context), { ...event, argvMode: null }, enq),
     // Between Turns only; a Harness that can't switch mid-session only before it has one.
     // Between Turns only; a Harness that can't switch mid-session, only before it has one.
     "model.set": ({ context, event }, enq) => {
@@ -525,6 +524,7 @@ export const sessionMachine = createMachine({
     starting: {
       id: "starting",
       on: {
+        "permissionMode.set": setLivePermissionMode,
         "harness.opened": ({ context }, enq) =>
           settle(enq, need(context), [], { state: "working" }),
         "harness.resumed": ({ context }, enq) => {
@@ -547,6 +547,7 @@ export const sessionMachine = createMachine({
     live: {
       initial: "idle",
       on: {
+        "permissionMode.set": setLivePermissionMode,
         "harness.backgroundTasksChanged": ({ context, event }, enq) => {
           const record = need(context);
 

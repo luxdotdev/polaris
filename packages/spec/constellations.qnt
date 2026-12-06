@@ -813,11 +813,12 @@ module constellations {
       [ConstellationStateChanged(target), NavigatorReleased({ session: v.navigator, reason: releaseReason(target) })]
     else [ConstellationStateChanged(target)]
   action setState(s: str): bool = commit(OWNER, stateEvents(view, s))
-  action interrupt(a: int): bool = all {
-    log' = log.append({ host: OWNER, kind: AttemptInterrupted({ attempt: a, interruption: if (interruptions.keys().contains(a)) interruptions.get(a) + 1 else 1, eligible: true }) }), offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
+  action recordInterruption(a: int, stopRequested: bool): bool = all {
+    log' = log.append({ host: OWNER, kind: AttemptInterrupted({ attempt: a, interruption: if (interruptions.keys().contains(a)) interruptions.get(a) + 1 else 1, eligible: not(stopRequested) }) }), offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
     outbox' = outbox, interruptions' = interruptions.put(a, if (interruptions.keys().contains(a)) interruptions.get(a) + 1 else 1),
     nav' = nav,
   }
+  action interrupt(a: int): bool = recordInterruption(a, false)
   action recover(a: int): bool = commit(OWNER,
     if (view.attempts.indices().contains(a) and view.attempts[a].status == "working"
       and interruptions.keys().contains(a) and interruptions.get(a) == 1 and view.proofs.contains({ attempt: a, interruption: interruptions.get(a) }) and not(view.recoveries.indices().exists(i => view.recoveries[i].attempt == a)))

@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { ConstellationEvent } from "@polaris/protocol";
 import { Effect } from "effect";
 import { CID, HOST, LEAD } from "../engine/constellation.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { observeWorkerHost, recoverWorkingAttempts, RECOVERY_PROMPT } from "./recovery.ts";
-import { setup, world, WORKER, STANDALONE, send } from "./delivery/testing.ts";
+import { setup, world, WORKER, STANDALONE, send, signal } from "./delivery/testing.ts";
 
-import { recoverSession } from "../engine/recovery.constellation.ts";
+import { recoveryCandidates, recoverSession } from "../engine/recovery.constellation.ts";
 
 const recovery = Effect.fnUntraced(function* (sessionId: typeof WORKER = WORKER) {
   const model = yield* (yield* EventStore).model;
@@ -21,6 +22,81 @@ const recovery = Effect.fnUntraced(function* (sessionId: typeof WORKER = WORKER)
 const recover = Effect.fnUntraced(function* (sessionId: typeof WORKER, at: string) {
   const store = yield* EventStore;
   yield* recoverSession({ store }, sessionId, "restart", at);
+});
+
+const commitStop = Effect.fnUntraced(function* (sessionId: typeof WORKER) {
+  yield* send(sessionId);
+  const at = new Date().toISOString();
+  yield* signal(sessionId, { type: "turn.interrupt", force: false, at });
+  const model = yield* (yield* EventStore).model;
+
+  expect(model.sessions.get(sessionId)?.turns.at(-1)?.interruptRequestedAt).toBe(at);
+});
+
+test.each([
+  ["delegated", WORKER],
+  ["standalone", STANDALONE],
+] as const)("%s recovery does not Continue a Turn with a committed Stop", async (_, sessionId) => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* commitStop(sessionId);
+      yield* recover(sessionId, new Date().toISOString());
+      const store = yield* EventStore;
+      const model = yield* store.model;
+
+      yield* recoverWorkingAttempts(w.runtime, recoveryCandidates(model)).pipe(
+        Effect.provideService(importOwner, HOST)
+      );
+      expect(w.turns).toHaveLength(0);
+      expect(model.sessions.get(sessionId)?.turns.at(-1)?.status).toBe("interrupted");
+      expect(model.sessions.get(sessionId)?.session.state).toBe("needs-you");
+      expect(
+        [...model.constellations.get(CID)!.interruptions.values()].map((proof) => proof.eligible)
+      ).toEqual(sessionId === WORKER ? [false] : []);
+    })
+  );
+});
+
+test("a persisted eligible interruption cannot override a committed Stop", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* commitStop(WORKER);
+      const store = yield* EventStore;
+
+      const legacy = {
+        ...store,
+        commit: ((options) =>
+          store.commit({
+            ...options,
+            decide: (model) =>
+              Effect.map(options.decide(model), (events) =>
+                events.map((event) =>
+                  ConstellationEvent.guards.AttemptInterrupted(event)
+                    ? ConstellationEvent.cases.AttemptInterrupted.make({ ...event, eligible: true })
+                    : event
+                )
+              ),
+          })) satisfies typeof store.commit,
+      };
+
+      yield* recoverSession({ store: legacy }, WORKER, "restart", new Date().toISOString());
+      const model = yield* store.model;
+
+      expect(
+        [...model.constellations.get(CID)!.interruptions.values()].map((proof) => proof.eligible)
+      ).toEqual([true]);
+      expect(recoveryCandidates(model)).toEqual([]);
+      yield* recoverWorkingAttempts(w.runtime, [yield* recovery()]).pipe(
+        Effect.provideService(importOwner, HOST)
+      );
+      expect(w.turns).toHaveLength(0);
+      expect((yield* store.model).sessions.get(WORKER)?.turns.at(-1)?.status).toBe("interrupted");
+    })
+  );
 });
 
 test("resources resume first, then one delegated Continue; Lead and standalone Sessions remain Needs You", async () => {

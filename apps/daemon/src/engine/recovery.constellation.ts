@@ -39,7 +39,10 @@ const interruptionEvents = (
         attemptId: attempt.id,
         turnId: turn.id,
         interruptionId: `${turn.id}:${at}`,
-        eligible: record.pending.size === 0 && record.session.state !== "in-terminal",
+        eligible:
+          turn.interruptRequestedAt == null &&
+          record.pending.size === 0 &&
+          record.session.state !== "in-terminal",
         at,
       }),
     ];
@@ -85,6 +88,7 @@ export const recoveryCandidates = (model: ReadModel) =>
       return proof.eligible &&
         attempt?.state === "working" &&
         last?.id === proof.turnId &&
+        last.interruptRequestedAt == null &&
         last.status === "interrupted" &&
         last.endedAt === proof.at
         ? [{ sessionId: attempt.sessionId, interruptionId: proof.interruptionId }]

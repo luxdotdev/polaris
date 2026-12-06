@@ -2,31 +2,41 @@ import { DomainEvent, type SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Option, Stream } from "effect";
 import type { TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
-import { type EventStore, LiveItem } from "../store/EventStore.ts";
+import { LiveItem } from "../store/EventStore.ts";
+import type { SessionRecord } from "../store/model.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import type { EngineRuntime, SignalResult } from "./runtime.ts";
 import type { TurnToRun } from "./supervisor.ts";
 
 export const turnDelivery = (
-  store: EventStore["Service"],
+  { store, launchingArgvMode }: EngineRuntime["Service"],
   sessionId: SessionId,
   turnId: TurnId
 ): TurnDelivery => {
-  const current = Effect.map(store.model, (model) =>
-    model.sessions.get(sessionId)?.turns.find((turn) => turn.id === turnId)
-  );
+  const current = Effect.map(store.model, (model) => model.sessions.get(sessionId));
 
-  const stopRequested = Effect.map(
-    current,
-    (turn) => turn?.status === "working" && turn.interruptRequestedAt != null
-  );
+  const turnFor = (record: SessionRecord | undefined) =>
+    record?.turns.find((turn) => turn.id === turnId);
+
+  const stopRequested = Effect.map(current, (record) => {
+    const turn = turnFor(record);
+
+    return turn?.status === "working" && turn.interruptRequestedAt != null;
+  });
+
+  const permissionMode = Effect.map(current, (record) => {
+    const turn = turnFor(record);
+
+    return turn?.status === "working" && turn.interruptRequestedAt == null
+      ? (record?.session.permissionMode ?? null)
+      : null;
+  });
 
   return {
-    canDeliver: Effect.map(
-      current,
-      (turn) => turn?.status === "working" && turn.interruptRequestedAt == null
-    ),
+    canDeliver: Effect.map(permissionMode, (mode) => mode !== null),
+    permissionMode,
+    selectArgvMode: (mode) => void launchingArgvMode.set(sessionId, { turnId, mode }),
     stopRequested,
     awaitStop: Effect.scoped(
       Effect.gen(function* () {

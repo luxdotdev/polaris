@@ -218,6 +218,10 @@ export interface OpenOptions {
 /** The committed Turn's delivery state while a Harness reconnects. */
 export interface TurnDelivery {
   readonly canDeliver: Effect.Effect<boolean>;
+  /** The mode of the committed Turn, absent once it cannot take a permission answer. */
+  readonly permissionMode: Effect.Effect<PermissionMode | null>;
+  /** Record the mode chosen for this Turn before waiting on a dedicated process. */
+  readonly selectArgvMode: (mode: PermissionMode) => void;
   readonly stopRequested: Effect.Effect<boolean>;
   readonly awaitStop: Effect.Effect<void>;
 }
@@ -295,6 +299,11 @@ export interface HarnessSession {
     decision: ApprovalDecision
   ) => Effect.Effect<void, HarnessError>;
   readonly setPermissionMode: (mode: PermissionMode) => Effect.Effect<void, HarnessError>;
+  /** Argv mode of the process running this Turn, if a prompt is in flight. */
+  readonly runningPermissionMode?: () => {
+    readonly turnId: TurnId;
+    readonly mode: PermissionMode;
+  } | null;
   /**
    * argv for "Open in terminal": the Harness's own TUI attached to this session.
    * Codex co-attaches live to the shared app-server; Claude hands off sequentially,
@@ -342,6 +351,8 @@ export interface HarnessDriver {
      * and `open` refuse them, and the engine refuses them at decide time (ENG-1052).
      */
     readonly refusedModes?: Partial<Record<PermissionMode, string>>;
+    /** Permission mode is fixed for the lifetime of the Harness process. */
+    readonly modeOnArgv?: boolean;
   };
   /**
    * For Harnesses that hand off sequentially (`liveCoAttach: false`): what the

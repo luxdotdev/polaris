@@ -823,6 +823,9 @@ module constellations_property_test {
   run blockedApprovalInterruptionDoesNotContinueTest = working
     .then(replay([{ host: OWNER, kind: AttemptInterrupted({ attempt: 0, interruption: 1, eligible: false }) }]))
     .then(restart).then(recover(0)).expect(view.recoveries == [] and safety)
+  run stoppedTurnDoesNotContinueAfterRestartTest = working
+    .then(recordInterruption(0, true))
+    .then(restart).then(recover(0)).expect(view.recoveries == [] and safety)
   run handoverStopsActiveGateAndSupersedesTest = claimed.then(accept(0, 2, 42))
     .then(start(1, 2, -1)).then(claim(1, 1, 42, false, true)).then(accept(1, 2, 42))
     .then(start(2, 0, -1)).then(requestHandover(4)).then(finishHandover(4, 3))

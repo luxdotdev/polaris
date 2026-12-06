@@ -9,15 +9,20 @@ import { Option, Predicate, Schema } from "effect";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
 
+const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) });
+
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
   Schema.Struct({ update: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
-  Schema.Struct({
-    permission: Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }),
-  }),
+  Schema.Struct({ permission: Permission }),
+  /** Waits until the test lets the next prompt step run. */
+  Schema.Struct({ waitForFile: Schema.String }),
   /** Waits for `session/cancel`, then ends the Turn `cancelled`. */
-  Schema.Struct({ waitForCancel: Schema.Literal(true) }),
+  Schema.Struct({
+    waitForCancel: Schema.Literal(true),
+    latePermission: Schema.optional(Permission),
+  }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -39,6 +44,8 @@ export const Scenario = Schema.Struct({
   oneSessionPerConnection: Schema.optional(Schema.Boolean),
   /** A file the test creates to let the agent answer session/resume. */
   resumeGate: Schema.optional(Schema.String),
+  /** A file the test creates to let the agent answer session/new. */
+  newSessionGate: Schema.optional(Schema.String),
   resumeError: Schema.optional(Schema.Boolean),
   /** Start a long-lived tool subprocess that inherits the agent's stdout. */
   spawnTool: Schema.optional(Schema.Boolean),
@@ -286,13 +293,24 @@ const waitForCancel = () =>
     cancelled = () => resolve("cancelled");
   });
 
+const waitForFile = async (path: string) => {
+  while (!existsSync(path)) await Bun.sleep(10);
+};
+
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
   if ("update" in step) update(step.update);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
-  else if ("waitForCancel" in step) return waitForCancel();
-  else if ("mcp" in step) await mcpStep(step.mcp);
+  else if ("waitForFile" in step) await waitForFile(step.waitForFile);
+  else if ("waitForCancel" in step) {
+    const stop = await waitForCancel();
+
+    if (step.latePermission !== undefined)
+      await request("session/request_permission", { sessionId, ...step.latePermission });
+
+    return stop;
+  } else if ("mcp" in step) await mcpStep(step.mcp);
   else if ("elicitation" in step)
     await request("elicitation/create", { sessionId, ...step.elicitation });
   else process.exit(step.exit);
@@ -328,11 +346,27 @@ const resumeSession = async (message: Received) => {
   opened = true;
   const gate = scenario.resumeGate;
 
-  if (gate !== undefined) while (!existsSync(gate)) await Bun.sleep(10);
+  if (gate !== undefined) await waitForFile(gate);
 
   if (scenario.resumeError)
     return send({ id: message.id, error: { code: -32600, message: "Cannot resume" } });
   send({ id: message.id, result: { ...scenario.setup } });
+};
+
+const newSession = async (message: Received) => {
+  if (opened && scenario.oneSessionPerConnection === true)
+    return send({
+      id: message.id,
+      error: { code: -32600, message: "One session per connection" },
+    });
+
+  if (scenario.newSessionError) return send({ id: message.id, error: scenario.newSessionError });
+
+  adoptServers(message);
+  opened = true;
+
+  if (scenario.newSessionGate !== undefined) await waitForFile(scenario.newSessionGate);
+  send({ id: message.id, result: { sessionId, ...scenario.setup } });
 };
 
 const handlers = {
@@ -343,16 +377,7 @@ const handlers = {
         ? { result: scenario.initialize ?? { protocolVersion: 1, agentCapabilities: {} } }
         : { error: scenario.initializeError }),
     }),
-  "session/new": (m) => {
-    if (opened && scenario.oneSessionPerConnection === true)
-      return send({ id: m.id, error: { code: -32600, message: "One session per connection" } });
-
-    if (scenario.newSessionError) return send({ id: m.id, error: scenario.newSessionError });
-
-    adoptServers(m);
-    opened = true;
-    send({ id: m.id, result: { sessionId, ...scenario.setup } });
-  },
+  "session/new": (m) => void newSession(m),
   "session/load": (m) => {
     adopt(m);
     opened = true;

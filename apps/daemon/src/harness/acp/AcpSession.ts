@@ -200,8 +200,8 @@ export const openSession = (
     let configOptions: ReadonlyArray<P.ConfigOption> = [];
     let modes: P.ModeState | null = null;
     let permissionMode = options.permissionMode;
-    let requestedMode = permissionMode;
     let activeTurn: TurnId | null = null;
+    let committedPermissionMode: TurnDelivery["permissionMode"] | undefined;
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
@@ -216,19 +216,18 @@ export const openSession = (
       },
     });
 
-    const onPermission = (
+    const requestPermission = (
       conn: AgentConnection,
       rpcId: P.RpcId,
-      params: P.RequestPermissionParams
+      params: P.RequestPermissionParams,
+      turnId: TurnId,
+      mode: PermissionMode
     ) => {
-      const turnId = activeTurn;
-
-      if (turnId === null) return conn.respond(rpcId, permissionCancelled);
       const announced = translator.announcedToolCall(params.toolCall.toolCallId);
       translator.toolCall(turnId, params.toolCall);
 
       const once =
-        autoAllowed(permissionMode, params.toolCall.kind) ||
+        autoAllowed(mode, params.toolCall.kind) ||
         harness.preApproved?.(params.toolCall, injected, announced) === true
           ? allowOnce(params.options)
           : null;
@@ -259,6 +258,25 @@ export const openSession = (
       );
 
       return Effect.void;
+    };
+
+    const onPermission = (
+      conn: AgentConnection,
+      rpcId: P.RpcId,
+      params: P.RequestPermissionParams
+    ) => {
+      const turnId = activeTurn;
+
+      if (turnId === null) return conn.respond(rpcId, permissionCancelled);
+
+      if (committedPermissionMode === undefined)
+        return requestPermission(conn, rpcId, params, turnId, permissionMode);
+
+      return Effect.flatMap(committedPermissionMode, (mode) =>
+        mode !== null && activeTurn === turnId
+          ? requestPermission(conn, rpcId, params, turnId, mode)
+          : conn.respond(rpcId, permissionCancelled)
+      );
     };
 
     /** A form the agent asks the user to fill in becomes a question (Needs You). */
@@ -448,9 +466,11 @@ export const openSession = (
       );
     };
 
+    if (modeOnArgv) options.delivery?.selectArgvMode(permissionMode);
+
     let agent = yield* reconnect(
       connect({ permissionMode, model: options.model }, options.resumeCursor),
-      modeOnArgv && options.resumeCursor !== null ? options.delivery : undefined
+      modeOnArgv ? options.delivery : undefined
     );
 
     emit(HarnessEvent.CursorAssigned({ cursor: agent.sessionId }));
@@ -474,7 +494,8 @@ export const openSession = (
 
     const restartForSettings = (model: string | null, delivery: TurnDelivery | undefined) =>
       Effect.gen(function* () {
-        const settings = { permissionMode: requestedMode, model };
+        const settings = { permissionMode, model };
+        delivery?.selectArgvMode(settings.permissionMode);
 
         if (
           agent.settings.permissionMode === settings.permissionMode &&
@@ -500,7 +521,6 @@ export const openSession = (
 
         if (replacement === null) return;
         agent = replacement;
-        permissionMode = settings.permissionMode;
       });
 
     // --- Settings ----------------------------------------------------------
@@ -615,7 +635,11 @@ export const openSession = (
               })
             ),
             Effect.catch((e) => Effect.succeed({ status: "failed" as const, error: e.message })),
-            Effect.flatMap((end) => endTurn(input.turnId, end))
+            Effect.flatMap((end) =>
+              Effect.flatMap(canDeliver, (ready) =>
+                endTurn(input.turnId, ready ? end : { status: "interrupted", error: null })
+              )
+            )
           );
       });
 
@@ -627,8 +651,8 @@ export const openSession = (
           if (activeTurn !== null)
             return yield* fail("A Turn is already in progress; interrupt it first");
 
-          const canDeliver =
-            (modeOnArgv ? delivery?.canDeliver : undefined) ?? Effect.succeed(true);
+          const committedDelivery = modeOnArgv ? delivery?.canDeliver : undefined;
+          const canDeliver = committedDelivery ?? Effect.succeed(true);
 
           if (modeOnArgv) yield* restartForSettings(input.model, delivery);
 
@@ -640,6 +664,7 @@ export const openSession = (
             agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
 
           const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
+          committedPermissionMode = delivery?.permissionMode;
           activeTurn = input.turnId;
 
           // Check for a committed Stop and write the prompt before reacting to session/cancel.
@@ -678,13 +703,14 @@ export const openSession = (
 
           // The Harness's mode and Polaris's answers stay as they were.
           if (refused !== undefined) return Effect.fail(fail(refused));
-          requestedMode = mode;
-
-          if (modeOnArgv) return Effect.void;
           permissionMode = mode;
 
-          return applyPermissionMode;
+          return modeOnArgv ? Effect.void : applyPermissionMode;
         }),
+      ...(modeOnArgv && {
+        runningPermissionMode: () =>
+          activeTurn === null ? null : { turnId: activeTurn, mode: agent.settings.permissionMode },
+      }),
       terminalCommand:
         harness.resumeArgs === null
           ? Effect.fail(fail(`${name} can't reopen this session in its own terminal`))

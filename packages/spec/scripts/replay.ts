@@ -21,7 +21,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Match, Schema } from "effect";
+import { Match, Predicate, Schema } from "effect";
 
 const TEvent = Schema.Struct({
   seq: Schema.Number,
@@ -189,6 +189,20 @@ const specCommand = (
     Match.tag("RemoveWorkspace", () => "RemoveWorkspace"),
     Match.orElse(() => null)
   );
+
+/** The core model represents the Stop in this command block and abstracts out its mode change. */
+const tighteningStop = (
+  block: ReadonlyArray<TEvent>,
+  session: string,
+  turnId: string | undefined
+) =>
+  block[0]?.tag === "SessionPermissionModeChanged" &&
+  block[0].session === session &&
+  block[1]?.tag === "InterruptRequested" &&
+  block[1].session === session &&
+  turnId !== undefined &&
+  block[1].turnId === turnId &&
+  block.length === 2;
 
 /** The Turn ends a Harness reports: completed goes Idle, failed goes Failed. */
 const ENDS = new Set(["completed", "failed"]);
@@ -409,6 +423,7 @@ class Replayer {
       return;
     }
 
+    const active = e.session === null ? undefined : this.activeTurns.get(e.session);
     const events = this.mapAll(block, id);
 
     if (events.length === 0) return; // RenameSession, PinSession, RegisterWorkspace: nothing the spec models
@@ -416,7 +431,11 @@ class Replayer {
 
     if (sent === undefined) throw new Error(`seq ${e.seq}: unknown command ${id}`);
     const s = "sessionId" in sent.command ? (sent.command.sessionId ?? HOST) : HOST;
-    const command = specCommand(sent.command, s, (turnId) => this.turnNumber(s, turnId));
+
+    const command =
+      Predicate.isTagged(sent.command, "SetPermissionMode") && tighteningStop(block, s, active)
+        ? `Interrupt(${q(s)})`
+        : specCommand(sent.command, s, (turnId) => this.turnNumber(s, turnId));
 
     if (command === null) throw new Error(`seq ${e.seq}: no spec command for ${sent.command._tag}`);
     this.units.push({

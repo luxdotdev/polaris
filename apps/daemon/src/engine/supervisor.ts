@@ -581,7 +581,13 @@ const make = (
               ? basePrompt
               : `${basePrompt}\n\n${coAuthors.coAuthorNote(trailers)}`;
 
-          const delivery = turnDelivery(store, sessionId, turnId);
+          const delivery = turnDelivery(rt, sessionId, turnId);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (rt.launchingArgvMode.get(sessionId)?.turnId === turnId)
+                rt.launchingArgvMode.delete(sessionId);
+            })
+          );
 
           const entry = yield* timedStart(
             openHarness(sessionId, delivery),

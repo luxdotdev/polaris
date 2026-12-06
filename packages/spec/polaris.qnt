@@ -2003,3 +2003,64 @@ module fork_permission_mode {
   run compatibleForkInheritsLatestModeTest = init.then(setMode("plan")).then(setMode("auto")).then(fork(fxRefusals))
     .expect(not(s.rejected) and s.childMode == "auto")
 }
+
+// An argv-mode Harness keeps its process mode for the current Turn.
+module argv_permission_mode {
+  type State = {
+    mode: int, argv: int, turn: str, clientWaiting: bool, askedHarness: bool, log: List[str]
+  }
+  var s: State
+
+  val supervised = 0
+  val auto = 1
+  val fullAccess = 2
+  def stops = s.log.select(x => x == "InterruptRequested").length()
+  def answer = if (stops > 0) -1 else s.mode
+  action init = s' = {
+    mode: fullAccess, argv: fullAccess, turn: "idle", clientWaiting: true, askedHarness: false, log: []
+  }
+
+  action startTurn(phase: str): bool = all {
+    s.turn != "working" and s.turn != "resuming",
+    s' = { ...s, argv: s.mode, turn: phase, askedHarness: false, log: ["TurnStarted"] },
+  }
+
+  action setMode(mode: int): bool = {
+    val stop = Set("working", "resuming").contains(s.turn) and mode < s.argv and stops == 0
+    val events =
+      if (mode == s.mode) []
+      else if (stop) ["SessionPermissionModeChanged", "InterruptRequested"]
+      else ["SessionPermissionModeChanged"]
+
+    s' = { ...s, mode: mode, log: s.log.concat(events) }
+  }
+
+  action disconnectClient = s' = { ...s, clientWaiting: false }
+  action askHarnessToStop = all {
+    stops > 0 and not(s.askedHarness),
+    s' = { ...s, askedHarness: true },
+  }
+  action harnessCancelled = all {
+    s.turn == "working" and s.askedHarness,
+    s' = { ...s, turn: "interrupted", log: s.log.append("TurnEnded(interrupted)") },
+  }
+
+  run tighteningStopsBeforeReopeningTest = init.then(startTurn("working")).then(setMode(supervised))
+    .expect(s.argv == fullAccess and s.mode == supervised and answer == -1
+      and s.log == ["TurnStarted", "SessionPermissionModeChanged", "InterruptRequested"])
+    .then(disconnectClient).then(askHarnessToStop)
+    .then(harnessCancelled).expect(not(s.clientWaiting) and s.log[3] == "TurnEnded(interrupted)")
+    .then(startTurn("working")).expect(s.argv == supervised)
+
+  run turningDownADeferredLooseningDoesNotStopTest = init.then(setMode(supervised))
+    .then(startTurn("resuming")).then(setMode(fullAccess)).then(setMode(auto))
+    .expect(s.argv == supervised and answer == auto and stops == 0)
+
+  run restoredSupervisedPolicyDoesNotStopTest = init.then(setMode(supervised))
+    .then(startTurn("working")).then(setMode(auto)).then(setMode(supervised))
+    .expect(s.argv == supervised and answer == supervised and stops == 0)
+
+  run repeatedTighteningRecordsOneStopTest = init.then(startTurn("working")).then(setMode(auto))
+    .then(setMode(supervised))
+    .expect(stops == 1)
+}

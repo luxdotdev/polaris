@@ -61,13 +61,15 @@ export const recoverAttempt = Effect.fn("Constellation.recoverAttempt")(function
       )
         return Effect.succeed([]);
       const proof = graph.interruptions.get(attempt.id);
+      const last = record.turns.at(-1);
 
       if (
         proof === undefined ||
         !proof.eligible ||
         proof.interruptionId !== candidate.interruptionId ||
-        record.turns.at(-1)?.id !== proof.turnId ||
-        record.turns.at(-1)?.endedAt !== proof.at
+        last?.id !== proof.turnId ||
+        last.interruptRequestedAt != null ||
+        last.endedAt !== proof.at
       )
         return Effect.succeed([]);
       const turnEvents = decideSession(record, { type: "turn.continue" }).events;
