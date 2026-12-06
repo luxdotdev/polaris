@@ -326,6 +326,19 @@ const make = Effect.gen(function* () {
       receipts.flatMap((r) => (Predicate.isTagged(r, "Verified") ? [r.item] : []))
     );
 
+  const nothingPrepared: VerdictPreparation = {
+    attempts: [],
+    newLeadSessionId: null,
+    claimProbe: null,
+    recordedChecks: [],
+  };
+
+  /** A Dispatch whose id already committed is a duplicate: preparing it again could only refuse. */
+  const dispatchedBefore = (input: ConstellationCommand, commandId: CommandId) =>
+    Predicate.isTagged(input, "Dispatch")
+      ? store.hasCommandReceipt(commandId).pipe(Effect.orElseSucceed(() => false))
+      : Effect.succeed(false);
+
   /** Prepare against the model as it stands, then commit; a review step runs this fenced. */
   const committed = Effect.fnUntraced(function* (
     binding: ConstellationBinding,
@@ -356,7 +369,9 @@ const make = Effect.gen(function* () {
             ),
           { binding, input, model: before, commandId }
         )
-      : yield* runtime.prepare(binding, input, before, commandId);
+      : (yield* dispatchedBefore(input, commandId))
+        ? nothingPrepared
+        : yield* runtime.prepare(binding, input, before, commandId);
 
     const defaults =
       Predicate.isTagged(input, "Plan") &&
