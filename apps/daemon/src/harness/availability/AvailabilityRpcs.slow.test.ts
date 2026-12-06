@@ -91,6 +91,7 @@ describe("harness.availability", () => {
       antigravity: "not-installed",
       copilot: "not-installed",
       cursor: "not-installed",
+      fx: "not-installed",
     });
     expect(second).toEqual(first);
     expect(statuses(refreshed)).toEqual({
@@ -100,6 +101,7 @@ describe("harness.availability", () => {
       antigravity: "not-installed",
       copilot: "not-installed",
       cursor: "not-installed",
+      fx: "not-installed",
     });
     expect(await host.probes()).toBe(2);
   });
@@ -223,6 +225,7 @@ describe("harness.availability", () => {
       antigravity: "needs-sign-in",
       copilot: "not-installed",
       cursor: "not-installed",
+      fx: "not-installed",
     });
     expect(report.harnesses.find((h) => h.harness === "antigravity")?.version).toBe("1.5.21");
     expect(report.harnesses.find((h) => h.harness === "codex")?.version).toBe("bench");

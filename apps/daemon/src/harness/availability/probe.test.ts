@@ -83,6 +83,24 @@ const claudeStatus = (loggedIn: boolean) =>
   `echo '{"loggedIn": ${loggedIn}, "authMethod": "claude.ai", "email": "someone@example.com"}'; exit ${loggedIn ? 0 : 1}`;
 
 describe("probeHarness", () => {
+  test("fx installed at POLARIS_FX uses FX_HOME and advertises the supported modes", async () => {
+    const host = fakeHost();
+    const fxHome = join(host.home, "custom-fx");
+    const binary = host.exe("custom-fx");
+    const env = { ...host.env, FX_HOME: fxHome, POLARIS_FX: binary };
+    fakeBinary(host, "custom-fx", { version: "echo 0.0.18; exit 0", status: "exit 1" });
+
+    expect((await probe("fx", env)).status).toBe("needs-sign-in");
+    mkdirSync(fxHome);
+    expect(await probe("fx", env)).toMatchObject({
+      status: "unknown",
+      version: "0.0.18",
+      signInArgv: [binary, "login"],
+      permissionModes: ["supervised", "auto", "full-access"],
+    });
+    expect(host.calls()).toEqual(["--version", "--version"]);
+  });
+
   test("parses the versions the Harnesses print", () => {
     expect(parseVersion("2.1.284 (Claude Code)\n")).toBe("2.1.284");
     expect(parseVersion("codex-cli 0.158.0\n")).toBe("0.158.0");

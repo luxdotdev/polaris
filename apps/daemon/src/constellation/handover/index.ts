@@ -12,6 +12,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { foldSession, patchSession } from "../../store/model.ts";
 import { McpTokens, revokeMcpBindings } from "../../mcp/index.ts";
 import { selectWorker } from "../../harness/constellation/worker.ts";
+import { constellationRoleFinding, refusal } from "../decision.ts";
 import { decideConstellationJournal } from "../journal.ts";
 import { ConstellationOwner, type ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
@@ -31,7 +32,19 @@ export const withHandoverPreparation = (
 ): ConstellationRuntimeService => ({
   ...runtime,
   prepare: Effect.fnUntraced(function* (binding, command, model, commandId) {
-    if (Predicate.isTagged(command, "SetState") && Predicate.isTagged(command.action, "HandOver"))
+    if (Predicate.isTagged(command, "SetState") && Predicate.isTagged(command.action, "HandOver")) {
+      const record = model.constellations.get(command.constellationId);
+
+      const lead =
+        record === undefined ? undefined : model.sessions.get(record.graph.leadSessionId);
+
+      const harness = command.action.selection?.harness ?? lead?.session.harness;
+
+      const unsupported =
+        record === undefined || harness === undefined ? null : constellationRoleFinding(harness);
+
+      if (unsupported !== null) return yield* refusal(record, [unsupported]);
+
       return {
         attempts: [],
         newLeadSessionId: null,
@@ -39,6 +52,7 @@ export const withHandoverPreparation = (
         recordedChecks: [],
         handoverDeferred: true,
       };
+    }
 
     return yield* runtime.prepare(binding, command, model, commandId);
   }),

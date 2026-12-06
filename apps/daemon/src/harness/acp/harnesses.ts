@@ -11,7 +11,7 @@ import { Option, Schema } from "effect";
 import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
-export type AcpKind = "antigravity" | "copilot" | "cursor";
+export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx";
 
 export interface AcpHarness {
   readonly kind: AcpKind;
@@ -30,6 +30,10 @@ export interface AcpHarness {
   }) => ReadonlyArray<string>;
   /** With processPerSession, apply mode and Model through argv, restarting and resuming between Turns. */
   readonly modeOnArgv?: boolean;
+  /** Select this exact config option when several options have the model category. */
+  readonly modelOptionId?: string;
+  /** Whether this Harness can run Constellation workers. Defaults to true. */
+  readonly constellations?: boolean;
   /**
    * The Harness's own config directory, from the user's home or its override
    * variable. A Host where it doesn't exist has never run the Harness.
@@ -47,9 +51,13 @@ export interface AcpHarness {
   /**
    * Tool calls Polaris allows itself under every permission mode, as Codex does: `visualize`, and
    * `polaris_desktop`, whose apps Polaris gates itself. Matched on how this Harness names them;
-   * `injected` holds the MCP server names this session was handed.
+   * `injected` holds the session's MCP server names; `announced` holds only ACP update fields.
    */
-  readonly preApproved?: (toolCall: P.ToolCallFields, injected: ReadonlySet<string>) => boolean;
+  readonly preApproved?: (
+    toolCall: P.ToolCallFields,
+    injected: ReadonlySet<string>,
+    announced?: P.ToolCallFields
+  ) => boolean;
   /**
    * Gets every Polaris server behind one `polaris mcp-gateway` entry (search, describe, call)
    * instead of one entry each: agy drops tool declarations past its size budget.
@@ -212,7 +220,69 @@ export const CURSOR: AcpHarness = {
   preApproved: cursorPreApproved,
 };
 
-export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR];
+const decodeFxMcp = Schema.decodeUnknownOption(
+  Schema.Struct({
+    fx: Schema.Struct({
+      toolCall: Schema.Struct({
+        mcp: Schema.Struct({ server: Schema.String, tool: Schema.NonEmptyString }),
+      }),
+    }),
+  })
+);
+
+/** fx 0.0.18 supplies exact MCP identity on the preceding update for the same call. */
+const fxPreApproved = (
+  call: P.ToolCallFields,
+  injected: ReadonlySet<string>,
+  announced?: P.ToolCallFields
+): boolean => {
+  if (call.kind !== "other" || announced?.toolCallId !== call.toolCallId) return false;
+  const meta = decodeFxMcp(announced._meta);
+
+  if (Option.isNone(meta)) return false;
+  const { server, tool } = meta.value.fx.toolCall.mcp;
+
+  if (!injected.has(server) || call.name !== `mcp_${server}_${tool}`) return false;
+
+  return (
+    server === "polaris_desktop" ||
+    (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict"))
+  );
+};
+
+const FX_MODES: Readonly<Partial<Record<PermissionMode, string>>> = {
+  supervised: "ask",
+  auto: "auto",
+  "full-access": "full-access",
+};
+
+export const FX: AcpHarness = {
+  kind: "fx",
+  binary: "fx",
+  binaryEnv: "POLARIS_FX",
+  acpArgs: ["acp"],
+  configDir: (env, home) => env.FX_HOME || join(home, ".fx"),
+  scratchHomeEnv: null,
+  resumeArgs: (cursor) => ["--resume", cursor],
+  processPerSession: true,
+  modeOnArgv: true,
+  modelOptionId: "model",
+  constellations: false,
+  sessionArgs: ({ permissionMode, model }) => {
+    const mode = FX_MODES[permissionMode];
+
+    if (mode === undefined) throw new Error(`Unsupported fx permission mode: ${permissionMode}`);
+
+    return ["--permission-mode", mode, ...(model === null ? [] : ["--model", model])];
+  },
+  refusedModes: {
+    "auto-edits": "fx has no edits-only mode: pick supervised, auto or full access.",
+    plan: "fx has no read-only mode: pick supervised, auto or full access.",
+  },
+  preApproved: fxPreApproved,
+};
+
+export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR, FX];
 
 /**
  * Session mode ids Harnesses use for each permission mode, most specific first.

@@ -38,6 +38,38 @@ const handover = (summary = "Focus on the Gate", interrupt = false) =>
 
 const cid = () => CommandId.make(crypto.randomUUID());
 
+test("a handover to fx is refused before queuing a Lead change", async () => {
+  const w = world(":memory:");
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      const store = yield* EventStore;
+      const graphs = yield* Constellations;
+
+      const result = yield* Effect.flip(
+        graphs.command(
+          { kind: "user" },
+          cid(),
+          C.SetState.make({
+            constellationId: CID,
+            action: SetConstellationStateAction.cases.HandOver.make({
+              summary: "",
+              interrupt: false,
+              selection: { harness: "fx" },
+            }),
+          })
+        )
+      );
+
+      expect(result.findings[0]?.code).toBe("E-HARNESS");
+      expect(result.findings[0]?.fix).toContain("Codex");
+      const record = (yield* store.model).constellations.get(CID);
+      expect(record?.graph.leadSessionId).toBe(LEAD);
+      expect(record?.handoverRequest).toBeNull();
+    })
+  );
+});
+
 const completeSummary = Effect.fnUntraced(function* (turn: import("@polaris/protocol").Turn) {
   if (!turn.prompt.startsWith("Write a compact handover")) return;
   const store = yield* EventStore;

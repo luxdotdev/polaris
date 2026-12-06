@@ -222,9 +222,9 @@ export const constellationTools = (
 
   const catalog = McpBinding.match(binding, {
     // Only plan until a start rebinds this session as Lead (`McpTokens.advanceLeads`).
-    Plain: () =>
+    Plain: (bound) =>
       lead()
-        .filter((tool) => tool.name === "plan")
+        .filter((tool) => bound.sessionToolsOnly !== true && tool.name === "plan")
         .map((tool): BoundTool => ({
           ...tool,
           call: (input) =>

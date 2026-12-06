@@ -1962,3 +1962,26 @@ module session_grants {
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
 }
 
+
+// ForkSession reads the parent mode from the commit fold; preparation supplies the destination's refusals.
+module fork_permission_mode {
+  type State = { parentMode: str, childMode: str, rejected: bool }
+  var s: State
+
+  val fxRefusals = Set("plan", "auto-edits")
+
+  action init = s' = { parentMode: "supervised", childMode: "", rejected: false }
+  action setMode(mode: str): bool = s' = { ...s, parentMode: mode }
+  action fork(refusedModes: Set[str]): bool =
+    if (refusedModes.contains(s.parentMode))
+      s' = { ...s, rejected: true }
+    else
+      s' = { ...s, childMode: s.parentMode, rejected: false }
+
+  run planForkRefusedTest = init.then(setMode("plan")).then(fork(fxRefusals))
+    .expect(s.rejected and s.childMode == "")
+  run autoEditsForkRefusedTest = init.then(setMode("auto-edits")).then(fork(fxRefusals))
+    .expect(s.rejected and s.childMode == "")
+  run compatibleForkInheritsLatestModeTest = init.then(setMode("plan")).then(setMode("auto")).then(fork(fxRefusals))
+    .expect(not(s.rejected) and s.childMode == "auto")
+}

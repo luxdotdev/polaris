@@ -82,7 +82,7 @@ const leadSession = (
 
 /**
  * One atomic decision: the Constellation with a new Lead, the caller attached as its Navigator,
- * the Lead's session and its first Turn. The caller is `start.leadSessionId`, already checked live.
+ * the Lead's session and its first Turn. Plan start has validated the caller's Harness.
  */
 export const decideNavigatorStart = (
   model: ReadModel,
@@ -90,6 +90,9 @@ export const decideNavigatorStart = (
   ctx: ConstellationContext
 ): ConstellationDecision => {
   const navigator = model.sessions.get(command.start.leadSessionId)?.session;
+
+  if (navigator === undefined) return leadRefused();
+
   const leadId = navigatorLeadId(command.constellationId);
 
   const started = ConstellationEvent.cases.ConstellationStarted.make({
@@ -115,7 +118,7 @@ export const decideNavigatorStart = (
 
   const record = foldConstellation(undefined, started, ctx.now);
 
-  if (record === undefined || navigator === undefined) return leadRefused();
+  if (record === undefined) return leadRefused();
 
   const d = new GraphDecision(record, ctx);
   d.events.push(started);

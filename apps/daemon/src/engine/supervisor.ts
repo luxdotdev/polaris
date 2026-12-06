@@ -148,12 +148,12 @@ const make = (
       if (refusal !== null) return yield* refusal;
 
       const readOnly = inspector || (Option.isSome(policy) && policy.value.readOnly(sessionId));
-      const supportsConstellations = driver.capabilities.constellations === true;
 
       // Read-only drops the Polaris tools, but for an Inspector: its verdict server stays.
       const attachment = yield* attachments.open(
         sessionId,
-        (readOnly && !inspector) || !supportsConstellations
+        readOnly && !inspector,
+        inspector || driver.capabilities.constellations === true ? "all" : "plain"
       );
 
       const scope = yield* Scope.make();

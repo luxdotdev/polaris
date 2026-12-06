@@ -68,6 +68,10 @@ replays facts after owner reconnect or a new Attempt, and retries failed sends
 on existing event-driven relay wakes. There is no connection polling or idle
 Constellation timer. Unknown Hosts remain unobserved rather than inferred stale.
 
+Worker preparation, Plan start, and Lead handover refuse a Harness
+without Constellation support with `E-HARNESS`. Its standalone sessions still
+receive the shared Polaris tools.
+
 Worker preparation validates inherited Claude `auto` permissions against the
 running binary's model metadata before registering a new Session or committing
 an Attempt. Unsupported or unverified capabilities return

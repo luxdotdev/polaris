@@ -5,6 +5,7 @@ import {
   CommandId,
   ConstellationSettings,
   DomainEvent,
+  type HarnessKind,
   ModelId,
   PlanOperation,
   SessionId,
@@ -31,7 +32,7 @@ export const navigator = { kind: "session" as const, sessionId: NAV };
 
 export const commandId = (id: string) => CommandId.make(id);
 
-export const seed = Effect.gen(function* () {
+export const seedNavigator = Effect.fnUntraced(function* (harness: HarnessKind) {
   const store = yield* EventStore;
   yield* store.commit({
     commandId: commandId("seed"),
@@ -52,7 +53,7 @@ export const seed = Effect.gen(function* () {
           session: new AgentSession({
             id: NAV,
             workspaceId: WS,
-            harness: "claude",
+            harness,
             title: "Ship the importer",
             cwd: "/repo/checkout",
             worktreeId: null,
@@ -73,6 +74,8 @@ export const seed = Effect.gen(function* () {
       ]),
   });
 });
+
+export const seed = seedNavigator("claude");
 
 export const start = (
   patch: { brief?: string; operations?: ReadonlyArray<PlanOperation> } = {}

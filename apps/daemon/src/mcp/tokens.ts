@@ -152,7 +152,10 @@ export class McpTokens extends Context.Service<
           ).flatMap((row) =>
             Option.match(decodeBinding(row.binding), {
               onNone: () => [],
-              onSome: (binding) => [{ hash: row.hash, binding }],
+              onSome: (binding) =>
+                McpBinding.isAnyOf(["Plain"])(binding) && binding.sessionToolsOnly === true
+                  ? []
+                  : [{ hash: row.hash, binding }],
             })
           );
 

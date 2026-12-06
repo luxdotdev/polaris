@@ -145,7 +145,7 @@ export const makeAcpDriver = (
 
         yield* conn.closeSession(session.sessionId);
 
-        return toModels(session.configOptions ?? []);
+        return toModels(session.configOptions ?? [], harness.modelOptionId);
       })
     );
 
@@ -153,7 +153,7 @@ export const makeAcpDriver = (
       steer: false,
       liveCoAttach: false,
       switchModel: true,
-      constellations: true,
+      constellations: harness.constellations ?? true,
       refusedModes: harness.refusedModes ?? {},
     };
 

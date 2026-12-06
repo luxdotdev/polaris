@@ -15,6 +15,7 @@ import {
   type TaskDefinition,
 } from "@polaris/protocol";
 import { pickCelestial } from "../../store/celestial.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
@@ -22,7 +23,7 @@ import { takesTurn } from "../../engine/session.turns.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
-import { finding, refusal } from "../decision.ts";
+import { constellationRoleFinding, finding, refusal } from "../decision.ts";
 import { exceedsCeiling, workerMode } from "../permissionCeiling.ts";
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -55,6 +56,40 @@ const withinCeiling = (
           ),
         ])
       );
+
+/** Check role support before validating the mode the Lead passes down. */
+const validateWorkerHarness = Effect.fnUntraced(function* (
+  session: AgentSession,
+  record: ConstellationRecord | undefined
+) {
+  const registry = yield* HarnessRegistry;
+
+  const driver = yield* registry
+    .get(session.harness)
+    .pipe(
+      Effect.mapError((error) =>
+        refusal(record, [
+          finding("E-HARNESS", error.message, "Choose an available harness and retry dispatch."),
+        ])
+      )
+    );
+
+  const unsupported = constellationRoleFinding(session.harness, driver.capabilities);
+
+  if (unsupported !== null) return yield* refusal(record, [unsupported]);
+
+  yield* (driver.validatePermissionMode?.(session) ?? Effect.void).pipe(
+    Effect.mapError((error) =>
+      refusal(record, [
+        finding(
+          "E-HARNESS-PERMISSIONS",
+          error.message,
+          "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
+        ),
+      ])
+    )
+  );
+});
 
 /** Provision only the Session; the committed Attempt's acquired startup hook owns its first Turn. */
 export const prepareSession = Effect.fn("Constellation.prepareSession")(function* (
@@ -134,32 +169,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       updatedAt: at,
     });
 
-  // Every mode: a Harness can refuse one outright (Cursor CLI's supervised), not just auto's model.
-  {
-    const registry = yield* HarnessRegistry;
-
-    const driver = yield* registry
-      .get(session.harness)
-      .pipe(
-        Effect.mapError((error) =>
-          refusal(model.constellations.get(input.graph.id), [
-            finding("E-HARNESS", error.message, "Choose an available harness and retry dispatch."),
-          ])
-        )
-      );
-
-    yield* (driver.validatePermissionMode?.(session) ?? Effect.void).pipe(
-      Effect.mapError((error) =>
-        refusal(model.constellations.get(input.graph.id), [
-          finding(
-            "E-HARNESS-PERMISSIONS",
-            error.message,
-            "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
-          ),
-        ])
-      )
-    );
-  }
+  yield* validateWorkerHarness(session, model.constellations.get(input.graph.id));
 
   if (existing === undefined)
     yield* store

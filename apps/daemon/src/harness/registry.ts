@@ -11,7 +11,7 @@
  *
  * Under launchd / systemd a user's PATH often lacks nvm or Homebrew bins, so
  * `POLARIS_CODEX`, `POLARIS_CLAUDE`, `POLARIS_OPENCODE`, `POLARIS_ANTIGRAVITY`,
- * `POLARIS_COPILOT` and `POLARIS_CURSOR` can point at the binaries explicitly.
+ * `POLARIS_COPILOT`, `POLARIS_CURSOR` and `POLARIS_FX` can point at the binaries explicitly.
  * Requires `PlanLimitReporter`, where the drivers report what their Harness exposes, and
  * `BrowserMcp`, which gives Claude Code, Codex and ACP sessions the Browser's MCP server; with
  * `SimulatorMcp` in context they get the Simulator's too, and with `DesktopMcp` computer use

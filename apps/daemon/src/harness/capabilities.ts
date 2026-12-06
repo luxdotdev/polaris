@@ -3,7 +3,7 @@
  * the engine and the availability probe read these (ENG-196 keeps drivers unloaded).
  */
 import { type HarnessKind, type KnownHarnessKind, PermissionMode } from "@polaris/protocol";
-import { ANTIGRAVITY, COPILOT, CURSOR } from "./acp/harnesses.ts";
+import { ANTIGRAVITY, COPILOT, CURSOR, FX } from "./acp/harnesses.ts";
 import type { HarnessDriver } from "./HarnessDriver.ts";
 
 /** What each driver declares; checked against the loaded drivers in registry.test.ts. */
@@ -62,6 +62,13 @@ export const DRIVER_CAPABILITIES = {
     switchModel: true,
     constellations: true,
     refusedModes: CURSOR.refusedModes ?? {},
+  },
+  fx: {
+    steer: false,
+    liveCoAttach: false,
+    switchModel: true,
+    constellations: FX.constellations ?? true,
+    refusedModes: FX.refusedModes ?? {},
   },
   // It stands in for Codex and Claude only, and serves their Constellation attachments.
   bench: {

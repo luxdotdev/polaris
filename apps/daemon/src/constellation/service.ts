@@ -26,7 +26,7 @@ import { eventCapability, type ReadModel } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
 import { IDLE_NEXT } from "./nextStep.ts";
-import { finding, refusal } from "./decision.ts";
+import { constellationRoleFinding, finding, refusal } from "./decision.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
 import { ConstellationLiveness } from "./liveness.ts";
@@ -477,6 +477,10 @@ const make = Effect.gen(function* () {
                     "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
                   ),
                 ]);
+
+              const unsupported = constellationRoleFinding(lead.session.harness);
+
+              if (unsupported !== null) return yield* refusal(record, [unsupported]);
             }
 
             // A verdict's Accept stands on the Claim's own receipts, as a Lead's Accept does.

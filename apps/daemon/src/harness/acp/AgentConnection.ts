@@ -332,7 +332,22 @@ export const spawnAgent = (
       clientInfo: { name: "polaris", title: "Polaris", version: options.clientVersion },
     } satisfies P.ClientParams["initialize"]).pipe(
       Effect.timeout("30 seconds"),
-      Effect.mapError((e) => fail(`${options.harness} did not initialize: ${e.message}`, e)),
+      Effect.mapError((e) => {
+        if (
+          options.harness === "fx" &&
+          isAgentRpcError(e) &&
+          e.code === -32600 &&
+          /^(Saved credential storage is unavailable|Credential refresh is temporarily unavailable)\b/.test(
+            e.message
+          )
+        )
+          return fail(
+            "fx couldn't access or refresh its saved credentials. Run fx login on this host and check that the daemon can access the credential store, then retry.",
+            e
+          );
+
+        return fail(`${options.harness} did not initialize: ${e.message}`, e);
+      }),
       Effect.flatMap((result) =>
         Schema.decodeUnknownEffect(P.InitializeResponse)(result).pipe(
           Effect.mapError((e) => fail(`Unexpected initialize response from ${options.harness}`, e))

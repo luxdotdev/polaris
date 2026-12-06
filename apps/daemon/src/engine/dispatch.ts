@@ -216,6 +216,14 @@ const make = Effect.gen(function* () {
         : null;
     });
 
+  const forkRefusedModes = (command: Command) =>
+    Predicate.isTagged(command, "ForkSession")
+      ? rt.registry.get(command.harness).pipe(
+          Effect.option,
+          Effect.map((driver) => Option.getOrUndefined(driver)?.capabilities.refusedModes)
+        )
+      : Effect.succeed(undefined);
+
   /** For BackgroundCommand: the ids of the session's commands running now. */
   const runningCommands = (command: Command): ReadonlyArray<string> =>
     Predicate.isTagged(command, "BackgroundCommand")
@@ -318,6 +326,7 @@ const make = Effect.gen(function* () {
       canRunShellCommand: yield* driverCan(command, "RunShellCommand", "shellCommand"),
       canCompact: yield* driverCan(command, "CompactSession", "compact"),
       modeRefusal: yield* modeRefusal(command),
+      forkRefusedModes: yield* forkRefusedModes(command),
       namedTurn: yield* namedTurn(command),
       judgedSummary: yield* judgedSummary(command),
     };
