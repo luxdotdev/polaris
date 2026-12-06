@@ -61,6 +61,29 @@ test("calls arriving together share one link and one handshake", async () => {
   host.stop();
 });
 
+test.each([
+  ["on the hybrid handshake", "hybrid"],
+  ["that predates the hybrid handshake", "classical"],
+] as const)(
+  "a Host %s answers one of the two inits, and the log names which",
+  async (_what, kind) => {
+    const host = await startFakeHost(relay.url, defaultHandlers, { handshake: kind });
+    const { log, lines } = memoryLog();
+    const pool = linkPool({ log, seen: () => {} });
+    const link = await linkTo(host);
+
+    await summarise(pool, link);
+
+    expect(host.handshakes).toBe(1);
+    expect(host.received).toHaveLength(1);
+    expect(lines.filter((line) => line.change === "opened").map((line) => line.handshake)).toEqual([
+      kind,
+    ]);
+    pool.closeAll();
+    host.stop();
+  }
+);
+
 test("a Host that goes offline ends the link at once, and the next call fails offline without waiting", async () => {
   const host = await startFakeHost(relay.url, defaultHandlers);
   const { log, lines } = memoryLog();

@@ -160,7 +160,7 @@ noble's and are kept. A Host that gets an `ek` failing them answers nothing (`ma
 
 ### Rollout
 
-`/2` is dropped, not negotiated. A `/3` party and a `/2` party fail at the handshake: the Host
+`/2` is dropped, not negotiated, by every party that answers and by every device. A `/3` party and a `/2` party fail at the handshake: the Host
 can't decrypt the init and stays silent, and the device reports that the Host did not answer.
 There is no fallback, so there is nothing to downgrade to. The user base is small and known
 (ADR 0126 made the same call), and Noise keys, relay identities, link strings and the
@@ -173,14 +173,27 @@ Every party that runs the handshake ships in one release:
 | Daemon | answers (`linkedDevices/link.ts`, guests in `shares/`) | New `@polaris/protocol`; `selftest`. Pure JS, so no new prebuild in the compiled binary. |
 | Mobile App (Hermes) | starts (`packages/client/src/relay`) | Metro must resolve noble's ESM exports; `sodium/noiseCheck.ts` gains the vectors and a timing. New TestFlight build. |
 | Desktop App | starts, as a relay device (`main/relayDevice.ts`) | New `@polaris/protocol`, in the main process. |
-| Polaris Gateway links | starts (`apps/gateway/src/links/link.ts`) | New `@polaris/protocol`; redeploy on Railway with the release. Its fake Host (`testing/host.ts`) follows. |
+| Polaris Gateway links | starts (`apps/gateway/src/links/link.ts`) | New `@polaris/protocol`. It also starts a `/2` handshake beside the `/3` one for a transition (below), so it can deploy before or after any Host updates. Its fake Host (`testing/host.ts`) speaks either. |
 | `packages/client` | the device's session and link code | No code change; tests use the new sizes. |
 | `@polaris/sdk`, Extensions (Raycast, Even G2) | none | They reach a Host over its local socket or its Tailscale gateway, never the relay channel, and don't import `relay/party`. No change. |
 | Polaris Relay | carrier | None. |
 
-Order: the gateway is deployed and the TestFlight build is out when the Daemon and Desktop App
-release is cut. A Host updated before its phone (or the reverse) can't be reached from that
-phone until both are on the release; say so in the release notes.
+Order: the TestFlight build is out when the Daemon and Desktop App release is cut. A Host
+updated before its phone (or the reverse) can't be reached from that phone until both are on
+the release; say so in the release notes.
+
+**The gateway's links are the one exception** (amended while implementing, ENG-1215). The
+gateway deploys on its own schedule and serves every Host, so dropping `/2` there would cut
+Remote Agents off from each Host until it updated, or from each updated Host until the gateway
+deployed. Its links send two inits together, `/3` and `/2`, with separate tags, and use the
+session of whichever the Host answers (`apps/gateway/src/links/classic.ts`). This is not a
+fallback an attacker can force: a Host on `/3` refuses a `/2` init without a reply, so no
+session with an updated Host is ever classical, whatever is dropped or replayed on the way.
+A Host still on the old release gets the classical session it has today, and no better one
+exists for it. The extra init exposes nothing new: it carries the link's static key and an
+empty payload under `es` and `ss`, as the `/3` init's classical part does. It costs a Host two
+X25519 operations per link. The gateway logs which handshake each link used; the `/2` init is
+removed once no Host answers it (follow-up to ENG-1215).
 
 ### Verification
 

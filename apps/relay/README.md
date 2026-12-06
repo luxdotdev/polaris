@@ -139,7 +139,9 @@ record     = 9-byte header + body: an init is 1,305 + len bytes, a reply 1,161
 - **Versions**: nothing is negotiated. A `/3` party and a `/2` party (plain
   `Noise_IK_25519_ChaChaPoly_BLAKE2b`) fail at the handshake: the Host can't open the init and
   stays silent, and both must update. Keys are unchanged, so links made under `/1` and `/2`
-  keep working without re-pairing.
+  keep working without re-pairing. One party sends both for a transition: the Polaris
+  Gateway's links, which start a `/2` and a `/3` handshake together and use the one the Host
+  answers ([apps/gateway](../gateway/README.md), The link). A `/3` Host never answers `/2`.
 - **Refusals**: an init shorter than 1,305 bytes, a reply that is not 1,161, and an `ek` that
   fails FIPS 203's input checks are `malformed`; anything that fails authentication is
   `decrypt-failed`. The Host answers none of them.
