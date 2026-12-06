@@ -181,7 +181,7 @@ export const decodeInput = <S extends Schema.Decoder<object>>(
   item: ToolCallItem
 ): S["Type"] => Option.getOrElse(Schema.decodeUnknownOption(schema)(item.input), () => ({}));
 
-/** `sessions`: list by default; start, send and stop act on a session (`mcp/sessions/control.ts`). */
+/** `session_control` (and older `sessions` calls): start, send and stop act on a session. */
 export const SessionsActInput = Schema.Struct({
   verb: opt(Str),
   sessionId: opt(Str),
@@ -241,3 +241,9 @@ export const ProfileInput = Schema.Struct({
 });
 
 export const ImportInput = Schema.Struct({ path: opt(Str) });
+
+/** `sweep_start {importPath}` imports a report (ENG-1237; was `vulnerabilities_import {path}`). */
+export const SweepImportInput = Schema.Struct({ importPath: opt(Str) });
+
+/** `vulnerability_record {id, …}` updates one (ENG-1237; was `vulnerability_update`). */
+export const RecordUpdateInput = Schema.Struct({ id: opt(Str) });

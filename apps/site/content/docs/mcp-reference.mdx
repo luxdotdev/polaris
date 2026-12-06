@@ -28,12 +28,12 @@ The role of the session decides which tools it gets.
 After its role tools, every catalog except the inspector's has the same shared tools:
 
 - `docs`, `wait_for_command`, `notify`, `request_secret`
-- History: `sessions`, `search_history`, `read_history`, `origins`
+- History: `sessions`, `session_control`, `search_history`, `read_history`, `origins`
 - Data: `data_sources`, `describe`, `query`, `execute`
 - `settings`
 - Traces: `traces`, `trace`, `span`, `trace_stats`, `trace_errors`, `trace_capture`, `trace_compare`, `compare`
 - `send_request`, `exposure`, `profile`
-- Vulnerabilities: `sweep_start`, `vulnerability_record`, `vulnerability_update`, `sweep_finish`, `vulnerabilities`, `vulnerabilities_import`
+- Vulnerabilities: `sweep_start`, `vulnerability_record`, `sweep_finish`, `vulnerabilities`
 - `visualize`, unless the Visuals setting was `off` when the session's harness opened
 
 Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop_view`. Polaris reads Developer Mode again each time it lists the tools, and again before and after each call.
@@ -45,7 +45,8 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | Tool | Group | Who has it | Read-only | requestId |
 | --- | --- | --- | --- | --- |
 | [`docs`](#docs) | Docs | All | Yes | No |
-| [`sessions`](#sessions) | History | All | No | No |
+| [`sessions`](#sessions) | History | All | Yes | No |
+| [`session_control`](#session_control) | History | All | No | Yes |
 | [`search_history`](#search_history) | History | All | No | No |
 | [`read_history`](#read_history) | History | All | No | No |
 | [`origins`](#origins) | History | All | Yes | No |
@@ -71,10 +72,8 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`exposure`](#exposure) | Exposure | All | No (open world) | No |
 | [`sweep_start`](#sweep_start) | Vulnerabilities | All | No | Yes |
 | [`vulnerability_record`](#vulnerability_record) | Vulnerabilities | All | No | Yes |
-| [`vulnerability_update`](#vulnerability_update) | Vulnerabilities | All | No | Yes |
 | [`sweep_finish`](#sweep_finish) | Vulnerabilities | All | No | Yes |
 | [`vulnerabilities`](#vulnerabilities) | Vulnerabilities | All | Yes | No |
-| [`vulnerabilities_import`](#vulnerabilities_import) | Vulnerabilities | All | No | Yes |
 | [`plan`](#plan) | Lead | Lead, plain | No | Yes |
 | [`dispatch`](#dispatch) | Lead | Lead, plain | No | Yes |
 | [`review`](#review) | Lead | Lead, plain | No | Yes |
@@ -139,7 +138,7 @@ Supply exactly one of these fields:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `question` | string, 1–2,000 characters | A question about Polaris, such as "How do I add a remote host?" |
-| `page` | string, 1–2,000 characters | A page slug, such as `remote-hosts` or `agent-tools`. |
+| `page` | string, 1–2,000 characters | A page slug, such as `remote-hosts` or `agent-tools`. `slug#anchor` reads from that section on; `index` lists every page. |
 
 ```json
 { "question": "How do I add a remote host?" }
@@ -155,7 +154,7 @@ A page request returns that page's Markdown and source URL.
 
 Successful replies start with `Polaris docs <version>` and contain at most 8,000 characters, including any cut notice.
 When a reply exceeds the limit, the tool cuts its end: lower-ranked sections or the remaining page text.
-Ask a narrower question to retrieve the section you need.
+A cut page names the `slug#anchor` to continue at and the sections it left out; ask a narrower question to retrieve one section.
 
 The Polaris MCP reads the bundle embedded in the daemon's release. It needs no network connection.
 It does not take a `version` field. Use the Docs MCP Server below for another release's docs.
@@ -163,7 +162,8 @@ It does not take a `version` field. Use the Docs MCP Server below for another re
 | Error | Meaning and fix |
 | --- | --- |
 | `E-DOCS-INPUT` | Supply one non-empty `question` or `page`, not both. |
-| `E-DOCS-PAGE` | The page slug is unknown. Choose one of the suggested close slugs. |
+| `E-DOCS-PAGE` | The page slug is unknown. Choose one of the suggested close slugs, or read `index`. |
+| `E-DOCS-ANCHOR` | The page has no section with that anchor. The fix lists its anchors. |
 | `E-DOCS-NO-MATCH` | No section matches. Rephrase the question or read a page by slug. |
 | `E-DOCS-BUNDLE` | The daemon cannot load its embedded bundle. Reinstall that daemon release. |
 
@@ -248,70 +248,38 @@ See [VS Code's MCP setup](https://code.visualstudio.com/docs/agent-customization
 
 ## History
 
-The history tools read every agent session on this host, so an agent can recover what compaction dropped and draw on past sessions. A session is named by its id, a unique id prefix of at least 6 characters, or its exact title.
+The history tools read every agent session on this host, so an agent can recover what compaction dropped and draw on past sessions. A session is named by its id, a unique prefix of at least 6 characters of the id after `session_` or `ses_`, or its exact title.
 
 History errors: `E-NOT-FOUND` (no session matches), `E-AMBIGUOUS` (a name matches several sessions; it lists up to 5), `E-READ` (the history could not be read).
 
 ### `sessions`
 
-Lists, starts, sends a turn to, or stops agent sessions on this host. The `verb` field picks the action.
+Lists agent sessions on this host, newest first: id, title, harness, session state and turn count. It is read-only.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `scope` | `workspace` or `host` | no | Default `workspace`. |
+| `query` | string | no | Text the title or id contains. |
+| `limit` | integer, 1–50 | no | Default 20. |
+
+### `session_control`
+
+Starts, sends a turn to, or stops an agent session on this host. The `verb` field picks the action. Every verb takes `requestId`; a retry never acts twice.
 
 | `verb` | Fields | What it does |
 | --- | --- | --- |
-| `list` | `scope?`: `workspace` (default) or `host`. `query?`: text to match. `limit?`: 1–50, default 20. | Lists sessions, newest first. |
-| `start` | `prompt?`, `harness?`, `model?`, `effort?`, `serviceTier?`, `permissionMode?`, `placement?`, `cwd?`, `attachments?`, `workspaceId?` | Starts an agent session. It uses the caller's workspace and harness, and the host's session defaults, unless you override them. The result says the directory it runs in. |
-| `send` | `sessionId`, `prompt`, `attachments?` | Sends a turn to a session. |
+| `start` | `prompt`, `harness?`, `model?`, `effort?`, `permissionMode?`, `placement?`, `cwd?`, `workspaceId?` | Starts an agent session. It uses the caller's workspace and harness, and the host's session defaults, unless you override them. The result names the session, its harness, model and mode, where it runs, and to read its reply with `read_history`. |
+| `send` | `sessionId`, `prompt`, `attachments?` | Sends a turn to a session. The result says whether a turn started or the message is queued behind the current one. |
 | `stop` | `sessionId` | Interrupts a session's current turn. |
 
+- Polaris makes the started session's id from the call, so a retried start names the same session.
+- `model` is a model the harness offers, as the Desktop App names it. Default: the host's default.
 - `placement` is `InPlace`, `NewWorktree { branch, baseRef }`, `ExistingWorktree { path }` or `ReviewCheckout { checkoutId }`. `ExistingWorktree` takes any git worktree of the workspace, including one made with `git worktree add` after the workspace was registered.
 - `cwd` is a directory in a workspace or one of its worktrees. Without `placement`, the session runs in the worktree that holds it, or in the workspace when no worktree does. With `placement`, `cwd` only picks the workspace.
 - `workspaceId` is a workspace's id or its name.
 - `permissionMode` is `plan`, `supervised`, `auto-edits`, `auto` or `full-access`. A default mode never goes above the starting session's own mode.
 - Grant approvals apply. A session that an agent starts counts against that agent's limit on running sessions.
 - Errors: `E-INPUT` (a field is wrong; the message names it and the fix gives the form it takes, such as the worktrees or workspaces this host has), `E-NOT-FOUND` (no such session or workspace), `E-NOT-GRANTED` (the action needs a grant the user hasn't given), `E-SESSION-ACTION` (the action was refused; the message says why), `E-UNAVAILABLE`.
-
-### `search_history`
-
-Finds turns that contain every word of a query and returns one-line snippets with their turn numbers, newest first.
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `query` | string | yes | Words to match, case-insensitive. Not a regular expression. |
-| `scope` | `session`, `workspace` or `host` | no | Default `session`: the caller's session, or the one `session` names. |
-| `session` | string | no | The session to search. |
-| `limit` | integer, 1–50 | no | Snippets to return. Default 20. |
-
-- It matches prompts, replies, steers, commands and their output, tool calls, file changes and plans.
-- It reads at most 2,000 turns and says when it stopped.
-- It skips earlier `search_history` and `read_history` calls, because they echo their own matches.
-
-### `read_history`
-
-Reads a session's turns as compact text: prompts, replies, commands with output tails, and file changes.
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `session` | string | no | Default: the caller's session. |
-| `turns` | integer, 1–10 | no | How many turns. Default 2, or 1 with `turn`. |
-| `since` | integer, ≥ 1 | no | Start from this turn number, as `search_history` gives it. |
-| `turn` | string | no | A turn id, as `origins` gives it. Opens that turn in whichever session holds it, the caller's first. |
-
-The text is at most 16,000 characters.
-
-### `origins`
-
-Finds the agent sessions and turns on this host that wrote some lines or a commit.
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `path` | string | one of `path` or `commit` | A file, relative to the caller's checkout. |
-| `lines` | string | no | With `path`: `"10-24"` or `"12"`. Default: the whole file, at most 5,000 lines. |
-| `commit` | string | one of `path` or `commit` | A commit sha, 4–64 hex characters. |
-
-- The result lists each blame commit (short sha, subject, author, time, or `not committed`) with its lines.
-- Then it lists each session that wrote them: title, id, harness, session state, its lines, and its newest 5 turns with prompt and reply excerpts of 200 characters. It lists at most 10 sessions.
-- Lines a person wrote, or a session on another host wrote, have no origin.
-- Errors: `E-INPUT` (both or neither of `path` and `commit`, or a bad range), `E-NOT-FOUND`, `E-NOT-READY`.
 
 ## Session tools
 
@@ -324,7 +292,7 @@ Waits until the session's background commands finish, so the agent does not poll
 | `task` | string | no | The id of one background command. Default: all of them. |
 | `timeoutSeconds` | integer, 1–50 | no | Default 45. |
 
-It returns each finished command's exit and output tail, or what still runs at the timeout. The limit of 50 seconds stays under Codex's 60-second tool timeout. Call it again to keep waiting.
+It returns each finished command's exit and output tail. At the timeout it returns the ones that finished during the wait and what still runs. A named command that already finished answers with its output. The limit of 50 seconds stays under Codex's 60-second tool timeout. Call it again to keep waiting.
 
 ### `notify`
 
@@ -367,7 +335,7 @@ Shows an interactive visualization inline in the conversation. See [Visualizatio
 | `html` | string, at most 128 KiB (UTF-8) | yes | A body fragment: no doctype, `<html>`, `<head>` or `<body>`. |
 | `replaces` | string | no | The id of an earlier visualization in this session, to revise it. |
 
-- The result is one text block with JSON: `{"id", "title", "bytes"}`. The daemon makes the id, `viz_<uuid>`, and keeps it across restarts.
+- The result is one text block with JSON: `{"said", "id", "title", "bytes"}`. `said` tells the agent the user sees it and how to revise it. The daemon makes the id, `viz_<uuid>`, and keeps it across restarts.
 - Each problem is its own finding: `E-VISUAL-TOO-LARGE`, `E-VISUAL-EMPTY`, `E-VISUAL-TITLE`, `E-VISUAL-FULL-DOCUMENT`, `E-VISUAL-EXTERNAL-URL`, `E-VISUAL-NAVIGATION`, `E-VISUAL-VIEWPORT-UNITS`.
 - `E-VISUAL-REPLACES`: `replaces` names an id this session never got. `E-VISUAL-STORE`: the id could not be recorded.
 
@@ -384,10 +352,11 @@ Lists, describes, reads or changes host and client settings. The `verb` field pi
 | `get` | `key`, `scope?` |
 | `set` | `key`, `value`, `scope?`, `ifUnset?` |
 
-- The result is the setting or settings as JSON.
+- `list` answers one line per setting: `key (scope) = value — description`, capped at 16,000 characters.
+- `describe` answers a setting's description, type (as JSON Schema) and default, without its value. `get` answers its value. `set` answers the new value and the one it replaced.
 - A change needs a grant approval for changing settings. Only the user can change a `userOnly` setting.
 - A client change needs a connected Desktop App, which offers Undo.
-- Errors: `NotGranted`, `E-SETTINGS`, `E-UNAVAILABLE`.
+- Errors: `E-NOT-GRANTED` (ask the user to approve the grant, or to change a `userOnly` setting themselves), `E-SETTINGS` (the value doesn't fit; `describe` gives its type), `E-NOT-FOUND` (no such key; `list` gives the keys), `E-UNAVAILABLE`.
 
 ## Profiles
 
@@ -659,14 +628,22 @@ The vulnerability tools act on the caller's workspace, across all of its agent s
 
 ### `sweep_start`
 
-Starts a sweep: the agent's security pass over one part of the workspace. One sweep runs per session.
+Starts a sweep: the agent's security pass over one part of the workspace. One sweep runs per session. Or, with `importPath` instead of `scope`, imports a scanner's report as a finished sweep.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `scope` | string, 1–500 characters | yes | The part of the workspace, such as `apps/api` or `the auth routes`. |
+| `scope` | string, 1–500 characters | one of the two | The part of the workspace, such as `apps/api` or `the auth routes`. |
+| `importPath` | string | one of the two | A SARIF 2.1.0 file, a Codex Security `findings.json`, or a Codex Security scan directory. Relative to the caller's working directory. |
 | `requestId` | string | no | See [Retries and requestId](#retries-and-requestid). |
 
 The result gives the sweep's id and the workspace's open vulnerabilities, at most 30, so the agent re-checks the ones in its scope instead of recording them twice.
+
+An import:
+
+- The path must be in the workspace, the caller's working directory or the Codex Security scans.
+- Results that are already recorded are credited, not duplicated. Importing the same report again changes nothing.
+- Suppressions in the report become dismissal proposals for the user.
+- An imported sweep never makes a vulnerability Fixed.
 
 ### `vulnerability_record`
 
@@ -689,9 +666,9 @@ Records one flaw in the running sweep.
 - Polaris matches the record against the workspace's vulnerabilities. A match answers the existing id and credits this sweep, with its own severity beside the others.
 - A dismissed match stays dismissed. A fixed match reopens only when this sweep started after the sweep that confirmed its fix; otherwise the result says to record it again in a new sweep.
 
-### `vulnerability_update`
+#### Updating a recorded vulnerability
 
-Adds to a recorded vulnerability, or merges it into another.
+With `id` instead of a new record's fields, `vulnerability_record` adds to a recorded vulnerability, or merges it into another.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -700,7 +677,7 @@ Adds to a recorded vulnerability, or merges it into another.
 | `suggestedFix` | string, 1–8,000 characters | no | |
 | `fix` | `{ commit?, note? }` | no | This session fixed it. `commit` is 7–64 hex characters. |
 | `proposeDismissal` | `{ reason, note }` | no | `reason` is `false-positive`, `wont-fix`, `used-in-tests` or `mitigated`. |
-| `commits` | up to 10 commit shas | no | Commits to link. |
+| `commits` | up to 10 commit shas | no | Related commits that are not your fix (use `fix.commit` for that). |
 | `duplicateOf` | vulnerability id | no | Merges `id` into this one. Give it with `id` alone. |
 | `requestId` | string | no | |
 
@@ -732,20 +709,6 @@ Reads the workspace's vulnerabilities, ranked by severity, then Proved before Re
 | `id` | vulnerability id | no | Opens one in full: description, attack scenario, evidence, fixes and who found it. |
 | `sweep` | sweep id | no | Opens one sweep's coverage. |
 | `limit` | integer, 1–100 | no | Default 30. |
-
-### `vulnerabilities_import`
-
-Imports a scanner's report as a finished sweep.
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `path` | string | yes | A SARIF 2.1.0 file, a Codex Security `findings.json`, or a Codex Security scan directory. Relative to the caller's working directory. |
-| `requestId` | string | no | |
-
-- The path must be in the workspace, the caller's working directory or the Codex Security scans.
-- Results that are already recorded are credited, not duplicated. Importing the same report again changes nothing.
-- Suppressions in the report become dismissal proposals for the user.
-- An imported sweep never makes a vulnerability Fixed.
 
 ## Constellation lead tools
 
@@ -1029,9 +992,9 @@ While the review task runs, a pair's worker works alone. It sees nothing that on
 | Tool | What the worker gets |
 | --- | --- |
 | `vulnerabilities`, `sweep_start`, `vulnerability_record` | Only what it may see. Records only a sibling pair found are left out. |
-| `vulnerability_update` | `E-SWEEP-INDEPENDENT` on a vulnerability that another pair found alone, and on any merge of one that the running pairs found. |
-| `search_history`, `read_history`, `sessions list` | Its own session and its pair's earlier ones. Naming another session is `E-SWEEP-INDEPENDENT`. |
-| `sessions start`, `send`, `stop` | Refused with `E-SESSION-ACTION`: it cannot start, message or stop another session. |
+| `vulnerability_record { id, … }` | `E-SWEEP-INDEPENDENT` on a vulnerability that another pair found alone, and on any merge of one that the running pairs found. |
+| `search_history`, `read_history`, `sessions` | Its own session and its pair's earlier ones. Naming another session is `E-SWEEP-INDEPENDENT`. |
+| `session_control` | Refused with `E-SESSION-ACTION`: it cannot start, message or stop another session. |
 | `origins` | Counts the other sessions that wrote the lines, without their turns. |
 | `query`, `describe` on the daemon's own databases | `E-DATA-DENIED`. |
 | `scope: "self"` on the trace tools | `E-TRACE-UNAVAILABLE`. |

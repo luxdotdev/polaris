@@ -149,13 +149,17 @@ test(
           (yield* Effect.promise(() => tool.call({ verb: "set", key: "visuals.level" }))).isError
         ).toBe(true);
         const list = yield* Effect.promise(() => tool.call({ verb: "list" }));
-        expect(list.content.map((item) => item.text).join("\n")).toContain('"scope":"client"');
+        const listed = list.content.map((item) => item.text).join("\n");
+        expect(listed).toContain("theme (client");
+        // The real registry: one line each, well under the cap (was 20k of schemas).
+        expect(listed.length).toBeLessThan(8_000);
+        expect(listed).not.toContain("$schema");
 
         const describe = yield* Effect.promise(() =>
           tool.call({ verb: "describe", key: "visuals.level" })
         );
 
-        expect(describe.content.map((item) => item.text).join("\n")).toContain('"default":"rich"');
+        expect(describe.content.map((item) => item.text).join("\n")).toContain('Default: "rich"');
 
         const pending = yield* Effect.forkChild(
           Effect.promise(() => tool.call({ verb: "set", key: "visuals.level", value: "off" }))
@@ -175,7 +179,7 @@ test(
         ]) {
           const refused = yield* Effect.promise(() => tool.call({ verb: "set", ...input }));
           expect(refused.isError).toBe(true);
-          expect(refused.content.map((item) => item.text).join("\n")).toContain("NotGranted");
+          expect(refused.content.map((item) => item.text).join("\n")).toContain("E-NOT-GRANTED");
           expect(refused.content.map((item) => item.text).join("\n")).toContain("Only the user");
         }
 

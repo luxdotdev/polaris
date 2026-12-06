@@ -40,8 +40,6 @@ export interface SessionUi {
   readonly diffTurnId: string | null;
   /** A file the Changes list scrolls to once it lists it (the rail's file rows); then null. */
   readonly revealPath: string | null;
-  /** The Subagent ↓'s list previews in Output over whatever it showed; null when none. */
-  readonly subagentPreview: string | null;
   readonly draft: string;
   readonly docsPrefill: { readonly title: string; readonly prompt: string } | null;
   readonly docsNotice: string | null;
@@ -62,7 +60,6 @@ const EMPTY: SessionUi = {
   folds: noFolds,
   diffTurnId: null,
   revealPath: null,
-  subagentPreview: null,
   draft: "",
   docsPrefill: null,
   docsNotice: null,
@@ -131,7 +128,7 @@ export const reportShown = (key: string) => sendFront(key, { type: "subagent.rep
 
 /** Output previews this Subagent while ↓'s list is open; null puts back what it showed. */
 export const previewSubagent = (key: string, subagentId: string | null) =>
-  patchSessionUi(key, () => ({ subagentPreview: subagentId }));
+  sendFront(key, { type: "subagent.preview", id: subagentId });
 
 /** Change one outbox entry; a no-op once it's gone. */
 export const patchOutgoing = (
