@@ -6,7 +6,10 @@ import {
   GIT_TINTS,
   GitStatusLetter,
   HarnessMark,
+  HarnessPicker,
+  harnessTextVar,
   HUED_HARNESS_KINDS,
+  hueVar,
   PixelHandIcon,
   PixelPolarisIcon,
   SESSION_STATES,
@@ -16,7 +19,9 @@ import {
   SeverityGlyph,
   StateIcon,
   Tile,
+  type CssVars,
   type TileSize,
+  WorkingStrip,
 } from "../../src";
 import { Section, Swatch } from "./layout";
 
@@ -54,11 +59,32 @@ export function IdentitySection() {
         {HUED_HARNESS_KINDS.map((kind) => (
           <HarnessMark key={kind} harness={kind} named />
         ))}
-        <HarnessMark harness="copilot" named />
+        <HarnessMark harness="aider" named />
         <HarnessMark harness="cursor" named state="working" />
+        <HarnessMark harness="fx" named state="working" />
         <HarnessMark harness="claude" named state="working" />
       </div>
+      <div className="flex flex-col gap-2" data-testid="harness-identity-compare">
+        {["fx", "copilot", "codex", "aider"].map((kind) => (
+          <WorkingRow key={kind} kind={kind} />
+        ))}
+      </div>
     </Section>
+  );
+}
+
+/** A Harness's Working strip and picker chip beside body text, to compare identities. */
+function WorkingRow({ kind }: { readonly kind: string }) {
+  const vars: CssVars = { "--harness": hueVar(kind), "--harness-text": harnessTextVar(kind) };
+
+  return (
+    <div className="flex items-center gap-4" style={vars}>
+      <div className="bg-surface-raised w-[420px] rounded-md">
+        <WorkingStrip harness={kind} elapsed="1m 12s" detail="2 commands running" />
+      </div>
+      <HarnessPicker harness={kind} model="Bench Large" working />
+      <span className="text-body text-text-default">Body text beside it</span>
+    </div>
   );
 }
 

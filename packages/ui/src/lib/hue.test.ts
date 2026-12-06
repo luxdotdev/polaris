@@ -32,23 +32,25 @@ describe("harnessHue", () => {
     }
   });
 
-  test("Antigravity CLI and Cursor CLI are hued by kind, before the catalogue lists them", () => {
+  test("Antigravity CLI, Cursor CLI and fx are hued by kind, before the catalogue lists them", () => {
     expect(harnessHue("antigravity").hue).toBe("antigravity");
     expect(resolveTint("cursor")).toBe("cursor");
     expect(hueVar("cursor")).toBe("var(--color-harness-cursor)");
     expect(washVar("antigravity")).toBe("var(--wash-antigravity, none)");
     expect(harnessHueToken("claude")).toBe("harnessClaudeCode");
+    expect(hueVar("fx")).toBe("var(--color-harness-fx)");
+    expect(harnessHueToken("fx")).toBe("harnessFx");
   });
 
-  test("a catalogue Harness without a hue is neutral, named from the catalogue", () => {
+  test("GitHub Copilot CLI takes its navy, named from the catalogue", () => {
     expect(harnessHue("copilot")).toMatchObject({
       name: "GitHub Copilot CLI",
       handle: "@copilot",
-      hue: null,
+      hue: "copilot",
     });
     expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
-    expect(resolveTint("copilot")).toBe("neutral");
-    expect(washVar("copilot")).toBe("none");
+    expect(resolveTint("copilot")).toBe("copilot");
+    expect(washVar("copilot")).toBe("var(--wash-copilot, none)");
   });
 
   test("an unknown kind is neutral, named by its kind", () => {
