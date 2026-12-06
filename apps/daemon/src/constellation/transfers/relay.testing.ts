@@ -11,17 +11,13 @@ import {
   RemotePlacementRequest,
 } from "@polaris/protocol";
 import { expect } from "bun:test";
-import { Context, Effect, Fiber, Layer, Scope, Struct } from "effect";
-import { join } from "node:path";
-import { fakeHost, connectFake, fixtureSession, testIdentity } from "./fakeHost.testing.ts";
+import { Effect, Fiber, Struct } from "effect";
+import { fakeHost, connectFake, fixtureSession } from "./fakeHost.testing.ts";
 import { newTempDir } from "../../platform/tempDir.testing.ts";
 import { gitText } from "../../git/git.ts";
 import { C, CID, LEAD, WS, AT, ctx, draft, task } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { prepareRemotePlacement } from "../../../../../packages/client/src/constellation/transfer.ts";
-import { ConstellationRelay } from "../../../../../packages/client/src/constellation/relay.ts";
-import { HostRegistry } from "../../../../../packages/client/src/HostRegistry.ts";
-import { HostConnector, HostTarget } from "../../../../../packages/client/src/HostConnection.ts";
 
 export const id = (name: string) => CommandId.make(name);
 
@@ -150,33 +146,4 @@ export const workerHooks = (counts?: { starts: number }) => ({
     }),
   resume: () => Effect.void,
   claimed: () => Effect.void,
-});
-
-export const startClient = Effect.fnUntraced(function* (
-  paths: { owner: string; worker: string },
-  scope: Scope.Scope
-) {
-  const services = yield* Layer.build(
-    HostRegistry.layer.pipe(Layer.provide(HostConnector.layer))
-  ).pipe(Scope.provide(scope));
-
-  const registry = Context.get(services, HostRegistry);
-  yield* Layer.build(
-    ConstellationRelay.layer.pipe(Layer.provide(Layer.succeedContext(services)))
-  ).pipe(Scope.provide(scope));
-
-  for (const [key, root] of Object.entries(paths)) {
-    const connection = yield* registry
-      .add({
-        key,
-        name: key,
-        target: HostTarget.Local({ socketPath: join(root, "daemon.sock") }),
-        identity: testIdentity,
-      })
-      .pipe(Scope.provide(scope));
-
-    yield* connection.awaitSession;
-  }
-
-  return registry;
 });

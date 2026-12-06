@@ -197,8 +197,6 @@ export const ConstellationCommand = Schema.TaggedUnion({
     on: Schema.Array(TaskId),
     reason: Schema.NonEmptyString,
   },
-  /** Internal outbox request for the owner to admit a queued remote first Turn. */
-  WorkerStartup: { constellationId: ConstellationId, attemptId: AttemptId },
   WorkerClaim: { constellationId: ConstellationId, attemptId: AttemptId, claim: Claim },
   WorkerAsk: {
     constellationId: ConstellationId,

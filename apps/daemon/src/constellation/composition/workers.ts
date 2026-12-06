@@ -40,11 +40,6 @@ export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
 
 type StartupGuard = (model: ReadModel) => Effect.Effect<boolean>;
 
-type RemoteAdmission = Effect.Effect<
-  void,
-  import("@polaris/protocol").ConstellationRejected | ConstellationTransferError
->;
-
 const refuseStartup = Effect.fnUntraced(function* (
   attempt: Attempt,
   findings: ReadonlyArray<ConstellationFinding>
@@ -59,26 +54,6 @@ const refuseStartup = Effect.fnUntraced(function* (
   yield* recordStartupFailure(attempt, error);
 
   return yield* error;
-});
-
-const checkRemoteStartupMode = Effect.fnUntraced(function* (
-  harness: HarnessKind,
-  attempt: Attempt,
-  admitRemote: RemoteAdmission | undefined
-) {
-  if (harness === "fx" && admitRemote !== undefined)
-    yield* admitRemote.pipe(
-      Effect.catchTags({
-        ConstellationRejected: (error) =>
-          error.findings.some((f) => f.code === "E-STARTUP")
-            ? recordAbandonedStartup(attempt).pipe(
-                Effect.andThen(Effect.fail(new StartupAbandoned({ attemptId: attempt.id })))
-              )
-            : refuseStartup(attempt, error.findings),
-        ConstellationTransferError: (error) =>
-          Effect.fail(new ServiceError({ service: "Constellation", message: error.message })),
-      })
-    );
 });
 
 const checkLocalStartupMode = (graph: Constellation, harness: HarnessKind, current: ReadModel) => {
@@ -157,8 +132,7 @@ const rerunInterruptedSetup = Effect.fnUntraced(function* (graph: Constellation,
 const start = Effect.fn("Constellation.startAttempt")(function* (
   graph: Constellation,
   attempt: Attempt,
-  guard: StartupGuard = () => Effect.succeed(true),
-  admitRemote?: RemoteAdmission
+  guard: StartupGuard = () => Effect.succeed(true)
 ) {
   const store = yield* EventStore;
   const effects = yield* ConstellationSessionEffects;
@@ -238,8 +212,6 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
     .join("\n\n");
 
   while (true) {
-    yield* checkRemoteStartupMode(session.harness, attempt, admitRemote);
-
     const done = yield* Effect.scoped(
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -330,18 +302,13 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
   }
 });
 
-export const startAttempt = (
-  graph: Constellation,
-  attempt: Attempt,
-  guard?: StartupGuard,
-  admitRemote?: RemoteAdmission
-) =>
+export const startAttempt = (graph: Constellation, attempt: Attempt, guard?: StartupGuard) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     yield* withWorkerAdmission(
       store,
       attempt.sessionId,
-      withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard, admitRemote))
+      withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard))
     );
   });
 
@@ -370,8 +337,7 @@ export const resumeAttempt = Effect.fn("Constellation.resumeAttempt")(function* 
 export const startPendingAttempt = Effect.fn("Constellation.startPendingAttempt")(function* (
   graph: Constellation,
   attempt: Attempt,
-  guard: StartupGuard = () => Effect.succeed(true),
-  admitRemote?: RemoteAdmission
+  guard: StartupGuard = () => Effect.succeed(true)
 ) {
   const store = yield* EventStore;
 
@@ -383,7 +349,7 @@ export const startPendingAttempt = Effect.fn("Constellation.startPendingAttempt"
   if (!startupAllowed(graph, attempt, yield* store.model) || !(yield* guard(yield* store.model)))
     return false;
 
-  yield* startAttempt(graph, attempt, guard, admitRemote);
+  yield* startAttempt(graph, attempt, guard);
 
   return true;
 });

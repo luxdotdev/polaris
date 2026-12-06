@@ -1651,12 +1651,15 @@ module constellation_fx_startup {
   action setLead(mode: str): bool = s' = { ...s, lead: mode }
   action prepare = s' = if (fxAllowed(s.lead)) { ...s, prepared: workerMode(s.lead) } else s
   action place = s' = if (fxAllowed(s.lead)) { ...s, placed: s.prepared } else s
-  action admit = s' = if (fxAllowed(s.lead)) { ...s, started: s.placed } else s
+  action admitLocal = s' = if (fxAllowed(s.lead)) { ...s, started: s.placed } else s
+  action startRemote = s' = { ...s, started: s.placed }
 
   run stalePlacementRefusedTest = init.then(prepare).then(setLead("auto-edits")).then(place)
     .expect(s.prepared == "auto" and s.placed == "")
-  run queuedFirstTurnRefusedTest = init.then(prepare).then(place).then(setLead("auto-edits")).then(admit)
+  run queuedFirstTurnRefusedTest = init.then(prepare).then(place).then(setLead("auto-edits")).then(admitLocal)
     .expect(s.placed == "auto" and s.started == "")
-  run runningWorkerKeepsModeTest = init.then(prepare).then(place).then(admit).then(setLead("auto-edits"))
+  run committedRemotePlacementKeepsModeTest = init.then(prepare).then(place).then(setLead("auto-edits")).then(startRemote)
+    .expect(s.started == "auto" and s.lead == "auto-edits")
+  run runningWorkerKeepsModeTest = init.then(prepare).then(place).then(admitLocal).then(setLead("auto-edits"))
     .expect(s.started == "auto" and s.lead == "auto-edits")
 }

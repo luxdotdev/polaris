@@ -21,24 +21,27 @@ import {
   Deferred,
   Effect,
   Fiber,
+  Layer,
   Scope,
   Exit,
   Predicate,
   Stream,
+  Context,
   Struct,
   SubscriptionRef,
 } from "effect";
-import { fakeHost, connectFake } from "./fakeHost.testing.ts";
+import { fakeHost, connectFake, testIdentity } from "./fakeHost.testing.ts";
 import { makeRepo, removeTempDir, write, commitAll } from "../../git/testing.ts";
 import { gitText, resolveCommit } from "../../git/git.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
-import { C, CID, LEAD, report, task } from "../../engine/constellation.testing.ts";
+import { C, CID, report, task } from "../../engine/constellation.testing.ts";
 import {
   relayOutboxPacket,
   relayRemoteDelivery,
 } from "../../../../../packages/client/src/constellation/transfer.ts";
-import { requestRemoteStartup } from "./startup.ts";
-import { TransferStorage } from "./storage.ts";
+import { ConstellationRelay } from "../../../../../packages/client/src/constellation/relay.ts";
+import { HostRegistry } from "../../../../../packages/client/src/HostRegistry.ts";
+import { HostConnector, HostTarget } from "../../../../../packages/client/src/HostConnection.ts";
 import { type ConstellationRuntimeService } from "../runtime.ts";
 
 interface RelayTraceBatch {
@@ -47,16 +50,7 @@ interface RelayTraceBatch {
   outboxId?: string;
 }
 
-import {
-  id,
-  roots,
-  seed,
-  commit,
-  graphOf,
-  prepare,
-  startClient,
-  workerHooks,
-} from "./relay.testing.ts";
+import { id, roots, seed, commit, graphOf, prepare, workerHooks } from "./relay.testing.ts";
 
 test("two real fake Hosts transfer the base, commit one Claim before fetch, hydrate and acknowledge exactly once", async () => {
   const paths = roots();
@@ -277,6 +271,35 @@ test("worker outbox survives app loss after owner commit and retry after owner s
     removeTempDir(repo);
   }
 }, 15_000);
+
+const startClient = Effect.fnUntraced(function* (
+  paths: { owner: string; worker: string },
+  scope: Scope.Scope
+) {
+  const services = yield* Layer.build(
+    HostRegistry.layer.pipe(Layer.provide(HostConnector.layer))
+  ).pipe(Scope.provide(scope));
+
+  const registry = Context.get(services, HostRegistry);
+  yield* Layer.build(
+    ConstellationRelay.layer.pipe(Layer.provide(Layer.succeedContext(services)))
+  ).pipe(Scope.provide(scope));
+
+  for (const [key, root] of Object.entries(paths)) {
+    const connection = yield* registry
+      .add({
+        key,
+        name: key,
+        target: HostTarget.Local({ socketPath: join(root, "daemon.sock") }),
+        identity: testIdentity,
+      })
+      .pipe(Scope.provide(scope));
+
+    yield* connection.awaitSession;
+  }
+
+  return registry;
+});
 
 test("automatic event-driven relay recovers after the app disconnects between owner commit and receipt, without applying twice", async () => {
   const paths = roots();
@@ -716,88 +739,3 @@ test("the Client relay returns a permanent Worker Host placement refusal with it
     removeTempDir(repo);
   }
 }, 15_000);
-
-test("remote fx first-Turn admission reaches the owner after the Lead changes modes", async () => {
-  const paths = roots();
-  const repo = await makeRepo();
-
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const owner = yield* fakeHost(paths.owner);
-          const hooks = workerHooks();
-
-          const worker = yield* fakeHost(paths.worker, {
-            workers: {
-              ...hooks,
-              prepare: (request, prepared) =>
-                hooks
-                  .prepare(request, prepared)
-                  .pipe(
-                    Effect.map((attempt) =>
-                      Attempt.make(Struct.assign(attempt, { workerHarness: "fx" }))
-                    )
-                  ),
-            },
-          });
-
-          yield* seed(owner, repo);
-          const { attempt, workerRpc } = yield* prepare(owner, worker, repo);
-          const graph = yield* graphOf(owner);
-
-          expect(graph.attempts[0]?.workerHarness).toBe("fx");
-
-          const admit = requestRemoteStartup(graph, attempt).pipe(
-            Effect.provideService(TransferStorage, worker.storage),
-            Effect.timeout("8 seconds")
-          );
-
-          const initial = yield* admit.pipe(Effect.forkChild);
-          yield* SubscriptionRef.changes(worker.storage.changes).pipe(
-            Stream.mapEffect(() => worker.storage.packets),
-            Stream.filter((packets) => packets.length > 0),
-            Stream.take(1),
-            Stream.runDrain
-          );
-
-          const legacy = yield* workerRpc.client["constellation.outbox.watch"]({}).pipe(
-            Stream.take(1),
-            Stream.runCollect
-          );
-
-          expect(legacy).toEqual([[]]);
-          yield* startClient(paths, yield* Effect.scope);
-          yield* Fiber.join(initial);
-          yield* owner.store.commit({
-            commandId: id("lead-auto-edits"),
-            decide: () =>
-              Effect.succeed([
-                DomainEvent.cases.SessionPermissionModeChanged.make({
-                  sessionId: LEAD,
-                  permissionMode: "auto-edits",
-                }),
-              ]),
-          });
-
-          const rejection = yield* admit.pipe(Effect.flip);
-
-          expect(rejection).toMatchObject({
-            findings: [
-              {
-                code: "E-HARNESS-PERMISSIONS",
-                message: "fx has no edits-only mode.",
-                fix: "Set the Lead to supervised, auto or full access to dispatch fx workers.",
-              },
-            ],
-          });
-          expect(yield* graphOf(owner)).toEqual(graph);
-        })
-      )
-    );
-  } finally {
-    removeTempDir(paths.owner);
-    removeTempDir(paths.worker);
-    removeTempDir(repo);
-  }
-}, 25_000);

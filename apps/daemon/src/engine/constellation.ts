@@ -493,12 +493,6 @@ export const decideConstellation = (
       Retarget: () => retarget(d),
       WorkerBlock: (c) => worker(d, c),
       WorkerClaim: (c) => worker(d, c),
-      WorkerStartup: () =>
-        d.reject(
-          "E-AUTHORITY",
-          "Worker startup requires the remote outbox",
-          "Use the Worker Host."
-        ),
       WorkerAsk: (c) => worker(d, c),
       WorkerProgress: (c) => worker(d, c),
       WorkerPropose: (c) => worker(d, c),

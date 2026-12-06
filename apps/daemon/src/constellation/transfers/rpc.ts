@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { ConstellationTransferRpcs, type Constellation, type AttemptId } from "@polaris/protocol";
-import { Context, Effect, Predicate, Stream } from "effect";
+import { Context, Effect, Stream } from "effect";
 import { offerBundle, takeBundle } from "../../git/constellationBundleStreams.ts";
 import { paths } from "../../paths.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -179,23 +179,8 @@ export const ConstellationTransferHandlers = ConstellationTransferRpcs.toLayer(
         use(client.annotations, assignments.set(value)),
       "constellation.assignment.list": (_, { client }) =>
         use(client.annotations, storage.assignments),
-      "constellation.outbox.watch": ({ workerStartup }, { client }) =>
-        Stream.unwrap(
-          use(
-            client.annotations,
-            Effect.succeed(
-              workerStartup === true
-                ? outbox.watch
-                : outbox.watch.pipe(
-                    Stream.map((packets) =>
-                      packets.filter(
-                        (packet) => !Predicate.isTagged(packet.entry.command, "WorkerStartup")
-                      )
-                    )
-                  )
-            )
-          )
-        ),
+      "constellation.outbox.watch": (_, { client }) =>
+        Stream.unwrap(use(client.annotations, Effect.succeed(outbox.watch))),
       "constellation.outbox.apply": ({ packet }, { client }) =>
         use(client.annotations, outbox.apply(packet)),
       "constellation.outbox.ack": ({ receipt }, { client }) =>
