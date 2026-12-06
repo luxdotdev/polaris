@@ -76,6 +76,23 @@ if (!process.argv.includes("--skip-build"))
     if (!(await installed())) throw new Error("expo run:ios failed");
   });
 
+/** Resolves once Metro answers on its port; throws after a minute. */
+const metroListening = async (): Promise<void> => {
+  const deadline = Date.now() + 60_000;
+
+  while (Date.now() < deadline) {
+    const up = await fetch(`http://localhost:${port}/status`).then(
+      (response) => response.ok,
+      () => false
+    );
+
+    if (up) return;
+    await Bun.sleep(500);
+  }
+
+  throw new Error(`Metro did not listen on ${port} within a minute`);
+};
+
 const relay = relayProcess();
 
 await relay.start();
@@ -96,6 +113,8 @@ try {
     stderr: "inherit",
   });
 
+  // An app launched before Metro listens never asks for its bundle, and the wait below never ends.
+  await metroListening();
   await run(["xcrun", "simctl", "terminate", udid, BUNDLE_ID]).catch(() => undefined);
   await run(["xcrun", "simctl", "launch", udid, BUNDLE_ID]);
 
