@@ -1,0 +1,298 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  AgentSession,
+  Attempt,
+  CommandId,
+  Constellation,
+  ConstellationId,
+  ConstellationSettings,
+  DomainEvent,
+  PlanOperation,
+  SessionId,
+  type SessionState,
+  TaskDefinition,
+  TaskId,
+  Workspace,
+} from "@polaris/protocol";
+import { Effect, Layer, Struct } from "effect";
+import {
+  AT,
+  C,
+  CID,
+  draft,
+  HOST,
+  LEAD,
+  planned,
+  report,
+  WS,
+} from "../../engine/constellation.testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
+import { Constellations } from "../service.ts";
+import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
+import { TransferStorage } from "../transfers/storage.ts";
+import { ConstellationWorktrees } from "../worktrees.ts";
+import type { Occupancy } from "./occupancy.ts";
+import { CleanupReports } from "./reports.ts";
+import { git, initRepo, place, prepared, workerTree } from "./repo.testing.ts";
+
+const A = TaskId.make("A");
+
+const WORKER = SessionId.make("w-A");
+
+const BRANCH = "polaris/A";
+
+const OTHER = ConstellationId.make("c2");
+
+let dir = "";
+
+let repo = "";
+
+let lead = "";
+
+let tree = "";
+
+beforeEach(() => {
+  dir = newTempDir("cleanup-occupancy-");
+  ({ repo, lead } = initRepo(dir));
+  tree = workerTree(lead, join(dir, "trees", "A"), BRANCH, true);
+});
+
+afterEach(() => {
+  if (existsSync(join(tree, "cache"))) chmodSync(join(tree, "cache"), 0o755);
+  removeTempDir(dir);
+});
+
+/** Constellation c1 with A accepted in `tree` and its final Task accepted. */
+const completed = () => {
+  const F = TaskId.make("F");
+
+  const base = planned([
+    new TaskDefinition({ id: A, title: "A", brief: "A", kind: "task" }),
+    new TaskDefinition({ id: F, title: "F", brief: "F", kind: "task", final: true }),
+  ]).graph;
+
+  const accepted = (
+    taskId: TaskId,
+    id: string,
+    worktree: string,
+    branch: string,
+    session: SessionId
+  ) =>
+    Attempt.make(
+      Struct.assign(draft(taskId, id, session), { worktree, branch, state: "accepted" as const })
+    );
+
+  return Constellation.make(
+    Struct.assign(base, {
+      state: "completed" as const,
+      leadBranch: "main",
+      attempts: [accepted(F, "f1", lead, "main", LEAD), accepted(A, "a1", tree, BRANCH, WORKER)],
+    })
+  );
+};
+
+const session = (id: SessionId, cwd: string, state: SessionState) =>
+  new AgentSession({
+    id,
+    workspaceId: WS,
+    harness: "codex",
+    title: id,
+    cwd,
+    worktreeId: null,
+    state,
+    permissionMode: "supervised",
+    model: null,
+    effort: null,
+    parentSessionId: null,
+    forkedFromTurnId: null,
+    harnessCursor: null,
+    turnCount: 0,
+    contextUsage: null,
+    lastError: null,
+    createdAt: AT,
+    updatedAt: AT,
+  });
+
+const seed = (worker: SessionState) =>
+  Effect.gen(function* () {
+    const store = yield* EventStore;
+    yield* store.commit({
+      commandId: CommandId.make("seed"),
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.WorkspaceRegistered.make({
+            workspace: new Workspace({
+              id: WS,
+              path: lead,
+              name: "test",
+              isGitRepo: true,
+              worktreeRoot: join(dir, "trees"),
+              hidden: false,
+              registeredAt: AT,
+            }),
+          }),
+          DomainEvent.cases.SessionCreated.make({ session: session(LEAD, lead, "idle") }),
+          DomainEvent.cases.SessionCreated.make({ session: session(WORKER, tree, worker) }),
+        ]),
+    });
+    yield* place(CID, prepared(repo, tree, BRANCH), "A");
+  });
+
+const layer = () =>
+  Constellations.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(ConstellationWorktrees.layer, CleanupReports.layer)),
+    Layer.provideMerge(TransferStorage.layer(join(dir, "transfers.sqlite"))),
+    Layer.provideMerge(EventStore.layerSqlite(join(dir, "state.sqlite"))),
+    Layer.provideMerge(Layer.succeed(ConstellationOwner)(HOST)),
+    Layer.provide(
+      Layer.succeed(ConstellationRuntime)({
+        // Constellation c2 reuses A's worker session, and with it A's worktree.
+        prepare: () =>
+          Effect.succeed({
+            attempts: [
+              Attempt.make(
+                Struct.assign(draft(A, "b1", WORKER), { worktree: tree, branch: BRANCH })
+              ),
+            ],
+            newLeadSessionId: null,
+            claimProbe: { dirtyPaths: [], branch: BRANCH, head: "head" },
+            recordedChecks: [],
+          }),
+        afterCommit: () => Effect.void,
+        resumeWorking: () => Effect.void,
+      })
+    )
+  );
+
+const run = <T, E>(
+  effect: Effect.Effect<
+    T,
+    E,
+    Constellations | ConstellationWorktrees | TransferStorage | EventStore | CleanupReports
+  >
+) => Effect.runPromise(effect.pipe(Effect.provide(layer())));
+
+const reasons = (results: ReadonlyArray<{ removed: boolean; reason: string | null }>) =>
+  results.map((r) => (r.removed ? "removed" : r.reason));
+
+test("a worktree reused by another Constellation's Attempt in review is kept", async () => {
+  const results = await run(
+    Effect.gen(function* () {
+      yield* seed("idle");
+      const graphs = yield* Constellations;
+      const user = { kind: "user" as const };
+      yield* graphs.command(
+        user,
+        CommandId.make("plan-b"),
+        C.Plan.make({
+          constellationId: OTHER,
+          start: {
+            name: "Other",
+            workspaceId: WS,
+            leadSessionId: LEAD,
+            settings: new ConstellationSettings({}),
+          },
+          operations: [
+            PlanOperation.cases.Add.make({
+              task: new TaskDefinition({ id: A, title: "A", brief: "A", kind: "task" }),
+            }),
+          ],
+        })
+      );
+      yield* graphs.command(
+        user,
+        CommandId.make("dispatch-b"),
+        C.Dispatch.make({ constellationId: OTHER })
+      );
+      yield* graphs.command(
+        { kind: "session", sessionId: WORKER },
+        CommandId.make("claim-b"),
+        C.WorkerClaim.make({
+          constellationId: OTHER,
+          attemptId: draft(A, "b1").id,
+          claim: report(BRANCH),
+        })
+      );
+
+      return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
+    })
+  );
+
+  expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
+  expect(existsSync(tree)).toBe(true);
+});
+
+test("a worktree whose worker session has a running Turn (Session State working) is kept", async () => {
+  const results = await run(
+    Effect.gen(function* () {
+      yield* seed("working");
+
+      return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
+    })
+  );
+
+  expect(reasons(results)).toEqual(["Its worker session has a running Turn"]);
+  expect(existsSync(tree)).toBe(true);
+});
+
+/** Runs the production cleanup with an occupancy whose second read (after git's first look) acts. */
+const withSecondRead = (second: () => string | null) =>
+  run(
+    Effect.gen(function* () {
+      yield* seed("idle");
+      const worktrees = yield* ConstellationWorktrees;
+      let reads = 0;
+
+      const occupancy = Effect.sync((): Occupancy => ({
+        hostId: HOST,
+        occupied: () => (++reads === 2 ? second() : null),
+      }));
+
+      const graph = completed();
+      const attempt = graph.attempts.find((a) => a.taskId === A)!;
+
+      return yield* worktrees.cleanup(
+        graph,
+        lead,
+        [{ attempt, prepared: prepared(repo, tree, BRANCH) }],
+        occupancy,
+        "refs/heads/main"
+      );
+    })
+  );
+
+test("a Turn that starts after the first check keeps the worktree", async () => {
+  const results = await withSecondRead(() => "Its worker session has a running Turn");
+
+  expect(reasons(results)).toEqual(["Its worker session has a running Turn"]);
+  expect(existsSync(tree)).toBe(true);
+});
+
+test("a HEAD that advances to an unmerged commit after the first check keeps the worktree", async () => {
+  const results = await withSecondRead(() => {
+    writeFileSync(join(tree, "late.txt"), "late");
+    git(tree, "add", ".");
+    git(tree, "commit", "-q", "-m", "late");
+
+    return null;
+  });
+
+  expect(reasons(results)).toEqual(["The worktree has unmerged commits"]);
+  expect(existsSync(join(tree, "late.txt"))).toBe(true);
+});
+
+test("a removal git refuses is kept with git's reason", async () => {
+  // An ignored, read-only directory: the worktree is clean, but git can't delete it.
+  mkdirSync(join(tree, "cache"));
+  writeFileSync(join(tree, "cache", "blob"), "x");
+  chmodSync(join(tree, "cache"), 0o555);
+
+  const results = await withSecondRead(() => null);
+
+  expect(results[0]?.reason).toStartWith("The removal failed:");
+  expect(existsSync(join(tree, "cache", "blob"))).toBe(true);
+});

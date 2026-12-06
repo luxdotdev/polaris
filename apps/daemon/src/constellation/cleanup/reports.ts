@@ -1,0 +1,64 @@
+import type { ConstellationId } from "@polaris/protocol";
+import { Context, Effect, Layer } from "effect";
+
+/** One worktree a cleanup looked at: removed, or kept with the reason. */
+export interface CleanupResult {
+  readonly taskId: string;
+  readonly worktree: string;
+  readonly removed: boolean;
+  readonly reason: string | null;
+}
+
+interface Report {
+  /** The commit whose events triggered it; null for a worker Host's mirror of the owner. */
+  readonly sequence: number | null;
+  readonly results: ReadonlyArray<CleanupResult>;
+}
+
+/** The cleanup's lines for a tool result or status. */
+export const cleanupText = (results: ReadonlyArray<CleanupResult>): string => {
+  const removed = results.filter((r) => r.removed);
+  const kept = results.filter((r) => !r.removed);
+
+  return [
+    `Worktree cleanup: removed ${removed.length}, kept ${kept.length} (branches kept).`,
+    ...removed.map((r) => `- removed ${r.taskId} ${r.worktree}`),
+    ...kept.map((r) => `- kept ${r.taskId} ${r.worktree}: ${r.reason ?? "unknown"}`),
+  ].join("\n");
+};
+
+/** The last worktree cleanup of each Constellation, while this Daemon runs. */
+export class CleanupReports extends Context.Service<
+  CleanupReports,
+  {
+    readonly record: (
+      id: ConstellationId,
+      sequence: number | null,
+      results: ReadonlyArray<CleanupResult>
+    ) => Effect.Effect<void>;
+    /** The report the commit at `sequence` triggered, if it looked at any worktree. */
+    readonly forCommit: (
+      id: ConstellationId,
+      sequence: number | null
+    ) => Effect.Effect<ReadonlyArray<CleanupResult> | null>;
+    readonly last: (id: ConstellationId) => Effect.Effect<ReadonlyArray<CleanupResult> | null>;
+  }
+>()("polaris/constellation/CleanupReports") {
+  static readonly layer = Layer.sync(CleanupReports, () => {
+    const reports = new Map<ConstellationId, Report>();
+
+    return CleanupReports.of({
+      record: (id, sequence, results) =>
+        Effect.sync(() => {
+          if (results.length > 0) reports.set(id, { sequence, results });
+        }),
+      forCommit: (id, sequence) =>
+        Effect.sync(() => {
+          const report = reports.get(id);
+
+          return sequence !== null && report?.sequence === sequence ? report.results : null;
+        }),
+      last: (id) => Effect.sync(() => reports.get(id)?.results ?? null),
+    });
+  });
+}
