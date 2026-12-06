@@ -197,15 +197,16 @@
     ]
   },
   "visualize": {
-    "hash": "34e38922f6f2ec38",
+    "hash": "af0e1f8fa412dc8c",
     "questions": [
-      "let the agent draw an interactive chart in chat",
-      "update a chart the agent made earlier",
-      "E-VISUAL-EXTERNAL-URL can't load a script",
-      "html too large for the inline widget",
-      "why can't the visual use 100vh",
-      "agent made a calculator in the conversation how",
-      "E-VISUAL-REPLACES error"
+      "how can my agent show me a chart in the chat",
+      "agent drew an interactive diagram, how does that work",
+      "max size of html an agent can render inline",
+      "can the agent update a chart it already showed me",
+      "visual too large error",
+      "why can't the agent's chart load images from a url",
+      "agent html widget rejected full document",
+      "can i use vh units in an agent-made chart"
     ]
   },
   "host-and-client-settings": {
@@ -495,14 +496,14 @@
   "plan": {
     "hash": "7efbaaaabe92640d",
     "questions": [
-      "how does an agent kick off a multi-agent project",
-      "add or cancel tasks in an orchestration graph",
-      "E-TASK-ID invalid task id",
-      "E-NAVIGATOR-GRAPH when starting",
-      "lead it myself instead of a navigator",
-      "share a limited resource like the simulator between tasks",
-      "edit one field of a task without resending everything",
-      "make a task repeat until lint passes"
+      "how do I create a constellation with the MCP?",
+      "add and cancel several tasks in one call",
+      "which fields define a task and its dependencies?",
+      "how do I clear a field when editing a task?",
+      "why does my task id fail validation",
+      "share a limited resource between workers",
+      "plan start says E-NAVIGATOR-GRAPH",
+      "lead the constellation myself instead of a navigator"
     ]
   },
   "dispatch": {
