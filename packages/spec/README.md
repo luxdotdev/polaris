@@ -208,6 +208,12 @@ Findings 1–3 are fixed on `fix/verification-findings`, finding 4 on `m2/protoc
 
 ## Constellations v1 (C1-P, ENG-236/ENG-243/ENG-244)
 
+The `constellation_fx_startup` scenarios cover the Lead mode check at placement
+and at a local Worker's first Turn. A remote Worker starts from its committed
+assignment. Its dispatched mode, like a running Worker's mode, survives a
+subsequent Lead mode change. The ACP integration and Client relay tests cover
+the runtime placement and refusal paths.
+
 `constellations.qnt` is the reference model for the Constellation contract in
 `packages/protocol/src/constellation/` and ADRs 0004/0011. It runs alongside the
 existing store/session spec. `constellations_test.qnt` contains 197 runs: command/race

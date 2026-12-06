@@ -154,7 +154,13 @@ Measured on 2026.12.01-2cce722 with a real `initialize`, `session/new` and Turns
 
 fx 0.0.18 runs one active Agent Session per ACP process. The driver starts it with `--permission-mode` and, when selected, `--model`. Supervised selects `ask`, auto selects `auto`, and full access selects `full-access`. Auto-edits and plan are refused. A mode or Model change reopens the saved cursor in a fresh process. Model listing reads the current provider's `model` option. Provider selection stays in fx.
 
-Only ask mode forwards permissions to Polaris. Polaris matches the exact MCP server and tool from the preceding `session/update` for that call. It pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. Without that update's structured identity, each request goes to the user for approval, including repeats. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. Constellation worker verification is tracked in ENG-1253.
+Only ask mode forwards permissions to Polaris. Polaris matches the exact MCP server and tool from the preceding `session/update` for that call. It pre-approves `visualize`, `verdict` and `polaris_desktop` calls on its injected servers. Without that update's structured identity, each request goes to the user for approval, including repeats. In auto, fx reviews tool calls itself and may hold a call without asking Polaris. fx can run as a Constellation Worker under supervised, auto, full access, or a planning Lead (the Worker starts supervised). A held Claim that leaves the Worker idle follows the existing nudge and Stopped notification path. Lead and Navigator support are tracked in ENG-1264.
+
+An Auto Edits Lead cannot dispatch fx Workers. Polaris rechecks the Lead's mode
+when the owner commits a placement and when a local Worker commits its first
+Turn. A remote fx Worker whose placement was committed before the Lead switched
+to Auto Edits starts from its mirrored assignment in its dispatched mode.
+Running Workers keep their dispatched mode.
 
 fx sends tool summaries without ACP diffs or locations. Polaris captures Git checkpoints before and after the Turn, which provide its diff and Review range. Terminal handoff resumes the closed session with `fx --resume <session id>`. Plan Limits and Polaris steering are unavailable.
 

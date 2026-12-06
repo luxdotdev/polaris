@@ -4,6 +4,8 @@ import { join } from "node:path";
 import {
   Attempt,
   AttemptId,
+  ConstellationTransferError,
+  RemotePlacementRequest,
   DomainEvent,
   ReviewAction,
   PlanOperation,
@@ -30,7 +32,7 @@ import {
 } from "effect";
 import { fakeHost, connectFake, testIdentity } from "./fakeHost.testing.ts";
 import { makeRepo, removeTempDir, write, commitAll } from "../../git/testing.ts";
-import { resolveCommit } from "../../git/git.ts";
+import { gitText, resolveCommit } from "../../git/git.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
 import { C, CID, report, task } from "../../engine/constellation.testing.ts";
 import {
@@ -663,6 +665,71 @@ test("automatic relay delivers another Session while one worker RPC waits for it
           expect(
             (yield* owner.deliveries.watch.pipe(Stream.take(1), Stream.runCollect))[0]
           ).toEqual([]);
+        })
+      )
+    );
+  } finally {
+    removeTempDir(paths.owner);
+    removeTempDir(paths.worker);
+    removeTempDir(repo);
+  }
+}, 15_000);
+
+test("the Client relay returns a permanent Worker Host placement refusal with its repair", async () => {
+  const paths = roots();
+  const repo = await makeRepo();
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const message = "fx has no edits-only mode.";
+          const fix = "Set the Lead to supervised, auto or full access to dispatch fx workers.";
+          const owner = yield* fakeHost(paths.owner);
+
+          const worker = yield* fakeHost(paths.worker, {
+            workers: {
+              ...workerHooks(),
+              prepare: () =>
+                Effect.fail(
+                  new ConstellationTransferError({
+                    code: "E-HARNESS-PERMISSIONS",
+                    message,
+                    fix,
+                    retryable: false,
+                  })
+                ),
+            },
+          });
+
+          yield* seed(owner, repo);
+          yield* startClient(paths, yield* Effect.scope);
+          const baseHead = yield* Effect.promise(() => gitText(repo, ["rev-parse", "HEAD"]));
+
+          const error = yield* owner.placements
+            .request(
+              RemotePlacementRequest.make({
+                id: "refused-fx",
+                graph: yield* graphOf(owner),
+                task: task(),
+                worker: WorkerPlacement.cases.New.make({
+                  hostId: worker.host.hostId,
+                  selection: { harness: "fx" },
+                }),
+                sessionId: null,
+                previous: null,
+                baseHead,
+                leadPermissionMode: "auto-edits",
+              })
+            )
+            .pipe(Effect.flip, Effect.timeout("8 seconds"));
+
+          expect(error).toMatchObject({
+            code: "E-HARNESS-PERMISSIONS",
+            message,
+            fix,
+            retryable: false,
+          });
         })
       )
     );

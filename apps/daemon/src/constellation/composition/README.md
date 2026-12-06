@@ -68,9 +68,16 @@ replays facts after owner reconnect or a new Attempt, and retries failed sends
 on existing event-driven relay wakes. There is no connection polling or idle
 Constellation timer. Unknown Hosts remain unobserved rather than inferred stale.
 
-Worker preparation, Plan start, and Lead handover refuse a Harness
-without Constellation support with `E-HARNESS`. Its standalone sessions still
-receive the shared Polaris tools.
+Worker preparation requires Worker support. Plan start (including Navigator
+starts) and Lead handover require Lead support. fx supports the Worker role.
+Local dispatch and remote placement refuse fx under an Auto Edits Lead before
+preparing a Session, including when reusing a supervised fx Session.
+The owner checks the current Lead mode again when committing a placement.
+A local fx Worker rechecks the mode in its first-Turn commit. A remote Worker
+starts from its mirrored assignment in the mode recorded at dispatch, even if
+the Lead switched to Auto Edits after the owner committed the placement.
+Running Workers keep their dispatched mode.
+Standalone fx Sessions receive the shared Polaris tools.
 
 Worker preparation validates inherited Claude `auto` permissions against the
 running binary's model metadata before registering a new Session or committing

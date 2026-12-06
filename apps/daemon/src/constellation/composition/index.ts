@@ -172,8 +172,11 @@ const remoteWorkers = Layer.unwrap(
           Effect.mapError(
             (error) =>
               new ConstellationTransferError({
-                code: "E-SESSION",
+                code:
+                  error.findings.find((finding) => finding.code === "E-HARNESS-PERMISSIONS")
+                    ?.code ?? "E-SESSION",
                 message: error.findings.map((f) => f.message).join("; "),
+                fix: error.findings.map((f) => f.fix).join(" "),
                 retryable: false,
               })
           )

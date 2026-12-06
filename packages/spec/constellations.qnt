@@ -1639,3 +1639,27 @@ module constellation_delivery_relay {
   val witnessReconnectAck = relay.reconnectedDuringApply and relay.acknowledged
   val witnessRetry = relay.attempts == 2
 }
+
+module constellation_fx_startup {
+  type State = { lead: str, prepared: str, placed: str, started: str }
+  var s: State
+
+  pure def workerMode(lead: str): str = if (lead == "plan") "supervised" else lead
+  pure def fxAllowed(lead: str): bool = lead != "auto-edits"
+
+  action init = s' = { lead: "auto", prepared: "", placed: "", started: "" }
+  action setLead(mode: str): bool = s' = { ...s, lead: mode }
+  action prepare = s' = if (fxAllowed(s.lead)) { ...s, prepared: workerMode(s.lead) } else s
+  action place = s' = if (fxAllowed(s.lead)) { ...s, placed: s.prepared } else s
+  action admitLocal = s' = if (fxAllowed(s.lead)) { ...s, started: s.placed } else s
+  action startRemote = s' = { ...s, started: s.placed }
+
+  run stalePlacementRefusedTest = init.then(prepare).then(setLead("auto-edits")).then(place)
+    .expect(s.prepared == "auto" and s.placed == "")
+  run queuedFirstTurnRefusedTest = init.then(prepare).then(place).then(setLead("auto-edits")).then(admitLocal)
+    .expect(s.placed == "auto" and s.started == "")
+  run committedRemotePlacementKeepsModeTest = init.then(prepare).then(place).then(setLead("auto-edits")).then(startRemote)
+    .expect(s.started == "auto" and s.lead == "auto-edits")
+  run runningWorkerKeepsModeTest = init.then(prepare).then(place).then(admitLocal).then(setLead("auto-edits"))
+    .expect(s.started == "auto" and s.lead == "auto-edits")
+}

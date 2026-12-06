@@ -17,14 +17,16 @@ export const finding = (code: string, message: string, fix: string) =>
 
 export const constellationRoleFinding = (
   harness: HarnessKind,
+  role: "Lead" | "Worker",
   capabilities = driverCapabilities(harness)
 ) =>
-  capabilities.constellations === true
+  capabilities.constellations === true ||
+  (role === "Worker" && capabilities.constellationWorker === true)
     ? null
     : finding(
         "E-HARNESS",
-        `${harness} does not support Constellation roles`,
-        "Choose Codex, Claude Code, or another Harness that supports Constellations, then retry."
+        `${harness} does not support the Constellation ${role} role`,
+        `Choose Codex, Claude Code, or another Harness that supports the ${role} role, then retry.`
       );
 
 export class GraphDecision {

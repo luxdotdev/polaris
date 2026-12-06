@@ -11,7 +11,7 @@ What each Harness gets, as of ENG-1252 (Polaris 0.14.0). Declared capabilities l
 | Driven over | Agent SDK | app-server | `/api` (2.4.3+) | ACP, `agy acp` | ACP, `cursor-agent acp` | ACP | ACP, `fx acp` |
 | Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | one stdio `polaris mcp-gateway` (search, describe, call; ENG-1065) | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` |
 | `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | search, describe; a call whose targets all are | yes | no | yes in ask mode |
-| Constellation worker | yes | yes | yes | yes | yes | yes | no (ENG-1253) |
+| Constellation worker | yes | yes | yes | yes | yes | yes | yes, except under an Auto Edits Lead |
 | Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all | supervised, auto, full access |
 | Reviewer (read-only) | yes | yes | refused | refused | refused | refused | refused |
 | Steer | yes | yes | yes | no | no | no | no |

@@ -1,4 +1,5 @@
 import type { Attempt, Constellation, Task, TaskDefinition, TaskPatch } from "@polaris/protocol";
+import { Struct } from "effect";
 
 export const taskData = (task: TaskDefinition) => ({
   id: task.id,
@@ -49,6 +50,7 @@ export const attemptData = (attempt: Attempt) => ({
   by: attempt.by,
   sessionId: attempt.sessionId,
   hostId: attempt.hostId,
+  ...Struct.pick(attempt, ["workerHarness"]),
   worktree: attempt.worktree,
   branch: attempt.branch,
   base: attempt.base,

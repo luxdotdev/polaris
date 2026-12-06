@@ -133,15 +133,18 @@ export const attachmentProvider = Layer.effectDiscard(
           if (graph.hostId !== owner || graph.state === "archived" || graph.state === "completed")
             continue;
 
-          bindings.push(...steeringBindings(graph, sessionId));
+          if (roles !== "worker") {
+            bindings.push(
+              ...steeringBindings(graph, sessionId),
+              ...inspectorBindings(graph, sessionId)
+            );
+          }
 
           const attempt = graph.attempts.findLast(
             (a) =>
               a.sessionId === sessionId &&
               (a.state === "working" || a.state === "blocked" || a.state === "review")
           );
-
-          bindings.push(...inspectorBindings(graph, sessionId));
 
           if (attempt !== undefined) {
             worker = attempt;
@@ -176,7 +179,8 @@ export const attachmentProvider = Layer.effectDiscard(
           );
         }
 
-        if (bindings.length === 0) bindings.push(...plainBinding(model, sessionId));
+        if (bindings.length === 0)
+          bindings.push(...plainBinding(model, sessionId, roles === "worker"));
 
         return {
           constellations: yield* attach(bindings),

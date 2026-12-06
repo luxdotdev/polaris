@@ -110,7 +110,17 @@ export const prepareRemotePlacement = Effect.fnUntraced(function* (
     }),
   });
 
-  const attempt = yield* worker.client["constellation.worker.prepare"]({ request, prepared });
+  const attempt = yield* worker.client["constellation.worker.prepare"]({ request, prepared }).pipe(
+    Effect.tapError((error) =>
+      Predicate.isTagged(error, "ConstellationTransferError") && !error.retryable
+        ? owner.client["constellation.placement.resolve"]({
+            id: request.id,
+            response: RemotePlacementResponse.cases.Failed.make({ error }),
+          })
+        : Effect.void
+    )
+  );
+
   yield* owner.client["constellation.placement.resolve"]({
     id: request.id,
     response: RemotePlacementResponse.cases.Prepared.make({ attempt }),

@@ -85,14 +85,12 @@ const fixFor = (input: PlacementInput, code: string) =>
     ? `Read status for ${input.task.id}. If it has no running Attempt, dispatch it again with a new requestId (or none); reuse a requestId only to retry identical input.`
     : "Reconnect the Desktop App, verify the placement and retry with the same command ID.";
 
-const fail = (input: PlacementInput, code: string, message: string) =>
-  refusal(input.model.constellations.get(input.graph.id), [
-    finding(code, message, fixFor(input, code)),
-  ]);
+const fail = (input: PlacementInput, code: string, message: string, fix = fixFor(input, code)) =>
+  refusal(input.model.constellations.get(input.graph.id), [finding(code, message, fix)]);
 
 const transferFailure =
   (input: PlacementInput) => (error: import("@polaris/protocol").ConstellationTransferError) =>
-    fail(input, error.code, error.message);
+    fail(input, error.code, error.message, error.fix ?? undefined);
 
 const remotePlacement = (
   input: PlacementInput
