@@ -1,8 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApprovalDecision, Command, SessionId, SessionPlacement, TurnId } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Option, Schema, Scope } from "effect";
+import {
+  ApprovalDecision,
+  Command,
+  DomainEvent,
+  SessionId,
+  SessionPlacement,
+  TurnId,
+} from "@polaris/protocol";
+import { Deferred, Effect, Exit, Option, Schema, Scope, Stream } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -14,6 +21,7 @@ import {
   waitFor,
   waitUntil,
 } from "../../engine/testing.ts";
+import { LiveItem } from "../../store/EventStore.ts";
 import type { HarnessDriver } from "../HarnessDriver.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
@@ -415,12 +423,19 @@ const startEngineSession = Effect.fnUntraced(function* (
   );
 });
 
-const onEngine = (driver: HarnessDriver) =>
+const onEngine = (
+  driver: HarnessDriver,
+  settings: Pick<
+    Parameters<typeof engineLayer>[0],
+    "idleTimeout" | "interruptGrace" | "wrapStore"
+  > = {}
+) =>
   Effect.provide(
     engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
       drivers: [{ ...makeFakeDriver(driver.kind), driver }],
+      ...settings,
     })
   );
 
@@ -435,14 +450,18 @@ const sendAfterModeChange = Effect.gen(function* () {
   );
 });
 
-test.each(["resume succeeds", "resume fails"] as const)(
-  "a committed Stop during resume cancels delivery before the agent gets a prompt (%s)",
-  async (outcome) => {
+const interruptGrace = 700;
+
+test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] as const)(
+  "a committed Stop settles a pending ACP reconnect without sending the prompt (%s)",
+  async (path) => {
     const resumeGate = join(tempDir(), "resume");
+    const dormant = path !== "settings replacement";
+    const refusal = path === "Dormant resume refusal";
 
     const agent = await start({
       resumeGate,
-      resumeError: outcome === "resume fails",
+      resumeError: refusal,
       initialize: {
         protocolVersion: 1,
         agentCapabilities: { sessionCapabilities: { resume: {} } },
@@ -453,29 +472,66 @@ test.each(["resume succeeds", "resume fails"] as const)(
       Effect.gen(function* () {
         yield* startEngineSession(agent.driver, sessionId);
         yield* waitFor((m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "completed");
-        yield* sendAfterModeChange;
+
+        if (dormant) {
+          yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+          yield* dispatch(
+            Command.cases.SendTurn.make({ sessionId, prompt: "resume", attachments: [] })
+          );
+        } else {
+          yield* sendAfterModeChange;
+        }
+
         yield* waitUntil(
           () => agent.methods().includes("session/resume"),
           2000,
           "resume is waiting"
         );
         yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
-        expect(
-          (yield* waitFor(
-            (m) => m.sessions.get(sessionId)?.turns.at(-1)?.interruptRequestedAt != null
-          )).sessions
-            .get(sessionId)
-            ?.turns.at(-1)?.status
-        ).toBe("working");
-        yield* Effect.sync(() => writeFileSync(resumeGate, ""));
+
+        if (refusal) yield* Effect.sync(() => writeFileSync(resumeGate, ""));
 
         const model = yield* waitFor(
-          (m) => m.sessions.get(sessionId)?.turns.at(-1)?.status !== "working"
+          (m) => m.sessions.get(sessionId)?.turns.at(-1)?.endedAt != null,
+          interruptGrace
         );
 
-        expect(model.sessions.get(sessionId)?.turns.at(-1)?.status).toBe("interrupted");
+        const record = model.sessions.get(sessionId);
+        const stopped = record?.turns.at(-1);
+
+        expect(stopped?.status).toBe("interrupted");
+        expect(stopped?.interruptRequestedAt).not.toBeNull();
+        expect(
+          Date.parse(stopped!.endedAt!) - Date.parse(stopped!.interruptRequestedAt!)
+        ).toBeLessThan(interruptGrace);
+        expect(record?.session.state).toBe("dormant");
         expect(agent.methods().filter((m) => m === "session/prompt")).toHaveLength(1);
-      }).pipe(onEngine(agent.driver))
+        expect(agent.processes().map(({ pid }) => alive(pid))).toEqual([false, false]);
+      }).pipe(
+        onEngine(agent.driver, {
+          idleTimeout: dormant ? "30 millis" : "30 minutes",
+          interruptGrace,
+          // In the error case, hold the notification so the refusal wins the race with the feed.
+          wrapStore: (store) =>
+            refusal
+              ? {
+                  ...store,
+                  subscribe: (options) =>
+                    store
+                      .subscribe(options)
+                      .pipe(
+                        Effect.map(
+                          Stream.filter(
+                            (item) =>
+                              !LiveItem.$is("Event")(item) ||
+                              !DomainEvent.guards.InterruptRequested(item.envelope.event)
+                          )
+                        )
+                      ),
+                }
+              : store,
+        })
+      )
     );
   }
 );

@@ -30,6 +30,7 @@ import {
   HarnessEvent,
   type HarnessSession,
   type OpenOptions,
+  type TurnDelivery,
   type TurnInput,
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
@@ -425,10 +426,52 @@ export const openSession = (
         );
       });
 
-    let agent = yield* connect({ permissionMode, model: options.model }, options.resumeCursor);
+    const reconnect = <A>(
+      work: Effect.Effect<A, HarnessError>,
+      delivery: TurnDelivery | undefined
+    ) => {
+      if (delivery === undefined) return work;
+
+      const stopped = new HarnessError({
+        harness: harness.kind,
+        message: "Stopped while reconnecting the Harness",
+        reconnectStopped: true,
+      });
+
+      return Effect.raceFirst(work, Effect.andThen(delivery.awaitStop, stopped)).pipe(
+        Effect.catch((error) =>
+          Effect.flatMap(delivery.stopRequested, (requested) =>
+            Effect.fail(requested ? stopped : error)
+          )
+        )
+      );
+    };
+
+    let agent = yield* reconnect(
+      connect({ permissionMode, model: options.model }, options.resumeCursor),
+      modeOnArgv && options.resumeCursor !== null ? options.delivery : undefined
+    );
+
     emit(HarnessEvent.CursorAssigned({ cursor: agent.sessionId }));
 
-    const restartForSettings = (model: string | null, canDeliver: Effect.Effect<boolean>) =>
+    const replaceAgent = (settings: SessionSettings) =>
+      Effect.gen(function* () {
+        const previous = agent;
+        yield* Scope.close(previous.scope, Exit.void);
+        yield* previous.conn.awaitExit.pipe(
+          Effect.timeout("2 seconds"),
+          Effect.mapError(() => fail(`${name} did not stop before restarting the session`))
+        );
+
+        return yield* connect(settings, previous.sessionId).pipe(
+          Effect.timeout("30 seconds"),
+          Effect.catchTag("TimeoutError", () =>
+            Effect.fail(fail(`${name} did not reopen the session`))
+          )
+        );
+      });
+
+    const restartForSettings = (model: string | null, delivery: TurnDelivery | undefined) =>
       Effect.gen(function* () {
         const settings = { permissionMode: requestedMode, model };
 
@@ -440,34 +483,24 @@ export const openSession = (
 
         yield* validateModel(model);
 
-        // Exited reports a failed replacement. A second failure could end a subsequent Retry.
-        yield* Effect.ignore(replaceAgent(settings, canDeliver));
-      });
+        const replacement = yield* reconnect(replaceAgent(settings), delivery).pipe(
+          Effect.onError((cause) =>
+            Effect.sync(() => {
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
 
-    const replaceAgent = (settings: SessionSettings, canDeliver: Effect.Effect<boolean>) =>
-      Effect.gen(function* () {
-        const previous = agent;
-        yield* Scope.close(previous.scope, Exit.void);
-        yield* previous.conn.awaitExit.pipe(
-          Effect.timeout("2 seconds"),
-          Effect.mapError(() => fail(`${name} did not stop before restarting the session`))
-        );
-        agent = yield* connect(settings, previous.sessionId).pipe(
-          Effect.timeout("30 seconds"),
-          Effect.catchTag("TimeoutError", () =>
-            Effect.fail(fail(`${name} did not reopen the session`))
+              if (!error?.reconnectStopped) finish(Cause.prettyErrors(cause)[0]?.message ?? null);
+            })
+          ),
+          // Exited reports other failures once. The Engine's Stop reactor settles cancellation.
+          Effect.catch((error) =>
+            error.reconnectStopped ? Effect.fail(error) : Effect.succeed(null)
           )
         );
+
+        if (replacement === null) return;
+        agent = replacement;
         permissionMode = settings.permissionMode;
-      }).pipe(
-        Effect.onError((cause) =>
-          Effect.flatMap(canDeliver, (ready) =>
-            Effect.sync(() =>
-              finish(ready ? (Cause.prettyErrors(cause)[0]?.message ?? null) : null)
-            )
-          )
-        )
-      );
+      });
 
     // --- Settings ----------------------------------------------------------
     const setConfig = (change: { readonly configId: string; readonly value: string } | null) =>
@@ -585,7 +618,7 @@ export const openSession = (
           );
       });
 
-    const sendTurn = (input: TurnInput, canDeliver?: Effect.Effect<boolean>) =>
+    const sendTurn = (input: TurnInput, delivery?: TurnDelivery) =>
       turnLock.withPermit(
         Effect.gen(function* () {
           if (finished) return yield* fail(`${name} is no longer running`);
@@ -593,7 +626,8 @@ export const openSession = (
           if (activeTurn !== null)
             return yield* fail("A Turn is already in progress; interrupt it first");
 
-          const delivery = (modeOnArgv ? canDeliver : undefined) ?? Effect.succeed(true);
+          const canDeliver =
+            (modeOnArgv ? delivery?.canDeliver : undefined) ?? Effect.succeed(true);
 
           if (modeOnArgv) yield* restartForSettings(input.model, delivery);
 
@@ -608,7 +642,7 @@ export const openSession = (
           activeTurn = input.turnId;
 
           // Check for a committed Stop and write the prompt before reacting to session/cancel.
-          yield* Effect.forkIn(runPrompt(input, blocks, delivery), scope, {
+          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver), scope, {
             startImmediately: true,
           });
         })

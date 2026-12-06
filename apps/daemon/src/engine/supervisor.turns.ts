@@ -1,11 +1,51 @@
 import { DomainEvent, type SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
+import type { TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
-import { LiveItem } from "../store/EventStore.ts";
+import { type EventStore, LiveItem } from "../store/EventStore.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import type { EngineRuntime, SignalResult } from "./runtime.ts";
 import type { TurnToRun } from "./supervisor.ts";
+
+export const turnDelivery = (
+  store: EventStore["Service"],
+  sessionId: SessionId,
+  turnId: TurnId
+): TurnDelivery => {
+  const current = Effect.map(store.model, (model) =>
+    model.sessions.get(sessionId)?.turns.find((turn) => turn.id === turnId)
+  );
+
+  const stopRequested = Effect.map(
+    current,
+    (turn) => turn?.status === "working" && turn.interruptRequestedAt != null
+  );
+
+  return {
+    canDeliver: Effect.map(
+      current,
+      (turn) => turn?.status === "working" && turn.interruptRequestedAt == null
+    ),
+    stopRequested,
+    awaitStop: Effect.scoped(
+      Effect.gen(function* () {
+        const interrupts = yield* store.subscribe({
+          sessionId,
+          filter: (item) =>
+            LiveItem.$is("Event")(item) &&
+            DomainEvent.guards.InterruptRequested(item.envelope.event) &&
+            item.envelope.event.turnId === turnId,
+        });
+
+        // Subscribe before checking the projection so a committed Stop can't fall between them.
+        if (yield* stopRequested) return;
+
+        if (Option.isNone(yield* Stream.runHead(interrupts))) yield* Effect.never;
+      })
+    ),
+  };
+};
 
 /** The queued Turn a `harness.turnEnded` signal started, as the supervisor runs it; null without one. */
 export const queuedTurnToRun = (sessionId: SessionId, ended: SignalResult): TurnToRun | null => {

@@ -16,9 +16,9 @@ import {
   type TurnId,
   Worktree,
 } from "@polaris/protocol";
-import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
-import { type HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
+import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import { ApprovalPolicy, type ServiceError } from "../services.ts";
 import {
   ConstellationHarness,
@@ -44,7 +44,12 @@ import {
   type Progress,
   type SignalResult,
 } from "./runtime.ts";
-import { deferredUserTurns, queuedTurnToRun, refuseUserTurn } from "./supervisor.turns.ts";
+import {
+  deferredUserTurns,
+  queuedTurnToRun,
+  refuseUserTurn,
+  turnDelivery,
+} from "./supervisor.turns.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
@@ -124,7 +129,7 @@ const make = (
       return true;
     });
 
-  const openHarness = (sessionId: SessionId) =>
+  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery) =>
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
@@ -163,6 +168,7 @@ const make = (
           effort: record.session.effort,
           serviceTier: record.session.serviceTier,
           resumeCursor: record.session.harnessCursor,
+          delivery,
           readOnly,
         })
         .pipe(
@@ -571,8 +577,10 @@ const make = (
               ? basePrompt
               : `${basePrompt}\n\n${coAuthors.coAuthorNote(trailers)}`;
 
+          const delivery = turnDelivery(store, sessionId, turnId);
+
           const entry = yield* timedStart(
-            openHarness(sessionId),
+            openHarness(sessionId, delivery),
             session?.harness ?? "harness",
             rt.config.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
             shortHostName(),
@@ -604,25 +612,22 @@ const make = (
                 })
               )
             );
-          yield* entry.session.sendTurn(
-            turnInput,
-            Effect.map(store.model, (latest) => {
-              const current = latest.sessions.get(sessionId)?.turns.find((t) => t.id === turnId);
-
-              return current?.status === "working" && current.interruptRequestedAt == null;
-            })
-          );
+          yield* entry.session.sendTurn(turnInput, delivery);
 
           return true;
         })
       ).pipe(
-        Effect.catch((error) =>
-          input.steerExisting === true
+        Effect.catch((error) => {
+          // Let the committed Stop's reactor settle the Turn with no Harness left to ask.
+          if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped)
+            return rt.stopHarness(input.sessionId).pipe(Effect.as(true));
+
+          return input.steerExisting === true
             ? (refusalReported ? Effect.void : refuseUserTurn(rt, input, error.message)).pipe(
                 Effect.as(true)
               )
-            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true))
-        )
+            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true));
+        })
       );
     });
 
