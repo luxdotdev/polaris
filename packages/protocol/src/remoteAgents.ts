@@ -363,6 +363,18 @@ export const SessionToolInput = Schema.Struct({
 
 export type SessionToolInput = typeof SessionToolInput.Type;
 
+/**
+ * @deprecated The `session` input before `delegate` took `{session, prompt}`: `reply` sends a
+ * Turn first. A Host still takes it from gateways that predate `REMOTE_MORE_WORK` (ENG-1241).
+ */
+export const LegacySessionReplyInput = Schema.Struct({
+  ...SessionToolInput.fields,
+  reply: Prompt,
+  requestId: Schema.optionalKey(RemoteRequestId),
+});
+
+export type LegacySessionReplyInput = typeof LegacySessionReplyInput.Type;
+
 /** What `tools/list` says of each tool; a gateway serves these without asking a Host. */
 export const REMOTE_CATALOG = {
   hosts: {
@@ -445,12 +457,20 @@ export class RemoteToolResult extends Schema.Class<RemoteToolResult>("RemoteTool
   pending: Schema.Boolean,
 }) {}
 
+/**
+ * A Host's `capabilities` entry: `delegate` takes `{session, prompt}`. A gateway sends a Host
+ * without it the legacy `session {session, reply}` instead (apps/gateway/README.md).
+ */
+export const REMOTE_MORE_WORK = "delegate-session";
+
 /** What `hosts` shows of one Host that answered. */
 export class RemoteHostSummary extends Schema.Class<RemoteHostSummary>("RemoteHostSummary")({
   /** The Daemon's release, e.g. `0.9.2`. */
   version: Schema.String,
   /** The tools this Host serves, so a gateway can name an outdated Host before calling. */
   tools: Schema.Array(Schema.String),
+  /** Contract changes within a tool this Host takes, e.g. `REMOTE_MORE_WORK`; absent before them. */
+  capabilities: Schema.optionalKey(Schema.Array(Schema.String)),
   grant: RemoteAgentGrant,
   /** Visible Workspaces by name, most recently used first. */
   workspaces: Schema.Array(Schema.Struct({ name: Schema.String })).check(

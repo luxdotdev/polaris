@@ -3,7 +3,12 @@
  * at once; `delegate` and `session` resolve `host` here (by the session they name, when it is
  * left out) and run on that Host unchanged.
  */
-import { DelegateInput, SessionToolInput, type RemoteHostSummary } from "@polaris/protocol";
+import {
+  DelegateInput,
+  REMOTE_MORE_WORK,
+  type RemoteHostSummary,
+  SessionToolInput,
+} from "@polaris/protocol";
 import { Result, Schema } from "effect";
 import type { HostLinkRow } from "../db/schema.ts";
 import type { RegistryStore } from "../registry/store.ts";
@@ -46,14 +51,35 @@ export interface ToolCall {
   readonly facts: CallFacts;
 }
 
+/** Unknown fields are refused, so nothing the catalog doesn't list reaches a Host. */
+const strict = { onExcessProperty: "error" } as const;
+
 const decodeDelegate = Schema.decodeUnknownResult(DelegateInput);
 
 const decodeSession = Schema.decodeUnknownResult(SessionToolInput);
 
+const encodeDelegate = Schema.encodeSync(DelegateInput);
+
+const encodeSession = Schema.encodeSync(SessionToolInput);
+
 /** `wait: Expected a value between 0 and 45`: the first issue, naming its field. */
-const inputFinding = (error: Schema.SchemaError) => {
+const inputFinding = (tool: string, error: Schema.SchemaError) => {
   const [first = "", ...rest] = error.message.split("\n");
   const field = /at \["([^"]+)"\]/.exec(rest.join("\n"))?.[1];
+
+  if (first === "Expected no excess property" && tool === "session" && field === "reply")
+    return finding(
+      "E-INPUT",
+      "reply: session reads only; reply is not an input",
+      'Send more work with delegate {session, prompt: "…"}.'
+    );
+
+  if (first === "Expected no excess property")
+    return finding(
+      "E-INPUT",
+      `${field ?? "input"}: not an input of ${tool}`,
+      "Leave it out; the tool's input schema lists every field."
+    );
 
   return finding(
     "E-INPUT",
@@ -61,6 +87,12 @@ const inputFinding = (error: Schema.SchemaError) => {
     "Correct that field and call again."
   );
 };
+
+/** A Host for a call, with its summary when finding it took one. */
+interface Target {
+  readonly row: HostLinkRow;
+  readonly summary: RemoteHostSummary | null;
+}
 
 const names = (rows: ReadonlyArray<HostLinkRow>) => rows.map((r) => r.name).join(", ");
 
@@ -99,6 +131,16 @@ const pickHost = (rows: ReadonlyArray<HostLinkRow>, host: string | undefined) =>
         `You have ${rows.length} hosts: ${names(rows)}`,
         "Pass host with one of those names."
       );
+};
+
+/**
+ * The legacy `session {session, reply}` a Host before `REMOTE_MORE_WORK` takes for more work.
+ * Deprecated: remove with the Hosts that need it (ENG-1241).
+ */
+const legacyReply = (input: DelegateInput & { readonly session: string }): Schema.Json => {
+  const { session, prompt: reply, requestId } = input;
+
+  return requestId === undefined ? { session, reply } : { session, reply, requestId };
 };
 
 /** `rpi did not answer (offline)`: why a Host's summary is missing from a search. */
@@ -145,7 +187,10 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
     const views = await summaries(call, rows);
     const having = views.filter((v) => v.answer.ok && lists(v.answer.value, session));
 
-    if (having.length === 1) return having[0]!.row;
+    const [only] = having;
+
+    if (only !== undefined && having.length === 1 && only.answer.ok)
+      return { row: only.row, summary: only.answer.value } satisfies Target;
 
     if (having.length > 1)
       return agent(
@@ -167,15 +212,27 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
   };
 
   /** The Host for a call that names a session: `host`, the only one, or whichever lists it. */
-  const hostFor = async (call: ToolCall, host: string | undefined, session: string) => {
+  const hostFor = async (
+    call: ToolCall,
+    host: string | undefined,
+    session: string
+  ): Promise<Target | Fixable> => {
     const rows = await store.list(call.personId);
 
-    return host === undefined && rows.length > 1
-      ? findSession(call, rows, session)
-      : pickHost(rows, host);
+    if (host === undefined && rows.length > 1) return findSession(call, rows, session);
+    const row = pickHost(rows, host);
+
+    return "hostId" in row ? { row, summary: null } : row;
   };
 
-  const forward = async (call: ToolCall, row: HostLinkRow, wait: number): Promise<ToolResult> => {
+  /** Runs `tool` on the Host with the decoded input, never the caller's raw arguments. */
+  const forward = async (
+    call: ToolCall,
+    row: HostLinkRow,
+    tool: string,
+    input: Schema.Json,
+    wait: number
+  ): Promise<ToolResult> => {
     call.facts.hostId = row.hostId;
 
     const deadline = Math.min(
@@ -183,35 +240,59 @@ export const remoteTools = (store: RegistryStore, calls: HostCalls) => {
       Date.now() + DIAL_BUDGET_MS + RPC_TIMEOUT_MS + wait * 1000
     );
 
-    const answer = await calls.call(call.token, row, call.name, call.args, deadline);
+    const answer = await calls.call(call.token, row, tool, input, deadline);
 
     return answer.ok ? fromHost(row.name, answer.value) : failed(answer);
   };
 
-  const delegate = async (call: ToolCall): Promise<ToolResult> => {
-    const decoded = decodeDelegate(call.args);
+  /** More work for a session: the new shape where the Host takes it, else the legacy reply. */
+  const moreWork = async (
+    call: ToolCall,
+    input: DelegateInput & { readonly session: string }
+  ): Promise<ToolResult> => {
+    const target = await hostFor(call, input.host, input.session);
 
-    if (Result.isFailure(decoded)) return failure([inputFinding(decoded.failure)]);
+    if (!("row" in target)) return failed(target);
+    const deadline = Math.min(call.deadline, Date.now() + SUMMARY_TIMEOUT_MS);
+
+    const summary =
+      target.summary === null
+        ? await calls.summary(call.token, target.row, deadline)
+        : ({ ok: true, value: target.summary } as const);
+
+    if (!summary.ok) return failed(summary);
+
+    if (summary.value.capabilities?.includes(REMOTE_MORE_WORK) === true)
+      return forward(call, target.row, "delegate", encodeDelegate(input), 0);
+
+    return forward(call, target.row, "session", legacyReply(input), 0);
+  };
+
+  const delegate = async (call: ToolCall): Promise<ToolResult> => {
+    const decoded = decodeDelegate(call.args, strict);
+
+    if (Result.isFailure(decoded)) return failure([inputFinding("delegate", decoded.failure)]);
     const input = decoded.success;
     call.facts.requestId = input.requestId !== undefined;
 
-    const row =
-      input.session === undefined
-        ? pickHost(await store.list(call.personId), input.host)
-        : await hostFor(call, input.host, input.session);
+    if (input.session !== undefined) return moreWork(call, { ...input, session: input.session });
+    const row = pickHost(await store.list(call.personId), input.host);
 
-    return "hostId" in row ? forward(call, row, 0) : failed(row);
+    return "hostId" in row ? forward(call, row, "delegate", encodeDelegate(input), 0) : failed(row);
   };
 
   const session = async (call: ToolCall): Promise<ToolResult> => {
-    const decoded = decodeSession(call.args);
+    const decoded = decodeSession(call.args, strict);
 
-    if (Result.isFailure(decoded)) return failure([inputFinding(decoded.failure)]);
+    if (Result.isFailure(decoded)) return failure([inputFinding("session", decoded.failure)]);
     const input = decoded.success;
-    call.facts.wait = input.wait ?? 0;
-    const row = await hostFor(call, input.host, input.session);
+    const wait = input.wait ?? 0;
+    call.facts.wait = wait;
+    const target = await hostFor(call, input.host, input.session);
 
-    return "hostId" in row ? forward(call, row, input.wait ?? 0) : failed(row);
+    return "row" in target
+      ? forward(call, target.row, "session", encodeSession(input), wait)
+      : failed(target);
   };
 
   /** Runs the named tool; an unknown name is a finding. */

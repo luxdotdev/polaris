@@ -5,6 +5,8 @@
  */
 import {
   DelegateInput,
+  LegacySessionReplyInput,
+  REMOTE_MORE_WORK,
   REMOTE_SUMMARY_MAX_MODELS,
   REMOTE_SUMMARY_MAX_SESSIONS,
   REMOTE_SUMMARY_MAX_WORKSPACES,
@@ -13,9 +15,10 @@ import {
   type RemoteToolResult,
   SessionToolInput,
 } from "@polaris/protocol";
-import { Effect, Match, Option, Result, Schema } from "effect";
+import { Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import { delegate } from "./delegate.ts";
+import { moreWork } from "./moreWork.ts";
 import { type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
 import { fail, outdated, USER_ONLY } from "./results.ts";
 import { sessionTool } from "./session.ts";
@@ -53,12 +56,7 @@ const decodeDelegate = Schema.decodeUnknownResult(DelegateInput);
 
 const decodeSession = Schema.decodeUnknownResult(SessionToolInput);
 
-/** `session` once took `reply`; that is now `delegate {session, prompt}`. */
-const replyMoved = (object: typeof Input.Type) =>
-  inputError(
-    "session reads only; reply is not an input",
-    `Send more work with delegate {session: ${JSON.stringify(object["session"] ?? "…")}, prompt: "…"}.`
-  );
+const decodeLegacyReply = Schema.decodeUnknownResult(LegacySessionReplyInput);
 
 const parsed = <T>(
   tool: string,
@@ -76,7 +74,6 @@ const parsed = <T>(
   if (identity !== undefined)
     return { error: inputError(`${identity} is not an input: the Host decides it`) } as const;
 
-  if (tool === "session" && "reply" in object) return { error: replyMoved(object) } as const;
   // The gateway resolved `host`; this Host ignores it.
   const { host: _host, ...rest } = object;
   const decoded = decode(rest, inputDecodeOptions);
@@ -89,6 +86,24 @@ const parsed = <T>(
 
   return { value: decoded.success } as const;
 };
+
+/**
+ * @deprecated `session {session, reply}` from a gateway that predates `REMOTE_MORE_WORK`: the
+ * Turn goes through `delegate`'s more work, then the session is read as before (ENG-1241).
+ */
+const legacyReply = (ports: RemotePorts, caller: RemoteCaller, input: typeof Schema.Json.Type) =>
+  Effect.gen(function* () {
+    const decoded = parsed("session", decodeLegacyReply, input);
+
+    if ("error" in decoded) return decoded.error;
+    const { reply, wait: _wait, file: _file, ...turn } = decoded.value;
+    const sent = yield* moreWork(ports, caller, { ...turn, prompt: reply }, input);
+
+    if (sent.isError) return sent;
+    const { reply: _reply, requestId: _requestId, ...read } = decoded.value;
+
+    return yield* sessionTool(ports, caller, read);
+  });
 
 /** Runs one Remote catalog tool as `caller`. An unknown tool or a bad input is a result, never a failure. */
 export const remoteCall = (
@@ -118,6 +133,7 @@ export const remoteCall = (
           : delegate(ports, caller, decoded.value, input);
       }),
       Match.when("session", () => {
+        if (Predicate.hasProperty(input, "reply")) return legacyReply(ports, caller, input);
         const decoded = parsed("session", decodeSession, input);
 
         return "error" in decoded
@@ -172,6 +188,7 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
   return new RemoteHostSummary({
     version: ports.version,
     tools: [...REMOTE_TOOLS],
+    capabilities: [REMOTE_MORE_WORK],
     grant: caller.config.grant,
     workspaces: workspaces
       .slice(0, REMOTE_SUMMARY_MAX_WORKSPACES)

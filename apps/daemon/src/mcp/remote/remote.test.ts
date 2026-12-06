@@ -8,6 +8,7 @@ import {
   Actor,
   Command,
   PersonId,
+  REMOTE_MORE_WORK,
   RemoteAgentIdentity,
   type RemoteAgentGrant,
   type RemoteToolResult,
@@ -253,24 +254,36 @@ test("delegate sends more work to a session the agent started, and never to one 
   );
 });
 
-test("session reads only: a reply is refused with the delegate call that sends it, and nothing is sent", async () => {
+test("a legacy session {reply} from an older gateway still sends the Turn, as delegate would", async () => {
   await run(({ call, ports }) =>
     Effect.gen(function* () {
       const started = yield* call("delegate", delegated);
       const name = started.session!.name;
       yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
-      const turns = [...(yield* ports.store.model).sessions.values()][0]!.session.turnCount;
 
-      const refused = yield* call("session", { session: name, reply: "Do more" });
+      // As a gateway before REMOTE_MORE_WORK forwards it: the agent's arguments, unchanged.
+      const legacy = {
+        host: "studio",
+        session: name,
+        reply: "Add a test",
+        wait: 5,
+        requestId: "q1",
+      };
 
-      expect(refused.findings).toEqual([
-        {
-          code: "E-INPUT",
-          message: "session reads only; reply is not an input",
-          fix: `Send more work with delegate {session: "${name}", prompt: "…"}.`,
-        },
-      ]);
-      expect([...(yield* ports.store.model).sessions.values()][0]!.session.turnCount).toBe(turns);
+      const read = yield* call("session", legacy);
+
+      expect(read.isError).toBe(false);
+      expect(read.text).toContain("re: Add a test");
+
+      // The same requestId sends nothing more.
+      yield* call("session", legacy);
+      const session = [...(yield* ports.store.model).sessions.values()][0]!.session;
+
+      expect(session.turnCount).toBe(2);
+
+      const summary = yield* remoteSummary(ports, callerWith());
+
+      expect(summary.capabilities).toEqual([REMOTE_MORE_WORK]);
     })
   );
 });

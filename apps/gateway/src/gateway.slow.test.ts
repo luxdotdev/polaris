@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { postgresSuite } from "@polaris/accounts/src/testing/postgresTests.ts";
 import { type FakeHost, startFakeHost } from "./testing/host.ts";
-import { defaultHandlers, SESSION } from "./testing/hosts.ts";
+import { defaultHandlers, LEGACY_SUMMARY, SESSION } from "./testing/hosts.ts";
 import { type FakeIssuer, startFakeIssuer } from "./testing/issuer.ts";
 import { reserveGateway, type StartedGateway } from "./testing/gateway.ts";
 import { type FakeRelay, startFakeRelay } from "./testing/relay.ts";
@@ -297,6 +297,47 @@ test("a session named without host is found on the Host that lists it, and an of
       },
     ],
   });
+  await client.close();
+});
+
+test("mixed versions: more work reaches an older Host as its legacy reply, and session never carries one", async () => {
+  const ada = await person();
+  const old = await host({ ...defaultHandlers, summary: () => Effect.succeed(LEGACY_SUMMARY) });
+  const current = await host();
+  await gw.register(ada.registration, old, "old");
+  await gw.register(ada.registration, current, "current");
+  const client = await gw.client(ada.access);
+  const more = { session: SESSION.name, prompt: "Also add a test", requestId: "m1" };
+
+  const toOld = await client.callTool({ name: "delegate", arguments: { host: "old", ...more } });
+
+  const toCurrent = await client.callTool({
+    name: "delegate",
+    arguments: { host: "current", ...more },
+  });
+
+  expect([toOld.isError, toCurrent.isError]).toEqual([undefined, undefined]);
+  expect(
+    old.received.filter((r) => r.rpc === "remoteAgent.call").map((r) => [r.tool, r.input])
+  ).toEqual([["session", { session: SESSION.name, reply: "Also add a test", requestId: "m1" }]]);
+  expect(
+    current.received.filter((r) => r.rpc === "remoteAgent.call").map((r) => [r.tool, r.input])
+  ).toEqual([["delegate", { host: "current", ...more }]]);
+
+  // `session` is read-only: an old-style reply, or any field it doesn't list, is refused here.
+  for (const [extra, message] of [
+    [{ reply: "Do more" }, "reply: session reads only; reply is not an input"],
+    [{ prompt: "Do more" }, "prompt: not an input of session"],
+  ] as const) {
+    const refused = await client.callTool({
+      name: "session",
+      arguments: { host: "old", session: SESSION.name, ...extra },
+    });
+
+    expect(refused.structuredContent).toMatchObject({ findings: [{ code: "E-INPUT", message }] });
+  }
+
+  expect(old.received.filter((r) => r.rpc === "remoteAgent.call")).toHaveLength(1);
   await client.close();
 });
 

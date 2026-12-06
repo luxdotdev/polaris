@@ -68,8 +68,8 @@ The **resource identifier** is `{gateway}/mcp` (`GATEWAY_MCP_PATH`), e.g.
   `scopes_supported` lists only `agent`, the scope a token must hold.
 - **`initialize`** answers the server name `polaris`, the tools capability and these
   instructions: `Polaris runs coding agents on the user's own machines (hosts). Call hosts
-  first; delegate starts work on one; session follows it. Only the user can approve what a
-  session asks for.`
+  first; delegate hands work to one; session follows it and only reads. Only the user can
+  approve what a session asks for.`
 - **`tools/list`** is answered by the gateway alone from `REMOTE_CATALOG` and the input schemas
   below, so it works with every Host offline and is the same for every agent.
 - **Rate.** 60 calls a minute per Remote Agent (person and client), burst 20; over it,
@@ -270,8 +270,10 @@ Next: delegate {session: "a1b2c3d4", prompt: "…"} sends it more work.
 Dormant line has no `; more work wakes it`, and `Next:` is `Only the user can give it more work;
 or delegate a new session.`
 
-`session` with `reply` (its input before this contract) is `E-INPUT: session reads only; reply
-is not an input`, whose fix is the `delegate {session, prompt}` call that sends it.
+`session` with `reply` (its input before this contract) is refused by the gateway as
+`E-INPUT: reply: session reads only; reply is not an input`, with the fix `Send more work with
+delegate {session, prompt: "…"}.`, and nothing reaches the Host. See
+[Mixed versions](#mixed-versions) for what a Host still takes from older gateways.
 
 ### Errors
 
@@ -279,7 +281,7 @@ Every error is `{code, message, fix}`. Messages below are shown with example nam
 
 | Code | From | Message | Fix |
 |---|---|---|---|
-| `E-INPUT` | gateway, Host | The gateway: `wait: Expected a value between 0 and 45`. The Host: `Invalid input for delegate: prompt is missing; expected …` (each path, what it got, the shape expected; `describeInputError`) | The gateway: `Correct that field and call again.` The Host: each path's fix. |
+| `E-INPUT` | gateway, Host | The gateway: `wait: Expected a value between 0 and 45`, or a field the tool doesn't list: `prompt: not an input of session` (fix: `Leave it out; the tool's input schema lists every field.`). The Host: `Invalid input for delegate: prompt is missing; expected …` (each path, what it got, the shape expected; `describeInputError`) | The gateway: `Correct that field and call again.` The Host: each path's fix. |
 | `E-HOST-NEEDED` | gateway | `You have 2 hosts: studio, rpi` | `Pass host with one of those names.` |
 | `E-HOST-UNKNOWN` | gateway | `No host is called "studoi". Yours: studio, rpi` | `Pass one of those names, or call hosts.` |
 | `E-HOST-OFFLINE` | gateway | `studio is offline, or remote agents were turned off there` | `Nothing was sent and nothing is queued. Tell the user to wake it or open Polaris there, then call again.` |
@@ -367,15 +369,33 @@ exactly as the gateway received it (`token`, redacted in logs and traces).
 
 | RPC | Payload | Success | Error |
 |---|---|---|---|
-| `remoteAgent.summary` | `{token}` | `RemoteHostSummary`: version, tools, grant, Workspaces, Harnesses with Models, sessions | `RemoteAgentRefused` |
+| `remoteAgent.summary` | `{token}` | `RemoteHostSummary`: version, tools, capabilities, grant, Workspaces, Harnesses with Models, sessions | `RemoteAgentRefused` |
 | `remoteAgent.call` | `{token, tool, input}` | `RemoteToolResult`: `{text, isError, findings, session, pending}` | `RemoteAgentRefused` |
 
 `tool` is a string and `input` is JSON, parsed on the Host by the Remote binding with
 `DelegateInput` and `SessionToolInput`. An unknown tool or a bad input is a result with
 findings (`E-HOST-OUTDATED`, `E-INPUT`), so a newer gateway and an older Host still give the
-agent a fix. The gateway passes `input` whole; the Host ignores `host`. The agent's identity is
-**not** in the payload: the Host reads it from the token it verified, so a gateway can't name
-another agent.
+agent a fix. The gateway decodes the agent's arguments strictly (a field the tool doesn't list
+is `E-INPUT`) and sends the Host the decoded input, never the raw arguments; the Host ignores
+`host`. The agent's identity is **not** in the payload: the Host reads it from the token it
+verified, so a gateway can't name another agent.
+
+### Mixed versions
+
+The gateway deploys on its own schedule and Hosts update when their users do, so either may be
+older. `RemoteHostSummary.capabilities` names the contract changes a Host takes inside a tool;
+a Host before them sends none.
+
+| Gateway | Host | `delegate {session, prompt}` | `session {reply}` |
+|---|---|---|---|
+| new | new (`capabilities` has `delegate-session`) | Sent as `delegate` | `E-INPUT` at the gateway |
+| new | old (no capability) | Sent as the legacy `session {session, reply: prompt, requestId}`; its result is the Host's read after the Turn | `E-INPUT` at the gateway |
+| old | new | The old gateway requires `workspace`, so agents on it use `session {reply}` | The Host sends the Turn as `delegate {session}` would, then reads the session (`LegacySessionReplyInput`, deprecated) |
+
+Before more work, the gateway reads the Host's summary (5 s; the session search already has it
+when `host` is left out). A Host that doesn't answer fails as `hosts` would show it
+(`E-HOST-OFFLINE`, `E-HOST-TIMEOUT`). The legacy paths go once every gateway and Host takes
+`delegate {session}` (ENG-1241).
 
 `RemoteAgentRefused {reason}` is admission failing before any tool runs. The gateway turns it
 into a finding: `person`, `issuer`, `audience` → `E-NOT-ADMITTED`; `expired`, `signature`,
