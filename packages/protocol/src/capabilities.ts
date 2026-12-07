@@ -302,6 +302,8 @@ export const Capability = Schema.Literals([
   "simulator",
   /** `usage.query` and `usage.watch`: Usage and Plan Limits on this Host. */
   "usage",
+  /** Plan Limits carry provider, account and source; the Harness can be null (ADR 0128). */
+  "usage.plan-limit-sources",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.

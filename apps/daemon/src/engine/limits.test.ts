@@ -6,6 +6,9 @@ const NOW = "2026-10-12T10:00:00.000Z";
 
 const reached = (resetsAt: string, harness: "claude" | "codex" = "claude") =>
   PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,

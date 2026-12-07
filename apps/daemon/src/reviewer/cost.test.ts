@@ -4,6 +4,9 @@ import { planLimitNote } from "./cost.ts";
 
 const limit = (harness: "claude" | "codex", status: PlanLimit["status"]) =>
   PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,

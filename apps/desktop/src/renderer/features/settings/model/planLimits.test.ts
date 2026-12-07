@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type Limit, limitRows, resetPhrase } from "./planLimits.ts";
+import { latestLimits, type Limit, limitRows, resetPhrase } from "./planLimits.ts";
 
 const NOW = Date.parse("2026-09-30T15:00:00Z");
 
 const limit = (patch: Partial<Limit>): Limit => ({
   harness: "claude",
+  provider: "claude",
+  account: null,
+  source: "harness",
   kind: "five-hour",
   scope: null,
   windowMinutes: 300,
@@ -18,6 +21,20 @@ const limit = (patch: Partial<Limit>): Limit => ({
 });
 
 const CLAUDE_RUNNING: ReadonlySet<string> = new Set(["claude"]);
+
+test("collapses only the same provider and account across Hosts", () => {
+  const first = limit({ account: "hash-a", usedPercent: 11 });
+  const otherAccount = limit({ account: "hash-b", usedPercent: 22 });
+
+  const newer = limit({
+    account: "hash-a",
+    source: "codexbar",
+    usedPercent: 33,
+    observedAt: "2026-09-30T14:59:00Z",
+  });
+
+  expect(latestLimits([first, otherAccount, newer, first])).toEqual([newer, otherAccount]);
+});
 
 describe("limitRows", () => {
   test("a fresh value reads live only while a session of its Harness runs (V2 bug 5)", () => {

@@ -8,7 +8,7 @@ import { RpcTest } from "effect/rpc";
 import { PlanLimitSink } from "../services.ts";
 import { SessionActivity, type SessionLink, UsageSessions } from "./sessions.ts";
 import { claudeLine, type FixtureHost, fixtureHost } from "./testing.ts";
-import { UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
+import { UsageIndex, UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
 import { UsageRpcs, UsageRpcsLive } from "./UsageRpcs.ts";
 
 const hosts: Array<FixtureHost> = [];
@@ -76,7 +76,10 @@ const day = {
 };
 
 const limitWith = (usedPercent: number, overrides: Partial<PlanLimit> = {}) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -159,6 +162,20 @@ describe("UsageIndex", () => {
 
     expect(reported.find((l) => l.kind === "weekly")?.weeklyPerSession).toBeCloseTo(20);
     expect(reported.find((l) => l.kind === "five-hour")?.weeklyPerSession).toBeNull();
+  });
+
+  test("usage.query exposes whether CodexBar was found on this Host", async () => {
+    const { run } = setup([], { codexbarFound: Effect.succeed(true) });
+
+    const reply = await run(() =>
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UsageRpcs);
+
+        return yield* client["usage.query"](day);
+      })
+    );
+
+    expect(reply.codexbarFound).toBe(true);
   });
 
   test("opens nothing until a Client asks", async () => {
@@ -404,6 +421,63 @@ describe("UsageIndex", () => {
     expect(isPlanLimitChanged(first[0]) && first[0].limit.usedPercent).toBe(33);
   });
 
+  test("reports merge by account across sources and persist separate accounts", async () => {
+    const { run } = setup();
+
+    const readings = [
+      limit(10),
+      limitWith(15, { source: "codexbar", account: "hash-a" }),
+      limitWith(25, { source: "codexbar", account: "hash-b" }),
+      limitWith(30, { source: "codexbar", observedAt: "2026-09-01T11:00:00Z" }),
+      limit(5),
+    ];
+
+    const snapshot = () =>
+      Effect.flatMap(UsageIndex, (index) => index.changes.pipe(Stream.take(3), Stream.runCollect));
+
+    const live = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+
+        for (const reading of readings) yield* sink.report(reading);
+
+        return yield* snapshot();
+      })
+    );
+
+    const reopened = await run(snapshot);
+
+    const summarize = (items: ReadonlyArray<UsageStreamItem>) =>
+      Object.fromEntries(
+        items.flatMap((item) =>
+          isPlanLimitChanged(item)
+            ? [[item.limit.account ?? "accountless", item.limit.usedPercent]]
+            : []
+        )
+      );
+
+    expect(summarize(live)).toEqual({ accountless: 30, "hash-a": 15, "hash-b": 25 });
+    expect(summarize(reopened)).toEqual(summarize(live));
+  });
+
+  test("a Client without the capability still watches the legacy windows", async () => {
+    const { run } = setup();
+
+    const first = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(limitWith(15, { source: "codexbar", account: "hash-a" }));
+        yield* sink.report(limitWith(25, { source: "codexbar", provider: "other", harness: null }));
+        yield* sink.report(limit(40));
+        const client = yield* RpcTest.makeClient(UsageRpcs);
+
+        return yield* client["usage.watch"]({}).pipe(Stream.runHead);
+      })
+    );
+
+    expect(first).toMatchObject({ value: { limit: { usedPercent: 40 } } });
+  });
+
   test("usage.watch seeds Plan Limits from the Harness logs, never over a newer value", async () => {
     let reads = 0;
 
@@ -412,7 +486,7 @@ describe("UsageIndex", () => {
 
       return [
         limitWith(5, { observedAt: "2026-09-01T09:00:00Z" }),
-        limitWith(7, { harness: "codex", kind: "weekly" }),
+        limitWith(7, { provider: "codex", harness: "codex", kind: "weekly" }),
       ];
     });
 
@@ -442,8 +516,18 @@ describe("UsageIndex", () => {
 
   test("a later watch reads the logs again: Codex used outside Polaris moves its limits", async () => {
     const readings = [
-      limitWith(7, { harness: "codex", kind: "weekly", observedAt: "2026-09-01T10:00:00Z" }),
-      limitWith(15, { harness: "codex", kind: "weekly", observedAt: "2026-09-02T10:00:00Z" }),
+      limitWith(7, {
+        provider: "codex",
+        harness: "codex",
+        kind: "weekly",
+        observedAt: "2026-09-01T10:00:00Z",
+      }),
+      limitWith(15, {
+        provider: "codex",
+        harness: "codex",
+        kind: "weekly",
+        observedAt: "2026-09-02T10:00:00Z",
+      }),
     ];
 
     let reads = 0;

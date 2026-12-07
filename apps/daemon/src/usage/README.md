@@ -6,7 +6,7 @@ It is a **cache, not events**. The index lives in its own SQLite file (`~/.polar
 
 **Loaded on first use.** The Daemon mounts `../transport/lazyUsage.ts`, which imports `UsageIndex.ts` on the first `usage.query`, `usage.watch` or Plan Limit a driver reports; `service.ts` holds the tag the Engine and the RPCs use. Until then no Plan Limit is known, as in an index that hasn't opened its file.
 
-Polaris never reads credentials here (ADR 0001). It reads the transcripts and rollouts the Harnesses write, and decodes only the lines that carry usage.
+Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs/adr/0128-plan-limits-can-use-a-user-installed-tool.md) for the Plan Limit sources. It reads the transcripts and rollouts the Harnesses write, and decodes only the lines that carry usage.
 
 | File | Role |
 |---|---|
@@ -95,7 +95,7 @@ const sink = yield* PlanLimitSink; // services.ts, provided by UsageIndexLive
 yield* sink.report(new PlanLimit({ harness: "claude", kind: "five-hour", ... }));
 ```
 
-- A limit's key is (`harness`, `kind`, `scope`). `report` keeps the latest value per key, persists it in the index (`plan_limits`), and publishes `PlanLimitChanged` to every watcher.
+- A limit's key is (`provider`, `account`, `kind`, `scope`). `report` keeps the latest value per key, persists it in the index (`plan_limits`), and publishes `PlanLimitChanged` to every watcher.
 - A new subscriber first gets every known limit, persisted ones included, so Clients can show the last value with its age after a restart. Then it gets live `UsageChanged` and `PlanLimitChanged` items.
 - `serve.ts` provides `PlanLimitSink` beside the other Daemon services. The drivers report through `PlanLimitReporter` (`../harness/limits/`), which sits in front of it and drops stale and repeated readings.
 - Each reading with a percentage and a reset also goes into `plan_limit_history` (`limitHistory.ts`): pruned on the same write to a week and 5,000 rows per window, so there's no timer and no idle cost. From it, a whole-plan weekly limit carries `weeklyPerSession`, the median weekly share a full 5-hour window used over the last seven finished ones (null below three), for the Client's "full 5-hour windows left" forecast. The pace and the run-out projection need no history: the Client derives them from one reading and the window's length.

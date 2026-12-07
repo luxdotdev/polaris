@@ -7,7 +7,10 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 export const LIMITS = [
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -18,7 +21,10 @@ export const LIMITS = [
     observedAt: ago(1),
     plan: "max",
   }),
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "weekly",
     scope: null,
@@ -38,7 +44,10 @@ const window_ = (
   usedPercent: number,
   status: "ok" | "warning" = "ok"
 ) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind,
     scope,

@@ -7,7 +7,7 @@
  * idle cost. Kept for the weekly window (the longest a Harness reports).
  */
 import type { Database } from "bun:sqlite";
-import type { PlanLimit } from "@polaris/protocol";
+import { type PlanLimit, planLimitKey } from "@polaris/protocol";
 
 export interface Reading {
   readonly observed: number;
@@ -44,10 +44,6 @@ CREATE TABLE IF NOT EXISTS plan_limit_history (
 ) WITHOUT ROWID;
 `;
 
-/** A limit's history key: harness, kind and scope, as `UsageIndex` keys the latest value. */
-export const historyKey = (limit: Pick<PlanLimit, "harness" | "kind" | "scope">) =>
-  `${limit.harness}\u0000${limit.kind}\u0000${limit.scope ?? ""}`;
-
 export const limitHistory = (db: Database) => {
   db.run(HISTORY_SCHEMA);
 
@@ -70,7 +66,7 @@ export const limitHistory = (db: Database) => {
     /** Keeps a reading that has a percentage and a reset; drops what has aged out. */
     record: (limit: PlanLimit) => {
       if (limit.usedPercent === null || limit.resetsAt === null) return;
-      const key = historyKey(limit);
+      const key = planLimitKey(limit);
       const observed = Date.parse(limit.observedAt);
       const windowMs = (limit.windowMinutes ?? 0) * 60_000;
 

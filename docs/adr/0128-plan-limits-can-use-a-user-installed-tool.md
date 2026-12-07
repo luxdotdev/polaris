@@ -1,0 +1,22 @@
+---
+status: accepted (ENG-1270, ENG-1271)
+---
+
+# Plan Limits can use a tool the user installed
+
+## Context
+
+Harness Plan Limits can be stale when no Agent Session is running, and not every provider is a Polaris Harness. Some Harnesses have their own ways to read current limits without starting a session. Some users already have CodexBar installed for the same purpose. [ADR 0001](0001-polaris-never-touches-provider-credentials.md) still applies: Polaris does not touch provider credentials or call provider endpoints itself.
+
+## Decision
+
+- Read Plan Limits from a Harness's own interfaces when available. Antigravity's `agy usage` is a Harness source, just like the Claude Agent SDK and Codex app-server.
+- On a Host where the user already installed the CodexBar CLI, the Daemon may run it to read usage. Polaris never bundles, installs or suggests CodexBar. The `usage.codexbar` Host Setting stays unset until the user sets it. Only explicit `false` disables a found CLI. `usage.query` reports `codexbarFound` independently so Clients offer the switch only on Hosts with CodexBar; an older Daemon decodes as not found.
+- Keep only the provider, window, percentages, reset times, and plan names needed for Plan Limits. Polaris never receives provider credentials. If the CLI includes account or organization identity, the Daemon derives an opaque account hash at the ingestion boundary and drops the raw identity; raw identities and CLI output never enter storage, logs or the wire.
+- Key readings by `(provider, account, kind, scope)`, regardless of source. Accountless readings match only other accountless readings. A provider without a corresponding Harness carries a null Harness; the source says whether the reading is from a Harness or CodexBar.
+
+## Consequences
+
+- Clients can distinguish sources, and readings and forecast history for different accounts cannot overwrite one another. Plan Limit cache tables are rebuilt once on upgrade; the token index is preserved.
+- An older Daemon's readings decode with provider set to the Harness id, no account and source `harness`. The `usage.plan-limit-sources` capability identifies the new fields. Clients without that capability receive only windows that can be represented by the old Harness key.
+- No change to token Usage: it still comes from Harness logs, never provider billing APIs.

@@ -42,6 +42,17 @@ test("discovery fails for missing descriptions and describes allowed values and 
   });
 });
 
+test("CodexBar auto-detection is the default and can be disabled on this Host", () => {
+  const { store, path } = fixture();
+
+  expect(store.get("usage.codexbar")).toMatchObject({ value: null, overridden: false });
+  store.set("usage.codexbar", false);
+  expect(hostSettings(path).get("usage.codexbar").value).toBe(false);
+  expect(() => store.set("usage.codexbar", "false")).toThrow();
+  store.set("usage.codexbar", null);
+  expect(hostSettings(path).get("usage.codexbar").value).toBeNull();
+});
+
 test("all old files migrate once, including partial files, overrides and unknown fields", () => {
   const { root, store, path } = fixture();
 

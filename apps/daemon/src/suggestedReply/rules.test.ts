@@ -38,7 +38,10 @@ describe("suggestionDue", () => {
 });
 
 const limit = (harness: "claude" | "codex", status: "ok" | "warning" | "reached") =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,

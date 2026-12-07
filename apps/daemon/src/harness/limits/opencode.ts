@@ -38,7 +38,10 @@ export const fromUsageLimits = (
   return WINDOWS.map(({ meter, kind, minutes }) => {
     const { percent, limited, resetsAt } = go[meter];
 
-    return new PlanLimit({
+    return PlanLimit.make({
+      provider: "opencode",
+      account: null,
+      source: "harness",
       harness: "opencode",
       kind,
       scope: null,

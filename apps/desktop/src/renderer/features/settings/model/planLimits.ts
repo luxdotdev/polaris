@@ -3,7 +3,7 @@
  * with its plan, freshness, and each window as a 40-cell meter of what's left,
  * emptying as it's used. Near a limit the words change, never the colour.
  */
-import { harnessEntry, type PlanLimit } from "@polaris/protocol";
+import { harnessEntry, type PlanLimit, planLimitKey } from "@polaris/protocol";
 import {
   type Forecast,
   forecast,
@@ -128,7 +128,7 @@ const limitWindow = (limit: Limit, now: number, hasFiveHour: boolean): LimitWind
   const used = limit.usedPercent;
 
   return {
-    key: `${limit.kind}\u0000${limit.scope ?? ""}`,
+    key: planLimitKey(limit),
     label: windowLabel(limit),
     left: used === null ? null : leftPhrase(used),
     filledCells: filledCells(used, limit.status),
@@ -137,12 +137,12 @@ const limitWindow = (limit: Limit, now: number, hasFiveHour: boolean): LimitWind
   };
 };
 
-/** Keeps the newest reading per (`harness`, `kind`, `scope`): each Host may report the same plan. */
+/** Keeps the newest reading per (`provider`, `account`, `kind`, `scope`): each Host may report the same plan. */
 export const latestLimits = (limits: ReadonlyArray<Limit>): ReadonlyArray<Limit> => {
   const newest = new Map<string, Limit>();
 
   for (const l of limits) {
-    const key = `${l.harness}\u0000${l.kind}\u0000${l.scope ?? ""}`;
+    const key = planLimitKey(l);
     const seen = newest.get(key);
 
     if (seen === undefined || seen.observedAt < l.observedAt) newest.set(key, l);
@@ -159,8 +159,10 @@ export const limitRows = (
 ): ReadonlyArray<LimitRow> => {
   const byHarness = new Map<string, Array<Limit>>();
 
-  for (const l of latestLimits(limits))
-    byHarness.set(l.harness, [...(byHarness.get(l.harness) ?? []), l]);
+  for (const l of latestLimits(limits)) {
+    const group = l.harness ?? l.provider;
+    byHarness.set(group, [...(byHarness.get(group) ?? []), l]);
+  }
 
   return [...byHarness.entries()].map(([harness, list]) => {
     const sorted = [...list].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
@@ -177,7 +179,9 @@ export const limitRows = (
         limitWindow(
           l,
           now,
-          list.some((w) => w.kind === "five-hour" && w.scope === null)
+          list.some(
+            (w) => planLimitKey(w) === planLimitKey({ ...l, kind: "five-hour", scope: null })
+          )
         )
       ),
     };
