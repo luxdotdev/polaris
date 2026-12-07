@@ -18,13 +18,12 @@ bun tooling/memory-pilot/pilot.ts score /path/to/capture.json
 
 ## Start private runtime checks after integration
 
-The following steps are a runbook, not completed product verification. Use an integrated checkout with `sharedMemory.enabled`, private Harness wiring and Settings. These commands are for macOS/Linux. Use a fresh disposable OS account or disposable Host for authenticated live checks, and disposable Harness homes. If these profiles cannot authenticate without using the normal user's state, record the Harness as unavailable. Real private Agent Sessions still send the synthetic text to the selected model provider and count as Usage. Do not use Claude Code for the paired reply benchmark; Claude Code and fx are runtime smoke checks only.
+The following steps are a runbook, not completed product verification. Use an integrated checkout with `sharedMemory.enabled`, private Harness wiring and Settings. Run these macOS/Linux commands from a fresh disposable OS account or disposable Host. That environment is the profile boundary: leave `HOME`, `CODEX_HOME` and other Harness profile variables inherited, and keep only pilot files under the scratch directory. Authenticate through the Harness's normal mechanism with test credentials in the disposable environment. If a Harness cannot authenticate there, record it as unavailable; do not copy or fall back to a normal user's profile. Real private Agent Sessions still send synthetic text to the model provider and count as Usage. Do not use Claude Code for the paired reply benchmark; Claude Code and fx are runtime smoke checks only.
 
 ```sh
 REPO="$PWD"
 RUN=$(mktemp -d /tmp/pl-mem.XXXXXX)
-umask 077
-mkdir -p "$RUN"/{a,b,home-a,home-b,primary,sibling,empty,other}
+mkdir -p "$RUN/a" "$RUN/b" "$RUN/primary" "$RUN/sibling" "$RUN/empty" "$RUN/other"
 for dir in primary sibling empty other; do
   git init -q "$RUN/$dir"
 done
@@ -33,22 +32,32 @@ cp "$RUN/primary/AGENTS.md" "$RUN/primary/CLAUDE.md"
 bun run --cwd apps/desktop build
 ```
 
-Start the Daemon in a dedicated terminal. `main.testing.ts` keeps Host secrets in its temporary home rather than the OS keychain. Set `HOST=a` first; later run the same command with `HOST=b` for the separate Host identity and database. Export `RUN` and `REPO` explicitly in each terminal or paste their absolute values. Set `[features]` with `memories = false` in each temporary `CODEX_HOME/config.toml` before running Codex; don't install MCP servers there. Use only temporary test credentials through the Harness's normal authentication mechanism; don't copy existing user profiles or store secrets in captures.
+Create a wrapper in the scratch directory to disable Codex native memory for pilot launches without editing its config. The wrapper uses the installed `codex` on the disposable account's `PATH`. Do not install other MCP servers or store credentials in the captures.
 
 ```sh
-HOST=a
-export HOME="$RUN/home-$HOST" POLARIS_HOME="$RUN/$HOST"
-export CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude" FX_HOME="$HOME/.fx"
-mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR" "$FX_HOME"
-printf '[features]\nmemories = false\n' > "$CODEX_HOME/config.toml"
-export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
-export POLARIS_CODEX_TRACE="$RUN/$HOST-codex.jsonl" POLARIS_ACP_TRACE="$RUN/$HOST-acp.jsonl"
-export POLARIS_BENCH_HARNESS=0
-cd "$REPO"
-env -u POLARIS_HOST_SOCKET -u CLAUDECODE bun apps/daemon/src/main.testing.ts serve --foreground
+cat > "$RUN/codex-no-memory" <<'SH'
+#!/bin/sh
+exec codex -c features.memories=false "$@"
+SH
+chmod 700 "$RUN/codex-no-memory"
 ```
 
-Use only already available Harness binaries (`POLARIS_CODEX`, `POLARIS_CLAUDE`, `POLARIS_FX` can select explicit absolute paths). From another terminal, start the built Desktop App with its own data directory and attach to the exact scratch socket (not `dev`, which can choose the bench Harness). Switch `HOST` and launch a separate instance for the other Host. Use Desktop owner access to change `sharedMemory.enabled`, register the synthetic Workspaces, start Sessions in place and inspect `MEMORY.md`. A bare `polaris session start` without an enrolled owner or authorized Agent Session is refused; don't bypass it. Verify that the tracked Host is the scratch Host and avoid Account sign-in, Pairing or sharing with any real destination.
+Start the Daemon in a dedicated terminal. `main.testing.ts` keeps Host secrets in the scratch directory rather than the OS keychain. Set `HOST=a` first; later run the same command with `HOST=b` for the separate Host identity and database. Set `RUN` and `REPO` to their absolute paths in each terminal. The environment overrides below apply only to the Daemon process and its children.
+
+```sh
+(
+  HOST=a
+  cd "$REPO" || exit 1
+  umask 077
+  env -u POLARIS_HOST_SOCKET -u CLAUDECODE \
+    POLARIS_HOME="$RUN/$HOST" POLARIS_BENCH_HARNESS=0 \
+    POLARIS_CODEX="$RUN/codex-no-memory" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+    POLARIS_CODEX_TRACE="$RUN/$HOST-codex.jsonl" POLARIS_ACP_TRACE="$RUN/$HOST-acp.jsonl" \
+    bun apps/daemon/src/main.testing.ts serve --foreground
+)
+```
+
+Use only already available Harness binaries (`POLARIS_CLAUDE` and `POLARIS_FX` can select explicit absolute paths). From another terminal, start the built Desktop App with its own data directory and attach to the exact scratch socket (not `dev`, which can choose the bench Harness). Switch `HOST` and launch a separate instance for the other Host. Use Desktop owner access to change `sharedMemory.enabled`, register the synthetic Workspaces, start Sessions in place and inspect `MEMORY.md`. A bare `polaris session start` without an enrolled owner or authorized Agent Session is refused; don't bypass it. Verify that the tracked Host is the scratch Host and avoid Account sign-in, Pairing or sharing with any real destination.
 
 ```sh
 HOST=a
