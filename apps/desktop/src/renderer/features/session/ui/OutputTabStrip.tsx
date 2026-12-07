@@ -7,12 +7,18 @@ import { cn } from "@polaris/ui";
 import { type ReactNode, useEffect, useRef } from "react";
 import { EDGE_FADE, useEdgeFade } from "../../../shell/edgeFade.ts";
 
+/** Scrolls the strip's pressed tab into view, if it isn't already. */
+const reveal = (strip: HTMLElement) =>
+  strip
+    .querySelector<HTMLElement>('[aria-pressed="true"]')
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
 export const OutputTabStrip = ({
-  on,
+  active,
   children,
 }: {
-  /** The shown tab: the strip scrolls it into view when it changes. */
-  readonly on: string | null;
+  /** The shown tab's id, a Subagent's included: the strip reveals it when it changes. */
+  readonly active: string;
   readonly children: ReactNode;
 }) => {
   const strip = useRef<HTMLDivElement>(null);
@@ -20,10 +26,20 @@ export const OutputTabStrip = ({
   useEdgeFade(strip);
 
   useEffect(() => {
-    strip.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [on]);
+    if (strip.current !== null) reveal(strip.current);
+  }, [active]);
+
+  // A narrower pane can push the active tab out of view.
+  useEffect(() => {
+    const element = strip.current;
+
+    if (element === null) return;
+    const observer = new ResizeObserver(() => reveal(element));
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div

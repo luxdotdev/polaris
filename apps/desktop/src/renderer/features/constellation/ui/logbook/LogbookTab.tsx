@@ -293,6 +293,7 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
           constellationId={c.id}
           draft={ui.draft}
           onClose={() => patchLeadUi(leadUiKey, () => ({ draft: null }))}
+          allowed={allowed.message}
         />
       ) : null}
     </section>

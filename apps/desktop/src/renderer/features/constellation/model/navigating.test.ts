@@ -4,14 +4,23 @@ import { allowedFor, navigatedBy, type StarterOf } from "./navigating.ts";
 
 const NAVIGATOR = "navigator";
 
+/** A graph a Navigator's start created, as its `navigator` setting records. */
 const graph = (
   id: string,
   state: ConstellationState,
   navigatorSessionId: string | null,
-  leadSessionId = `${id}:lead`
-) => ({ id, state, createdAt: "2026-12-07T10:00:00.000Z", leadSessionId, navigatorSessionId });
+  leadSessionId = `${id}:lead`,
+  navigator = true
+) => ({
+  id,
+  state,
+  createdAt: "2026-12-07T10:00:00.000Z",
+  leadSessionId,
+  navigatorSessionId,
+  settings: { navigator },
+});
 
-/** Each Lead was started by the Navigator, as `plan start` under a Navigator does. */
+/** Each Lead was started by the same agent session, as `plan start` under a Navigator does. */
 const startedByNavigator: StarterOf = (id) =>
   id === "plain:lead"
     ? Starter.cases.User.make({})
@@ -37,6 +46,12 @@ describe("navigatedBy (which Constellations a Navigator's tabs show)", () => {
     const plain = graph("plain", "completed", null);
 
     expect(navigatedBy([plain], NAVIGATOR, startedByNavigator)).toEqual([]);
+  });
+
+  test("an ended one an agent started as its own Lead, with no Navigator, isn't navigated", () => {
+    const agentLed = graph("agent-led", "completed", null, "agent-led:lead", false);
+
+    expect(navigatedBy([agentLed], NAVIGATOR, startedByNavigator)).toEqual([]);
   });
 
   test("a live one without a Navigator isn't navigated, whoever started its Lead", () => {

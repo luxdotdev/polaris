@@ -137,6 +137,15 @@ const stripFits = async (page: Page, label: string) => {
     misfits.push(`${label}: ${JSON.stringify(fit)}`);
 };
 
+/** The header's led-by and state line keeps some width: it truncates, never disappears. */
+const headerFits = async (page: Page, label: string) => {
+  const width = await page.evaluate<number>(
+    `document.querySelector('[data-testid="constellation-state"]')?.getBoundingClientRect().width ?? 0`
+  );
+
+  if (width < 40) misfits.push(`${label}: the header's state line is ${width}px wide`);
+};
+
 const scrollStrip = (page: Page, to: "start" | "end") =>
   page.evaluate(`(() => {
     const s = document.querySelector('[data-testid="output-tab-strip"]');
@@ -173,6 +182,7 @@ try {
         await appearance(page, theme, density);
         await scrollStrip(page, "start");
         await stripFits(page, `${scene}-${density}-${theme}`);
+        await headerFits(page, `${scene}-${density}-${theme}`);
         await shoot(page, `strip-${scene}-${density}-${theme}`);
         await scrollStrip(page, "end");
         await shoot(page, `strip-${scene}-${density}-${theme}-end`);
@@ -200,11 +210,22 @@ try {
       await shoot(page, `strip-plain-${density}-${theme}-end`);
     }
 
-  // Picking the last tab scrolls it into view.
-  await open(page, "lead");
-  await page.getByTestId("output-tab-aside").click();
+  // Output moves to its last tab with no click (the scene picks it): the strip reveals it itself.
+  await open(page, "lead-aside");
+  await page.locator('[data-testid="output-tab-aside"][aria-pressed="true"]').waitFor();
+  await page.waitForTimeout(300);
   await stripFits(page, "lead-aside-picked");
+  await headerFits(page, "lead-aside-picked");
   await shoot(page, "strip-lead-aside-picked");
+
+  // Wide, the whole strip fits; narrowing the window must keep the active tab in view.
+  await sizeWindow(app, 1440, 900);
+  await open(page, "lead-aside");
+  await page.locator('[data-testid="output-tab-aside"][aria-pressed="true"]').waitFor();
+  await sizeWindow(app, 900, 700);
+  await page.waitForTimeout(500);
+  await stripFits(page, "lead-aside-resized");
+  await shoot(page, "strip-lead-aside-resized");
 
   if (misfits.length > 0) throw new Error(`strip: misfits\n${misfits.join("\n")}`);
 } finally {

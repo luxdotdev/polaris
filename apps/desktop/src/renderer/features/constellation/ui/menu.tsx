@@ -73,10 +73,9 @@ export const menuEntries = (
 
   const copy = copyEntry("Copy task ID", id);
 
+  // Review holds the verdicts, so a Navigator never opens it.
   if (!allowed.lead)
-    return allowed.message
-      ? [focus, open, MENU_SEPARATOR_ENTRY, message, copy]
-      : [focus, open, MENU_SEPARATOR_ENTRY, copy];
+    return allowed.message ? [focus, MENU_SEPARATOR_ENTRY, message, copy] : [focus, copy];
 
   if (!review) return [focus, open, MENU_SEPARATOR_ENTRY, message, copy];
 

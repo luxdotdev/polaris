@@ -136,11 +136,11 @@ const useTabActions = (
     onOpenInReview: (row) => {
       const worker = row.attempt === null ? null : hostKeyOf(hosts, row.attempt.hostId);
 
-      if (worker !== null && row.attempt !== null)
+      if (allowed.lead && worker !== null && row.attempt !== null)
         openSessionReview(shell, worker, row.attempt.sessionId);
     },
     onApprove: (row) => {
-      if (row.attempt === null) return;
+      if (row.attempt === null || !allowed.lead) return;
       void approveClaim(hostKey, record, row.attempt, placeOf(row.attempt, leadBranch));
     },
     onMessageLead: (row, authority) => setDraft(draftAbout(row.task.id, row.task.title, authority)),
@@ -573,6 +573,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         constellationId={c.id}
         draft={ui.draft}
         onClose={() => setDraft(null)}
+        allowed={allowed.message}
       />
     </section>
   );

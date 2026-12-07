@@ -690,7 +690,9 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
         data-testid="session-output"
       >
         <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b pr-3">
-          <OutputTabStrip on={on}>
+          <OutputTabStrip
+            active={subagent === null ? (on ?? "none") : `subagent:${subagent.card.id}`}
+          >
             {lead?.tabs(on)}
             <OutputTab id="changes" on={onChanges} onClick={() => pick("changes")}>
               Changes

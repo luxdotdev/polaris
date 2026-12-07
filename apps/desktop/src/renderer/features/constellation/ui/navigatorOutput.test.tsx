@@ -31,6 +31,7 @@ import { type MenuActions, menuEntries } from "./menu.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { ViewerContext } from "./viewer.ts";
 import { ConstellationOutput } from "./slots.tsx";
+import { leadKey, leadUi, patchLeadUi } from "../state.ts";
 import { installConstellationClient, type MessageInput, type Outcome } from "../client.ts";
 
 afterEach(() => {
@@ -42,11 +43,20 @@ const NAVIGATOR = SessionId.make("navigator");
 
 const LEAD = C1.constellation.leadSessionId;
 
-/** C1 as its Host has it: navigated by `navigatorSessionId`, in `state`. */
-const recordOf = (state: ConstellationState, navigatorSessionId: SessionId | null) =>
+/** C1 as its Host has it: navigated by `navigatorSessionId`, in `state`, started by a Navigator. */
+const recordOf = (
+  state: ConstellationState,
+  navigatorSessionId: SessionId | null,
+  navigator = true
+) =>
   ({
     ...C1,
-    constellation: { ...C1.constellation, state, navigatorSessionId },
+    constellation: {
+      ...C1.constellation,
+      state,
+      navigatorSessionId,
+      settings: { ...asPlain(C1.constellation.settings), navigator },
+    },
     sequence: 0,
     proposals: [],
     handovers: [],
@@ -115,7 +125,7 @@ const mount = (viewer: SessionId, record: ConstellationRecord) => {
     </AppProvider>
   );
 
-  return { screen, bridge };
+  return { screen, bridge, store, hostKey };
 };
 
 type Screen = ReturnType<typeof mount>["screen"];
@@ -140,6 +150,12 @@ describe("a session's Output, by its role in C1", () => {
       NAVIGATOR,
       recordOf("completed", null),
       { constellation: true, logbook: true, messageLead: false },
+    ],
+    [
+      "the agent that started a completed one as its own Lead, never a Navigator: no tabs",
+      NAVIGATOR,
+      recordOf("completed", null, false),
+      { constellation: false, logbook: false, messageLead: false },
     ],
     [
       "its Lead: the tabs and its verdicts",
@@ -215,12 +231,72 @@ describe("a Navigator's Message lead", () => {
     ]);
   });
 
+  test("a note still open when the Constellation ends closes, and its draft is dropped", () => {
+    const { screen, store, hostKey } = mount(NAVIGATOR, recordOf("running", NAVIGATOR));
+
+    fireEvent.click(screen.getByTestId("navigator-message-lead"));
+    act(() => {
+      store.setState(() => ({
+        constellations: {
+          [hostKey]: {
+            ...emptyConstellations,
+            byId: new Map([[C1.constellation.id, recordOf("completed", null)]]),
+          },
+        },
+      }));
+    });
+
+    expect([screen.queryByRole("dialog"), leadUi(leadKey(hostKey, LEAD)).draft]).toEqual([
+      null,
+      null,
+    ]);
+  });
+
   test("the rail's m key opens the same note, never the Navigator's composer", () => {
     const { screen } = mount(NAVIGATOR, recordOf("running", NAVIGATOR));
 
     fireEvent.keyDown(screen.getByTestId("constellation-rail"), { key: "m" });
 
     expect(within(screen.getByRole("dialog")).getByText("Message the lead")).not.toBeNull();
+  });
+});
+
+describe("the rail's a and s keys", () => {
+  /** What pressing a, then s, on C1's Claim in review opens for `viewer`. */
+  const opened = (viewer: SessionId) => {
+    const record = recordOf("paused", NAVIGATOR);
+    const { screen, hostKey } = mount(viewer, record);
+
+    const review = buildRail(record, plainFacts()).tasks.find(
+      (r) => r.projection.state === "review"
+    );
+
+    const key = leadKey(hostKey, LEAD);
+
+    if (review === undefined) throw new Error("C1 has a Task in review");
+    act(() => patchLeadUi(key, () => ({ selected: review.key })));
+
+    const rail = within(screen.container).getByTestId("constellation-rail");
+
+    const modes = (["a", "s"] as const).map((k) => {
+      fireEvent.keyDown(rail, { key: k });
+      const ui = leadUi(key);
+
+      act(() => patchLeadUi(key, () => ({ review: null, focus: null, menu: null })));
+
+      return ui.review?.mode ?? ui.menu ?? null;
+    });
+
+    screen.unmount();
+
+    return modes;
+  };
+
+  test("open the Lead's verdicts, and nothing for its Navigator", () => {
+    expect([opened(LEAD).every((o) => o !== null), opened(NAVIGATOR)]).toEqual([
+      true,
+      [null, null],
+    ]);
   });
 });
 
@@ -275,7 +351,7 @@ describe("Lead-only actions on the rail", () => {
     expect([leadButtons("lead").includes("Accept…"), leadButtons("navigator")]).toEqual([true, []]);
   });
 
-  test("a Navigator's row menu has no verdicts, and no message once the Constellation ended", () => {
+  test("a Navigator's row menu has no verdicts or Review, and no message once it ended", () => {
     const rail = buildRail(recordOf("running", NAVIGATOR), plainFacts());
     const review = rail.tasks.find((r) => r.projection.state === "review");
     const on: MenuActions = NO_MENU;
@@ -301,13 +377,8 @@ describe("Lead-only actions on the rail", () => {
         "Message the lead about this",
         "Copy task ID",
       ],
-      [
-        `Open ${review.task.id}'s logbook`,
-        "Open in Review",
-        "Message the lead about this",
-        "Copy task ID",
-      ],
-      [`Open ${review.task.id}'s logbook`, "Open in Review", "Copy task ID"],
+      [`Open ${review.task.id}'s logbook`, "Message the lead about this", "Copy task ID"],
+      [`Open ${review.task.id}'s logbook`, "Copy task ID"],
     ]);
   });
 });
