@@ -13,6 +13,7 @@ import {
   STALE_AFTER,
 } from "./Availability.ts";
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
+import { runProbe } from "./probe.ts";
 import { shellFake, shPath } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
@@ -65,6 +66,16 @@ const run = <A, E>(
   );
 
 const client = RpcTest.makeClient(AvailabilityRpcs).pipe(Effect.provide(AvailabilityRpcsLive));
+
+test("a probe that times out cannot report success from partial stdout", async () => {
+  const host = fakeHost();
+  const argv = [process.execPath, "-e", 'console.log("SUCCESS"); await Bun.sleep(15_000)'];
+
+  expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
+    exitCode: null,
+    stdout: "",
+  });
+}, 8_000);
 
 describe("harness.availability", () => {
   test("probes once, answers from the cache, probes again on refresh", async () => {

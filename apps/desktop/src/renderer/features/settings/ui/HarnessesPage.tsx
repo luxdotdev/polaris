@@ -282,7 +282,7 @@ const Defaults = ({
   hostLabel,
 }: {
   readonly harness: string;
-  /** A host where the harness is ready, to list its models; null leaves Default only. */
+  /** The host whose defaults are saved and whose models are offered. */
   readonly modelHost: string;
   readonly hostLabel: string;
 }) => {
@@ -382,7 +382,7 @@ const HarnessCard = ({
       }
     >
       {group.rows
-        .filter((row) => row.ready)
+        .filter((row) => row.ready || (row.glyph === "unknown" && row.version !== null))
         .map((row) => (
           <Defaults
             key={row.hostKey}

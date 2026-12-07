@@ -4,7 +4,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 
 | File | Role |
 |---|---|
-| `probe.ts` | `probeHarness(entry, env)`: one Harness, no side effects. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR`, else PATH), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
+| `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX`, else PATH), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
 | `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. Its layer also provides `HarnessSignIn` (below). |
 | `AvailabilityRpcs.ts` | `harness.availability` (`refresh` probes again) and `harness.watchAvailability` (the current report, then each new one). |
 
@@ -44,7 +44,7 @@ Each catalogue entry has a `testedVersion`, the one its driver was built and tes
 
 ## Detecting sign-in without credentials
 
-Each Harness reports its own sign-in state. Polaris never opens, reads or parses a credential file, the keychain or a token. It checks whether the Harness's config directory exists (a `stat`), and it keeps only a boolean from the Harness's answer: the account email and the masked API key the commands print are never forwarded or logged.
+Each Harness reports its own sign-in state. Polaris never opens, reads or parses a credential file, the keychain or a token. Where needed, it checks whether the Harness's config directory exists (a `stat`). It keeps the readiness state and, when supported, the sign-in kind. The fx and Antigravity CLI probes never forward or log raw status output.
 
 | Harness | Command | Reading | Chosen over |
 |---|---|---|---|
@@ -52,7 +52,9 @@ Each Harness reports its own sign-in state. Polaris never opens, reads or parses
 | OpenCode | none | Installed is `ready`: OpenCode's free models (OpenCode Zen) work without any provider. `signInArgv` is `opencode auth login`, for connecting a provider. | `opencode providers list`: nothing to decide from it, since zero providers is still usable, and it reads OpenCode's credential store. |
 | Codex | `codex login status` | Exit 0 when signed in; exit 1 with `Not logged in` on stderr when not; anything else → `unknown`. | app-server `account/read`: it needs the app-server, which starts a long-lived process and loads the Codex bindings. |
 | Cursor CLI | `cursor-agent status` | "Logged in as …" (exit 0) is `ready`, "Not logged in" (also exit 0) `needs-sign-in`, else `unknown`; the email is never kept. Not run where its config directory (`$CURSOR_CONFIG_DIR`, else `~/.cursor`) doesn't exist. | ACP `session/new`. |
-| Antigravity CLI, GitHub Copilot CLI, fx (ACP) | none | The probe uses the config directory: without its config directory the Harness has never run here (`needs-sign-in`); otherwise `unknown`, and an `open` that isn't signed in fails with the sign-in hint. See `../acp/README.md`. | ACP `session/new`, which answers "auth required": it starts the agent and a session. |
+| Antigravity CLI | `agy usage --json` | Exit 0 with `{"status":"SUCCESS"}` → `ready`. Exit 1 with empty stdout and the exact sign-in message on stderr → `needs-sign-in`. Anything else → `unknown`. Skipped when `~/.gemini/antigravity-cli` is absent (`needs-sign-in`). | ACP `session/new`, which starts an agent session. |
+| fx | `fx status --json` | On exit 0, a nonempty `connected_providers` list → `ready`; an empty list or the measured `auth: "missing"` with the list absent → `needs-sign-in`. Anything else → `unknown`. | Starting the ACP agent to check credentials. |
+| GitHub Copilot CLI (ACP) | none | Without its config directory the Harness has never run here (`needs-sign-in`); otherwise `unknown`, and an `open` that isn't signed in fails with the sign-in hint. See `../acp/README.md`. | ACP `session/new`, which starts an agent session. |
 
 Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 
@@ -61,10 +63,11 @@ Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 - **Codex on a Host where it never ran:** any `codex` invocation, `--version` included, creates `~/.codex/tmp/arg0/…` (helper links). With `CODEX_HOME` set explicitly to a directory that doesn't exist, Codex warns and creates nothing. So every probe command gets `CODEX_HOME` explicitly (the user's, else `~/.codex`), and when that directory doesn't exist `codex login status` is skipped and the Harness reports `needs-sign-in`.
 - **OpenCode**: any `opencode` invocation, `--version` included, creates its XDG directories (`~/.config/opencode`, `~/.local/share/opencode`, …). So `--version` runs with `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` under `$TMPDIR/polaris-opencode-probe`, and nothing else runs.
 - Claude probes also run with `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so a probe never starts an update or phones home.
-- **Antigravity CLI:** `agy --version` writes nothing, even in an empty home; it has run once `~/.gemini/antigravity-cli` (its app data) exists. **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does. Measured with Antigravity CLI 1.5.21 and Copilot CLI 1.0.89.
-- **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. Saved credentials are checked by fx when the agent initializes.
+- **Antigravity CLI:** `agy --version` writes nothing, even in an empty home (1.5.21). On macOS, `agy usage --json` (1.5.25) took 2.61 s signed in and exceeded 5 s with outbound networking denied by `sandbox-exec`. Before/after metadata under `~/.gemini/antigravity-cli` showed one file added and 12 changed, including cache, logs, SQLite, and updater metadata. In an empty temporary home it exited in 276 ms with `Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.` on stderr and created 62 files under `.gemini`. The config-directory guard avoids creating those files on a fresh Host.
+- **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does (1.0.89).
+- **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. On macOS, `fx status --json` (0.0.18) took 111 ms signed in; it still reported the same provider count with outbound networking denied (77 ms). The plain run changed metadata on `auth.lock` only. With a temporary home it reported `auth: "missing"` in 68–73 ms, creating `auth.lock` only if `$FX_HOME` already existed.
 - **Cursor CLI:** `--version` writes `~/.cursor/cli-config.json`, so it runs with `CURSOR_CONFIG_DIR` on an empty scratch directory; both commands also write its compile cache under `~/Library/Caches/cursor-compile-cache`, as every start does. `status` leaves `cli-config.json` unchanged. Measured with 2026.12.01-2cce722.
-- Every command runs in the user's home directory with stdin closed and a 5 s timeout. A timeout is `unknown`.
+- Commands run directly as argv (no shell), in the user's home directory with stdin closed, a 5 s timeout, and a 64 KiB cap on each output stream. A timeout or overflow is `unknown`; partial output is discarded.
 
 Tested with fake binaries on PATH (`probe.test.ts`), which assert which commands ran and that a never-run Host's home stays empty.
 
