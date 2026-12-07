@@ -115,6 +115,12 @@ module polaris_test {
     .then(commitBatch).then(publishBatch)
     .expect(viewOf(log, "s1").pending == Set() and safety)
 
+  run stopWinsBeforeMemoryApprovalOpensTest = turnRunning
+    .then(clientSends("mac", "k2", Interrupt("s1")))
+    .then(harnessReports("s1", HRequest("memory")))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and viewOf(log, "s1").stopAsked and safety)
+
   run stopWinsBeforeMemoryApprovalTest = waitingOnMemory
     .then(clientSends("mac", "k2", Interrupt("s1")))
     .then(commitBatch).then(publishBatch)

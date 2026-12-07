@@ -10,6 +10,8 @@ import {
   type MemoryApprovalChange,
   type MemoryMutationReceipt,
 } from "../../sharedMemory/service.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { McpBinding } from "../binding.ts";
 import { idempotency } from "./idempotency.ts";
 import { memoryCatalog } from "./memoryCatalog.ts";
@@ -42,6 +44,7 @@ const APPROVAL_MS = 50_000;
 
 interface Ports {
   readonly store: SharedMemory["Service"];
+  readonly model: EventStore["Service"]["model"];
   readonly eligibility: SharedMemoryEligibility["Service"];
   readonly ask: Ask;
   readonly ids: ReturnType<typeof idempotency>;
@@ -57,27 +60,64 @@ export const attachMemoryFromContext = Effect.fnUntraced(function* (
   const eligibility = yield* Effect.serviceOption(SharedMemoryEligibility);
   const engine = yield* Effect.serviceOption(Engine);
 
-  if (Option.isSome(store) && Option.isSome(eligibility) && Option.isSome(engine))
+  const events = yield* Effect.serviceOption(EventStore);
+
+  if (
+    Option.isSome(store) &&
+    Option.isSome(eligibility) &&
+    Option.isSome(engine) &&
+    Option.isSome(events)
+  )
     localMemory.set(commands, {
       store: store.value,
+      model: events.value.model,
       eligibility: eligibility.value,
       ask: engine.value.askUser,
       ids: idempotency(),
     });
 });
 
+/** The token subscriber can lag the graph that revoked an Attempt. */
+const bindingIsCurrent = (model: ReadModel, binding: McpBinding) => {
+  const graph = model.constellations.get(binding.constellationId)?.graph;
+  const active = graph !== undefined && graph.state !== "archived" && graph.state !== "completed";
+
+  return McpBinding.match(binding, {
+    Plain: (plain) =>
+      model.sessions.get(plain.sessionId)?.session.workspaceId === plain.workspaceId,
+    Lead: (lead) => graph?.leadSessionId === lead.sessionId,
+    Navigator: (navigator) => active && graph.navigatorSessionId === navigator.sessionId,
+    Worker: (worker) =>
+      active &&
+      graph.attempts.some(
+        (attempt) =>
+          attempt.id === worker.attemptId &&
+          attempt.sessionId === worker.sessionId &&
+          attempt.hostId === graph.hostId &&
+          (attempt.state === "working" || attempt.state === "blocked" || attempt.state === "review")
+      ),
+    Inspector: () => false,
+  });
+};
+
 const access = (ports: Ports, binding: McpBinding, authenticate: LiveMemoryBinding) => {
   const expected = JSON.stringify(binding);
 
   return Effect.gen(function* () {
-    const live = yield* authenticate;
-
-    // An older HTTP call cannot carry authority across a change of role or Attempt.
-    if (live === null || JSON.stringify(live) !== expected) return yield* ineligible();
-
-    return yield* ports.eligibility
+    const context = yield* ports.eligibility
       .forSession(binding.sessionId)
       .pipe(Effect.mapError(memoryRefusal));
+
+    const live = yield* authenticate;
+
+    if (
+      live === null ||
+      JSON.stringify(live) !== expected ||
+      !bindingIsCurrent(yield* ports.model, live)
+    )
+      return yield* ineligible();
+
+    return context;
   });
 };
 

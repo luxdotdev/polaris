@@ -357,7 +357,7 @@ module polaris {
   pure def decideHarness(v: SessionView, ev: HarnessEvent, turn: int): List[EventKind] =
     match ev {
       | HRequest(r) =>
-        if (v.state == "archived" or not(RECORDS_LATE_REQUESTS or inFlight(v, turn))) []
+        if (v.state == "archived" or not(RECORDS_LATE_REQUESTS or inFlight(v, turn)) or (r == "memory" and v.stopAsked)) []
         else
           [ApprovalRequested(r)].concat(
             if (v.state != "needs-you") [StateChanged("needs-you")] else []

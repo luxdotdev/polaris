@@ -9,7 +9,9 @@ import {
   AttemptId,
   DomainEvent,
   Command,
+  Constellation,
   ConstellationId,
+  ConstellationSettings,
   LessonAuthor,
   LessonId,
   LessonRevision,
@@ -28,6 +30,7 @@ import {
 import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
 import { Rpc } from "effect/rpc";
 import { Engine } from "../../engine/Engine.ts";
+import { A, AT, HOST, LEAD, draft } from "../../engine/constellation.testing.ts";
 import { confirms } from "../../engine/Engine.interrupt.testing.ts";
 import { dispatchForClient } from "../../engine/rpc.ts";
 import {
@@ -325,9 +328,10 @@ const fixture = (confirmStop = false) => {
 
 const connect = Effect.fnUntraced(function* (
   fixture: { origin: string; tokens: McpTokens["Service"] },
-  binding: McpBinding
+  binding: McpBinding,
+  existingToken?: string
 ) {
-  const token = yield* fixture.tokens.issue(binding);
+  const token = existingToken ?? (yield* fixture.tokens.issue(binding));
 
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => new Client({ name: "memory-test", version: "1" })),
@@ -427,6 +431,77 @@ test("memory catalog is opt-in and cached calls fail closed; only nonempty recal
       expect((yield* Effect.promise(() => cachedRecall.call({ id: "L-1" }))).isError).toBe(true);
       expect((yield* recall({ id: "L-1" })).isError).toBe(true);
       expect(f.controls.readCalls).toBe(2);
+    })
+  );
+});
+
+test("committed Worker rejection closes memory before the token subscriber runs", async () => {
+  const f = fixture();
+  f.enable(true);
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const store = yield* EventStore;
+      const attempt = draft(A, "current-memory-attempt", SESSION);
+      const constellationId = server.binding.constellationId;
+
+      const binding = McpBinding.cases.Worker.make({
+        sessionId: SESSION,
+        constellationId,
+        attemptId: attempt.id,
+      });
+
+      const commit = (event: DomainEvent) =>
+        store.commit({ commandId: null, decide: () => Effect.succeed([event]) });
+
+      yield* commit(
+        DomainEvent.cases.ConstellationStarted.make({
+          constellationId,
+          revision: 0,
+          constellation: new Constellation({
+            id: constellationId,
+            hostId: HOST,
+            workspaceId: server.binding.workspaceId,
+            leadSessionId: LEAD,
+            name: "Worker memory",
+            state: "running",
+            revision: 0,
+            settings: ConstellationSettings.make({}),
+            tasks: [],
+            attempts: [attempt],
+            pendingNotifications: [],
+            createdAt: AT,
+            updatedAt: AT,
+          }),
+        })
+      );
+      const token = yield* server.tokens.issue(binding);
+      const client = yield* connect(server, binding, token);
+      expect((yield* Effect.promise(() => catalog(client))).map((tool) => tool.name)).toContain(
+        "recall"
+      );
+      yield* commit(
+        DomainEvent.cases.AttemptRejected.make({
+          constellationId,
+          revision: 1,
+          attemptId: attempt.id,
+          attemptRevision: 1,
+          reason: "Declined",
+          by: "lead",
+        })
+      );
+
+      // No Constellation subscriber runs in this fixture: its old token row is still live.
+      expect(yield* server.tokens.authenticate(token)).toEqual(binding);
+      expect(yield* Effect.promise(() => catalog(client))).toEqual([]);
+
+      const result = yield* Effect.promise(() =>
+        client.callTool({ name: "recall", arguments: { id: "L-1" } })
+      );
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain(OLD_TEXT);
+      expect(f.controls.readCalls).toBe(0);
     })
   );
 });

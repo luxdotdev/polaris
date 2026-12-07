@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DomainEvent, TurnId } from "@polaris/protocol";
+import { ApprovalRequest, DomainEvent, RequestId, TurnId } from "@polaris/protocol";
 import { foldSession, type SessionRecord, workingTurn } from "../store/model.ts";
 import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "./session.interrupt.ts";
 import {
@@ -83,6 +83,28 @@ describe("Stop in the session machine", () => {
       interruptRequestedAt: REQUESTED,
     });
     expect(asked.after.session.state).toBe("working");
+  });
+
+  test("an exact Shared Memory Approval cannot open after Stop commits", () => {
+    const before = record(["start"]);
+
+    const input: SessionInput = {
+      type: "harness.approvalRequested",
+      request: new ApprovalRequest({
+        id: RequestId.make("shared-memory-decision-after-stop"),
+        sessionId: before.session.id,
+        turnId: workingTurn(before)!.id,
+        kind: "question",
+        title: "Review this shared memory change",
+        detail: null,
+        options: [],
+        questions: [],
+        openedAt: LATER,
+      }),
+    };
+
+    expect(step(before, input).after.pending.has(input.request.id)).toBe(true);
+    expect(step(stop(before).after, input).events).toEqual([]);
   });
 
   test("a second Interrupt while one is pending is accepted and keeps the first time", () => {
