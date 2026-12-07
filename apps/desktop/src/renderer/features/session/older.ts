@@ -34,8 +34,15 @@ export const useOlderTurns = (input: {
   const { hostKey, sessionId, turns, enabled } = input;
   const { store } = useConnection();
   const [state, setState] = useState<OlderState>("idle");
+
+  const [exhausted, setExhausted] = useState<{
+    readonly key: string;
+    readonly index: number;
+  } | null>(null);
+
+  const key = sessionKey(hostKey, sessionId);
   const first = turns[0]?.turn.index ?? 0;
-  const more = enabled && first > 0;
+  const more = enabled && first > 0 && (exhausted?.key !== key || exhausted.index !== first);
 
   const load = useCallback(() => {
     if (!more || state === "loading") return;
@@ -49,18 +56,19 @@ export const useOlderTurns = (input: {
           return;
         }
 
-        const key = sessionKey(hostKey, sessionId);
+        const page = result.value;
 
+        if (!page.hasMore) setExhausted({ key, index: page.turns[0]?.turn.index ?? first });
         store.setState((s) => {
           const model = s.sessions[key];
 
           return model === undefined
             ? s
-            : { sessions: { ...s.sessions, [key]: withOlderTurns(model, result.value) } };
+            : { sessions: { ...s.sessions, [key]: withOlderTurns(model, page) } };
         });
         setState("idle");
       });
-  }, [more, state, hostKey, sessionId, first, store]);
+  }, [more, state, hostKey, sessionId, first, key, store]);
 
   const partial = more && continuesOlder(turns);
 
