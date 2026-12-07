@@ -356,11 +356,13 @@ const isAgySignInError = Schema.is(
   )
 );
 
+const antigravityHasRun = (env: ProbeEnv) => existsSync(ANTIGRAVITY.configDir(env, home(env)));
+
 const antigravity: Prober = {
   ...acpProber(ANTIGRAVITY, "Antigravity CLI"),
   signIn: (path, env) =>
     Effect.gen(function* () {
-      if (!existsSync(ANTIGRAVITY.configDir(env, home(env))))
+      if (!antigravityHasRun(env))
         return {
           status: "needs-sign-in",
           detail: "Antigravity CLI hasn't been run on this host yet",
@@ -438,48 +440,69 @@ const availability = (
     ...fields,
   });
 
-/**
- * Not installed → outdated (below `minVersion`) → the Harness's own sign-in
- * status. A version between `minVersion` and `testedVersion` is usable, noted
- * with `olderThanTested`.
- */
-export const probeHarness = Effect.fn("harness.availability.probe")(function* (
+export interface StagedProbe {
+  readonly report: HarnessAvailability;
+  readonly finish?: Effect.Effect<HarnessAvailability>;
+}
+
+/** Probe version and sign-in; the networked Antigravity CLI usage check may finish later. */
+export const stageHarnessProbe = Effect.fn("harness.availability.probe")(function* (
   entry: HarnessEntry<KnownHarnessKind>,
   env: ProbeEnv
-) {
+): Effect.fn.Return<StagedProbe> {
   const prober = PROBERS[entry.kind];
   const path = harnessBinary(entry.kind, env);
 
   if (path === null)
-    return availability(entry, {
-      status: "not-installed",
-      version: null,
-      detail: `${prober.binary} was not found on PATH`,
-      signInArgv: null,
-    });
+    return {
+      report: availability(entry, {
+        status: "not-installed",
+        version: null,
+        detail: `${prober.binary} was not found on PATH`,
+        signInArgv: null,
+      }),
+    };
   const probeEnv = { ...env, ...prober.probeEnv(env) };
   const signInArgv = [path, ...entry.setup.signInCommand.slice(1)];
   const run = yield* versionRun(path, probeEnv, prober.scratchHomeEnv ?? null);
 
   if (run.exitCode !== 0)
-    return availability(entry, {
-      status: "unknown",
-      version: null,
-      detail: firstLine(run.stderr) ?? `\`${prober.binary} --version\` failed`,
-      signInArgv,
-    });
+    return {
+      report: availability(entry, {
+        status: "unknown",
+        version: null,
+        detail: firstLine(run.stderr) ?? `\`${prober.binary} --version\` failed`,
+        signInArgv,
+      }),
+    };
   const version = parseVersion(run.stdout);
 
   if (version !== null && compareVersions(version, entry.minVersion) < 0)
-    return availability(entry, {
-      status: "outdated",
-      version,
-      detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
-      signInArgv,
-    });
-  const signIn = yield* prober.signIn(path, probeEnv);
+    return {
+      report: availability(entry, {
+        status: "outdated",
+        version,
+        detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
+        signInArgv,
+      }),
+    };
 
-  const { kind, ...state } = signIn;
+  const finish = Effect.map(prober.signIn(path, probeEnv), ({ kind, ...state }) =>
+    availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv })
+  );
 
-  return availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv });
+  if (entry.kind === "antigravity" && antigravityHasRun(probeEnv))
+    return {
+      report: availability(entry, { status: "unknown", version, detail: null, signInArgv }),
+      finish,
+    };
+
+  return { report: yield* finish };
 });
+
+/** Wait for this Harness's complete answer, including any staged sign-in check. */
+export const probeHarness = (entry: HarnessEntry<KnownHarnessKind>, env: ProbeEnv) =>
+  Effect.flatMap(
+    stageHarnessProbe(entry, env),
+    ({ report, finish }) => finish ?? Effect.succeed(report)
+  );

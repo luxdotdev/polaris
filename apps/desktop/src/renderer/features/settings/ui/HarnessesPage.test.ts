@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { HarnessAvailability } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
@@ -71,7 +71,7 @@ test("only harnesses on some host get a defaults card", () => {
   expect(groups.filter(installedSomewhere).map((g) => g.kind)).toEqual(["claude", "codex"]);
 });
 
-test("shows session defaults for a harness with unknown sign-in, but not one that needs sign-in", async () => {
+test("unknown sign-in shows defaults but only opening Model requests a listing", async () => {
   const fake = installFakeBridge();
   const local = hostView("defaults-host");
   const away = hostView("offline-host", "offline");
@@ -118,4 +118,15 @@ test("shows session defaults for a harness with unknown sign-in, but not one tha
   expect(fx.queryByText("New sessions on defaults-host start with")).not.toBeNull();
   expect(fx.queryByText("New sessions on offline-host start with")).toBeNull();
   expect(copilot.queryByText("New sessions on defaults-host start with")).toBeNull();
+  expect(fake.sent("harness.models")).toEqual([]);
+
+  const modelPicker = fx.getByRole("combobox", { name: "Model" });
+
+  await act(async () => {
+    fireEvent.keyDown(modelPicker, { key: "ArrowDown" });
+  });
+
+  expect(fake.sent("harness.models")).toEqual([
+    { hostKey: "defaults-host", harness: "fx", refresh: false },
+  ]);
 });

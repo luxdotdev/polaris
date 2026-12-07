@@ -111,6 +111,7 @@ export interface SettingsSelectProps<Value extends string> {
   readonly value: Value | undefined;
   readonly options: ReadonlyArray<SettingsOption<Value>>;
   readonly onChange: (value: Value) => void;
+  readonly onOpenChange?: (open: boolean) => void;
   readonly label: string;
   readonly placeholder?: string;
   /** The closed label in text-subtle, as an override that follows its default. */
@@ -129,6 +130,7 @@ export function SettingsSelect<Value extends string>({
   muted = false,
   disabled = false,
   id,
+  onOpenChange,
 }: SettingsSelectProps<Value>) {
   const chosen = options.find((option) => option.value === value);
   const closed: ReactNode = chosen === undefined ? placeholder : (chosen.short ?? chosen.label);
@@ -137,6 +139,7 @@ export function SettingsSelect<Value extends string>({
     <Select
       {...(value === undefined ? {} : { value })}
       disabled={disabled}
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
       onValueChange={(next) => {
         const picked = options.find((option) => option.value === next);
 

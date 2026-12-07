@@ -73,10 +73,11 @@ Tested with fake binaries on PATH (`probe.test.ts`), which assert which commands
 
 ## Cost
 
-- **No timers, no watchers.** The layer only makes a `SubscriptionRef`; nothing runs until something asks. The first `harness.availability` or `harness.watchAvailability` probes; later ones answer from the cache. Concurrent asks share one probe.
-- **Staleness.** A report older than `STALE_AFTER` (1 min) may miss a sign-in or an install made since, in a terminal Polaris didn't open. `get(false)` still answers it at once and starts a probe, whose report reaches `harness.watchAvailability`; `get("when-stale")` waits for that probe (the Suggested Reply fallback, which would otherwise stay off until a restart); `get(true)` always probes. So an idle Daemon probes no more than it did, and a busy one at most once a minute.
+- **On demand.** Nothing runs until a Client asks. The first `harness.availability` or `harness.watchAvailability` triggers a probe; later calls read the cache. Concurrent asks share a probe. No timer periodically wakes the Daemon.
+- **Antigravity CLI does not hold up other Harnesses.** The first report follows the other probes and `agy --version`, without waiting for `agy usage --json`. It carries Antigravity CLI's previous status for the same binary and version, or `unknown` until sign-in is checked. The watch publishes the updated row when usage answers or times out.
+- **Staleness.** A report older than `STALE_AFTER` (1 min) may miss a sign-in or install. `get(false)` answers it at once and starts a probe; `get("when-stale")` waits for the first report (used for Suggested Reply). An explicit `get(true)` asks for a probe started after the request and waits for its final report, so a Client coming back from a sign-in terminal gets the new sign-in result.
 - **No driver is loaded.** This module imports neither the Claude Agent SDK, the Codex bindings nor the OpenCode driver, and doesn't go through `HarnessDriver.probe` (which would load them through `lazyDriver`). `probe.test.ts` checks, in a fresh process, that probing leaves them unloaded.
-- A full probe of both Harnesses on an M-series Mac takes about 150 ms: four short-lived processes, run in parallel per Harness.
+- The first report runs the local status probes in parallel per Harness. In one live run on the measured Mac, the first report reached the watch in 1.01 s and the Antigravity CLI result followed at 2.88 s. Its network check has a 5 s timeout.
 - `POLARIS_BENCH_HARNESS=1` (benchmarks, the dev Desktop App) reports Claude Code and Codex `ready` at version `bench` without probing them: the bench Harness stands in for exactly those (`../bench/kinds.ts`). Every other Harness is probed as usual.
 
 ## Gaps
