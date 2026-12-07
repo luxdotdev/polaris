@@ -206,11 +206,12 @@ export const UsageStreamItem = Schema.TaggedUnion({
   },
   /** A Plan Limit's latest value. On subscribe, the Daemon first sends every one it knows. */
   PlanLimitChanged: { limit: PlanLimit },
-  /** The provider no longer reports a five-hour window for this account. */
+  /** Removes an exact window, or all scopes of a kind when an older sender omits scope. */
   PlanLimitRemoved: {
     provider: Schema.String,
     account: Schema.NullOr(Schema.String),
-    kind: Schema.Literal("five-hour"),
+    kind: PlanLimitKind,
+    scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
 });
 
@@ -229,7 +230,8 @@ export const applyPlanLimitChange = (limits: ReadonlyArray<PlanLimit>, change: P
     (limit) =>
       limit.provider !== change.provider ||
       limit.account !== change.account ||
-      limit.kind !== change.kind
+      limit.kind !== change.kind ||
+      (change.scope !== undefined && limit.scope !== change.scope)
   );
 };
 

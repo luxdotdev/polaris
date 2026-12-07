@@ -151,6 +151,7 @@ export const writerOver = (db: Database) => {
       "SELECT session_id FROM session_map WHERE harness = ? AND native = ?"
     ),
     meta: db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?"),
+    deleteMeta: db.query("DELETE FROM meta WHERE key = ?"),
     putMeta: db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"),
     planLimits: db.query<{ value: string }, []>("SELECT value FROM plan_limits"),
     noFiveHour: db.query<{ value: string }, []>(
@@ -284,6 +285,7 @@ export const writerOver = (db: Database) => {
       statements.sessionOf.get(harness, native)?.session_id ?? null,
 
     meta: (key: string) => statements.meta.get(key)?.value ?? null,
+    deleteMeta: (key: string) => statements.deleteMeta.run(key),
     putMeta: (key: string, value: string) => statements.putMeta.run(key, value),
     planLimits: () =>
       Arr.getSomes(statements.planLimits.all().map(({ value }) => decodePlanLimit(value))),

@@ -5,15 +5,17 @@ import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { openUsageDb } from "./db.ts";
 import { limitHistory } from "./limitHistory.ts";
 
-test("opening the old cache drops the old limit keys and keeps token history", () => {
-  const root = newTempDir("usage-db-", { short: true });
-  const path = join(root, "usage.sqlite");
+test.each(["0", "1"])(
+  "Plan Limit cache version %s drops legacy hashes, absence markers and history, not tokens",
+  (version) => {
+    const root = newTempDir("usage-db-", { short: true });
+    const path = join(root, "usage.sqlite");
 
-  try {
-    const legacy = new Database(path);
-    legacy.run(`
+    try {
+      const legacy = new Database(path);
+      legacy.run(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      INSERT INTO meta VALUES ('schema', '2');
+      INSERT INTO meta VALUES ('schema', '2'), ('plan-limit-no-five-hour:["claude","old-hash"]', '{}');
       CREATE TABLE usage (id INTEGER PRIMARY KEY, output INTEGER NOT NULL);
       INSERT INTO usage VALUES (1, 63);
       CREATE TABLE plan_limits (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -21,14 +23,19 @@ test("opening the old cache drops the old limit keys and keeps token history", (
       CREATE TABLE plan_limit_history (key TEXT, observed INTEGER, used REAL, resets INTEGER);
       INSERT INTO plan_limit_history VALUES ('claude-weekly', 100, 15, 200);
     `);
-    legacy.close();
+      legacy.query("INSERT INTO meta VALUES ('plan-limit-schema', ?)").run(version);
+      legacy.close();
 
-    using db = openUsageDb(path);
+      using db = openUsageDb(path);
 
-    expect(db.query("SELECT output FROM usage").all()).toEqual([{ output: 63 }]);
-    expect(db.query("SELECT key FROM plan_limits").all()).toEqual([]);
-    expect(limitHistory(db).readings("claude-weekly", 0)).toEqual([]);
-  } finally {
-    removeTempDir(root);
+      expect(db.query("SELECT output FROM usage").all()).toEqual([{ output: 63 }]);
+      expect(db.query("SELECT key FROM plan_limits").all()).toEqual([]);
+      expect(limitHistory(db).readings("claude-weekly", 0)).toEqual([]);
+      expect(
+        db.query("SELECT key FROM meta WHERE key LIKE 'plan-limit-no-five-hour:%'").all()
+      ).toEqual([]);
+    } finally {
+      removeTempDir(root);
+    }
   }
-});
+);

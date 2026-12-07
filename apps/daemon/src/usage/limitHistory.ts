@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS plan_limit_history (
   observed INTEGER NOT NULL,
   used REAL NOT NULL,
   resets INTEGER NOT NULL,
+  source TEXT NOT NULL,
   PRIMARY KEY (key, observed)
 ) WITHOUT ROWID;
 `;
@@ -49,10 +50,14 @@ export const limitHistory = (db: Database) => {
 
   const statements = {
     clear: db.query("DELETE FROM plan_limit_history WHERE key = ?"),
+    codexBarKeys: db.query<{ key: string }, []>(
+      "SELECT DISTINCT key FROM plan_limit_history WHERE source = 'codexbar'"
+    ),
+    clearCodexBar: db.query("DELETE FROM plan_limit_history WHERE source = 'codexbar'"),
     put: db.query(
-      `INSERT INTO plan_limit_history (key, observed, used, resets) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (key, observed) DO UPDATE SET used = excluded.used, resets = excluded.resets
-       WHERE ?5 = 'harness'`
+      `INSERT INTO plan_limit_history (key, observed, used, resets, source) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (key, observed) DO UPDATE SET used = excluded.used, resets = excluded.resets, source = excluded.source
+       WHERE excluded.source = 'harness'`
     ),
     pruneOld: db.query("DELETE FROM plan_limit_history WHERE key = ? AND observed < ?"),
     pruneMany: db.query(
@@ -67,6 +72,13 @@ export const limitHistory = (db: Database) => {
 
   return {
     clear: (key: string) => statements.clear.run(key),
+    clearCodexBar: () => {
+      const keys = statements.codexBarKeys.all().map(({ key }) => key);
+
+      if (keys.length > 0) statements.clearCodexBar.run();
+
+      return new Set(keys);
+    },
     /** Keeps a reading that has a percentage and a reset; drops what has aged out. */
     record: (limit: PlanLimit) => {
       if (limit.usedPercent === null || limit.resetsAt === null) return;

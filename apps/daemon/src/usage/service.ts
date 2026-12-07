@@ -33,7 +33,7 @@ export class UsageIndex extends Context.Service<
     readonly query: (query: UsageQuery) => Effect.Effect<UsageReport>;
     readonly responses: (query: UsageResponseQuery) => Effect.Effect<UsageResponses>;
     /** Every known Plan Limit, then Usage and Plan Limit changes; watches the logs while subscribed. */
-    readonly changes: Stream.Stream<UsageStreamItem>;
+    readonly changes: (refreshSources?: () => boolean) => Stream.Stream<UsageStreamItem>;
     /** The latest value of every Plan Limit window known (the Reviewer's near-limit note). */
     readonly planLimits: Effect.Effect<ReadonlyArray<PlanLimit>>;
   }

@@ -35,9 +35,14 @@ export const REFUSAL_PROBE_COOLDOWN = Duration.seconds(30);
 
 /**
  * `false`: the cached report, at once; a stale one also starts a probe, whose report reaches
- * `changes`. `"when-stale"`: the cached report unless stale, else a new one. `true`: a new one.
+ * `changes`. `"when-stale"` waits for a stale probe. `true` waits for the full probe when due.
+ * `"cache-only"` always answers from the cache, even when cold or stale.
  */
-export type AvailabilityRefresh = boolean | "when-stale";
+export type AvailabilityRefresh = boolean | "when-stale" | "cache-only";
+
+const PROBE_INTERVAL_NS = Duration.toNanosUnsafe(STALE_AFTER);
+
+const empty = new HostHarnesses({ checkedAt: new Date(0).toISOString(), harnesses: [] });
 
 export class Availability extends Context.Service<
   Availability,
@@ -217,28 +222,38 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     readonly done: Deferred.Deferred<HostHarnesses>;
   } | null = null;
 
-  const startOrJoin = (waitForAgy: boolean) =>
-    Effect.suspend(() => {
-      if (inFlight !== null) return Deferred.await(waitForAgy ? inFlight.done : inFlight.first);
-      const first = Deferred.makeUnsafe<HostHarnesses>();
-      const done = Deferred.makeUnsafe<HostHarnesses>();
+  // All Harnesses are staged together, so one interval protects every Harness in the batch.
+  let startedAt: bigint | undefined;
 
-      inFlight = { first, done };
+  const startOrJoin = Effect.fnUntraced(function* (waitForAgy: boolean) {
+    const now = yield* Clock.monotonicTimeNanos;
 
-      return Effect.forkIn(
-        probeAll(first).pipe(
-          Effect.exit,
-          Effect.flatMap((exit) =>
-            Effect.gen(function* () {
-              inFlight = null;
-              yield* Deferred.done(first, exit);
-              yield* Deferred.done(done, exit);
-            })
-          )
-        ),
-        scope
-      ).pipe(Effect.andThen(Deferred.await(waitForAgy ? done : first)));
-    });
+    if (inFlight !== null)
+      return yield* Deferred.await(waitForAgy ? inFlight.done : inFlight.first);
+    const cached = SubscriptionRef.getUnsafe(latest);
+
+    if (cached !== null && startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
+      return cached;
+    const first = Deferred.makeUnsafe<HostHarnesses>();
+    const done = Deferred.makeUnsafe<HostHarnesses>();
+
+    inFlight = { first, done };
+    startedAt = now;
+
+    return yield* Effect.forkIn(
+      probeAll(first).pipe(
+        Effect.exit,
+        Effect.flatMap((exit) =>
+          Effect.gen(function* () {
+            inFlight = null;
+            yield* Deferred.done(first, exit);
+            yield* Deferred.done(done, exit);
+          })
+        )
+      ),
+      scope
+    ).pipe(Effect.andThen(Deferred.await(waitForAgy ? done : first)));
+  });
 
   const probe = startOrJoin(false);
   const fullProbe = startOrJoin(true);
@@ -272,18 +287,14 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     return Effect.flatMap(isStale(report), (stale) => (stale ? probe : Effect.succeed(report)));
   });
 
-  // A refresh wants a probe that started after it: one already running may predate a sign-in.
-  const fresh = Effect.suspend(() =>
-    inFlight === null
-      ? fullProbe
-      : Deferred.await(inFlight.done).pipe(Effect.exit, Effect.andThen(fullProbe))
-  );
+  const cached = Effect.sync(() => SubscriptionRef.getUnsafe(latest) ?? empty);
 
   const availability = Availability.of({
     get: (refresh) =>
       Match.value(refresh).pipe(
         Match.when("when-stale", () => unlessStale),
-        Match.when(true, () => fresh),
+        Match.when("cache-only", () => cached),
+        Match.when(true, () => fullProbe),
         Match.orElse(() => current)
       ),
     changes: Stream.unwrap(
@@ -315,10 +326,13 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         // Its status command said signed out, yet a Turn just worked: ask it again.
         if (probedSignedOut === true) yield* probeInScope(harness);
       }),
-    recheck: Effect.suspend(() => {
-      refused.clear();
+    recheck: Effect.gen(function* () {
+      if (refused.size > 0) {
+        refused.clear();
+        yield* publish;
+      }
 
-      return fresh;
+      return yield* fullProbe;
     }),
   });
 

@@ -83,7 +83,7 @@ CREATE TABLE session_map (
 
 /** Rebuilds only the Plan Limit tables: the token index still has the same schema. */
 const ensurePlanLimitTables = (db: Database) => {
-  const saved = db.query("SELECT value FROM meta WHERE key = 'plan-limit-schema' AND value = '1'");
+  const saved = db.query("SELECT value FROM meta WHERE key = 'plan-limit-schema' AND value = '2'");
 
   if (saved.get() !== null) return;
   db.transaction(() => {
@@ -92,7 +92,8 @@ const ensurePlanLimitTables = (db: Database) => {
       DROP TABLE IF EXISTS plan_limits;
       DROP TABLE IF EXISTS plan_limit_history;
       CREATE TABLE plan_limits (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('plan-limit-schema', '1');
+      DELETE FROM meta WHERE key LIKE 'plan-limit-no-five-hour:%';
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('plan-limit-schema', '2');
     `);
   }).immediate();
 };

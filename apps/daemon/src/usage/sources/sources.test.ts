@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
-import { Clock, Deferred, Effect, Queue, type Scope } from "effect";
+import { Clock, Effect, Queue, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { usageCommand } from "./command.ts";
 import { startLimitSources } from "./index.ts";
@@ -10,6 +10,7 @@ import {
   agyOutput,
   codexOutput,
   fakeSource,
+  manualPollClock,
   printJson,
   waitForFile,
   withSourcePath,
@@ -54,8 +55,6 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           expect((yield* Queue.take(readings)).source).toBe("codexbar");
           expect(readFileSync(called, "utf8")).toBe("yes");
         } else {
-          yield* refresh;
-          expect((yield* Queue.take(readings)).provider).toBe("antigravity");
           expect(existsSync(called)).toBe(false);
         }
       })
@@ -88,45 +87,60 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
       })
     ));
 
-  test("concurrent refresh requests coalesce into one follow-up, without overlapping", () =>
+  test("both CLI sources skip queued and new refreshes inside the one-minute floor", () =>
     run(
       Effect.gen(function* () {
         const root = yield* withSourcePath;
-        const log = join(root, "runs");
         const gate = join(root, "continue");
+        const agyRuns = join(root, "agy-runs");
+        const barRuns = join(root, "bar-runs");
         fakeSource(
           root,
           "agy",
           `
-      const { appendFileSync, existsSync } = require("node:fs");
-      const log = ${JSON.stringify(log)};
-      appendFileSync(log, "start\\n");
-      while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
-      ${printJson(agyOutput)}
-      appendFileSync(log, "end\\n");
-    `
+          const { appendFileSync, existsSync } = require("node:fs");
+          appendFileSync(${JSON.stringify(agyRuns)}, "start\\n");
+          while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
+          ${printJson(agyOutput)}
+        `
         );
-        const twoPolls = yield* Deferred.make<void>();
-        let reports = 0;
+        fakeSource(
+          root,
+          "codexbar",
+          `
+          require("node:fs").appendFileSync(${JSON.stringify(barRuns)}, "start\\n");
+          ${printJson(codexOutput())}
+        `
+        );
+        const { clock, advance } = yield* manualPollClock;
 
-        const { refresh } = yield* startLimitSources(
-          { searchPath: root, codexBarSetting: Effect.succeed(false) },
-          () =>
-            Effect.suspend(() =>
-              ++reports === 4 ? Deferred.succeed(twoPolls, undefined) : Effect.void
-            ).pipe(Effect.asVoid)
-        );
+        yield* Effect.gen(function* () {
+          const polls = yield* Queue.unbounded<string>();
 
-        yield* refresh;
-        yield* waitForFile(log);
-        yield* Effect.all(
-          Array.from({ length: 30 }, () => refresh),
-          { concurrency: "unbounded" }
-        );
-        yield* Effect.promise(() => Bun.write(gate, "go"));
-        yield* Deferred.await(twoPolls);
-        yield* Effect.sleep(40);
-        expect(readFileSync(log, "utf8")).toBe("start\nend\nstart\nend\n");
+          const { refresh } = yield* startLimitSources(
+            { searchPath: root, codexBarSetting: Effect.succeed(null) },
+            () => Effect.void,
+            () => Effect.void,
+            ({ source }) => Queue.offer(polls, source).pipe(Effect.asVoid)
+          );
+
+          const waitForBoth = Effect.all([Queue.take(polls), Queue.take(polls)]);
+          yield* refresh;
+          yield* waitForFile(agyRuns);
+          yield* Effect.all([refresh, refresh, refresh], { concurrency: "unbounded" });
+          yield* Effect.promise(() => Bun.write(gate, "go"));
+          expect(yield* waitForBoth).toEqual(["agy", "codexbar"]);
+          advance(59_999);
+          yield* refresh;
+          yield* Effect.sleep(80);
+          expect(readFileSync(agyRuns, "utf8")).toBe("start\n");
+          expect(readFileSync(barRuns, "utf8")).toBe("start\n");
+          advance(1);
+          yield* refresh;
+          expect(yield* waitForBoth).toEqual(["agy", "codexbar"]);
+          expect(readFileSync(agyRuns, "utf8")).toBe("start\nstart\n");
+          expect(readFileSync(barRuns, "utf8")).toBe("start\nstart\n");
+        }).pipe(Effect.provideService(Clock.Clock, clock));
       })
     ));
 

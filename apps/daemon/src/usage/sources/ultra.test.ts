@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { applyPlanLimitChange, PlanLimit, planLimitKey, UsageStreamItem } from "@polaris/protocol";
-import { Effect, Layer, Stream } from "effect";
+import { Clock, Effect, Layer, Stream } from "effect";
 import { PlanLimitSink } from "../../services.ts";
 import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
 import { UsageSessions } from "../sessions.ts";
 import { accountIdentity } from "./identity.ts";
-import { EMAIL, fakeSource, withSourcePath } from "./testing.ts";
+import { EMAIL, fakeSource, manualPollClock, withSourcePath } from "./testing.ts";
 
 const reset = "2026-12-11T00:00:00Z";
 
@@ -145,24 +145,29 @@ test.skipIf(process.platform === "win32")(
 
           write(maxReading(observed, 30, 300));
 
+          const { clock, advance } = yield* manualPollClock;
+
           const frames = yield* Effect.gen(function* () {
             const index = yield* UsageIndex;
 
             const readThrough = (usedPercent: number) =>
-              index.changes.pipe(
-                Stream.takeUntil(
-                  (frame) =>
-                    UsageStreamItem.guards.PlanLimitChanged(frame) &&
-                    frame.limit.usedPercent === usedPercent
-                ),
-                Stream.runCollect
-              );
+              index
+                .changes(() => true)
+                .pipe(
+                  Stream.takeUntil(
+                    (frame) =>
+                      UsageStreamItem.guards.PlanLimitChanged(frame) &&
+                      frame.limit.usedPercent === usedPercent
+                  ),
+                  Stream.runCollect
+                );
 
             yield* readThrough(30);
             write(maxReading("2026-12-07T09:00:00Z", 31, null));
+            advance(60_000);
 
             return yield* readThrough(31);
-          }).pipe(Effect.provide(layer));
+          }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, clock));
 
           expect(frames.some(UsageStreamItem.guards.PlanLimitRemoved)).toBe(false);
           using db = new Database(dbPath, { readonly: true });
@@ -186,7 +191,7 @@ test.skipIf(process.platform === "win32").each(ultraPrimaries)(
           const root = yield* withSourcePath;
           const dbPath = join(root, "usage.sqlite");
           const options = { dbPath, env: { HOME: root, CODEX_HOME: root } };
-          const other = PlanLimit.make({ ...old, account: "other-account" });
+          const other = PlanLimit.make({ ...old, account: "other-account", source: "harness" });
           const cached = lazyUsage(options).pipe(Layer.provide(sessions));
           fakeSource(
             root,
@@ -200,7 +205,7 @@ test.skipIf(process.platform === "win32").each(ultraPrimaries)(
           }).pipe(Effect.provide(cached));
 
           const frames = yield* Effect.flatMap(UsageIndex, (index) =>
-            index.changes.pipe(Stream.takeUntil(isUltraWeekly), Stream.runCollect)
+            index.changes(() => true).pipe(Stream.takeUntil(isUltraWeekly), Stream.runCollect)
           ).pipe(
             Effect.provide(
               lazyUsage(options, {
@@ -247,7 +252,7 @@ test.skipIf(process.platform === "win32").each(ultraPrimaries)(
             yield* sink.report(old);
             const index = yield* UsageIndex;
 
-            return yield* Stream.runHead(index.changes);
+            return yield* Stream.runHead(index.changes());
           }).pipe(Effect.provide(cached));
 
           expect(replay).toMatchObject({
