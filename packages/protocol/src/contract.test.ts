@@ -12,7 +12,13 @@ import { DomainEvent } from "./events.ts";
 import { HARNESS_CATALOGUE, harnessEntry } from "./harnesses.ts";
 import { RequestId, Sequence, SessionId, TurnId } from "./ids.ts";
 import { HarnessModels, SessionStreamItem, TurnDetail } from "./rpc.ts";
-import { UsageBucket, UsageReport, UsageStreamItem } from "./usage.ts";
+import {
+  applyPlanLimitChange,
+  PlanLimit,
+  UsageBucket,
+  UsageReport,
+  UsageStreamItem,
+} from "./usage.ts";
 
 /** Decodes a log row or wire message exactly as it was written, as JSON text. */
 const decodeEventJson = Schema.decodeUnknownSync(
@@ -294,6 +300,62 @@ describe("contract compatibility", () => {
 
     expect(bucket.tokens.cacheWrite1h).toBe(0);
     expect(bucket.longContext).toEqual([]);
+  });
+
+  test("legacy removals clear every scope; exact removals clear only the named window", () => {
+    const wire = Schema.fromJsonString(Schema.toCodecJson(UsageStreamItem));
+    const decode = Schema.decodeUnknownSync(wire);
+    const encode = Schema.encodeSync(wire);
+
+    const legacy = decode(
+      '{"_tag":"PlanLimitRemoved","provider":"claude","account":null,"kind":"five-hour"}'
+    );
+
+    const weekly = PlanLimit.make({
+      provider: "claude",
+      account: null,
+      source: "harness",
+      harness: "claude",
+      kind: "weekly",
+      scope: null,
+      windowMinutes: 10_080,
+      usedPercent: 5,
+      status: "ok",
+      resetsAt: null,
+      observedAt: "2026-12-07T00:00:00Z",
+      plan: null,
+    });
+
+    const session = PlanLimit.make({ ...weekly, kind: "five-hour", windowMinutes: 300 });
+    const scoped = PlanLimit.make({ ...session, scope: "opus" });
+    const scopedWeekly = PlanLimit.make({ ...weekly, scope: "opus" });
+
+    const exact = decode(
+      encode(
+        UsageStreamItem.cases.PlanLimitRemoved.make({
+          provider: "claude",
+          account: null,
+          kind: "weekly",
+          scope: null,
+        })
+      )
+    );
+
+    if (
+      !UsageStreamItem.guards.PlanLimitRemoved(legacy) ||
+      !UsageStreamItem.guards.PlanLimitRemoved(exact)
+    )
+      throw new Error("Expected removal frames");
+
+    expect(applyPlanLimitChange([weekly, session, scoped, scopedWeekly], legacy)).toEqual([
+      weekly,
+      scopedWeekly,
+    ]);
+    expect(applyPlanLimitChange([weekly, session, scoped, scopedWeekly], exact)).toEqual([
+      session,
+      scoped,
+      scopedWeekly,
+    ]);
   });
 
   test("Usage from a Daemon without the indexing marker reads as caught up", () => {

@@ -32,6 +32,14 @@ import { type UsageQuery, UsageIndex } from "./service.ts";
 import { SessionActivity, UsageSessions } from "./sessions.ts";
 import { inProcessRunner } from "./runner.ts";
 import { writerOver } from "./writer.ts";
+import {
+  absenceKey,
+  accountKey,
+  emptyCodexBar,
+  LimitSourceCache,
+  pruneSource,
+  type SourceInventory,
+} from "./sources/cache.ts";
 
 const HARNESSES: ReadonlyArray<UsageHarness> = ["claude", "codex"];
 
@@ -58,6 +66,8 @@ export interface UsageIndexOptions {
   readonly seedEveryMs?: number;
   /** Finds the CLI independently of its on/off setting. No detection provider means not found. */
   readonly codexbarFound?: Effect.Effect<boolean>;
+  /** Clears old CodexBar readings before serving the first snapshot when the Host disabled it. */
+  readonly codexBarSetting?: Effect.Effect<boolean | null | undefined>;
   /** Queues a background refresh after a watch takes its snapshot. */
   readonly refreshLimitSources?: Effect.Effect<void>;
   /** How the log roots are watched (`watchRoot`'s policy); tests pass a platform and record the watches. */
@@ -78,9 +88,6 @@ const Observation = Schema.Struct({
 });
 
 const decodeObservation = Schema.decodeUnknownOption(Schema.fromJsonString(Observation));
-
-const accountKey = ({ provider, account }: PlanLimitObservation) =>
-  JSON.stringify([provider, account]);
 
 const removed = ({ provider, account }: PlanLimitObservation) =>
   UsageStreamItem.cases.PlanLimitRemoved.make({ provider, account, kind: "five-hour" });
@@ -188,7 +195,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const absent = new Map<string, PlanLimitObservation>();
 
   const loadedLimits = yield* Effect.cached(
-    Effect.map(opened, ({ writer }) => {
+    Effect.gen(function* () {
+      const { writer, history } = yield* opened;
+      const disabled = (yield* options.codexBarSetting ?? Effect.succeed(null)) === false;
+
       for (const limit of writer.planLimits()) limits.set(planLimitKey(limit), limit);
 
       for (const record of writer.noFiveHour()) {
@@ -197,8 +207,18 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
         if (Option.isSome(observation))
           absent.set(accountKey(observation.value), observation.value);
       }
+
+      if (disabled) pruneSource(emptyCodexBar, limits, absent, writer, history);
     })
   );
+
+  const reconcile = Effect.fnUntraced(function* (inventory: SourceInventory) {
+    const { writer, history } = yield* opened;
+    yield* loadedLimits;
+    const changes = pruneSource(inventory, limits, absent, writer, history);
+
+    if (changes.length > 0) yield* PubSub.publishAll(pubsub, changes);
+  });
 
   /** The whole-plan weekly window carries how much of it a 5-hour window uses (the forecast's estimate). */
   const withSessionBurn = (limit: PlanLimit, history: LimitHistory): PlanLimit => {
@@ -259,7 +279,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
         : PlanLimit.make({ ...weekly, weeklyPerSession: null });
 
     db.transaction(() => {
-      writer.putMeta(`plan-limit-no-five-hour:${identity}`, JSON.stringify(observation));
+      writer.putMeta(absenceKey(identity), JSON.stringify(observation));
       history.clear(planLimitKey({ ...observation, kind: "five-hour", scope: null }));
 
       for (const key of keys) {
@@ -351,28 +371,29 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     void syncWatchers();
   });
 
-  const changes = Stream.unwrap(
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(startWatching, () => stopWatching);
-      // Seeded before subscribing, so seeded values come once, with the known ones.
-      yield* seedLimits(false);
-      const subscription = yield* PubSub.subscribe(pubsub);
+  const changes: UsageIndex["Service"]["changes"] = (refreshSources) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(startWatching, () => stopWatching);
+        // Seeded before subscribing, so seeded values come once, with the known ones.
+        yield* seedLimits(false);
+        const subscription = yield* PubSub.subscribe(pubsub);
 
-      const known = [
-        ...[...absent.values()].map(removed),
-        ...[...limits.values()].map((limit) =>
-          UsageStreamItem.cases.PlanLimitChanged.make({ limit })
-        ),
-      ];
+        const known = [
+          ...[...absent.values()].map(removed),
+          ...[...limits.values()].map((limit) =>
+            UsageStreamItem.cases.PlanLimitChanged.make({ limit })
+          ),
+        ];
 
-      yield* options.refreshLimitSources ?? Effect.void;
+        if (refreshSources?.() === true) yield* options.refreshLimitSources ?? Effect.void;
 
-      // Catch up in the background, once the index is in use (a Client queried it).
-      if (used) yield* request(HARNESSES);
+        // Catch up in the background, once the index is in use (a Client queried it).
+        if (used) yield* request(HARNESSES);
 
-      return Stream.concat(Stream.fromIterable(known), Stream.fromSubscription(subscription));
-    })
-  );
+        return Stream.concat(Stream.fromIterable(known), Stream.fromSubscription(subscription));
+      })
+    );
 
   // Log changes (while watched) and Turn ends wake a pass, once they settle.
   const settle = Effect.gen(function* () {
@@ -418,12 +439,19 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   const service = UsageIndex.of({ refresh, query, responses, changes, planLimits });
 
-  return { service, planLimits: PlanLimitSink.of({ report: reportPlanLimit, noFiveHour }) };
+  return {
+    service,
+    planLimits: PlanLimitSink.of({ report: reportPlanLimit, noFiveHour }),
+    reconcile,
+  };
 });
 
 export const UsageIndexLive = (options: UsageIndexOptions = {}) =>
   Layer.effectContext(
-    Effect.map(makeUsageIndex(options), ({ service, planLimits }) =>
-      Context.make(UsageIndex, service).pipe(Context.add(PlanLimitSink, planLimits))
+    Effect.map(makeUsageIndex(options), ({ service, planLimits, reconcile }) =>
+      Context.make(UsageIndex, service).pipe(
+        Context.add(PlanLimitSink, planLimits),
+        Context.add(LimitSourceCache, LimitSourceCache.of({ reconcile }))
+      )
     )
   );

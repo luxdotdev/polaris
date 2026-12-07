@@ -1,9 +1,13 @@
 import { delimiter } from "node:path";
-import { codexBarEnabled, type PlanLimit } from "@polaris/protocol";
+import { codexBarEnabled, type PlanLimit, planLimitKey } from "@polaris/protocol";
 import { Clock, Effect, Queue } from "effect";
 import { findExecutable, pathOf, windowsSearch } from "../../platform/executable.ts";
 import type { PlanLimitObservation } from "../../services.ts";
 import { absolutePath, repositoryEnv } from "../../service/childEnv.ts";
+
+import { accountKey, emptyCodexBar, type SourceInventory } from "./cache.ts";
+
+const MIN_REFRESH_NS = 60_000_000_000n;
 
 const REFRESH_MS = 5 * 60_000;
 
@@ -13,6 +17,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 export interface LimitSourceOptions {
   readonly codexBarSetting: Effect.Effect<boolean | null | undefined>;
+  readonly subscribeCodexBarOff?: (off: () => void) => () => void;
   readonly searchPath?: string;
   readonly env?: Env;
   readonly timeoutMs?: number;
@@ -34,13 +39,42 @@ const detect = (options: LimitSourceOptions, env: Env) => {
   return { agy: find("agy"), codexbar: find("codexbar") };
 };
 
+const rateLimited = <A, R>(poll: (binary: string) => Effect.Effect<A, never, R>) => {
+  let last: bigint | undefined;
+
+  return Effect.fnUntraced(function* (binary: string) {
+    const now = yield* Clock.monotonicTimeNanos;
+
+    if (last !== undefined && now - last < MIN_REFRESH_NS) return;
+    last = now;
+    yield* poll(binary);
+  });
+};
+
 export const startLimitSources = Effect.fnUntraced(function* (
   options: LimitSourceOptions,
   report: (limit: PlanLimit) => Effect.Effect<void>,
-  noFiveHour: (reading: PlanLimitObservation) => Effect.Effect<void> = () => Effect.void
+  noFiveHour: (reading: PlanLimitObservation) => Effect.Effect<void> = () => Effect.void,
+  reconcile: (inventory: SourceInventory) => Effect.Effect<void> = () => Effect.void
 ) {
   const env = options.env ?? process.env;
   const { agy, codexbar } = detect(options, env);
+
+  let disabledGeneration = 0;
+
+  if (options.subscribeCodexBarOff !== undefined) {
+    const off = yield* Queue.dropping<void>(1);
+
+    const stop = options.subscribeCodexBarOff(() => {
+      disabledGeneration++;
+      Queue.offerUnsafe(off, undefined);
+    });
+
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    yield* Effect.forkScoped(
+      Effect.forever(Effect.andThen(Queue.take(off), reconcile(emptyCodexBar)))
+    );
+  }
 
   if (agy === null && codexbar === null) return { codexbarFound: false, refresh: Effect.void };
 
@@ -52,7 +86,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
 
   const read = Effect.fnUntraced(function* <A>(
     binary: string,
-    decode: (text: string, observedAt: string) => ReadonlyArray<A>
+    decode: (text: string, observedAt: string) => A | null
   ) {
     const { usageCommand } = yield* Effect.promise(() => import("./command.ts"));
 
@@ -66,24 +100,69 @@ export const startLimitSources = Effect.fnUntraced(function* (
       }),
     });
 
-    if (text === null) return [];
+    if (text === null) return null;
 
     return decode(text, new Date(yield* Clock.currentTimeMillis).toISOString());
   });
 
-  const pollAgy = Effect.fnUntraced(function* (binary: string) {
-    const { agyLimits } = yield* Effect.promise(() => import("./decode.ts"));
-    yield* Effect.forEach(yield* read(binary, agyLimits), report, { discard: true });
-  });
+  const pollAgy = rateLimited(
+    Effect.fnUntraced(function* (binary: string) {
+      const { agyLimits } = yield* Effect.promise(() => import("./decode.ts"));
+      const limits = yield* read(binary, agyLimits);
 
-  const pollCodexBar = Effect.fnUntraced(function* (binary: string) {
-    const { codexBarSnapshots } = yield* Effect.promise(() => import("./decode.ts"));
+      if (limits === null) return;
+      yield* Effect.forEach(limits, report, { discard: true });
+      yield* reconcile({
+        ...emptyCodexBar,
+        source: "agy",
+        keys: new Set(limits.map(planLimitKey)),
+      });
+    })
+  );
 
-    for (const batch of yield* read(binary, codexBarSnapshots)) {
-      if (batch.noFiveHour !== null) yield* noFiveHour(batch.noFiveHour);
-      yield* Effect.forEach(batch.limits, report, { discard: true });
-    }
-  });
+  const pollCodexBar = rateLimited(
+    Effect.fnUntraced(function* (binary: string) {
+      const generation = disabledGeneration;
+
+      const { codexBarSnapshots, MAX_CODEXBAR_ACCOUNTS, MAX_CODEXBAR_LIMITS } =
+        yield* Effect.promise(() => import("./decode.ts"));
+
+      const snapshot = yield* read(binary, codexBarSnapshots);
+      const setting = yield* options.codexBarSetting;
+
+      if (snapshot === null || !codexBarEnabled(true, setting) || generation !== disabledGeneration)
+        return;
+      const keys = new Set<string>();
+      const accounts = new Set<string>();
+      const uncertainFiveHour = new Set<string>();
+
+      for (const batch of snapshot.accounts) {
+        if (generation !== disabledGeneration) return;
+        const key = accountKey(batch);
+        accounts.add(key);
+
+        if (batch.noFiveHour === null) uncertainFiveHour.add(key);
+        else yield* noFiveHour(batch.noFiveHour);
+
+        for (const limit of batch.limits) {
+          if (generation !== disabledGeneration) return;
+          keys.add(planLimitKey(limit));
+          yield* report(limit);
+        }
+      }
+
+      if (generation !== disabledGeneration) return;
+      yield* reconcile({
+        source: "codexbar",
+        keys,
+        accounts,
+        uncertainFiveHour,
+        unavailable: snapshot.unavailable,
+        maxLimits: MAX_CODEXBAR_LIMITS,
+        maxAccounts: MAX_CODEXBAR_ACCOUNTS,
+      });
+    })
+  );
 
   const pass = Effect.gen(function* () {
     yield* Queue.take(pending);

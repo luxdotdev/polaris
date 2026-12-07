@@ -433,7 +433,9 @@ describe("UsageIndex", () => {
     ];
 
     const snapshot = () =>
-      Effect.flatMap(UsageIndex, (index) => index.changes.pipe(Stream.take(3), Stream.runCollect));
+      Effect.flatMap(UsageIndex, (index) =>
+        index.changes().pipe(Stream.take(3), Stream.runCollect)
+      );
 
     const live = await run(() =>
       Effect.gen(function* () {
@@ -482,7 +484,7 @@ describe("UsageIndex", () => {
       );
 
       const first = await run(() =>
-        Effect.flatMap(UsageIndex, (index) => Stream.runHead(index.changes))
+        Effect.flatMap(UsageIndex, (index) => Stream.runHead(index.changes()))
       );
 
       expect(first).toMatchObject({ value: { limit: { source: "harness", usedPercent: 10 } } });
@@ -505,7 +507,7 @@ describe("UsageIndex", () => {
           yield* sink.report(limitWith(10, { observedAt: current }));
           const index = yield* UsageIndex;
 
-          return yield* Stream.runHead(index.changes);
+          return yield* Stream.runHead(index.changes());
         })
       );
 

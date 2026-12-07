@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Clock, Effect, Layer, Stream } from "effect";
+import { UsageSessions } from "../sessions.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -109,3 +110,30 @@ export const codexOutput = (email = EMAIL, org = ORG) => [
 
 export const printJson = (value: typeof agyOutput | ReturnType<typeof codexOutput>) =>
   `process.stdout.write(${JSON.stringify(JSON.stringify(value))});`;
+
+export const sourceSessions = Layer.succeed(UsageSessions, {
+  history: Effect.succeed([]),
+  current: Effect.succeed([]),
+  activity: Stream.empty,
+});
+
+export const manualPollClock = Effect.gen(function* () {
+  const live = yield* Clock.Clock;
+  let time = 0n;
+  const read = () => time;
+
+  return {
+    clock: {
+      currentTimeMillis: live.currentTimeMillis,
+      currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+      currentTimeNanos: live.currentTimeNanos,
+      currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+      sleep: (duration) => live.sleep(duration),
+      monotonicTimeNanos: Effect.sync(read),
+      monotonicTimeNanosUnsafe: read,
+    } satisfies Clock.Clock,
+    advance: (ms: number) => {
+      time += BigInt(ms) * 1_000_000n;
+    },
+  };
+});

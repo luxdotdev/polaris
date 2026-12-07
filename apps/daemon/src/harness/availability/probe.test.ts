@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { HARNESS_CATALOGUE, type KnownHarnessKind } from "@polaris/protocol";
-import { Effect } from "effect";
+import { HARNESS_CATALOGUE, HarnessAvailability, type KnownHarnessKind } from "@polaris/protocol";
+import { Effect, Schema } from "effect";
 import {
   claudeSignInKind,
   codexSignInKind,
@@ -13,7 +13,7 @@ import {
   probeHarness,
 } from "./probe.ts";
 import { hostProgram } from "../../git/planted.testing.ts";
-import { shellFake } from "../testing/shellFake.ts";
+import { bunFake, shellFake } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const dirs: Array<string> = [];
@@ -43,7 +43,7 @@ const fakeHost = (): FakeHost => {
   writeFileSync(log, "");
 
   return {
-    env: { HOME: home, PATH: bin, TMP: tmpdir(), TEMP: tmpdir(), POLARIS_TEST_CALLS: log },
+    env: { HOME: home, PATH: bin, TMP: tmpdir(), TEMP: tmpdir() },
     home,
     bin,
     exe: (name) => join(bin, process.platform === "win32" ? `${name}.cmd` : name),
@@ -60,7 +60,7 @@ const fakeBinary = (
   shellFake(
     host.bin,
     name,
-    `echo "$*" >> "$POLARIS_TEST_CALLS"
+    `echo "$*" >> "../calls.log"
 if [ "$1" = "--version" ]; then
 ${script.version}
 fi
@@ -90,7 +90,7 @@ describe("probeHarness", () => {
     const env = { ...host.env, FX_HOME: fxHome, POLARIS_FX: binary };
     fakeBinary(host, "custom-fx", {
       version: "echo 0.0.18; exit 0",
-      status: `echo "$FX_HOME" >> "$POLARIS_TEST_CALLS"
+      status: `echo "$FX_HOME" >> "../calls.log"
 echo '{"auth":"Codex subscription","connected_providers":["codex","provider.other_2-test"],"account":"someone@example.com"}'`,
     });
 
@@ -108,6 +108,62 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
     expect(JSON.stringify(report)).not.toContain("Codex subscription");
     expect(host.calls()).toEqual(["--version", "status --json", fxHome]);
   });
+
+  test.each([
+    ["fx", "fx", "0.0.18", { connected_providers: ["codex"] }],
+    ["antigravity", "agy", "1.5.25", { status: "SUCCESS" }],
+  ] as const)(
+    "%s probes receive only the environment they need",
+    async (kind, binary, version, status) => {
+      const host = fakeHost();
+      mkdirSync(join(host.home, ".gemini", "antigravity-cli"), { recursive: true });
+
+      const config = {
+        FX_HOME: join(host.home, "fx-config"),
+        XDG_CONFIG_HOME: join(host.home, "xdg-config"),
+        LC_ALL: "C",
+      };
+
+      const canaries = {
+        POLARIS_SECRET: "probe-canary",
+        AWS_ACCESS_KEY_ID: "probe-canary",
+        FX_ACCESS_TOKEN: "probe-canary",
+        XDG_API_KEY: "probe-canary",
+        LC_TOKEN: "probe-canary",
+        SSH_AUTH_SOCK: "probe-canary",
+        HTTPS_PROXY: "probe-canary",
+        NODE_OPTIONS: "probe-canary",
+        CODEX_HOME: "probe-canary",
+      };
+
+      const keys = Object.keys({ HOME: "", ...config, ...canaries });
+      bunFake(
+        host.bin,
+        binary,
+        `
+      const version = process.argv[2] === "--version";
+      const vars = ${JSON.stringify(keys)}.map((key) => [key, process.env[key]]);
+      await Bun.write(version ? "../version-env" : "../status-env", JSON.stringify(Object.fromEntries(vars)));
+      console.log(version ? ${JSON.stringify(version)} : ${JSON.stringify(JSON.stringify(status))});
+    `
+      );
+
+      expect((await probe(kind, { ...host.env, ...config, ...canaries })).status).toBe("ready");
+
+      const expected = {
+        HOME: host.home,
+        XDG_CONFIG_HOME: config.XDG_CONFIG_HOME,
+        LC_ALL: config.LC_ALL,
+        FX_HOME: kind === "fx" ? config.FX_HOME : undefined,
+      };
+
+      for (const phase of ["version", "status"]) {
+        expect(JSON.parse(readFileSync(join(host.home, "..", `${phase}-env`), "utf8"))).toEqual(
+          expected
+        );
+      }
+    }
+  );
 
   test.each([
     ['echo \'{"auth":"missing"}\'', "needs-sign-in"],
@@ -230,7 +286,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
     });
   });
 
-  test("an answer the probe can't read is unknown, with the Harness's words", async () => {
+  test("a failed Claude status probe reports the exit code, not the Harness output", async () => {
     const host = fakeHost();
     writeFileSync(join(host.home, ".claude.json"), "{}");
     fakeBinary(host, "claude", {
@@ -240,7 +296,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
 
     expect(await probe("claude", host.env)).toMatchObject({
       status: "unknown",
-      detail: "error: unknown command auth",
+      detail: "`claude auth status` exited with code 2",
     });
   });
 
@@ -333,7 +389,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
   test("Codex gets CODEX_HOME explicitly, and isn't asked when it has never run", async () => {
     const host = fakeHost();
     fakeBinary(host, "codex", {
-      version: `echo "home=$CODEX_HOME" >> "$POLARIS_TEST_CALLS"; echo 'codex-cli 0.158.0'; exit 0`,
+      version: `echo "home=$CODEX_HOME" >> "../calls.log"; echo 'codex-cli 0.158.0'; exit 0`,
       status: "exit 0",
     });
 
@@ -357,7 +413,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
   test("OpenCode is ready once installed; --version writes nothing under the user's home", async () => {
     const host = fakeHost();
     fakeBinary(host, "opencode", {
-      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "data=$XDG_DATA_HOME" >> "$POLARIS_TEST_CALLS"; echo "opencode v2.4.3"; exit 0`,
+      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "data=$XDG_DATA_HOME" >> "../calls.log"; echo "opencode v2.4.3"; exit 0`,
       status: "exit 0",
     });
 
@@ -524,16 +580,40 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
     });
   });
 
-  test("a failing --version is unknown", async () => {
+  test.each([
+    ["fx", "fx"],
+    ["antigravity", "agy"],
+  ] as const)("%s sends a classified version failure instead of stderr", async (kind, binary) => {
     const host = fakeHost();
-    fakeBinary(host, "codex", { version: "echo 'segfault' >&2; exit 139", status: "exit 0" });
+    fakeBinary(host, binary, {
+      version: "echo 'stderr-canary account@example.com' >&2; exit 27",
+      status: "exit 0",
+    });
 
-    expect(await probe("codex", host.env)).toMatchObject({
+    const report = Schema.encodeSync(HarnessAvailability)(await probe(kind, host.env));
+    expect(report).toMatchObject({
       status: "unknown",
       version: null,
-      detail: "segfault",
+      detail: `\`${binary} --version\` exited with code 27`,
     });
+    expect(JSON.stringify(report)).not.toContain("stderr-canary");
+    expect(host.calls()).toEqual(["--version"]);
   });
+
+  test.each(["development", "99999999999999999999999999999.1.2"])(
+    "an unrecognized version (%s) does not trigger a sign-in probe",
+    async (version) => {
+      const host = fakeHost();
+      fakeBinary(host, "fx", { version: `echo ${version}; exit 0`, status: "exit 0" });
+
+      expect(await probe("fx", host.env)).toMatchObject({
+        status: "unknown",
+        version: null,
+        detail: "`fx --version` did not report a recognized version",
+      });
+      expect(host.calls()).toEqual(["--version"]);
+    }
+  );
 });
 
 test("probing loads no driver, so the Agent SDK, Codex bindings, OpenCode and ACP drivers stay unloaded (ENG-196)", async () => {

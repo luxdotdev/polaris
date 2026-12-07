@@ -84,21 +84,23 @@ test.skipIf(process.platform === "win32")(
             const index = yield* UsageIndex;
             let first = true;
 
-            const frames = yield* index.changes.pipe(
-              Stream.filter((frame) => !UsageStreamItem.guards.PlanLimitRemoved(frame)),
-              Stream.take(4),
-              Stream.tap((frame) =>
-                Effect.gen(function* () {
-                  if (!first) return;
-                  first = false;
-                  expect(frame).toMatchObject({
-                    limit: { provider: "antigravity", usedPercent: 50 },
-                  });
-                  yield* Effect.promise(() => Bun.write(gate, "go"));
-                })
-              ),
-              Stream.runCollect
-            );
+            const frames = yield* index
+              .changes(() => true)
+              .pipe(
+                Stream.filter((frame) => !UsageStreamItem.guards.PlanLimitRemoved(frame)),
+                Stream.take(4),
+                Stream.tap((frame) =>
+                  Effect.gen(function* () {
+                    if (!first) return;
+                    first = false;
+                    expect(frame).toMatchObject({
+                      limit: { provider: "antigravity", usedPercent: 50 },
+                    });
+                    yield* Effect.promise(() => Bun.write(gate, "go"));
+                  })
+                ),
+                Stream.runCollect
+              );
 
             const report = yield* index.query({
               from: known.observedAt,

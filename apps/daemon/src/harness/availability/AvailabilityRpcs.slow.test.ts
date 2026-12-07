@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HARNESS_CATALOGUE } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber, Option, type Scope, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
+import { HARNESS_CATALOGUE, HostHarnesses } from "@polaris/protocol";
+import { Deferred, Duration, Effect, Fiber, Option, Schema, type Scope, Stream } from "effect";
+import { Headers } from "effect/http";
+import { Rpc, RpcMessage, RpcTest } from "effect/rpc";
+import { ConnectionUserAccess } from "../../userAccess/connection.ts";
 import { TestClock } from "effect/testing";
 import {
   Availability,
@@ -15,6 +17,7 @@ import {
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 import { runProbe } from "./probe.ts";
 import { bunFake, shellFake, shPath } from "../testing/shellFake.ts";
+import { isRunning } from "../../platform/processes.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const dirs: Array<string> = [];
@@ -67,6 +70,21 @@ const run = <A, E>(
 
 const client = RpcTest.makeClient(AvailabilityRpcs).pipe(Effect.provide(AvailabilityRpcsLive));
 
+const force = (holds = true, id = 1) =>
+  Effect.flatMap(AvailabilityRpcs.accessHandler("harness.availability"), (handler) =>
+    handler(
+      { refresh: true },
+      {
+        client: new Rpc.ServerClient(id).annotate(ConnectionUserAccess, {
+          holds: () => holds,
+          refused: () => !holds,
+        }),
+        requestId: RpcMessage.RequestId(1),
+        headers: Headers.empty,
+      }
+    ).pipe(Effect.map(Schema.decodeUnknownSync(HostHarnesses)))
+  ).pipe(Effect.provide(AvailabilityRpcsLive));
+
 test("a probe that times out cannot report success from partial stdout", async () => {
   const host = fakeHost();
   const argv = [process.execPath, "-e", 'console.log("SUCCESS"); await Bun.sleep(15_000)'];
@@ -74,10 +92,91 @@ test("a probe that times out cannot report success from partial stdout", async (
   expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
     exitCode: null,
     stdout: "",
+    failure: "timed out",
   });
 }, 8_000);
 
+// A killed orphan can briefly be a zombie on POSIX; it can no longer do work.
+const isLive = (pid: number) => {
+  const stat = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(pid)]);
+
+  return stat.exitCode === 0 && !stat.stdout.toString().trim().startsWith("Z");
+};
+
+test.skipIf(process.platform === "win32")(
+  "a probe timeout escalates when a grandchild ignores SIGTERM",
+  async () => {
+    const host = fakeHost();
+
+    const grandchild = `
+    const { writeFileSync } = require("node:fs");
+    process.on("SIGTERM", () => writeFileSync("term-received", "yes"));
+    writeFileSync("grandchild-pid", String(process.pid));
+    await Bun.sleep(12_000);
+  `;
+
+    const helper = `await Bun.spawn([process.execPath, "-e", ${JSON.stringify(grandchild)}]).exited`;
+    const root = `await Bun.spawn([process.execPath, "-e", ${JSON.stringify(helper)}], { stdout: "inherit", stderr: "inherit" }).exited`;
+    const argv = [process.execPath, "-e", root];
+    let pid: number | undefined;
+
+    try {
+      expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
+        exitCode: null,
+      });
+      pid = Number(readFileSync(join(host.env.HOME, "grandchild-pid"), "utf8"));
+      expect(pid).toBeGreaterThan(0);
+
+      for (let i = 0; i < 20 && isLive(pid); i++) await Bun.sleep(10);
+      expect(isLive(pid)).toBe(false);
+      expect(readFileSync(join(host.env.HOME, "term-received"), "utf8")).toBe("yes");
+    } finally {
+      if (pid !== undefined && pid > 0 && isRunning(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+  8_000
+);
+
 describe("harness.availability", () => {
+  test("only user access can refresh availability and reconnects share the same minimum interval", async () => {
+    const host = fakeHost();
+
+    const observed = await run(
+      host.env,
+      Effect.gen(function* () {
+        const cold = yield* force(false);
+        const coldCount = yield* Effect.promise(() => host.probes());
+        const first = yield* force();
+        host.signIn();
+        yield* TestClock.adjust("59 seconds");
+        const early = yield* force(true, 2);
+        yield* TestClock.adjust("1 second");
+        const denied = yield* force(false, 3);
+        const before = yield* Effect.promise(() => host.probes());
+
+        const fresh = yield* Effect.all([force(true, 4), force(true, 5), force(true, 6)], {
+          concurrency: "unbounded",
+        });
+
+        const after = yield* Effect.promise(() => host.probes());
+
+        return { cold, coldCount, first, early, denied, fresh, before, after };
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+
+    expect(observed.cold.harnesses).toEqual([]);
+    expect(observed.coldCount).toBe(0);
+    expect(observed.early).toEqual(observed.first);
+    expect(observed.denied).toEqual(observed.first);
+    expect(observed.before).toBe(1);
+    expect(observed.fresh.map((value) => statuses(value).codex)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+    ]);
+    expect(observed.after).toBe(2);
+  });
+
   test("probes once, answers from the cache, probes again on refresh", async () => {
     const host = fakeHost();
 
@@ -88,10 +187,11 @@ describe("harness.availability", () => {
         const first = yield* rpc["harness.availability"]({ refresh: false });
         const second = yield* rpc["harness.availability"]({ refresh: false });
         host.signIn();
-        const refreshed = yield* rpc["harness.availability"]({ refresh: true });
+        yield* TestClock.adjust(STALE_AFTER);
+        const refreshed = yield* force();
 
         return [first, second, refreshed] as const;
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
     );
 
     expect(first.harnesses.map((h) => h.harness)).toEqual(HARNESS_CATALOGUE.map((h) => h.kind));
@@ -168,7 +268,7 @@ describe("harness.availability", () => {
         yield* rpc["harness.availability"]({ refresh: false });
         yield* (yield* HarnessSignIn).signInRefused("codex");
         const refused = yield* rpc["harness.availability"]({ refresh: false });
-        const refreshed = yield* rpc["harness.availability"]({ refresh: true });
+        const refreshed = yield* force();
 
         return [refused, refreshed] as const;
       })
@@ -250,10 +350,11 @@ describe("harness.availability", () => {
 
         yield* Deferred.await(first);
         host.signIn();
-        yield* rpc["harness.availability"]({ refresh: true });
+        yield* TestClock.adjust(STALE_AFTER);
+        yield* force();
 
         return yield* Fiber.join(watching);
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
     );
 
     expect(reports.map((r) => statuses(r).codex)).toEqual(["needs-sign-in", "ready"]);
@@ -328,7 +429,7 @@ describe("harness.availability", () => {
     expect(statuses(asked)).toMatchObject({ codex: "needs-sign-in" });
   });
 
-  test("a refresh during a probe waits for a probe that starts after it", async () => {
+  test("a refresh during a probe joins it instead of starting another", async () => {
     const host = fakeHost();
     host.slowDown();
 
@@ -339,7 +440,7 @@ describe("harness.availability", () => {
         const first = yield* Effect.forkChild(rpc["harness.availability"]({ refresh: false }));
         yield* Effect.sleep("100 millis");
         host.signIn();
-        const refreshed = yield* rpc["harness.availability"]({ refresh: true });
+        const refreshed = yield* force();
         yield* Fiber.join(first);
 
         return refreshed;
@@ -347,6 +448,7 @@ describe("harness.availability", () => {
     );
 
     expect(statuses(refreshed)).toMatchObject({ codex: "ready" });
+    expect(await host.probes()).toBe(1);
   });
 
   test("a sign-in after the report goes stale reaches the next ask that needs it current", async () => {
