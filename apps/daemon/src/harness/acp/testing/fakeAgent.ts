@@ -47,8 +47,8 @@ export const Scenario = Schema.Struct({
   /** A file the test creates to let the agent answer session/new. */
   newSessionGate: Schema.optional(Schema.String),
   resumeError: Schema.optional(Schema.Boolean),
-  /** Start a long-lived tool subprocess that inherits the agent's stdout. */
-  spawnTool: Schema.optional(Schema.Boolean),
+  /** Start a TERM-resistant tool, optionally detached or deliberately orphaned. */
+  spawnTool: Schema.optional(Schema.Literals(["grouped", "detached", "orphaned"])),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
@@ -105,19 +105,10 @@ if (log && scenario.oneSessionPerConnection === true)
     `${JSON.stringify({ method: "fake/spawn", params: { pid: process.pid, argv: process.argv.slice(2) } })}\n`
   );
 
-if (log && scenario.spawnTool)
-  Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `import { appendFileSync } from "node:fs";
-         process.on("SIGTERM", () => {});
-         appendFileSync(process.argv[1], JSON.stringify({ method: "fake/tool", params: { pid: process.pid } }) + "\\n");
-         setTimeout(() => {}, 60_000);`,
-      log,
-    ],
-    { stdin: "ignore", stdout: "inherit", stderr: "inherit" }
-  );
+if (log && scenario.spawnTool) {
+  const { startFakeTool } = await import("./fakeTool.ts");
+  await startFakeTool(log, scenario.spawnTool);
+}
 
 /** The session the agent serves: its own, or the one a client resumed. */
 let sessionId =

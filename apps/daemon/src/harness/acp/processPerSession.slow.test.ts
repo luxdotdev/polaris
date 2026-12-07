@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ApprovalDecision,
@@ -25,6 +25,7 @@ import {
 import { LiveItem } from "../../store/EventStore.ts";
 import type { HarnessDriver } from "../HarnessDriver.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
+import { processStatus } from "../processTable.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { type AcpHarness, COPILOT, FX } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
@@ -131,11 +132,7 @@ const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
 
-    if (process.platform !== "linux") return true;
-
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    return processStatus(pid)?.dead !== true;
   } catch (error) {
     if (
       error instanceof Error &&
@@ -372,45 +369,76 @@ test("if the replacement cannot resume, it stops and preserves the saved cursor"
   );
 });
 
-for (const ending of ["shutdown", "close", "restart", "crash"] as const) {
-  test.skipIf(process.platform === "win32")(
-    `a dedicated agent's tool process stops on ${ending}`,
-    async () => {
-      const agent = await start({
-        spawnTool: true,
-        initialize: {
-          protocolVersion: 1,
-          agentCapabilities: { sessionCapabilities: { resume: {} } },
-        },
-      });
+const endings = ["shutdown", "close", "restart", "crash"] as const;
 
-      const open = await agent.open();
-      await run(waitUntil(() => agent.toolPids().length === 1, 2000, "the tool is running"));
-      const [tool] = agent.toolPids();
+const stopAgent = async (
+  agent: Awaited<ReturnType<typeof start>>,
+  open: Awaited<ReturnType<Awaited<ReturnType<typeof start>>["open"]>>,
+  ending: (typeof endings)[number]
+) => {
+  switch (ending) {
+    case "shutdown":
+      return run(open.session.signalShutdown!);
+    case "close":
+      return open.close();
+    case "restart": {
+      await run(open.session.setPermissionMode("supervised"));
+      await run(open.session.sendTurn(turn(1)));
+      expect(await open.waitFor("TurnEnded")).toEqual(
+        HarnessEvent.TurnEnded({ turnId: turn(1).turnId, status: "completed", error: null })
+      );
 
-      expect(alive(tool!)).toBe(true);
+      return;
+    }
 
-      if (ending === "shutdown") {
-        await run(open.session.signalShutdown!);
-      } else if (ending === "close") {
-        await open.close();
-      } else if (ending === "restart") {
-        await run(open.session.setPermissionMode("full-access"));
-        await run(open.session.sendTurn(turn(1)));
-        expect(await open.waitFor("TurnEnded")).toEqual(
-          HarnessEvent.TurnEnded({ turnId: turn(1).turnId, status: "completed", error: null })
-        );
-      } else {
-        process.kill(agent.processes()[0]!.pid, "SIGKILL");
-        const exited = await open.waitFor("Exited");
+    case "crash": {
+      process.kill(agent.processes()[0]!.pid, "SIGKILL");
+      const exited = await open.waitFor("Exited");
 
-        expect(HarnessEvent.$is("Exited")(exited) && exited.error).toMatch(/copilot exited/);
-      }
+      expect(HarnessEvent.$is("Exited")(exited) && exited.error).toMatch(/copilot exited/);
+    }
+  }
+};
 
-      await expectStopped(tool!);
-    },
-    8_000
-  );
+const toolKind = "orphaned";
+
+test.skipIf(process.platform !== "darwin")(
+  "closing one Agent Session leaves another macOS orphan alone",
+  async () => {
+    const agent = await start({ spawnTool: toolKind });
+    const first = await agent.open();
+    await agent.open();
+    const [owned, unrelated] = agent.toolPids();
+
+    await first.close();
+    await expectStopped(owned!);
+    expect(alive(unrelated!)).toBe(true);
+    expect(agent.methods().filter((method) => method === "fake/tool-term")).toHaveLength(1);
+  }
+);
+
+for (const ending of endings) {
+  test(`a dedicated agent's ${toolKind} tool process stops on ${ending}`, async () => {
+    const agent = await start({
+      spawnTool: toolKind,
+      initialize: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
+      },
+    });
+
+    const open = await agent.open({ permissionMode: "full-access" });
+    const [tool] = agent.toolPids();
+
+    expect(alive(tool!)).toBe(true);
+    await stopAgent(agent, open, ending);
+
+    if (ending === "restart") expect(alive(tool!)).toBe(false);
+    else await expectStopped(tool!);
+
+    if (process.platform !== "win32" && ending !== "crash")
+      expect(agent.methods()).toContain("fake/tool-term");
+  }, 8_000);
 }
 
 test.each(["", "--another-option"])(
@@ -566,6 +594,27 @@ const sendAfterModeChange = Effect.gen(function* () {
 });
 
 const interruptGrace = 700;
+
+test("a forced Stop reaps the dedicated agent's tool after its cancel goes unanswered", async () => {
+  const agent = await start({
+    spawnTool: toolKind,
+    prompts: [{ steps: [{ waitForFile: join(tempDir(), "never-released") }] }],
+  });
+
+  await run(
+    Effect.gen(function* () {
+      yield* startEngineSession(agent.driver, sessionId);
+      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+      const [tool] = agent.toolPids();
+
+      expect(alive(tool!)).toBe(true);
+      yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
+      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted");
+      yield* Effect.promise(() => expectStopped(tool!));
+      expect(agent.methods()).toContain("session/cancel");
+    }).pipe(onEngine(agent.driver, { interruptGrace: "200 millis" }))
+  );
+});
 
 test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] as const)(
   "a committed Stop settles a pending ACP reconnect without sending the prompt (%s)",

@@ -122,6 +122,12 @@ switch (command) {
     break;
   }
 
+  case "acp-supervisor": {
+    const { runAcpSupervisor } = await import("./harness/acp/supervisor.ts");
+    process.exit(await runAcpSupervisor(args));
+    break;
+  }
+
   case "rules-scan": {
     const { runRulesScan } = await import("./rules/patterns/child.ts");
     process.exit(await runRulesScan());

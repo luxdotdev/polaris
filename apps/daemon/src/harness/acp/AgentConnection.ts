@@ -5,15 +5,14 @@
  * (`session/request_permission`, `elicitation/create`) are routed to it; anything
  * else the agent asks is refused.
  */
-import { harnessEnv } from "../environment.ts";
 import { harnessProcesses } from "../processIdentity.ts";
 import { appendFileSync } from "node:fs";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { ownProcessGroup, stopChild } from "../../platform/processes.ts";
+import { stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
-import { DedicatedProcessTree, stopPosixTree, stopWindowsTree } from "./dedicatedProcess.ts";
+import { spawnAgentProcess } from "./agentProcess.ts";
 
 /** What a session receives from the agent. */
 export interface SessionRoute {
@@ -52,7 +51,7 @@ export interface AgentConnection {
   /** Closes the ACP session if supported. The process is owned by its scope. */
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
   /** Waits for the child and the descendants captured during teardown to exit. */
-  readonly awaitExit: Effect.Effect<void>;
+  readonly awaitExit: Effect.Effect<void, HarnessError>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
@@ -86,6 +85,8 @@ interface OutgoingMessage {
 const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(P.RpcMessage));
 
 const decodeNotification = Schema.decodeUnknownOption(P.SessionNotification);
+
+const isToolStart = Schema.is(Schema.Struct({ sessionUpdate: Schema.Literal("tool_call") }));
 
 const decodeSessionScoped = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
 
@@ -152,70 +153,52 @@ export const spawnAgent = (
     let nextId = 1;
     let stopping = false;
 
-    const group = options.dedicated === true && ownProcessGroup();
-    let tree: DedicatedProcessTree | undefined;
-    let retirement: Promise<void> | undefined;
+    type Process = ReturnType<typeof spawnAgentProcess>;
 
-    const retire = (child: Bun.Subprocess) =>
-      (retirement ??= tree === undefined ? stopWindowsTree(child) : stopPosixTree(child, tree));
+    let retirement: Promise<boolean | void> | undefined;
+    const unconfirmed = `${options.harness} tool process exit could not be confirmed`;
 
-    const awaitExit = (child: Bun.Subprocess) =>
-      Effect.promise(() => child.exited).pipe(Effect.asVoid);
+    const retire = (agent: Process) => (retirement ??= agent.retire?.());
 
-    const stop = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
-      Effect.suspend(() => {
-        if (stopping) return Effect.void;
-        stopping = true;
+    const awaitExit = (agent: Process) =>
+      Effect.promise(async () => {
+        await agent.child.exited;
 
-        if (options.dedicated) {
-          return Effect.promise(async () => {
-            const retiring = retire(child);
-
-            // On Windows, keep stdin open until taskkill has found the live root.
-            if (!group) await retiring;
-            void child.stdin.end();
-          });
-        }
-
-        return Effect.sync(() => {
-          void child.stdin.end();
-
-          if (child.exitCode === null) stopChild(child);
-        });
-      });
-
-    const release = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
-      stop(child).pipe(
-        Effect.andThen(
-          options.dedicated
-            ? Effect.promise(() => retire(child)).pipe(
-                Effect.andThen(awaitExit(child)),
-                Effect.timeout("2 seconds"),
-                Effect.ignore
-              )
-            : Effect.void
+        return await retire(agent);
+      }).pipe(
+        Effect.flatMap((confirmed) =>
+          confirmed === false ? Effect.fail(fail(unconfirmed)) : Effect.void
         )
       );
 
-    const proc = yield* Effect.acquireRelease(
+    const stop = (agent: Process) =>
+      Effect.sync(() => {
+        if (stopping) return;
+        stopping = true;
+        void retire(agent);
+        void agent.child.stdin.end();
+
+        if (agent.retire === undefined && agent.child.exitCode === null) stopChild(agent.child);
+      });
+
+    const release = (agent: Process) =>
+      stop(agent).pipe(
+        Effect.andThen(
+          agent.retire === undefined
+            ? Effect.void
+            : awaitExit(agent).pipe(Effect.timeout("2 seconds"), Effect.ignore)
+        )
+      );
+
+    const agent = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => {
-          const child = Bun.spawn([...options.argv], {
-            env: harnessEnv(),
-            detached: group,
-            stdin: "pipe",
-            stdout: "pipe",
-            stderr: "pipe",
-          });
-
-          if (group) tree = new DedicatedProcessTree(child.pid);
-
-          return child;
-        },
+        try: () => spawnAgentProcess(options.argv, options.dedicated === true),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release
     );
+
+    const { child: proc, tree } = agent;
 
     if (process.platform !== "win32") {
       const unregister = harnessProcesses.register(proc.pid, {
@@ -228,9 +211,9 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
-    if (options.dedicated) void proc.exited.then(() => retire(proc));
+    if (options.dedicated) void proc.exited.then(() => retire(agent));
 
-    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
+    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(agent));
 
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
@@ -271,8 +254,12 @@ export const spawnAgent = (
       if (method === "session/update") {
         const notification = decodeNotification(params);
 
-        if (Option.isSome(notification))
-          routes.get(notification.value.sessionId)?.onUpdate(notification.value.update);
+        if (Option.isSome(notification)) {
+          const { sessionId, update } = notification.value;
+
+          if (agent.capture !== undefined && isToolStart(update)) agent.capture();
+          routes.get(sessionId)?.onUpdate(update);
+        }
 
         return;
       }
@@ -300,11 +287,14 @@ export const spawnAgent = (
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
 
-      if (options.dedicated) await retire(proc);
+      const confirmed = await retire(agent);
 
-      const reason = stopping
-        ? null
-        : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
+      const reason =
+        confirmed === false
+          ? unconfirmed
+          : stopping
+            ? null
+            : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
 
       for (const deferred of pending.values())
         Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
@@ -321,7 +311,20 @@ export const spawnAgent = (
           Effect.tapError(() => Effect.sync(() => pending.delete(String(id))))
         );
 
-        return yield* Deferred.await(deferred);
+        const reply = Deferred.await(deferred);
+        const capture = agent.capture;
+
+        if (capture === undefined) return yield* reply;
+        const endTracking = method === "session/prompt" ? agent.watchTurn?.() : undefined;
+
+        return yield* reply.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              endTracking?.();
+              capture();
+            })
+          )
+        );
       }).pipe(
         Effect.mapError((e) =>
           isAgentRpcError(e) ? new AgentRpcError({ method, code: e.code, message: e.message }) : e
@@ -389,13 +392,13 @@ export const spawnAgent = (
       closed,
       closeSession: (sessionId) =>
         initialized.agentCapabilities?.sessionCapabilities?.close != null
-          ? Effect.sync(() => tree?.capture()).pipe(
+          ? Effect.sync(() => agent.capture?.()).pipe(
               Effect.andThen(request("session/close", { sessionId })),
               Effect.timeout("2 seconds"),
               Effect.ignore
             )
           : Effect.void,
-      awaitExit: awaitExit(proc).pipe(
+      awaitExit: awaitExit(agent).pipe(
         Effect.andThen(
           Effect.suspend(function check(): Effect.Effect<void> {
             return tree?.hasLiveDescendants()
@@ -404,6 +407,6 @@ export const spawnAgent = (
           })
         )
       ),
-      stop: stop(proc),
+      stop: stop(agent),
     } satisfies AgentConnection;
   });

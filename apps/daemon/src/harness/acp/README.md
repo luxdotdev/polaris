@@ -30,7 +30,13 @@ By default, one agent process per Harness per Host serves all of its Agent Sessi
 
 With `processPerSession`, each Agent Session owns a process from open to close, and a crash affects only that session. The driver's `sessionArgs` callback supplies additional argv after `acpArgs` using the session's permission mode and Model. Model listing starts a separate short-lived process with just `acpArgs`. The driver looks up the binary on every process start.
 
-On POSIX, each dedicated process leads a process group so tools it started are stopped on close, crash and replacement. On Windows, requested shutdown uses the process tree. During Daemon shutdown, Polaris signals its dedicated agent processes first, then closes their session scopes in parallel.
+Dedicated process teardown runs on close, an unconfirmed Stop that forces the process to close, crash, and replacement (including after a permission mode downgrade). During Daemon shutdown, Polaris signals its dedicated processes first, then closes their scopes in parallel.
+
+- On Windows, the agent waits behind a startup gate until its supervisor has an owned, kill-on-close Job Object that allows no breakaway. Closing the job retires the tools even if the agent has already crashed. A replacement requires confirmation that the job is empty. See ADR 0061 for the existing Job Object primitives.
+- On Linux, one supervisor per dedicated process adopts that process's orphaned tools, even after they leave the original process group. It signals by pidfd (Linux 5.3 or newer; a Host without usable pidfds refuses the dedicated launch) so PID reuse cannot redirect a signal. Only that supervisor reaps orphans; it does not change how the Daemon adopts children.
+- On macOS, the agent leads a process group. Polaris captures live ancestry at ACP boundaries and checks fork/exit events during a Turn. At teardown it also matches a random per-agent environment marker in same-user processes, so an ordinary reparented tool is still found. The scan does not log or store process arguments or environment. A tool that clears the inherited marker and reparents before Polaris observes it may still outlive this cleanup; this is not a sandbox.
+
+On POSIX, captured identities are checked before signalling, and a short SIGTERM grace precedes SIGKILL. The replacement waits for the old process and the tracked descendants to stop.
 
 `initialize` offers the agent no file system and no terminal (`fs` and `terminal` false): the Harness uses its own tools, and Polaris sees them as tool calls. It offers form elicitation (`elicitation: { form: {} }`), not URL mode. Polaris never calls `authenticate` or `logout` (ADR 0001).
 

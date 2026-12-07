@@ -1,4 +1,3 @@
-import { killTree } from "../../platform/processes.ts";
 import { processChildren, processStatus } from "../processTable.ts";
 
 const signalProcess = (pid: number, signal: NodeJS.Signals): void => {
@@ -9,7 +8,17 @@ const signalProcess = (pid: number, signal: NodeJS.Signals): void => {
   }
 };
 
-const liveTable = { children: processChildren, status: processStatus, signal: signalProcess };
+interface TreeTable {
+  readonly children: typeof processChildren;
+  readonly status: typeof processStatus;
+  readonly signal: (pid: number, signal: NodeJS.Signals, started?: string) => void;
+}
+
+const liveTable: TreeTable = {
+  children: processChildren,
+  status: processStatus,
+  signal: signalProcess,
+};
 
 /** Retains identities through reparenting and checks them again before signalling. */
 export class DedicatedProcessTree {
@@ -23,7 +32,13 @@ export class DedicatedProcessTree {
     this.started = table.status(pid)?.started;
   }
 
-  capture(): void {
+  remember(owned: ReadonlyArray<readonly [number, string]>): void {
+    for (const [pid, started] of owned) {
+      if (pid !== this.pid) this.descendants.set(pid, started);
+    }
+  }
+
+  capture(watch?: (pid: number) => void): void {
     const parents = [this.pid, ...this.descendants.keys()];
     const visited = new Set<number>();
 
@@ -32,13 +47,23 @@ export class DedicatedProcessTree {
       visited.add(parent);
       const started = parent === this.pid ? this.started : this.descendants.get(parent);
 
-      if (started === undefined || this.table.status(parent)?.started !== started) continue;
+      const status = this.table.status(parent);
+
+      if (started === undefined || status?.started !== started || status.dead) {
+        this.descendants.delete(parent);
+        continue;
+      }
 
       for (const pid of this.table.children(parent)) {
         const status = this.table.status(pid);
 
         if (status?.parentPid !== parent || pid <= 1 || pid === this.pid) continue;
-        this.descendants.set(pid, status.started);
+
+        if (this.descendants.get(pid) !== status.started) {
+          this.descendants.set(pid, status.started);
+          watch?.(pid);
+        }
+
         parents.push(pid);
       }
     }
@@ -46,16 +71,20 @@ export class DedicatedProcessTree {
 
   signal(signal: NodeJS.Signals): void {
     const root = this.table.status(this.pid);
-    const groupOwned = root === undefined || root.started === this.started;
+
+    const groupOwned =
+      root !== undefined && root.started === this.started && root.group === this.pid;
 
     if (groupOwned) this.table.signal(-this.pid, signal);
+    this.signalDescendants(signal, groupOwned ? this.pid : undefined);
+  }
 
+  signalDescendants(signal: NodeJS.Signals, skipGroup?: number): void {
     for (const [pid, started] of this.descendants) {
       const status = this.table.status(pid);
 
-      if (status?.started !== started || status.dead) continue;
-
-      if (!groupOwned || status.group !== this.pid) this.table.signal(pid, signal);
+      if (status?.started !== started || status.dead || status.group === skipGroup) continue;
+      this.table.signal(pid, signal, started);
     }
   }
 
@@ -70,31 +99,41 @@ export class DedicatedProcessTree {
   }
 }
 
-type Child = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
+export type Child = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
 
-const running = (child: Child): boolean => child.exitCode === null && child.signalCode === null;
+export const running = (child: Child): boolean =>
+  child.exitCode === null && child.signalCode === null;
 
-/** taskkill needs a live root. After exit the PID may already name another process. */
-export const stopWindowsTree = (child: Child, kill = killTree): Promise<void> =>
-  running(child) ? kill(child.pid) : Promise.resolve();
+export const TERM_GRACE_MS = 150;
 
 const waitFor = async (done: () => boolean, deadline: number): Promise<void> => {
   while (!done() && performance.now() < deadline) await Bun.sleep(10);
 };
 
 /** Starts synchronously so callers can signal every dedicated Harness before waiting. */
-export const stopPosixTree = async (child: Child, tree: DedicatedProcessTree): Promise<void> => {
-  const stopped = () => !running(child) && !tree.hasLiveDescendants();
-  const start = performance.now();
-  tree.capture();
-
-  if (running(child)) {
-    tree.signal("SIGTERM");
-    await waitFor(stopped, start + 1000);
+export const stopPosixTree = async (
+  child: Child,
+  tree: DedicatedProcessTree,
+  scan = () => {}
+): Promise<void> => {
+  const capture = () => {
+    scan();
     tree.capture();
-  }
+  };
 
-  // Also reaches the original group after an unexpected root exit.
-  tree.signal("SIGKILL");
-  await waitFor(stopped, start + 2000);
+  const stopped = () => !running(child) && !tree.hasLiveDescendants();
+  capture();
+
+  if (stopped()) return;
+  tree.signal("SIGTERM");
+  await waitFor(stopped, performance.now() + TERM_GRACE_MS);
+  capture();
+
+  const deadline = performance.now() + 1500;
+
+  while (!stopped() && performance.now() < deadline) {
+    tree.signal("SIGKILL");
+    await waitFor(stopped, Math.min(deadline, performance.now() + TERM_GRACE_MS));
+    capture();
+  }
 };

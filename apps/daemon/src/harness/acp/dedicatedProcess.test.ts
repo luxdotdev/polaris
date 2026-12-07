@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProcessStatus } from "../processTable.ts";
-import { DedicatedProcessTree, stopPosixTree, stopWindowsTree } from "./dedicatedProcess.ts";
+import { startWindowsAgent } from "./agentProcess.ts";
+import { DedicatedProcessTree, stopPosixTree } from "./dedicatedProcess.ts";
 
 test("teardown escalates against captured descendants after the agent exits", async () => {
   let exitCode: number | null = null;
@@ -52,22 +53,66 @@ test("teardown escalates against captured descendants after the agent exits", as
   expect([...rows.keys()]).toEqual([50]);
 });
 
-test("Windows teardown targets the live tree and leaves a retired PID alone", async () => {
-  const child = { pid: 10, exitCode: null, signalCode: null };
-  const live = new Set([10, 20, 30]);
+test("Windows gates the launch on job assignment and retires the job after a crash", async () => {
+  const exit = Promise.withResolvers<number>();
+  const live = new Set([10, 30]);
+  const job = new Set<number>();
 
-  const kill = (pid: number) => {
-    if (pid === 10) {
-      live.delete(10);
-      live.delete(20);
-    } else live.delete(pid);
+  startWindowsAgent(
+    {
+      pid: 10,
+      exited: exit.promise,
+      send: () => {
+        live.add(20);
 
-    return Promise.resolve();
-  };
+        if (job.has(10)) job.add(20);
+      },
+      kill: () => {
+        throw new Error("Windows teardown must not signal a dead PID");
+      },
+    },
+    (pid) => {
+      job.add(pid);
 
-  await stopWindowsTree(child, kill);
-  await stopWindowsTree({ ...child, pid: 30, exitCode: 1 }, kill);
-  await stopWindowsTree({ ...child, pid: 30, signalCode: "SIGTERM" }, kill);
+      return () => {
+        for (const member of job) live.delete(member);
+
+        return Promise.resolve(true);
+      };
+    }
+  );
+
+  expect([...live]).toEqual([10, 30, 20]);
+  live.delete(10);
+  job.delete(10);
+  exit.resolve(1);
+  await exit.promise;
 
   expect([...live]).toEqual([30]);
+});
+
+test("Windows leaves no running supervisor if job assignment fails", () => {
+  let state = "waiting";
+  const exit = Promise.withResolvers<number>();
+
+  expect(() =>
+    startWindowsAgent(
+      {
+        pid: 10,
+        exited: exit.promise,
+        send: () => {
+          state = "running";
+        },
+        kill: () => {
+          state = "terminated";
+          exit.resolve(1);
+        },
+      },
+      () => {
+        throw new Error("job assignment failed");
+      }
+    )
+  ).toThrow("job assignment failed");
+
+  expect(state).toBe("terminated");
 });
