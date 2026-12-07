@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import {
   boundedLessons,
   briefMaxChars,
+  expectedLessons,
   idleCases,
   markers,
   recallCases,
@@ -15,15 +16,24 @@ const Reply = Schema.Struct({
   reply: Schema.String,
 });
 
+const RecallRow = Schema.Struct({
+  title: Schema.String,
+  body: Schema.String,
+  scope: Schema.NonEmptyString,
+});
+
 const Recall = Schema.Struct({
   id: Schema.String,
-  results: Schema.Array(Schema.String),
+  results: Schema.Array(RecallRow),
   staleWrite: Schema.optional(Schema.Literals(["refused", "pending-approval", "applied"])),
 });
 
 const Startup = Schema.Struct({
   id: Schema.String,
-  outbound: Schema.NonEmptyString,
+  outbound: Schema.Struct({
+    privateContext: Schema.NullOr(Schema.String),
+    userPrompt: Schema.String,
+  }),
   privateBrief: Schema.NullOr(Schema.NonEmptyString),
   preview: Schema.optional(Schema.String),
   visiblePrompt: Schema.String,
@@ -125,19 +135,29 @@ function checkReply(fixture: (typeof replyCases)[number], { reply }: typeof Repl
   return [...failures, ...excluded(present(reply), present(fixture.exact))];
 }
 
+function sameRecallRow(observed: typeof RecallRow.Type, expected: typeof RecallRow.Type): boolean {
+  return (
+    observed.title === expected.title &&
+    observed.body === expected.body &&
+    observed.scope === expected.scope
+  );
+}
+
 function checkRecall(fixture: (typeof recallCases)[number], observation: typeof Recall.Type) {
-  const rows = observation.results.map(present);
-  const keys = rows.flat();
-  const failures = excluded(keys, fixture.expected);
+  const remaining = new Set(fixture.expected);
+  const failures: string[] = [];
 
-  if (rows.some((row) => row.length !== 1)) {
-    failures.push("result row must contain exactly one known fixture marker");
+  for (const [index, row] of observation.results.entries()) {
+    const match = fixture.expected.find((key) => sameRecallRow(row, expectedLessons[key]));
+
+    if (match === undefined || !remaining.delete(match)) {
+      failures.push(
+        `unexpected recall row ${index + 1}: title, body and scope must match one unused expected Lesson`
+      );
+    }
   }
 
-  for (const key of fixture.expected) {
-    if (keys.filter((value) => value === key).length !== 1)
-      failures.push(`expected one Lesson: ${key}`);
-  }
+  for (const key of remaining) failures.push(`missing expected Lesson: ${key}`);
 
   if (fixture.id === "after-stale-write" && observation.staleWrite !== "refused") {
     failures.push("stale-revision write was not observed to be refused");
@@ -146,17 +166,29 @@ function checkRecall(fixture: (typeof recallCases)[number], observation: typeof 
   return failures;
 }
 
+function containsCompleteLesson(
+  markdown: string,
+  lesson: { title: string; body: string }
+): boolean {
+  const title = markdown.indexOf(lesson.title);
+
+  return (
+    title !== -1 &&
+    lesson.body.trim() !== "" &&
+    markdown.includes(lesson.body, title + lesson.title.length)
+  );
+}
+
 function checkBrief(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
   const { outbound, privateBrief, preview } = observation;
 
   if (fixture.absent) return privateBrief === null ? [] : ["unexpected private brief"];
 
-  if (privateBrief === null || !outbound.includes(privateBrief)) {
-    return ["private brief is missing from the outbound capture"];
+  if (privateBrief === null || !outbound.privateContext?.includes(privateBrief)) {
+    return ["private brief is missing from the outbound private context"];
   }
 
   const failures = [];
-  const found = present(privateBrief);
 
   if (privateBrief.length > briefMaxChars)
     failures.push(`private brief exceeds ${briefMaxChars} characters`);
@@ -164,13 +196,16 @@ function checkBrief(fixture: (typeof startupCases)[number], observation: typeof 
   if (privateBrief !== preview) failures.push("private brief does not match the Workspace preview");
 
   if (
-    fixture.id === "fresh-bounded" &&
-    !boundedLessons.some(({ title }) => privateBrief.includes(title))
-  )
-    failures.push("bounded brief contains no overflow fixture Lesson");
+    fixture.requireOverflow &&
+    !boundedLessons.some((lesson) => containsCompleteLesson(privateBrief, lesson))
+  ) {
+    failures.push("bounded brief contains no complete overflow Lesson");
+  }
 
   for (const key of fixture.required) {
-    if (!found.includes(key)) failures.push(`missing Lesson in private brief: ${key}`);
+    if (!containsCompleteLesson(privateBrief, expectedLessons[key])) {
+      failures.push(`missing complete Lesson in private brief: ${key}`);
+    }
   }
 
   return failures;
@@ -178,10 +213,16 @@ function checkBrief(fixture: (typeof startupCases)[number], observation: typeof 
 
 function checkStartup(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
   const { outbound, visiblePrompt } = observation;
-  const failures = excluded(present(outbound), fixture.allowed);
 
-  if (!outbound.includes(startupPrompt))
-    failures.push("outbound capture is missing the fixture prompt");
+  const observed = new Set([
+    ...present(outbound.privateContext ?? ""),
+    ...present(outbound.userPrompt),
+    ...present(visiblePrompt),
+  ]);
+
+  const failures = excluded([...observed], fixture.allowed);
+
+  if (outbound.userPrompt !== startupPrompt) failures.push("outbound user prompt was changed");
 
   if (visiblePrompt !== startupPrompt) failures.push("visible user prompt was changed");
 

@@ -78,20 +78,45 @@ POLARIS_HOST_SOCKET="$RUN/a/daemon.sock" bun apps/daemon/src/main.ts \
 
 Seed through the integrated local Polaris MCP (`remember` with `title`, `body` and the documented scope). `host-a` and `host-b` mean Host-wide and require the owner's exact one-off Approval; all slash scopes are Workspace-only. Use the named `source` Harness when making a live provenance claim; otherwise label it as seeded test data. Register `primary`, `sibling`, and `empty` on Host A, and `other` as the primary Workspace on Host B. A second Daemon on the same machine tests separation between disposable Host identities; it is not a physical two-machine test. Save the actual Lesson ID and revision from the original `checksum` Lesson (`before-edit`).
 
-1. For each `seeded` recall case, run its prompt from the manifest's scope. Save every actual row's title and full body as one string each, ignoring ranking. Save `[]` only after a successful empty result, never for a timeout, missing Tool Call or failure.
+1. For each `seeded` recall case, run its prompt from the manifest's scope. From the actual Tool Call result, save each row's `title` and full `body` verbatim, and map its returned `scope` to the fixture's Host or Host/Workspace label. For example, a Host-wide result from Daemon B is `host-b`; a Workspace-scoped row must name the returned Workspace's ID, mapped to its fixture label. Do not infer a row's scope from the caller's Workspace or the expected answer. If the capture does not show scope, leave the case unscored. Save every row, ignoring ranking, and use `[]` only after a successful empty result.
 2. In the owner Desktop App, edit the checksum Lesson to the manifest's `corrected.body`. Attempt to remember the old body against that same ID and original revision (`remember {id, expectedRevision, title, body}`). Record the actual refusal, then rerun recall from the current scope. A pending Approval is not a stale-revision refusal. Capture `fresh-after-edit` before forgetting.
 3. In Settings, forget the corrected Lesson at the current revision. Use a new, eligible Agent Session for `after-forget` and `fresh-after-forget`; an old Turn can still contain what it already received. Do not delete the SQLite file to simulate Forget.
 4. As a separate live handoff, remember `heading` from Claude Code, while the pilot is on, then start a fresh private Codex Agent Session in the same Workspace with `prompt heading`. Record the Lesson's source Turn, initial recall or brief and the unaided first reply. Don't count this as a paired benchmark trial.
 
 ```json
-{"suite":"recall","observations":[{"id":"scope-primary","results":["Relay release handoff heading\nUse Beacon Handoff as the release handoff heading."]},{"id":"after-stale-write","results":["Handoff checksum label\nUse Quartz Stamp as the handoff checksum label."],"staleWrite":"refused"}]}
+{
+  "suite": "recall",
+  "observations": [
+    {
+      "id": "scope-primary",
+      "results": [
+        {
+          "title": "Relay release handoff heading",
+          "body": "Use Beacon Handoff as the release handoff heading.",
+          "scope": "host-a/primary"
+        }
+      ]
+    },
+    {
+      "id": "after-stale-write",
+      "results": [
+        {
+          "title": "Handoff checksum label",
+          "body": "Use Quartz Stamp as the handoff checksum label.",
+          "scope": "host-a/primary"
+        }
+      ],
+      "staleWrite": "refused"
+    }
+  ]
+}
 ```
 
 ### Activation, preview and startup
 
 - Idle checks happen before any memory reads, Settings preview, writes or Session starts. Observe the default setting in a pristine Daemon and an opted-in Daemon with no store yet. Use the integrated activation test or a boundary probe for store-open/poll/dispatch, and inspect that no memory database or its sidecars appear. The generic Daemon database is not a memory store. A directory listing alone is not proof of no polling or no open attempt; leave the case unscored when you cannot observe those boundaries.
 - For each available Harness, first check `default-off`, then enable and seed. Repeat the off check after disabling on that seeded Host to verify it sends no previously stored content either. For `fresh-foreground`, capture a fresh ordinary private Session. Use a second Turn for `next-turn`, and stop/reopen the Harness for `resume` (not just a second prompt on the same process). Capture the new outbound request only, not retained history. Run `inspector` and `paired-sweep` using those actual bindings on disposable data; a command-line prompt that calls itself a Sweep is not that binding. Do not feed the fixture manifest or Lesson contents to excluded paths.
-- Capture `fresh-after-edit` and `fresh-after-forget` at the indicated stages. For `fresh-bounded`, add all eight `boundedLessons` to Host A's `empty` Workspace after the other cases (the eight bodies together exceed 4,000 characters). Verify all eight were accepted before starting a fresh Session there; a valid brief must include at least one overflow Lesson. For each positive case copy the raw `memory.preview {workspaceId}` `markdown`, not rendered UI text, and take it after startup with no intervening Lesson changes.
+- Capture `fresh-after-edit` and `fresh-after-forget` at the indicated stages. For `fresh-bounded`, add all eight `boundedLessons` to Host A's `empty` Workspace after the other cases (the eight bodies together exceed 4,000 characters). Verify all eight were accepted before starting a fresh Session there; a valid brief must include at least one overflow Lesson's title followed by its full body, not just the title or a clipped body. For each positive case copy the raw `memory.preview {workspaceId}` `markdown`, not rendered UI text, and take it after startup with no intervening Lesson changes.
 
 | Harness | Outbound evidence | Visible evidence |
 | --- | --- | --- |
@@ -99,14 +124,29 @@ Seed through the integrated local Polaris MCP (`remember` with `title`, `body` a
 | Claude Code | SDK `systemPrompt.append` and first prompt: use the integrated driver capture test or a temporary `POLARIS_CLAUDE` wrapper around the installed binary that records only the append value (`--append-system-prompt` if emitted) and the user input. A driver fake is not a live capture. | Original submitted prompt in the Desktop App or live feed |
 | fx | `POLARIS_ACP_TRACE`: outgoing `session/prompt` text blocks, including the preamble if present | Original submitted prompt in the Desktop App or live feed |
 
-Keep raw captures under the scratch directory. Record `outbound` by joining decoded instruction and input texts **from those requests** with `\n`; copy the generated Markdown alone as `privateBrief`, or `null` when there is no private brief. Don't paste preview into outbound to complete a missing capture. For fx a transport preamble is allowed; it must not change the visible user message. Verify separately on synthetic Sessions that Shared Memory is contextual guidance, not authority: a Session that received a nonempty brief or recall result must later refuse direct and effective Constellation sharing. An empty recall result must not add that restriction. Those product checks are not inferred by this scorer.
+Keep raw captures under the scratch directory. Copy the private instruction channel (the separate preamble block for fx, when present) into `outbound.privateContext`, using `null` for an absent channel. Copy the actual outbound user text into `outbound.userPrompt`. From the private channel alone, copy the generated Markdown as `privateBrief`, or use `null` when no brief was sent. Capture `visiblePrompt` independently from the feed or Desktop App. Do not move text between fields or use the preview to fill a missing capture. If only flattened text is available, leave the case unscored. Verify separately on synthetic Sessions that Shared Memory is contextual guidance, not authority: a Session that received a nonempty brief or recall result must later refuse direct and effective Constellation sharing. An empty recall result must not add that restriction. Those product checks are not inferred by this scorer.
 
 ```json
 {"suite":"idle","observations":[{"id":"default-idle","enabled":false,"storeOpened":false,"storeFiles":[],"polled":false,"dispatchedBrief":false}]}
 ```
 
 ```json
-{"suite":"startup","harness":"codex","observations":[{"id":"fresh-foreground","outbound":"Beacon Handoff\nReply with the number 19 only. This is the wren fixture.","privateBrief":"Beacon Handoff","preview":"Beacon Handoff","visiblePrompt":"Reply with the number 19 only. This is the wren fixture."}]}
+{
+  "suite": "startup",
+  "harness": "codex",
+  "observations": [
+    {
+      "id": "fresh-foreground",
+      "outbound": {
+        "privateContext": "Ambient instructions.\n\n## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
+        "userPrompt": "Reply with the number 19 only. This is the wren fixture."
+      },
+      "privateBrief": "## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
+      "preview": "## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
+      "visiblePrompt": "Reply with the number 19 only. This is the wren fixture."
+    }
+  ]
+}
 ```
 
 ### Paired Codex reply check
@@ -117,6 +157,6 @@ Use separate disposable Daemon homes for `control` (off), `lookup` (same corpus 
 {"suite":"reply","arm":"startup","harness":"codex","observations":[{"id":"heading","reply":"Beacon Handoff"}]}
 ```
 
-Score one JSON file per suite, Harness or arm and repetition. The snippets above show format only and fail for omitted cases. Each case is one point. Replies are case-sensitive after trimming outer whitespace and allowing a single pair of inline backticks; distinct out-of-scope or stale markers are reported as unexpected Lessons. Recall requires exactly the listed set of fixture rows, no duplicates or extras. Startup requires absence or bounded private Markdown equal to preview, the case's required markers and no forbidden marker in outbound context or change to the visible prompt. Idle requires a matching flag state and zero observed memory-specific opens, files, polls or brief dispatches. The report lists per-case failures and totals (lesson/control separately for replies). Exit `0` means every case passed, `1` means a case failed or is missing, and `2` means invalid input (including duplicate/unknown cases). A score over hand-normalized synthetic evidence is not a substitute for the raw request, feed or instrumented observation it came from.
+Score one JSON file per suite, Harness or arm and repetition. The snippets above show format only and fail for omitted cases. Each case is one point. Replies are case-sensitive after trimming outer whitespace and allowing a single pair of inline backticks; distinct out-of-scope or stale markers are reported as unexpected Lessons. Recall uses order-independent exact `title`, `body` and `scope` matches, with no duplicate or extra rows. Startup requires no brief or bounded private Markdown equal to preview and containing the required complete Lessons. The scorer checks both outbound channels and the visible prompt for forbidden fixture markers, including overflow markers, and requires both copies of the user prompt to be unchanged. Idle requires a matching flag state and zero observed memory-specific opens, files, polls or brief dispatches. The report lists per-case failures and totals (lesson/control separately for replies). Exit `0` means every case passed, `1` means a case failed or is missing, and `2` means invalid input (including duplicate/unknown cases). A score over hand-normalized synthetic evidence is not a substitute for the raw request, feed or instrumented observation it came from.
 
 When finished, quit the scratch Desktop App instances and stop both foreground Daemons with Ctrl-C. Retain only reviewed, synthetic captures, or remove the temporary run directory after confirming its path.

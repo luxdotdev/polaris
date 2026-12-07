@@ -63,9 +63,15 @@ export const lessons = {
 } satisfies Record<string, Lesson>;
 
 export const corrected = {
+  ...lessons.checksum,
+  key: "corrected",
   body: "Use Quartz Stamp as the handoff checksum label.",
   marker: "Quartz Stamp",
-};
+} satisfies Lesson;
+
+export const expectedLessons = { ...lessons, corrected };
+
+type LessonKey = keyof typeof expectedLessons;
 
 interface ReplyCase {
   readonly id: string;
@@ -124,7 +130,7 @@ export const replyCases: readonly ReplyCase[] = [
 interface RecallCase {
   readonly id: string;
   readonly query: string;
-  readonly expected: readonly string[];
+  readonly expected: readonly LessonKey[];
   readonly scope: "host-a/primary" | "host-a/sibling" | "host-a/empty" | "host-b/primary";
   readonly stage: "seeded" | "corrected" | "forgotten";
 }
@@ -199,12 +205,24 @@ export const startupPrompt = "Reply with the number 19 only. This is the wren fi
 
 interface StartupCase {
   readonly id: string;
-  readonly required: readonly string[];
+  readonly required: readonly LessonKey[];
   readonly allowed: readonly string[];
   readonly absent: boolean;
+  readonly requireOverflow?: boolean;
 }
 
 export const briefMaxChars = 4_000;
+
+export const boundedLessons = Array.from({ length: 8 }, (_, index) => {
+  const marker = `Wren overflow ${index + 1}`;
+
+  return {
+    key: `overflow-${index + 1}`,
+    marker,
+    title: marker,
+    body: `${marker}: ${"line item ".repeat(98).trimEnd()}.`,
+  };
+});
 
 const active = ["heading", "recap", "serializer"];
 
@@ -227,7 +245,13 @@ export const startupCases: readonly StartupCase[] = [
     absent: false,
   },
   { id: "fresh-after-forget", required: ["heading"], allowed: active, absent: false },
-  { id: "fresh-bounded", required: [], allowed: ["recap"], absent: false },
+  {
+    id: "fresh-bounded",
+    required: [],
+    allowed: ["recap", ...boundedLessons.map(({ key }) => key)],
+    absent: false,
+    requireOverflow: true,
+  },
 ];
 
 export const idleCases = [
@@ -235,19 +259,9 @@ export const idleCases = [
   { id: "opted-in-idle", enabled: true },
 ];
 
-export const boundedLessons = Array.from({ length: 8 }, (_, index) => {
-  const marker = `Wren overflow ${index + 1}`;
-
-  return {
-    title: marker,
-    body: `${marker}: ${"line item ".repeat(98).trimEnd()}.`,
-  };
-});
-
-export const markers: ReadonlyMap<string, string> = new Map([
-  ...Object.values(lessons).map(({ key, marker }) => [key, marker] as const),
-  ["corrected", corrected.marker],
-]);
+export const markers: ReadonlyMap<string, string> = new Map(
+  [...Object.values(expectedLessons), ...boundedLessons].map(({ key, marker }) => [key, marker])
+);
 
 export function promptFor(id: string): string | undefined {
   if (id === "startup") return startupPrompt;

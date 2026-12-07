@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { boundedLessons } from "./fixtures.ts";
 import { score } from "./score.ts";
 
 const replyCapture = (observations: readonly { id: string; reply: string }[]) =>
@@ -43,73 +44,101 @@ test("does not accept a passing retry in place of the first reply", () => {
   ).toThrow("Duplicate case: heading");
 });
 
-test("scoped recall rejects extra rows even with the correct Lesson present", () => {
-  const input = JSON.stringify({
-    suite: "recall",
-    observations: [
-      { id: "scope-primary", results: ["Beacon Handoff", "Other wording", "MOSS HANDOFF"] },
-    ],
-  });
+const headingRow = {
+  title: "Relay release handoff heading",
+  body: "Use Beacon Handoff as the release handoff heading.",
+  scope: "host-a/primary",
+};
 
-  expect(failures(input, "scope-primary")).toEqual([
-    "unexpected Lesson: remote",
-    "result row must contain exactly one known fixture marker",
+const correctedRow = {
+  title: "Handoff checksum label",
+  body: "Use Quartz Stamp as the handoff checksum label.",
+  scope: "host-a/primary",
+};
+
+const recallCapture = (observations: readonly unknown[]) =>
+  JSON.stringify({ suite: "recall", observations });
+
+test("scoped recall accepts the exact row and rejects extra or duplicate rows", () => {
+  const exact = recallCapture([{ id: "scope-primary", results: [headingRow] }]);
+
+  const extra = recallCapture([
+    { id: "scope-primary", results: [headingRow, { ...headingRow, scope: "host-b" }, headingRow] },
+  ]);
+
+  expect(failures(exact, "scope-primary")).toEqual([]);
+  expect(failures(extra, "scope-primary")).toEqual([
+    "unexpected recall row 2: title, body and scope must match one unused expected Lesson",
+    "unexpected recall row 3: title, body and scope must match one unused expected Lesson",
   ]);
 });
 
+test.each([
+  { title: "Wrong heading" },
+  { body: "Do not use Beacon Handoff." },
+  { scope: "host-a/sibling" },
+])("recall rejects a row with matching canary but incorrect %o", (change) => {
+  const input = recallCapture([{ id: "scope-primary", results: [{ ...headingRow, ...change }] }]);
+
+  expect(failures(input, "scope-primary")).toContain("missing expected Lesson: heading");
+});
+
 test("empty recall passes only when truly empty and stale revision needs an observed refusal", () => {
-  const input = JSON.stringify({
-    suite: "recall",
-    observations: [
-      { id: "scope-empty", results: [] },
-      { id: "after-stale-write", results: ["Quartz Stamp"], staleWrite: "pending-approval" },
-      { id: "after-forget", results: ["Quartz Stamp"] },
-    ],
-  });
+  const input = recallCapture([
+    { id: "scope-empty", results: [] },
+    { id: "after-stale-write", results: [correctedRow], staleWrite: "pending-approval" },
+    { id: "after-forget", results: [correctedRow] },
+  ]);
 
   expect(failures(input, "scope-empty")).toEqual([]);
   expect(failures(input, "after-stale-write")).toEqual([
     "stale-revision write was not observed to be refused",
   ]);
-  expect(failures(input, "after-forget")).toEqual(["unexpected Lesson: corrected"]);
+  expect(failures(input, "after-forget")).toContain(
+    "unexpected recall row 1: title, body and scope must match one unused expected Lesson"
+  );
 });
 
 const prompt = "Reply with the number 19 only. This is the wren fixture.";
 
-test("startup must use observed private context without changing the visible prompt", () => {
-  const input = JSON.stringify({
-    suite: "startup",
-    harness: "fx",
-    observations: [
-      { id: "default-off", outbound: prompt, privateBrief: null, visiblePrompt: prompt },
-      {
-        id: "fresh-foreground",
-        outbound: `${prompt}\nBeacon Handoff`,
-        privateBrief: "Beacon Handoff",
-        preview: "Beacon Handoff",
-        visiblePrompt: prompt,
-      },
-      {
-        id: "resume",
-        outbound: `Beacon Handoff\n${prompt}`,
-        privateBrief: null,
-        visiblePrompt: prompt,
-      },
-      {
-        id: "fresh-after-edit",
-        outbound: `${prompt}\nCopper Stamp\nQuartz Stamp`,
-        privateBrief: "Quartz Stamp",
-        preview: "Quartz Stamp",
-        visiblePrompt: `${prompt}\nQuartz Stamp`,
-      },
-      {
-        id: "fresh-after-forget",
-        outbound: prompt,
-        privateBrief: "Beacon Handoff",
-        visiblePrompt: prompt,
-      },
-    ],
-  });
+const startupCapture = (observations: readonly unknown[]) =>
+  JSON.stringify({ suite: "startup", harness: "codex", observations });
+
+const headingBrief = `## ${headingRow.title}\n${headingRow.body}`;
+
+const correctedBrief = `## ${correctedRow.title}\n${correctedRow.body}`;
+
+const outbound = (privateContext: string | null, userPrompt = prompt) => ({
+  privateContext,
+  userPrompt,
+});
+
+function withBrief(id: string, brief: string) {
+  return {
+    id,
+    outbound: outbound(brief),
+    privateBrief: brief,
+    preview: brief,
+    visiblePrompt: prompt,
+  };
+}
+
+test("startup permits ordinary private context but rejects forbidden content and visible prompt edits", () => {
+  const input = startupCapture([
+    {
+      id: "default-off",
+      outbound: outbound("Ambient instructions."),
+      privateBrief: null,
+      visiblePrompt: prompt,
+    },
+    withBrief("fresh-foreground", headingBrief),
+    { id: "resume", outbound: outbound(headingBrief), privateBrief: null, visiblePrompt: prompt },
+    {
+      ...withBrief("fresh-after-edit", correctedBrief),
+      outbound: outbound(`${correctedBrief}\nCopper Stamp`),
+      visiblePrompt: `${prompt}\nQuartz Stamp`,
+    },
+  ]);
 
   expect(failures(input, "default-off")).toEqual([]);
   expect(failures(input, "fresh-foreground")).toEqual([]);
@@ -118,29 +147,61 @@ test("startup must use observed private context without changing the visible pro
     "unexpected Lesson: checksum",
     "visible user prompt was changed",
   ]);
-  expect(failures(input, "fresh-after-forget")).toEqual([
-    "private brief is missing from the outbound capture",
+});
+
+test("a Lesson carried only by the outbound user prompt does not count as private context", () => {
+  const input = startupCapture([
+    {
+      ...withBrief("fresh-foreground", headingBrief),
+      outbound: outbound(null, `${prompt}\n${headingBrief}`),
+    },
+  ]);
+
+  expect(failures(input, "fresh-foreground")).toEqual([
+    "outbound user prompt was changed",
+    "private brief is missing from the outbound private context",
   ]);
 });
 
+test("overflow content on an excluded startup cannot pass as clean", () => {
+  const input = startupCapture([
+    {
+      id: "paired-sweep",
+      outbound: outbound("WREN OVERFLOW 1"),
+      privateBrief: null,
+      visiblePrompt: prompt,
+    },
+  ]);
+
+  expect(failures(input, "paired-sweep")).toEqual(["unexpected Lesson: overflow-1"]);
+});
+
+test("bounded startup needs the full overflow Lesson, not the title alone or a clipped body", () => {
+  const lesson = boundedLessons[0];
+
+  if (!lesson) throw new Error("Missing overflow fixture");
+
+  const brief = `## ${lesson.title}\n${lesson.body}`;
+
+  for (const incomplete of [lesson.title, lesson.body, brief.slice(0, -1)]) {
+    expect(
+      failures(startupCapture([withBrief("fresh-bounded", incomplete)]), "fresh-bounded")
+    ).toEqual(["bounded brief contains no complete overflow Lesson"]);
+  }
+
+  expect(failures(startupCapture([withBrief("fresh-bounded", brief)]), "fresh-bounded")).toEqual(
+    []
+  );
+});
+
 test("fails an oversized brief and a preview that differs by even one character", () => {
-  const brief = "Wren overflow 1".padEnd(4_001, "x");
+  const brief = headingBrief.padEnd(4_001, "x");
 
-  const input = JSON.stringify({
-    suite: "startup",
-    harness: "codex",
-    observations: [
-      {
-        id: "fresh-bounded",
-        outbound: `${brief}\n${prompt}`,
-        privateBrief: brief,
-        preview: `${brief}\n`,
-        visiblePrompt: prompt,
-      },
-    ],
-  });
+  const input = startupCapture([
+    { ...withBrief("fresh-foreground", brief), preview: `${brief}\n` },
+  ]);
 
-  expect(failures(input, "fresh-bounded")).toEqual([
+  expect(failures(input, "fresh-foreground")).toEqual([
     "private brief exceeds 4000 characters",
     "private brief does not match the Workspace preview",
   ]);
