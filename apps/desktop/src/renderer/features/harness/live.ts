@@ -223,17 +223,22 @@ export const useRunningHarnesses = (): ReadonlySet<string> => {
   return new Set(joined === "" ? [] : joined.split("\u0000"));
 };
 
-/** A Harness's Models on a Host, shared per Host and Harness; `refresh` asks the Harness again. */
-export const useHarnessModels = (hostKey: string, harness: HarnessKind, enabled = true) => {
+/** Cached Models, with `load` on demand or `refresh` to ask the Harness again. */
+export const useHarnessModels = (
+  hostKey: string,
+  harness: HarnessKind,
+  enabled: boolean | "cached" = true
+) => {
   const key = listingKey(hostKey, harness);
   const value = useStore(listings, (s) => s[key]);
 
   useEffect(() => {
-    if (enabled) void fetchModels(hostKey, harness, false);
+    if (enabled === true) void fetchModels(hostKey, harness, false);
   }, [enabled, hostKey, harness]);
 
   return {
     ...(enabled && value !== undefined ? value : NO_MODELS),
+    load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };
 };

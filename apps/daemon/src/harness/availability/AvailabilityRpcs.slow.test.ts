@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_CATALOGUE } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber, type Scope, Stream } from "effect";
+import { Deferred, Duration, Effect, Fiber, Option, type Scope, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { TestClock } from "effect/testing";
 import {
@@ -13,7 +13,8 @@ import {
   STALE_AFTER,
 } from "./Availability.ts";
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
-import { shellFake, shPath } from "../testing/shellFake.ts";
+import { runProbe } from "./probe.ts";
+import { bunFake, shellFake, shPath } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const dirs: Array<string> = [];
@@ -66,6 +67,16 @@ const run = <A, E>(
 
 const client = RpcTest.makeClient(AvailabilityRpcs).pipe(Effect.provide(AvailabilityRpcsLive));
 
+test("a probe that times out cannot report success from partial stdout", async () => {
+  const host = fakeHost();
+  const argv = [process.execPath, "-e", 'console.log("SUCCESS"); await Bun.sleep(15_000)'];
+
+  expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
+    exitCode: null,
+    stdout: "",
+  });
+}, 8_000);
+
 describe("harness.availability", () => {
   test("probes once, answers from the cache, probes again on refresh", async () => {
     const host = fakeHost();
@@ -84,6 +95,7 @@ describe("harness.availability", () => {
     );
 
     expect(first.harnesses.map((h) => h.harness)).toEqual(HARNESS_CATALOGUE.map((h) => h.kind));
+    expect(first.harnesses.every((h) => h.connectedProviders === null)).toBe(true);
     expect(statuses(first)).toEqual({
       claude: "not-installed",
       codex: "needs-sign-in",
@@ -104,6 +116,45 @@ describe("harness.availability", () => {
       fx: "not-installed",
     });
     expect(await host.probes()).toBe(2);
+  });
+
+  test("the first report reaches Clients while agy usage is still waiting", async () => {
+    const host = fakeHost();
+    host.signIn();
+    mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
+    bunFake(
+      host.env.PATH,
+      "agy",
+      `if (process.argv[2] === "--version") console.log("1.5.25");
+       else {
+         while (!(await Bun.file("release-agy").exists())) await Bun.sleep(15);
+         console.log(JSON.stringify({ status: "SUCCESS" }));
+       }`
+    );
+
+    const [first, settled] = await run(
+      host.env,
+      Effect.gen(function* () {
+        const rpc = yield* client;
+
+        const first = yield* rpc["harness.availability"]({ refresh: false }).pipe(
+          Effect.timeoutOption("2 seconds")
+        );
+
+        writeFileSync(join(host.env.HOME, "release-agy"), "");
+
+        const settled = yield* rpc["harness.watchAvailability"]({}).pipe(
+          Stream.filter((report) => statuses(report).antigravity === "ready"),
+          Stream.runHead
+        );
+
+        return [Option.map(first, statuses), Option.map(settled, statuses)] as const;
+      })
+    );
+
+    expect(first).toMatchObject(Option.some({ codex: "ready", antigravity: "unknown" }));
+    expect(settled).toMatchObject(Option.some({ codex: "ready", antigravity: "ready" }));
+    expect(await host.probes()).toBe(1);
   });
 
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
