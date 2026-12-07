@@ -65,3 +65,12 @@ export const usageLimits = (scene: string) => [
 ];
 
 export const isUsage = (scene: string) => scene === "usage-2" || scene === "usage-3";
+
+/** The composer's usage-running-low scenes: alone, and behind the context bar near 100%. */
+export const LOW_USAGE_SCENES = ["low-usage", "low-usage-context"] as const;
+
+export const lowUsageLimits = () => [
+  window_("claude", "five-hour", null, 46),
+  window_("claude", "weekly", null, 71),
+  window_("claude", "weekly", "Opus", 92),
+];

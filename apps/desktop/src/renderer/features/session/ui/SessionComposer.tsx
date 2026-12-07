@@ -14,7 +14,7 @@ import { useUploads } from "../../attachments/index.ts";
 import { useLeadConstellation, useWorkerAttempt } from "../../constellation/hooks.ts";
 import { fanOut } from "../../constellation/model/fanout.ts";
 import { send, showFailure } from "../dispatch.ts";
-import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
+import { HarnessChip, useHarnessModels, usePlanLimits } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
 import { formatElapsed, tildePath } from "../model/format.ts";
 import { runningCommands, runningPhrase } from "../model/running.ts";
@@ -55,6 +55,7 @@ import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
+import { type UsageLowInput, usageLow } from "../model/usageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
@@ -159,6 +160,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
+  const [usageDismissed, setUsageDismissed] = useState<UsageLowInput["dismissed"]>(null);
+  const planLimits = usePlanLimits(hostKey);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -386,6 +389,12 @@ export const SessionComposer = (props: SessionComposerProps) => {
           outbox: ui.outbox,
           contextShare: contextShare(session),
           contextDismissedAt,
+          usage: usageLow({
+            limits: planLimits,
+            harness: session.harness,
+            model: session.model,
+            dismissed: usageDismissed,
+          }),
           limited: session.state === "limited",
           resetsAt: session.limitResetsAt ?? null,
           subagents: roster.rows,
@@ -395,6 +404,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
         onUnqueue={props.outbox.edit}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
+        onDismissUsage={(low) => setUsageDismissed({ key: low.key, left: low.left ?? -1 })}
         onSwitchModel={() => setPickerOpen(true)}
         onPlanConstellation={planConstellation}
         onDismissFanOut={() =>

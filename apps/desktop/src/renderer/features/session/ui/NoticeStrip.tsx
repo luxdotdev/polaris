@@ -21,6 +21,9 @@ import { capacityReset } from "../../constellation/model/failure.ts";
 import { FanOutRow } from "../../constellation/ui/fanout.tsx";
 import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
+import type { UsageLow } from "../model/usageLow.ts";
+import { leftPhrase, shortDuration, windowName } from "../../harness/model/limits.ts";
+import { useNow } from "../../../shell/useNow.ts";
 import { WELL } from "./marks.tsx";
 import { SubagentMoon } from "./subagentRow.tsx";
 import { Step } from "./plan.tsx";
@@ -46,6 +49,8 @@ export interface NoticeStripProps {
   /** The Harness's `/compact`, when it lists one. */
   readonly onCompact: (() => void) | null;
   readonly onDismissContext: (share: number) => void;
+  /** Closes the usage notice until less is left (`usageLow`'s `dismissed`). */
+  readonly onDismissUsage?: ((low: UsageLow) => void) | undefined;
   readonly onSwitchModel: () => void;
   /** The fan-out suggestion's "Plan constellation", and its close. */
   readonly onPlanConstellation?: (() => void) | undefined;
@@ -332,6 +337,69 @@ const Context = ({
   </div>
 );
 
+/** "Usage 8% left · Weekly (Opus) · resets in 2d", "5-hour limit reached · resets in 40m". */
+export const usageWords = (low: UsageLow, now: number) => {
+  const { limit } = low;
+  const name = windowName(limit);
+
+  const reset =
+    limit.resetsAt === null ? null : `resets in ${shortDuration(Date.parse(limit.resetsAt) - now)}`;
+
+  const used = limit.usedPercent;
+
+  if (low.reached) return { title: `${name} limit reached`, detail: reset };
+
+  if (used === null)
+    return {
+      title: `Near the ${name.charAt(0).toLowerCase()}${name.slice(1)} limit`,
+      detail: reset,
+    };
+
+  return {
+    title: `Usage ${leftPhrase(used)}`,
+    detail: [name, reset].filter((p) => p !== null).join(" · "),
+  };
+};
+
+const Usage = ({
+  low,
+  props,
+  more,
+}: {
+  readonly low: UsageLow;
+  readonly props: NoticeStripProps;
+  readonly more: ReactNode;
+}) => {
+  const words = usageWords(low, useNow(60_000));
+
+  return (
+    <div className={ROW} data-testid="notice-usage">
+      <ContextRing share={low.left === null ? 1 : 1 - low.left / 100} className="size-3" />
+      <span className="text-body text-text-strong tabular shrink-0 font-medium">{words.title}</span>
+      {words.detail === null ? null : (
+        <span className="text-caption text-text-subtle tabular min-w-0 truncate">
+          · {words.detail}
+        </span>
+      )}
+      <span className="flex-1" />
+      {more}
+      <Button variant="secondary" size="sm" className="rounded-full" onClick={props.onSwitchModel}>
+        Switch model
+      </Button>
+      {low.reached || props.onDismissUsage === undefined ? null : (
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={() => props.onDismissUsage?.(low)}
+          className="text-text-subtle hover:text-text-default hover:bg-fill-hover grid size-6 shrink-0 cursor-default place-items-center rounded-full"
+        >
+          <CloseIcon size={10} />
+        </button>
+      )}
+    </div>
+  );
+};
+
 const Limited = ({
   resetsAt,
   props,
@@ -371,6 +439,8 @@ const NoticeRow = ({ notice, props, more }: RowProps) => {
       return <Queued count={notice.entries.length} more={more} />;
     case "context":
       return <Context share={notice.share} props={props} more={more} />;
+    case "usage":
+      return <Usage low={notice.low} props={props} more={more} />;
     case "limited":
       return <Limited resetsAt={notice.resetsAt} props={props} more={more} />;
     case "fanout":

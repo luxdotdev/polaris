@@ -6,6 +6,7 @@ import { profileAttach } from "./profileAttachScene.ts";
  */
 import {
   Capability,
+  ContextUsage,
   HARNESS_CATALOGUE,
   type HarnessStatus,
   HostId,
@@ -14,7 +15,7 @@ import {
   Workspace,
   WorkspaceId,
   Worktree,
-  type SessionId,
+  SessionId,
 } from "@polaris/protocol";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
@@ -85,7 +86,7 @@ import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
-import { isUsage, LIMITS, usageLimits } from "./usageScene.ts";
+import { isUsage, LIMITS, LOW_USAGE_SCENES, lowUsageLimits, usageLimits } from "./usageScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
@@ -170,6 +171,26 @@ const windowsWorktree = new Worktree({
   isMain: true,
 });
 
+/** The planning session at rest, before its todo list, its context at 95% when `full`. */
+const lowUsage = (full: boolean): SessionModel => {
+  const m = planning();
+  const s = m.session;
+
+  if (s === null) return m;
+
+  const contextUsage = full
+    ? new ContextUsage({ usedTokens: 190_000, windowTokens: 200_000 })
+    : s.contextUsage;
+
+  const id = SessionId.make(full ? "s-low-usage-context" : "s-low-usage");
+
+  return {
+    ...m,
+    turns: m.turns.slice(0, -1),
+    session: { ...s, id, title: "Session rows v3", state: "idle", contextUsage },
+  };
+};
+
 const SCENES = {
   session: planning,
   items: itemsScene,
@@ -205,6 +226,8 @@ const SCENES = {
   "traces-output": tracesOutput,
   shared,
   "shared-recall": sharedRecall,
+  "low-usage": () => lowUsage(false),
+  "low-usage-context": () => lowUsage(true),
 } as const;
 
 const SCENE_NAMES = [
@@ -241,6 +264,7 @@ const SCENE_NAMES = [
   "traces-output",
   "shared",
   "shared-recall",
+  ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
   "new-docs-kept",
@@ -373,6 +397,8 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
   if (kind === "data.sources.watch" || kind === "data.queryLog.watch") return dataWriteFeed(kind);
 
   if (kind === "traces.watch") return [fixtureSnapshot("traces")];
+
+  if (kind === "plan-limits" && scene.startsWith("low-usage")) return lowUsageLimits();
 
   return kind === "plan-limits" ? LIMITS : [];
 };
