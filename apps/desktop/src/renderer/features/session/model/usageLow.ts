@@ -127,9 +127,19 @@ const accountOf = (limit: Limit) => JSON.stringify([limit.provider, limit.accoun
 /** Plans with no 5-hour window, by provider (Claude Ultra, formerly Max 20x). */
 const NO_FIVE_HOUR = new Map([["claude", new Set(["ultra"])]]);
 
+const noFiveHour = (l: Limit) =>
+  l.plan !== null && (NO_FIVE_HOUR.get(l.provider)?.has(l.plan) ?? false);
+
+/** The newer reading; on a tie, the one whose plan has no 5-hour window, so a tie never warns. */
+const newer = (a: Limit, b: Limit) => {
+  const diff = Date.parse(a.observedAt) - Date.parse(b.observedAt);
+
+  return diff > 0 || (diff === 0 && noFiveHour(a)) ? a : b;
+};
+
 /**
- * The plan an account's latest reading names decides whether it has a 5-hour window at all, so a
- * placeholder of any age never warns and a weekly-only update never hides a real one.
+ * A 5-hour window an account's plan doesn't have: its plan is the one its newest reading of any
+ * kind names, and a 5-hour row labelled with a plan without one is a placeholder.
  */
 const lacksWindow = (limits: ReadonlyArray<Limit>) => {
   const latest = new Map<string, Limit>();
@@ -137,19 +147,13 @@ const lacksWindow = (limits: ReadonlyArray<Limit>) => {
   for (const l of limits) {
     const seen = latest.get(accountOf(l));
 
-    if (
-      l.plan !== null &&
-      (seen === undefined || Date.parse(l.observedAt) >= Date.parse(seen.observedAt))
-    )
-      latest.set(accountOf(l), l);
+    if (l.plan !== null) latest.set(accountOf(l), seen === undefined ? l : newer(l, seen));
   }
 
   return (l: Limit) => {
-    const plan = latest.get(accountOf(l))?.plan ?? null;
+    const plan = latest.get(accountOf(l));
 
-    return (
-      l.kind === "five-hour" && plan !== null && (NO_FIVE_HOUR.get(l.provider)?.has(plan) ?? false)
-    );
+    return l.kind === "five-hour" && (noFiveHour(l) || (plan !== undefined && noFiveHour(plan)));
   };
 };
 
@@ -176,12 +180,11 @@ const candidates = (view: View): ReadonlyArray<Limit> => {
 const keyOf = (view: View, l: Limit) =>
   JSON.stringify([view.hostKey, view.harness, l.provider, l.account, l.kind, l.scope]);
 
-/** Closed, its reset not yet passed, with no less left and not reached. */
+/** Closed and not reached: until a known reset passes, or with none, while no less is left. */
 const holds = (d: UsageDismissal, u: UsageLow, now: number) =>
   d.key === u.key &&
   !u.reached &&
-  (u.left ?? -1) >= d.left &&
-  (d.resetsAt === null || Date.parse(d.resetsAt) > now);
+  (d.resetsAt === null ? (u.left ?? -1) >= d.left : Date.parse(d.resetsAt) > now);
 
 /** Reached first, then measured readings by what's left, then status-only warnings. */
 const urgency = (u: UsageLow): readonly [number, number] => {
@@ -230,13 +233,11 @@ export const dismissUsage = (
 /** What a close's life reads: the Host's Plan Limits and the time, never the session. */
 export type HostReadings = Pick<UsageLowInput, "limits" | "hostKey" | "now">;
 
-/** With no known reset: this Host's reading of the closed window shows it reset or no longer low. */
+/** With no known reset: this Host's reading of the closed window shows it no longer low. */
 const recovered = (d: UsageDismissal, view: HostReadings) =>
   d.resetsAt === null &&
   d.hostKey === view.hostKey &&
-  view.limits.some(
-    (l) => planLimitKey(l) === d.window && (expired(l, view.now) || low(l, d.key) === null)
-  );
+  view.limits.some((l) => planLimitKey(l) === d.window && low(l, d.key) === null);
 
 /**
  * The closes still in force, whatever session is in view: one is forgotten once its known reset

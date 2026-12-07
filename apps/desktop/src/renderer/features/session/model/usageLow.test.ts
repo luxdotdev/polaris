@@ -112,12 +112,21 @@ describe("usage running low", () => {
 });
 
 describe("closing the usage notice", () => {
-  test("holds until less is left or the limit is reached", () => {
+  test("with a known reset, holds until it passes or the limit is reached, even as less is left", () => {
     const dismissed = dismissUsage([], shown([limit({ usedPercent: 92 })]), "studio");
 
     expect(low([limit({ usedPercent: 92 })], { dismissed })).toBeNull();
-    expect(low([limit({ usedPercent: 93 })], { dismissed })?.left).toBe(7);
+    expect(low([limit({ usedPercent: 97 })], { dismissed })).toBeNull();
     expect(low([limit({ usedPercent: 100 })], { dismissed })?.reached).toBe(true);
+  });
+
+  test("with no known reset, holds until less is left or the limit is reached", () => {
+    const noReset = (usedPercent: number) => [limit({ usedPercent, resetsAt: null })];
+    const dismissed = dismissUsage([], shown(noReset(92)), "studio");
+
+    expect(low(noReset(92), { dismissed })).toBeNull();
+    expect(low(noReset(93), { dismissed })?.left).toBe(7);
+    expect(low(noReset(100), { dismissed })?.reached).toBe(true);
   });
 
   test("steps aside for the next window low", () => {
@@ -252,33 +261,47 @@ describe("matching a session by provider", () => {
 });
 
 describe("a 5-hour window the plan doesn't have", () => {
-  const ultraWeekly = limit({ kind: "weekly", plan: "ultra", usedPercent: 50 });
+  const T = {
+    older: "2026-12-07T08:00:00.000Z",
+    equal: "2026-12-07T09:00:00.000Z",
+    newer: "2026-12-07T09:30:00.000Z",
+  };
+
+  const weekly = (plan: string, observedAt = T.equal) =>
+    limit({ kind: "weekly", plan, usedPercent: 50, observedAt });
+
+  const fiveHour = (plan: string | null, observedAt: string) =>
+    limit({ plan, usedPercent: 97, observedAt });
 
   test.each([
-    ["older", "2026-12-07T08:00:00.000Z"],
-    ["equal-age", "2026-12-07T09:00:00.000Z"],
-    ["newer", "2026-12-07T09:30:00.000Z"],
-  ])("Claude Ultra never warns about a %s 5-hour reading", (_, observedAt) => {
-    const fiveHour = limit({ plan: null, usedPercent: 97, observedAt });
+    ["older", T.older, null],
+    ["equal-age", T.equal, null],
+    ["newer", T.newer, "five-hour"],
+  ])(
+    "a Max 5-hour row %s than an Ultra weekly reading: the newest reading's plan decides",
+    (_, observedAt, shown) => {
+      expect(low([weekly("ultra"), fiveHour("max", observedAt)])?.limit.kind ?? null).toBe(shown);
+      expect(low([fiveHour("max", observedAt), weekly("ultra")])?.limit.kind ?? null).toBe(shown);
+    }
+  );
 
-    expect(low([ultraWeekly, fiveHour])).toBeNull();
-  });
+  test.each([T.older, T.equal, T.newer])(
+    "an unlabelled 5-hour row at %p never warns while the account is Ultra",
+    (observedAt) => {
+      expect(low([weekly("ultra", T.newer), fiveHour(null, observedAt)])).toBeNull();
+    }
+  );
 
-  test("a newer 5-hour placeholder naming Ultra never warns", () => {
-    const placeholder = limit({
-      plan: "ultra",
-      usedPercent: 97,
-      observedAt: "2026-12-07T09:30:00.000Z",
-    });
-
-    expect(low([ultraWeekly, placeholder])).toBeNull();
-  });
+  test.each([T.older, T.equal, T.newer])(
+    "an Ultra-labelled 5-hour placeholder at %p never warns, even after a newer Max reading",
+    (observedAt) => {
+      expect(low([weekly("max", T.newer), fiveHour("ultra", observedAt)])).toBeNull();
+      expect(low([weekly("ultra"), fiveHour("ultra", observedAt)])).toBeNull();
+    }
+  );
 
   test("a weekly-only update never hides a real 5-hour window on a plan that has one", () => {
-    const later = "2026-12-07T09:30:00.000Z";
-    const weekly = limit({ kind: "weekly", plan: "max", usedPercent: 50, observedAt: later });
-
-    expect(low([weekly, limit({ usedPercent: 97 })])?.limit.kind).toBe("five-hour");
+    expect(low([weekly("max", T.newer), fiveHour("max", T.older)])?.limit.kind).toBe("five-hour");
   });
 
   test("only Claude's account is Ultra: another provider's 5-hour still warns", () => {

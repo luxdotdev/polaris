@@ -63,7 +63,33 @@ describe("a closed usage notice across sessions", () => {
   });
 });
 
+describe("a close with no known reset", () => {
+  test("outlives the window expiring: only a reading showing recovery ends it", () => {
+    const shown = visit(claude);
+
+    if (shown === null) throw new Error("expected the weekly window low");
+    closeUsage(shown, "studio");
+    visit({ ...claude, limits: [limit({ resetsAt: "2026-12-07T09:30:00.000Z" })] });
+
+    expect(visit(claude)).toBeNull();
+    visit({ ...claude, limits: [limit({ usedPercent: 50 })] });
+    expect(visit(claude)?.left).toBe(5);
+  });
+});
+
 describe("a close with a known reset", () => {
+  test("lasts until that reset, even when less is left before it", () => {
+    const resetsAt = "2026-12-07T12:00:00.000Z";
+    const at = (usedPercent: number) => ({ ...claude, limits: [limit({ usedPercent, resetsAt })] });
+    const shown = visit(at(92));
+
+    if (shown === null) throw new Error("expected the weekly window low");
+    closeUsage(shown, "studio");
+
+    expect(visit(at(97))).toBeNull();
+    expect(visit(at(100))?.reached).toBe(true);
+  });
+
   test("lasts until that reset, even when a reading above the threshold comes in between", () => {
     const resetsAt = "2026-12-07T12:00:00.000Z";
     const at = (usedPercent: number) => ({ ...claude, limits: [limit({ usedPercent, resetsAt })] });
