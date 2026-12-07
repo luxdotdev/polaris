@@ -93,6 +93,7 @@ import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
+import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
 import type { ExposureRequestOutputs, ExposureSubscriptionItems } from "./exposureContract.ts";
 import type {
@@ -444,6 +445,7 @@ export interface RequestOutputs
     DiagnosticsRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
+    MemoryRequestOutputs,
     VulnerabilitiesRequestOutputs,
     ExposureRequestOutputs,
     VoiceRequestOutputs,

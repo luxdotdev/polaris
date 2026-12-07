@@ -33,6 +33,7 @@ export type SettingsSection =
   | "workspaces"
   | "editor"
   | "traces"
+  | "memory"
   | "harnesses"
   | "constellations"
   | "usage"
@@ -55,6 +56,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
   "editor",
   "traces",
   "harnesses",
+  "memory",
   "constellations",
   "usage",
   "hosts",
