@@ -14,7 +14,14 @@ import type { HostView, RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { usageChangeAction } from "../model/indexing.ts";
-import { flipCodexBar, refreshCodexBar, useCodexBarSettings } from "../codexBar.ts";
+import { withoutCodexBar } from "../../harness/index.ts";
+import {
+  codexBarOffAt,
+  codexBarStore,
+  flipCodexBar,
+  refreshCodexBar,
+  useCodexBarSettings,
+} from "../codexBar.ts";
 import {
   type CodexBarSwitch,
   codexBarSwitches,
@@ -124,7 +131,22 @@ export const useUsage = (days: RangeDays): UsageData => {
     };
 
     const applyLimit = (hostKey: string, change: Parameters<typeof applyPlanLimitChange>[1]) =>
-      setLimits((l) => ({ ...l, [hostKey]: applyPlanLimitChange(l[hostKey] ?? [], change) }));
+      setLimits((l) => ({
+        ...l,
+        [hostKey]: withoutCodexBar(
+          applyPlanLimitChange(l[hostKey] ?? [], change),
+          codexBarOffAt(hostKey)
+        ),
+      }));
+
+    // A Host confirming CodexBar off drops its CodexBar rows at once; a refresh brings them back.
+    const offCodexBar = codexBarStore.subscribe(() =>
+      setLimits((l) =>
+        Object.fromEntries(
+          Object.entries(l).map(([key, list]) => [key, withoutCodexBar(list, codexBarOffAt(key))])
+        )
+      )
+    );
 
     const offs = splitKeys(hostKeys).map((hostKey) =>
       polaris().subscribe(
@@ -148,6 +170,7 @@ export const useUsage = (days: RangeDays): UsageData => {
 
     return () => {
       if (timer !== null) clearTimeout(timer);
+      offCodexBar();
 
       for (const off of offs) off();
     };

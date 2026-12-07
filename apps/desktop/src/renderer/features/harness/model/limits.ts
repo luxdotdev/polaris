@@ -20,6 +20,12 @@ const ORDER = ["five-hour", "weekly"];
 /** While a session of the Harness runs, values fresher than this read "live". */
 const LIVE_MS = 5 * 60_000;
 
+/** Readings left once CodexBar's switch is confirmed off on their Host: its rows go at once. */
+export const withoutCodexBar = <L extends { readonly source: string }>(
+  limits: ReadonlyArray<L>,
+  codexBarOff: boolean
+): ReadonlyArray<L> => (codexBarOff ? limits.filter((l) => l.source !== "codexbar") : limits);
+
 export const windowName = (limit: LimitData) => {
   const base = WINDOW_NAMES.get(limit.kind) ?? limit.kind;
 
