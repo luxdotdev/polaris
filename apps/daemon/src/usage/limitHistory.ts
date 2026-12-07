@@ -49,7 +49,9 @@ export const limitHistory = (db: Database) => {
 
   const statements = {
     put: db.query(
-      "INSERT OR REPLACE INTO plan_limit_history (key, observed, used, resets) VALUES (?, ?, ?, ?)"
+      `INSERT INTO plan_limit_history (key, observed, used, resets) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (key, observed) DO UPDATE SET used = excluded.used, resets = excluded.resets
+       WHERE ?5 = 'harness'`
     ),
     pruneOld: db.query("DELETE FROM plan_limit_history WHERE key = ? AND observed < ?"),
     pruneMany: db.query(
@@ -71,7 +73,13 @@ export const limitHistory = (db: Database) => {
       const windowMs = (limit.windowMinutes ?? 0) * 60_000;
 
       db.transaction(() => {
-        statements.put.run(key, observed, limit.usedPercent, Date.parse(limit.resetsAt ?? ""));
+        statements.put.run(
+          key,
+          observed,
+          limit.usedPercent,
+          Date.parse(limit.resetsAt ?? ""),
+          limit.source
+        );
         statements.pruneOld.run(key, observed - Math.max(RETAIN_MS, windowMs));
         statements.pruneMany.run(key, MAX_READINGS);
       })();

@@ -1,0 +1,65 @@
+import { expect, test } from "bun:test";
+import { agyLimits, codexBarLimits } from "./decode.ts";
+import { agyOutput, codexOutput, EMAIL, ORG, RESET } from "./testing.ts";
+
+const now = "2026-12-07T11:00:00.000Z";
+
+test("agy emits the tightest bucket for each group and window, with no reset for an inactive bucket", () => {
+  const rows = agyLimits(JSON.stringify(agyOutput), now);
+  expect(rows).toMatchObject([
+    {
+      provider: "antigravity",
+      harness: "antigravity",
+      source: "harness",
+      account: null,
+      kind: "five-hour",
+      scope: "Gemini Models",
+      windowMinutes: 300,
+      usedPercent: 75,
+      resetsAt: RESET,
+      observedAt: now,
+    },
+    {
+      kind: "weekly",
+      scope: "Gemini Models",
+      windowMinutes: 10_080,
+      usedPercent: 0,
+      resetsAt: null,
+    },
+  ]);
+  expect(agyLimits(JSON.stringify({ ...agyOutput, status: "FAILURE" }), now)).toEqual([]);
+});
+
+test("CodexBar reports extra windows and providers without a Harness; skips placeholders, errors and epoch resets", () => {
+  const rows = codexBarLimits(JSON.stringify(codexOutput()), now);
+  expect(rows).toMatchObject([
+    {
+      provider: "codex",
+      source: "codexbar",
+      harness: "codex",
+      kind: "five-hour",
+      scope: null,
+      usedPercent: 30,
+      resetsAt: RESET,
+      plan: "Pro",
+      observedAt: "2026-12-07T10:20:00.000Z",
+    },
+    { provider: "codex", kind: "weekly", scope: "sonnet", usedPercent: 100, status: "reached" },
+    { provider: "other-provider", harness: null, account: null, kind: "primary", resetsAt: null },
+  ]);
+});
+
+test("the account hash ignores identity case and whitespace but separates accounts and providers", () => {
+  const read = (fixture: string) => codexBarLimits(fixture, now)[0]?.account;
+  const first = read(JSON.stringify(codexOutput()));
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(
+    read(JSON.stringify(codexOutput(` ${EMAIL.toUpperCase()} `, ` ${ORG.toUpperCase()} `)))
+  ).toBe(first);
+  expect(read(JSON.stringify(codexOutput("other@example.test")))).not.toBe(first);
+  const [provider] = codexOutput();
+  const alternative = { ...provider, provider: "alternate-provider" };
+  expect(read(JSON.stringify([alternative]))).not.toBe(first);
+  const usage = { ...provider?.usage, loginMethod: `Pro · ${ORG}` };
+  expect(codexBarLimits(JSON.stringify([{ ...provider, usage }]), now)[0]?.plan).toBeNull();
+});

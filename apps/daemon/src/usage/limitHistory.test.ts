@@ -67,6 +67,23 @@ describe("plan limit history", () => {
     expect(history.readings(planLimitKey(second), T0).map((r) => r.used)).toEqual([35]);
   });
 
+  test.each(["codexbar-first", "harness-first"])(
+    "the Harness wins a timestamp tie: %s",
+    (order) => {
+      using db = new Database(":memory:");
+      const history = limitHistory(db);
+      const harness = reading("five-hour", T0, 10, T0 + HOUR);
+      const external = PlanLimit.make({ ...harness, source: "codexbar", usedPercent: 35 });
+      const reports = order === "codexbar-first" ? [external, harness] : [harness, external];
+
+      for (const report of reports) history.record(report);
+
+      expect(history.readings(planLimitKey(harness), T0)).toEqual([
+        { observed: T0, used: 10, resets: T0 + HOUR },
+      ]);
+    }
+  );
+
   test("status-only readings aren't kept", () => {
     const history = limitHistory(new Database(":memory:"));
 

@@ -29,3 +29,13 @@ describe("the Plan Limit note", () => {
     );
   });
 });
+
+test("no Reviewer note for an unverified login", () => {
+  const reached = limit("codex", "reached");
+
+  for (const row of [
+    PlanLimit.make({ ...reached, source: "codexbar" }),
+    PlanLimit.make({ ...reached, account: "unverified-account" }),
+  ])
+    expect(planLimitNote("codex", [row])).toBeNull();
+});

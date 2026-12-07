@@ -460,6 +460,63 @@ describe("UsageIndex", () => {
     expect(summarize(reopened)).toEqual(summarize(live));
   });
 
+  test.each(["codexbar-first", "harness-first"])(
+    "a tied Harness reading wins: %s",
+    async (order) => {
+      const { run } = setup();
+      const harness = limit(10);
+
+      const external = limitWith(35, {
+        source: "codexbar",
+        observedAt: "2026-09-01T10:00:00.000Z",
+      });
+
+      const readings = order === "codexbar-first" ? [external, harness] : [harness, external];
+
+      await run(() =>
+        Effect.gen(function* () {
+          const sink = yield* PlanLimitSink;
+
+          for (const reading of readings) yield* sink.report(reading);
+        })
+      );
+
+      const first = await run(() =>
+        Effect.flatMap(UsageIndex, (index) => Stream.runHead(index.changes))
+      );
+
+      expect(first).toMatchObject({ value: { limit: { source: "harness", usedPercent: 10 } } });
+    }
+  );
+
+  test.each([
+    ["2026-09-01T10:00:00Z", "2026-09-01T10:00:00.500Z", 20, [{ used: 10 }, { used: 20 }]],
+    ["2026-09-01T10:00:00.500Z", "2026-09-01T10:00:00Z", 10, [{ used: 10 }]],
+  ])(
+    "seed precedence uses the instants: %s then %s",
+    async (current, seeded, usedPercent, history) => {
+      const { run, dbPath } = setup([], {
+        planLimitSeed: Effect.succeed([limitWith(20, { observedAt: seeded })]),
+      });
+
+      const first = await run(() =>
+        Effect.gen(function* () {
+          const sink = yield* PlanLimitSink;
+          yield* sink.report(limitWith(10, { observedAt: current }));
+          const index = yield* UsageIndex;
+
+          return yield* Stream.runHead(index.changes);
+        })
+      );
+
+      expect(first).toMatchObject({ value: { limit: { usedPercent } } });
+      using db = new Database(dbPath, { readonly: true });
+      expect(db.query("SELECT used FROM plan_limit_history ORDER BY observed").all()).toEqual(
+        history
+      );
+    }
+  );
+
   test("a Client without the capability still watches the legacy windows", async () => {
     const { run } = setup();
 

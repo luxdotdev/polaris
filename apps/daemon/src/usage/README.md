@@ -21,6 +21,7 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 | `passes.ts` | `passScheduler`: background passes, one at a time, requests coalescing into the next; the `indexing` announcement and end marker. |
 | `changes.ts` | The `UsageChanged` buckets a short pass touched, and zero buckets for keys it emptied. |
 | `UsageIndex.ts` | The `UsageIndex` service (refresh, query, changes) and the `PlanLimitSink` it implements. |
+| `sources/` | Installed Plan Limit CLI detection, bounded subprocesses, decode, and refresh scheduling. |
 | `limitHistory.ts` | Plan Limit readings (`plan_limit_history`) and the weekly-per-5-hour-window estimate. |
 | `UsageRpcs.ts` | The `usage.query` and `usage.watch` handlers. |
 
@@ -72,7 +73,7 @@ The map lives in the index (`session_map`). A new index backfills it once from e
 
 ## When it runs
 
-Nothing runs on a timer. An idle Daemon never opens the index: the `idle` scenario is unchanged.
+Token indexing never runs on a timer. Plan Limit refreshes are separate; the index opens only on first use or when a Harness or CLI reports a Plan Limit.
 
 **Passes never block the Daemon** (ADR 0009). A pass runs in the background, on the Daemon's thread, in bounded steps: a 256 KiB chunk of one log, or ~4 ms of writes in one transaction, then a yield to the event loop. The WAL checkpoints every 64 pages, so no commit stalls on a big checkpoint. Session streams and RPCs keep flowing while it reads gigabytes. Passes run one at a time; a request made during a pass joins the next one.
 
@@ -92,7 +93,7 @@ Nothing runs on a timer. An idle Daemon never opens the index: the `idle` scenar
 
 ```ts
 const sink = yield* PlanLimitSink; // services.ts, provided by UsageIndexLive
-yield* sink.report(new PlanLimit({ harness: "claude", kind: "five-hour", ... }));
+yield* sink.report(PlanLimit.make(reading));
 ```
 
 - A limit's key is (`provider`, `account`, `kind`, `scope`). `report` keeps the latest value per key, persists it in the index (`plan_limits`), and publishes `PlanLimitChanged` to every watcher.
@@ -101,7 +102,17 @@ yield* sink.report(new PlanLimit({ harness: "claude", kind: "five-hour", ... }))
 - Each reading with a percentage and a reset also goes into `plan_limit_history` (`limitHistory.ts`): pruned on the same write to a week and 5,000 rows per window, so there's no timer and no idle cost. From it, a whole-plan weekly limit carries `weeklyPerSession`, the median weekly share a full 5-hour window used over the last seven finished ones (null below three), for the Client's "full 5-hour windows left" forecast. The pace and the run-out projection need no history: the Client derives them from one reading and the window's length.
 - `UsageIndexOptions.planLimitSeed` gives last known values from the Harnesses' own logs (Codex's rollouts). It runs on a new `usage.watch` (at most once a minute) before the known values are sent, and after a pass over that Harness's logs; it never replaces a newer value.
 
+### Installed CLI sources (ENG-1273)
+
+- `agy usage --json` reports Antigravity Plan Limits (`source: harness`) by group and window. CodexBar does not control it. Inactive Antigravity windows have no reset.
+- `codexbar usage --json` reports every provider it returns (`source: codexbar`). Only explicit `false` in the `usage.codexbar` Host Setting turns off a found CLI. `usage.query` reports `codexbarFound` independently of this setting. CodexBar's own provider toggles still apply; failed providers and synthetic or epoch-reset windows are skipped.
+- The Daemon detects the binaries at startup on its absolute PATH entries, then `/opt/homebrew/bin` and `/usr/local/bin`. A new `usage.watch` queues a refresh without waiting for it: the cached snapshot goes out first. With a binary present, a Daemon-scoped timer requests one refresh every five minutes; without either binary, there is no timer. Refreshes run one at a time, with at most one pending. Each CLI gets fixed arguments without a shell, a 15-second timeout and at most 1 MiB of stdout. Failing or unreadable results leave the cache alone.
+- The latest observation wins within a key; on equal timestamps a Harness reading beats CodexBar in the cache and forecast history. Automatic decisions use only accountless Harness readings for that Harness, not CodexBar or unverified accounts.
+- The Daemon derives the account hash at decode time from the provider and normalized account identity. It never emits raw identity, raw output, or stderr. The CLI uses its own login: no provider credentials are read by Polaris or passed from the Daemon's environment (ADR 0001, ADR 0128).
+
 ## Cost
+
+`idle --quick --runs 3` on an M2 Max, before → after with a fake CodexBar timer armed: footprint 76.27 → 76.34 MiB with a Client and 76.74 → 78.03 MiB without one; wakeups/s 11.70 → 12.10 and 8.10 → 7.70, respectively. No metric regressed beyond the local pre-change run's tolerances. Both runs warned about load, so CPU is not comparable. These are between-tick costs; a virtual-clock test checks that the timer wakes once per five minutes and is absent when neither binary is found.
 
 Measured with `bun run bench usage usage-contention` on synthetic logs (M2 Max, 3 runs, medians):
 

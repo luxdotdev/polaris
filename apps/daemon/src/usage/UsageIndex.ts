@@ -2,7 +2,7 @@
  * The Usage index service: incremental passes over the Harness logs, run on
  * in the background, in bounded steps, when a Client asks (`usage.query`,
  * `usage.watch`), after each Turn, and on log changes while a Client watches.
- * Nothing runs on a timer when idle.
+ * Token indexing never runs on a timer.
  */
 import { join } from "node:path";
 import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
@@ -47,6 +47,8 @@ export interface UsageIndexOptions {
   readonly seedEveryMs?: number;
   /** Finds the CLI independently of its on/off setting. No detection provider means not found. */
   readonly codexbarFound?: Effect.Effect<boolean>;
+  /** Queues a background refresh after a watch takes its snapshot. */
+  readonly refreshLimitSources?: Effect.Effect<void>;
   /** How the log roots are watched (`watchRoot`'s policy); tests pass a platform and record the watches. */
   readonly watch?: Pick<NonNullable<Parameters<typeof watchRoot>[2]>, "platform" | "open">;
 }
@@ -56,6 +58,17 @@ const SEED_EVERY_MS = 60_000;
 
 /** Long enough for an incremental pass; a first pass over gigabytes answers with `indexing`. */
 const ANSWER_WITHIN_MS = 250;
+
+const keepsPlanLimit = (next: PlanLimit, current: PlanLimit, updateHarnessTie = true) => {
+  const delta = Date.parse(next.observedAt) - Date.parse(current.observedAt);
+
+  return (
+    delta > 0 ||
+    (delta === 0 &&
+      next.source === "harness" &&
+      (current.source === "codexbar" || updateHarnessTie))
+  );
+};
 
 const isUsageHarness = (harness: string): harness is UsageHarness =>
   HARNESSES.some((known) => known === harness);
@@ -172,8 +185,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const key = planLimitKey(reported);
     const previous = limits.get(key);
 
-    if (previous !== undefined && Date.parse(previous.observedAt) > Date.parse(reported.observedAt))
-      return;
+    if (previous !== undefined && !keepsPlanLimit(reported, previous)) return;
 
     const limit = withSessionBurn(reported, history);
     limits.set(key, limit);
@@ -196,7 +208,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       for (const limit of yield* options.planLimitSeed) {
         const known = limits.get(planLimitKey(limit));
 
-        if (known === undefined || known.observedAt < limit.observedAt)
+        if (known === undefined || keepsPlanLimit(limit, known, false))
           yield* reportPlanLimit(limit);
       }
     });
@@ -254,6 +266,8 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       const known = [...limits.values()].map((limit) =>
         UsageStreamItem.cases.PlanLimitChanged.make({ limit })
       );
+
+      yield* options.refreshLimitSources ?? Effect.void;
 
       // Catch up in the background, once the index is in use (a Client queried it).
       if (used) yield* request(HARNESSES);

@@ -103,3 +103,13 @@ test("a Claude Code session gets the fallback while Claude Code sends none of it
 
   expect(due?.index).toBe(1);
 });
+
+test("an unverified login does not suppress Suggested Replies", () => {
+  const reached = limit("codex", "reached");
+
+  for (const row of [
+    PlanLimit.make({ ...reached, source: "codexbar" }),
+    PlanLimit.make({ ...reached, account: "unverified-account" }),
+  ])
+    expect(atPlanLimit("codex", [row])).toBe(false);
+});
