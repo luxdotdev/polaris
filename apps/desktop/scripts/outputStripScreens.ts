@@ -111,12 +111,17 @@ const shoot = async (page: Page, name: string) => {
 
 const misfits: Array<string> = [];
 
-/** One line, every tab whole (its label not cut), and the pressed tab inside the strip's view. */
+/**
+ * One line, every tab whole (its label not cut), the pressed tab inside the strip's view; the
+ * pressed tab, Message lead and Hide output inside the window; and nothing but the strip scrolled.
+ */
 const stripFits = async (page: Page, label: string) => {
   const fit = await page.evaluate<{
     oneLine: boolean;
     clipped: string[];
     activeInView: boolean;
+    offWindow: string[];
+    scrolled: string[];
   }>(`(() => {
     const strip = document.querySelector('[data-testid="output-tab-strip"]');
     const box = strip.getBoundingClientRect();
@@ -130,10 +135,29 @@ const stripFits = async (page: Page, label: string) => {
       oneLine: mids.every((m) => Math.abs(m - mids[0]) < 4),
       clipped,
       activeInView: active === undefined || (active.left >= box.left - 1 && active.right <= box.right + 1),
+      offWindow: [
+        ["the active tab", strip.querySelector('[aria-pressed="true"]')],
+        ["Message lead", document.querySelector('[data-testid="navigator-message-lead"]')],
+        ["Hide output", document.querySelector('button[aria-label="Hide output"]')],
+      ].filter(([, el]) => {
+        if (el === null) return false;
+        const r = el.getBoundingClientRect();
+        return r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1;
+      }).map(([name]) => name),
+      scrolled: [
+        ...(document.scrollingElement.scrollLeft !== 0 || document.scrollingElement.scrollTop !== 0 ? ["the root"] : []),
+        ...(function* up(el) { for (let at = el.parentElement; at !== null; at = at.parentElement) if (at.scrollLeft !== 0) yield at.dataset.testid ?? at.tagName; })(strip),
+      ],
     };
   })()`);
 
-  if (!fit.oneLine || fit.clipped.length > 0 || !fit.activeInView)
+  if (
+    !fit.oneLine ||
+    fit.clipped.length > 0 ||
+    !fit.activeInView ||
+    fit.offWindow.length > 0 ||
+    fit.scrolled.length > 0
+  )
     misfits.push(`${label}: ${JSON.stringify(fit)}`);
 };
 
@@ -217,14 +241,19 @@ try {
   await stripFits(page, "lead-aside-picked");
   await shoot(page, "strip-lead-aside-picked");
 
-  // Wide, the whole strip fits; narrowing the window must keep the active tab in view.
-  await sizeWindow(app, 1440, 900);
-  await open(page, "lead-aside");
-  await page.locator('[data-testid="output-tab-aside"][aria-pressed="true"]').waitFor();
-  await sizeWindow(app, 900, 700);
-  await page.waitForTimeout(500);
-  await stripFits(page, "lead-aside-resized");
-  await shoot(page, "strip-lead-aside-resized");
+  // Wide, then narrowed to 900: the active tab, Message lead and Hide output stay in the window
+  // and only the strip scrolls.
+  for (const scene of ["lead-aside", "navigator"]) {
+    await sizeWindow(app, 1440, 900);
+    await open(page, scene);
+    await page.locator('[aria-pressed="true"]').first().waitFor();
+    await page.waitForTimeout(1000);
+    await stripFits(page, `${scene}-1440`);
+    await sizeWindow(app, 900, 700);
+    await page.waitForTimeout(500);
+    await stripFits(page, `${scene}-900`);
+    await shoot(page, `strip-${scene}-resized`);
+  }
 
   if (misfits.length > 0) throw new Error(`strip: misfits\n${misfits.join("\n")}`);
 } finally {

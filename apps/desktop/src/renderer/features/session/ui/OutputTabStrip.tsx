@@ -7,11 +7,40 @@ import { cn } from "@polaris/ui";
 import { type ReactNode, useEffect, useRef } from "react";
 import { EDGE_FADE, useEdgeFade } from "../../../shell/edgeFade.ts";
 
-/** Scrolls the strip's pressed tab into view, if it isn't already. */
-const reveal = (strip: HTMLElement) =>
-  strip
-    .querySelector<HTMLElement>('[aria-pressed="true"]')
-    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+/** The 24px edge fade: a revealed tab sits clear of it. */
+const FADE = 24;
+
+/**
+ * The strip's scroll that shows the span start..end (in the strip's content) with the fade's
+ * clearance, moving as little as it can; `scroll` when it already shows.
+ */
+export const revealScroll = (span: {
+  readonly start: number;
+  readonly end: number;
+  readonly scroll: number;
+  readonly view: number;
+}): number => {
+  if (span.start - FADE < span.scroll) return Math.max(0, span.start - FADE);
+
+  return span.end + FADE > span.scroll + span.view ? span.end + FADE - span.view : span.scroll;
+};
+
+/** Scrolls only the strip to its pressed tab: scrollIntoView would scroll every ancestor too. */
+const reveal = (strip: HTMLElement) => {
+  const tab = strip.querySelector<HTMLElement>('[aria-pressed="true"]');
+
+  if (tab === null) return;
+  const box = strip.getBoundingClientRect();
+  const at = tab.getBoundingClientRect();
+  const start = at.left - box.left + strip.scrollLeft;
+
+  strip.scrollLeft = revealScroll({
+    start,
+    end: start + at.width,
+    scroll: strip.scrollLeft,
+    view: box.width,
+  });
+};
 
 export const OutputTabStrip = ({
   active,
