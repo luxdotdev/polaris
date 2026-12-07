@@ -30,7 +30,7 @@ One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMe
 
 ## Storage
 
-`sharedMemoryLayer(daemonRoot)` owns the one Host-local database under `shared-memory/lessons.sqlite`. Building the Layer and reading an empty store do not create files. It opens on the first write (or first read of an existing store) and closes with the Layer. POSIX uses a `0700` directory and `0600` database; Windows inherits the Daemon state directory's ACLs. The file is not a Daemon Source. There are no background tasks or timers.
+`sharedMemoryLayer(daemonRoot)` owns the one Host-local database under `shared-memory/lessons.sqlite`. The production Daemon loads it on the first authorized memory call. Building the Layer and reading an empty store do not create files. It opens on the first write (or first read of an existing store) and closes with the Layer. POSIX uses a `0700` directory and `0600` database; Windows inherits the Daemon state directory's ACLs. The file is not a Daemon Source. There are no background tasks or timers.
 
 Search tokenizes bounded input into literal lexical terms and intersects them with the visible scopes in FTS5. It orders matches by newest Lesson ID rather than using corpus-wide relevance statistics. The list and brief use most recently updated visible lessons. The brief adds only complete lessons that fit. Both title and body are removed from future reads and the index on forget; historical guards store normalized hashes, not text. This does not erase prior Turns, backups, or other copies made before removal.
 
@@ -42,7 +42,8 @@ The store needs SQLite FTS5 with `secure-delete` support (SQLite 3.42+). On crea
 | --- | --- |
 | P | `SharedMemory` implementation and database, compare-and-write, protection and receipts, one brief generator. |
 | M | Live `forSession`, local MCP list/call (including `recordExposure`), output and error formatting, exact Approval with owner decision enforcement and fencing before session-visible disclosure. |
-| R | Desktop RPC handlers and production capability announcement; replace the contract-only capability test exception when the live handlers land. |
+| R | Desktop RPC handlers, production capability announcement and the one `SharedMemory` provider in `serve.ts`'s `engineServices`. |
+| I | Use that same provider for MCP and Harness startup; bind live eligibility and privacy without creating a second store. |
 | H | Fresh Harness delivery using the same eligibility and `SharedMemory.brief`; implements `recordExposure` and ordering with Share and Fork boundaries, including inherited fences. |
 | U | Settings and the `MEMORY.md` navigator using the typed Desktop RPCs. |
 | T | Disposable verification fixtures; live tests wait for the real service and its adapters. |

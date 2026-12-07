@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  LessonAuthor,
   LessonId,
   LessonRevision,
+  LessonScope,
+  RequestId,
+  SessionId,
   SHARED_MEMORY_CAPABILITY,
   SHARED_MEMORY_ENABLED_KEY,
   SharedMemoryError,
+  TurnId,
+  WorkspaceId,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Logger, Option, Redacted, Stream } from "effect";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
@@ -20,7 +26,8 @@ import {
   outcome,
 } from "../transport/userAccessServer.testing.ts";
 import { sharedMemoryRpcHandlersAt } from "./rpc.ts";
-import { SharedMemory } from "./service.ts";
+import { type MemoryAgent, SharedMemory } from "./service.ts";
+import { sharedMemoryLayer } from "./store/index.ts";
 
 const temporary = scopedTempDir("pl-memory-rpc-", { short: true });
 
@@ -160,6 +167,83 @@ test("a pending or revoked Desktop App cannot read or change memory on its open 
         yield* owner["userAccess.revoke"]({ id: pending.id });
         expect(yield* Effect.all(calls(laptop))).toEqual(refusals("UserAccessRequired"));
         expect(yield* outcome(owner["memory.preview"](view))).toBe("ok");
+      })
+    )
+  ));
+
+test("owner edits and forgets use the same revision and provenance rules as agent recall", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { owner, memory } = yield* setup(sharedMemoryLayer);
+        yield* settingsWrite(owner);
+
+        const workspaceId = WorkspaceId.make("lesson-workspace");
+        const sessionId = SessionId.make("lesson-session");
+        const sourceTurn = { sessionId, turnId: TurnId.make("first-turn") };
+
+        const agent: MemoryAgent = {
+          kind: "agent",
+          context: { sessionId, workspaceId, sourceTurn },
+        };
+
+        const original = { title: "Release process", body: "Use the old checklist." };
+        const saved = yield* memory.create(agent, original);
+
+        if (saved.kind !== "applied") return yield* Effect.die("fixture lesson did not apply");
+        const { id, revision: expectedRevision } = saved.value;
+        const inScope = { workspaceId, id };
+
+        expect(yield* Effect.flip(owner["memory.read"]({ ...view, id }))).toMatchObject({
+          reason: "not-found",
+        });
+        expect(yield* owner["memory.read"](inScope)).toEqual(saved.value);
+
+        const edit = {
+          id,
+          expectedRevision,
+          title: "Release checks",
+          body: "Verify the current checksum.",
+          requestId: RequestId.make("owner-revise"),
+        };
+
+        const revised = yield* owner["memory.revise"](edit);
+        expect(revised).toMatchObject({
+          revision: 2,
+          title: edit.title,
+          body: edit.body,
+          sourceTurn,
+          scope: LessonScope.cases.Workspace.make({ workspaceId }),
+          updatedBy: LessonAuthor.cases.User.make({}),
+          protection: "user-protected",
+        });
+        expect(yield* owner["memory.revise"](edit)).toEqual(revised);
+        expect(yield* memory.read(agent, { id })).toEqual(revised);
+        expect(yield* owner["memory.preview"]({ workspaceId })).toEqual(yield* memory.brief(agent));
+        expect((yield* owner["memory.preview"]({ workspaceId })).markdown).toContain(edit.body);
+        const matching = yield* owner["memory.search"]({ workspaceId, query: "checksum" });
+        expect(matching.lessons.map((lesson) => lesson.id)).toEqual([id]);
+        expect(matching.lessons[0]).not.toHaveProperty("body");
+
+        expect(yield* Effect.flip(owner["memory.forget"]({ id, expectedRevision }))).toMatchObject({
+          reason: "conflict",
+        });
+        const receipt = yield* owner["memory.forget"]({ id, expectedRevision: revised.revision });
+        expect(receipt).toEqual({ id, revision: LessonRevision.make(3) });
+        expect(yield* Effect.flip(owner["memory.revise"](edit))).toMatchObject({
+          reason: "conflict",
+        });
+        expect(yield* Effect.flip(owner["memory.read"](inScope))).toMatchObject({
+          reason: "not-found",
+        });
+        expect(yield* owner["memory.search"]({ workspaceId })).toEqual({
+          lessons: [],
+          truncated: false,
+        });
+        expect(yield* owner["memory.preview"]({ workspaceId })).toEqual({ markdown: "" });
+        expect(yield* Effect.flip(memory.read(agent, { id }))).toMatchObject({
+          reason: "not-found",
+        });
       })
     )
   ));

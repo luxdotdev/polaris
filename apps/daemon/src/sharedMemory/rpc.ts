@@ -53,16 +53,22 @@ const reader = (workspaceId: SharedMemoryView["workspaceId"]) => ({
   view: { workspaceId },
 });
 
-const applied = <A>(result: LessonMutation<A>) =>
-  result.kind === "applied"
-    ? Effect.succeed(result.value)
-    : Effect.fail(
+const applied = <A>(result: LessonMutation<A>): Effect.Effect<A, SharedMemoryError> => {
+  switch (result.kind) {
+    case "applied":
+      return Effect.succeed(result.value);
+    case "replayed":
+    case "approval-required":
+      // The owner RPC must return the applied lesson or forget receipt, never an agent snapshot.
+      return Effect.fail(
         new SharedMemoryError({
-          reason: "protected",
+          reason: "conflict",
           message: "This lesson could not be changed.",
           fix: "Reload the lesson before trying again.",
         })
       );
+  }
+};
 
 export const sharedMemoryRpcHandlersAt = (path: () => string) => {
   const authorize = forOwner(path);

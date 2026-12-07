@@ -1,5 +1,7 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
+import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
+import { lazySharedMemory } from "./lazySharedMemory.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { lazySuggestedReplies } from "../suggestedReply/lazy.ts";
@@ -33,7 +35,7 @@ import { supportsTrash } from "../files/trash.ts";
 import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
-import { type Capability, HARNESS_CATALOGUE } from "@polaris/protocol";
+import { type Capability, HARNESS_CATALOGUE, SHARED_MEMORY_CAPABILITY } from "@polaris/protocol";
 import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
@@ -236,6 +238,7 @@ export const engineServices = Layer.mergeAll(
   Layer.provideMerge(CommitIdentitiesLive),
   // A queued Turn's Extension is checked against the Pairings as it would start (ENG-941).
   Layer.provideMerge(PairingBook.layer),
+  Layer.provideMerge(lazySharedMemory),
   Layer.provideMerge(EventStore.layerLive)
 );
 
@@ -280,6 +283,7 @@ export const daemonHandlers = Layer.mergeAll(
   SessionStartRpcHandlers,
   VisualsRpcHandlers,
   SettingsRpcHandlers,
+  SharedMemoryRpcHandlers,
   DeveloperModeRpcHandlers,
   InspectionRpcHandlers,
   ClientSettingsRpcHandlers,
@@ -372,6 +376,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "shares.contributor",
   "presence",
   "client-settings",
+  SHARED_MEMORY_CAPABILITY,
   "voice",
   ...HARNESS_CATALOGUE.map((harness) => harness.capability),
   "harness.availability",
