@@ -133,7 +133,8 @@ const approvedMutation = Effect.fnUntraced(function* (
   if (
     !Predicate.isTagged(decision, "Answered") ||
     decision.text !== APPROVE ||
-    decision.stillAuthorized?.() !== true
+    decision.stillAuthorized === undefined ||
+    !(yield* decision.stillAuthorized.pipe(Effect.mapError(notApproved)))
   )
     return yield* notApproved();
 

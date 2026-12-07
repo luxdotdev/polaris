@@ -30,7 +30,10 @@ export interface UserDecisionInput {
 }
 
 export type UserDecisionOutcome = Data.TaggedEnum<{
-  Answered: { readonly text: string; readonly stillAuthorized?: () => boolean };
+  Answered: {
+    readonly text: string;
+    readonly stillAuthorized?: Effect.Effect<boolean, ServiceError>;
+  };
   Dismissed: { readonly reason: string | null };
   TimedOut: Record<never, never>;
   /** It went away unanswered: the Turn ended or was stopped, or the Daemon restarted. */
@@ -89,7 +92,7 @@ export const decisionRequest = (
 
 const outcomeOf = (
   event: DomainEvent | undefined,
-  stillAuthorized: (() => boolean) | undefined
+  stillAuthorized: Effect.Effect<boolean, ServiceError> | undefined
 ): UserDecisionOutcome =>
   Match.value(event).pipe(
     Match.tag("ApprovalResolved", ({ decision }) =>
@@ -217,7 +220,19 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (Option.isNone(answered) && (yield* pending(sessionId, requestId)))
       yield* withdraw(sessionId, requestId, DECISION_TIMED_OUT);
 
-    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), stillAuthorized);
+    const guard =
+      stillAuthorized === undefined
+        ? undefined
+        : rt.store
+            .readEvents({
+              after: opened.sequence,
+              upTo: Number.MAX_SAFE_INTEGER,
+              sessionId,
+              eventTypes: ["InterruptRequested", "TurnEnded", "TurnStarted"],
+            })
+            .pipe(Effect.map((events) => events.length === 0 && stillAuthorized()));
+
+    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), guard);
   });
 
   return {

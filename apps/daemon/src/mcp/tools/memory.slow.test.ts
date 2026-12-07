@@ -25,9 +25,10 @@ import {
   type RequestId,
   Starter,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
 import { Rpc } from "effect/rpc";
 import { Engine } from "../../engine/Engine.ts";
+import { confirms } from "../../engine/Engine.interrupt.testing.ts";
 import { dispatchForClient } from "../../engine/rpc.ts";
 import {
   cid,
@@ -69,11 +70,14 @@ const CON = ConstellationId.make("memory-http-test");
 const failure = (reason: SharedMemoryError["reason"]) =>
   Effect.fail(new SharedMemoryError({ reason, message: OLD_TEXT, fix: OLD_TEXT }));
 
-const fixture = () => {
+const fixture = (confirmStop = false) => {
   const root = newTempDir("pl-m-memory-", { short: true });
   const settingsPath = join(root, "host-settings.json");
   const settings = hostSettings(settingsPath);
-  const driver = fakeDriver("codex");
+
+  const driver = fakeDriver("codex", {
+    onInterrupt: (harness) => (confirmStop ? confirms(harness) : []),
+  });
 
   const controls = {
     private: true,
@@ -85,6 +89,7 @@ const fixture = () => {
     applied: 0,
     owner: true,
     ownerChecks: Number.POSITIVE_INFINITY,
+    pausePrivacy: Effect.void,
   };
 
   const ask = (
@@ -129,7 +134,13 @@ const fixture = () => {
 
   const privacy = Layer.succeed(MemorySessionPrivacy)({
     serialize: (effect) => effect,
-    isPrivate: () => Effect.sync(() => controls.private),
+    isPrivate: () =>
+      Effect.suspend(() => {
+        const pause = controls.pausePrivacy;
+        controls.pausePrivacy = Effect.void;
+
+        return pause.pipe(Effect.map(() => controls.private));
+      }),
     recordExposure: () =>
       Effect.suspend(() => {
         if (!controls.private || !controls.fence) return failure("ineligible");
@@ -566,6 +577,39 @@ for (const change of [
     );
   });
 }
+
+test("Stop followed by Continue does not restore the same Turn's prior Approval", async () => {
+  const f = fixture(true);
+  f.enable(true);
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const request = yield* Effect.promise(() =>
+        client.callTool({ name: "remember", arguments: revise })
+      ).pipe(Effect.forkScoped);
+
+      const approval = yield* pendingRequest;
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+
+      f.controls.pausePrivacy = Deferred.succeed(checking, undefined).pipe(
+        Effect.andThen(Deferred.await(resume))
+      );
+      yield* f.ask(approval.id, "owner");
+      yield* Deferred.await(checking);
+      yield* server.dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+      yield* waitFor((model) => model.sessions.get(SESSION)?.turns[0]?.status === "interrupted");
+      yield* server.dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
+      yield* waitFor((model) => model.sessions.get(SESSION)?.session.state === "working");
+      yield* Deferred.succeed(resume, undefined);
+
+      expect((yield* Fiber.join(request)).isError).toBe(true);
+      expect(f.controls.applied).toBe(0);
+    })
+  );
+});
 
 test("a failed fence or a declined Approval retires the call without releasing saved text", async () => {
   const f = fixture();
