@@ -178,7 +178,8 @@ const noSessionWindow = (windows: ReadonlyArray<Schema.Json | undefined>) => {
   return available.every(
     (window) =>
       Option.isSome(window) &&
-      (window.value.windowMinutes !== 300 || window.value.isSyntheticPlaceholder === true)
+      (window.value.isSyntheticPlaceholder === true ||
+        (window.value.windowMinutes != null && window.value.windowMinutes !== 300))
   );
 };
 

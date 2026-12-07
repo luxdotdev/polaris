@@ -52,6 +52,27 @@ test("CodexBar reports extra windows and providers without a Harness; skips plac
   ]);
 });
 
+test.each([
+  ["null duration", { usedPercent: 35, windowMinutes: null }, false],
+  ["missing duration", { usedPercent: 35 }, false],
+  ["no primary", null, true],
+  ["synthetic primary", { usedPercent: 0, isSyntheticPlaceholder: true }, true],
+])("CodexBar absence evidence: %s", (_label, primary, provesAbsence) => {
+  const usage = {
+    primary,
+    secondary: { usedPercent: 18, windowMinutes: 10_080, resetsAt: RESET },
+  };
+
+  const [snapshot] = codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now);
+
+  expect(snapshot?.limits.map((limit) => limit.kind)).toContain("weekly");
+  expect(snapshot?.noFiveHour).toEqual(
+    provesAbsence
+      ? { provider: "claude", account: null, observedAt: now, source: "codexbar" }
+      : null
+  );
+});
+
 test("the account hash ignores identity case and whitespace but separates accounts and providers", () => {
   const read = (fixture: string) => codexBarLimits(fixture, now)[0]?.account;
   const first = read(JSON.stringify(codexOutput()));

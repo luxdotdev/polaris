@@ -88,6 +88,74 @@ const sessions = Layer.succeed(UsageSessions, {
 const isUltra = (frame: UsageStreamItem) =>
   UsageStreamItem.guards.PlanLimitChanged(frame) && frame.limit.plan === "ultra";
 
+const maxReading = (updatedAt: string, usedPercent: number, windowMinutes: number | null) => [
+  {
+    provider: "claude",
+    usage: {
+      identity: { accountEmail: EMAIL },
+      loginMethod: "Claude Max",
+      updatedAt,
+      primary: { resetsAt: reset, usedPercent, windowMinutes },
+    },
+  },
+];
+
+test.skipIf(process.platform === "win32")(
+  "a fresh Claude Max primary with unknown duration preserves the prior five-hour row and history",
+  () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* withSourcePath;
+          const dbPath = join(root, "usage.sqlite");
+          const options = { dbPath, env: { HOME: root, CODEX_HOME: root } };
+
+          const layer = lazyUsage(options, {
+            searchPath: root,
+            codexBarSetting: Effect.succeed(null),
+          }).pipe(Layer.provide(sessions));
+
+          const write = (reading: ReturnType<typeof maxReading>) =>
+            fakeSource(
+              root,
+              "codexbar",
+              `process.stdout.write(${JSON.stringify(JSON.stringify(reading))});`
+            );
+
+          write(maxReading(observed, 30, 300));
+
+          const frames = yield* Effect.gen(function* () {
+            const index = yield* UsageIndex;
+
+            const readThrough = (usedPercent: number) =>
+              index.changes.pipe(
+                Stream.takeUntil(
+                  (frame) =>
+                    UsageStreamItem.guards.PlanLimitChanged(frame) &&
+                    frame.limit.usedPercent === usedPercent
+                ),
+                Stream.runCollect
+              );
+
+            yield* readThrough(30);
+            write(maxReading("2026-12-07T09:00:00Z", 31, null));
+
+            return yield* readThrough(31);
+          }).pipe(Effect.provide(layer));
+
+          expect(frames.some(UsageStreamItem.guards.PlanLimitRemoved)).toBe(false);
+          using db = new Database(dbPath, { readonly: true });
+          const key = planLimitKey(old);
+
+          expect(db.query("SELECT key FROM plan_limits WHERE key = ?").get(key)).toEqual({ key });
+          expect(db.query("SELECT used FROM plan_limit_history WHERE key = ?").all(key)).toEqual([
+            { used: 30 },
+          ]);
+        }).pipe(Effect.timeout("3 seconds"))
+      )
+    )
+);
+
 test.skipIf(process.platform === "win32")(
   "Ultra's synthetic primary removes only that account's stale window and history",
   () =>
