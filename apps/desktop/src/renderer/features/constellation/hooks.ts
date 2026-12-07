@@ -22,6 +22,8 @@ import {
   type WorkerFacts,
   type Led,
   ledBy,
+  navigatedBy,
+  type ViewerRole,
   type ShownPick,
   shownOf,
 } from "./model/index.ts";
@@ -96,6 +98,71 @@ export const useLeadConstellation = (
   const picked = useLeadUi(leadKey(hostKey, leadSessionId)).shown;
 
   return useApp((s) => leadRecord(s, hostKey, leadSessionId, picked));
+};
+
+const navigatedRecords = (state: AppState, hostKey: string, sessionId: string) => {
+  const sessions = state.hostModels[hostKey]?.sessions;
+
+  return navigatedBy(
+    [...listOf(state, hostKey).byId.values()].map((record) => ({
+      ...record.constellation,
+      record,
+    })),
+    sessionId,
+    (id) => sessions?.get(id)?.session.starter
+  );
+};
+
+/** The Constellation a Navigator's tab shows (its pick, else the live one, else the newest). */
+export const navigatedRecord = (
+  state: AppState,
+  hostKey: string,
+  sessionId: string,
+  picked: ShownPick | null
+): ConstellationRecord | null =>
+  shownOf(navigatedRecords(state, hostKey, sessionId), picked)?.record ?? null;
+
+/** What a session's Output shows: the Constellation it leads, else the one it navigates (ADR 0124). */
+export interface ViewedConstellation {
+  readonly record: ConstellationRecord;
+  readonly role: ViewerRole;
+}
+
+export const useViewedConstellation = (
+  hostKey: string,
+  sessionId: string
+): ViewedConstellation | null => {
+  const lead = useLeadConstellation(hostKey, sessionId);
+  // A Navigator's own pick in its selector lives under its own key.
+  const picked = useLeadUi(leadKey(hostKey, sessionId)).shown;
+
+  const navigated = useApp((s) =>
+    lead === null ? navigatedRecord(s, hostKey, sessionId, picked) : null
+  );
+
+  return useMemo(() => {
+    if (lead !== null) return { record: lead, role: "lead" };
+
+    return navigated === null ? null : { record: navigated, role: "navigator" };
+  }, [lead, navigated]);
+};
+
+/** Every Constellation this session navigates or navigated, in the selector's order. */
+export const useNavigatedConstellations = (
+  hostKey: string,
+  sessionId: string
+): ReadonlyArray<LedConstellation> => {
+  const select = useMemo(
+    () => (s: AppState) =>
+      navigatedRecords(s, hostKey, sessionId).map(({ record: { constellation: c } }) => ({
+        id: c.id,
+        name: c.name,
+        state: c.state,
+      })),
+    [hostKey, sessionId]
+  );
+
+  return useStable(select, printLed);
 };
 
 /** One entry in the header's selector. */

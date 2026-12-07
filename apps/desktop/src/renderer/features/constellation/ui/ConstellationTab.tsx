@@ -11,9 +11,16 @@ import { useHeight } from "./height.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
 import { constellationCommands } from "../client.ts";
-import { useFacts, useLeadBranch, useLedConstellations } from "../hooks.ts";
+import {
+  useFacts,
+  useLeadBranch,
+  useLedConstellations,
+  useNavigatedConstellations,
+} from "../hooks.ts";
+import { showLeadTab } from "../leadTab.ts";
 import { hostKeyOf } from "../../../store/store.ts";
 import {
+  type Allowed,
   type AttentionItem,
   attentionItems,
   buildRail,
@@ -49,6 +56,7 @@ import { type MessageDraft, MessageLeadDialog } from "./MessageLead.tsx";
 import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
+import { useAllowed, useViewer, type Viewer } from "./viewer.ts";
 
 export interface ConstellationTabProps {
   /** The Lead's Host, where the Constellation lives. */
@@ -72,15 +80,27 @@ const REVIEW_KEYS: RowKeys = [
   ["s", "send back"],
 ];
 
-const lastHint = (row: RailRow | undefined): RowKeys =>
-  row?.kind === "task" && row.projection.state === "review" ? REVIEW_KEYS : MESSAGE_LEAD;
+const lastHint = (row: RailRow | undefined, allowed: Allowed): RowKeys => {
+  if (!allowed.lead) return allowed.message ? MESSAGE_LEAD : [];
+
+  return row?.kind === "task" && row.projection.state === "review" ? REVIEW_KEYS : MESSAGE_LEAD;
+};
+
+/** A Navigator's "Message lead": a note to the Lead, read in its next Turn (ADR 0124). */
+const TO_THE_LEAD: MessageDraft = {
+  title: "Message the lead",
+  authority: "conversation",
+  text: "",
+};
 
 /** Scrolls a row into view once the virtualizer knows where it is. */
 const indexOf = (rows: ReadonlyArray<RailRow>, key: string) => rows.findIndex((r) => r.key === key);
 
 const useTabActions = (
   props: ConstellationTabProps,
-  setDraft: (d: MessageDraft | null) => void
+  setDraft: (d: MessageDraft | null) => void,
+  viewer: Viewer | null,
+  allowed: Allowed
 ) => {
   const { hostKey, record } = props;
   const c = record.constellation;
@@ -90,13 +110,23 @@ const useTabActions = (
   const commands = useCommands();
   const leadBranch = useLeadBranch(hostKey, c.leadSessionId);
 
-  const focus = (row: TaskRow) =>
-    patchLeadUi(key, () => ({ focus: { kind: "task", taskId: row.task.id }, selected: row.key }));
+  // A Navigator has no focus in its Intent: a Task opens in its Logbook tab instead.
+  const focus = (row: TaskRow) => {
+    if (allowed.lead) {
+      patchLeadUi(key, () => ({ focus: { kind: "task", taskId: row.task.id }, selected: row.key }));
+
+      return;
+    }
+
+    patchLeadUi(key, () => ({ selected: row.key }));
+
+    if (viewer !== null) showLeadTab(hostKey, viewer.sessionId, "logbook");
+  };
 
   const menu: MenuActions = {
     onFocus: focus,
     onReview: (row, mode) => {
-      if (row.attempt === null) return;
+      if (row.attempt === null || !allowed.lead) return;
       patchLeadUi(key, () => ({
         focus: { kind: "task", taskId: row.task.id },
         selected: row.key,
@@ -106,11 +136,11 @@ const useTabActions = (
     onOpenInReview: (row) => {
       const worker = row.attempt === null ? null : hostKeyOf(hosts, row.attempt.hostId);
 
-      if (worker !== null && row.attempt !== null)
+      if (allowed.lead && worker !== null && row.attempt !== null)
         openSessionReview(shell, worker, row.attempt.sessionId);
     },
     onApprove: (row) => {
-      if (row.attempt === null) return;
+      if (row.attempt === null || !allowed.lead) return;
       void approveClaim(hostKey, record, row.attempt, placeOf(row.attempt, leadBranch));
     },
     onMessageLead: (row, authority) => setDraft(draftAbout(row.task.id, row.task.title, authority)),
@@ -172,6 +202,12 @@ const useTabActions = (
   };
 
   const messageLead = () => {
+    if (!allowed.lead) {
+      if (allowed.message) setDraft(TO_THE_LEAD);
+
+      return;
+    }
+
     patchLeadUi(key, () => ({ focus: null }));
     commands.run("session.focusComposer");
   };
@@ -202,9 +238,12 @@ const runKey = (
     readonly filter: () => void;
     /** The Round a Loop's stepper shows now. */
     readonly shownRound: (loop: string) => number | null;
+    readonly allowed: Allowed;
   }
 ) => {
   const { actions } = ctx;
+
+  if (!ctx.allowed.lead && (action.kind === "review" || action.kind === "handover")) return;
 
   switch (action.kind) {
     case "select":
@@ -240,16 +279,40 @@ const runKey = (
   }
 };
 
-const Empty = ({ onAdd }: { readonly onAdd: () => void }) => (
+/**
+ * The header's selector and "led by": a Navigator picks among the Constellations it navigates,
+ * under its own key, so the Lead's tab keeps what the Lead chose.
+ */
+const usePicking = (hostKey: string, leadSessionId: string, viewer: Viewer | null) => {
+  const navigating = viewer?.role === "navigator";
+  const ledHere = useLedConstellations(hostKey, leadSessionId);
+  const navigated = useNavigatedConstellations(hostKey, viewer?.sessionId ?? "");
+
+  const leadTitle = useApp(
+    (s) => s.hostModels[hostKey]?.sessions.get(leadSessionId)?.session.title ?? null
+  );
+
+  return navigating
+    ? {
+        led: navigated,
+        key: leadKey(hostKey, viewer.sessionId),
+        ledBy: `led by ${leadTitle ?? "the lead"}`,
+      }
+    : { led: ledHere, key: leadKey(hostKey, leadSessionId), ledBy: "led by this session" };
+};
+
+const Empty = ({ onAdd }: { readonly onAdd: (() => void) | null }) => (
   <OutputEmpty
     testId="constellation-empty"
     icon={<ConstellationMark size={24} />}
     title="No tasks yet"
     fact="The lead is drafting a plan. Tasks appear here as it adds them."
     action={
-      <Button variant="secondary" onClick={onAdd}>
-        Add a task
-      </Button>
+      onAdd === null ? null : (
+        <Button variant="secondary" onClick={onAdd}>
+          Add a task
+        </Button>
+      )
     }
   />
 );
@@ -259,12 +322,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const c = record.constellation;
   const draftKey = leadKey(hostKey, c.leadSessionId);
   const setDraft = (draft: MessageDraft | null) => patchLeadUi(draftKey, () => ({ draft }));
-  const actions = useTabActions(props, setDraft);
+  const viewer = useViewer();
+  const allowed = useAllowed(c.state);
+  const actions = useTabActions(props, setDraft, viewer, allowed);
   const ui = useLeadUi(actions.key);
 
   useViewConstellation(actions.key, c.id);
   const facts = useFacts(record);
-  const led = useLedConstellations(hostKey, c.leadSessionId);
+  const picking = usePicking(hostKey, c.leadSessionId, viewer);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [cardRef, cardHeight] = useHeight();
@@ -326,6 +391,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       jump,
       filter: () => filterRef.current?.focus(),
       shownRound,
+      allowed,
     });
 
     if (action.kind === "select") {
@@ -367,6 +433,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       <RowMenu
         row={row}
         on={actions.menu}
+        allowed={allowed}
         open={ui.menu === row.key}
         onOpenChange={(open) => patchLeadUi(actions.key, () => ({ menu: open ? row.key : null }))}
       />
@@ -389,15 +456,15 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         hostKey={hostKey}
         statsOpen={ui.stats}
         onStatsOpen={(stats) => patchLeadUi(actions.key, () => ({ stats }))}
-        ledBy="led by this session"
+        ledBy={picking.ledBy}
         picker={{
-          led,
+          led: picking.led,
           harness: facts.lead.harness,
           onPick: (id) =>
             showConstellation(
-              actions.key,
+              picking.key,
               id,
-              led.map((l) => l.id)
+              picking.led.map((l) => l.id)
             ),
         }}
       />
@@ -413,8 +480,11 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       ) : null}
       {c.tasks.length === 0 && record.proposals.length === 0 ? (
         <Empty
-          onAdd={() =>
-            setDraft({ title: "Add a task", authority: "conversation", text: "Add a task: " })
+          onAdd={
+            allowed.message
+              ? () =>
+                  setDraft({ title: "Add a task", authority: "conversation", text: "Add a task: " })
+              : null
           }
         />
       ) : (
@@ -455,7 +525,8 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                     if (e.target instanceof Element && e.target.closest("button") !== null) return;
                     patchLeadUi(actions.key, () => ({ selected: row.key }));
 
-                    if (row.kind === "task") actions.focus(row);
+                    // A Navigator's click only selects: its Logbook tab follows the selection.
+                    if (row.kind === "task" && allowed.lead) actions.focus(row);
                   }}
                 >
                   {well === undefined ? null : <LoopWell part={well} step={step} />}
@@ -474,7 +545,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                   {row.kind === "task" && row.attempt !== null ? (
                     <ContextMenu>
                       <ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
-                      <RowContextMenu row={row} on={actions.menu} />
+                      <RowContextMenu row={row} on={actions.menu} allowed={allowed} />
                     </ContextMenu>
                   ) : (
                     body
@@ -487,10 +558,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       )}
       <KeyHints
         loops={(c.loops ?? []).length > 0}
+        enter={allowed.lead ? "focus" : "logbook"}
         last={
-          ui.focus?.kind === "task"
+          allowed.lead && ui.focus?.kind === "task"
             ? MESSAGE_LEAD
-            : lastHint(rows.find((r) => r.key === ui.selected))
+            : lastHint(
+                rows.find((r) => r.key === ui.selected),
+                allowed
+              )
         }
       />
       <MessageLeadDialog
@@ -498,6 +573,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         constellationId={c.id}
         draft={ui.draft}
         onClose={() => setDraft(null)}
+        allowed={allowed.message}
       />
     </section>
   );

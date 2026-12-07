@@ -15,6 +15,8 @@ import { leadKey, patchLeadUi, useLeadUi } from "../../state.ts";
 import { Composer } from "./Composer.tsx";
 import { Feed, FeedHeader, useFeedCursor } from "./Feed.tsx";
 import { TaskHeader, TaskLog } from "./TaskLog.tsx";
+import { MessageLeadDialog } from "../MessageLead.tsx";
+import { useAllowed, useViewer } from "../viewer.ts";
 
 export interface LogbookTabProps {
   readonly hostKey: string;
@@ -38,18 +40,20 @@ const Hints = ({ keys }: { readonly keys: ReadonlyArray<readonly [string, string
   </div>
 );
 
-const TASK_KEYS = [
+type Keys = ReadonlyArray<readonly [string, string]>;
+
+const MESSAGE: Keys = [["m", "message lead"]];
+
+const TASK_KEYS: Keys = [
   ["n", "note"],
   ["[ ]", "previous or next task"],
   ["esc", "all tasks"],
-  ["m", "message lead"],
-] as const;
+];
 
-const FEED_KEYS = [
+const FEED_KEYS: Keys = [
   ["↑↓", "move"],
   ["↵", "open the task's logbook"],
-  ["m", "message lead"],
-] as const;
+];
 
 const Notice = ({ children }: { readonly children: ReactNode }) => (
   <div
@@ -128,6 +132,10 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
   const facts = useFacts(record);
   const commands = useCommands();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const navigating = useViewer()?.role === "navigator";
+  const allowed = useAllowed(c.state);
+  // An ended Constellation's Navigator only reads: no notes, no messages.
+  const writes = allowed.lead || allowed.message;
   const rail = useMemo(() => buildRail(record, facts), [record, facts]);
 
   const rows = useMemo(
@@ -153,9 +161,9 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
     if (next !== undefined) select(next.task.id);
   };
 
-  const runTask = (key: string) => {
+  const runTask = (key: string, writes: boolean) => {
     if (key === "Escape") select(null);
-    else if (key === "n") composerRef.current?.focus();
+    else if (key === "n" && writes) composerRef.current?.focus();
     else if (key === "[" || key === "]") step(key === "[" ? -1 : 1);
     else return false;
 
@@ -183,15 +191,23 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
   const onKeyDown = (event: KeyboardEvent) => {
     if (isTyping(event)) return;
 
-    if (event.key === "m") {
+    if (event.key === "m" && allowed.message) {
       event.preventDefault();
-      patchLeadUi(leadUiKey, () => ({ focus: null }));
-      commands.run("session.focusComposer");
+
+      // A Navigator's composer talks to the Navigator: the Lead gets a message instead.
+      if (navigating)
+        patchLeadUi(leadUiKey, () => ({
+          draft: { title: "Message the lead", authority: "conversation", text: "" },
+        }));
+      else {
+        patchLeadUi(leadUiKey, () => ({ focus: null }));
+        commands.run("session.focusComposer");
+      }
 
       return;
     }
 
-    if (row === null ? runFeed(event.key) : runTask(event.key)) event.preventDefault();
+    if (row === null ? runFeed(event.key) : runTask(event.key, writes)) event.preventDefault();
   };
 
   const sectionRef = useKeys(onKeyDown);
@@ -234,7 +250,7 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
         />
       )}
       {body}
-      {row === null ? null : (
+      {row === null || !writes ? null : (
         <div className="border-hairline border-t">
           <Composer
             key={row.task.id}
@@ -265,7 +281,21 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
           />
         </div>
       )}
-      <Hints keys={row === null ? FEED_KEYS : TASK_KEYS} />
+      <Hints
+        keys={[
+          ...(row === null ? FEED_KEYS : TASK_KEYS.filter(([k]) => writes || k !== "n")),
+          ...(allowed.message ? MESSAGE : []),
+        ]}
+      />
+      {navigating ? (
+        <MessageLeadDialog
+          hostKey={hostKey}
+          constellationId={c.id}
+          draft={ui.draft}
+          onClose={() => patchLeadUi(leadUiKey, () => ({ draft: null }))}
+          allowed={allowed.message}
+        />
+      ) : null}
     </section>
   );
 };

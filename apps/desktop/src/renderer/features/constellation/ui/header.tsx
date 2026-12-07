@@ -2,7 +2,15 @@
  * The tab's header (DESIGN.md, Header): the mark, the name, "led by this session · running",
  * the progress strip, Stats, and the next thing that needs you as a chip (tab jumps to it).
  */
-import { cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
+import {
+  cn,
+  Input,
+  Kbd,
+  PixelHandIcon,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@polaris/ui";
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
@@ -28,26 +36,36 @@ export const Header = (props: HeaderProps) => {
   const { record, segments, top, onJump, ledBy } = props;
   const c = record.constellation;
   const empty = c.tasks.length === 0;
+  const state = `${ledBy} · ${c.state}${c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}`;
 
   return (
     <div
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2"
       data-testid="constellation-header"
     >
-      {/* One row at any width: the name and its state truncate so Stats and the selector stay whole. */}
+      {/* One row at any width: the state truncates first (never away), then the name; both show in full on hover. */}
       <span
         className="flex min-w-0 basis-full items-center gap-3"
         data-testid="constellation-title"
       >
         <ConstellationMark />
-        <h2 className="text-heading-sm text-text-strong min-w-12 shrink truncate">{c.name}</h2>
-        <span
-          className="text-body text-text-subtle min-w-0 shrink-[2] truncate"
-          data-testid="constellation-state"
-        >
-          {ledBy} · {c.state}
-          {c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}
-        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <h2 className="text-heading-sm text-text-strong min-w-12 shrink truncate">{c.name}</h2>
+          </TooltipTrigger>
+          <TooltipContent>{c.name}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className="text-body text-text-subtle min-w-16 shrink-[20] truncate"
+              data-testid="constellation-state"
+            >
+              {state}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{state}</TooltipContent>
+        </Tooltip>
         {empty ? null : <ProgressStrip segments={segments} />}
         <span className="ml-auto flex shrink-0 items-center gap-3">
           {empty ? null : (
@@ -157,8 +175,11 @@ export type RowKeys = ReadonlyArray<readonly [key: string, label: string]>;
 export const KeyHints = ({
   last,
   loops = false,
+  enter = "focus",
 }: {
   readonly last: RowKeys;
+  /** What ↵ does: a Navigator's opens the Task's Logbook. */
+  readonly enter?: string;
   /** The rail has a Loop: `[` and `]` step its Rounds. */
   readonly loops?: boolean;
 }) => (
@@ -168,7 +189,7 @@ export const KeyHints = ({
       <Kbd variant="plain">↑↓</Kbd> move
     </span>
     <span>
-      <Kbd variant="plain">↵</Kbd> focus
+      <Kbd variant="plain">↵</Kbd> {enter}
     </span>
     <span className="@max-[24rem]:hidden">
       <Kbd variant="plain">← →</Kbd> fold
