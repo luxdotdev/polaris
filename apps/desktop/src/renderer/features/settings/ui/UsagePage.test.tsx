@@ -33,6 +33,7 @@ const view = (input: number): UsageQueryView => ({
     ],
     indexedAt: new Date().toISOString(),
     indexing: false,
+    codexbarFound: false,
   },
   estimates: [],
   pricesFetchedAt: null,

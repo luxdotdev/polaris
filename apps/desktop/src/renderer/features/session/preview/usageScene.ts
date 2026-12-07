@@ -7,7 +7,10 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 export const LIMITS = [
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -18,7 +21,10 @@ export const LIMITS = [
     observedAt: ago(1),
     plan: "max",
   }),
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "weekly",
     scope: null,
@@ -38,7 +44,10 @@ const window_ = (
   usedPercent: number,
   status: "ok" | "warning" = "ok"
 ) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind,
     scope,
@@ -65,3 +74,31 @@ export const usageLimits = (scene: string) => [
 ];
 
 export const isUsage = (scene: string) => scene === "usage-2" || scene === "usage-3";
+
+/**
+ * The composer's usage-running-low scenes: alone, behind the context bar near 100%, and a
+ * status-only warning (no percentage).
+ */
+export const LOW_USAGE_SCENES = ["low-usage", "low-usage-context", "low-usage-status"] as const;
+
+const statusOnly = (scope: string) =>
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
+    harness: "claude",
+    kind: "weekly",
+    scope,
+    windowMinutes: 10_080,
+    usedPercent: null,
+    status: "warning",
+    resetsAt: later(2 * 24 * 60),
+    observedAt: ago(1),
+    plan: "max",
+  });
+
+export const lowUsageLimits = (scene: string) => [
+  window_("claude", "five-hour", null, 46),
+  window_("claude", "weekly", null, 71),
+  scene === "low-usage-status" ? statusOnly("Opus") : window_("claude", "weekly", "Opus", 92),
+];

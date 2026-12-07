@@ -18,6 +18,9 @@ const bucket = (hour: string, input: number, usd: number): Bucket => ({
 
 const limit = (usedPercent: number, observedAt: string): Limit => ({
   harness: "claude",
+  provider: "claude",
+  account: null,
+  source: "harness",
   kind: "five-hour",
   scope: null,
   windowMinutes: 300,

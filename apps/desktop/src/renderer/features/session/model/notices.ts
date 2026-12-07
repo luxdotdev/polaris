@@ -6,6 +6,7 @@ import type { ApprovalRequest } from "@polaris/protocol";
 import { CONTEXT_NEARLY_FULL } from "./meta.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { TodoList } from "./todoList.ts";
+import type { UsageLow } from "./usageLow.ts";
 import { dataWants } from "../../data/approval/model.ts";
 
 export type Notice =
@@ -19,6 +20,7 @@ export type Notice =
   | { readonly kind: "todo"; readonly list: TodoList }
   | { readonly kind: "queued"; readonly entries: ReadonlyArray<Outgoing> }
   | { readonly kind: "context"; readonly share: number }
+  | { readonly kind: "usage"; readonly low: UsageLow }
   | { readonly kind: "limited"; readonly resetsAt: string | null }
   | { readonly kind: "fanout"; readonly subagents: number };
 
@@ -32,6 +34,8 @@ export interface NoticeInput {
   readonly contextShare: number | null;
   /** The user closed the nearly-full notice at this share or above it. */
   readonly contextDismissedAt: number | null;
+  /** A Plan Limit window of this Harness and Model running low (`usageLow`). */
+  readonly usage?: UsageLow | null;
   readonly limited: boolean;
   readonly resetsAt: string | null;
   /** The session's Subagents with their moons (`subagentRoster`), for a Subagent's request. */
@@ -67,6 +71,8 @@ export const notices = (input: NoticeInput): ReadonlyArray<Notice> => {
     input.todo === null ? null : { kind: "todo" as const, list: input.todo },
     queued.length === 0 ? null : { kind: "queued" as const, entries: queued },
     share === null ? null : { kind: "context" as const, share },
+    // The limited row already says the limit is reached, with its reset.
+    input.usage == null || input.limited ? null : { kind: "usage" as const, low: input.usage },
     input.limited ? { kind: "limited" as const, resetsAt: input.resetsAt } : null,
     input.fanOut == null ? null : { kind: "fanout" as const, subagents: input.fanOut },
   ].filter((n) => n !== null);

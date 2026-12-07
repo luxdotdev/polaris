@@ -452,6 +452,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "terminal",
   "terminal.binary",
   "usage",
+  "usage.plan-limit-sources",
   "host.resources",
   "host.stats",
   "host-address",
