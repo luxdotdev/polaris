@@ -12,16 +12,18 @@ import type { HostView } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
-import type { LimitData } from "./model/limits.ts";
+import { type LimitData, withoutCodexBar } from "./model/limits.ts";
 import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
   readonly reports: Readonly<Record<string, AvailabilityReport>>;
   readonly limits: Readonly<Record<string, ReadonlyArray<LimitData>>>;
+  /** Hosts whose CodexBar switch is confirmed off. */
+  readonly codexBarOff: Readonly<Record<string, boolean>>;
 }
 
-const live = createStore<LiveState>(() => ({ reports: {}, limits: {} }));
+const live = createStore<LiveState>(() => ({ reports: {}, limits: {}, codexBarOff: {} }));
 
 interface Held {
   refs: number;
@@ -105,11 +107,21 @@ const openLimits = (hostKey: string) => (ended: () => void) =>
         live.setState((s) => ({
           limits: {
             ...s.limits,
-            [hostKey]: items.reduce(applyPlanLimitChange, s.limits[hostKey] ?? []),
+            [hostKey]: withoutCodexBar(
+              items.reduce(applyPlanLimitChange, s.limits[hostKey] ?? []),
+              s.codexBarOff[hostKey] === true
+            ),
           },
         })),
     }
   );
+
+/** What the Host confirmed for its CodexBar switch; off drops its CodexBar readings at once. */
+export const setCodexBarOff = (hostKey: string, off: boolean) =>
+  live.setState((s) => ({
+    codexBarOff: { ...s.codexBarOff, [hostKey]: off },
+    limits: { ...s.limits, [hostKey]: withoutCodexBar(s.limits[hostKey] ?? [], off) },
+  }));
 
 const useHostView = (hostKey: string): HostView | undefined =>
   useApp((s) => s.hosts.find((h) => h.key === hostKey));

@@ -6,6 +6,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { polaris } from "../bridge.ts";
+import { setCodexBarOff } from "../harness/index.ts";
 import {
   type CodexBarSetting,
   canFlip,
@@ -21,8 +22,20 @@ export const codexBarStore = createStore<Readonly<Record<string, CodexBarSetting
 
 const of = (hostKey: string) => codexBarStore.getState()[hostKey] ?? UNREAD;
 
-const update = (hostKey: string, next: (s: CodexBarSetting) => CodexBarSetting) =>
+const update = (hostKey: string, next: (s: CodexBarSetting) => CodexBarSetting) => {
   codexBarStore.setState((all) => ({ ...all, [hostKey]: next(all[hostKey] ?? UNREAD) }), true);
+  const settled = of(hostKey);
+
+  // The picker and composer drop this Host's CodexBar readings once it confirms off.
+  if (settled.known && settled.op === null) setCodexBarOff(hostKey, codexBarOffAt(hostKey));
+};
+
+/** The Host confirmed CodexBar off: its readings are left out until it's on again. */
+export const codexBarOffAt = (hostKey: string) => {
+  const s = of(hostKey);
+
+  return s.known && s.op === null && s.confirmed === false;
+};
 
 /** Reads the Host's setting unless a request is in flight; that request's answer is newer. */
 export const refreshCodexBar = (hostKey: string) => {

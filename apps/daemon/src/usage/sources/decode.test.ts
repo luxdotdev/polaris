@@ -130,3 +130,21 @@ test("the account hash ignores identity case and whitespace but separates accoun
   const usage = { ...provider?.usage, loginMethod: `Pro · ${ORG}` };
   expect(codexBarLimits(JSON.stringify([{ ...provider, usage }]), now)[0]?.plan).toBeNull();
 });
+
+test("a CodexBar extra window is scoped by its title, so it names the Model", () => {
+  const usage = {
+    secondary: { usedPercent: 97, windowMinutes: 10_080, resetsAt: RESET },
+    extraRateWindows: [
+      {
+        id: "claude-weekly-scoped-fable",
+        title: "Fable only",
+        window: { usedPercent: 59, windowMinutes: 10_080, resetsAt: RESET },
+      },
+      { id: "untitled", window: { usedPercent: 10, windowMinutes: 10_080, resetsAt: RESET } },
+    ],
+  };
+
+  const rows = codexBarLimits(JSON.stringify([{ provider: "claude", usage }]), now);
+
+  expect(rows.map((row) => row.scope)).toEqual([null, "Fable", "untitled"]);
+});

@@ -29,6 +29,8 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { uiKey } from "../state.ts";
+import { codexBarStore, flipCodexBar } from "../../settings/codexBar.ts";
+import { UNREAD } from "../../settings/model/byHost.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { resetUsageCloses } from "./useUsageLow.ts";
 
@@ -168,7 +170,7 @@ const mount = () => {
   /** Lets the composer's clock catch up (its first tick is a zero-delay timer). */
   const settle = () => act(async () => await Bun.sleep(5));
 
-  return { feed, send, show, settle };
+  return { bridge, feed, send, show, settle };
 };
 
 const usageRow = () => screen.queryByTestId("notice-usage");
@@ -182,6 +184,7 @@ const close = () =>
   });
 
 beforeEach(() => {
+  codexBarStore.setState({}, true);
   setSystemTime(START);
   resetUsageCloses();
 });
@@ -255,5 +258,35 @@ describe("closing the composer's usage notice", () => {
       }),
     ]);
     expect(usageRow()).toBeNull();
+  });
+});
+
+describe("CodexBar switched off on the Host", () => {
+  test("drops its readings from the composer at once; a fresh one after it's back on shows again", async () => {
+    const { bridge, feed } = mount();
+    const fromCodexBar = weekly({ source: "codexbar", account: "acct", usedPercent: 95 });
+
+    bridge.answerOk("usage.setCodexbar", null);
+    codexBarStore.setState({ studio: { ...UNREAD, known: true, confirmed: true } }, true);
+    feed("studio", [weekly({ usedPercent: 40 }), fromCodexBar]);
+    expect(usageRow()?.textContent).toContain("5% left");
+
+    await act(async () => {
+      flipCodexBar("studio", false);
+      await Bun.sleep(0);
+    });
+    expect(usageRow()).toBeNull();
+
+    feed("studio", [fromCodexBar]);
+    expect(usageRow()).toBeNull();
+
+    await act(async () => {
+      flipCodexBar("studio", true);
+      await Bun.sleep(0);
+    });
+    expect(usageRow()).toBeNull();
+
+    feed("studio", [fromCodexBar]);
+    expect(usageRow()?.textContent).toContain("5% left");
   });
 });

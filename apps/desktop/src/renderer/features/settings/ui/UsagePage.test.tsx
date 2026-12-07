@@ -411,6 +411,74 @@ describe("plan limits for many providers", () => {
     expect(rows.getAttribute("data-scrolls")).toBe("false");
   });
 
+  test("a PlanLimitRemoved drops that account's five-hour window and keeps the rest", async () => {
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    const [feed] = bridge.feeds("usage");
+
+    const claude = (account: string, kind: "five-hour" | "weekly"): Limit => ({
+      ...reading("claude"),
+      account,
+      kind,
+      windowMinutes: kind === "five-hour" ? 300 : 10_080,
+    });
+
+    await act(async () => {
+      feed?.listener.items(
+        [claude("a", "five-hour"), claude("a", "weekly"), claude("b", "five-hour")].map(
+          (limit) => ({ _tag: "PlanLimitChanged" as const, limit })
+        )
+      );
+    });
+    expect(screen.getAllByTestId("plan-window")).toHaveLength(3);
+
+    await act(async () => {
+      feed?.listener.items([
+        { _tag: "PlanLimitRemoved" as const, provider: "claude", account: "a", kind: "five-hour" },
+      ]);
+    });
+
+    const labels = screen.getAllByTestId("plan-window").map((w) => w.textContent ?? "");
+    expect(labels).toHaveLength(2);
+    expect(labels.filter((l) => /5-hour/i.test(l))).toHaveLength(1);
+  });
+
+  test("switching CodexBar off drops its rows at once; a fresh reading brings them back once on", async () => {
+    bridge.answerOk("usage.codexbar", null);
+    bridge.answerOk("usage.setCodexbar", null);
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    const [feed] = bridge.feeds("usage");
+    const own: Limit = { ...reading("codex"), source: "harness", harness: "codex" };
+
+    const send = (limits: ReadonlyArray<Limit>) =>
+      act(async () => {
+        feed?.listener.items(limits.map((limit) => ({ _tag: "PlanLimitChanged" as const, limit })));
+      });
+
+    const sources = () => screen.getAllByTestId("plan-source").map((n) => n.textContent);
+
+    const flip = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("switch", { name: /Read limits from CodexBar/ }));
+        await Bun.sleep(0);
+      });
+
+    await send([reading("claude"), own]);
+    expect(sources()).toContain("from CodexBar");
+
+    await flip();
+    expect(sources()).not.toContain("from CodexBar");
+    expect(sources()).toHaveLength(1);
+
+    await send([reading("claude")]);
+    expect(sources()).not.toContain("from CodexBar");
+
+    await flip();
+    expect(sources()).not.toContain("from CodexBar");
+
+    await send([reading("claude")]);
+    expect(sources()).toContain("from CodexBar");
+  });
+
   test("a fifth scrolls inside the card, each row's source last", async () => {
     const rows = await report(["alpha", "beta", "gamma", "delta", "epsilon"]);
 

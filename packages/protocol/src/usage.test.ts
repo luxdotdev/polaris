@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { SessionId } from "./ids.ts";
 import {
+  applyPlanLimitChange,
   codexBarProviderHarness,
   codexBarEnabled,
   PlanLimit,
@@ -126,4 +127,41 @@ test.each([
   [false, false, false],
 ] as const)("CodexBar found=%s, Host setting=%s → enabled=%s", (found, setting, expected) => {
   expect(codexBarEnabled(found, setting)).toBe(expected);
+});
+
+test("a removal drops only that provider and account's five-hour window", () => {
+  const limit = (provider: string, account: string | null, kind: "five-hour" | "weekly") =>
+    PlanLimit.make({
+      ...legacy,
+      provider,
+      account,
+      kind,
+      source: "codexbar",
+      harness: null,
+      windowMinutes: kind === "five-hour" ? 300 : 10_080,
+    });
+
+  const limits = [
+    limit("claude", "a", "five-hour"),
+    limit("claude", "a", "weekly"),
+    limit("claude", "b", "five-hour"),
+    limit("claude", null, "five-hour"),
+    limit("codex", "a", "five-hour"),
+  ];
+
+  const left = applyPlanLimitChange(
+    limits,
+    UsageStreamItem.cases.PlanLimitRemoved.make({
+      provider: "claude",
+      account: "a",
+      kind: "five-hour",
+    })
+  );
+
+  expect(left.map((l) => [l.provider, l.account, l.kind])).toEqual([
+    ["claude", "a", "weekly"],
+    ["claude", "b", "five-hour"],
+    ["claude", null, "five-hour"],
+    ["codex", "a", "five-hour"],
+  ]);
 });
