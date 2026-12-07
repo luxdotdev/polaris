@@ -6,6 +6,7 @@ import type {
   LessonIdInput,
   LessonSearchInput,
   LessonSearchResult,
+  LessonSourceTurn,
   RequestId,
   ReviseLessonInput,
   SharedMemoryBrief,
@@ -32,13 +33,19 @@ export interface CreateLessonInput extends LessonContent {
 
 /** Private snapshot for the owner Approval. Fence session-visible delivery of saved lesson text. */
 export type MemoryApprovalChange =
-  | { readonly kind: "create"; readonly scope: "host"; readonly after: LessonContent }
+  | {
+      readonly kind: "create";
+      readonly scope: "host";
+      readonly after: LessonContent;
+      readonly sourceTurn: LessonSourceTurn;
+    }
   | { readonly kind: "revise"; readonly before: Lesson; readonly after: LessonContent }
   | { readonly kind: "forget"; readonly before: Lesson };
 
 export type LessonMutation<A> =
   | { readonly kind: "applied"; readonly value: A }
-  | { readonly kind: "approval-required"; readonly change: MemoryApprovalChange };
+  | { readonly kind: "approval-required"; readonly change: MemoryApprovalChange }
+  | { readonly kind: "replayed"; readonly value: MemoryMutationReceipt };
 
 export type MemoryMutationReceipt = Pick<Lesson, "id" | "revision">;
 
@@ -74,11 +81,11 @@ export class SharedMemory extends Context.Service<
       actor: MemoryActor,
       input: ForgetLessonInput
     ) => MemoryEffect<LessonMutation<ForgottenLesson>>;
-    /** Only after an authenticated owner decision on this exact snapshot and a fresh eligibility check. */
+    /** Only the authenticated owner continuation may apply the exact live reservation. */
     readonly applyApproved: (
       actor: MemoryAgent,
       change: MemoryApprovalChange,
-      requestId?: RequestId
+      requestId: RequestId
     ) => MemoryEffect<Lesson | ForgottenLesson>;
   }
 >()("polaris/daemon/shared-memory/SharedMemory") {}
