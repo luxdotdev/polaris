@@ -52,13 +52,13 @@ describe("the Developer Mode row's line", () => {
     );
   });
 
-  test("a host on only through Polaris Dev's lease still reads as off, saying it is on for now", () => {
+  test("a host on only through Polaris Dev's lease says it is on for dev builds", () => {
     expect(
       developerModeLine([
         { stored: false, effective: true },
         { stored: false, effective: false },
       ])
-    ).toBe("Off · on for now on 1 of 2 hosts");
+    ).toBe("On for dev builds (1 of 2 hosts)");
     expect(developerModeLine([{ stored: false, effective: false }])).toBe("Off");
   });
 });

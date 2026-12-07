@@ -265,7 +265,7 @@ export const ContextView = ({
     return (
       <View style={styles.pane}>
         <Text style={styles.empty}>
-          {connecting ? "Connecting…" : "Tap a step, file or finding and it shows here."}
+          {connecting ? "Connecting…" : "Tap a tool call, file or finding to inspect it."}
         </Text>
       </View>
     );

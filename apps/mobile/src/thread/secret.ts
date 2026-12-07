@@ -18,8 +18,7 @@ export const secretValue = (typed: string): Result.Result<Redacted.Redacted<stri
 export const canSave = (typed: string): boolean => typed.trim() !== "";
 
 /** The card's footer: where the value goes and for how long (`SECRET_TTL_MS`). */
-export const SECRET_FOOTER =
-  "Kept out of chat, in a private file this agent's commands can read for 24 hours";
+export const SECRET_FOOTER = "Not saved in the session. Expires in 24 hours.";
 
 export const SECRET_PLACEHOLDER = "Paste the secret";
 

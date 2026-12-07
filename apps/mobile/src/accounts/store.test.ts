@@ -47,4 +47,7 @@ test("a refusing Keychain fails as storage, not as an empty list", async () => {
   const failure = await Effect.runPromise(Effect.flip(store.read));
 
   expect(failure.reason).toBe("storage");
+  expect(failure.message).toBe(
+    "Couldn't save your account on this iPhone. Unlock it and try again."
+  );
 });

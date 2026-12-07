@@ -98,9 +98,9 @@ function RowsOfBodies() {
 
 const WELL_ROWS = (
   <dl className="text-caption grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 p-3">
-    <dt className="text-text-subtle min-w-0 truncate">Tokens across 1,284 Turns in 37 sessions</dt>
+    <dt className="text-text-subtle min-w-0 truncate">Tokens across 1,284 turns in 37 sessions</dt>
     <dd className="tabular text-text-default">1,284,093,442</dd>
-    <dt className="text-text-subtle min-w-0 truncate">Spend</dt>
+    <dt className="text-text-subtle min-w-0 truncate">Estimated cost</dt>
     <dd className="tabular text-text-default">$12,840.07</dd>
   </dl>
 );
@@ -114,7 +114,7 @@ const CARDS = {
       state: "1,284 workers",
       control: (
         <Button size="xs" variant="ghost">
-          By Constellation
+          By constellation
         </Button>
       ),
     },

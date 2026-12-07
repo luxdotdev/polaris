@@ -9,8 +9,8 @@ export const THEME_CARDS: ReadonlyArray<{
   readonly title: string;
   readonly caption: string;
 }> = [
-  { name: "midnight", title: "Midnight", caption: "Galaxies, black ground" },
-  { name: "moonlit", title: "Moonlit", caption: "A navy night, softer ground" },
+  { name: "midnight", title: "Midnight", caption: "True black" },
+  { name: "moonlit", title: "Moonlit", caption: "Dark slate" },
 ];
 
 export interface HostsLine {
@@ -83,5 +83,5 @@ export const developerModeLine = (modes: ReadonlyArray<HostDeveloperMode>): stri
 
   const tracing = modes.filter((mode) => mode.effective).length;
 
-  return tracing === 0 ? "Off" : `Off · on for now on ${tracing} of ${modes.length} hosts`;
+  return tracing === 0 ? "Off" : `On for dev builds (${tracing} of ${modes.length} hosts)`;
 };

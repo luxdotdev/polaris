@@ -121,7 +121,7 @@ export const EmptyHome = ({
       <View style={styles.bleed}>
         <StatePanel
           title="No hosts yet"
-          line="Link this iPhone from Polaris on your Mac. Its hosts and their agent sessions appear here."
+          line="Link from Polaris on your Mac to see its hosts and agent sessions."
           action={{ label: "Link this iPhone", onPress: onLink, primary: true }}
         />
       </View>

@@ -42,7 +42,7 @@ export const computerUseView = (
         title: "Take mouse and keyboard?",
         who: `${harness} · ${app === undefined ? "" : `${app} `}on ${host}`,
         reason,
-        takeOver: `The pointer moves on its own while ${harness} works. Touch the mouse or keyboard on ${host} to take over; ${harness} pauses and is told.`,
+        takeOver: `Move the mouse or press a key on ${host} to pause ${harness} and take over.`,
         answers: [ONCE, DENY],
       }
     : {

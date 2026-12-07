@@ -78,7 +78,7 @@ const Notifications = ({ hostId }: { readonly hostId: string }) => {
 const confirmUnlink = (name: string, onUnlink: () => void) =>
   Alert.alert(
     `Unlink this iPhone from ${name}?`,
-    `${name} forgets this iPhone, and its agent sessions leave this list. Your other hosts stay linked; link again from your Mac.`,
+    `Removes ${name} and its sessions from this iPhone. Other hosts stay linked.`,
     [
       { text: "Cancel", style: "cancel" },
       { text: "Unlink", style: "destructive", onPress: onUnlink },

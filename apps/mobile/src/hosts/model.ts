@@ -182,7 +182,6 @@ export const hostDetails = (host: HostInput, now: number): HostDetails => ({
 /** What to say when Unlink left this iPhone trusted somewhere (RX1-3); null when it didn't. */
 export const unlinkNote = (kept: ReadonlyArray<string>): string | null => {
   if (kept.length === 0) return null;
-  const one = kept.length === 1;
 
-  return `Still linked to ${kept.join(", ")}: ${one ? "it" : "they"} didn't answer. Unlink again when ${one ? "it's" : "they're"} online, or unlink this iPhone on your Mac in Settings → Devices.`;
+  return `${kept.join(", ")} didn't answer and stayed linked. Retry when online, or unlink in Settings → Devices on your Mac.`;
 };

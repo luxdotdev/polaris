@@ -2,7 +2,6 @@
  * The phone's side of the app, in the Even app's WebView: the paired Hosts and
  * how they stand, and pairing by pasting or scanning a pairing string.
  */
-import { describeCause } from "../app/log.ts";
 import type { HostView } from "@polaris/sdk";
 import { addPairing, removeHost, type Stored } from "./pairings.ts";
 
@@ -40,13 +39,12 @@ const UNREACHABLE_HINT =
 const statusOf = (view: HostView | undefined) => {
   if (view === undefined) return "Connecting…";
 
-  if (view.error !== null)
-    return `Can't reach it (${describeCause(view.error)}). ${UNREACHABLE_HINT}`;
+  if (view.error !== null) return `Can't reach it. ${UNREACHABLE_HINT}`;
 
   if (!view.connected) return "Reconnecting…";
   const count = view.sessions.length;
 
-  return `Connected · ${count} agent session${count === 1 ? "" : "s"}`;
+  return `${count} agent session${count === 1 ? "" : "s"}`;
 };
 
 export const mountPhonePage = (root: HTMLElement, options: PhonePageOptions): PhonePage => {
@@ -60,7 +58,7 @@ export const mountPhonePage = (root: HTMLElement, options: PhonePageOptions): Ph
   const logLines = element("pre", "", "log");
   const logBox = element("details", "", "log");
 
-  logBox.open = true;
+  logBox.open = false;
 
   input.placeholder = "polaris-pair:v1:…";
   input.rows = 3;
@@ -106,7 +104,7 @@ export const mountPhonePage = (root: HTMLElement, options: PhonePageOptions): Ph
     if (!result.ok) return say(result.error, true);
     stored = result.stored;
     input.value = "";
-    say(`Paired with ${result.added.hostName}. The glasses show its agent sessions.`);
+    say(`Paired with ${result.added.hostName}.`);
     options.onChange(stored);
     renderHosts();
   };
@@ -132,7 +130,6 @@ export const mountPhonePage = (root: HTMLElement, options: PhonePageOptions): Ph
     element("p", "Your agent sessions and approvals on your glasses.", "lede"),
     element("h2", "Hosts"),
     hostList,
-    logBox,
     element("h2", "Pair with a host"),
     element(
       "p",
@@ -141,9 +138,10 @@ export const mountPhonePage = (root: HTMLElement, options: PhonePageOptions): Ph
     ),
     input,
     actions,
-    message
+    message,
+    logBox
   );
-  logBox.append(element("summary", "Connection log, newest first"), logLines);
+  logBox.append(element("summary", "Diagnostics"), logLines);
   renderHosts();
 
   return {

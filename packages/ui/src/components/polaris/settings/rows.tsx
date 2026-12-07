@@ -146,7 +146,7 @@ export interface SettingsHostRowProps {
   readonly colour: string;
   /** One mono fact ("macOS arm64", "Offline · last seen 2h ago"). */
   readonly fact?: ReactNode;
-  /** Dims the row to 55% and replaces the control with "Not connected". */
+  /** Dims the row to 55% and replaces the control with "Offline". */
   readonly offline?: boolean;
   readonly children?: ReactNode;
 }
@@ -181,7 +181,7 @@ export function SettingsHostRow({
             DASHED_EDGE
           )}
         >
-          Not connected
+          Offline
         </span>
       ) : (
         <div className="flex shrink-0 items-center gap-2">{children}</div>

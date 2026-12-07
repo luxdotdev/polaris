@@ -218,7 +218,7 @@ describe("the Aside sheet's calls", () => {
           expect(yield* Effect.promise(() => thread.asides.ask("why?"))).toBe(false);
           const failure = thread.asides.get().failure;
           expect(failure === null ? null : failureLine(failure, "lucas-rpi")).toBe(
-            "The daemon on lucas-rpi doesn't answer asides yet"
+            "Polaris on lucas-rpi needs an upgrade to answer asides"
           );
           expect(thread.asides.get().draft).toBe("why?");
         }),

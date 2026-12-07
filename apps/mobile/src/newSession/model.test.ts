@@ -9,6 +9,7 @@ import {
 import {
   branchFromPrompt,
   defaultTarget,
+  failureText,
   lastUsedModel,
   newSessionId,
   parsePermissionModes,
@@ -305,7 +306,7 @@ describe("the mode a new session starts in (ENG-1052)", () => {
       startingMode({ wanted: "supervised", offered: cursor, harnessName: "Cursor CLI" })
     ).toEqual({
       mode: "auto-edits",
-      note: "Cursor CLI can't ask before edits, so this session starts on Auto edits.",
+      note: "Cursor CLI can't ask before edits, so this session starts on auto edits.",
     });
   });
 
@@ -314,5 +315,11 @@ describe("the mode a new session starts in (ENG-1052)", () => {
       mode: "auto",
       note: null,
     });
+  });
+
+  test("an unknown start failure uses a concrete fallback line", () => {
+    expect(failureText(null)).toBe("Couldn't start the session");
+    expect(failureText({ code: 500 })).toBe("Couldn't start the session");
+    expect(failureText("Host offline")).toBe("Host offline");
   });
 });

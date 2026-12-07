@@ -195,7 +195,7 @@ export const statsSheetView = ({
 
   const subline = [
     plural(countedTasks(constellation).length, "task"),
-    `${duration(stats.wallClockMs)} since the plan`,
+    `${duration(stats.wallClockMs)} since start`,
     measure === "cost" ? `${tokenCount(totalTokens)} tokens` : null,
   ].filter((p) => p !== null);
 

@@ -80,7 +80,7 @@ export interface HostStateAction {
 }
 
 export interface HostStateCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
-  /** The reason code as a kicker ("host-key-unknown", "installing"). */
+  /** Diagnostic reason code kept on data-reason ("host-key-unknown", "installing"). */
   readonly reason: string;
   /** What happened, in one sentence ("Linux VM's host key changed"). */
   readonly title: ReactNode;
@@ -118,7 +118,6 @@ export function HostStateCard({
       )}
       {...props}
     >
-      <p className="text-micro text-text-subtle leading-4">{reason}</p>
       <p className="text-heading-sm text-text-strong">{title}</p>
       <p className="text-body text-text-default">{body}</p>
       {detail === undefined ? null : <CodeWell className="border-transparent">{detail}</CodeWell>}
