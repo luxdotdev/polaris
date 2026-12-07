@@ -6,6 +6,8 @@ import {
   ComputerUseRpcs,
   DataRpcs,
   DeveloperModeRpcs,
+  SHARED_MEMORY_CAPABILITY,
+  SharedMemoryRpcs,
   InspectionRpcs,
   LanguageRpcs,
   PredictionError,
@@ -144,6 +146,13 @@ export const featureDefaults = Layer.mergeAll(
   dataDefaults,
   traceDefaults,
   developerModeDefaults,
+  SharedMemoryRpcs.toLayer({
+    "memory.search": unsupported(SHARED_MEMORY_CAPABILITY),
+    "memory.read": unsupported(SHARED_MEMORY_CAPABILITY),
+    "memory.preview": unsupported(SHARED_MEMORY_CAPABILITY),
+    "memory.revise": unsupported(SHARED_MEMORY_CAPABILITY),
+    "memory.forget": unsupported(SHARED_MEMORY_CAPABILITY),
+  }),
   InspectionRpcs.toLayer({
     "inspection.watch": unsupportedFeed("developer-mode.inspection"),
     "inspection.respond": unsupported("developer-mode.inspection"),

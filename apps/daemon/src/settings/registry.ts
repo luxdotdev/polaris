@@ -8,6 +8,8 @@ import {
   HostSessionDefault,
   HostSessionDefaults,
   SessionStartLimit,
+  SHARED_MEMORY_ENABLED_KEY,
+  SharedMemoryEnabled,
   KNOWN_HARNESS_KINDS,
   ReviewerSettings,
   SuggestedReplySettings,
@@ -135,6 +137,7 @@ const traceSchema = setting(Schema.Record(Schema.String, WorkspaceTracesSettings
 
 export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ...entries,
+  [SHARED_MEMORY_ENABLED_KEY, SharedMemoryEnabled],
   [
     "sessions.startLimit",
     setting(SessionStartLimit, {
