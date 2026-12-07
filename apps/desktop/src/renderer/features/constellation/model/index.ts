@@ -103,7 +103,25 @@ export { failedText, neutralFailure } from "./failure.ts";
 
 export * from "./copy.ts";
 
-export { isLive, isWorking, ledBy, type Led, type ShownPick, shownOf } from "./leading.ts";
+export {
+  inMenuOrder,
+  isLive,
+  isWorking,
+  ledBy,
+  type Led,
+  type ShownPick,
+  shownOf,
+} from "./leading.ts";
+
+export {
+  type Allowed,
+  allowedFor,
+  type Navigable,
+  navigatedBy,
+  navigatorOf,
+  type StarterOf,
+  type ViewerRole,
+} from "./navigating.ts";
 
 export {
   clampRound,

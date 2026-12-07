@@ -157,8 +157,11 @@ export type RowKeys = ReadonlyArray<readonly [key: string, label: string]>;
 export const KeyHints = ({
   last,
   loops = false,
+  enter = "focus",
 }: {
   readonly last: RowKeys;
+  /** What ↵ does: a Navigator's opens the Task's Logbook. */
+  readonly enter?: string;
   /** The rail has a Loop: `[` and `]` step its Rounds. */
   readonly loops?: boolean;
 }) => (
@@ -168,7 +171,7 @@ export const KeyHints = ({
       <Kbd variant="plain">↑↓</Kbd> move
     </span>
     <span>
-      <Kbd variant="plain">↵</Kbd> focus
+      <Kbd variant="plain">↵</Kbd> {enter}
     </span>
     <span className="@max-[24rem]:hidden">
       <Kbd variant="plain">← →</Kbd> fold

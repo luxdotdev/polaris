@@ -22,12 +22,16 @@ export const isWorking = (state: ConstellationState) => state === "planning" || 
 
 const newestFirst = (a: Led, b: Led) => b.createdAt.localeCompare(a.createdAt);
 
-/** Every Constellation this session leads or led: live ones first, then the rest, newest first. */
-export const ledBy = <A extends Led>(all: Iterable<A>, leadSessionId: string): ReadonlyArray<A> => {
-  const mine = [...all].filter((c) => c.leadSessionId === leadSessionId).toSorted(newestFirst);
+/** The selector's order: live ones first, then the rest, newest first. */
+export const inMenuOrder = <A extends Led>(all: Iterable<A>): ReadonlyArray<A> => {
+  const sorted = [...all].toSorted(newestFirst);
 
-  return [...mine.filter((c) => isLive(c.state)), ...mine.filter((c) => !isLive(c.state))];
+  return [...sorted.filter((c) => isLive(c.state)), ...sorted.filter((c) => !isLive(c.state))];
 };
+
+/** Every Constellation this session leads or led, in the selector's order. */
+export const ledBy = <A extends Led>(all: Iterable<A>, leadSessionId: string): ReadonlyArray<A> =>
+  inMenuOrder([...all].filter((c) => c.leadSessionId === leadSessionId));
 
 /** A pick in the selector, with the Constellations the Lead had when it was made. */
 export interface ShownPick {
