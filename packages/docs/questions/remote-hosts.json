@@ -42,26 +42,26 @@
     ]
   },
   "what-the-install-does-on-the-host": {
-    "hash": "85c2c4e52e8af5ce",
+    "hash": "115a69104ec1a02f",
     "questions": [
-      "does the install need root or sudo",
-      "daemon stops when i log out of linux",
-      "enable linger command",
-      "does it start again after the server reboots",
-      "how is the downloaded build verified",
-      "server has no internet access during install",
-      "systemd user service for polaris"
+      "does remote setup need root or sudo",
+      "linux server stops running after i log out",
+      "loginctl enable-linger",
+      "will the background process start back up after reboot",
+      "remote box has no internet to download release",
+      "how does polaris verify the binary over ssh",
+      "what systemd or launchd service gets created"
     ]
   },
   "windows-wsl-and-windows-hosts": {
-    "hash": "c17d0f5a5bf296d2",
+    "hash": "3845d703d9b872cc",
     "questions": [
-      "does polaris work on windows",
-      "use wsl as a machine",
-      "windows arm support",
-      "windows firewall blocks ssh connection",
-      "wsl 1 not working",
-      "connect to a windows pc over ssh"
+      "can i use a windows pc as a remote server over ssh",
+      "does wsl 1 work",
+      "add a wsl 2 ubuntu distro",
+      "windows firewall blocking ssh stuck unreachable",
+      "how to run agents on windows arm",
+      "is windows support stable yet"
     ]
   },
   "upgrades-after-the-first-install": {

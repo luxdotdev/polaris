@@ -60,11 +60,14 @@ Good: "Claude Code is working · 1m 12s", "Accept paused · 1 critical".
 ## rule/copy-no-rationale
 Scope: all UI copy.
 Rule: copy says what the user sees and can do, never why the interface was
-built that way. Rationale lives in DESIGN.md and exemplars.
+built that way. Rationale lives in DESIGN.md and exemplars. Never fill a
+`SettingsCard` `status` footer or empty state with unprompted "Polaris never…"
+defensive disclaimers or internal protocol/architecture trivia; omit the footer
+when there is no live status to report.
 Why: rationale in the UI reads as the product thinking out loud; agents are
 prone to it.
 Exceptions: none; state facts ("Rule changes wait for you"), not reasons.
-Source: carried from sightline (2026-07-10); applies unchanged.
+Source: carried from sightline (2026-07-10); tightened 2026-12-07 (ENG-1282).
 Enforcement: agent.
 
 ## rule/destructive-names-object
