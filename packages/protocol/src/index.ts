@@ -170,6 +170,10 @@ export * from "./schemaDiff.ts";
 
 export * from "./settings.ts";
 
+export * from "./sharedMemory.ts";
+
+export * from "./sharedMemoryRpcs.ts";
+
 export * from "./commandAnnotations.ts";
 
 export * from "./sessionGrants.ts";

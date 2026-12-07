@@ -1,0 +1,42 @@
+# Shared Memory pilot contract
+
+[ENG-1278](https://linear.app/luxdev/issue/ENG-1278) · [Research and benchmarks](../../../../docs/research/shared-memory.md)
+
+One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMemory.enabled` defaults to `false`; only a Desktop App with user access may change it. `shared-memory` in `hello` means the Daemon implements the RPCs, not that the setting is on. The contract-only Daemon returns `Unsupported` and does not advertise the capability. Opening an idle Daemon must not open a lesson database or start a timer.
+
+## Records and mutations
+
+- `LessonId` is `L-<n>`, unique on one Host and never reused. `LessonScope` is `Host` or `Workspace { workspaceId }`. Creation binds the scope and the original `LessonSourceTurn { sessionId, turnId }`; edits cannot change either. `updatedBy` identifies the latest writer, independently of the original Turn. Resolve the source from the authenticated Agent Session's current Turn, not from lesson input.
+- A revision starts at 1 and advances on every edit or forget. `revise` and `forget` require `{ id, expectedRevision }` and compare and write atomically. A missing, forgotten or out-of-scope lesson is not returned. A conflict means re-read before another attempt, not retry with an incremented revision.
+- Workspace creates and ordinary in-scope agent edits and forgets can apply immediately. Host-wide creation requires a one-off owner Approval of its exact scope and content; `scope: "host"` requests this, it does not authorize it. A user edit marks the lesson `user-protected`; an approved agent edit does not remove that protection.
+- A forget removes the body and title from future reads, search and briefs. Keep only the non-readable metadata needed to retire its ID and block stale recreation. A new ID is not a bypass for a user edit or forget: retain scoped fingerprints of superseded content and the normalized lesson key, including old keys when an edit renames a lesson. Do not promise recognition of arbitrary paraphrases or erasure from prior Turns.
+- Deduplicate identical mutating retries with `requestId` under the authenticated caller and operation. A duplicate must not reopen an Approval or reapply a write, nor return forgotten content from its receipt.
+
+## Owner Approval and session privacy
+
+- `approval-required` carries a private `MemoryApprovalChange` for the Daemon's Approval path, not for the MCP result: Host scope and new content, saved lesson and replacement content, or saved lesson to forget. Only an enrolled Desktop App acting as the owner may decide it. Use `hasMemoryOwnerAuthority` on trusted transport annotations at the decision boundary, before committing a response. Teammate, Extension, Linked Device and Agent Session Grants, including `approve`, never qualify. A generic Approval outcome is not proof of who granted it.
+- If the exact change is published where the Agent Session can see it (including its Approval card, transcript, or event feed), call `recordExposure` **before** opening the Approval with saved lesson text. If fencing fails, do not publish the text. The only alternative is an owner-only feed with no saved lesson text or revealing metadata in any session-visible copy. Pushes and other notifications never carry the snapshot. Denial, cancellation, or expiry does not undo an exposure already recorded.
+- Bind each decision to the exact pending change, its authenticated caller, and request. Only the continuation of that owner decision may call `applyApproved`, after checking current eligibility. The store rechecks scope, duplicate protection and the saved revision; an intervening edit invalidates the Approval. Return a narrow `memoryMutationReceipt` (ID and revision) on successful agent mutations, and generic refusals with no stored text or other hidden lesson details. Catalog listings never disclose lesson data.
+- Before nonempty private startup or MCP recall delivery, call `SharedMemoryEligibility.recordExposure(sessionId)`. It rechecks eligibility and durably fences the Agent Session. Refusal means no disclosure. Empty results do not mark it, repeat delivery cannot add a second fence, and disabling the pilot does not remove an existing fence. `recall` is not read-only because it can persist this marker.
+- The fence forbids direct Shares, effective Constellation Shares, and later expansion of either to a fenced Agent Session. Serialize exposure, Share publication/expansion and context-inheriting Forks: whichever commits first constrains the others. A Fork from a fenced Agent Session inherits the fence before the child can be shared or its inherited context delivered, conservatively even from an earlier checkpoint. The rule is transitive, including after restart or opt-out. An unfenced Fork that wins the race must use a fixed context from before exposure, not a live pointer that can later pick up private text. If safe inheritance or isolation cannot be established, refuse the context-inheriting Fork. Context-free new Agent Sessions and other unexposed Agent Sessions keep existing sharing behavior.
+
+## Reads and entry points
+
+- `SharedMemory.search(reader, input)` lists when no query is given; otherwise it returns bounded lexical matches. Defaults to 10 results, maximum 20; `truncated` tells the caller to narrow the query. Responses carry summaries, provenance and revisions, not every full body. `read(reader, { id })` opens one lesson. An Agent Session sees only Host lessons and lessons in its own Workspace. The Desktop App can select a Workspace; `workspaceId: null` selects only Host lessons.
+- `SharedMemory.brief(reader)` returns `{ markdown }` of at most 4,000 characters (empty string when no lesson is selected). Startup and `memory.preview` call the same generator over the same visible lessons; the preview does not reformat it. Harness delivery may wrap it in its instructions, but must not supply a second selection or rendering of lessons. Current user instructions, Workspace rules and permissions outrank every lesson.
+- `SharedMemoryEligibility.forSession(sessionId)` is the one Daemon policy shared by MCP and startup. Resolve current eligibility from the setting, trusted local identity, privacy, and Inspector and paired Sweep restrictions. Refuse unknown facts rather than treating them as eligible. Recheck at each MCP call (including cached catalogs), after any Approval, and before startup delivery. No context is loaded on resume. A write requires a current source Turn. Only `forSession` may produce the context for an Agent Session.
+- The local Polaris MCP descriptors are in `../mcp/tools/memoryCatalog.ts`: `recall { id }` or `{ query?, limit? }`; `remember { title, body, scope?, requestId? }` or `{ id, expectedRevision, title, body, requestId? }`; `forget { id, expectedRevision, requestId? }`. A new lesson defaults to Workspace. Host scope requires a one-off owner Approval. No request carries an actor, an Approval, a source Turn, a Host ID or a target Workspace ID.
+- The enrolled Desktop App alone can call `memory.search { workspaceId, query?, limit? }`, `memory.read { workspaceId, id }`, `memory.preview { workspaceId }`, `memory.revise { id, expectedRevision, title, body, requestId? }` and `memory.forget { id, expectedRevision, requestId? }`. Owner mutations cannot be manufactured by MCP or by a field in an RPC.
+
+## Implementation handoff
+
+| Task | Owns |
+| --- | --- |
+| P | `SharedMemory` implementation and database, compare-and-write, protection and receipts, one brief generator. |
+| M | Live `forSession`, local MCP list/call (including `recordExposure`), output and error formatting, exact Approval with owner decision enforcement and fencing before session-visible disclosure. |
+| R | Desktop RPC handlers and production capability announcement; replace the contract-only capability test exception when the live handlers land. |
+| H | Fresh Harness delivery using the same eligibility and `SharedMemory.brief`; implements `recordExposure` and ordering with Share and Fork boundaries, including inherited fences. |
+| U | Settings and the `MEMORY.md` navigator using the typed Desktop RPCs. |
+| T | Disposable verification fixtures; live tests wait for the real service and its adapters. |
+
+If the exposure fence needs a new semantic Engine event or changes protected lifecycle behavior, agree the design with the Lead and update the Quint spec mapping and model-based coverage as required by `AGENTS.md`.
