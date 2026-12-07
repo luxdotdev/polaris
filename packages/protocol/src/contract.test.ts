@@ -187,6 +187,31 @@ describe("contract compatibility", () => {
     ]);
   });
 
+  test("fx provider ids survive the wire; reports from older Daemons may omit them", () => {
+    const codec = Schema.toCodecJson(HarnessAvailability);
+    const decode = Schema.decodeUnknownSync(codec);
+    const encode = Schema.encodeSync(codec);
+
+    const legacy = {
+      harness: "fx",
+      status: "ready",
+      version: "0.0.18",
+      minVersion: "0.0.18",
+      detail: null,
+      signInArgv: ["/usr/local/bin/fx", "login"],
+    };
+
+    expect(encode(decode(legacy))).not.toHaveProperty("connectedProviders");
+    expect(encode(decode({ ...legacy, connectedProviders: null }))).toHaveProperty(
+      "connectedProviders",
+      null
+    );
+    expect(encode(decode({ ...legacy, connectedProviders: ["codex", "gateway"] }))).toHaveProperty(
+      "connectedProviders",
+      ["codex", "gateway"]
+    );
+  });
+
   test("permission modes a newer Daemon names that this build doesn't know are dropped", () => {
     const report = Schema.decodeUnknownSync(HarnessAvailability)({
       harness: "cursor",

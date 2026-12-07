@@ -88,17 +88,60 @@ describe("probeHarness", () => {
     const fxHome = join(host.home, "custom-fx");
     const binary = host.exe("custom-fx");
     const env = { ...host.env, FX_HOME: fxHome, POLARIS_FX: binary };
-    fakeBinary(host, "custom-fx", { version: "echo 0.0.18; exit 0", status: "exit 1" });
+    fakeBinary(host, "custom-fx", {
+      version: "echo 0.0.18; exit 0",
+      status: `echo "$FX_HOME" >> "$POLARIS_TEST_CALLS"
+echo '{"auth":"Codex subscription","connected_providers":["codex","provider.other_2-test"],"account":"someone@example.com"}'`,
+    });
 
-    expect((await probe("fx", env)).status).toBe("needs-sign-in");
-    mkdirSync(fxHome);
-    expect(await probe("fx", env)).toMatchObject({
-      status: "unknown",
+    const report = await probe("fx", env);
+
+    expect(report).toMatchObject({
+      status: "ready",
       version: "0.0.18",
       signInArgv: [binary, "login"],
       permissionModes: ["supervised", "auto", "full-access"],
+      connectedProviders: ["codex", "provider.other_2-test"],
+      signInKind: null,
     });
-    expect(host.calls()).toEqual(["--version", "--version"]);
+    expect(JSON.stringify(report)).not.toContain("someone@example.com");
+    expect(JSON.stringify(report)).not.toContain("Codex subscription");
+    expect(host.calls()).toEqual(["--version", "status --json", fxHome]);
+  });
+
+  test.each([
+    ['echo \'{"auth":"missing"}\'', "needs-sign-in"],
+    ["echo '{\"connected_providers\":[]}'", "needs-sign-in"],
+    ['echo \'{"auth":"missing","connected_providers":"codex"}\'', "unknown"],
+    ['echo \'{"connected_providers":[""]}\'', "unknown"],
+    ['echo \'{"auth":"Codex subscription"}\'', "unknown"],
+    ['echo \'{"connected_providers":["codex"]}\'; exit 1', "unknown"],
+    ['echo \'{"connected_providers":["codex"]}\'; printf "%070000d" 0 >&2', "unknown"],
+    ['printf "{\\"connected_providers\\":[\\"codex\\"]}"; printf "%70000s" " "', "unknown"],
+  ] as const)("fx status with %s is %s", async (status, expected) => {
+    const host = fakeHost();
+    fakeBinary(host, "fx", { version: "echo 0.0.18; exit 0", status });
+
+    expect((await probe("fx", host.env)).status).toBe(expected);
+  });
+
+  test.each([
+    ["account address", ["codex", "someone@example.com"]],
+    ["account label", ["someone example"]],
+    ["newline", ["codex\n"]],
+    ["overlong id", ["a".repeat(65)]],
+    ["too many ids", Array.from({ length: 17 }, (_, i) => `provider-${i}`)],
+  ] as const)("fx drops an invalid provider list with %s", async (_label, providers) => {
+    const host = fakeHost();
+    fakeBinary(host, "fx", {
+      version: "echo 0.0.18; exit 0",
+      status: `printf '%s' '${JSON.stringify({ connected_providers: providers })}'`,
+    });
+
+    expect(await probe("fx", host.env)).toMatchObject({
+      status: "unknown",
+      connectedProviders: null,
+    });
   });
 
   test("parses the versions the Harnesses print", () => {
@@ -388,11 +431,35 @@ describe("probeHarness", () => {
     expect((await probe("antigravity", host.env)).status).toBe("needs-sign-in");
 
     mkdirSync(join(host.home, ".gemini", "antigravity-cli"));
-    expect(await probe("antigravity", host.env)).toMatchObject({
-      status: "unknown",
-      detail: "Antigravity CLI reports its sign-in when a session starts",
-    });
-    expect(host.calls()).toEqual(["--version", "--version", "--version", "--version"]);
+    expect((await probe("antigravity", host.env)).status).toBe("unknown");
+    expect(host.calls()).toEqual([
+      "--version",
+      "--version",
+      "--version",
+      "--version",
+      "usage --json",
+    ]);
+  });
+
+  test.each([
+    ['echo \'{"status":"SUCCESS","account":"someone@example.com"}\'', "ready"],
+    [
+      "echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1",
+      "needs-sign-in",
+    ],
+    ["echo 'request failed for someone@example.com' >&2; exit 1", "unknown"],
+    ['echo \'{"status":"ERROR"}\'', "unknown"],
+    ['echo \'{"status":["SUCCESS"]}\'', "unknown"],
+    ['echo \'{"status":"SUCCESS"}\'; exit 1', "unknown"],
+  ] as const)("Antigravity CLI usage with %s is %s", async (status, expected) => {
+    const host = fakeHost();
+    mkdirSync(join(host.home, ".gemini", "antigravity-cli"), { recursive: true });
+    fakeBinary(host, "agy", { version: "echo 1.5.25; exit 0", status });
+
+    const report = await probe("antigravity", host.env);
+
+    expect(report.status).toBe(expected);
+    expect(JSON.stringify(report)).not.toContain("someone@example.com");
   });
 
   // What `cursor-agent --version` and `status` print (2026.12.01, captured).

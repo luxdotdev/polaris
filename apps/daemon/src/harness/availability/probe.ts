@@ -1,7 +1,6 @@
 /**
- * Probes one Harness on this Host without side effects: its binary's
- * `--version`, then its own sign-in status command. Polaris never reads the
- * credentials (ADR 0001) and never imports a driver here (ENG-196).
+ * Probes one Harness on this Host: its binary's `--version`, then its own sign-in status.
+ * Polaris never reads credentials (ADR 0001) or imports a driver (ENG-196).
  */
 import { harnessEnv } from "../environment.ts";
 import { executableOf, findExecutable } from "../../platform/executable.ts";
@@ -9,6 +8,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FxConnectedProviders,
   HarnessAvailability,
   type HarnessEntry,
   type HarnessStatus,
@@ -33,6 +33,7 @@ interface SignInState {
   readonly detail: string | null;
   /** How it's signed in, when its status command says ("Claude Max", "ChatGPT"). */
   readonly kind?: string | null;
+  readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
 }
 
 interface Prober {
@@ -48,32 +49,84 @@ interface Prober {
 
 const PROBE_TIMEOUT_MS = 5_000;
 
+const OUTPUT_LIMIT = 64 * 1024;
+
 const home = (env: ProbeEnv): string => env.HOME || homedir();
 
 const firstLine = (text: string): string | null => text.trim().split("\n")[0]?.trim() || null;
 
+const readOutput = async (reader: {
+  read(): Promise<{ done: true; value?: unknown } | { done?: false; value: Uint8Array }>;
+}): Promise<string> => {
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+
+  while (true) {
+    const next = await reader.read();
+
+    if (next.done) return text + decoder.decode();
+    size += next.value.byteLength;
+
+    if (size > OUTPUT_LIMIT) throw new Error("Probe output exceeded 64 KiB");
+    text += decoder.decode(next.value, { stream: true });
+  }
+};
+
+const collectOutput = async (
+  proc: Bun.Subprocess<"ignore", "pipe", "pipe">,
+  signal: AbortSignal
+): Promise<RunResult> => {
+  const out = proc.stdout.getReader();
+  const err = proc.stderr.getReader();
+  const closePipes = () => void Promise.allSettled([out.cancel(), err.cancel()]);
+
+  // A child may leave a helper holding an output pipe open after it exits.
+  signal.addEventListener("abort", closePipes, { once: true });
+
+  try {
+    const [stdout, stderr, code] = await Promise.all([
+      readOutput(out),
+      readOutput(err),
+      proc.exited,
+    ]);
+
+    if (signal.aborted) return { exitCode: null, stdout: "", stderr: "Probe timed out" };
+
+    return { exitCode: proc.signalCode === null ? code : null, stdout, stderr };
+  } catch (cause) {
+    proc.kill("SIGKILL");
+    throw cause;
+  } finally {
+    signal.removeEventListener("abort", closePipes);
+    closePipes();
+  }
+};
+
 /** Runs one probe command in the user's home directory; never fails. */
 export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Effect<RunResult> =>
-  Effect.promise(async (): Promise<RunResult> => {
+  Effect.promise(async (interrupted): Promise<RunResult> => {
+    const timeout = new AbortController();
+    const deadline = setTimeout(() => timeout.abort(), PROBE_TIMEOUT_MS);
+
     try {
+      const signal = AbortSignal.any([interrupted, timeout.signal]);
+
       const proc = Bun.spawn([executableOf(argv[0] ?? "", env), ...argv.slice(1)], {
         cwd: home(env),
         env: harnessEnv(env),
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        timeout: PROBE_TIMEOUT_MS,
+        signal,
+        killSignal: "SIGKILL",
       });
 
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-
-      return { exitCode: proc.signalCode === null ? code : null, stdout, stderr };
+      return await collectOutput(proc, signal);
     } catch (cause) {
       return { exitCode: null, stdout: "", stderr: String(cause) };
+    } finally {
+      clearTimeout(deadline);
     }
   });
 
@@ -218,8 +271,8 @@ const opencode: Prober = {
 };
 
 /**
- * An ACP Harness has no sign-in status command; it says so only when a session
- * starts. So a Host where it has never run needs sign-in, and otherwise it's `unknown`.
+ * Fallback for an ACP Harness without a status command: a Host where it has
+ * never run needs sign-in, and otherwise it's `unknown`.
  */
 const acpProber = (harness: AcpHarness, name: string): Prober => ({
   binaryEnv: harness.binaryEnv,
@@ -260,14 +313,84 @@ const cursor: Prober = {
     }),
 };
 
+const decodeFxStatus = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      connected_providers: Schema.optionalKey(FxConnectedProviders),
+      auth: Schema.optionalKey(Schema.String),
+    })
+  )
+);
+
+const ready: SignInState = { status: "ready", detail: null };
+
+const signedOut: SignInState = { status: "needs-sign-in", detail: "not signed in" };
+
+const fx: Prober = {
+  ...acpProber(FX, "fx"),
+  signIn: (path, env) =>
+    Effect.gen(function* () {
+      const result = yield* runProbe([path, "status", "--json"], env);
+      const decoded = result.exitCode === 0 ? decodeFxStatus(result.stdout) : Option.none();
+
+      if (Option.isSome(decoded)) {
+        const providers = decoded.value.connected_providers;
+
+        if (providers !== undefined)
+          return { ...(providers.length > 0 ? ready : signedOut), connectedProviders: providers };
+
+        if (decoded.value.auth === "missing") return signedOut;
+      }
+
+      return { status: "unknown", detail: "`fx status --json` gave no sign-in answer" };
+    }),
+};
+
+const decodeAgySuccess = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ status: Schema.Literal("SUCCESS") }))
+);
+
+const isAgySignInError = Schema.is(
+  Schema.Literal(
+    "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
+  )
+);
+
+const antigravityHasRun = (env: ProbeEnv) => existsSync(ANTIGRAVITY.configDir(env, home(env)));
+
+const antigravity: Prober = {
+  ...acpProber(ANTIGRAVITY, "Antigravity CLI"),
+  signIn: (path, env) =>
+    Effect.gen(function* () {
+      if (!antigravityHasRun(env))
+        return {
+          status: "needs-sign-in",
+          detail: "Antigravity CLI hasn't been run on this host yet",
+        };
+
+      const result = yield* runProbe([path, "usage", "--json"], env);
+
+      if (result.exitCode === 0 && Option.isSome(decodeAgySuccess(result.stdout))) return ready;
+
+      if (
+        result.exitCode === 1 &&
+        result.stdout.trim() === "" &&
+        isAgySignInError(result.stderr.trim())
+      )
+        return signedOut;
+
+      return { status: "unknown", detail: "`agy usage --json` gave no sign-in answer" };
+    }),
+};
+
 const PROBERS: Record<KnownHarnessKind, Prober> = {
   claude,
   codex,
   opencode,
-  antigravity: acpProber(ANTIGRAVITY, "Antigravity CLI"),
+  antigravity,
   copilot: acpProber(COPILOT, "GitHub Copilot CLI"),
   cursor,
-  fx: acpProber(FX, "fx"),
+  fx,
 };
 
 /** The binary a Harness runs as on this Host, or null when it isn't installed. */
@@ -304,59 +427,82 @@ const availability = (
   entry: HarnessEntry<KnownHarnessKind>,
   fields: Pick<HarnessAvailability, "status" | "version" | "detail" | "signInArgv"> & {
     readonly signInKind?: string | null;
+    readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
   }
 ) =>
   new HarnessAvailability({
     harness: entry.kind,
     minVersion: entry.minVersion,
     signInKind: null,
+    connectedProviders: null,
     olderThanTested: fields.status === "outdated" ? null : olderThanTested(entry, fields.version),
     permissionModes: keptModes(driverCapabilities(entry.kind)),
     ...fields,
   });
 
-/**
- * Not installed → outdated (below `minVersion`) → the Harness's own sign-in
- * status. A version between `minVersion` and `testedVersion` is usable, noted
- * with `olderThanTested`.
- */
-export const probeHarness = Effect.fn("harness.availability.probe")(function* (
+export interface StagedProbe {
+  readonly report: HarnessAvailability;
+  readonly finish?: Effect.Effect<HarnessAvailability>;
+}
+
+/** Probe version and sign-in; the networked Antigravity CLI usage check may finish later. */
+export const stageHarnessProbe = Effect.fn("harness.availability.probe")(function* (
   entry: HarnessEntry<KnownHarnessKind>,
   env: ProbeEnv
-) {
+): Effect.fn.Return<StagedProbe> {
   const prober = PROBERS[entry.kind];
   const path = harnessBinary(entry.kind, env);
 
   if (path === null)
-    return availability(entry, {
-      status: "not-installed",
-      version: null,
-      detail: `${prober.binary} was not found on PATH`,
-      signInArgv: null,
-    });
+    return {
+      report: availability(entry, {
+        status: "not-installed",
+        version: null,
+        detail: `${prober.binary} was not found on PATH`,
+        signInArgv: null,
+      }),
+    };
   const probeEnv = { ...env, ...prober.probeEnv(env) };
   const signInArgv = [path, ...entry.setup.signInCommand.slice(1)];
   const run = yield* versionRun(path, probeEnv, prober.scratchHomeEnv ?? null);
 
   if (run.exitCode !== 0)
-    return availability(entry, {
-      status: "unknown",
-      version: null,
-      detail: firstLine(run.stderr) ?? `\`${prober.binary} --version\` failed`,
-      signInArgv,
-    });
+    return {
+      report: availability(entry, {
+        status: "unknown",
+        version: null,
+        detail: firstLine(run.stderr) ?? `\`${prober.binary} --version\` failed`,
+        signInArgv,
+      }),
+    };
   const version = parseVersion(run.stdout);
 
   if (version !== null && compareVersions(version, entry.minVersion) < 0)
-    return availability(entry, {
-      status: "outdated",
-      version,
-      detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
-      signInArgv,
-    });
-  const signIn = yield* prober.signIn(path, probeEnv);
+    return {
+      report: availability(entry, {
+        status: "outdated",
+        version,
+        detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
+        signInArgv,
+      }),
+    };
 
-  const { kind, ...state } = signIn;
+  const finish = Effect.map(prober.signIn(path, probeEnv), ({ kind, ...state }) =>
+    availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv })
+  );
 
-  return availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv });
+  if (entry.kind === "antigravity" && antigravityHasRun(probeEnv))
+    return {
+      report: availability(entry, { status: "unknown", version, detail: null, signInArgv }),
+      finish,
+    };
+
+  return { report: yield* finish };
 });
+
+/** Wait for this Harness's complete answer, including any staged sign-in check. */
+export const probeHarness = (entry: HarnessEntry<KnownHarnessKind>, env: ProbeEnv) =>
+  Effect.flatMap(
+    stageHarnessProbe(entry, env),
+    ({ report, finish }) => finish ?? Effect.succeed(report)
+  );
