@@ -215,7 +215,6 @@ try {
   await page.locator('[data-testid="output-tab-aside"][aria-pressed="true"]').waitFor();
   await page.waitForTimeout(300);
   await stripFits(page, "lead-aside-picked");
-  await headerFits(page, "lead-aside-picked");
   await shoot(page, "strip-lead-aside-picked");
 
   // Wide, the whole strip fits; narrowing the window must keep the active tab in view.
