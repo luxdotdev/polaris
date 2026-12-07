@@ -4,7 +4,8 @@ import {
   planLimitKindForWindow,
   codexBarProviderHarness,
 } from "@polaris/protocol";
-import { Option, Schema } from "effect";
+import { Array as Arr, Option, Schema } from "effect";
+import type { PlanLimitObservation } from "../../services.ts";
 import { accountIdentity, Identity } from "./identity.ts";
 
 const nullable = <S extends Schema.Constraint>(schema: S) =>
@@ -166,7 +167,22 @@ const rateWindow = (
   ];
 };
 
-const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<PlanLimit> => {
+interface CodexBarSnapshot {
+  readonly limits: ReadonlyArray<PlanLimit>;
+  readonly noFiveHour: PlanLimitObservation | null;
+}
+
+const noSessionWindow = (windows: ReadonlyArray<Schema.Json | undefined>) => {
+  const available = windows.flatMap((window) => (window == null ? [] : [decodeWindow(window)]));
+
+  return available.every(
+    (window) =>
+      Option.isSome(window) &&
+      (window.value.windowMinutes !== 300 || window.value.isSyntheticPlaceholder === true)
+  );
+};
+
+const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<CodexBarSnapshot> => {
   const result = decodeProvider(raw);
 
   if (Option.isNone(result)) return [];
@@ -178,18 +194,20 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Pla
   if (label(provider) === null) return [];
   const updated = iso(usage.updatedAt) ?? polledAt;
   const observedAt = Date.parse(updated) > Date.parse(polledAt) ? polledAt : updated;
-  const plan = label(usage.loginMethod ?? "");
+  const labelPlan = label(usage.loginMethod ?? "");
+  const plan = provider === "claude" && labelPlan === "Claude Max 20x" ? "ultra" : labelPlan;
+  const source = "codexbar";
 
-  const extra = (usage.extraRateWindows ?? []).flatMap((rawExtra) => {
-    const parsed = decodeExtra(rawExtra);
+  const extras = (usage.extraRateWindows ?? []).map((rawExtra) => decodeExtra(rawExtra));
 
+  const extra = extras.flatMap((parsed) => {
     if (Option.isNone(parsed)) return [];
     const id = label(parsed.value.id);
 
     return id === null ? [] : rateWindow(parsed.value.window, id, id);
   });
 
-  return [
+  const limits = [
     ...rateWindow(usage.primary, "primary", null),
     ...rateWindow(usage.secondary, "secondary", null),
     ...rateWindow(usage.tertiary, "tertiary", null),
@@ -200,14 +218,42 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Pla
       provider,
       account,
       harness: codexBarProviderHarness(provider),
-      source: "codexbar",
+      source,
       plan,
       observedAt,
     })
   );
+
+  const windows = [
+    usage.primary,
+    usage.secondary,
+    usage.tertiary,
+    ...Arr.getSomes(extras).map((entry) => entry.window),
+  ];
+
+  const complete = extras.every(Option.isSome) && noSessionWindow(windows);
+
+  const hasSnapshot =
+    limits.length > 0 ||
+    windows.some((rawWindow) =>
+      Option.exists(
+        decodeWindow(rawWindow),
+        (window) => window.windowMinutes === 300 && window.isSyntheticPlaceholder === true
+      )
+    );
+
+  return [
+    {
+      limits,
+      noFiveHour: complete && hasSnapshot ? { provider, account, observedAt, source } : null,
+    },
+  ];
 };
 
-export const codexBarLimits = (text: string, polledAt: string): ReadonlyArray<PlanLimit> =>
+export const codexBarSnapshots = (
+  text: string,
+  polledAt: string
+): ReadonlyArray<CodexBarSnapshot> =>
   Option.getOrElse(decodeCodexBar(text), () => []).flatMap((raw) =>
     codexBarProvider(raw, polledAt)
   );

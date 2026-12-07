@@ -400,9 +400,10 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
 
   if (kind === "traces.watch") return [fixtureSnapshot("traces")];
 
-  if (kind === "plan-limits" && scene.startsWith("low-usage")) return lowUsageLimits(scene);
+  if (kind !== "plan-limits") return [];
+  const limits = scene.startsWith("low-usage") ? lowUsageLimits(scene) : LIMITS;
 
-  return kind === "plan-limits" ? LIMITS : [];
+  return limits.map((limit) => UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
 };
 
 /** The scene's Turn patch: a site scene's own, else the planning session's. */

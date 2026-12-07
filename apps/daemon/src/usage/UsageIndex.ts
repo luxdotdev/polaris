@@ -6,10 +6,21 @@
  */
 import { join } from "node:path";
 import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
-import { Clock, Context, Deferred, Effect, Layer, PubSub, Queue, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Queue,
+  Schema,
+  Stream,
+} from "effect";
 import { watchRoot } from "../files/search/watch.ts";
 import { paths } from "../paths.ts";
-import { PlanLimitSink } from "../services.ts";
+import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
 import { type LimitHistory, limitHistory, RETAIN_MS, weeklyPerSession } from "./limitHistory.ts";
 import { claudeRoots } from "./claude.ts";
 import { openUsageDb } from "./db.ts";
@@ -59,7 +70,26 @@ const SEED_EVERY_MS = 60_000;
 /** Long enough for an incremental pass; a first pass over gigabytes answers with `indexing`. */
 const ANSWER_WITHIN_MS = 250;
 
-const keepsPlanLimit = (next: PlanLimit, current: PlanLimit, updateHarnessTie = true) => {
+const Observation = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  source: Schema.Literals(["harness", "codexbar"]),
+  observedAt: Schema.String,
+});
+
+const decodeObservation = Schema.decodeUnknownOption(Schema.fromJsonString(Observation));
+
+const accountKey = ({ provider, account }: PlanLimitObservation) =>
+  JSON.stringify([provider, account]);
+
+const removed = ({ provider, account }: PlanLimitObservation) =>
+  UsageStreamItem.cases.PlanLimitRemoved.make({ provider, account, kind: "five-hour" });
+
+const keepsPlanLimit = (
+  next: PlanLimitObservation,
+  current: PlanLimitObservation,
+  updateHarnessTie = true
+) => {
   const delta = Date.parse(next.observedAt) - Date.parse(current.observedAt);
 
   return (
@@ -155,10 +185,18 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   // Plan Limits (ENG-206): the drivers report them here; the last value of each survives restarts.
   const limits = new Map<string, PlanLimit>();
+  const absent = new Map<string, PlanLimitObservation>();
 
   const loadedLimits = yield* Effect.cached(
     Effect.map(opened, ({ writer }) => {
       for (const limit of writer.planLimits()) limits.set(planLimitKey(limit), limit);
+
+      for (const record of writer.noFiveHour()) {
+        const observation = decodeObservation(record);
+
+        if (Option.isSome(observation))
+          absent.set(accountKey(observation.value), observation.value);
+      }
     })
   );
 
@@ -168,7 +206,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const now = Date.parse(limit.observedAt);
     const since = now - RETAIN_MS;
 
-    const fiveHour = history.readings(planLimitKey({ ...limit, kind: "five-hour" }), since);
+    const key = planLimitKey({ ...limit, kind: "five-hour" });
+
+    if (!limits.has(key)) return PlanLimit.make({ ...limit, weeklyPerSession: null });
+    const fiveHour = history.readings(key, since);
 
     const weekly = history.readings(planLimitKey(limit), since);
 
@@ -181,6 +222,9 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const reportPlanLimit = Effect.fn("usage.planLimit")(function* (reported: PlanLimit) {
     const { writer, history } = yield* opened;
     yield* loadedLimits;
+    const removal = reported.kind === "five-hour" ? absent.get(accountKey(reported)) : undefined;
+
+    if (removal !== undefined && !keepsPlanLimit(reported, removal, false)) return;
     history.record(reported);
     const key = planLimitKey(reported);
     const previous = limits.get(key);
@@ -191,6 +235,57 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     limits.set(key, limit);
     writer.putPlanLimit(limit);
     yield* PubSub.publish(pubsub, UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
+  });
+
+  const noFiveHour = Effect.fn("usage.noFiveHour")(function* (observation: PlanLimitObservation) {
+    const { db, writer, history } = yield* opened;
+    yield* loadedLimits;
+    const identity = accountKey(observation);
+    const previous = absent.get(identity);
+
+    if (previous && !keepsPlanLimit(observation, previous, false)) return;
+
+    const known = [...limits.values()].filter((limit) => accountKey(limit) === identity);
+    const windows = known.filter((limit) => limit.kind === "five-hour");
+
+    if (windows.some((limit) => !keepsPlanLimit(observation, limit))) return;
+
+    const keys = windows.map(planLimitKey);
+    const weekly = known.find((limit) => limit.kind === "weekly" && limit.scope === null);
+
+    const updated =
+      weekly?.weeklyPerSession == null
+        ? null
+        : PlanLimit.make({ ...weekly, weeklyPerSession: null });
+
+    db.transaction(() => {
+      writer.putMeta(`plan-limit-no-five-hour:${identity}`, JSON.stringify(observation));
+      history.clear(planLimitKey({ ...observation, kind: "five-hour", scope: null }));
+
+      for (const key of keys) {
+        writer.deletePlanLimit(key);
+        history.clear(key);
+      }
+
+      if (updated !== null) writer.putPlanLimit(updated);
+    })();
+
+    absent.set(identity, observation);
+
+    for (const key of keys) limits.delete(key);
+
+    if (updated !== null) limits.set(planLimitKey(updated), updated);
+
+    if (previous === undefined || keys.length > 0 || updated !== null) {
+      const changes = [removed(observation)];
+
+      yield* PubSub.publishAll(
+        pubsub,
+        updated === null
+          ? changes
+          : [...changes, UsageStreamItem.cases.PlanLimitChanged.make({ limit: updated })]
+      );
+    }
   });
 
   const seedEveryMs = options.seedEveryMs ?? SEED_EVERY_MS;
@@ -263,9 +358,12 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       yield* seedLimits(false);
       const subscription = yield* PubSub.subscribe(pubsub);
 
-      const known = [...limits.values()].map((limit) =>
-        UsageStreamItem.cases.PlanLimitChanged.make({ limit })
-      );
+      const known = [
+        ...[...absent.values()].map(removed),
+        ...[...limits.values()].map((limit) =>
+          UsageStreamItem.cases.PlanLimitChanged.make({ limit })
+        ),
+      ];
 
       yield* options.refreshLimitSources ?? Effect.void;
 
@@ -320,7 +418,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   const service = UsageIndex.of({ refresh, query, responses, changes, planLimits });
 
-  return { service, planLimits: PlanLimitSink.of({ report: reportPlanLimit }) };
+  return { service, planLimits: PlanLimitSink.of({ report: reportPlanLimit, noFiveHour }) };
 });
 
 export const UsageIndexLive = (options: UsageIndexOptions = {}) =>

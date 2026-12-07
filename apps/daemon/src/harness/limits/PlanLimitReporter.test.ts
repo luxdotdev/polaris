@@ -60,7 +60,10 @@ describe("PlanLimitReporter", () => {
 
     const sink = Layer.succeed(
       PlanLimitSink,
-      PlanLimitSink.of({ report: (l) => Effect.sync(() => sent.push(l)) })
+      PlanLimitSink.of({
+        report: (l) => Effect.sync(() => sent.push(l)),
+        noFiveHour: () => Effect.void,
+      })
     );
 
     await Effect.runPromise(

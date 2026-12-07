@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import { agyLimits, codexBarLimits } from "./decode.ts";
+import { agyLimits, codexBarSnapshots } from "./decode.ts";
 import { agyOutput, codexOutput, EMAIL, ORG, RESET } from "./testing.ts";
+
+const codexBarLimits = (text: string, at: string) =>
+  codexBarSnapshots(text, at).flatMap((snapshot) => snapshot.limits);
 
 const now = "2026-12-07T11:00:00.000Z";
 

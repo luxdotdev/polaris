@@ -535,6 +535,60 @@ describe("UsageIndex", () => {
     expect(first).toMatchObject({ value: { limit: { usedPercent: 40 } } });
   });
 
+  test("an older Client never receives removal frames", async () => {
+    const { run } = setup();
+    const weekly = limitWith(20, { kind: "weekly" });
+
+    const first = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(weekly);
+        yield* sink.noFiveHour({
+          provider: weekly.provider,
+          account: weekly.account,
+          source: weekly.source,
+          observedAt: weekly.observedAt,
+        });
+        const client = yield* RpcTest.makeClient(UsageRpcs);
+
+        return yield* Stream.runHead(client["usage.watch"]({}));
+      })
+    );
+
+    expect(first).toMatchObject({
+      value: UsageStreamItem.cases.PlanLimitChanged.make({ limit: weekly }),
+    });
+  });
+
+  test("older snapshots cannot remove a newer five-hour window, and a later window can return", async () => {
+    const { run } = setup();
+    const current = limit(30);
+
+    const snapshots = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        const index = yield* UsageIndex;
+
+        const absence = {
+          provider: current.provider,
+          account: current.account,
+          source: current.source,
+        };
+
+        yield* sink.report(current);
+        yield* sink.noFiveHour({ ...absence, observedAt: "2026-09-01T09:59:59Z" });
+        const stale = yield* index.planLimits;
+        yield* sink.noFiveHour({ ...absence, observedAt: "2026-09-01T10:00:01Z" });
+        const removed = yield* index.planLimits;
+        yield* sink.report(limitWith(15, { observedAt: "2026-09-01T10:00:02Z" }));
+
+        return [stale, removed, yield* index.planLimits];
+      })
+    );
+
+    expect(snapshots).toMatchObject([[{ usedPercent: 30 }], [], [{ usedPercent: 15 }]]);
+  });
+
   test("usage.watch seeds Plan Limits from the Harness logs, never over a newer value", async () => {
     let reads = 0;
 

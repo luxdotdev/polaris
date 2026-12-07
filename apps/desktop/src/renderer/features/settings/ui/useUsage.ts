@@ -6,7 +6,7 @@
  * pass shows "Indexing usage…" and re-queries when it ends.
  */
 import { Match } from "effect";
-import { upsertLimit } from "../../harness/model/limits.ts";
+import { applyPlanLimitChange } from "@polaris/protocol";
 import { useEffect, useMemo, useState } from "react";
 import type { RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -105,6 +105,9 @@ export const useUsage = (days: RangeDays): UsageData => {
       else if (action === "requery-soon") timer ??= setTimeout(requery, REQUERY_MS);
     };
 
+    const applyLimit = (hostKey: string, change: Parameters<typeof applyPlanLimitChange>[1]) =>
+      setLimits((l) => ({ ...l, [hostKey]: applyPlanLimitChange(l[hostKey] ?? [], change) }));
+
     const offs = splitKeys(hostKeys).map((hostKey) =>
       polaris().subscribe(
         "usage",
@@ -114,11 +117,8 @@ export const useUsage = (days: RangeDays): UsageData => {
             for (const item of items) {
               Match.value(item).pipe(
                 Match.tagsExhaustive({
-                  PlanLimitChanged: ({ limit }) =>
-                    setLimits((l) => ({
-                      ...l,
-                      [hostKey]: upsertLimit(l[hostKey] ?? [], limit),
-                    })),
+                  PlanLimitChanged: (limit) => applyLimit(hostKey, limit),
+                  PlanLimitRemoved: (limit) => applyLimit(hostKey, limit),
                   UsageChanged: (change) => changed(hostKey, change),
                 })
               );

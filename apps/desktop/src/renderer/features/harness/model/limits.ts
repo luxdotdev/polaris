@@ -3,7 +3,7 @@
  * each window has left and when it resets, and how fresh the numbers are. Near
  * a limit the words change, never the colour.
  */
-import { type HarnessKind, type PlanLimit, planLimitKey } from "@polaris/protocol";
+import type { HarnessKind, PlanLimit } from "@polaris/protocol";
 import { Match } from "effect";
 import type { Plain } from "../../../../shared/api.ts";
 import { forecast, shortForecast } from "./forecast.ts";
@@ -143,11 +143,4 @@ export const limitHint = (
   const fresh = freshness(limits, now, running);
 
   return [...lines, fresh].filter((p) => p !== null).join(" · ");
-};
-
-/** Replaces the window with the same provider, account, kind and scope. */
-export const upsertLimit = (limits: ReadonlyArray<LimitData>, next: LimitData) => {
-  const key = planLimitKey(next);
-
-  return [...limits.filter((limit) => planLimitKey(limit) !== key), next];
 };

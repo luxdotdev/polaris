@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { PlanLimit } from "@polaris/protocol";
-import {
-  freshness,
-  limitAge,
-  limitHint,
-  limitLine,
-  limitsFor,
-  shortDuration,
-  upsertLimit,
-} from "./limits.ts";
+import { applyPlanLimitChange, PlanLimit, UsageStreamItem } from "@polaris/protocol";
+import { freshness, limitAge, limitHint, limitLine, limitsFor, shortDuration } from "./limits.ts";
 
 const NOW = Date.parse("2026-09-30T12:00:00.000Z");
 
@@ -73,9 +65,11 @@ describe("Plan Limits", () => {
   });
 
   test("the latest value replaces its window", () => {
-    expect(upsertLimit([limit()], limit({ usedPercent: 50 })).map((l) => l.usedPercent)).toEqual([
-      50,
-    ]);
+    const changed = UsageStreamItem.cases.PlanLimitChanged.make({
+      limit: limit({ usedPercent: 50 }),
+    });
+
+    expect(applyPlanLimitChange([limit()], changed).map((l) => l.usedPercent)).toEqual([50]);
     expect(shortDuration(3 * 24 * 3_600_000)).toBe("3d");
   });
 });

@@ -59,7 +59,7 @@ import type {
   StatsUsage,
   ConstellationStreamItem,
   LogbookPage,
-  PlanLimit,
+  PlanLimitChange,
   InlineStreamItem,
   RiskSummary,
   RunRiskSummary,
@@ -634,7 +634,7 @@ export interface SubscriptionItems
   usage: UsageStreamItem;
   "harness.availability": Plain<HostHarnesses>;
   continuity: ContinuityItem;
-  "plan-limits": Plain<PlanLimit>;
+  "plan-limits": Plain<PlanLimitChange>;
   "host.stats": typeof HostStatsItem.Encoded;
   "devices.watch": ReadonlyArray<LinkedDeviceView>;
   "userAccess.watch": UserAccessView;

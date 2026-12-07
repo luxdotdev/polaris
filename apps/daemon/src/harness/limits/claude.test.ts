@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import {
   ClaudeRateLimitEvent,
   ClaudeUsageResponse,
+  claudeUsageSnapshot,
   emptyClaudeLimitContext,
   fromRateLimitEvent,
   fromUsageResponse,
@@ -101,6 +102,24 @@ describe("get_usage", () => {
     ]);
   });
 
+  test("Ultra's complete SDK reply has only a weekly limit and marks five hours absent", () => {
+    const reply = usage({
+      subscription_type: "ultra",
+      rate_limits_available: true,
+      rate_limits: { seven_day: { utilization: 33, resets_at: "2026-10-06T03:00:00Z" } },
+    });
+
+    const snapshot = claudeUsageSnapshot(reply, AT, emptyClaudeLimitContext());
+
+    expect(snapshot.limits).toMatchObject([{ kind: "weekly", plan: "ultra", usedPercent: 33 }]);
+    expect(snapshot.noFiveHour).toEqual({
+      provider: "claude",
+      account: null,
+      source: "harness",
+      observedAt: AT,
+    });
+  });
+
   test("no Plan Limits for an API key, Bedrock or Vertex", () => {
     const reply = usage({
       subscription_type: null,
@@ -108,7 +127,10 @@ describe("get_usage", () => {
       rate_limits: null,
     });
 
-    expect(fromUsageResponse(reply, AT, emptyClaudeLimitContext())).toEqual([]);
+    expect(claudeUsageSnapshot(reply, AT, emptyClaudeLimitContext())).toEqual({
+      limits: [],
+      noFiveHour: undefined,
+    });
   });
 });
 

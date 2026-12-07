@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
+import { applyPlanLimitChange, PlanLimit, planLimitKey, UsageStreamItem } from "@polaris/protocol";
+import { Effect, Layer, Stream } from "effect";
+import { PlanLimitSink } from "../../services.ts";
+import { lazyUsage } from "../../transport/lazyUsage.ts";
+import { UsageIndex } from "../service.ts";
+import { UsageSessions } from "../sessions.ts";
+import { accountIdentity } from "./identity.ts";
+import { EMAIL, fakeSource, withSourcePath } from "./testing.ts";
+
+const reset = "2026-12-11T00:00:00Z";
+
+const observed = "2026-12-07T08:00:00Z";
+
+const account = accountIdentity("claude", null, { accountEmail: EMAIL }).account;
+
+const old = PlanLimit.make({
+  provider: "claude",
+  account,
+  harness: "claude",
+  source: "codexbar",
+  kind: "five-hour",
+  scope: null,
+  windowMinutes: 300,
+  usedPercent: 30,
+  status: "ok",
+  resetsAt: reset,
+  observedAt: observed,
+  plan: "Claude Max",
+});
+
+const weekly = (time: string, usedPercent: number) =>
+  PlanLimit.make({
+    ...old,
+    kind: "weekly",
+    windowMinutes: 10_080,
+    observedAt: time,
+    usedPercent,
+  });
+
+const seedHistory = Effect.fnUntraced(function* () {
+  const sink = yield* PlanLimitSink;
+  const hour = 3_600_000;
+  const start = Date.parse(observed) - 24 * hour;
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  for (const window of [0, 6, 12]) {
+    for (const elapsed of [1, 4]) {
+      const at = iso(start + (window + elapsed) * hour);
+      yield* sink.report(
+        PlanLimit.make({
+          ...old,
+          observedAt: at,
+          resetsAt: iso(start + (window + 5) * hour),
+          usedPercent: elapsed * 10,
+        })
+      );
+      yield* sink.report(weekly(at, window + elapsed));
+    }
+  }
+
+  yield* sink.report(old);
+  yield* sink.report(weekly(observed, 20));
+});
+
+const ultra = [
+  {
+    provider: "claude",
+    source: "oauth",
+    usage: {
+      identity: { accountEmail: EMAIL, providerID: "claude" },
+      loginMethod: "Claude Max 20x",
+      updatedAt: "2026-12-07T09:00:00Z",
+      primary: { usedPercent: 0, windowMinutes: 300, isSyntheticPlaceholder: true },
+      secondary: { usedPercent: 21, windowMinutes: 10_080, resetsAt: reset },
+    },
+  },
+];
+
+const sessions = Layer.succeed(UsageSessions, {
+  history: Effect.succeed([]),
+  current: Effect.succeed([]),
+  activity: Stream.empty,
+});
+
+const isUltra = (frame: UsageStreamItem) =>
+  UsageStreamItem.guards.PlanLimitChanged(frame) && frame.limit.plan === "ultra";
+
+test.skipIf(process.platform === "win32")(
+  "Ultra's synthetic primary removes only that account's stale window and history",
+  () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* withSourcePath;
+          const dbPath = join(root, "usage.sqlite");
+          const options = { dbPath, env: { HOME: root, CODEX_HOME: root } };
+          const other = PlanLimit.make({ ...old, account: "other-account" });
+          const cached = lazyUsage(options).pipe(Layer.provide(sessions));
+          fakeSource(
+            root,
+            "codexbar",
+            `process.stdout.write(${JSON.stringify(JSON.stringify(ultra))});`
+          );
+          yield* Effect.gen(function* () {
+            const sink = yield* PlanLimitSink;
+            yield* seedHistory();
+            yield* sink.report(other);
+          }).pipe(Effect.provide(cached));
+
+          const frames = yield* Effect.flatMap(UsageIndex, (index) =>
+            index.changes.pipe(Stream.takeUntil(isUltra), Stream.runCollect)
+          ).pipe(
+            Effect.provide(
+              lazyUsage(options, {
+                searchPath: root,
+                codexBarSetting: Effect.succeed(null),
+              }).pipe(Layer.provide(sessions))
+            )
+          );
+
+          expect(frames.find(UsageStreamItem.guards.PlanLimitRemoved)).toEqual(
+            UsageStreamItem.cases.PlanLimitRemoved.make({
+              provider: "claude",
+              account,
+              kind: "five-hour",
+            })
+          );
+
+          const priorWeekly = frames.find(
+            (frame) =>
+              UsageStreamItem.guards.PlanLimitChanged(frame) &&
+              frame.limit.kind === "weekly" &&
+              frame.limit.plan === old.plan
+          );
+
+          expect(priorWeekly).toMatchObject({ limit: { weeklyPerSession: 10 } });
+
+          const reduced = frames
+            .filter((frame) => !UsageStreamItem.guards.UsageChanged(frame))
+            .reduce<ReadonlyArray<PlanLimit>>(applyPlanLimitChange, []);
+
+          expect(reduced).toEqual([
+            other,
+            expect.objectContaining({
+              kind: "weekly",
+              account,
+              plan: "ultra",
+              usedPercent: 21,
+              weeklyPerSession: null,
+            }),
+          ]);
+
+          const replay = yield* Effect.gen(function* () {
+            const sink = yield* PlanLimitSink;
+            yield* sink.report(old);
+            const index = yield* UsageIndex;
+
+            return yield* Stream.runHead(index.changes);
+          }).pipe(Effect.provide(cached));
+
+          expect(replay).toMatchObject({
+            value: UsageStreamItem.cases.PlanLimitRemoved.make({
+              provider: "claude",
+              account,
+              kind: "five-hour",
+            }),
+          });
+
+          using db = new Database(dbPath, { readonly: true });
+
+          const keys = [planLimitKey(other), planLimitKey({ ...old, kind: "weekly" })]
+            .toSorted()
+            .map((key) => ({ key }));
+
+          expect(db.query("SELECT key FROM plan_limits ORDER BY key").all()).toEqual(keys);
+          expect(
+            db.query("SELECT DISTINCT key FROM plan_limit_history ORDER BY key").all()
+          ).toEqual(keys);
+        }).pipe(Effect.timeout("3 seconds"))
+      )
+    )
+);

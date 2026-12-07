@@ -11,7 +11,8 @@ import {
   type LiveSession,
   watchHostStats,
 } from "@polaris/client";
-import { Effect, flow, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { UsageStreamItem } from "@polaris/protocol";
+import { Effect, flow, Schema, Stream, SubscriptionRef } from "effect";
 import type { IpcError, SubscriptionItem } from "../../shared/api.ts";
 import {
   SubscriptionInputs,
@@ -137,9 +138,7 @@ const openers: Openers = {
   "plan-limits": ({ hostKey }) =>
     onLive(hostKey, (session) =>
       session.client["usage.watch"]({}).pipe(
-        Stream.flatMap((item) =>
-          Predicate.isTagged(item, "PlanLimitChanged") ? Stream.make(item.limit) : Stream.empty
-        )
+        Stream.filter((item) => !UsageStreamItem.guards.UsageChanged(item))
       )
     ),
   // Ends at once, empty, on a Daemon without `host.stats`.

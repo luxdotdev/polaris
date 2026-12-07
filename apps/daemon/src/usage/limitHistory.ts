@@ -48,6 +48,7 @@ export const limitHistory = (db: Database) => {
   db.run(HISTORY_SCHEMA);
 
   const statements = {
+    clear: db.query("DELETE FROM plan_limit_history WHERE key = ?"),
     put: db.query(
       `INSERT INTO plan_limit_history (key, observed, used, resets) VALUES (?1, ?2, ?3, ?4)
        ON CONFLICT (key, observed) DO UPDATE SET used = excluded.used, resets = excluded.resets
@@ -65,6 +66,7 @@ export const limitHistory = (db: Database) => {
   };
 
   return {
+    clear: (key: string) => statements.clear.run(key),
     /** Keeps a reading that has a percentage and a reset; drops what has aged out. */
     record: (limit: PlanLimit) => {
       if (limit.usedPercent === null || limit.resetsAt === null) return;

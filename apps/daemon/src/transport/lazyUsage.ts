@@ -1,6 +1,6 @@
 import type { PlanLimit } from "@polaris/protocol";
 import { Context, Effect, Layer, Scope, Stream } from "effect";
-import { PlanLimitSink } from "../services.ts";
+import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
 import { UsageIndex } from "../usage/service.ts";
 import type { UsageSessions } from "../usage/sessions.ts";
 import { type LimitSourceOptions, startLimitSources } from "../usage/sources/index.ts";
@@ -47,8 +47,11 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
 
       const report = (limit: PlanLimit) => Effect.flatMap(load, ({ sink }) => sink.report(limit));
 
+      const noFiveHour = (observation: PlanLimitObservation) =>
+        Effect.flatMap(load, ({ sink }) => sink.noFiveHour(observation));
+
       if (sources !== undefined) {
-        external = yield* Scope.provide(startLimitSources(sources, report), scope);
+        external = yield* Scope.provide(startLimitSources(sources, report, noFiveHour), scope);
       }
 
       return Context.make(
@@ -62,6 +65,6 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),
         })
-      ).pipe(Context.add(PlanLimitSink, PlanLimitSink.of({ report })));
+      ).pipe(Context.add(PlanLimitSink, PlanLimitSink.of({ report, noFiveHour })));
     })
   );

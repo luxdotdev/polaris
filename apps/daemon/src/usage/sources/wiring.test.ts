@@ -85,6 +85,7 @@ test.skipIf(process.platform === "win32")(
             let first = true;
 
             const frames = yield* index.changes.pipe(
+              Stream.filter((frame) => !UsageStreamItem.guards.PlanLimitRemoved(frame)),
               Stream.take(4),
               Stream.tap((frame) =>
                 Effect.gen(function* () {

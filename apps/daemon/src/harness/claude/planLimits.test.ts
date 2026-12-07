@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type PlanLimit, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Exit, Schema, Scope, Stream } from "effect";
+import type { PlanLimitObservation } from "../../services.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init, rateLimitEvent, result } from "./fakeClaude.ts";
@@ -27,13 +28,20 @@ const until = async (predicate: () => boolean, label: string) => {
 const open = async (options: { readonly reply?: FakeClaude["usageReply"] } = {}) => {
   const fake = new FakeClaude();
   const reported: Array<PlanLimit> = [];
+  const absent: Array<PlanLimitObservation> = [];
 
   if (options.reply !== undefined) fake.usageReply = options.reply;
 
   const driver = makeClaudeDriver({
     query: fake.query,
     claudePath: () => "/opt/bin/claude",
-    planLimits: { report: (limits) => reported.push(...limits) },
+    planLimits: {
+      report: (limits, noFiveHour) => {
+        reported.push(...limits);
+
+        if (noFiveHour !== undefined) absent.push(noFiveHour);
+      },
+    },
   });
 
   const scope = Effect.runSync(Scope.make());
@@ -56,7 +64,7 @@ const open = async (options: { readonly reply?: FakeClaude["usageReply"] } = {})
 
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
 
-  return { fake, session, reported, events, close };
+  return { fake, session, reported, absent, events, close };
 };
 
 describe("Claude Plan Limits", () => {
@@ -71,6 +79,25 @@ describe("Claude Plan Limits", () => {
       ["claude", "weekly", "Fable", 0, "max"],
     ]);
     await close();
+  });
+
+  test("a complete Ultra reply tells the reporter there is no five-hour window", async () => {
+    const { reported, absent, close } = await open({
+      reply: {
+        subscription_type: "ultra",
+        rate_limits_available: true,
+        rate_limits: { five_hour: null, seven_day: { utilization: 21 } },
+      },
+    });
+
+    try {
+      await until(() => reported.length > 0, "the Ultra reply");
+      expect(reported).toMatchObject([{ kind: "weekly", plan: "ultra" }]);
+      expect(absent).toMatchObject([{ provider: "claude", account: null, source: "harness" }]);
+      expect(absent[0]?.observedAt).toBe(reported[0]?.observedAt);
+    } finally {
+      await close();
+    }
   });
 
   test("reports rate_limit_event messages during a Turn, with the plan get_usage named", async () => {

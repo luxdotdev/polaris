@@ -11,7 +11,8 @@ import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
-import { type LimitData, upsertLimit } from "./model/limits.ts";
+import { applyPlanLimitChange } from "@polaris/protocol";
+import type { LimitData } from "./model/limits.ts";
 import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
@@ -102,7 +103,10 @@ const openLimits = (hostKey: string) => (ended: () => void) =>
       end: ended,
       items: (items) =>
         live.setState((s) => ({
-          limits: { ...s.limits, [hostKey]: items.reduce(upsertLimit, s.limits[hostKey] ?? []) },
+          limits: {
+            ...s.limits,
+            [hostKey]: items.reduce(applyPlanLimitChange, s.limits[hostKey] ?? []),
+          },
         })),
     }
   );
