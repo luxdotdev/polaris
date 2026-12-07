@@ -29,6 +29,7 @@ import {
   reserveApproval,
   reservedApproval,
   saveReceipt,
+  type ApprovalFingerprint,
   type Request,
 } from "./requests.ts";
 
@@ -96,9 +97,11 @@ const applied = <A extends MemoryMutationReceipt>(
 const approval = (
   db: Database,
   request: Request | null,
-  change: MemoryApprovalChange
+  actor: MemoryAgent,
+  change: MemoryApprovalChange,
+  fingerprint: ApprovalFingerprint
 ): LessonMutation<never> => {
-  reserveApproval(db, request, change);
+  reserveApproval(db, request, actor, change, fingerprint);
 
   return { kind: "approval-required", change };
 };
@@ -109,6 +112,7 @@ export const create = (
   db: Database,
   actor: MemoryAgent,
   input: CreateLessonInput,
+  fingerprint: ApprovalFingerprint,
   now: string
 ): LessonMutation<Lesson> => {
   const sourceTurn = sourceFor(actor);
@@ -127,7 +131,13 @@ export const create = (
   checkGuard(db, actor, content);
 
   if (scope === "host")
-    return approval(db, request, { kind: "create", scope, after: content, sourceTurn });
+    return approval(
+      db,
+      request,
+      actor,
+      { kind: "create", scope, after: content, sourceTurn },
+      fingerprint
+    );
 
   return applied(
     db,
@@ -135,9 +145,6 @@ export const create = (
     insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now })
   );
 };
-
-const isProtected = (actor: MemoryActor, before: Lesson) =>
-  actor.kind === "agent" && before.protection === "user-protected";
 
 const applyRevision = (
   db: Database,
@@ -175,6 +182,7 @@ export const revise = (
   db: Database,
   actor: MemoryActor,
   input: ReviseLessonInput,
+  fingerprint: ApprovalFingerprint,
   now: string
 ): LessonMutation<Lesson> => {
   authorizesWrite(actor);
@@ -192,7 +200,10 @@ export const revise = (
   if (previous !== null) return replayRevision(db, actor, previous);
   const before = existingVersion(db, actor, input);
 
-  if (isProtected(actor, before)) return approval(db, request, { kind: "revise", before, after });
+  if (actor.kind === "agent" && before.protection === "user-protected") {
+    return approval(db, request, actor, { kind: "revise", before, after }, fingerprint);
+  }
+
   checkGuard(db, actor, after);
 
   return applied(db, request, applyRevision(db, actor, before, after, now));
@@ -208,7 +219,8 @@ const applyForget = (db: Database, before: Lesson): ForgottenLesson => {
 export const forget = (
   db: Database,
   actor: MemoryActor,
-  input: ForgetLessonInput
+  input: ForgetLessonInput,
+  fingerprint: ApprovalFingerprint
 ): LessonMutation<ForgottenLesson> => {
   authorizesWrite(actor);
 
@@ -222,7 +234,9 @@ export const forget = (
   if (previous !== null) return { kind: "applied", value: previous };
   const before = existingVersion(db, actor, input);
 
-  if (isProtected(actor, before)) return approval(db, request, { kind: "forget", before });
+  if (actor.kind === "agent" && before.protection === "user-protected") {
+    return approval(db, request, actor, { kind: "forget", before }, fingerprint);
+  }
 
   return applied(db, request, applyForget(db, before));
 };
@@ -245,7 +259,7 @@ const applyChange = (
     expectedRevision: change.before.revision,
   });
 
-  if (!isProtected(actor, before)) throw memoryError("conflict");
+  if (before.protection !== "user-protected") throw memoryError("conflict");
 
   if (change.kind === "forget") return applyForget(db, before);
   checkGuard(db, actor, change.after, before.id);
@@ -257,16 +271,17 @@ export const applyApproved = (
   db: Database,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
-  requestId: RequestId | undefined,
+  requestId: RequestId,
+  fingerprint: ApprovalFingerprint,
   now: string
 ): Lesson | ForgottenLesson => {
   sourceFor(actor);
-  const reserved = reservedApproval(db, actor, change, requestId);
+  const reserved = reservedApproval(db, actor, change, requestId, fingerprint);
 
-  if (reserved?.kind === "replayed") return reserved.receipt;
+  if (reserved.kind === "replayed") return reserved.receipt;
   const result = applyChange(db, actor, change, now);
 
-  if (reserved?.kind === "pending") completeApproval(db, reserved.key, result);
+  completeApproval(db, reserved, result);
 
   return result;
 };

@@ -140,9 +140,12 @@ test("filters before applying limits and never opens or mutates another Workspac
           yield* store.create(billing, { ...lesson, title: "Billing checklist" })
         );
 
+        const requestId = RequestId.make("host-create");
+
         const host = yield* store.applyApproved(
           billing,
-          approvedChange(yield* store.create(billing, { ...lesson, scope: "host" }))
+          approvedChange(yield* store.create(billing, { ...lesson, scope: "host", requestId })),
+          requestId
         );
 
         const foreign = applied(yield* store.create(release, { ...lesson, title: "Release only" }));
@@ -269,15 +272,22 @@ test("user correction survives stale and autonomous replacements, including new 
           (yield* Effect.flip(store.revise(billing, { ...ref(saved), ...lesson }))).reason
         ).toBe("conflict");
 
+        const staleId = RequestId.make("stale-revision");
+
         const approval = approvedChange(
           yield* store.revise(billing, {
             ...ref(correction),
             title,
             body: "Apply earlier guidance.",
+            requestId: staleId,
           })
         );
 
-        expect(approvedChange(yield* store.forget(billing, ref(correction))).kind).toBe("forget");
+        const forgetId = RequestId.make("pending-forget");
+        expect(
+          approvedChange(yield* store.forget(billing, { ...ref(correction), requestId: forgetId }))
+            .kind
+        ).toBe("forget");
         expect(yield* store.read(billing, { id: saved.id })).toEqual(correction);
 
         for (const input of [
@@ -305,20 +315,23 @@ test("user correction survives stale and autonomous replacements, including new 
           })
         );
 
-        expect((yield* Effect.flip(store.applyApproved(billing, approval))).reason).toBe(
+        expect((yield* Effect.flip(store.applyApproved(billing, approval, staleId))).reason).toBe(
           "conflict"
         );
         expect(yield* store.read(billing, { id: saved.id })).toEqual(newer);
+
+        const approvedId = RequestId.make("fresh-revision");
 
         const approved = approvedChange(
           yield* store.revise(billing, {
             ...ref(newer),
             title: newer.title,
             body: "Use the approved shared codec.",
+            requestId: approvedId,
           })
         );
 
-        yield* store.applyApproved(billing, approved);
+        yield* store.applyApproved(billing, approved, approvedId);
         const final = yield* store.read(billing, { id: newer.id });
         expect(final).toMatchObject({
           protection: "user-protected",
@@ -393,48 +406,57 @@ test("Host create requires an exact one-off draft and retains the original Agent
     const requestId = RequestId.make("host-draft");
     const nextTurn = session("billing-agent", "billing", "later");
 
-    const pending = await run(
+    const completed = await run(
       root,
       Effect.gen(function* () {
         const store = yield* SharedMemory;
         const input = { ...lesson, scope: "host" as const, requestId };
-        const change = approvedChange(yield* store.create(billing, input));
+        const draft = approvedChange(yield* store.create(billing, input));
+
+        if (draft.kind !== "create") throw new Error("Expected Host create");
+
         expect(yield* store.brief(hostReader)).toEqual({ markdown: "" });
         expect((yield* Effect.flip(store.create(billing, input))).reason).toBe("conflict");
-
-        return change;
-      })
-    );
-
-    if (pending.kind !== "create") throw new Error("Expected Host create");
-    await run(
-      root,
-      Effect.gen(function* () {
-        const store = yield* SharedMemory;
-        expect((yield* Effect.flip(store.applyApproved(release, pending, requestId))).reason).toBe(
+        expect((yield* Effect.flip(store.applyApproved(release, draft, requestId))).reason).toBe(
           "conflict"
         );
-        const changed = { ...pending, after: { ...pending.after, body: "Different content." } };
-        expect((yield* Effect.flip(store.applyApproved(nextTurn, changed, requestId))).reason).toBe(
+        expect((yield* Effect.flip(store.applyApproved(nextTurn, draft, requestId))).reason).toBe(
           "conflict"
         );
-        const result = yield* store.applyApproved(nextTurn, pending, requestId);
+        const changed = { ...draft, after: { ...draft.after, body: "Different content." } };
+        expect((yield* Effect.flip(store.applyApproved(billing, changed, requestId))).reason).toBe(
+          "conflict"
+        );
+        expect(
+          (yield* Effect.flip(store.applyApproved(billing, draft, RequestId.make("unreserved"))))
+            .reason
+        ).toBe("conflict");
+        const result = yield* store.applyApproved(billing, draft, requestId);
         expect(yield* store.read(release, { id: result.id })).toMatchObject({
           ...lesson,
           scope: LessonScope.cases.Host.make({}),
           sourceTurn: billing.context.sourceTurn,
           updatedBy: LessonAuthor.cases.Agent.make({ sessionId: billing.context.sessionId }),
         });
-        expect(yield* store.applyApproved(nextTurn, pending, requestId)).toEqual(
-          refReceipt(result)
-        );
         expect((yield* store.search(hostReader, {})).lessons.map((hit) => hit.id)).toEqual([
           result.id,
         ]);
         yield* store.forget(user, ref(result));
+
+        return { draft, receipt: refReceipt(result) };
+      })
+    );
+
+    await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        expect(yield* store.applyApproved(nextTurn, completed.draft, requestId)).toEqual(
+          completed.receipt
+        );
         expect(yield* store.create(nextTurn, { ...lesson, scope: "host", requestId })).toEqual({
           kind: "replayed",
-          value: refReceipt(result),
+          value: completed.receipt,
         });
         expect((yield* Effect.flip(store.create(release, lesson))).reason).toBe("protected");
       })
@@ -547,4 +569,141 @@ test.skipIf(process.platform === "win32")(
       expect(await Bun.file(outside).text()).toBe("not private memory");
       expect(statSync(outside).mode).toBe(originalMode);
     })
+);
+
+test.each([
+  "Host create",
+  "protected revise",
+  "protected forget with an internal correlation ID",
+] as const)("reopen retires an unresolved %s Approval", (operation) =>
+  fixture(async (root) => {
+    const requestId = RequestId.make(
+      operation === "protected forget with an internal correlation ID"
+        ? "mcp-internal-correlation"
+        : "explicit-request"
+    );
+
+    const saved = await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        const initial = applied(yield* store.create(billing, lesson));
+
+        return applied(yield* store.revise(user, { ...ref(initial), ...lesson }));
+      })
+    );
+
+    const request = (requestId: RequestId) =>
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+
+        switch (operation) {
+          case "Host create":
+            return yield* store.create(billing, {
+              title: "Host guidance",
+              body: "Check shared outputs.",
+              scope: "host",
+              requestId,
+            });
+          case "protected revise":
+            return yield* store.revise(billing, {
+              ...ref(saved),
+              title,
+              body: "Different guidance.",
+              requestId,
+            });
+          case "protected forget with an internal correlation ID":
+            return yield* store.forget(billing, { ...ref(saved), requestId });
+        }
+      });
+
+    const draft = approvedChange<unknown>(await run(root, request(requestId)));
+    const freshId = RequestId.make("fresh-request");
+
+    const completed = await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        expect((yield* Effect.flip(request(requestId))).reason).toBe("conflict");
+        expect((yield* Effect.flip(store.applyApproved(billing, draft, requestId))).reason).toBe(
+          "conflict"
+        );
+        expect(yield* store.read(billing, { id: saved.id })).toEqual(saved);
+        expect((yield* store.search(hostReader, {})).lessons).toEqual([]);
+
+        const fresh = approvedChange<unknown>(yield* request(freshId));
+        const result = yield* store.applyApproved(billing, fresh, freshId);
+
+        return { draft: fresh, receipt: refReceipt(result) };
+      })
+    );
+
+    await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        expect(yield* store.applyApproved(billing, completed.draft, freshId)).toEqual(
+          completed.receipt
+        );
+        expect(yield* request(freshId)).toEqual({
+          kind:
+            operation === "protected forget with an internal correlation ID"
+              ? "applied"
+              : "replayed",
+          value: completed.receipt,
+        });
+      })
+    );
+  })
+);
+
+test("a protected mutation needs a correlation ID before opening an Approval", () =>
+  fixture(async (root) => {
+    await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        expect(
+          (yield* Effect.flip(store.create(billing, { ...lesson, scope: "host" }))).reason
+        ).toBe("conflict");
+        expect((yield* store.search(hostReader, {})).lessons).toEqual([]);
+      })
+    );
+  }));
+
+test.each([
+  [
+    "secure-delete disabled",
+    "INSERT INTO lesson_fts(lesson_fts, rank) VALUES ('secure-delete', 0)",
+  ],
+  ["FTS5 table missing", "DROP TABLE lesson_fts"],
+] as const)("reopen fails closed before recall or preview with %s", (_condition, alter) =>
+  fixture(async (root) => {
+    const saved = await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+
+        return applied(yield* store.create(billing, lesson));
+      })
+    );
+
+    const db = new Database(lessonStorePath(root));
+
+    try {
+      db.exec(alter);
+    } finally {
+      db.close();
+    }
+
+    await run(
+      root,
+      Effect.gen(function* () {
+        const store = yield* SharedMemory;
+        expect((yield* Effect.flip(store.read(billing, { id: saved.id }))).reason).toBe("storage");
+        expect((yield* Effect.flip(store.search(billing, {}))).reason).toBe("storage");
+        expect((yield* Effect.flip(store.brief(billing))).reason).toBe("storage");
+      })
+    );
+  })
 );

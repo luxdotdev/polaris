@@ -81,11 +81,11 @@ export class SharedMemory extends Context.Service<
       actor: MemoryActor,
       input: ForgetLessonInput
     ) => MemoryEffect<LessonMutation<ForgottenLesson>>;
-    /** Only after an authenticated owner decision on this exact snapshot and a fresh eligibility check. */
+    /** Only the authenticated owner continuation may apply the exact live reservation. */
     readonly applyApproved: (
       actor: MemoryAgent,
       change: MemoryApprovalChange,
-      requestId?: RequestId
+      requestId: RequestId
     ) => MemoryEffect<Lesson | ForgottenLesson>;
   }
 >()("polaris/daemon/shared-memory/SharedMemory") {}

@@ -1,8 +1,13 @@
 import type { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ForgottenLesson, Lesson, type RequestId } from "@polaris/protocol";
 import { Schema } from "effect";
-import type { MemoryActor, MemoryApprovalChange, MemoryMutationReceipt } from "../service.ts";
+import type {
+  MemoryActor,
+  MemoryAgent,
+  MemoryApprovalChange,
+  MemoryMutationReceipt,
+} from "../service.ts";
 import { memoryError } from "./errors.ts";
 
 type DigestPart = string | number | null;
@@ -93,16 +98,30 @@ const changeDigest = (change: MemoryApprovalChange): string => {
   }
 };
 
+export type ApprovalFingerprint = (actor: MemoryAgent, snapshot: string) => string;
+
+export const approvalFingerprint = (): ApprovalFingerprint => {
+  let lifetime: string | undefined;
+
+  return (actor, snapshot) => {
+    lifetime ??= randomUUID();
+
+    return digest([lifetime, actor.context.sourceTurn?.turnId ?? null, snapshot]);
+  };
+};
+
 export const reserveApproval = (
   db: Database,
   request: Request | null,
-  change: MemoryApprovalChange
+  actor: MemoryAgent,
+  change: MemoryApprovalChange,
+  fingerprint: ApprovalFingerprint
 ) => {
-  if (request === null) return;
+  if (request === null) throw memoryError("conflict");
   db.query("INSERT INTO requests(key, input, pending) VALUES (?, ?, ?)").run(
     request.key,
     request.input,
-    changeDigest(change)
+    fingerprint(actor, changeDigest(change))
   );
 };
 
@@ -120,29 +139,51 @@ export const saveReceipt = (
   );
 };
 
+type LiveReservation = {
+  readonly kind: "pending";
+  readonly key: string;
+  readonly snapshot: string;
+};
+
 type ApprovalRequest =
-  | { readonly kind: "pending"; readonly key: string }
+  | LiveReservation
   | { readonly kind: "replayed"; readonly receipt: MemoryMutationReceipt };
 
 export const reservedApproval = (
   db: Database,
-  actor: MemoryActor,
+  actor: MemoryAgent,
   change: MemoryApprovalChange,
-  requestId: RequestId | undefined
-): ApprovalRequest | null => {
-  if (requestId === undefined) return null;
+  requestId: RequestId,
+  fingerprint: ApprovalFingerprint
+): ApprovalRequest => {
   const key = requestKey(actor, change.kind, requestId);
   const previous = readRequest(db, key);
 
-  if (previous === null || previous.pending !== changeDigest(change)) throw memoryError("conflict");
+  if (previous === null) throw memoryError("conflict");
+  const snapshot = changeDigest(change);
 
-  return previous.lesson_id === null
-    ? { kind: "pending", key }
-    : { kind: "replayed", receipt: receiptOf(previous) };
+  if (previous.lesson_id === null) {
+    if (previous.pending !== fingerprint(actor, snapshot)) throw memoryError("conflict");
+
+    return { kind: "pending", key, snapshot };
+  }
+
+  if (previous.pending !== snapshot) throw memoryError("conflict");
+
+  return { kind: "replayed", receipt: receiptOf(previous) };
 };
 
-export const completeApproval = (db: Database, key: string, receipt: MemoryMutationReceipt) => {
-  db.query(
-    "UPDATE requests SET lesson_id = ?, revision = ? WHERE key = ? AND lesson_id IS NULL"
-  ).run(receipt.id, receipt.revision, key);
+export const completeApproval = (
+  db: Database,
+  reservation: LiveReservation,
+  receipt: MemoryMutationReceipt
+) => {
+  // Replace the live-only fingerprint with the stable digest for receipt replay after restart.
+  const result = db
+    .query(
+      "UPDATE requests SET pending = ?, lesson_id = ?, revision = ? WHERE key = ? AND lesson_id IS NULL"
+    )
+    .run(reservation.snapshot, receipt.id, receipt.revision, reservation.key);
+
+  if (result.changes !== 1) throw memoryError("conflict");
 };

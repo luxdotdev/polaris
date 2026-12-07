@@ -79,11 +79,26 @@ const privateFile = (path: string) => {
   }
 };
 
+const verifyIndex = (db: Database) => {
+  const table = db.query<{ type: string }, []>("PRAGMA main.table_list(lesson_fts)").get();
+
+  const setting = db
+    .query<{ v: number }, []>("SELECT v FROM lesson_fts_config WHERE k = 'secure-delete'")
+    .get();
+
+  if (table?.type !== "virtual" || setting?.v !== 1)
+    throw new Error("Lesson search must use FTS5 secure-delete");
+  // An older SQLite may read the configuration without supporting the FTS5 command.
+  db.exec("INSERT INTO lesson_fts(lesson_fts, rank) VALUES ('secure-delete', 1)");
+};
+
 const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
   if (version === 0) db.exec(schema);
   else if (version !== 1) throw new Error("Unsupported lesson store version");
+
+  verifyIndex(db);
 };
 
 export const openLessonDatabase = (root: string): Database => {

@@ -21,6 +21,7 @@ import { existingLessonDatabase, openLessonDatabase } from "./database.ts";
 import { memoryError } from "./errors.ts";
 import { readLesson, renderBrief, searchLessons, workspaceOf } from "./lessons.ts";
 import { applyApproved, create, forget, revise } from "./mutations.ts";
+import { approvalFingerprint } from "./requests.ts";
 
 const lazyDatabase = (root: string) => {
   let database: Database | undefined;
@@ -56,6 +57,8 @@ export const sharedMemoryLayer = (root: string) =>
         Effect.sync(() => lazyDatabase(root)),
         (lazy) => Effect.sync(lazy.close)
       );
+
+      const fingerprint = approvalFingerprint();
 
       const search = Effect.fnUntraced(function* (reader: MemoryReader, input: LessonSearchInput) {
         return yield* storageEffect(() => {
@@ -102,7 +105,7 @@ export const sharedMemoryLayer = (root: string) =>
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => create(db, actor, input, now));
+        return yield* write((db) => create(db, actor, input, fingerprint, now));
       });
 
       const reviseLesson = Effect.fnUntraced(function* (
@@ -111,24 +114,24 @@ export const sharedMemoryLayer = (root: string) =>
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => revise(db, actor, input, now));
+        return yield* write((db) => revise(db, actor, input, fingerprint, now));
       });
 
       const forgetLesson = Effect.fnUntraced(function* (
         actor: MemoryActor,
         input: ForgetLessonInput
       ) {
-        return yield* write((db) => forget(db, actor, input));
+        return yield* write((db) => forget(db, actor, input, fingerprint));
       });
 
       const commitApproval = Effect.fnUntraced(function* (
         actor: MemoryAgent,
         change: MemoryApprovalChange,
-        requestId?: RequestId
+        requestId: RequestId
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => applyApproved(db, actor, change, requestId, now));
+        return yield* write((db) => applyApproved(db, actor, change, requestId, fingerprint, now));
       });
 
       return SharedMemory.of({
