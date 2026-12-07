@@ -3,7 +3,15 @@
  * cache, plus the bucket keys a pass touched (what `usage.watch` re-sends).
  */
 import type { Database } from "bun:sqlite";
+import { PlanLimit, planLimitKey } from "@polaris/protocol";
+import { Array as Arr, Schema } from "effect";
 import type { ClaudeEntry } from "./claude.ts";
+
+const PlanLimitJson = Schema.fromJsonString(PlanLimit);
+
+const decodePlanLimit = Schema.decodeUnknownOption(PlanLimitJson);
+
+const encodePlanLimit = Schema.encodeSync(PlanLimitJson);
 
 const HOUR_MS = 3_600_000;
 
@@ -273,8 +281,10 @@ export const writerOver = (db: Database) => {
 
     meta: (key: string) => statements.meta.get(key)?.value ?? null,
     putMeta: (key: string, value: string) => statements.putMeta.run(key, value),
-    planLimits: () => statements.planLimits.all().map((row) => row.value),
-    putPlanLimit: (key: string, value: string) => statements.putPlanLimit.run(key, value),
+    planLimits: () =>
+      Arr.getSomes(statements.planLimits.all().map(({ value }) => decodePlanLimit(value))),
+    putPlanLimit: (limit: PlanLimit) =>
+      statements.putPlanLimit.run(planLimitKey(limit), encodePlanLimit(limit)),
   };
 };
 

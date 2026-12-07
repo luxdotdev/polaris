@@ -30,6 +30,9 @@ const quiet: NoticeInput = {
 const usage = usageLow({
   limits: [
     {
+      provider: "claude",
+      account: null,
+      source: "harness",
       harness: "claude",
       kind: "weekly",
       scope: null,

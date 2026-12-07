@@ -125,6 +125,9 @@ type Limit = UsageLowInput["limits"][number];
 const NOW = Date.parse("2026-12-07T10:00:00.000Z");
 
 const window_ = (patch: Partial<Limit>): Limit => ({
+  provider: "claude",
+  account: null,
+  source: "harness",
   harness: "claude",
   kind: "weekly",
   scope: "Opus",

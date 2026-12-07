@@ -21,7 +21,17 @@ const AT = "2026-09-29T05:06:37.000Z";
 
 const claude = (
   fields: Pick<PlanLimit, "kind" | "scope" | "windowMinutes" | "usedPercent" | "resetsAt">
-) => new PlanLimit({ harness: "claude", status: "ok", observedAt: AT, plan: "max", ...fields });
+) =>
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
+    harness: "claude",
+    status: "ok",
+    observedAt: AT,
+    plan: "max",
+    ...fields,
+  });
 
 const brief = (limits: ReadonlyArray<PlanLimit>) =>
   limits.map((l) => [l.kind, l.scope, l.usedPercent, l.status]);

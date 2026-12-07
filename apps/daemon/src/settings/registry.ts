@@ -146,6 +146,13 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ],
   ["traces.workspaces", traceSchema],
   [
+    "usage.codexbar",
+    setting(nullable(Schema.Boolean), {
+      description: "Read limits from CodexBar. By default, on when CodexBar is found on this host.",
+      default: null,
+    }),
+  ],
+  [
     "sessions.defaults",
     setting(HostSessionDefaults, {
       description:

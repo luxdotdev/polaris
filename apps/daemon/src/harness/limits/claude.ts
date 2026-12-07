@@ -149,7 +149,10 @@ interface Reading {
 }
 
 const toLimit = (reading: Reading, observedAt: string, plan: string | null) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: reading.window.kind,
     scope: reading.window.scope,

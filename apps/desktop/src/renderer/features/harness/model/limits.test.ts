@@ -13,7 +13,10 @@ import {
 const NOW = Date.parse("2026-09-30T12:00:00.000Z");
 
 const limit = (patch: Partial<PlanLimit> = {}) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,

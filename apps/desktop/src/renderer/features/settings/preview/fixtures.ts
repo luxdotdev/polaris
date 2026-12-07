@@ -70,7 +70,7 @@ const RATE = new Map([
 ]);
 
 export const HEAVY: UsageQueryView = {
-  report: { buckets: HEAVY_BUCKETS, indexedAt: ago(1), indexing: false },
+  report: { buckets: HEAVY_BUCKETS, indexedAt: ago(1), indexing: false, codexbarFound: false },
   estimates: HEAVY_BUCKETS.map((b) => {
     const n = b.tokens.input + b.tokens.cacheRead + b.tokens.cacheWrite + b.tokens.output;
     const rate = RATE.get(b.harness);
@@ -108,20 +108,24 @@ export const ONE: UsageQueryView = {
     ],
     indexedAt: ago(1),
     indexing: false,
+    codexbarFound: false,
   },
   estimates: [{ estimatedUsd: 0.000_004, unpricedTokens: 0 }],
   pricesFetchedAt: ago(60),
 };
 
 export const EMPTY: UsageQueryView = {
-  report: { buckets: [], indexedAt: ago(1), indexing: false },
+  report: { buckets: [], indexedAt: ago(1), indexing: false, codexbarFound: false },
   estimates: [],
   pricesFetchedAt: ago(60),
 };
 
-const limit = (patch: Partial<PlanLimit> & Pick<PlanLimit, "harness" | "kind">) =>
+const limit = (patch: Partial<PlanLimit> & Pick<PlanLimit, "kind"> & { harness: string }) =>
   UsageStreamItem.cases.PlanLimitChanged.make({
-    limit: new PlanLimit({
+    limit: PlanLimit.make({
+      provider: patch.harness,
+      account: null,
+      source: "harness",
       scope: null,
       windowMinutes: null,
       usedPercent: null,

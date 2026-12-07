@@ -118,7 +118,7 @@ The tokens, and the cost where known, consumed by Harness work on a Host, whethe
 _Avoid_: Spend, billing, credits
 
 **Plan Limit**:
-A cap a provider's subscription puts on Usage over a time window (such as five hours or a week), shown as how much is used and when it resets; known only from what the Harness reports.
+A cap a provider's subscription puts on Usage over a time window (such as five hours or a week), shown as how much is used and when it resets; read from the Harness or a usage tool already installed by the user (ADR 0128).
 _Avoid_: Rate limit, quota, allowance
 
 **Skill**:

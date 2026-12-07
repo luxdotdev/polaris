@@ -19,6 +19,9 @@ const limit = (
   harness: "codex" | "claude" = "codex"
 ) =>
   PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "session",
     scope: null,

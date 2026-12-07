@@ -3,7 +3,7 @@
  * front for the Usage index's `PlanLimitSink`, which persists them and sends
  * them on `usage.watch`: it keeps the newest reading per window and drops repeats.
  */
-import type { PlanLimit } from "@polaris/protocol";
+import { type PlanLimit, planLimitKey } from "@polaris/protocol";
 import { Context, Effect, Layer, Queue } from "effect";
 import { PlanLimitSink } from "../../services.ts";
 
@@ -45,8 +45,6 @@ export class PlanLimitReporter extends Context.Service<
 /** A value that only confirms the last one is re-announced at most this often (ms). */
 export const REANNOUNCE_AFTER_MS = 60_000;
 
-const keyOf = (limit: PlanLimit) => JSON.stringify([limit.harness, limit.kind, limit.scope]);
-
 const sameValue = (a: PlanLimit, b: PlanLimit) =>
   a.usedPercent === b.usedPercent &&
   a.status === b.status &&
@@ -62,7 +60,7 @@ export const mergeLimits = (
   const changed: Array<PlanLimit> = [];
 
   for (const limit of limits) {
-    const key = keyOf(limit);
+    const key = planLimitKey(limit);
     const previous = known.get(key);
     const at = Date.parse(limit.observedAt);
 

@@ -4,6 +4,9 @@ import { harnessLogin, loginWarning, roleStatement } from "./login.ts";
 
 const limit = (harness: string, plan: string | null): LimitData => ({
   harness,
+  provider: harness,
+  account: null,
+  source: "harness",
   kind: "five-hour",
   scope: null,
   windowMinutes: 300,

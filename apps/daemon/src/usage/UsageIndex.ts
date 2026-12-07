@@ -5,29 +5,12 @@
  * Nothing runs on a timer when idle.
  */
 import { join } from "node:path";
-import { PlanLimit, UsageReport, UsageStreamItem } from "@polaris/protocol";
-import {
-  Clock,
-  Context,
-  Deferred,
-  Effect,
-  Layer,
-  Option,
-  PubSub,
-  Queue,
-  Schema,
-  Stream,
-} from "effect";
+import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
+import { Clock, Context, Deferred, Effect, Layer, PubSub, Queue, Stream } from "effect";
 import { watchRoot } from "../files/search/watch.ts";
 import { paths } from "../paths.ts";
 import { PlanLimitSink } from "../services.ts";
-import {
-  historyKey,
-  type LimitHistory,
-  limitHistory,
-  RETAIN_MS,
-  weeklyPerSession,
-} from "./limitHistory.ts";
+import { type LimitHistory, limitHistory, RETAIN_MS, weeklyPerSession } from "./limitHistory.ts";
 import { claudeRoots } from "./claude.ts";
 import { openUsageDb } from "./db.ts";
 import { codexHome, type Env, GC_EVERY_BYTES, type UsageHarness } from "./indexer.ts";
@@ -62,6 +45,8 @@ export interface UsageIndexOptions {
   readonly planLimitSeed?: Effect.Effect<ReadonlyArray<PlanLimit>>;
   /** How long a seed read stands before a new watch reads the logs again. */
   readonly seedEveryMs?: number;
+  /** Finds the CLI independently of its on/off setting. No detection provider means not found. */
+  readonly codexbarFound?: Effect.Effect<boolean>;
   /** How the log roots are watched (`watchRoot`'s policy); tests pass a platform and record the watches. */
   readonly watch?: Pick<NonNullable<Parameters<typeof watchRoot>[2]>, "platform" | "open">;
 }
@@ -71,15 +56,6 @@ const SEED_EVERY_MS = 60_000;
 
 /** Long enough for an incremental pass; a first pass over gigabytes answers with `indexing`. */
 const ANSWER_WITHIN_MS = 250;
-
-const planLimitKey = (limit: PlanLimit) =>
-  `${limit.harness}\u0000${limit.kind}\u0000${limit.scope ?? ""}`;
-
-const PlanLimitJson = Schema.fromJsonString(PlanLimit);
-
-const decodePlanLimit = Schema.decodeUnknownOption(PlanLimitJson);
-
-const encodePlanLimit = Schema.encodeSync(PlanLimitJson);
 
 const isUsageHarness = (harness: string): harness is UsageHarness =>
   HARNESSES.some((known) => known === harness);
@@ -160,6 +136,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       }),
       indexedAt: writer.meta("indexedAt"),
       indexing: passes.isRunning(),
+      codexbarFound: yield* options.codexbarFound ?? Effect.succeed(false),
     });
   });
 
@@ -168,12 +145,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   const loadedLimits = yield* Effect.cached(
     Effect.map(opened, ({ writer }) => {
-      for (const text of writer.planLimits()) {
-        const limit = decodePlanLimit(text);
-
-        if (Option.isSome(limit) && !limits.has(planLimitKey(limit.value)))
-          limits.set(planLimitKey(limit.value), limit.value);
-      }
+      for (const limit of writer.planLimits()) limits.set(planLimitKey(limit), limit);
     })
   );
 
@@ -183,23 +155,12 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const now = Date.parse(limit.observedAt);
     const since = now - RETAIN_MS;
 
-    const fiveHour = history.readings(
-      historyKey({ harness: limit.harness, kind: "five-hour", scope: null }),
-      since
-    );
+    const fiveHour = history.readings(planLimitKey({ ...limit, kind: "five-hour" }), since);
 
-    const weekly = history.readings(historyKey(limit), since);
+    const weekly = history.readings(planLimitKey(limit), since);
 
-    return new PlanLimit({
-      harness: limit.harness,
-      kind: limit.kind,
-      scope: limit.scope,
-      windowMinutes: limit.windowMinutes,
-      usedPercent: limit.usedPercent,
-      status: limit.status,
-      resetsAt: limit.resetsAt,
-      observedAt: limit.observedAt,
-      plan: limit.plan,
+    return PlanLimit.make({
+      ...limit,
       weeklyPerSession: weeklyPerSession(fiveHour, weekly, now),
     });
   };
@@ -208,9 +169,15 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const { writer, history } = yield* opened;
     yield* loadedLimits;
     history.record(reported);
+    const key = planLimitKey(reported);
+    const previous = limits.get(key);
+
+    if (previous !== undefined && Date.parse(previous.observedAt) > Date.parse(reported.observedAt))
+      return;
+
     const limit = withSessionBurn(reported, history);
-    limits.set(planLimitKey(limit), limit);
-    writer.putPlanLimit(planLimitKey(limit), encodePlanLimit(limit));
+    limits.set(key, limit);
+    writer.putPlanLimit(limit);
     yield* PubSub.publish(pubsub, UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
   });
 

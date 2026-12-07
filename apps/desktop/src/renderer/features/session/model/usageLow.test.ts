@@ -11,6 +11,9 @@ import {
 type Limit = UsageLowInput["limits"][number];
 
 const limit = (patch: Partial<Limit>): Limit => ({
+  provider: "claude",
+  account: null,
+  source: "harness",
   harness: "claude",
   kind: "five-hour",
   scope: null,

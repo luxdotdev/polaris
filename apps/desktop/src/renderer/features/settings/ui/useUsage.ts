@@ -6,6 +6,7 @@
  * pass shows "Indexing usage…" and re-queries when it ends.
  */
 import { Match } from "effect";
+import { upsertLimit } from "../../harness/model/limits.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -19,9 +20,6 @@ type PerHost<A> = Readonly<Record<string, A>>;
 
 /** Usage changes while an Agent Session works; re-querying on each would be wasteful. */
 const REQUERY_MS = 5_000;
-
-const sameWindow = (a: Limit, b: Limit) =>
-  a.harness === b.harness && a.kind === b.kind && a.scope === b.scope;
 
 const joinKeys = (keys: ReadonlyArray<string>) => keys.join("\u0000");
 
@@ -119,10 +117,7 @@ export const useUsage = (days: RangeDays): UsageData => {
                   PlanLimitChanged: ({ limit }) =>
                     setLimits((l) => ({
                       ...l,
-                      [hostKey]: [
-                        ...(l[hostKey] ?? []).filter((x) => !sameWindow(x, limit)),
-                        limit,
-                      ],
+                      [hostKey]: upsertLimit(l[hostKey] ?? [], limit),
                     })),
                   UsageChanged: (change) => changed(hostKey, change),
                 })
