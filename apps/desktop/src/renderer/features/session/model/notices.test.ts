@@ -44,7 +44,8 @@ const usage = usageLow({
   ],
   harness: "claude",
   model: "opus",
-  dismissed: null,
+  dismissed: [],
+  now: Date.parse("2026-12-07T09:30:00.000Z"),
 });
 
 const kinds = (patch: Partial<NoticeInput>) => notices({ ...quiet, ...patch }).map((n) => n.kind);

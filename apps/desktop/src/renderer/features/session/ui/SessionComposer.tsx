@@ -55,7 +55,8 @@ import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
-import { type UsageLowInput, usageLow } from "../model/usageLow.ts";
+import { dismissUsage, type UsageDismissal, usageLow } from "../model/usageLow.ts";
+import { useNow } from "../../../shell/useNow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
@@ -160,8 +161,9 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
-  const [usageDismissed, setUsageDismissed] = useState<UsageLowInput["dismissed"]>(null);
+  const [usageDismissed, setUsageDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
   const planLimits = usePlanLimits(hostKey);
+  const now = useNow(60_000);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -394,6 +396,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
             harness: session.harness,
             model: session.model,
             dismissed: usageDismissed,
+            now,
           }),
           limited: session.state === "limited",
           resetsAt: session.limitResetsAt ?? null,
@@ -404,7 +407,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
         onUnqueue={props.outbox.edit}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
-        onDismissUsage={(low) => setUsageDismissed({ key: low.key, left: low.left ?? -1 })}
+        onDismissUsage={(low) => setUsageDismissed((d) => dismissUsage(d, low))}
         onSwitchModel={() => setPickerOpen(true)}
         onPlanConstellation={planConstellation}
         onDismissFanOut={() =>

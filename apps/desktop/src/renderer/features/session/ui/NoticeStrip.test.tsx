@@ -135,7 +135,8 @@ describe("usage running low in the notice strip", () => {
       ],
       harness: "claude",
       model: "opus",
-      dismissed: null,
+      dismissed: [],
+      now: NOW,
     });
 
   const words = (patch: Parameters<typeof lowOn>[0]) => {
