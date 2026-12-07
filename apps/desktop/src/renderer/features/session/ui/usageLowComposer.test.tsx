@@ -1,7 +1,13 @@
 import "../../../test/dom.testing.ts";
 // Loaded first, as the app does: the session feature alone enters the shell's import cycle mid-way.
 import "../../../app/slots.tsx";
-import { SessionStreamItem, TurnDetail } from "@polaris/protocol";
+import {
+  PlanLimit,
+  type PlanLimitChange,
+  SessionStreamItem,
+  TurnDetail,
+  UsageStreamItem,
+} from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
@@ -25,9 +31,10 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { uiKey } from "../state.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { resetUsageCloses } from "./useUsageLow.ts";
-import type { PlanLimit } from "@polaris/protocol";
 
 type Limit = Plain<PlanLimit>;
+
+type Change = Plain<PlanLimitChange>;
 
 const START = Date.parse("2026-12-07T10:00:00.000Z");
 
@@ -140,19 +147,28 @@ const mount = () => {
 
   const rendered = render(element(CLAUDE));
 
-  /** Pushes `limits` into `hostKey`'s plan-limits feed, as the Daemon would. */
-  const feed = (hostKey: string, limits: ReadonlyArray<Limit>) =>
+  /** Pushes `changes` into `hostKey`'s plan-limits feed, as the Daemon would. */
+  const send = (hostKey: string, changes: ReadonlyArray<Change>) =>
     act(() => {
       for (const f of bridge.feeds("plan-limits"))
-        if (f.input.hostKey === hostKey && !f.closed()) f.listener.items(limits);
+        if (f.input.hostKey === hostKey && !f.closed()) f.listener.items(changes);
     });
+
+  /** Each reading as the Daemon sends it, a `PlanLimitChanged`. */
+  const feed = (hostKey: string, limits: ReadonlyArray<Limit>) =>
+    send(
+      hostKey,
+      limits.map((limit) =>
+        UsageStreamItem.cases.PlanLimitChanged.make({ limit: PlanLimit.make(limit) })
+      )
+    );
 
   const show = (v: View) => act(() => rendered.rerender(element(v)));
 
   /** Lets the composer's clock catch up (its first tick is a zero-delay timer). */
   const settle = () => act(async () => await Bun.sleep(5));
 
-  return { feed, show, settle };
+  return { feed, send, show, settle };
 };
 
 const usageRow = () => screen.queryByTestId("notice-usage");
@@ -220,5 +236,24 @@ describe("closing the composer's usage notice", () => {
     feed("studio", [noReset(40)]);
     feed("studio", [noReset(95)]);
     expect(usageRow()?.textContent).toContain("5% left");
+  });
+
+  test("a PlanLimitRemoved retracts a five-hour window, and its warning goes with it", () => {
+    const { feed, send } = mount();
+
+    feed("studio", [
+      weekly({ usedPercent: 40 }),
+      weekly({ kind: "five-hour", windowMinutes: 300, usedPercent: 95 }),
+    ]);
+    expect(usageRow()?.textContent).toContain("5% left");
+
+    send("studio", [
+      UsageStreamItem.cases.PlanLimitRemoved.make({
+        provider: "claude",
+        account: null,
+        kind: "five-hour",
+      }),
+    ]);
+    expect(usageRow()).toBeNull();
   });
 });
