@@ -105,15 +105,18 @@ const wakeDeadline = (
 /** How a Watch Turn reaches the Navigator now, or null while the window holds for its return. */
 export const watchRoute = (
   navigator: SessionRecord | undefined,
-  canSteer: boolean
+  canSteer: boolean,
+  final = false
 ): "turn" | "steer" | null => {
   if (navigator === undefined) return null;
 
   if (navigator.turns.some((t) => t.status === "working"))
-    return canSteer && navigator.session.state === "working" ? "steer" : null;
+    return !final && canSteer && navigator.session.state === "working" ? "steer" : null;
 
-  // Dormant, Failed, Limited and Needs You hold: the user brings the Navigator back, not Polaris.
-  return navigator.session.state === "idle" ? "turn" : null;
+  // A final outcome can start a Dormant session, but still cannot borrow an in-flight Turn.
+  const { state } = navigator.session;
+
+  return state === "idle" || (final && state === "dormant") ? "turn" : null;
 };
 
 const MESSAGE_LIMIT = 4000;

@@ -234,8 +234,17 @@ with a `Lead` target and a `questionId`. The question otherwise routes and escal
 A direct message from the Lead uses the `Navigator` target, stream-gated by
 `constellation.navigator-messages` for older Clients. A Daemon-detected prose question uses that
 same target with `detectedQuestion` identifying the ended Lead Turn, rather than claiming the
-Lead sent a message itself. Optional `NavigatorReleased.finalWatch` leaves one final Watch Turn
-due after the old authority is gone; `NavigatorWatched.at` carries the delivery clock for replay.
+Lead sent a message itself. `WorkerInputDelivered.turnId` identifies the Lead Turn that took a
+Navigator input, including a steer into a working Turn. Optional `NavigatorReleased.finalWatch`
+leaves one standalone final Watch Turn due after the old authority is gone. Its trigger has
+`final: true`; `Turn.finalWatchInterrupted` marks a Daemon restart that can continue that same Turn.
+
+`NavigatorWatched.at` carries the delivery clock for replay. A live steer first writes a
+`NavigatorWatched` with `phase: "prepared"` and its exact `prefix` of Turn ends, question keys
+and signal revisions. Its Constellation ID and revision form the delivery ID. `preparedRevision`
+links the acceptance, refusal or ambiguous recovery to that preparation. A Watch Turn redelivering
+uncertain wake items also links to the original preparation. Without these optional fields,
+`NavigatorWatched` is a standalone start or a historical steer receipt.
 
 `QuestionEscalated` records a question the Navigator passed up to the user, committed by the
 `Escalate` command. A question a worker addresses to the user goes to a live Navigator first: the

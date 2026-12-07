@@ -1,6 +1,8 @@
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
+import type { DomainEvent } from "../../../protocol/src/events.ts";
+import { watchTriggered } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
 import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
 
@@ -64,6 +66,8 @@ export class ReplayGroup {
   readonly replyStarts = new Set<string>();
   lead: string | null = null;
   navigator: string | null = null;
+  navigatorTurn: string | null = null;
+  finalWatch: { readonly id: string; readonly sessionId: string } | null = null;
   isGraph = false;
   started = false;
 
@@ -159,9 +163,105 @@ const answered = (
       ];
 };
 
-/** `turn`: the Watch Turn began on the Navigator, or the watch was steered into its live Turn. */
-const watched = (g: ReplayGroup, e: Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>) =>
-  `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: Set(${e.leadTurnIds.map((id) => g.turns.id(id)).join(", ")}), steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))}, at: ${e.at === undefined ? -1 : Date.parse(e.at)} })`;
+export const finalWatchTrigger = (turn: Turn) => {
+  const { trigger } = turn;
+
+  return watchTriggered(trigger) && trigger.final === true ? trigger : null;
+};
+
+export const mapFinalWatchTurn = (g: ReplayGroup, turn: Turn, host: string, started: boolean) => {
+  if (host !== g.owner) throw new Error("A final Watch Turn was not committed by its owner");
+  const ref = `id: ${g.turns.id(turn.id)}, navigator: ${g.sessions.id(turn.sessionId)}`;
+
+  if (started) {
+    g.finalWatch = { id: turn.id, sessionId: turn.sessionId };
+
+    return g.event(host, `FinalWatchTurnStarted({ ${ref} })`);
+  }
+
+  const state =
+    turn.finalWatchInterrupted === true
+      ? turn.status === "interrupted" && turn.interruptRequestedAt == null
+        ? "interrupted"
+        : "invalid"
+      : turn.status === "completed"
+        ? "completed"
+        : "stopped";
+
+  return g.event(host, `FinalWatchTurnEnded({ ${ref}, state: ${JSON.stringify(state)} })`);
+};
+
+export const mapFinalWatchNotify = (
+  g: ReplayGroup,
+  event: Extract<DomainEvent, { _tag: "SessionNotified" }>,
+  host: string
+) => {
+  const watch = g.finalWatch;
+
+  if (
+    watch?.sessionId !== event.sessionId ||
+    event.notification.id !== `navigator-final-notify:${watch.id}`
+  )
+    return null;
+
+  if (host !== g.owner)
+    throw new Error("A final Watch Turn's notify was not committed by its owner");
+
+  return g.event(host, `FinalWatchNotified(${g.turns.id(watch.id)})`);
+};
+
+type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
+
+const watchClock = (event: WatchedEvent) => (event.at === undefined ? -1 : Date.parse(event.at));
+
+const watchTurns = (g: ReplayGroup, ids: ReadonlyArray<string>) =>
+  `Set(${ids.map((id) => g.turns.id(id)).join(", ")})`;
+
+const steerKey = (g: ReplayGroup, e: WatchedEvent, id: number) =>
+  `{ id: ${id}, navigator: ${g.sessions.id(e.navigatorSessionId)}, turn: ${g.turns.id(e.turnId)}, turns: ${watchTurns(g, e.leadTurnIds)} }`;
+
+const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
+  const { prefix } = e;
+
+  if (prefix === undefined) throw new Error("A prepared Navigator steer requires a prefix");
+
+  const ends = prefix.turnEnds.map(
+    ({ turnId, endedAt }) => `${g.turns.id(turnId)} -> ${Date.parse(endedAt)}`
+  );
+
+  const questions = prefix.questionKeys.map((key) =>
+    g.notifications.id(g.questions.get(key) ?? key)
+  );
+
+  const signals = new Set(prefix.signalRevisions);
+
+  const proof =
+    g.navigatorTurn === e.turnId &&
+    prefix.snapshotRevision === e.revision - 1 &&
+    signals.size === prefix.signalRevisions.length &&
+    [...signals].every((rev) => rev <= prefix.snapshotRevision) &&
+    new Set(prefix.turnEnds.map(({ turnId }) => turnId)).size === ends.length;
+
+  return `WatchSteerPrepared({ key: ${steerKey(g, e, e.revision)}, ends: Map(${ends.join(", ")}), questions: Set(${questions.join(", ")}), signals: ${signals.size}, at: ${watchClock(e)}, proof: ${proof} })`;
+};
+
+/** A final receipt needs its standalone Turn in the same batch. */
+const watched = (g: ReplayGroup, e: WatchedEvent, companions: ReadonlyArray<DomainEvent>) => {
+  if (e.steered && e.phase === "prepared") return preparedSteer(g, e);
+
+  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined))
+    return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
+
+  const final = companions.some(
+    (event) =>
+      Predicate.isTagged(event, "TurnStarted") &&
+      event.turn.id === e.turnId &&
+      event.turn.sessionId === e.navigatorSessionId &&
+      finalWatchTrigger(event.turn)?.constellationId === e.constellationId
+  );
+
+  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))}, at: ${watchClock(e)}, final: ${final ? g.turns.id(e.turnId) : -1}, retry: ${e.preparedRevision ?? -1} })`;
+};
 
 const unblockTurn = (
   g: ReplayGroup,
@@ -319,13 +419,17 @@ export const mapGraphEvent = (
         ),
       AttemptStale: ({ attemptId }) => record(`AttemptStale(${g.attemptId(attemptId)})`),
       AttemptFresh: ({ attemptId }) => record(`AttemptFresh(${g.attemptId(attemptId)})`),
-      WorkerInputDelivered: ({ id, sessionId, at }) => {
-        if (g.lead === sessionId && g.navigatorInputs.has(id))
-          g.replyStarts.add(JSON.stringify([sessionId, at]));
+      WorkerInputDelivered: ({ id, sessionId, at, turnId }) => {
+        const delivered = `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`;
 
-        return record(
-          `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`
-        );
+        if (g.navigator === null || g.lead !== sessionId || !g.navigatorInputs.has(id))
+          return record(delivered);
+
+        if (turnId !== undefined)
+          return records([delivered, `LeadReplyInput(${g.turns.id(turnId)})`]);
+        g.replyStarts.add(JSON.stringify([sessionId, at]));
+
+        return record(delivered);
       },
       TaskDeclared: ({ task }) => records(declared(g, task)),
       TaskEdited: ({ task }) =>
@@ -457,7 +561,7 @@ export const mapGraphEvent = (
           `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)}, finalWatch: ${finalWatch === true} })`
         );
       },
-      NavigatorWatched: (e) => record(watched(g, e)),
+      NavigatorWatched: (e) => record(watched(g, e, companions)),
       QuestionEscalated: ({ attemptId, questionId }) =>
         record(`QuestionEscalated(${g.questionId(attemptId, questionId)})`),
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {

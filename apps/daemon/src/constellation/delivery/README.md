@@ -16,14 +16,16 @@ With a Navigator attached (ADR 0124), ended Lead Turns accumulate in a separate 
 question routed to the Navigator, escalation, direct Lead message or reply, handover, Loop stop or completion wakes
 it; alone, routine Turns wait until 30 minutes from the first pending end. Nonblocking signals
 use the short debounce and a blocking question skips it. A due window that cannot start or steer
-a Turn waits for the Navigator's next Session event with no repeating timer. On delivery,
-`NavigatorWatched` commits atomically with `TurnStarted` (`WatchTurn` trigger) or the steer into the
-working Turn. It covers all pending Lead Turns, with the Lead's last assistant message and graph
-changes since the last watch. Completion releases the Navigator's authority immediately but
-freezes one last digest for it; subsequent Lead Turns are not included. The digest, signals and
-clock derive from persisted events; a restart does not move the deadline. The Lead's own digest
-and its `ConstellationDigest` trigger are unchanged. Clients without `constellation.navigator`
-receive both triggers as null (`engine/triggerCompat.ts`).
+a Turn waits for the Navigator's next Session event with no repeating timer. A standalone Watch
+commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
+prefix, then receipts only that prefix after Harness acceptance. Upon ambiguous recovery, routine
+content is not resent and wake-worthy items are shown once more with the original delivery ID.
+Completion releases authority immediately and retains a final standalone Watch; subsequent Lead
+Turns are not included. A restart that interrupts this Watch continues the same Turn and does not
+repeat a notification already recorded. The digest, signals and clock derive from persisted events;
+a restart does not move the deadline. The Lead's own digest and its `ConstellationDigest` trigger
+are unchanged. Clients without `constellation.navigator` receive both triggers as null
+(`engine/triggerCompat.ts`).
 
 An attached Lead asks the user through `ask`. `proseBackstop.ts` checks pending Lead replies
 for an unfiled question. A detection is recorded with its Turn end, wakes the Navigator, and

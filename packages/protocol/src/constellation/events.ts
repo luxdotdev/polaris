@@ -226,7 +226,14 @@ export const constellationEventFields = {
     /** The Daemon identified an unfiled user question in this ended Lead Turn. */
     detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
   },
-  WorkerInputDelivered: { ...graph, id: Schema.String, sessionId: SessionId, at: Timestamp },
+  WorkerInputDelivered: {
+    ...graph,
+    id: Schema.String,
+    sessionId: SessionId,
+    at: Timestamp,
+    /** The local Lead Turn that took the input, including steers to a working Turn. */
+    turnId: Schema.optionalKey(TurnId),
+  },
   /** An operator message no live recipient can hear yet; `hold` says what releases it. */
   OperatorMessageHeld: { ...graph, id: Schema.String, hold: Schema.suspend(() => MessageHold) },
   /** A held message's recipient, chosen before anything is sent; only that Session's ack counts. */
@@ -262,7 +269,7 @@ export const constellationEventFields = {
     /** New completions owe one last Watch Turn; old releases do not open a window. */
     finalWatch: Schema.optionalKey(Schema.Boolean),
   },
-  /** A Watch Turn began on the Navigator for the Lead Turns that ended. */
+  /** A Watch Turn began, or the Daemon recorded delivery into one already working. */
   NavigatorWatched: {
     ...graph,
     navigatorSessionId: SessionId,
@@ -271,6 +278,21 @@ export const constellationEventFields = {
     steered: Schema.Boolean,
     /** The delivery clock: absent on watches written before the digest ceiling. */
     at: Schema.optionalKey(Timestamp),
+    /** No phase on a successful receipt or a Watch Turn start. */
+    phase: Schema.optionalKey(Schema.Literals(["prepared", "refused", "recovered"])),
+    /** The steer preparation that this settles, or the recovery that a Watch Turn redelivers. */
+    preparedRevision: Schema.optionalKey(Revision),
+    /** Only the exact digest read before preparation is eligible for steer coverage. */
+    prefix: Schema.optionalKey(
+      Schema.Struct({
+        snapshotRevision: Revision,
+        turnEnds: Schema.Array(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
+        questionKeys: Schema.Array(Schema.String),
+        signalRevisions: Schema.Array(Revision),
+      })
+    ),
+    /** After refusal, hold until another event on the recipient Session. */
+    refusedAfterSequence: Schema.optionalKey(Revision),
   },
   /** The Navigator passed a question it would not answer up to the user. */
   QuestionEscalated: { ...graph, attemptId: AttemptId, questionId: Schema.String },

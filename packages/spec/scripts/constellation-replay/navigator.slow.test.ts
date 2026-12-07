@@ -16,6 +16,7 @@ import { MessageTarget } from "../../../protocol/src/constellation/commands.ts";
 import { Turn } from "../../../protocol/src/domain.ts";
 import { DomainEvent } from "../../../protocol/src/events.ts";
 import { HostId, SessionId, TurnId, WorkspaceId } from "../../../protocol/src/ids.ts";
+import { SessionNotification } from "../../../protocol/src/notification.ts";
 import { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationTrace } from "./index.ts";
 import { expectVerdicts } from "./harness.testing.ts";
@@ -103,7 +104,8 @@ const turn = (
   id: string,
   sessionId: SessionId,
   trigger: TurnTrigger | null = null,
-  endedAt: string | null = null
+  endedAt: string | null = null,
+  overrides: Partial<Pick<Turn, "status" | "finalWatchInterrupted">> = {}
 ) =>
   new Turn({
     id: TurnId.make(id),
@@ -119,6 +121,7 @@ const turn = (
     checkpointAfter: null,
     startedAt: time,
     endedAt,
+    ...overrides,
   });
 
 const leadTurnEnded = (id: string) =>
@@ -129,23 +132,34 @@ const leadTurnEnded = (id: string) =>
 const ceiling = new Date(Date.parse(time) + 30 * 60_000).toISOString();
 
 /** A Watch Turn as it is committed: the Turn begins on the Navigator with the event that records it. */
-const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true, at = ceiling) => {
+const watch = (
+  id: string,
+  leadTurns: ReadonlyArray<string>,
+  begins = true,
+  at = ceiling,
+  final = false,
+  retry?: number
+) => {
   const leadTurnIds = leadTurns.map((t) => TurnId.make(t));
 
-  const recorded = E.NavigatorWatched.make({
+  const receipt = {
     ...graph,
     navigatorSessionId: navigator,
     turnId: TurnId.make(id),
     leadTurnIds,
     steered: false,
     at,
-  });
+  };
 
-  const trigger = TurnTrigger.cases.WatchTurn.make({
-    constellationId,
-    leadTurnIds,
-    sinceRevision: 1,
-  });
+  const recorded = E.NavigatorWatched.make(
+    retry === undefined ? receipt : { ...receipt, preparedRevision: retry }
+  );
+
+  const triggerFields = { constellationId, leadTurnIds, sinceRevision: 1 };
+
+  const trigger = TurnTrigger.cases.WatchTurn.make(
+    final ? { ...triggerFields, final } : triggerFields
+  );
 
   return begins
     ? [E.TurnStarted.make({ turn: turn(id, navigator, trigger) }), recorded]
@@ -253,7 +267,7 @@ test("Watch Turns replay as one per window of ended Lead Turns", async () => {
         ...navigated,
         ended,
         batch([completed, release("completed", true)]),
-        batch(watch("final", ["lead-1", "lead-2"], true, time)),
+        batch(watch("final", ["lead-1", "lead-2"], true, time, true)),
       ]),
       true,
     ],
@@ -333,6 +347,217 @@ test("Watch Turns replay as one per window of ended Lead Turns", async () => {
       "Lead Turns that ended without a Navigator",
       trace([batch(started), batch(running), ended]),
       true,
+    ],
+  ]);
+});
+
+const liveNavigator = batch([E.TurnStarted.make({ turn: turn("in-flight", navigator) })]);
+
+const steerWindow = (ids: ReadonlyArray<string>, at = ceiling) => ({
+  ...graph,
+  revision: 10,
+  navigatorSessionId: navigator,
+  turnId: TurnId.make("in-flight"),
+  leadTurnIds: ids.map((id) => TurnId.make(id)),
+  steered: true,
+  at,
+});
+
+const prepared = (ids: ReadonlyArray<string>, at = ceiling) =>
+  E.NavigatorWatched.make({
+    ...steerWindow(ids, at),
+    phase: "prepared",
+    prefix: {
+      snapshotRevision: 9,
+      turnEnds: ids.map((id) => ({ turnId: TurnId.make(id), endedAt: time })),
+      questionKeys: [],
+      signalRevisions: [],
+    },
+  });
+
+const settled = (ids: ReadonlyArray<string>, recovered = false, at = ceiling) => {
+  const receipt = { ...steerWindow(ids, at), revision: 12, preparedRevision: 10 };
+
+  return E.NavigatorWatched.make(recovered ? { ...receipt, phase: "recovered" } : receipt);
+};
+
+test("a receipt after release spends only its prepared prefix, never the final Watch Turn", async () => {
+  const ended = batch([leadTurnEnded("old")]);
+
+  const handover = E.LeadChanged.make({
+    ...graph,
+    from: lead,
+    to: worker,
+    summary: "",
+    requestId: null,
+  });
+
+  const next = E.TurnEnded.make({ turn: turn("new", worker, null, time) });
+  const releaseBatch = batch([completed, release("completed", true)]);
+  const accepted = batch([settled(["old"])]);
+  const final = batch(watch("final", ["new"], true, time, true));
+
+  await expectVerdicts([
+    [
+      "prepared prefix survives handover and terminal release",
+      trace([
+        ...navigated,
+        liveNavigator,
+        ended,
+        batch([prepared(["old"])]),
+        batch([handover, next]),
+        releaseBatch,
+        accepted,
+        final,
+      ]),
+      true,
+    ],
+    [
+      "a receipt cannot invent a preparation",
+      trace([...navigated, liveNavigator, ended, accepted]),
+      false,
+    ],
+    [
+      "an outstanding steer cannot change the saved prefix",
+      trace([
+        ...navigated,
+        liveNavigator,
+        ended,
+        batch([prepared(["old"])]),
+        batch([handover, next]),
+        releaseBatch,
+        batch([settled(["old", "new"])]),
+      ]),
+      false,
+    ],
+  ]);
+});
+
+const toLead = E.OperatorMessageSent.make({
+  ...graph,
+  id: "reply-request",
+  authority: "conversation",
+  target: MessageTarget.cases.Lead.make({}),
+  text: "Check the result.",
+  by: "navigator",
+});
+
+const leadInput = (turnId: string) =>
+  E.WorkerInputDelivered.make({
+    ...graph,
+    id: toLead.id,
+    sessionId: lead,
+    at: new Date(Date.parse(time) + 5000).toISOString(),
+    turnId: TurnId.make(turnId),
+  });
+
+test("late Lead receipt wakes its existing Turn and lets recovery redeliver only that reply", async () => {
+  const ended = batch([leadTurnEnded("routine"), leadTurnEnded("reply")]);
+  const working = batch([E.TurnStarted.make({ turn: turn("reply", lead) }), toLead]);
+  const delivered = [...navigated, liveNavigator, working, ended, batch([leadInput("reply")])];
+
+  const recovered = [
+    ...delivered,
+    batch([prepared(["routine", "reply"], time)]),
+    batch([settled(["routine", "reply"], true, time)]),
+  ];
+
+  const retried = (revision?: number) =>
+    batch(watch("retry", ["reply"], true, time, false, revision));
+
+  await expectVerdicts([
+    [
+      "the receipt wakes the existing Turn without another TurnStarted",
+      trace([...delivered, batch(watch("direct-reply", ["routine", "reply"], true, time))]),
+      true,
+    ],
+    [
+      "a receipt that names another Turn does not wake this digest",
+      trace([
+        ...navigated,
+        batch([toLead]),
+        ended,
+        batch([leadInput("other")]),
+        batch(watch("wrong-reply", ["routine", "reply"], true, time)),
+      ]),
+      false,
+    ],
+    [
+      "recovery keeps the correlated reply under the same delivery ID",
+      trace([...recovered, retried(10)]),
+      true,
+    ],
+    ["recovery cannot lose the delivery ID", trace([...recovered, retried()]), false],
+  ]);
+});
+
+test("a Daemon interruption of the final Watch Turn replays with one receipt and the same Turn ID", async () => {
+  const id = "final";
+
+  const trigger = TurnTrigger.cases.WatchTurn.make({
+    constellationId,
+    leadTurnIds: [],
+    sinceRevision: 1,
+    final: true,
+  });
+
+  const released = [...navigated, batch([completed, release("completed", true)])];
+  const start = (turnId = id) => E.TurnStarted.make({ turn: turn(turnId, navigator, trigger) });
+
+  const end = (recover: boolean) =>
+    E.TurnEnded.make({
+      turn: turn(
+        id,
+        navigator,
+        trigger,
+        time,
+        recover ? { status: "interrupted", finalWatchInterrupted: true } : { status: "interrupted" }
+      ),
+    });
+
+  const notify = batch([
+    E.SessionNotified.make({
+      sessionId: navigator,
+      notification: new SessionNotification({
+        id: `navigator-final-notify:${id}`,
+        title: "Build complete",
+        body: "The checks pass.",
+        at: time,
+        automatic: false,
+        constellationId: null,
+      }),
+    }),
+  ]);
+
+  const delivered = [...released, batch(watch(id, [], true, time, true))];
+  const interrupted = [...delivered, notify, batch([end(true)])];
+
+  await expectVerdicts([
+    [
+      "same Turn completes after recovery",
+      trace([
+        ...interrupted,
+        batch([start()]),
+        batch([E.TurnEnded.make({ turn: turn(id, navigator, trigger, time) })]),
+      ]),
+      true,
+    ],
+    ["initial start without its receipt", trace([...released, batch([start()])]), false],
+    ["recovery starts a new Turn ID", trace([...interrupted, batch([start("new")])]), false],
+    [
+      "recovery spends a second receipt",
+      trace([...interrupted, batch(watch(id, [], true, time, true))]),
+      false,
+    ],
+    [
+      "the recovered Turn cannot notify again",
+      trace([...interrupted, batch([start()]), notify]),
+      false,
+    ],
+    [
+      "operator Stop is not recovered",
+      trace([...delivered, batch([end(false)]), batch([start()])]),
+      false,
     ],
   ]);
 });

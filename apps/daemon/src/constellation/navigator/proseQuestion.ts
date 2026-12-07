@@ -37,7 +37,8 @@ const addressesUser = (line: string) =>
     );
   });
 
-const LABEL = /^(?:[-*+]\s+)?(?:(option)\s+)?(?:\(([a-z]|\d+)\)|([a-z]|\d+)[.):])\s+(.+)$/i;
+const LABEL =
+  /^(?:[-*+]\s+)?(?:(option)\s+)?(?:\(([a-z]|\d+)\)|([a-z]|\d+)(?:[.):]|(?=\s*[-–—])))(?:\s*[-–—]\s+|\s+)(.+)$/i;
 
 const CHOICE_CONTEXT = /\b(?:options?|alternatives?|choose|pick|preferences?)\b/i;
 
@@ -46,6 +47,21 @@ const STATUS_CONTEXT =
 
 const STATUS_ITEM =
   /^(?:added|changed|completed|deployed|fixed|implemented|merged|passed|removed|ran|updated|verified)\b|\b(?:complete|completed|done|in progress|in review|pending|blocked|passing|passed|failed|green|skipped)[.!]?$/i;
+
+const NEXT_STEPS = /^(?:#{1,6}\s+)?next steps\b/i;
+
+const ALTERNATIVE = /^(?:or|alternatively|instead)\b|\binstead[.!]?$/i;
+
+const ACT_NOW = /\b(?:now|today|immediately)[.!]?$/i;
+
+const HOLD = /^(?:wait(?!\s+for\s+(?:it|them)\b)|pause|hold off|defer|postpone)\b/i;
+
+const nextStepChoice = (first: string, second: string) =>
+  !STATUS_ITEM.test(first) &&
+  !STATUS_ITEM.test(second) &&
+  (ALTERNATIVE.test(second) ||
+    (ACT_NOW.test(first) && HOLD.test(second)) ||
+    (HOLD.test(first) && ACT_NOW.test(second)));
 
 const option = (line: string, context: string) => {
   const match = LABEL.exec(line);
@@ -56,6 +72,7 @@ const option = (line: string, context: string) => {
   const lettered = /^[a-z]$/.test(label);
 
   return {
+    body,
     label: lettered ? label.charCodeAt(0) : Number(label),
     lettered,
     choice:
@@ -80,10 +97,12 @@ export const isProseUserQuestion = (text: string): boolean => {
     if (entry === null) context = line;
 
     if (
-      previous?.choice &&
-      entry?.choice &&
+      previous !== null &&
+      entry !== null &&
       previous.lettered === entry.lettered &&
-      previous.label + 1 === entry.label
+      previous.label + 1 === entry.label &&
+      ((previous.choice && entry.choice) ||
+        (NEXT_STEPS.test(context) && nextStepChoice(previous.body, entry.body)))
     )
       return true;
     previous = entry;

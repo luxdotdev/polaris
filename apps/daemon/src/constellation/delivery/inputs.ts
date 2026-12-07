@@ -1,4 +1,11 @@
-import type { AttemptId, ConstellationId, HostId, SessionId, Turn } from "@polaris/protocol";
+import type {
+  AttemptId,
+  ConstellationId,
+  HostId,
+  SessionId,
+  Turn,
+  TurnId,
+} from "@polaris/protocol";
 import { Context, Data, Effect } from "effect";
 
 /** Structurally identical to W's RemoteDeliveryPacket; no dependency on its transport implementation. */
@@ -23,8 +30,8 @@ export interface DeliverySessionEffects {
   ) => Effect.Effect<A, E, R>;
   readonly runTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
   readonly canSteer: (sessionId: SessionId) => Effect.Effect<boolean>;
-  /** True when the Harness took the text into its live Turn; false when it had none to steer. */
-  readonly steer: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;
+  /** False when the Harness can't take the steer into the current (or specified) Turn. */
+  readonly steer: (sessionId: SessionId, text: string, turnId?: TurnId) => Effect.Effect<boolean>;
   readonly retire: (sessionId: SessionId) => Effect.Effect<void>;
   readonly interrupt: (sessionId: SessionId) => Effect.Effect<void>;
 }

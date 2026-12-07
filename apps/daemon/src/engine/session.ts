@@ -85,12 +85,17 @@ const continueTurn = ({ context }: { context: Context }, enq: Enqueue) => {
   }
 
   // The same Turn resumes: back to working, keeping its before-checkpoint.
-  const turn = patchTurn(last, {
-    status: "working",
+  const reopened = {
+    status: "working" as const,
     endedAt: null,
     interruptRequestedAt: null,
     interruptUnconfirmedAt: null,
-  });
+  };
+
+  const turn = patchTurn(
+    last,
+    last.finalWatchInterrupted === true ? { ...reopened, finalWatchInterrupted: false } : reopened
+  );
 
   return settle(enq, record, [DomainEvent.cases.TurnStarted.make({ turn })], {
     state: record.session.state === "idle" ? "working" : "starting",

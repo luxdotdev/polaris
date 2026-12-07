@@ -9,6 +9,7 @@ import {
   AnswerAction,
   AttemptId,
   CommandId,
+  ConstellationEvent,
   ConstellationQuestion,
   ConstellationSettings,
   DomainEvent,
@@ -22,6 +23,7 @@ import {
   TurnItem,
   WorkerPlacement,
   Workspace,
+  finalWatchTriggered,
   watchTriggered,
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Predicate } from "effect";
@@ -29,12 +31,16 @@ import { TestClock } from "effect/testing";
 import fc from "fast-check";
 import { session, signal } from "../constellation/delivery/testing.ts";
 import { ConstellationSessionEffects } from "../constellation/delivery/inputs.ts";
+import { deliverLocalInput } from "../constellation/delivery/local.ts";
+import { pendingInputs } from "../constellation/delivery/messages.ts";
+import { recoverFinalWatches } from "../constellation/delivery/watchFinal.ts";
 import { newTurn } from "../constellation/delivery/turns.ts";
 import { deliverWatch, type WatchMark } from "../constellation/delivery/watchTurn.ts";
 import { navigatorLeadId } from "../constellation/navigator/index.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../constellation/runtime.ts";
 import { Constellations } from "../constellation/service.ts";
 import { A, AT, B, C, CID, HOST, WS, draft, task } from "../engine/constellation.testing.ts";
+import { recoverSession } from "../engine/recovery.constellation.ts";
 import { type CommitOptions, EventStore, type Rejection } from "../store/EventStore.ts";
 import {
   emptyReference,
@@ -163,7 +169,7 @@ interface Sim {
   commands: number;
   mark: WatchMark | undefined;
   /** What each ended Lead Turn said last, for the Watch Turn's prompt. */
-  readonly said: Map<string, { readonly text: string; readonly at: number }>;
+  readonly said: Map<string, string>;
 }
 
 const model = Effect.gen(function* () {
@@ -179,7 +185,16 @@ const settle = Effect.fnUntraced(function* (sim: Sim) {
   const current = yield* model;
   const record = current.constellations.get(CID);
 
-  if (record !== undefined) expect(observeFold(record)).toEqual(observeReference(sim.ref));
+  if (record !== undefined) {
+    expect(observeFold(record)).toEqual(observeReference(sim.ref));
+
+    const replies = [...(record.watch?.pending ?? [])].flatMap(([id, end]) =>
+      end.reply ? [id] : []
+    );
+
+    expect(replies).toEqual([...sim.ref.unwatched].flatMap(([id, end]) => (end.reply ? [id] : [])));
+  }
+
   expect(current.sessions.get(NAV)?.session.state).toBe(sim.presence);
 
   return fresh;
@@ -406,7 +421,7 @@ const leadTurn = Effect.fnUntraced(function* (sim: Sim, index: number) {
     checkpoint: null,
     error: null,
   });
-  sim.said.set(turn.id, { text, at });
+  sim.said.set(turn.id, text);
   yield* settle(sim);
 });
 
@@ -456,32 +471,35 @@ const pending = (sim: Sim) => {
     return question !== undefined && referenceOpen(sim.ref, question);
   });
 
-  return { turns: [...sim.ref.unwatched], questions };
+  return { turns: [...sim.ref.unwatched.keys()], questions };
 };
 
-const route = (sim: Sim): "turn" | "steer" | null => {
+const route = (sim: Sim, final: boolean): "turn" | "steer" | null => {
   if (sim.presence === "idle") return "turn";
 
-  return sim.presence === "working" && sim.canSteer ? "steer" : null;
+  return !final && sim.presence === "working" && sim.canSteer ? "steer" : null;
 };
 
-/**
- * The window fires. One Watch Turn takes all of it when the Navigator is Idle, or is steered
- * into its working Turn; nothing is committed while it is away or when nothing is pending.
- */
+const isWatchReceipt = (
+  event: DomainEvent
+): event is Extract<DomainEvent, { _tag: "NavigatorWatched" }> =>
+  Predicate.isTagged(event, "NavigatorWatched") && event.phase === undefined;
+
 const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
   yield* TestClock.adjust(expire ? 30 * 60_000 : 2000);
   const now = yield* Clock.currentTimeMillis;
   const due = pending(sim);
-  const how = route(sim);
   const attached = sim.ref.navigator !== null;
   const final = sim.ref.finalNavigator !== null;
+  const how = route(sim, final);
 
-  const dueRoutine = due.turns.some((id) => now - sim.said.get(id)!.at >= 30 * 60_000);
+  const dueLead = [...sim.ref.unwatched.values()].some(
+    ({ endedAt, reply }) => now - Date.parse(endedAt) >= (reply ? 2000 : 30 * 60_000)
+  );
 
   const expected =
     how !== null &&
-    (final || (attached && (dueRoutine || due.questions.length > 0 || sim.ref.navigatorSignal)));
+    (final || (attached && (dueLead || due.questions.length > 0 || sim.ref.navigatorSignal)));
 
   const [ran, steers] = [sim.w.ran.length, sim.w.steers.length];
   const lastSaid = sim.said.get(due.turns.at(-1) ?? "");
@@ -501,19 +519,21 @@ const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
   }
 
   sim.mark = mark ?? undefined;
-  expect(fresh).toHaveLength(1);
-  const events = fresh[0]!.events;
-  const watched = events.filter((e) => Predicate.isTagged(e, "NavigatorWatched"));
+  const receipt = fresh.find(({ events }) => events.some(isWatchReceipt));
+  const watched = receipt?.events.find(isWatchReceipt);
 
-  expect(watched).toHaveLength(1);
-  expect(watched[0]).toMatchObject({ navigatorSessionId: NAV, steered: how === "steer" });
-  expect(new Set<string>(watched[0]!.leadTurnIds)).toEqual(new Set(due.turns));
+  if (watched === undefined || receipt === undefined) throw new Error("No Watch Turn receipt");
+  expect(fresh.flatMap(({ events }) => events.filter(isWatchReceipt))).toEqual([watched]);
+  expect(watched).toMatchObject({ navigatorSessionId: NAV, steered: how === "steer" });
+  expect(new Set<string>(watched.leadTurnIds)).toEqual(new Set(due.turns));
 
-  const started = events.flatMap((e) => (Predicate.isTagged(e, "TurnStarted") ? [e.turn] : []));
+  const started = receipt.events.flatMap((e) =>
+    Predicate.isTagged(e, "TurnStarted") ? [e.turn] : []
+  );
 
   // A Watch Turn starts in the commit that records it; a steered watch starts none.
   expect(started.map((t) => [t.id, t.sessionId, watchTriggered(t.trigger)])).toEqual(
-    how === "turn" ? [[watched[0]!.turnId, NAV, true]] : []
+    how === "turn" ? [[watched.turnId, NAV, true]] : []
   );
   expect([sim.w.ran.length - ran, sim.w.steers.length - steers]).toEqual(
     how === "turn" ? [1, 0] : [0, 1]
@@ -521,10 +541,99 @@ const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
 
   const prompt = how === "turn" ? sim.w.ran.at(-1)!.prompt : sim.w.steers.at(-1)!;
 
-  if (lastSaid !== undefined)
-    expect(prompt).toContain(`The Lead's last message:\n${lastSaid.text}`);
+  if (lastSaid !== undefined) expect(prompt).toContain(`The Lead's last message:\n${lastSaid}`);
 
-  if (final) expect(prompt).toContain("The Constellation ended.");
+  if (final) {
+    expect(prompt).toContain("The Constellation ended.");
+    expect(finalWatchTriggered(started[0]?.trigger ?? null)).toBe(true);
+  }
+});
+
+const replyModes = ["exact", "exact-late", "legacy", "legacy-late"] as const;
+
+const leadReply = Effect.fnUntraced(function* (
+  sim: Sim,
+  index: number,
+  receipt: (typeof replyModes)[number]
+) {
+  const store = yield* EventStore;
+  const working = (yield* model).sessions.get(sim.lead)?.turns.find((t) => t.status === "working");
+
+  if (
+    working === undefined ||
+    !sim.canSteer ||
+    sim.ref.navigator === null ||
+    sim.ref.state === "paused"
+  )
+    return;
+
+  yield* decided(
+    sim,
+    { kind: "session", sessionId: NAV },
+    C.Message.make({
+      constellationId: CID,
+      target: MessageTarget.cases.Lead.make({}),
+      text: "Check the result.",
+    }),
+    true
+  );
+
+  const record = (yield* model).constellations.get(CID)!;
+  const [input] = pendingInputs(record);
+
+  if (input === undefined) throw new Error("No queued Navigator input");
+
+  if (receipt === "legacy" || receipt === "legacy-late") {
+    if (receipt === "legacy-late") yield* leadTurn(sim, index);
+    yield* store.commit({
+      commandId: null,
+      decide: () =>
+        Effect.succeed([
+          ConstellationEvent.cases.WorkerInputDelivered.make({
+            constellationId: CID,
+            revision: record.graph.revision + 1,
+            id: input.id,
+            sessionId: sim.lead,
+            at: working.startedAt,
+          }),
+        ]),
+    });
+  } else {
+    const effects = yield* ConstellationSessionEffects;
+    const end = leadTurn(sim, index).pipe(Effect.provideService(EventStore, store), Effect.orDie);
+
+    const steer: ConstellationSessionEffects["Service"]["steer"] = (id, text, turnId) =>
+      effects
+        .steer(id, text, turnId)
+        .pipe(Effect.tap((ok) => (ok && receipt === "exact-late" ? end : Effect.void)));
+
+    yield* deliverLocalInput(CID, input).pipe(
+      Effect.provideService(ConstellationSessionEffects, { ...effects, steer })
+    );
+  }
+
+  yield* settle(sim);
+
+  if (receipt === "exact" || receipt === "legacy") yield* leadTurn(sim, index);
+});
+
+const finishFinalWatch = Effect.fnUntraced(function* (sim: Sim) {
+  const store = yield* EventStore;
+  const final = sim.w.ran.at(-1)!;
+
+  const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+
+  yield* recoverSession({ store }, NAV, "restart", at);
+  sim.presence = "needs-you";
+  yield* settle(sim);
+  yield* recoverFinalWatches();
+  sim.presence = "working";
+  yield* settle(sim);
+  yield* recoverFinalWatches();
+  expect(sim.w.ran.slice(-2).map(({ id }) => id)).toEqual([final.id, final.id]);
+  yield* navigatorEnds(sim);
+  yield* setState(sim, "Archive");
+  yield* watch(sim, true);
 });
 
 const messageNavigator = (sim: Sim) =>
@@ -569,6 +678,8 @@ const step = (sim: Sim, op: number, index: number) => {
   if (kind === 7) return navigatorLost(sim);
 
   if (kind === 8) {
+    if (variant >= 6) return leadReply(sim, index, replyModes[variant - 6]!);
+
     if (variant === 5) return askFromLead(sim);
 
     if (variant === 4) return messageNavigator(sim);
@@ -579,8 +690,7 @@ const step = (sim: Sim, op: number, index: number) => {
   return setState(sim, (["Resume", "Pause", "Complete", "Archive"] as const)[variant % 4]!);
 };
 
-/** Every op but 29 (Complete) and 39 (Archive), which a run's closing adds. */
-const OPEN_OPS = [...Array(60).keys()].filter((op) => op !== 29 && op !== 39);
+const OPEN_OPS = [...Array(60).keys(), 68].filter((op) => op !== 29 && op !== 39);
 
 let traceIndex = 0;
 
@@ -683,7 +793,8 @@ const play = (
       true
     );
 
-    for (const [index, op] of operations.entries()) yield* step(sim, op, index);
+    for (const [index, op] of operations.entries())
+      yield* op === 70 ? finishFinalWatch(sim) : step(sim, op, index);
 
     writeTrace(w);
 
@@ -718,10 +829,7 @@ test(
   pbtTimeout(RUNS, 2000)
 );
 
-const watches = (sim: Sim) =>
-  sim.w.batches.flatMap((b) =>
-    b.events.flatMap((e) => (Predicate.isTagged(e, "NavigatorWatched") ? [e] : []))
-  );
+const watches = (sim: Sim) => sim.w.batches.flatMap((b) => b.events.filter(isWatchReceipt));
 
 test("Lead Turns that end while the Navigator is Dormant reach it as one Watch Turn on its return", async () => {
   // Dormant (7); two Lead Turns end (4, 4), each window held (8); it returns (5, 6); one wake (8, 8).
@@ -766,9 +874,19 @@ test("without a Navigator a Lead Turn's end opens no window", async () => {
   expect(watches(sim)).toEqual([]);
 });
 
-test("a completed Constellation owes one final Watch Turn but no later wakes", async () => {
-  // A post-release Lead Turn must not join the digest or start its own wake.
-  const sim = await play([4, 9, 29, 4, 8, 6, 39, 18]);
+test.each([68, 78, 88, 98])(
+  "Navigator reply trace %i follows its wire correlation rule",
+  async (op) => {
+    const sim = await play([op, 8], { canSteer: true });
+    const turns = watches(sim).flatMap((e) => e.leadTurnIds.map(String));
+
+    expect(turns).toEqual(op === 98 ? [] : [`${sim.lead}:brief`]);
+  }
+);
+
+test("a completed Constellation delivers and recovers the same final Watch Turn", async () => {
+  // Complete while the Navigator is working; an end after release does not join the final digest.
+  const sim = await play([4, 9, 5, 29, 4, 8, 6, 8, 70], { canSteer: true });
 
   expect(sim.ref.state).toBe("archived");
   expect(watches(sim).map((e) => e.leadTurnIds.length)).toEqual([1]);

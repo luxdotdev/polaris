@@ -5,6 +5,7 @@ import {
   type TaskState,
   type ConstellationState,
   type DomainEvent,
+  type TurnId,
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { graphEvent } from "../store/constellation.ts";
@@ -92,6 +93,8 @@ export type RefCaller =
   | { readonly kind: "user" }
   | { readonly kind: "session"; readonly sessionId: string };
 
+type Delivery = Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>;
+
 export interface Reference {
   revision: number;
   state: ConstellationState;
@@ -109,8 +112,11 @@ export interface Reference {
   navigatorSignal: boolean;
   /** Whether a Navigator was ever attached: v1 has one per Constellation. */
   navigated: boolean;
-  /** Lead Turns that ended since the last Watch Turn, while a Navigator is attached. */
-  unwatched: Set<string>;
+  /** Only receipts for Navigator inputs taken by the active Lead can correlate a reply. */
+  navigatorInputs: Set<string>;
+  leadReceipts: Delivery[];
+  /** Lead Turn ends not yet watched, and which ones are direct replies. */
+  unwatched: Map<TurnId, { endedAt: string; reply: boolean }>;
   watched: Set<string>;
   /** Questions to the user asked under a Navigator and not yet covered by a Watch Turn. */
   routed: Set<string>;
@@ -132,7 +138,9 @@ export const emptyReference = (): Reference => ({
   finalNavigator: null,
   navigatorSignal: false,
   navigated: false,
-  unwatched: new Set(),
+  navigatorInputs: new Set(),
+  leadReceipts: [],
+  unwatched: new Map(),
   watched: new Set(),
   routed: new Set(),
   questions: new Map(),
@@ -224,7 +232,7 @@ const releaseNavigator = (
  * One Watch Turn takes the whole window: every Lead Turn that ended since the last one. With
  * none, a question must be pending. The log cannot show one that fell back, so any counts.
  */
-const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<string>) => {
+const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<TurnId>) => {
   if ((ref.navigator ?? ref.finalNavigator) !== navigator)
     throw new Error("reference: Watch Turn without its Navigator");
 
@@ -283,13 +291,36 @@ const answer = (
 const leadTurn = (ref: Reference, domain: DomainEvent) => {
   if (ref.navigator === null) return;
 
-  if (Predicate.isTagged(domain, "TurnEnded") && domain.turn.sessionId === ref.lead)
-    ref.unwatched.add(domain.turn.id);
+  if (Predicate.isTagged(domain, "TurnEnded")) {
+    const { id, sessionId, startedAt, endedAt } = domain.turn;
+
+    if (sessionId !== ref.lead || endedAt === null || ref.watched.has(id) || ref.unwatched.has(id))
+      return;
+
+    const reply = ref.leadReceipts.some(
+      (receipt) =>
+        receipt.sessionId === sessionId &&
+        (receipt.turnId === undefined ? receipt.at === startedAt : receipt.turnId === id)
+    );
+
+    ref.unwatched.set(id, { endedAt, reply });
+  }
 
   if (Predicate.isTagged(domain, "TurnStarted") && domain.turn.sessionId === ref.lead) {
     ref.unwatched.delete(domain.turn.id);
     ref.watched.delete(domain.turn.id);
   }
+};
+
+const recordLeadReceipt = (ref: Reference, event: Delivery) => {
+  if (ref.navigator === null || event.sessionId !== ref.lead || !ref.navigatorInputs.has(event.id))
+    return;
+  ref.leadReceipts.push(event);
+
+  // Only an exact receipt can correlate an end already folded.
+  const end = event.turnId === undefined ? undefined : ref.unwatched.get(event.turnId);
+
+  if (end !== undefined) end.reply = true;
 };
 
 const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
@@ -505,6 +536,8 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }
       },
       OperatorMessageSent: (e) => {
+        if (e.by === "navigator") ref.navigatorInputs.add(e.id);
+
         if (Predicate.isTagged(e.target, "Navigator")) {
           if (ref.navigator === null || (e.by !== "lead" && e.detectedQuestion === undefined))
             throw new Error(
@@ -525,7 +558,9 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       PeerMessage: () => {},
       NavigatorAttached: (e) => attachNavigator(ref, e.sessionId),
       NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason, e.finalWatch === true),
-      NavigatorWatched: (e) => watch(ref, e.navigatorSessionId, e.leadTurnIds),
+      NavigatorWatched: (e) => {
+        if (e.phase === undefined) watch(ref, e.navigatorSessionId, e.leadTurnIds);
+      },
       QuestionEscalated: (e) => {
         escalate(ref, e.attemptId, e.questionId);
         ref.navigatorSignal = true;
@@ -548,7 +583,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       AttemptInterrupted: () => {},
       AttemptStale: () => {},
       AttemptFresh: () => {},
-      WorkerInputDelivered: () => {},
+      WorkerInputDelivered: (e) => recordLeadReceipt(ref, e),
       AttemptRecoveryContinued: (e) => patch(ref, e, {}),
       LoopChecked: (e) => foldReferenceLoop(ref, e),
       LoopCheckStarted: (e) => foldReferenceLoop(ref, e),

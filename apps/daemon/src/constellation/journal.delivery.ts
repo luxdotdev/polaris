@@ -85,13 +85,13 @@ export const inputDelivered = (
     );
   }
 
+  const { id, sessionId, turnId } = input;
+  const receipt = { ...d.fields(), id, sessionId, at: d.ctx.now };
+
   d.emit(
-    ConstellationEvent.cases.WorkerInputDelivered.make({
-      ...d.fields(),
-      id: input.id,
-      sessionId: input.sessionId,
-      at: d.ctx.now,
-    })
+    ConstellationEvent.cases.WorkerInputDelivered.make(
+      turnId === undefined ? receipt : { ...receipt, turnId }
+    )
   );
 
   if (

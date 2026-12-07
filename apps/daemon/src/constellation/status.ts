@@ -410,7 +410,10 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     LogbookNoted: (x) => `${x.taskId}: note by ${x.author} · ${first(x.text)}.`,
     NavigatorAttached: () => null,
     NavigatorReleased: () => null,
-    NavigatorWatched: () => null,
+    NavigatorWatched: (e) =>
+      e.phase === "recovered"
+        ? `Navigator delivery ${e.constellationId}:${e.preparedRevision} was unconfirmed at restart. Read Lead session history for its original Turns.`
+        : null,
     QuestionEscalated: () => null,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
     LoopChecked: loopEventLine,

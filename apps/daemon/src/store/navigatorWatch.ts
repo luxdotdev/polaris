@@ -2,10 +2,29 @@
 import type { ConstellationEvent, SessionId, Turn, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
 
+type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
+
+export type WatchSteerPrefix = NonNullable<WatchedEvent["prefix"]>;
+
+interface SteerIntent {
+  readonly event: WatchedEvent;
+  readonly prefix: WatchSteerPrefix;
+  /** Exact folded ends, not a later Continue with the same Turn ID and timestamp. */
+  readonly turns: ReadonlyMap<TurnId, PendingLeadTurn>;
+}
+
+type RecoveredSteer = Pick<WatchSteerPrefix, "questionKeys" | "signalRevisions"> & {
+  readonly revision: number;
+  readonly turns: ReadonlyMap<TurnId, PendingLeadTurn>;
+};
+
 export interface NavigatorWatch {
+  readonly steer: SteerIntent | null;
+  readonly recoveredSteer: RecoveredSteer | null;
+  readonly refusedAfterSequence: number | null;
   /** Ended Lead Turns not covered yet, even after they leave the Session snapshot. */
   readonly pending: ReadonlyMap<TurnId, PendingLeadTurn>;
-  /** Delivery time of a Navigator message that started a Lead Turn (`replyKey`). */
+  /** Exact Lead Turns that took a Navigator input, or their start times on older receipts. */
   readonly replyInputs: ReadonlySet<string>;
   /** Typed user questions filed by the Lead, and Lead ends checked as apparent questions. */
   readonly filed: ReadonlySet<TurnId>;
@@ -27,7 +46,9 @@ interface PendingLeadTurn {
   readonly reply: boolean;
 }
 
-const replyKey = (sessionId: SessionId, at: string) => JSON.stringify([sessionId, at]);
+const replyStartKey = (sessionId: SessionId, at: string) => JSON.stringify([sessionId, at]);
+
+const replyTurnKey = (sessionId: SessionId, id: TurnId) => JSON.stringify([sessionId, "turn", id]);
 
 export const detectedQuestionKey = (turn: { readonly turnId: TurnId; readonly endedAt: string }) =>
   JSON.stringify([turn.turnId, turn.endedAt]);
@@ -73,7 +94,9 @@ export const foldEndedLeadTurn = (watch: NavigatorWatch, turn: Turn): NavigatorW
 
   if (endedAt === null || watch.watched.has(id) || watch.pending.has(id)) return watch;
 
-  const reply = watch.replyInputs.has(replyKey(turn.sessionId, turn.startedAt));
+  const reply =
+    watch.replyInputs.has(replyTurnKey(turn.sessionId, id)) ||
+    watch.replyInputs.has(replyStartKey(turn.sessionId, turn.startedAt));
 
   return { ...watch, pending: new Map(watch.pending).set(id, { endedAt, reply }) };
 };
@@ -92,11 +115,105 @@ export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): Navigat
 export const userQuestionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
-const covered = (
-  watch: NavigatorWatch,
-  event: Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>
-): NavigatorWatch | null => {
-  if (watch.final !== null) return null;
+const coveredTurns = (watch: NavigatorWatch, intent: SteerIntent, recovered: boolean) => {
+  const pending = new Map(watch.pending);
+  const watched = new Set(watch.watched);
+  const replies = new Map<TurnId, PendingLeadTurn>();
+
+  for (const [turnId, ended] of intent.turns) {
+    if (pending.get(turnId) !== ended) continue;
+
+    if (recovered && ended.reply) replies.set(turnId, ended);
+    else {
+      pending.delete(turnId);
+      watched.add(turnId);
+    }
+  }
+
+  return { pending, watched, replies };
+};
+
+const coverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch => {
+  const { pending, watched } = coveredTurns(watch, intent, false);
+  const { prefix } = intent;
+  const asked = new Map(watch.asked);
+  const signals = new Map(watch.signals);
+
+  for (const key of prefix.questionKeys) asked.delete(key);
+
+  for (const revision of prefix.signalRevisions) signals.delete(revision);
+
+  return {
+    ...watch,
+    steer: null,
+    pending,
+    watched,
+    asked,
+    signals,
+    revision: prefix.snapshotRevision,
+  };
+};
+
+const recoverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch => {
+  const { pending, watched, replies } = coveredTurns(watch, intent, true);
+  const { questionKeys, signalRevisions, snapshotRevision } = intent.prefix;
+  const wake = replies.size > 0 || questionKeys.length > 0 || signalRevisions.length > 0;
+
+  return {
+    ...watch,
+    steer: null,
+    pending,
+    watched,
+    revision: wake ? watch.revision : snapshotRevision,
+    recoveredSteer: wake
+      ? { revision: intent.event.revision, turns: replies, questionKeys, signalRevisions }
+      : null,
+  };
+};
+
+const prepareSteer = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch => {
+  const { prefix } = event;
+
+  if (watch.steer !== null || watch.final !== null || prefix === undefined) return watch;
+  const turns = new Map<TurnId, PendingLeadTurn>();
+
+  for (const { turnId, endedAt } of prefix.turnEnds) {
+    const ended = watch.pending.get(turnId);
+
+    if (ended?.endedAt === endedAt) turns.set(turnId, ended);
+  }
+
+  return {
+    ...watch,
+    steer: { event, prefix, turns },
+    refusedAfterSequence: null,
+    recoveredSteer: null,
+  };
+};
+
+const foldSteer = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch => {
+  if (event.phase === "prepared") return prepareSteer(watch, event);
+  const { steer } = watch;
+
+  if (
+    steer === null ||
+    steer.event.revision !== event.preparedRevision ||
+    steer.event.navigatorSessionId !== event.navigatorSessionId ||
+    steer.event.turnId !== event.turnId
+  )
+    return watch;
+
+  if (event.phase === "refused")
+    return { ...watch, steer: null, refusedAfterSequence: event.refusedAfterSequence ?? null };
+
+  return event.phase === "recovered" ? recoverSteer(watch, steer) : coverSteer(watch, steer);
+};
+
+const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | null => {
+  if (event.steered && (event.phase !== undefined || event.preparedRevision !== undefined))
+    return foldSteer(watch, event);
+
+  if (watch.final !== null) return event.steered ? watch : null;
   const seen = new Set(event.leadTurnIds);
 
   return {
@@ -106,10 +223,29 @@ const covered = (
     revision: event.revision,
     signals: new Map(),
     asked: new Map(),
+    recoveredSteer: null,
+    refusedAfterSequence: null,
   };
 };
 
 type OperatorMessage = Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>;
+
+const foldReplyInput = (
+  watch: NavigatorWatch,
+  { sessionId, at, turnId }: Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>
+): NavigatorWatch => {
+  const key = turnId === undefined ? replyStartKey(sessionId, at) : replyTurnKey(sessionId, turnId);
+  const ended = turnId === undefined ? undefined : watch.pending.get(turnId);
+
+  return {
+    ...watch,
+    replyInputs: new Set([...watch.replyInputs, key]),
+    pending:
+      ended === undefined || turnId === undefined
+        ? watch.pending
+        : new Map(watch.pending).set(turnId, { ...ended, reply: true }),
+  };
+};
 
 const foldActiveWatch = (
   watch: NavigatorWatch,
@@ -138,10 +274,7 @@ const foldActiveWatch = (
     event.sessionId === lead &&
     sent.get(event.id)?.by === "navigator"
   )
-    return {
-      ...watch,
-      replyInputs: new Set([...watch.replyInputs, replyKey(event.sessionId, event.at)]),
-    };
+    return foldReplyInput(watch, event);
 
   if (Predicate.isTagged(event, "OperatorMessageSent") && event.detectedQuestion !== undefined)
     return {
@@ -173,6 +306,9 @@ export const foldNavigatorWatch = (
     return {
       pending: new Map(),
       replyInputs: new Set(),
+      steer: null,
+      recoveredSteer: null,
+      refusedAfterSequence: null,
       filed: new Set(),
       detected: new Set(),
       watched: new Set(),

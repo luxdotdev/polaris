@@ -3,6 +3,9 @@ import { DomainEvent } from "../../../protocol/src/events.ts";
 import { ConstellationEvent, ResourceEvent } from "../../../protocol/src/constellation/events.ts";
 import { watchTriggered } from "../../../protocol/src/turnTrigger.ts";
 import {
+  finalWatchTrigger,
+  mapFinalWatchNotify,
+  mapFinalWatchTurn,
   mapFirstTurn,
   mapGraphEvent,
   mapLeadTurnEnd,
@@ -169,6 +172,8 @@ const attachFirstTurn = (
 ) => {
   for (const group of groups.values()) {
     if (!group.isGraph) continue;
+
+    if (group.navigator === turn.sessionId && host === group.owner) group.navigatorTurn = turn.id;
     const first = [...mapFirstTurn(group, turn, host), ...mapLeadTurnStart(group, turn, host)];
 
     if (first.length === 0) continue;
@@ -185,9 +190,47 @@ const attachLeadTurn = (
   host: string
 ) => {
   for (const group of groups.values()) {
+    if (
+      group.navigator === turn.sessionId &&
+      host === group.owner &&
+      group.navigatorTurn === turn.id
+    )
+      group.navigatorTurn = null;
     const ended = group.isGraph ? mapLeadTurnEnd(group, turn, host) : [];
 
     if (ended.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...ended]);
+  }
+};
+
+const attachFinalWatchTurn = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
+  turn: import("../../../protocol/src/domain.ts").Turn,
+  host: string,
+  started: boolean
+) => {
+  const trigger = finalWatchTrigger(turn);
+
+  if (trigger === null) return;
+  const group = groups.get(`graph:${trigger.constellationId}`);
+
+  if (group === undefined) throw new Error("A final Watch Turn requires a started Constellation");
+  const events = mapped.get(group) ?? [];
+
+  events.push(mapFinalWatchTurn(group, turn, host, started));
+  mapped.set(group, events);
+};
+
+const attachFinalWatchNotify = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
+  event: Extract<DomainEvent, { _tag: "SessionNotified" }>,
+  host: string
+) => {
+  for (const group of groups.values()) {
+    const notified = mapFinalWatchNotify(group, event, host);
+
+    if (notified !== null) mapped.set(group, [...(mapped.get(group) ?? []), notified]);
   }
 };
 
@@ -214,8 +257,12 @@ const mapBatchEvents = (
       mapped.set(group, items);
     } else if (DomainEvent.guards.TurnStarted(event)) {
       attachFirstTurn(mapped, groups, event.turn, batch.hostId);
+      attachFinalWatchTurn(mapped, groups, event.turn, batch.hostId, true);
     } else if (DomainEvent.guards.TurnEnded(event)) {
       attachLeadTurn(mapped, groups, event.turn, batch.hostId);
+      attachFinalWatchTurn(mapped, groups, event.turn, batch.hostId, false);
+    } else if (DomainEvent.guards.SessionNotified(event)) {
+      attachFinalWatchNotify(mapped, groups, event, batch.hostId);
     } else if (resourceEvent(event)) {
       attachResource(mapped, groups, event, batch.hostId);
     } else if (removedResourceEvent(event)) {

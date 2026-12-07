@@ -2,10 +2,17 @@
  * `notify`: an agent's notification for the user, as a `SessionNotified` event; and Polaris's
  * own when a Constellation needs the user (`automatic`, ENG-462), which an agent's repeat joins.
  */
-import { CommandId, DomainEvent, SessionNotification, type SessionId } from "@polaris/protocol";
-import { Data, Effect } from "effect";
+import {
+  CommandId,
+  DomainEvent,
+  finalWatchTriggered,
+  SessionNotification,
+  type SessionId,
+} from "@polaris/protocol";
+import { Data, Effect, Predicate } from "effect";
 import type { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import { workingTurn } from "../../store/model.ts";
 
 /** At most one notification per session in this long, so an agent can't flood the user. */
 export const NOTIFY_INTERVAL_MS = 30_000;
@@ -91,14 +98,26 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
     id: CommandId
   ) {
     if (yield* store.hasCommandReceipt(id)) return NotifyOutcome.AlreadySent();
-    const model = yield* store.model;
-    const record = model.sessions.get(sessionId);
-    const session = record?.session;
+    const record = (yield* store.model).sessions.get(sessionId);
 
-    if (record === undefined || session === undefined || session.state === "archived")
+    if (record === undefined || record.session.state === "archived")
       return NotifyOutcome.NotFound();
-
+    const turn = workingTurn(record);
     const at = now();
+
+    if (turn !== undefined && finalWatchTriggered(turn.trigger)) {
+      const finalId = CommandId.make(`navigator-final-notify:${turn.id}`);
+
+      const committed = yield* store.commit({
+        commandId: finalId,
+        decide: () => Effect.succeed([notifiedEvent(sessionId, finalId, input, at, null)]),
+      });
+
+      if (!Predicate.isTagged(committed, "Committed")) return NotifyOutcome.AlreadySent();
+      lastSent.set(sessionId, at);
+
+      return NotifyOutcome.Sent();
+    }
 
     if (within(at, lastAutomatic.get(sessionId)) || askedRecently(record.pending, at))
       return NotifyOutcome.Collapsed();

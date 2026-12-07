@@ -80,10 +80,15 @@ export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
     endedAt: turn.endedAt,
   };
 
+  const recovery =
+    turn.finalWatchInterrupted === undefined
+      ? fields
+      : { ...fields, finalWatchInterrupted: turn.finalWatchInterrupted };
+
   return new Turn(
     turn.commentIds === undefined
-      ? { ...fields, ...patch }
-      : { ...fields, commentIds: turn.commentIds, ...patch }
+      ? { ...recovery, ...patch }
+      : { ...recovery, commentIds: turn.commentIds, ...patch }
   );
 };
 

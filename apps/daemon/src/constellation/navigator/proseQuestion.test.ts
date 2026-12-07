@@ -8,6 +8,18 @@ test.each([
     true,
   ],
   ["bare numbered choices", "1. SQLite\n2. Postgres\n3. MySQL", true],
+  ["bold dash labels", "Decision needed:\n**1 —** Ship now\n**2 —** Wait for CI", true],
+  ["numbered choices under next steps", "Next steps:\n1. Roll out now\n2. Wait for CI", true],
+  [
+    "an explicit alternative under a Markdown next steps heading",
+    "## Next steps\n1. Keep SQLite\n2. Or move to Postgres",
+    true,
+  ],
+  [
+    "bold parenthesized labels with dashes under next steps",
+    "**Next steps:**\n- **(1)** — Merge today\n- **(2)** — Wait for review",
+    true,
+  ],
   ["parenthesized choices", "(1) Cut a patch\n\n(2) Wait for the next release", true],
   ["explicit option labels", "Option A: Merge today\nOption B: Wait for CI", true],
   [
@@ -50,6 +62,16 @@ test.each([
   [
     "a numbered checklist of planned work",
     "Next steps:\n1. Review the migration\n2. Run CI\n3. Update the PR",
+    false,
+  ],
+  [
+    "next steps with a wait that is part of the plan",
+    "Next steps:\n1. Start the build now\n2. Wait for it to finish\n3. Update the PR",
+    false,
+  ],
+  [
+    "dash-labelled progress under a heading",
+    "## Progress\n- **(1)** — Importer and parser\n- **(2)** — Release notes",
     false,
   ],
   ["one numbered item", "1. Postgres", false],

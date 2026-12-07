@@ -19,6 +19,8 @@ import {
 import { Clock, Effect, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { A, AT, C, CID, WS, report, task } from "../../engine/constellation.testing.ts";
+import { recoverSession } from "../../engine/recovery.constellation.ts";
+import { notifier } from "../../mcp/sessions/notify.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { navigatorLeadId } from "../navigator/index.ts";
@@ -144,8 +146,10 @@ test("routine Lead Turns stay queued until the ceiling measured from the first T
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
       const attached = (yield* record).watch!.revision;
+      expect(yield* delivery.pendingTimers).toBe(0);
       const first = yield* leadEnds("I planned three Tasks.");
       yield* delivery.flush();
+      expect(yield* delivery.pendingTimers).toBe(1);
       yield* TestClock.adjust(60_000);
       expect(watchTurns(w)).toHaveLength(0);
       const second = yield* leadTurn("The database decision is still open.");
@@ -284,15 +288,7 @@ test("completion releases authority and delivers exactly one final Watch Turn", 
       const final = yield* leadEnds("Nothing left to do.");
       yield* delivery.flush();
 
-      for (const action of [
-        SetConstellationStateAction.cases.Resume.make({}),
-        SetConstellationStateAction.cases.Complete.make({}),
-      ])
-        yield* (yield* Constellations).command(
-          user,
-          commandId(),
-          C.SetState.make({ constellationId: CID, action })
-        );
+      yield* complete;
       expect((yield* record).graph.navigatorSessionId).toBeNull();
       yield* delivery.flush();
       expect(watchTurns(w).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [final] }]);
@@ -390,8 +386,8 @@ test("a later message cannot debounce a wake already due while the Navigator is 
   );
 });
 
-test("a refused steer leaves the final wake due for the next Navigator boundary", async () => {
-  const w = world(":memory:", { refuseSteer: (id) => id === NAV });
+test("a steerable Navigator gets a standalone final Watch Turn at its next boundary", async () => {
+  const w = world();
   await w.run(
     Effect.gen(function* () {
       yield* navigated;
@@ -408,6 +404,7 @@ test("a refused steer leaves the final wake due for the next Navigator boundary"
       yield* delivery.flush();
       expect(watchTurns(w).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [ended] }]);
       expect(watchTurns(w)[0]!.prompt).toContain("Final Lead message.");
+      expect(w.steers).toEqual([]);
     })
   );
 });
@@ -446,17 +443,7 @@ test("a final wake with no routine Turns survives restarting before delivery", a
     await world(file).run(
       Effect.gen(function* () {
         yield* navigated;
-        const graphs = yield* Constellations;
-
-        for (const action of [
-          SetConstellationStateAction.cases.Resume.make({}),
-          SetConstellationStateAction.cases.Complete.make({}),
-        ])
-          yield* graphs.command(
-            user,
-            commandId(),
-            C.SetState.make({ constellationId: CID, action })
-          );
+        yield* complete;
         expect((yield* record).graph.navigatorSessionId).toBeNull();
         restartAt = yield* Clock.currentTimeMillis;
       })
@@ -479,6 +466,69 @@ test("a final wake with no routine Turns survives restarting before delivery", a
     removeTempDir(dir);
   }
 });
+
+test.each([false, true])(
+  "the same final Watch Turn resumes after reopening SQLite (already notified: %s)",
+  async (alreadyNotified) => {
+    const dir = newTempDir("final-watch-interrupted-");
+    const file = join(dir, "state.sqlite");
+    const input = { title: "Build complete", body: "The work is done." };
+
+    try {
+      const before = world(file);
+
+      const original = await before.run(
+        Effect.gen(function* () {
+          yield* navigated;
+          yield* (yield* ConstellationDelivery).start();
+          yield* leadEnds("The work is done.");
+          yield* complete;
+          yield* (yield* ConstellationDelivery).flush();
+          const final = watchTurns(before)[0]!;
+
+          if (alreadyNotified) yield* notifier(yield* EventStore).notify(NAV, input, commandId());
+
+          return final.id;
+        })
+      );
+
+      const after = world(file);
+      await after.run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.now());
+          const store = yield* EventStore;
+          yield* recoverSession({ store }, NAV, "restart", yield* clock);
+          const delivery = yield* ConstellationDelivery;
+          yield* delivery.start();
+          yield* delivery.flush();
+          expect(watchTurns(after).map((turn) => turn.id)).toEqual([original]);
+          expect(after.prompts.at(-1)).toContain("Call notify exactly once");
+
+          const notices = notifier(store);
+          yield* notices.notify(NAV, input, commandId());
+          yield* notices.notify(NAV, input, commandId());
+          yield* finish(NAV, "completed", yield* clock);
+          yield* delivery.flush();
+          const { sequence } = yield* store.model;
+
+          const events = yield* store.readEvents({
+            after: 0,
+            upTo: sequence,
+            sessionId: NAV,
+            eventTypes: ["SessionNotified"],
+          });
+
+          expect(events.map((e) => e.event)).toMatchObject([
+            { notification: { title: input.title, body: input.body } },
+          ]);
+          expect(watchTurns(after)).toHaveLength(1);
+        })
+      );
+    } finally {
+      removeTempDir(dir);
+    }
+  }
+);
 
 test("an unfiled prose question wakes the Navigator and tells the Lead to re-ask", async () => {
   const w = world();
