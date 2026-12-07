@@ -137,6 +137,7 @@ const make = Effect.gen(function* () {
         turnId: turn.id,
         prompt: turn.prompt,
         attachments: turn.attachments,
+        fresh: true,
       });
     }).pipe(
       // A crash while starting must not leave the session Starting: it Fails, saying why.

@@ -77,6 +77,9 @@ Constellation it leads, works for or navigates, so a Constellation's Share cover
 later. With a Navigator attached (ADR 0124) the Share goes through it: the Teammate reaches the
 Navigator's session with the Lead and Workers under it, and a Share of that Lead's session alone is
 refused (`navigated`), as a Worker's is (`worker`).
+Publishing or renewing a Share that would cover an Agent Session with private Shared Memory is
+refused (`private-context`), and a live Constellation Share cannot expand to cover one later.
+See the [Shared Memory contract](../sharedMemory/README.md#owner-approval-and-session-privacy).
 Everything off the allowlist is the owner's: Share management, archiving, terminals, file
 reads and writes, every Host-wide call.
 

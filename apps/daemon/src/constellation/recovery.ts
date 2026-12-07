@@ -100,7 +100,8 @@ export const recoverAttempt = Effect.fn("Constellation.recoverAttempt")(function
     if (turn !== undefined)
       yield* effects.runTurn(
         turn,
-        note === null ? RECOVERY_PROMPT : `${RECOVERY_PROMPT}\n\n${note}`
+        note === null ? RECOVERY_PROMPT : `${RECOVERY_PROMPT}\n\n${note}`,
+        "continue"
       );
   }
 });

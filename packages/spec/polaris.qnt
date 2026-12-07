@@ -2005,6 +2005,84 @@ module fork_permission_mode {
     .expect(not(s.rejected) and s.childMode == "auto")
 }
 
+// Content-free durable metadata, serialized with Share publication and Fork creation (ENG-1278).
+module shared_memory_privacy {
+  type State = {
+    fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
+    enabled: bool, childExists: bool, childContextContainsLesson: bool, refused: bool
+  }
+  var s: State
+  def safety = s.fenced.intersect(s.shared) == Set()
+    and s.fenced.intersect(s.published) == Set()
+    and s.opened.subseteq(s.fenced)
+    and (not(s.childContextContainsLesson) or s.fenced.contains(1))
+
+  action init = s' = {
+    fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
+    childExists: false, childContextContainsLesson: false, refused: false
+  }
+
+  action expose(id: int, nonempty: bool): bool =
+    if (not(s.enabled) or s.previouslyShared.contains(id) or (id == 1 and not(s.childExists)))
+      s' = { ...s, refused: true }
+    else if (not(nonempty)) s' = { ...s, refused: false }
+    else s' = { ...s, fenced: s.fenced.union(Set(id)), opened: s.opened.union(Set(id)), refused: false }
+
+  // `targets` is the effective session coverage at commit, including graph expansion.
+  action share(targets: Set[int]): bool =
+    if (s.fenced.intersect(targets) != Set() or (targets.contains(1) and not(s.childExists)))
+      s' = { ...s, refused: true }
+    else s' = { ...s, shared: s.shared.union(targets), published: s.published.union(targets),
+      previouslyShared: s.previouslyShared.union(targets), refused: false }
+
+  // An expired publication can be revived by the Host clock; membership expands the publication itself.
+  action expire = s' = { ...s, shared: Set() }
+  action expand(id: int): bool =
+    if (s.fenced.contains(id)) s' = { ...s, refused: true }
+    else s' = { ...s, published: s.published.union(Set(id)),
+      previouslyShared: s.previouslyShared.union(Set(id)), refused: false }
+  action rollbackClock = s' = { ...s, shared: s.published }
+  action revoke(id: int): bool = s' = { ...s, shared: s.shared.exclude(Set(id)),
+    published: s.published.exclude(Set(id)) }
+  action fork = all {
+    not(s.childExists),
+    s' = { ...s, childExists: true, childContextContainsLesson: s.fenced.contains(0),
+      fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
+  }
+  action transfer =
+    if (s.fenced.contains(0) and s.previouslyShared.contains(1))
+      s' = { ...s, refused: true }
+    else s' = { ...s, childExists: true, refused: false,
+      childContextContainsLesson: s.childContextContainsLesson or s.fenced.contains(0),
+      fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
+  action handover = transfer
+  action watch(hasLeadTurns: bool): bool = if (hasLeadTurns) transfer else s' = s
+  action disable = s' = { ...s, enabled: false }
+  action restart = s' = { ...s, opened: Set() }
+
+  run emptyDoesNotFenceTest = init.then(expose(0, false)).then(share(Set(0)))
+    .expect(not(s.refused) and s.fenced == Set() and safety)
+  run shareWinsExposureTest = init.then(share(Set(0))).then(revoke(0)).then(expose(0, true))
+    .expect(s.refused and s.opened == Set() and safety)
+  run exposureWinsExpansionTest = init.then(expose(0, true)).then(fork).then(disable).then(restart)
+    .then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run expiryAloneCannotAuthorizeExpansionTest = init.then(share(Set(2))).then(expire)
+    .then(expose(0, true)).then(expand(0)).then(rollbackClock)
+    .expect(s.refused and s.shared == Set(2) and safety)
+  run privateHandoverFencesSuccessorTest = init.then(expose(0, true)).then(handover).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run handoverCannotReusePreviouslySharedSuccessorTest = init.then(fork).then(share(Set(1))).then(revoke(1))
+    .then(expose(0, true)).then(handover)
+    .expect(s.refused and not(s.childContextContainsLesson) and safety)
+  run watchCopyFencesNavigatorTest = init.then(expose(0, true)).then(watch(true)).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run watchWithoutLeadTurnsDoesNotFenceTest = init.then(fork).then(expose(0, true)).then(watch(false))
+    .then(share(Set(1))).expect(not(s.refused) and s.fenced == Set(0) and safety)
+  run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
+    .expect(not(s.refused) and not(s.childContextContainsLesson) and safety)
+}
+
 // An argv-mode Harness keeps its process mode for the current Turn.
 module argv_permission_mode {
   type State = {

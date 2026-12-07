@@ -6,7 +6,6 @@ import { McpCallMeta } from "../../mcp/tools/shared.ts";
 import { z } from "zod";
 import type { ConstellationAttachment } from "../constellation/attachment.ts";
 import { closedResult, missingToolFinding } from "../../mcp/revocation.ts";
-import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 
 /** The SDK supplies cancellation in its handler context. */
 const HandlerContext = Schema.Struct({
@@ -24,12 +23,7 @@ export const callClaudeTool = (
 
 export const claudeConstellationOptions = (
   attachments: ReadonlyArray<ConstellationAttachment>
-): Partial<Options> => ({
-  systemPrompt: {
-    type: "preset",
-    preset: "claude_code",
-    append: polarisInstructions({ constellations: attachments }),
-  },
+): Pick<Options, "allowedTools" | "mcpServers"> => ({
   // Plan mode ignores the wildcard rule; only a tool's exact name lets it run unasked there.
   allowedTools: attachments.flatMap((attachment, index) => {
     const server = `mcp__polaris${index === 0 ? "" : `_${index}`}`;
