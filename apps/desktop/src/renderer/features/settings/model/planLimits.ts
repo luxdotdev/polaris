@@ -1,5 +1,5 @@
 /**
- * Plan Limits for Settings → Usage (DESIGN.md, Settings): one row per Harness
+ * Plan Limits for Settings → Usage (DESIGN.md, Settings): one row per provider and account
  * with its plan, freshness, and each window as a 40-cell meter of what's left,
  * emptying as it's used. Near a limit the words change, never the colour.
  */
@@ -40,8 +40,16 @@ export interface LimitWindow {
 }
 
 export interface LimitRow {
-  readonly harness: string;
+  /** The provider and account: one row each. */
+  readonly key: string;
+  readonly provider: string;
+  /** The tile and meter hue: the Harness, or `neutral` for a provider without one. */
+  readonly hue: string;
   readonly name: string;
+  /** "on Mac Studio" when the provider has rows for other accounts; null otherwise. */
+  readonly hosts: string | null;
+  /** "from CodexBar", "from Claude Code": where the readings came from, shown last. */
+  readonly source: string;
   /** "Max · live" while a session runs, else "Pro · as of 40m ago" / "as of 13:01". */
   readonly caption: string;
   /** "live", "as of 40m ago": the caption's freshness alone. */
@@ -137,6 +145,16 @@ const limitWindow = (limit: Limit, now: number, hasFiveHour: boolean): LimitWind
   };
 };
 
+/** One Host's Plan Limits, with the name the page shows for it. */
+export interface HostLimits {
+  readonly key: string;
+  readonly label: string;
+  readonly limits: ReadonlyArray<Limit>;
+}
+
+/** Parsed, not compared as text: `…:00Z` sorts after `…:00.500Z` as a string. */
+const newer = (a: Limit, b: Limit) => Date.parse(a.observedAt) > Date.parse(b.observedAt);
+
 /** Keeps the newest reading per (`provider`, `account`, `kind`, `scope`): each Host may report the same plan. */
 export const latestLimits = (limits: ReadonlyArray<Limit>): ReadonlyArray<Limit> => {
   const newest = new Map<string, Limit>();
@@ -145,45 +163,111 @@ export const latestLimits = (limits: ReadonlyArray<Limit>): ReadonlyArray<Limit>
     const key = planLimitKey(l);
     const seen = newest.get(key);
 
-    if (seen === undefined || seen.observedAt < l.observedAt) newest.set(key, l);
+    if (seen === undefined || newer(l, seen)) newest.set(key, l);
   }
 
   return [...newest.values()];
 };
 
-/** `running`: Harnesses with a session running now; only their fresh values read "live". */
+const rowKey = (l: Pick<Limit, "provider" | "account">) => JSON.stringify([l.provider, l.account]);
+
+/** "Openrouter", "Z Ai": a provider without a Harness, named from its id. */
+const titleCase = (id: string) =>
+  id
+    .split(/[-_\s]+/)
+    .filter((w) => w !== "")
+    .map(capitalize)
+    .join(" ");
+
+export const providerName = (provider: string, harness: string | null): string =>
+  harnessEntry(harness ?? provider)?.name ?? titleCase(provider);
+
+const sourceName = (l: Limit) =>
+  l.source === "codexbar" ? "CodexBar" : providerName(l.harness ?? l.provider, l.harness);
+
+const sourceCaption = (list: ReadonlyArray<Limit>) =>
+  `from ${[...new Set(list.map(sourceName))].join(" and ")}`;
+
+/** Names of the Hosts reporting each provider and account, in the order given. */
+const hostsByRow = (hosts: ReadonlyArray<HostLimits>) => {
+  const names = new Map<string, Array<string>>();
+
+  for (const host of hosts) {
+    for (const l of host.limits) {
+      const seen = names.get(rowKey(l)) ?? [];
+
+      if (!seen.includes(host.label)) names.set(rowKey(l), [...seen, host.label]);
+    }
+  }
+
+  return names;
+};
+
+/** Providers with a row, counted once however many accounts they have. */
+export const providerCount = (rows: ReadonlyArray<LimitRow>): number =>
+  new Set(rows.map((r) => r.provider)).size;
+
+/** Past this many providers the rows scroll inside the card instead of growing the page. */
+export const VISIBLE_PROVIDERS = 4;
+
+const hasFiveHourFor = (list: ReadonlyArray<Limit>, l: Limit) =>
+  list.some((w) => planLimitKey(w) === planLimitKey({ ...l, kind: "five-hour", scope: null }));
+
+const row = (
+  list: ReadonlyArray<Limit>,
+  now: number,
+  running: ReadonlySet<string>
+): Omit<LimitRow, "hosts"> => {
+  const [first] = list;
+
+  if (first === undefined) throw new Error("a row has at least one reading");
+  const sorted = [...list].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
+  const newest = list.reduce((a, b) => (newer(b, a) ? b : a));
+  const plan = [...list].sort((a, b) => (newer(a, b) ? -1 : 1)).find((l) => l.plan !== null);
+  const harness = first.harness;
+
+  const fresh = limitAge(
+    Date.parse(newest.observedAt),
+    now,
+    harness !== null && running.has(harness)
+  );
+
+  return {
+    key: rowKey(first),
+    provider: first.provider,
+    hue: harness ?? "neutral",
+    name: providerName(first.provider, harness),
+    source: sourceCaption(sorted),
+    caption: plan?.plan == null ? capitalize(fresh) : `${capitalize(plan.plan)} · ${fresh}`,
+    fresh,
+    windows: sorted.map((l) => limitWindow(l, now, hasFiveHourFor(list, l))),
+  };
+};
+
+/**
+ * One row per provider and account. The same account merges across Hosts, newest reading
+ * per window; a provider with several accounts labels each row with the Hosts reporting it.
+ * `running`: Harnesses with a session running now; only their fresh values read "live".
+ */
 export const limitRows = (
-  limits: ReadonlyArray<Limit>,
+  hosts: ReadonlyArray<HostLimits>,
   now: number,
   running: ReadonlySet<string>
 ): ReadonlyArray<LimitRow> => {
-  const byHarness = new Map<string, Array<Limit>>();
+  const groups = new Map<string, Array<Limit>>();
 
-  for (const l of latestLimits(limits)) {
-    const group = l.harness ?? l.provider;
-    byHarness.set(group, [...(byHarness.get(group) ?? []), l]);
+  for (const l of latestLimits(hosts.flatMap((h) => h.limits))) {
+    groups.set(rowKey(l), [...(groups.get(rowKey(l)) ?? []), l]);
   }
 
-  return [...byHarness.entries()].map(([harness, list]) => {
-    const sorted = [...list].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
-    const observed = list.reduce((a, b) => (a > b.observedAt ? a : b.observedAt), "");
-    const plan = list.find((l) => l.plan !== null)?.plan ?? null;
-    const fresh = limitAge(Date.parse(observed), now, running.has(harness));
+  const reporting = hostsByRow(hosts);
+  const rows = [...groups.values()].map((list) => row(list, now, running));
+  const accounts = (provider: string) => rows.filter((r) => r.provider === provider).length;
 
-    return {
-      harness,
-      name: harnessEntry(harness)?.name ?? harness,
-      caption: plan === null ? capitalize(fresh) : `${capitalize(plan)} · ${fresh}`,
-      fresh,
-      windows: sorted.map((l) =>
-        limitWindow(
-          l,
-          now,
-          list.some(
-            (w) => planLimitKey(w) === planLimitKey({ ...l, kind: "five-hour", scope: null })
-          )
-        )
-      ),
-    };
-  });
+  return rows
+    .map((r) => ({
+      ...r,
+      hosts: accounts(r.provider) > 1 ? `on ${(reporting.get(r.key) ?? []).join(", ")}` : null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.hosts ?? "").localeCompare(b.hosts ?? ""));
 };

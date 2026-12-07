@@ -4,7 +4,7 @@ import { shareConsequences } from "./share.ts";
 
 describe("what a Contributor's Turns run on", () => {
   test("a personal plan warns with its name, a company plan doesn't, and no plan warns as unknown", () => {
-    const max = harnessLogin([{ harness: "claude", plan: "max" }], "claude");
+    const max = harnessLogin([{ harness: "claude", plan: "max", source: "harness" }], "claude");
 
     expect(loginWarning("contributor", max, "claude")).toBe(
       "This session runs on a personal Claude login (Max). Its terms may not let someone else send turns on it. A commenter share avoids this."
@@ -12,7 +12,7 @@ describe("what a Contributor's Turns run on", () => {
     expect(
       loginWarning(
         "contributor",
-        harnessLogin([{ harness: "claude", plan: "enterprise" }], "claude"),
+        harnessLogin([{ harness: "claude", plan: "enterprise", source: "harness" }], "claude"),
         "claude"
       )
     ).toBeNull();
@@ -20,6 +20,18 @@ describe("what a Contributor's Turns run on", () => {
       "Polaris can't tell which Claude login"
     );
     expect(loginWarning("commenter", max, "claude")).toBeNull();
+  });
+
+  test("a CodexBar Team row never hides the warning for the Harness login", () => {
+    const team = { harness: "claude", plan: "team", source: "codexbar" } as const;
+    const max = { harness: "claude", plan: "max", source: "harness" } as const;
+
+    expect(loginWarning("contributor", harnessLogin([team, max], "claude"), "claude")).toContain(
+      "personal Claude login (Max)"
+    );
+    expect(loginWarning("contributor", harnessLogin([team], "claude"), "claude")).toContain(
+      "Polaris can't tell which Claude login"
+    );
   });
 
   test("the sheet names the session's own Harness login", () => {

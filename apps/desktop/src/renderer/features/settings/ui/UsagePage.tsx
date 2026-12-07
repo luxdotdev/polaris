@@ -1,18 +1,36 @@
 /**
- * Settings → Usage (DESIGN.md, SR-05): Plan limits and Tokens over 7 / 30 / 90 days as in 0.5.0
+ * Settings → Usage (DESIGN.md, SR-05): Plan limits (every provider, per account; the CodexBar
+ * switch on Hosts where it is found) and Tokens over 7 / 30 / 90 days as in 0.5.0
  * (`UsageTokens.tsx`), then By host (`UsageByHost.tsx`) and By constellation
  * (`UsageByConstellation.tsx`). With two Hosts or more, the scope pill narrows it all to one Host.
  */
-import { cn, Dither, hueVar, InstrumentCard, SettingsPage, Tile } from "@polaris/ui";
+import {
+  cn,
+  Dither,
+  hueVar,
+  InstrumentCard,
+  SettingsCard,
+  SettingsPage,
+  SettingsToggleRow,
+  SettingsWell,
+  Tile,
+} from "@polaris/ui";
 import { useMemo, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
 import { useRunningHarnesses } from "../../harness/index.ts";
-import { byHost, chosenHost, scopeOf } from "../model/byHost.ts";
-import { type LimitRow, type LimitWindow, limitRows, METER_CELLS } from "../model/planLimits.ts";
+import { byHost, chosenHost, type CodexBarSwitch, scopeOf } from "../model/byHost.ts";
+import {
+  type LimitRow,
+  type LimitWindow,
+  limitRows,
+  METER_CELLS,
+  providerCount,
+  VISIBLE_PROVIDERS,
+} from "../model/planLimits.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { pricedEstimate, type RangeDays, usageSummary } from "../model/usage.ts";
 import { UsageByConstellation } from "./UsageByConstellation.tsx";
-import { HostFilter, UsageByHost } from "./UsageByHost.tsx";
+import { HostFilter, UsageByHost, useHostLabels } from "./UsageByHost.tsx";
 import { CARD_CAPTION, TokensCard } from "./UsageTokens.tsx";
 import { useUsage } from "./useUsage.ts";
 
@@ -23,8 +41,8 @@ const PITCH = CELL + 1;
 
 const METER_WIDTH = METER_CELLS * PITCH - 1;
 
-const cellFill = (harness: string, i: number, filled: number) =>
-  i < filled ? hueVar(harness) : "light-dark(#0000000f, #ffffff12)";
+const cellFill = (hue: string, i: number, filled: number) =>
+  i < filled ? hueVar(hue) : "light-dark(#0000000f, #ffffff12)";
 
 /**
  * What's left as discrete cells: filled in the Harness hue, empty as faint
@@ -33,11 +51,11 @@ const cellFill = (harness: string, i: number, filled: number) =>
  * taller each way: where the fill would end if used evenly. Never a signal colour.
  */
 const Meter = ({
-  harness,
+  hue,
   filled,
   pace,
 }: {
-  readonly harness: string;
+  readonly hue: string;
   readonly filled: number;
   readonly pace: number | null;
 }) => (
@@ -67,14 +85,14 @@ const Meter = ({
           y={1}
           width={CELL}
           height={10}
-          style={{ fill: cellFill(harness, i, filled) }}
+          style={{ fill: cellFill(hue, i, filled) }}
         />
       )
     )}
   </svg>
 );
 
-const WindowCell = ({ harness, win }: { readonly harness: string; readonly win: LimitWindow }) => (
+const WindowCell = ({ hue, win }: { readonly hue: string; readonly win: LimitWindow }) => (
   <div
     className="flex min-w-0 flex-col gap-1.5"
     style={{ flex: `1 0 ${METER_WIDTH}px` }}
@@ -84,7 +102,7 @@ const WindowCell = ({ harness, win }: { readonly harness: string; readonly win: 
       <span className="text-caption text-text-subtle truncate">{win.label}</span>
       <span className="text-caption text-text-default tabular shrink-0">{win.left ?? ""}</span>
     </div>
-    <Meter harness={harness} filled={win.filledCells} pace={win.pace?.cell ?? null} />
+    <Meter hue={hue} filled={win.filledCells} pace={win.pace?.cell ?? null} />
     <span className="text-caption text-text-subtle flex flex-col">
       <span>{win.note}</span>
       {win.pace === null ? null : <span data-testid="plan-forecast">{win.pace.words}</span>}
@@ -93,9 +111,9 @@ const WindowCell = ({ harness, win }: { readonly harness: string; readonly win: 
   </div>
 );
 
-const HarnessTile = ({ harness, size }: { readonly harness: string; readonly size: 28 | 40 }) => (
-  <Tile hue={harness} size={size}>
-    <Dither hue={harness} size={size === 40 ? 20 : 12} />
+const ProviderTile = ({ hue }: { readonly hue: string }) => (
+  <Tile hue={hue} size={28}>
+    <Dither hue={hue} size={12} />
   </Tile>
 );
 
@@ -107,17 +125,27 @@ const LimitRowView = ({ row }: { readonly row: LimitRow }) => (
     )}
   >
     <div className="flex w-[184px] shrink-0 items-center gap-2.5">
-      <HarnessTile harness={row.harness} size={28} />
+      <ProviderTile hue={row.hue} />
       <span className="flex min-w-0 flex-col">
         <span className="text-label text-text-default truncate">{row.name}</span>
         <span className="text-caption text-text-subtle truncate">{row.caption}</span>
+        {row.hosts === null ? null : (
+          <span className="text-caption text-text-subtle truncate" data-testid="plan-hosts">
+            {row.hosts}
+          </span>
+        )}
       </span>
     </div>
-    {/* Windows wrap to another line rather than clip: two fit beside the label, a third goes under. */}
-    <div className="gap-x-section flex min-w-0 flex-1 flex-wrap gap-y-3">
-      {row.windows.map((win) => (
-        <WindowCell key={win.key} harness={row.harness} win={win} />
-      ))}
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      {/* Windows wrap to another line rather than clip: two fit beside the label, a third goes under. */}
+      <div className="gap-x-section flex min-w-0 flex-wrap gap-y-3">
+        {row.windows.map((win) => (
+          <WindowCell key={win.key} hue={row.hue} win={win} />
+        ))}
+      </div>
+      <span className="text-caption text-text-subtle" data-testid="plan-source">
+        {row.source}
+      </span>
     </div>
   </div>
 );
@@ -134,7 +162,9 @@ const PlanLimits = ({
   readonly harnesses: ReadonlyArray<string>;
 }) => {
   const quietOpenCode =
-    harnesses.includes("opencode") && !rows.some((r) => r.harness === "opencode");
+    harnesses.includes("opencode") && !rows.some((r) => r.provider === "opencode");
+
+  const scrolls = providerCount(rows) > VISIBLE_PROVIDERS;
 
   if (rows.length === 0) {
     return (
@@ -153,17 +183,56 @@ const PlanLimits = ({
         control: <span className={CARD_CAPTION}>What's left in each window, counting down</span>,
       }}
       wells={[
-        <div key="rows" className="divide-hairline flex flex-col divide-y">
+        <div
+          key="rows"
+          className={cn(
+            "divide-hairline flex flex-col divide-y",
+            scrolls && "max-h-[520px] overflow-y-auto overscroll-contain"
+          )}
+          data-testid="plan-limit-rows"
+          data-scrolls={scrolls}
+          role={scrolls ? "region" : undefined}
+          aria-label={scrolls ? "Plan limits by provider" : undefined}
+        >
           {rows.map((row) => (
-            <LimitRowView key={row.harness} row={row} />
+            <LimitRowView key={row.key} row={row} />
           ))}
         </div>,
       ]}
       footer={{
-        status: rows.map((row) => `${row.name} ${row.fresh}`).join(" · "),
+        status: [...new Set(rows.map((row) => `${row.name} ${row.fresh}`))].join(" · "),
         action: quietOpenCode ? <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> : undefined,
       }}
     />
+  );
+};
+
+/** On unless the user turned it off; the Host keeps no value until then (ADR 0128). */
+const CodexBarCard = ({
+  switches,
+  onChange,
+}: {
+  readonly switches: ReadonlyArray<CodexBarSwitch>;
+  readonly onChange: (hostKey: string, enabled: boolean) => void;
+}) => {
+  const labelOf = useHostLabels();
+
+  if (switches.length === 0) return null;
+
+  return (
+    <SettingsCard title="CodexBar" data-testid="usage-codexbar">
+      <SettingsWell>
+        {switches.map((s) => (
+          <SettingsToggleRow
+            key={s.key}
+            title="Read limits from CodexBar"
+            caption={`Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`}
+            checked={s.checked}
+            onCheckedChange={(on) => onChange(s.key, on)}
+          />
+        ))}
+      </SettingsWell>
+    </SettingsCard>
   );
 };
 
@@ -185,6 +254,9 @@ export const UsagePage = () => {
   const scope = chosen === null ? data : scopeOf(data.hosts, chosen);
   const summary = usageSummary({ buckets: scope.buckets, days, now, estimate: pricedEstimate });
   const several = data.hosts.length > 1;
+  const labelOf = useHostLabels();
+
+  const limitHosts = scope.limitHosts.map((h) => ({ ...h, label: labelOf(h.key).label }));
 
   const hostRows = useMemo(
     () => (several ? byHost({ hosts: data.hosts, days, now, estimate: pricedEstimate }) : []),
@@ -208,7 +280,11 @@ export const UsagePage = () => {
         <p className="text-caption text-text-subtle">No connected host reports usage yet.</p>
       ) : (
         <>
-          <PlanLimits rows={limitRows(scope.limits, now, running)} harnesses={summary.harnesses} />
+          <PlanLimits rows={limitRows(limitHosts, now, running)} harnesses={summary.harnesses} />
+          <CodexBarCard
+            switches={data.codexbar.filter((s) => chosen === null || s.key === chosen)}
+            onChange={data.setCodexbar}
+          />
           <TokensCard
             summary={summary}
             now={now}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { byHost, type HostUsage, scopeOf } from "./byHost.ts";
+import { byHost, codexBarSwitches, type HostUsage, scopeOf } from "./byHost.ts";
 import { type Limit, limitRows } from "./planLimits.ts";
 import { type Bucket, pricedEstimate, usageSummary } from "./usage.ts";
 
@@ -39,6 +39,7 @@ const HOSTS: ReadonlyArray<HostUsage> = [
     buckets: [bucket("2026-09-29T12:00:00Z", 4_000, 2), bucket("2026-09-30T09:00:00Z", 1_000, 1)],
     limits: [limit(10, "2026-09-30T14:00:00Z")],
     indexing: false,
+    codexbarFound: false,
   },
   {
     key: "vm",
@@ -46,6 +47,7 @@ const HOSTS: ReadonlyArray<HostUsage> = [
     buckets: [bucket("2026-09-30T10:00:00Z", 2_000, 0.5), bucket("2026-07-01T10:00:00Z", 9_000, 9)],
     limits: [limit(20, "2026-09-30T14:20:00Z")],
     indexing: true,
+    codexbarFound: false,
   },
 ];
 
@@ -53,7 +55,11 @@ const tokensOf = (key: string | null) =>
   usageSummary({ buckets: scopeOf(HOSTS, key).buckets, days: 7, now: NOW }).tokens;
 
 const leftOf = (key: string | null) =>
-  limitRows(scopeOf(HOSTS, key).limits, NOW, new Set())[0]?.windows[0]?.left;
+  limitRows(
+    scopeOf(HOSTS, key).limitHosts.map((h) => ({ ...h, label: h.key })),
+    NOW,
+    new Set()
+  )[0]?.windows[0]?.left;
 
 describe("scopeOf", () => {
   test("one Host narrows the totals, the Plan Limits and indexing to that Host", () => {
@@ -88,5 +94,20 @@ describe("byHost", () => {
     ]);
     expect(rows.reduce((n, r) => n + r.tokens, 0)).toBe(all.tokens);
     expect(rows.reduce((n, r) => n + r.cost.usd, 0)).toBe(all.cost.usd);
+  });
+});
+
+describe("the CodexBar switch", () => {
+  const found = HOSTS.map((h) => ({ ...h, codexbarFound: h.key === "mac" }));
+
+  test("shows only on Hosts where CodexBar is found", () => {
+    expect(codexBarSwitches(found, {}).map((s) => s.key)).toEqual(["mac"]);
+  });
+
+  test("reads on while unset, and off only once the setting is false", () => {
+    expect(codexBarSwitches(found, {})[0]?.checked).toBe(true);
+    expect(codexBarSwitches(found, { mac: null })[0]?.checked).toBe(true);
+    expect(codexBarSwitches(found, { mac: false })[0]?.checked).toBe(false);
+    expect(codexBarSwitches(found, { mac: true })[0]?.checked).toBe(true);
   });
 });

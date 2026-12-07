@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { HostView, UsageQueryView } from "../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
@@ -9,16 +9,21 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
-import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import type { Limit } from "../model/planLimits.ts";
 import { UsagePage } from "./UsagePage.tsx";
 
-const usageHost = (key: string, label: string): HostView => {
+const usageHost = (key: string, label: string, sources = false): HostView => {
   const base = hostView(key);
 
-  return { ...base, label, status: { ...base.status, capabilities: ["usage"] } };
+  const capabilities: HostView["status"]["capabilities"] = sources
+    ? ["usage", "usage.plan-limit-sources"]
+    : ["usage"];
+
+  return { ...base, label, status: { ...base.status, capabilities } };
 };
 
-const view = (input: number): UsageQueryView => ({
+const view = (input: number, codexbarFound = false): UsageQueryView => ({
   report: {
     buckets: [
       {
@@ -33,19 +38,21 @@ const view = (input: number): UsageQueryView => ({
     ],
     indexedAt: new Date().toISOString(),
     indexing: false,
-    codexbarFound: false,
+    codexbarFound,
   },
   estimates: [],
   pricesFetchedAt: null,
 });
 
 const PER_HOST = new Map([
-  ["mac", view(5_000)],
+  ["mac", view(5_000, true)],
   ["vm", view(2_000)],
 ]);
 
+let bridge: FakeBridge;
+
 beforeEach(() => {
-  const bridge = installFakeBridge();
+  bridge = installFakeBridge();
 
   bridge.answer("usage.query", ({ hostKey }) => {
     const answer = PER_HOST.get(hostKey);
@@ -113,4 +120,85 @@ test("with one host reporting usage there is no host choice and no By host", asy
   expect(figures()).toContain("5K");
   expect(screen.queryByTestId("usage-host-filter")).toBeNull();
   expect(screen.queryByTestId("usage-by-host")).toBeNull();
+});
+
+describe("Read limits from CodexBar", () => {
+  const codexbarSwitch = () => screen.queryByRole("switch", { name: /Read limits from CodexBar/ });
+
+  test("shows only where CodexBar is found, reads on while unset, and writes nothing until flipped", async () => {
+    bridge.answerOk("usage.codexbar", null);
+    await mount([usageHost("mac", "Mac Studio", true), usageHost("vm", "Linux VM", true)]);
+
+    expect(screen.getAllByRole("switch", { name: /Read limits from CodexBar/ })).toHaveLength(1);
+    expect(screen.getByTestId("usage-codexbar").textContent).toContain("Mac Studio");
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(bridge.sent("usage.setCodexbar")).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+
+    expect(bridge.sent("usage.setCodexbar")).toEqual([{ hostKey: "mac", enabled: false }]);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("reads off only when the host's setting is false", async () => {
+    bridge.answerOk("usage.codexbar", false);
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("is hidden on a Daemon without plan limit sources, even with CodexBar found", async () => {
+    await mount([usageHost("mac", "Mac Studio")]);
+
+    expect(codexbarSwitch()).toBeNull();
+    expect(bridge.sent("usage.codexbar")).toEqual([]);
+  });
+});
+
+describe("plan limits for many providers", () => {
+  const reading = (provider: string): Limit => ({
+    provider,
+    harness: null,
+    account: null,
+    source: "codexbar",
+    kind: "five-hour",
+    scope: null,
+    windowMinutes: 300,
+    usedPercent: 40,
+    status: "ok",
+    resetsAt: null,
+    observedAt: new Date().toISOString(),
+    plan: null,
+    weeklyPerSession: null,
+  });
+
+  const report = async (providers: ReadonlyArray<string>) => {
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    const [feed] = bridge.feeds("usage");
+
+    await act(async () => {
+      feed?.listener.items(
+        providers.map((p) => ({ _tag: "PlanLimitChanged" as const, limit: reading(p) }))
+      );
+    });
+
+    return screen.getByTestId("plan-limit-rows");
+  };
+
+  test("four providers fit on the page", async () => {
+    const rows = await report(["alpha", "beta", "gamma", "delta"]);
+
+    expect(rows.getAttribute("data-scrolls")).toBe("false");
+  });
+
+  test("a fifth scrolls inside the card, each row's source last", async () => {
+    const rows = await report(["alpha", "beta", "gamma", "delta", "epsilon"]);
+
+    expect(rows.getAttribute("data-scrolls")).toBe("true");
+    expect(screen.getAllByTestId("plan-source").map((n) => n.textContent)).toEqual(
+      Array.from({ length: 5 }, () => "from CodexBar")
+    );
+  });
 });

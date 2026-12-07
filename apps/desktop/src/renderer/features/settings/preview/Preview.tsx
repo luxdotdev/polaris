@@ -2,7 +2,8 @@
  * `#settings/<scene>`: Settings in the real shell on worst-case fixtures (the break-UI pass,
  * ENG-499). Scenes: `usage-heavy` (four Harnesses, eighteen Models, billions of tokens, plan
  * limits past their window), `usage-one` (one token), `usage-empty`, `usage-none` (no Host reports
- * Usage), `usage-hosts` (two Hosts report Usage) and `appearance`. Its own chunk.
+ * Usage), `usage-hosts` (two Hosts report Usage), `usage-sources` (six providers through
+ * CodexBar on one Host, none on the other, two Codex accounts) and `appearance`. Its own chunk.
  */
 import { Match } from "effect";
 import { createRoot } from "react-dom/client";
@@ -15,13 +16,25 @@ import type { SettingsSection } from "../../../routes/selection.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS as NEEDS_YOU_HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { CODEX_ONLY, EMPTY, HEAVY, LIMITS, ONE } from "./fixtures.ts";
+import {
+  CODEX_ONLY,
+  EMPTY,
+  HEAVY,
+  LIMITS,
+  ONE,
+  SOURCES_WITH_CODEXBAR,
+  SOURCES_WITHOUT_CODEXBAR,
+  WITH_CODEXBAR,
+} from "./fixtures.ts";
+
+const SOURCES = "usage.plan-limit-sources" as const;
 
 const UNSUPPORTED = { ok: false, error: { code: "Unsupported", message: "preview" } } as const;
 
 const USAGE = new Map<string, UsageQueryView | null>([
   ["usage-heavy", HEAVY],
   ["usage-hosts", HEAVY],
+  ["usage-sources", WITH_CODEXBAR],
   ["usage-one", ONE],
   ["usage-empty", EMPTY],
   ["usage-none", null],
@@ -35,22 +48,47 @@ const host = (at = 0): HostView => {
   return base;
 };
 
-/** The second Host in `usage-hosts` answers with Codex alone. */
+/** The second Host in `usage-hosts` answers with Codex alone; without CodexBar in `usage-sources`. */
 const answerFor = (usage: UsageQueryView | null, hostKey: string | null) =>
   usage !== null && hostKey === host(1).key ? CODEX_ONLY : usage;
 
-const bridge = (usage: UsageQueryView | null, heavy: boolean): PolarisApi => ({
+type Limits = "heavy" | "sources" | null;
+
+const limitsFor = (limits: Limits, hostKey: string): ReadonlyArray<unknown> =>
+  Match.value(limits).pipe(
+    Match.when("heavy", () => (hostKey === host().key ? LIMITS : [])),
+    Match.when("sources", () =>
+      hostKey === host().key ? SOURCES_WITH_CODEXBAR : SOURCES_WITHOUT_CODEXBAR
+    ),
+    Match.orElse(() => [])
+  );
+
+const answer = (usage: UsageQueryView | null, method: string, hostKey: string | null) =>
+  Match.value(method).pipe(
+    Match.when("usage.query", () => answerFor(usage, hostKey)),
+    // The CodexBar setting is unset until the user flips it.
+    Match.when("usage.codexbar", () => ({ unset: true })),
+    Match.when("usage.setCodexbar", () => ({ unset: true })),
+    Match.orElse(() => null)
+  );
+
+const bridge = (usage: UsageQueryView | null, limits: Limits): PolarisApi => ({
   request: (method, input) => {
     const hostKey = input !== null && "hostKey" in input ? String(input.hostKey) : null;
-    const answer = method === "usage.query" ? answerFor(usage, hostKey) : null;
+    const value = answer(usage, method, hostKey);
+    const unset = value !== null && "unset" in value;
 
-    // SAFETY: usage.query is the only answered method, with its output type.
-    return Promise.resolve((answer === null ? UNSUPPORTED : { ok: true, value: answer }) as never);
+    // SAFETY: each answered method gets its output type; the CodexBar setting answers null.
+    return Promise.resolve(
+      (value === null ? UNSUPPORTED : { ok: true, value: unset ? null : value }) as never
+    );
   },
-  subscribe: (kind, _input, listener) => {
-    if (kind === "usage" && heavy && "hostKey" in _input && _input.hostKey === host().key) {
+  subscribe: (kind, input, listener) => {
+    const items = kind === "usage" && "hostKey" in input ? limitsFor(limits, input.hostKey) : [];
+
+    if (items.length > 0) {
       // SAFETY: only the usage feed is answered, and its items are Usage stream items.
-      listener.items(LIMITS as never);
+      listener.items(items as never);
     }
 
     return () => undefined;
@@ -67,6 +105,10 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const hosts: ReadonlyArray<HostView> = Match.value(scene).pipe(
     Match.when("usage-none", () => [{ ...base, status: { ...base.status, capabilities: [] } }]),
     Match.when("usage-hosts", () => [base, host(1)]),
+    Match.when("usage-sources", () => [
+      { ...base, status: { ...base.status, capabilities: [...base.status.capabilities, SOURCES] } },
+      host(1),
+    ]),
     Match.orElse(() => [base])
   );
 
@@ -82,7 +124,13 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const navigation = createNavigation({ app: store, storage: null });
   const section: SettingsSection = scene === "appearance" ? "appearance" : "usage";
 
-  standInBridge(bridge(usage, scene === "usage-heavy" || scene === "usage-hosts"));
+  const limits: Limits = Match.value(scene).pipe(
+    Match.whenOr("usage-heavy", "usage-hosts", () => "heavy" as const),
+    Match.when("usage-sources", () => "sources" as const),
+    Match.orElse(() => null)
+  );
+
+  standInBridge(bridge(usage, limits));
   navigation.actions.openSettings(section);
 
   createRoot(root).render(

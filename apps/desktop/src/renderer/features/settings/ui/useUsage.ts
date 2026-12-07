@@ -3,16 +3,24 @@
  * `usage`): `usage.query` for the chosen range, priced in main, and
  * `usage.watch` for Plan Limits (every known one first) and indexing passes
  * (`model/indexing.ts`): a short pass re-queries after a quiet moment, a long
- * pass shows "Indexing usage…" and re-queries when it ends.
+ * pass shows "Indexing usage…" and re-queries when it ends. Opening the page subscribes
+ * `usage.watch` afresh (`feeds.ts` doesn't share it), which asks each Daemon for a refresh.
  */
 import { Match } from "effect";
 import { upsertLimit } from "../../harness/model/limits.ts";
 import { useEffect, useMemo, useState } from "react";
-import type { RequestOutput } from "../../../../shared/api.ts";
+import type { Capability } from "@polaris/protocol";
+import type { HostView, RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { usageChangeAction } from "../model/indexing.ts";
-import { type HostUsage, scopeOf, type UsageScope } from "../model/byHost.ts";
+import {
+  type CodexBarSwitch,
+  codexBarSwitches,
+  type HostUsage,
+  scopeOf,
+  type UsageScope,
+} from "../model/byHost.ts";
 import type { Limit } from "../model/planLimits.ts";
 import { type Bucket, type RangeDays, rangeWindow } from "../model/usage.ts";
 
@@ -40,22 +48,56 @@ export interface UsageData extends UsageScope {
   readonly hosts: ReadonlyArray<HostUsage>;
   /** Still waiting on at least one Host's query. */
   readonly loading: boolean;
+  /** "Read limits from CodexBar", one per Host where CodexBar is found. */
+  readonly codexbar: ReadonlyArray<CodexBarSwitch>;
+  readonly setCodexbar: (hostKey: string, enabled: boolean) => void;
 }
 
-const useUsageHosts = () =>
+const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =>
   joinKeys(
-    useApp((s) => s.hosts)
-      .filter((h) => h.status.state === "connected" && h.status.capabilities.includes("usage"))
-      .map((h) => h.key)
+    hosts.flatMap((h) =>
+      h.status.state === "connected" && h.status.capabilities.includes(capability) ? [h.key] : []
+    )
   );
 
+/** Each Host's stored `usage.codexbar`, read only where CodexBar is found; written only on a flip. */
+const useCodexBarSettings = (found: string) => {
+  const [settings, setSettings] = useState<PerHost<boolean | null>>({});
+
+  useEffect(() => {
+    let live = true;
+
+    for (const hostKey of splitKeys(found)) {
+      void polaris()
+        .request("usage.codexbar", { hostKey })
+        .then((result) => {
+          if (live && result.ok) setSettings((s) => ({ ...s, [hostKey]: result.value }));
+        });
+    }
+
+    return () => {
+      live = false;
+    };
+  }, [found]);
+
+  const set = (hostKey: string, enabled: boolean) => {
+    setSettings((s) => ({ ...s, [hostKey]: enabled }));
+    void polaris().request("usage.setCodexbar", { hostKey, enabled });
+  };
+
+  return [settings, set] as const;
+};
+
 export const useUsage = (days: RangeDays): UsageData => {
-  const hostKeys = useUsageHosts();
+  const appHosts = useApp((s) => s.hosts);
+  const hostKeys = connectedWith(appHosts, "usage");
+  const sourceKeys = connectedWith(appHosts, "usage.plan-limit-sources");
   const [buckets, setBuckets] = useState<PerHost<ReadonlyArray<Bucket>>>({});
   const [limits, setLimits] = useState<PerHost<ReadonlyArray<Limit>>>({});
   const [queried, setQueried] = useState<string>("");
   const [changes, setChanges] = useState(0);
   const [indexing, setIndexing] = useState<PerHost<boolean>>({});
+  const [found, setFound] = useState<PerHost<boolean>>({});
 
   useEffect(() => {
     let live = true;
@@ -75,6 +117,9 @@ export const useUsage = (days: RangeDays): UsageData => {
       );
       setIndexing(
         Object.fromEntries(answers.map((a) => [a.hostKey, a.view?.report.indexing ?? false]))
+      );
+      setFound(
+        Object.fromEntries(answers.map((a) => [a.hostKey, a.view?.report.codexbarFound === true]))
       );
       setQueried(`${days}|${hostKeys}`);
     });
@@ -142,13 +187,19 @@ export const useUsage = (days: RangeDays): UsageData => {
         buckets: buckets[key] ?? [],
         limits: limits[key] ?? [],
         indexing: indexing[key] === true,
+        codexbarFound: found[key] === true && splitKeys(sourceKeys).includes(key),
       })),
-    [hostKeys, buckets, limits, indexing]
+    [hostKeys, buckets, limits, indexing, found, sourceKeys]
   );
+
+  const foundKeys = joinKeys(hosts.filter((h) => h.codexbarFound).map((h) => h.key));
+  const [settings, setCodexbar] = useCodexBarSettings(foundKeys);
 
   return {
     ...scopeOf(hosts, null),
     hosts,
     loading: hosts.length > 0 && queried !== `${days}|${hostKeys}`,
+    codexbar: codexBarSwitches(hosts, settings),
+    setCodexbar,
   };
 };
