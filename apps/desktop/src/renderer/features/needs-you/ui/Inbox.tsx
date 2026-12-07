@@ -208,9 +208,9 @@ const ALSO: Record<AlsoKind, { readonly icon: ReactNode; readonly action: string
 
 const alsoDetail = (item: AlsoWaiting): string => {
   if (item.kind === "failed")
-    return `Failed · ${item.entry.session.lastError ?? "the turn errored"}`;
+    return item.entry.session.lastError ? `Failed · ${item.entry.session.lastError}` : "Failed";
 
-  return item.kind === "in-terminal" ? "In your terminal" : "Interrupted when the daemon stopped";
+  return item.kind === "in-terminal" ? "In your terminal" : "Interrupted when Polaris stopped";
 };
 
 /** An "Also waiting" item's one action (Retry, Take back, Continue, or Open setup) and Open. */

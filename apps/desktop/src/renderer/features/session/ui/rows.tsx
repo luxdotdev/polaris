@@ -416,7 +416,7 @@ const KIND_WANTS: Record<Exclude<ApprovalRequest["kind"], "secret" | "computer-u
   tool: "wants to use a tool",
   question: "has a question",
   app: "wants to use an app",
-  "headed-input": "wants headed input",
+  "headed-input": "needs keyboard or mouse input",
 };
 
 /** DESIGN.md Needs You: the washed header strip and numbered rows; free text goes in the composer. */
@@ -688,7 +688,7 @@ const InterruptedOrFailed = ({
     <p className="text-body text-text-subtle flex-1">
       {row.status === "failed"
         ? `Turn ${row.number} failed`
-        : `Turn ${row.number} was interrupted${row.canContinue ? " when the daemon stopped" : ""}`}
+        : `Turn ${row.number} was interrupted${row.canContinue ? " when Polaris stopped" : ""}`}
     </p>
     {row.canContinue ? (
       <Button variant="secondary" onClick={ctx.onContinue}>

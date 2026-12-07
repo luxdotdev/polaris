@@ -114,7 +114,7 @@ const Form = ({ onSave }: { readonly onSave: (draft: VerdictDraft) => Promise<bo
       </div>
       <div className="border-hairline bg-surface-sunken gap-gap flex items-center border-t px-3.5 py-2.5">
         <PixelPolarisIcon size={16} className="text-starlight" />
-        <span className="text-caption text-text-subtle flex-1">Rules never change without you</span>
+        <span className="text-caption text-text-subtle flex-1">Saved for future reviews</span>
         <Button
           size="xs"
           variant="primary"

@@ -48,9 +48,7 @@ export const SetupCard = ({ setup }: { readonly setup: WorktreeSetupRun }) => {
           </pre>
         )}
         {failed ? (
-          <p className="text-caption text-failed-text">
-            Fix setup, then dispatch this task again. No worker slot was used.
-          </p>
+          <p className="text-caption text-failed-text">Fix setup, then run this task again.</p>
         ) : null}
       </div>
     </details>

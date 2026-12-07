@@ -3,7 +3,7 @@
  * it names the finding, then Submit review goes on to the review; asking the Reviewer about
  * it (or showing it) closes the popover. It asks once per set of open criticals.
  */
-import { Button, Kicker, SEVERITY_LABELS, SeverityGlyph } from "@polaris/ui";
+import { Button, SEVERITY_LABELS, SeverityGlyph } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -70,15 +70,10 @@ export const CriticalPause = ({ subjectKey, onClose, children }: SubmitPauseProp
               </span>
               <span className="text-text-strong min-w-0 truncate">{finding.title}</span>
             </span>
-            <Kicker className="normal-case">{placeOf(finding)}</Kicker>
+            <span className="text-code-inline text-text-subtle font-mono">{placeOf(finding)}</span>
           </div>
         ))}
       </div>
-      <p className="text-caption text-text-subtle">
-        {asked !== null
-          ? `Submit anyway, or ask ${asked} about it first.`
-          : "Submit anyway, or look at it first."}
-      </p>
       <div className="gap-gap flex justify-end">
         <Button variant="secondary" data-testid="critical-pause-follow-up" onClick={followUp}>
           {asked === null ? "Show the finding" : `Ask ${asked} about it`}

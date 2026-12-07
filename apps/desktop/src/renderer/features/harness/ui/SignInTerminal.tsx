@@ -30,10 +30,7 @@ export const SignInTerminal = ({
             <DialogTitle>
               Sign in to {target.harnessName} on {target.hostLabel}
             </DialogTitle>
-            <DialogDescription>
-              {target.harnessName}'s own sign-in runs here, in a terminal on the host. Polaris never
-              sees your credentials.
-            </DialogDescription>
+            <DialogDescription>Sign in directly on {target.hostLabel}.</DialogDescription>
           </DialogHeader>
           <div className="px-5 pb-5">
             <HarnessTerminal

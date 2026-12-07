@@ -22,8 +22,7 @@ export interface TracesCompareBodyProps {
   readonly onOpenRoute: (row: RouteRow) => void;
 }
 
-export const ROUTES_FOOTNOTE =
-  "p50 is the median duration of a route’s traces in each turn, given once both sides have at least 3 runs. Only traces Polaris still keeps are counted.";
+export const ROUTES_FOOTNOTE = "Median duration per route (3+ runs per side; recent traces only).";
 
 /** Each row is its own grid on fixed lanes, so figures line up and nothing meets the card edge. */
 const COLUMNS =

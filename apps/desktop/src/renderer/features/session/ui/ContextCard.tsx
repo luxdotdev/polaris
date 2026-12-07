@@ -158,19 +158,13 @@ const Notes = ({
   <>
     {compaction}
     {card.window === null ? (
-      <p className="text-caption text-text-subtle">
-        {harness} hasn't said how large this model's window is, so there's no percentage.
-      </p>
+      <p className="text-caption text-text-subtle">Window size unknown.</p>
     ) : null}
     {card.totalsOnly && card.window !== null ? (
-      <p className="text-caption text-text-subtle">
-        {harness} reports the total only, not what fills it.
-      </p>
+      <p className="text-caption text-text-subtle">Breakdown unavailable from {harness}.</p>
     ) : null}
     {card.nearlyFull ? (
-      <p className="text-caption text-text-subtle">
-        Compacting summarises earlier turns to make room.
-      </p>
+      <p className="text-caption text-text-subtle">Summarizes earlier turns to free space.</p>
     ) : null}
   </>
 );

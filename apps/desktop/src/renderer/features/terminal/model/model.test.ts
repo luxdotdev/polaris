@@ -111,18 +111,16 @@ describe("launch", () => {
     expect(endedLine({ kind: "live" })).toBeNull();
     expect(endedLine({ kind: "exited", code: 0 })).toBe("Process exited");
     expect(endedLine({ kind: "exited", code: 2 })).toBe("Process exited with code 2");
-    expect(endedLine({ kind: "exited", code: null })).toMatch(/daemon restarted/);
+    expect(endedLine({ kind: "exited", code: null })).toMatch(/Polaris restarted/);
   });
 
   test("a terminal lost with an upgraded Daemon says so, and a signal doesn't blame it", () => {
     const stop = { reason: "upgrade", fromVersion: "0.2.0", at: "2026-10-16T12:00:00.000Z" };
     const lost = { kind: "exited", code: null, lost: true } as const;
 
-    expect(endedLine(lost, stop)).toBe(
-      "This terminal ended when the daemon was upgraded from 0.2.0"
-    );
+    expect(endedLine(lost, stop)).toBe("This terminal ended when Polaris was upgraded from 0.2.0");
     expect(endedLine(lost, { ...stop, reason: "restart" })).toBe(
-      "This terminal ended when the daemon restarted"
+      "This terminal ended when Polaris restarted"
     );
     expect(endedLine({ kind: "exited", code: null }, stop)).toMatch(/or the process was stopped/);
   });

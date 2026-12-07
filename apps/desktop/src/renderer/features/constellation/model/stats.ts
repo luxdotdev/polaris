@@ -48,7 +48,7 @@ export const reasonFor = (stats: Stats, metric: string) =>
   null;
 
 export const costNote = (spend: Spend, priced: boolean) => {
-  if (!priced) return "reported cost only; no price list was available";
+  if (!priced) return "Reported cost only; estimates unavailable.";
 
   return spend.cost.partial ? "some tokens have no price" : null;
 };
@@ -72,8 +72,7 @@ export const sendBacks = (stats: Stats) => {
 export const statsCoverage = (view: ConstellationStatsView): ReadonlyArray<string> => {
   const notes = new Set<string>();
 
-  if (view.stats.indexing)
-    notes.add("Usage is still being indexed on this host; totals will grow.");
+  if (view.stats.indexing) notes.add("Usage is still updating.");
 
   for (const c of view.stats.coverage) if (c.metric === "usage") notes.add(c.reason);
 

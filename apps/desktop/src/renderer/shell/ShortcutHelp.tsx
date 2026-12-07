@@ -55,7 +55,7 @@ export const shortcutSections = (platform: KeyPlatform): ReadonlyArray<Section> 
     rows: [
       ...fromKeymap("Go", platform),
       {
-        title: "Workspace or machine 1–10",
+        title: "Workspace or host 1–10",
         keys: digitModifiersFor(platform).map((m) => digitRange(m, platform)),
       },
       { title: "Between session rows", keys: ["↑", "↓"] },

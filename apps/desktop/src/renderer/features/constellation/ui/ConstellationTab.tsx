@@ -245,7 +245,7 @@ const Empty = ({ onAdd }: { readonly onAdd: () => void }) => (
     testId="constellation-empty"
     icon={<ConstellationMark size={24} />}
     title="No tasks yet"
-    fact="The lead is drafting a plan. Tasks appear here as it adds them."
+    fact="Tasks appear here as the lead maps them."
     action={
       <Button variant="secondary" onClick={onAdd}>
         Add a task

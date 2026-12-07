@@ -155,8 +155,8 @@ const SubagentList = ({
 
   const kicker = [
     "Subagents",
-    `${roster.running} running`,
-    roster.done > 0 ? `${roster.done} done` : null,
+    `${roster.running} working`,
+    roster.done > 0 ? `${roster.done} finished` : null,
     nav.follow ? "following" : null,
   ].filter((p) => p !== null);
 
