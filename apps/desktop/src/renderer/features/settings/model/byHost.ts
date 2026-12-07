@@ -77,20 +77,78 @@ export const byHost = ({
     })
     .sort((a, b) => b.tokens - a.tokens);
 
+/** The page words it with the Host's name. */
+export type CodexBarError =
+  | { readonly kind: "read" }
+  | { readonly kind: "write"; readonly message: string };
+
+/** One Host's stored `usage.codexbar` as the page knows it. */
+export interface CodexBarSetting {
+  /** The switch waits on the first read; a failed read keeps it disabled. */
+  readonly read: "pending" | "done" | "failed";
+  /** Null while unset: the switch reads on. */
+  readonly value: boolean | null;
+  readonly error: CodexBarError | null;
+  /** How many times the user flipped it: a read or write answer from before a flip is stale. */
+  readonly flips: number;
+}
+
+export const PENDING: CodexBarSetting = { read: "pending", value: null, error: null, flips: 0 };
+
+/** A read's answer, unless the user flipped the switch since it was asked. */
+export const readSettled = (
+  s: CodexBarSetting,
+  askedAt: number,
+  answer: { readonly ok: true; readonly value: boolean | null } | { readonly ok: false }
+): CodexBarSetting => {
+  if (s.flips !== askedAt) return s;
+
+  return answer.ok
+    ? { ...s, read: "done", value: answer.value, error: null }
+    : { ...s, read: "failed", error: { kind: "read" } };
+};
+
+export const flipped = (s: CodexBarSetting, enabled: boolean): CodexBarSetting => ({
+  ...s,
+  value: enabled,
+  error: null,
+  flips: s.flips + 1,
+});
+
+/** A refused write puts back the value before it, unless a newer flip replaced it. */
+export const writeRefused = (
+  s: CodexBarSetting,
+  flipsAtWrite: number,
+  previous: boolean | null,
+  error: CodexBarError
+): CodexBarSetting => (s.flips === flipsAtWrite ? { ...s, value: previous, error } : s);
+
 /** One Host's "Read limits from CodexBar" switch. */
 export interface CodexBarSwitch {
   readonly key: string;
   readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly error: CodexBarError | null;
 }
 
 /**
- * Only Hosts where CodexBar is found get the switch. `settings` holds each Host's stored
- * `usage.codexbar`: unset (null or missing) reads on, only false reads off.
+ * Only Hosts where CodexBar is found get the switch, disabled until its first read settles.
+ * Unset (null) reads on; only false reads off.
  */
 export const codexBarSwitches = (
   hosts: ReadonlyArray<HostUsage>,
-  settings: Readonly<Record<string, boolean | null>>
+  settings: Readonly<Record<string, CodexBarSetting>>
 ): ReadonlyArray<CodexBarSwitch> =>
-  hosts.flatMap((h) =>
-    h.codexbarFound ? [{ key: h.key, checked: codexBarEnabled(true, settings[h.key]) }] : []
-  );
+  hosts.flatMap((h) => {
+    if (!h.codexbarFound) return [];
+    const s = settings[h.key] ?? PENDING;
+
+    return [
+      {
+        key: h.key,
+        checked: codexBarEnabled(true, s.value),
+        disabled: s.read !== "done",
+        error: s.error,
+      },
+    ];
+  });

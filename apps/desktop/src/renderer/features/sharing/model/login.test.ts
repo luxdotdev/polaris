@@ -48,6 +48,12 @@ describe("what a Contributor's turns run on", () => {
     );
   });
 
+  test("Claude's Ultra plan is a personal login", () => {
+    expect(
+      loginWarning("contributor", harnessLogin([limit("claude", "ultra")], "claude"), "claude")
+    ).toContain("personal Claude login (Ultra)");
+  });
+
   test("a Commenter share needs no warning", () => {
     expect(
       loginWarning("commenter", harnessLogin([limit("claude", "pro")], "claude"), "claude")

@@ -5,6 +5,7 @@ import {
   type Limit,
   limitRows as rowsOf,
   providerCount,
+  providerName,
   resetPhrase,
   VISIBLE_PROVIDERS,
 } from "./planLimits.ts";
@@ -123,7 +124,7 @@ describe("rows per provider and account across Hosts", () => {
     );
 
     expect([row?.name, row?.hue, row?.source, row?.caption]).toEqual([
-      "Z Ai",
+      "Z.ai",
       "neutral",
       "from CodexBar",
       "As of 2m ago",
@@ -137,6 +138,60 @@ describe("rows per provider and account across Hosts", () => {
 
     expect(providerCount(limitRows(providers.slice(0, 4), NOW, new Set()))).toBe(VISIBLE_PROVIDERS);
     expect(providerCount(limitRows(providers, NOW, new Set()))).toBeGreaterThan(VISIBLE_PROVIDERS);
+  });
+});
+
+describe("names", () => {
+  test("CodexBar's providers keep their brand casing, whatever separators the id uses", () => {
+    const names = ["zai", "z-ai", "openrouter", "azure-openai", "groqcloud", "acme-cloud"].map(
+      (provider) => providerName(provider, null)
+    );
+
+    expect(names).toEqual(["Z.ai", "Z.ai", "OpenRouter", "Azure OpenAI", "Groq", "Acme Cloud"]);
+  });
+
+  test("Claude's Ultra plan reads Ultra, also under its old name", () => {
+    const caption = (plan: string) => limitRows([limit({ plan })], NOW, new Set())[0]?.caption;
+
+    expect(["ultra", "max 20x", "Claude Max 20x", "max-20x"].map(caption)).toEqual(
+      Array.from({ length: 4 }, () => "Ultra · as of 2m ago")
+    );
+    expect(caption("pro")).toBe("Pro · as of 2m ago");
+  });
+});
+
+describe("an account without a 5-hour window (Claude Ultra)", () => {
+  const weekly = limit({
+    kind: "weekly",
+    windowMinutes: 10_080,
+    usedPercent: 30,
+    resetsAt: "2026-10-03T15:00:00Z",
+    plan: "ultra",
+    weeklyPerSession: 0.08,
+  });
+
+  test("has only its weekly lane, no 5-hour windows caption, and the label Ultra", () => {
+    const [row] = limitRows([weekly], NOW, new Set());
+
+    expect(row?.caption).toBe("Ultra · as of 2m ago");
+    expect(row?.windows.map((w) => w.label)).toEqual(["Weekly"]);
+    expect(row?.windows[0]?.pace?.sessions).toBeNull();
+  });
+
+  test("another account's 5-hour window doesn't bring the caption back", () => {
+    const other = limit({ account: "hash-b", plan: "max" });
+
+    const ultra = limitRows([weekly, other], NOW, new Set()).find((r) =>
+      r.caption.startsWith("Ultra")
+    );
+
+    expect(ultra?.windows[0]?.pace?.sessions).toBeNull();
+  });
+
+  test("with a 5-hour window on the same account, the caption is there", () => {
+    const [row] = limitRows([weekly, limit({ plan: "max" })], NOW, new Set());
+
+    expect(row?.windows[1]?.pace?.sessions).toContain("full 5-hour window");
   });
 });
 

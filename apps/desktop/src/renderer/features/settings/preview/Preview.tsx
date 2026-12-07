@@ -3,7 +3,8 @@
  * ENG-499). Scenes: `usage-heavy` (four Harnesses, eighteen Models, billions of tokens, plan
  * limits past their window), `usage-one` (one token), `usage-empty`, `usage-none` (no Host reports
  * Usage), `usage-hosts` (two Hosts report Usage), `usage-sources` (six providers through
- * CodexBar on one Host, none on the other, two Codex accounts) and `appearance`. Its own chunk.
+ * CodexBar on one Host, none on the other, two Claude and two Codex accounts, Claude Ultra with
+ * no 5-hour window) and `appearance`. Its own chunk.
  */
 import { Match } from "effect";
 import { createRoot } from "react-dom/client";

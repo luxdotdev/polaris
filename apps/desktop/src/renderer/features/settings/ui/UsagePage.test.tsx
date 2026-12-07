@@ -142,6 +142,43 @@ describe("Read limits from CodexBar", () => {
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
   });
 
+  test("stays disabled until a slow read answers, then shows what the host stores", async () => {
+    let answer: (value: boolean | null) => void = () => undefined;
+
+    bridge.answer(
+      "usage.codexbar",
+      () =>
+        new Promise((resolve) => {
+          answer = (value) => resolve({ ok: true, value });
+        })
+    );
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(codexbarSwitch() ?? document.body);
+    expect(bridge.sent("usage.setCodexbar")).toEqual([]);
+
+    await act(async () => answer(false));
+
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("a refused write puts the switch back and says why", async () => {
+    bridge.answerOk("usage.codexbar", null);
+    bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't save on Mac Studio: only the user can"
+    );
+  });
+
   test("reads off only when the host's setting is false", async () => {
     bridge.answerOk("usage.codexbar", false);
     await mount([usageHost("mac", "Mac Studio", true)]);

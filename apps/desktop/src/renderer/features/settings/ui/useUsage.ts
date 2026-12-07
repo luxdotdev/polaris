@@ -8,15 +8,20 @@
  */
 import { Match } from "effect";
 import { upsertLimit } from "../../harness/model/limits.ts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Capability } from "@polaris/protocol";
 import type { HostView, RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { usageChangeAction } from "../model/indexing.ts";
 import {
+  type CodexBarSetting,
   type CodexBarSwitch,
   codexBarSwitches,
+  flipped,
+  PENDING,
+  readSettled,
+  writeRefused,
   type HostUsage,
   scopeOf,
   type UsageScope,
@@ -60,18 +65,33 @@ const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =
     )
   );
 
-/** Each Host's stored `usage.codexbar`, read only where CodexBar is found; written only on a flip. */
+/**
+ * Each Host's stored `usage.codexbar`, read only where CodexBar is found and written only on a
+ * flip. A read or refused write from before the user's latest flip never overrides it.
+ */
 const useCodexBarSettings = (found: string) => {
-  const [settings, setSettings] = useState<PerHost<boolean | null>>({});
+  const [settings, setSettings] = useState<PerHost<CodexBarSetting>>({});
+  const flips = useRef<Record<string, number>>({});
 
   useEffect(() => {
     let live = true;
 
     for (const hostKey of splitKeys(found)) {
+      const askedAt = flips.current[hostKey] ?? 0;
+
       void polaris()
         .request("usage.codexbar", { hostKey })
         .then((result) => {
-          if (live && result.ok) setSettings((s) => ({ ...s, [hostKey]: result.value }));
+          if (!live) return;
+
+          const answer = result.ok
+            ? ({ ok: true, value: result.value } as const)
+            : ({ ok: false } as const);
+
+          setSettings((s) => ({
+            ...s,
+            [hostKey]: readSettled(s[hostKey] ?? PENDING, askedAt, answer),
+          }));
         });
     }
 
@@ -81,8 +101,24 @@ const useCodexBarSettings = (found: string) => {
   }, [found]);
 
   const set = (hostKey: string, enabled: boolean) => {
-    setSettings((s) => ({ ...s, [hostKey]: enabled }));
-    void polaris().request("usage.setCodexbar", { hostKey, enabled });
+    const before = settings[hostKey] ?? PENDING;
+
+    if (before.read !== "done") return;
+    const flipsAtWrite = before.flips + 1;
+
+    flips.current[hostKey] = flipsAtWrite;
+    setSettings((s) => ({ ...s, [hostKey]: flipped(s[hostKey] ?? PENDING, enabled) }));
+    void polaris()
+      .request("usage.setCodexbar", { hostKey, enabled })
+      .then((result) => {
+        if (result.ok) return;
+        const error = { kind: "write", message: result.error.message } as const;
+
+        setSettings((s) => ({
+          ...s,
+          [hostKey]: writeRefused(s[hostKey] ?? PENDING, flipsAtWrite, before.value, error),
+        }));
+      });
   };
 
   return [settings, set] as const;

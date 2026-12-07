@@ -16,7 +16,17 @@ const LOGIN_NAMES = new Map<string, string>([
 export const loginName = (harness: HarnessKind): string =>
   LOGIN_NAMES.get(harness) ?? harnessEntry(harness)?.name ?? harness;
 
-const CONSUMER = new Set(["free", "go", "plus", "pro", "max", "max-5x", "max-20x", "personal"]);
+const CONSUMER = new Set([
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "max",
+  "max-5x",
+  "max-20x",
+  "ultra",
+  "personal",
+]);
 
 const BUSINESS = new Set(["team", "business", "enterprise", "edu", "education"]);
 

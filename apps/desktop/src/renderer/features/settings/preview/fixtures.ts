@@ -208,29 +208,21 @@ const FIVE_HOUR = { kind: "five-hour", windowMinutes: 300 } as const;
 const WEEKLY = { kind: "weekly", windowMinutes: 10_080 } as const;
 
 /**
- * `usage-sources`: the Host with CodexBar reads six providers through it, one Codex account
- * among them; the Host without it reports Claude Code (the same account) and another Codex account.
+ * `usage-sources`: the Host with CodexBar reads six providers through it, a Claude Ultra account
+ * (weekly only) and one Codex account among them; the Host without it reports a Claude Max and
+ * another Codex account.
  */
 export const SOURCES_WITH_CODEXBAR = [
+  // Claude Ultra has no 5-hour window: one weekly lane, no "full 5-hour windows" caption.
   reading({
     provider: "claude",
     harness: "claude",
-    source: "harness",
-    account: "acct-c",
-    ...FIVE_HOUR,
-    usedPercent: 38,
-    resetsAt: inHours(2.4),
-    plan: "max",
-  }),
-  reading({
-    provider: "claude",
-    harness: "claude",
-    source: "harness",
-    account: "acct-c",
+    account: "acct-u",
     ...WEEKLY,
-    usedPercent: 21,
+    usedPercent: 34,
     resetsAt: inHours(90),
-    plan: "max",
+    plan: "ultra",
+    weeklyPerSession: 6,
   }),
   reading({
     provider: "codex",
@@ -276,6 +268,17 @@ export const SOURCES_WITH_CODEXBAR = [
 ];
 
 export const SOURCES_WITHOUT_CODEXBAR = [
+  reading({
+    provider: "claude",
+    harness: "claude",
+    source: "harness",
+    account: "acct-c",
+    ...WEEKLY,
+    usedPercent: 21,
+    resetsAt: inHours(90),
+    plan: "max",
+    weeklyPerSession: 9,
+  }),
   reading({
     provider: "claude",
     harness: "claude",

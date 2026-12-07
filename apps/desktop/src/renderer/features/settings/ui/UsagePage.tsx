@@ -15,10 +15,17 @@ import {
   SettingsWell,
   Tile,
 } from "@polaris/ui";
+import { Match } from "effect";
 import { useMemo, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
 import { useRunningHarnesses } from "../../harness/index.ts";
-import { byHost, chosenHost, type CodexBarSwitch, scopeOf } from "../model/byHost.ts";
+import {
+  byHost,
+  chosenHost,
+  type CodexBarError,
+  type CodexBarSwitch,
+  scopeOf,
+} from "../model/byHost.ts";
 import {
   type LimitRow,
   type LimitWindow,
@@ -199,13 +206,21 @@ const PlanLimits = ({
           ))}
         </div>,
       ]}
-      footer={{
-        status: [...new Set(rows.map((row) => `${row.name} ${row.fresh}`))].join(" · "),
-        action: quietOpenCode ? <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> : undefined,
-      }}
+      footer={
+        quietOpenCode
+          ? { status: null, action: <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> }
+          : undefined
+      }
     />
   );
 };
+
+const codexBarErrorText = (error: CodexBarError, host: string) =>
+  Match.value(error).pipe(
+    Match.discriminator("kind")("read", () => `Couldn't read this setting from ${host}`),
+    Match.discriminator("kind")("write", ({ message }) => `Couldn't save on ${host}: ${message}`),
+    Match.exhaustive
+  );
 
 /** On unless the user turned it off; the Host keeps no value until then (ADR 0128). */
 const CodexBarCard = ({
@@ -226,8 +241,15 @@ const CodexBarCard = ({
           <SettingsToggleRow
             key={s.key}
             title="Read limits from CodexBar"
-            caption={`Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`}
+            caption={
+              s.error === null ? (
+                `Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`
+              ) : (
+                <span role="alert">{codexBarErrorText(s.error, labelOf(s.key).label)}</span>
+              )
+            }
             checked={s.checked}
+            disabled={s.disabled}
             onCheckedChange={(on) => onChange(s.key, on)}
           />
         ))}

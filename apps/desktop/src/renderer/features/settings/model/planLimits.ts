@@ -14,6 +14,7 @@ import {
 } from "../../harness/model/forecast.ts";
 import { leftCells, leftPhrase, limitAge } from "../../harness/model/limits.ts";
 import type { Plain } from "../../../../shared/api.ts";
+import { knownProviderName, planName } from "./providerNames.ts";
 
 export type Limit = Plain<PlanLimit>;
 
@@ -171,16 +172,8 @@ export const latestLimits = (limits: ReadonlyArray<Limit>): ReadonlyArray<Limit>
 
 const rowKey = (l: Pick<Limit, "provider" | "account">) => JSON.stringify([l.provider, l.account]);
 
-/** "Openrouter", "Z Ai": a provider without a Harness, named from its id. */
-const titleCase = (id: string) =>
-  id
-    .split(/[-_\s]+/)
-    .filter((w) => w !== "")
-    .map(capitalize)
-    .join(" ");
-
 export const providerName = (provider: string, harness: string | null): string =>
-  harnessEntry(harness ?? provider)?.name ?? titleCase(provider);
+  harnessEntry(harness ?? provider)?.name ?? knownProviderName(provider);
 
 const sourceName = (l: Limit) =>
   l.source === "codexbar" ? "CodexBar" : providerName(l.harness ?? l.provider, l.harness);
@@ -238,7 +231,7 @@ const row = (
     hue: harness ?? "neutral",
     name: providerName(first.provider, harness),
     source: sourceCaption(sorted),
-    caption: plan?.plan == null ? capitalize(fresh) : `${capitalize(plan.plan)} · ${fresh}`,
+    caption: plan?.plan == null ? capitalize(fresh) : `${planName(plan.plan)} · ${fresh}`,
     fresh,
     windows: sorted.map((l) => limitWindow(l, now, hasFiveHourFor(list, l))),
   };

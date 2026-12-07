@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { byHost, codexBarSwitches, type HostUsage, scopeOf } from "./byHost.ts";
+import {
+  byHost,
+  type CodexBarSetting,
+  codexBarSwitches,
+  flipped,
+  type HostUsage,
+  PENDING,
+  readSettled,
+  scopeOf,
+  writeRefused,
+} from "./byHost.ts";
 import { type Limit, limitRows } from "./planLimits.ts";
 import { type Bucket, pricedEstimate, usageSummary } from "./usage.ts";
 
@@ -99,15 +109,46 @@ describe("byHost", () => {
 
 describe("the CodexBar switch", () => {
   const found = HOSTS.map((h) => ({ ...h, codexbarFound: h.key === "mac" }));
+  const read = (value: boolean | null) => readSettled(PENDING, 0, { ok: true, value });
+  const one = (s: CodexBarSetting) => codexBarSwitches(found, { mac: s })[0];
 
   test("shows only on Hosts where CodexBar is found", () => {
     expect(codexBarSwitches(found, {}).map((s) => s.key)).toEqual(["mac"]);
   });
 
+  test("waits, disabled, for the first read; a failed read keeps it disabled", () => {
+    expect(codexBarSwitches(found, {})[0]?.disabled).toBe(true);
+    expect(one(readSettled(PENDING, 0, { ok: false }))).toMatchObject({
+      disabled: true,
+      error: { kind: "read" },
+    });
+  });
+
   test("reads on while unset, and off only once the setting is false", () => {
-    expect(codexBarSwitches(found, {})[0]?.checked).toBe(true);
-    expect(codexBarSwitches(found, { mac: null })[0]?.checked).toBe(true);
-    expect(codexBarSwitches(found, { mac: false })[0]?.checked).toBe(false);
-    expect(codexBarSwitches(found, { mac: true })[0]?.checked).toBe(true);
+    expect([read(null), read(true), read(false)].map((s) => one(s)?.checked)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(one(read(null))?.disabled).toBe(false);
+  });
+
+  test("a read answered after the user flipped it doesn't override the flip", () => {
+    const off = flipped(read(null), false);
+
+    expect(one(readSettled(off, 0, { ok: true, value: null }))?.checked).toBe(false);
+  });
+
+  test("a refused write puts back the value before it, unless a newer flip replaced it", () => {
+    const off = flipped(read(null), false);
+    const refused = writeRefused(off, off.flips, null, { kind: "write", message: "denied" });
+
+    expect(one(refused)).toMatchObject({ checked: true, error: { kind: "write" } });
+
+    const onAgain = flipped(off, true);
+
+    expect(
+      one(writeRefused(onAgain, off.flips, null, { kind: "write", message: "x" }))
+    ).toMatchObject({ checked: true, error: null });
   });
 });

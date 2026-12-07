@@ -34,6 +34,12 @@ describe("what a Contributor's Turns run on", () => {
     );
   });
 
+  test("Claude's Ultra plan is a personal login", () => {
+    const ultra = harnessLogin([{ harness: "claude", plan: "ultra", source: "harness" }], "claude");
+
+    expect(loginWarning("contributor", ultra, "claude")).toContain("personal Claude login (Ultra)");
+  });
+
   test("the sheet names the session's own Harness login", () => {
     expect(shareConsequences("@alex", "contributor", "codex")[1]).toBe(
       "@alex can send turns and answer approvals. @alex's turns run on your ChatGPT login and count against your plan."

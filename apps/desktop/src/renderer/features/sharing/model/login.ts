@@ -19,7 +19,17 @@ export const loginName = (harness: HarnessKind): string =>
   LOGIN_NAMES.get(harness) ?? harnessEntry(harness)?.name ?? harness;
 
 /** Personal plans as the Harnesses name them in their Plan Limits. */
-const CONSUMER = new Set(["free", "go", "plus", "pro", "max", "max-5x", "max-20x", "personal"]);
+const CONSUMER = new Set([
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "max",
+  "max-5x",
+  "max-20x",
+  "ultra",
+  "personal",
+]);
 
 /** Plans for a company, whose terms are the company's to read: no warning. */
 const BUSINESS = new Set(["team", "business", "enterprise", "edu", "education"]);
