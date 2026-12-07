@@ -109,7 +109,7 @@ describe("byHost", () => {
 
 describe("the CodexBar switch", () => {
   const found = HOSTS.map((h) => ({ ...h, codexbarFound: h.key === "mac" }));
-  const read = (value: boolean | null) => readSettled(PENDING, 0, { ok: true, value });
+  const read = (value: boolean | null) => readSettled(PENDING, { ok: true, value });
   const one = (s: CodexBarSetting) => codexBarSwitches(found, { mac: s })[0];
 
   test("shows only on Hosts where CodexBar is found", () => {
@@ -118,7 +118,7 @@ describe("the CodexBar switch", () => {
 
   test("waits, disabled, for the first read; a failed read keeps it disabled", () => {
     expect(codexBarSwitches(found, {})[0]?.disabled).toBe(true);
-    expect(one(readSettled(PENDING, 0, { ok: false }))).toMatchObject({
+    expect(one(readSettled(PENDING, { ok: false }))).toMatchObject({
       disabled: true,
       error: { kind: "read" },
     });
@@ -133,10 +133,11 @@ describe("the CodexBar switch", () => {
     expect(one(read(null))?.disabled).toBe(false);
   });
 
-  test("a read answered after the user flipped it doesn't override the flip", () => {
-    const off = flipped(read(null), false);
+  test("a read that lands while a flip waits behind it keeps showing the flip", () => {
+    const off = readSettled(flipped(read(null), false), { ok: true, value: null });
 
-    expect(one(readSettled(off, 0, { ok: true, value: null }))?.checked).toBe(false);
+    expect(one(off)).toMatchObject({ checked: false, disabled: true });
+    expect(one(writeSettled(off, { ok: true }))).toMatchObject({ checked: false, disabled: false });
   });
 
   test("waits, disabled, while a write is in flight, and ignores a flip meanwhile", () => {

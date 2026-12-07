@@ -89,6 +89,8 @@ const mount = async (hosts: ReadonlyArray<HostView>) => {
       </AppProvider>
     );
   });
+
+  return store;
 };
 
 const figures = () => screen.getByTestId("usage-figures").textContent;
@@ -209,6 +211,66 @@ describe("Read limits from CodexBar", () => {
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+  });
+
+  test("a re-read asked during a write runs after it, so the switch keeps the written value", async () => {
+    // A fake Host: reads return what it stores when they run; each answer waits until released.
+    const stored = new Map<string, boolean | null>();
+    const waiting: Array<() => void> = [];
+
+    const release = async () => {
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          for (const go of waiting.splice(0)) go();
+        });
+      }
+    };
+
+    bridge.answer("usage.query", ({ hostKey }) => ({
+      ok: true,
+      value: view(hostKey === "mac" ? 5_000 : 2_000, true),
+    }));
+    bridge.answer("usage.codexbar", ({ hostKey }) => {
+      const value = stored.get(hostKey) ?? null;
+
+      return new Promise((resolve) => waiting.push(() => resolve({ ok: true, value })));
+    });
+    bridge.answer(
+      "usage.setCodexbar",
+      ({ hostKey, enabled }) =>
+        new Promise((resolve) =>
+          waiting.push(() => {
+            stored.set(hostKey, enabled);
+            resolve({ ok: true, value: null });
+          })
+        )
+    );
+
+    const mac = usageHost("mac", "Mac Studio", true);
+    const store = await mount([mac]);
+
+    await release();
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    const vm = usageHost("vm", "Linux VM", true);
+
+    await act(async () => {
+      store.setState({ hosts: [mac, vm] });
+    });
+    await act(async () => {
+      store.setState({ hosts: [mac, vm, usageHost("pi", "Raspberry Pi", true)] });
+    });
+    await release();
+
+    const mine = screen
+      .getAllByRole("switch", { name: /Read limits from CodexBar/ })
+      .map((s) => s.getAttribute("aria-checked"));
+
+    expect(stored.get("mac")).toBe(false);
+    expect(mine).toEqual(["false", "true", "true"]);
+    // The two re-reads asked while the write ran became one.
+    expect(bridge.sent("usage.codexbar").filter((r) => r.hostKey === "mac")).toHaveLength(2);
   });
 
   test("reads off only when the host's setting is false", async () => {
