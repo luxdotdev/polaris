@@ -188,7 +188,7 @@ test("owner edits and forgets use the same revision and provenance rules as agen
         };
 
         const original = { title: "Release process", body: "Use the old checklist." };
-        const saved = yield* memory.create(agent, original);
+        const saved = yield* memory.create(agent, original, (write) => write(() => {}));
 
         if (saved.kind !== "applied") return yield* Effect.die("fixture lesson did not apply");
         const { id, revision: expectedRevision } = saved.value;

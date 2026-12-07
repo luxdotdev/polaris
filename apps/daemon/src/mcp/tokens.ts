@@ -55,6 +55,8 @@ export class McpTokens extends Context.Service<
   {
     readonly issue: (binding: McpBinding) => Effect.Effect<string, McpTokenError>;
     readonly authenticate: (token: string) => Effect.Effect<McpBinding | null, McpTokenError>;
+    /** Recheck the local token without yielding at a Shared Memory commit. */
+    readonly authenticateNow: (token: string) => McpBinding | null;
     /** Why a known token's binding closed; null for a live or unknown token. */
     readonly revocation: (token: string) => Effect.Effect<Revocation | null, McpTokenError>;
     /**
@@ -164,6 +166,18 @@ export class McpTokens extends Context.Service<
             .query("UPDATE mcp_bindings SET binding = ?, constellation_id = ? WHERE hash = ?")
             .run(JSON.stringify(binding), binding.constellationId, hash);
 
+        const authenticate = (token: string) => {
+          if (!/^[a-f0-9]{64}$/.test(token)) return null;
+
+          const row = decodeRow(
+            db
+              .query("SELECT binding FROM mcp_bindings WHERE hash = ? AND revoked = 0")
+              .get(digest(token))
+          );
+
+          return Option.isSome(row) ? Option.getOrNull(decodeBinding(row.value.binding)) : null;
+        };
+
         return McpTokens.of({
           issue: (binding) =>
             run(() => {
@@ -185,18 +199,14 @@ export class McpTokens extends Context.Service<
 
               return token;
             }),
-          authenticate: (token) =>
-            run(() => {
-              if (!/^[a-f0-9]{64}$/.test(token)) return null;
-
-              const row = decodeRow(
-                db
-                  .query("SELECT binding FROM mcp_bindings WHERE hash = ? AND revoked = 0")
-                  .get(digest(token))
-              );
-
-              return Option.isSome(row) ? Option.getOrNull(decodeBinding(row.value.binding)) : null;
-            }),
+          authenticate: (token) => run(() => authenticate(token)),
+          authenticateNow: (token) => {
+            try {
+              return authenticate(token);
+            } catch {
+              return null;
+            }
+          },
           revocation: (token) =>
             run(() => {
               if (!/^[a-f0-9]{64}$/.test(token)) return null;

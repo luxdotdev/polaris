@@ -15,6 +15,7 @@ import {
   type MemoryAgent,
   type MemoryApprovalChange,
   type MemoryReader,
+  type MemoryWriteGuard,
   SharedMemory,
 } from "../service.ts";
 import { existingLessonDatabase, openLessonDatabase } from "./database.ts";
@@ -90,48 +91,62 @@ export const sharedMemoryLayer = (root: string) =>
         });
       });
 
-      const write = <A>(operation: (db: Database) => A) =>
-        storageEffect(() => {
-          const db = database.get(true);
+      const write = <A>(guard: MemoryWriteGuard, operation: (db: Database) => A) =>
+        guard((verify) =>
+          storageEffect(() => {
+            const db = database.get(true);
 
-          if (!db) throw memoryError("storage");
+            if (!db) throw memoryError("storage");
 
-          return db.transaction(() => operation(db)).immediate();
-        });
+            return db
+              .transaction(() => {
+                verify();
+
+                return operation(db);
+              })
+              .immediate();
+          })
+        );
 
       const createLesson = Effect.fnUntraced(function* (
         actor: MemoryAgent,
-        input: CreateLessonInput
+        input: CreateLessonInput,
+        guard: MemoryWriteGuard
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => create(db, actor, input, fingerprint, now));
+        return yield* write(guard, (db) => create(db, actor, input, fingerprint, now));
       });
 
       const reviseLesson = Effect.fnUntraced(function* (
         actor: MemoryActor,
-        input: ReviseLessonInput
+        input: ReviseLessonInput,
+        guard: MemoryWriteGuard
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => revise(db, actor, input, fingerprint, now));
+        return yield* write(guard, (db) => revise(db, actor, input, fingerprint, now));
       });
 
       const forgetLesson = Effect.fnUntraced(function* (
         actor: MemoryActor,
-        input: ForgetLessonInput
+        input: ForgetLessonInput,
+        guard: MemoryWriteGuard
       ) {
-        return yield* write((db) => forget(db, actor, input, fingerprint));
+        return yield* write(guard, (db) => forget(db, actor, input, fingerprint));
       });
 
       const commitApproval = Effect.fnUntraced(function* (
         actor: MemoryAgent,
         change: MemoryApprovalChange,
-        requestId: RequestId
+        requestId: RequestId,
+        guard: MemoryWriteGuard
       ) {
         const now = yield* nowIso;
 
-        return yield* write((db) => applyApproved(db, actor, change, requestId, fingerprint, now));
+        return yield* write(guard, (db) =>
+          applyApproved(db, actor, change, requestId, fingerprint, now)
+        );
       });
 
       return SharedMemory.of({

@@ -88,6 +88,7 @@ const world = (
       memoryPrivacy.bindShares(Effect.succeed([]));
 
       return SharedMemoryEligibility.of({
+        forMutation: () => () => refusal(),
         forSession: (sessionId) =>
           Effect.gen(function* () {
             const session = (yield* model).sessions.get(sessionId)?.session;

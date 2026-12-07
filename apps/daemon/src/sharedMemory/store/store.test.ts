@@ -12,6 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type ForgetLessonInput,
+  type ReviseLessonInput,
   LessonAuthor,
   LessonId,
   LessonRevision,
@@ -22,7 +24,14 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, ManagedRuntime, Result } from "effect";
-import { type LessonMutation, type MemoryAgent, SharedMemory } from "../service.ts";
+import {
+  type CreateLessonInput,
+  type LessonMutation,
+  type MemoryActor,
+  type MemoryAgent,
+  type MemoryWriteGuard,
+  SharedMemory,
+} from "../service.ts";
 import { lessonStoreDirectory, lessonStorePath } from "./database.ts";
 import { sharedMemoryLayer } from "./index.ts";
 
@@ -66,6 +75,17 @@ const ref = ({ id, revision }: { id: LessonId; revision: LessonRevision }) => ({
   expectedRevision: revision,
 });
 
+const testGuard: MemoryWriteGuard = (write) => write(() => {});
+
+const trusted = (store: SharedMemory["Service"]) => ({
+  ...store,
+  create: (actor: MemoryAgent, input: CreateLessonInput) => store.create(actor, input, testGuard),
+  revise: (actor: MemoryActor, input: ReviseLessonInput) => store.revise(actor, input, testGuard),
+  forget: (actor: MemoryActor, input: ForgetLessonInput) => store.forget(actor, input, testGuard),
+  applyApproved: (...args: [MemoryAgent, Parameters<typeof store.applyApproved>[1], RequestId]) =>
+    store.applyApproved(...args, testGuard),
+});
+
 const run = <A, E>(root: string, effect: Effect.Effect<A, E, SharedMemory>) =>
   Effect.runPromise(Effect.provide(effect, sharedMemoryLayer(root)));
 
@@ -88,7 +108,7 @@ test("opens no database for an unused Layer or empty recall and reopens durable 
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(existsSync(lessonStoreDirectory(root))).toBe(false);
         expect(yield* store.search(billing, { query: "checksum" })).toEqual({
           lessons: [],
@@ -102,7 +122,7 @@ test("opens no database for an unused Layer or empty recall and reopens durable 
     const saved = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
 
         return applied(yield* store.create(billing, lesson));
       })
@@ -118,7 +138,7 @@ test("opens no database for an unused Layer or empty recall and reopens durable 
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(yield* store.read(billing, { id: saved.id })).toEqual(saved);
         const result = yield* store.search(billing, { query: '"checksum": SERIALIZER! *' });
         expect(result.lessons.map((row) => row.id)).toEqual([saved.id]);
@@ -134,7 +154,7 @@ test("filters before applying limits and never opens or mutates another Workspac
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
 
         const local = applied(
           yield* store.create(billing, { ...lesson, title: "Billing checklist" })
@@ -186,7 +206,7 @@ test("bounds listing and FTS, and shares one preview with complete lessons under
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const body = "firmware ".repeat(210).trim();
 
         for (let i = 0; i < 22; i += 1) {
@@ -213,7 +233,7 @@ test("two store handles cannot apply competing mutations to the same reviewed re
     const first = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
 
         return applied(yield* store.create(billing, lesson));
       })
@@ -225,7 +245,7 @@ test("two store handles cannot apply competing mutations to the same reviewed re
 
     const compete = (review: typeof first, body: string) =>
       SharedMemory.use((store) =>
-        Effect.result(store.revise(billing, { ...ref(review), title, body }))
+        Effect.result(store.revise(billing, { ...ref(review), title, body }, testGuard))
       );
 
     try {
@@ -257,7 +277,7 @@ test("user correction survives stale and autonomous replacements, including new 
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const saved = applied(yield* store.create(billing, lesson));
 
         const correction = applied(
@@ -348,7 +368,7 @@ test("forget removes active fields and terms, with durable minimum guards and no
     const saved = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const created = applied(yield* store.create(billing, lesson));
 
         const renamed = applied(
@@ -380,7 +400,7 @@ test("forget removes active fields and terms, with durable minimum guards and no
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect((yield* Effect.flip(store.read(billing, { id: saved.id }))).reason).toBe(
           "not-found"
         );
@@ -409,7 +429,7 @@ test("Host create requires an exact one-off draft and retains the original Agent
     const completed = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const input = { ...lesson, scope: "host" as const, requestId };
         const draft = approvedChange(yield* store.create(billing, input));
 
@@ -450,7 +470,7 @@ test("Host create requires an exact one-off draft and retains the original Agent
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(yield* store.applyApproved(nextTurn, completed.draft, requestId)).toEqual(
           completed.receipt
         );
@@ -475,7 +495,7 @@ test("request IDs are operation- and caller-bound; durable retries never return 
     const saved = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const first = applied(yield* store.create(billing, { ...lesson, requestId }));
         const other = applied(yield* store.create(release, { ...lesson, requestId }));
         expect(other.id).not.toBe(first.id);
@@ -502,7 +522,7 @@ test("request IDs are operation- and caller-bound; durable retries never return 
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(yield* store.create(billing, { ...lesson, requestId })).toEqual({
           kind: "replayed",
           value: refReceipt(saved.first),
@@ -528,7 +548,7 @@ test("rejects writes without a current source Turn from the authenticated Agent 
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const saved = applied(yield* store.create(billing, lesson));
         const noSource = { ...billing, context: { ...billing.context, sourceTurn: null } };
 
@@ -561,7 +581,7 @@ test.skipIf(process.platform === "win32")(
       await run(
         root,
         Effect.gen(function* () {
-          const store = yield* SharedMemory;
+          const store = trusted(yield* SharedMemory);
           expect((yield* Effect.flip(store.create(billing, lesson))).reason).toBe("storage");
           expect((yield* Effect.flip(store.search(billing, {}))).reason).toBe("storage");
         })
@@ -586,7 +606,7 @@ test.each([
     const saved = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         const initial = applied(yield* store.create(billing, lesson));
 
         return applied(yield* store.revise(user, { ...ref(initial), ...lesson }));
@@ -595,7 +615,7 @@ test.each([
 
     const request = (requestId: RequestId) =>
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
 
         switch (operation) {
           case "Host create":
@@ -623,7 +643,7 @@ test.each([
     const completed = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect((yield* Effect.flip(request(requestId))).reason).toBe("conflict");
         expect((yield* Effect.flip(store.applyApproved(billing, draft, requestId))).reason).toBe(
           "conflict"
@@ -641,7 +661,7 @@ test.each([
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(yield* store.applyApproved(billing, completed.draft, freshId)).toEqual(
           completed.receipt
         );
@@ -662,7 +682,7 @@ test("a protected mutation needs a correlation ID before opening an Approval", (
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect(
           (yield* Effect.flip(store.create(billing, { ...lesson, scope: "host" }))).reason
         ).toBe("conflict");
@@ -682,7 +702,7 @@ test.each([
     const saved = await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
 
         return applied(yield* store.create(billing, lesson));
       })
@@ -699,7 +719,7 @@ test.each([
     await run(
       root,
       Effect.gen(function* () {
-        const store = yield* SharedMemory;
+        const store = trusted(yield* SharedMemory);
         expect((yield* Effect.flip(store.read(billing, { id: saved.id }))).reason).toBe("storage");
         expect((yield* Effect.flip(store.search(billing, {}))).reason).toBe("storage");
         expect((yield* Effect.flip(store.brief(billing))).reason).toBe("storage");

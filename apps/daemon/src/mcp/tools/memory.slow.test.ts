@@ -1,357 +1,34 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
-  Actor,
-  ApprovalDecision,
   AttemptId,
   DomainEvent,
   Command,
   Constellation,
-  ConstellationId,
   ConstellationSettings,
-  LessonAuthor,
   LessonId,
-  LessonRevision,
-  LessonScope,
-  PersonId,
-  ShareId,
-  SessionId,
-  SessionPlacement,
-  SHARED_MEMORY_ENABLED_KEY,
-  SharedMemoryError,
-  Timestamp,
-  type Lesson,
-  type RequestId,
   Starter,
 } from "@polaris/protocol";
-import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
-import { Rpc } from "effect/rpc";
-import { Engine } from "../../engine/Engine.ts";
+import { Deferred, Effect, Fiber, Result, type Schema } from "effect";
 import { A, AT, HOST, LEAD, draft } from "../../engine/constellation.testing.ts";
 import { confirms } from "../../engine/Engine.interrupt.testing.ts";
-import { dispatchForClient } from "../../engine/rpc.ts";
-import {
-  cid,
-  engineLayer,
-  fakeRepo,
-  makeFakeDriver as fakeDriver,
-  makeFakes as engineBoundaryFakes,
-  waitFor,
-} from "../../engine/testing.ts";
+import { engineLayer, makeFakeDriver, makeFakes, waitFor } from "../../engine/testing.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { emptyPlan, planItem } from "../../push/plan.ts";
 import { event, snapshot, synchronized } from "../../push/push.testing.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
-import { hostSettings } from "../../settings/index.ts";
-import {
-  MemorySessionPrivacy,
-  sharedMemoryEligibilityLayerAt,
-} from "../../sharedMemory/sessionEligibility.ts";
-import {
-  SharedMemory,
-  type LessonMutation,
-  type MemoryApprovalChange,
-} from "../../sharedMemory/service.ts";
-import { RequestShare } from "../../shares/connection.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { ConnectionActor, userActor } from "../../transport/actor.ts";
-import { ConnectionUserAccess } from "../../userAccess/connection.ts";
 import { McpBinding } from "../binding.ts";
-import { mcpHttp } from "../http.ts";
-import { fakeCommands } from "../testing.ts";
-import { McpTokens } from "../tokens.ts";
+import { connect, memoryFixture, OLD_TEXT, pendingRequest, SESSION } from "./memory.testing.ts";
 
-const SESSION = SessionId.make("memory-http-test");
-
-const OLD_TEXT = "private saved release convention";
-
-const CON = ConstellationId.make("memory-http-test");
-
-const failure = (reason: SharedMemoryError["reason"]) =>
-  Effect.fail(new SharedMemoryError({ reason, message: OLD_TEXT, fix: OLD_TEXT }));
-
-const fixture = (confirmStop = false) => {
-  const root = newTempDir("pl-m-memory-", { short: true });
-  const settingsPath = join(root, "host-settings.json");
-  const settings = hostSettings(settingsPath);
-
-  const driver = fakeDriver("codex", {
+const fixture = (confirmStop = false, realStore = false) => {
+  const driver = makeFakeDriver("codex", {
     onInterrupt: (harness) => (confirmStop ? confirms(harness) : []),
   });
 
-  const controls = {
-    private: true,
-    fence: true,
-    exposures: 0,
-    empty: false,
-    rejectRevision: false,
-    readCalls: 0,
-    applied: 0,
-    owner: true,
-    ownerChecks: Number.POSITIVE_INFINITY,
-    pausePrivacy: Effect.void,
-  };
-
-  const ask = (
-    requestId: RequestId,
-    role: "owner" | "unenrolled" | "agent" | "teammate",
-    text = "Apply this change"
-  ) =>
-    Effect.gen(function* () {
-      const peer = new Rpc.ServerClient(1)
-        .annotate(
-          ConnectionActor,
-          role === "agent" ? { kind: "agentSession", sessionId: SESSION } : userActor
-        )
-        .annotate(ConnectionUserAccess, {
-          holds: () => role !== "unenrolled" && controls.owner && controls.ownerChecks-- > 0,
-          refused: () => false,
-        });
-
-      const respond = dispatchForClient(yield* Engine, peer, {
-        commandId: cid(),
-        command: Command.cases.RespondToApproval.make({
-          sessionId: SESSION,
-          requestId,
-          decision: ApprovalDecision.cases.Answer.make({ text }),
-        }),
-      });
-
-      return yield* role !== "teammate"
-        ? respond
-        : respond.pipe(
-            Effect.provideService(RequestShare, {
-              actor: Actor.cases.Teammate.make({
-                shareId: ShareId.make("test-share"),
-                personId: PersonId.make("teammate"),
-                name: "Teammate",
-              }),
-              grant: ["read", "approve"],
-              role: "contributor",
-            })
-          );
-    });
-
-  const privacy = Layer.succeed(MemorySessionPrivacy)({
-    serialize: (effect) => effect,
-    isPrivate: () =>
-      Effect.suspend(() => {
-        const pause = controls.pausePrivacy;
-        controls.pausePrivacy = Effect.void;
-
-        return pause.pipe(Effect.map(() => controls.private));
-      }),
-    recordExposure: () =>
-      Effect.suspend(() => {
-        if (!controls.private || !controls.fence) return failure("ineligible");
-        controls.exposures++;
-
-        return Effect.void;
-      }),
-  });
-
-  const layers = Layer.mergeAll(
-    engineLayer({
-      filename: join(root, "state.sqlite"),
-      fakes: engineBoundaryFakes(),
-      drivers: [driver],
-    }),
-    McpTokens.layer(join(root, "mcp.sqlite"))
+  return memoryFixture(
+    (filename) => engineLayer({ filename, fakes: makeFakes(), drivers: [driver] }),
+    realStore
   );
-
-  const start = Effect.fnUntraced(function* (starter?: Starter) {
-    const engine = yield* Engine;
-
-    const dispatch = (command: Command) =>
-      engine.dispatch(
-        starter === undefined
-          ? { commandId: cid(), deviceLabel: "test", command }
-          : { commandId: cid(), deviceLabel: "test", command, starter }
-      );
-
-    yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-    const model = yield* EventStore.use((store) => store.model);
-    const workspace = [...model.workspaces.values()][0]!;
-    yield* dispatch(
-      Command.cases.StartSession.make({
-        sessionId: SESSION,
-        workspaceId: workspace.id,
-        harness: "codex",
-        placement: SessionPlacement.cases.InPlace.make({}),
-        permissionMode: "supervised",
-        model: null,
-        effort: null,
-        prompt: "Apply a local release convention",
-        attachments: [],
-      })
-    );
-
-    const record = (yield* waitFor(
-      (m) => m.sessions.get(SESSION)?.session.state === "working"
-    )).sessions.get(SESSION)!;
-
-    const binding = McpBinding.cases.Plain.make({
-      sessionId: SESSION,
-      workspaceId: workspace.id,
-      constellationId: CON,
-    });
-
-    const saved: Lesson = {
-      id: LessonId.make("L-1"),
-      revision: LessonRevision.make(2),
-      title: "Release convention",
-      body: OLD_TEXT,
-      scope: LessonScope.cases.Workspace.make({ workspaceId: workspace.id }),
-      sourceTurn: { sessionId: SESSION, turnId: record.turns[0]!.id },
-      updatedBy: LessonAuthor.cases.User.make({}),
-      protection: "user-protected",
-      createdAt: Timestamp.make("2026-12-07T00:00:00.000Z"),
-      updatedAt: Timestamp.make("2026-12-07T00:00:00.000Z"),
-    };
-
-    const receipts = new Map<RequestId, Lesson>();
-    const reserved = new Set<RequestId>();
-
-    const service = Layer.succeed(SharedMemory)({
-      read: (actor, input) =>
-        Effect.suspend(() => {
-          controls.readCalls++;
-
-          return actor.kind === "agent" &&
-            actor.context.workspaceId === workspace.id &&
-            input.id === saved.id
-            ? Effect.succeed(saved)
-            : failure("not-found");
-        }),
-      search: () =>
-        Effect.sync(() => {
-          const { body: _, ...summary } = saved;
-
-          return { lessons: controls.empty ? [] : [summary], truncated: false };
-        }),
-      brief: () => Effect.succeed({ markdown: "" }),
-      create: (_actor, { title, body, scope, requestId }) =>
-        Effect.sync(() => {
-          const receipt = requestId === undefined ? undefined : receipts.get(requestId);
-
-          if (receipt !== undefined) return { kind: "applied", value: receipt };
-
-          if (scope === "host")
-            return {
-              kind: "approval-required",
-              change: {
-                kind: "create",
-                scope,
-                after: { title, body },
-                sourceTurn: saved.sourceTurn,
-              },
-            };
-
-          const value = {
-            ...saved,
-            id: LessonId.make("L-2"),
-            revision: LessonRevision.make(1),
-            title,
-            body,
-          };
-
-          if (requestId !== undefined) receipts.set(requestId, value);
-          controls.applied++;
-
-          return { kind: "applied", value };
-        }),
-      revise: (_actor, { requestId, title, body }) =>
-        Effect.suspend<LessonMutation<Lesson>, SharedMemoryError, never>(() => {
-          const receipt = requestId === undefined ? undefined : receipts.get(requestId);
-
-          if (receipt !== undefined)
-            return Effect.succeed({ kind: "applied" as const, value: receipt });
-
-          if (controls.rejectRevision || (requestId !== undefined && reserved.has(requestId)))
-            return failure("conflict");
-
-          if (requestId !== undefined) reserved.add(requestId);
-
-          return Effect.succeed({
-            kind: "approval-required" as const,
-            change: { kind: "revise", before: saved, after: { title, body } } as const,
-          });
-        }),
-      forget: () =>
-        Effect.succeed({ kind: "approval-required", change: { kind: "forget", before: saved } }),
-      applyApproved: (_actor, change: MemoryApprovalChange, id) =>
-        Effect.suspend(() => {
-          if (controls.rejectRevision) return failure("conflict");
-          const value = { ...saved, revision: LessonRevision.make(3) };
-
-          if (id !== undefined) receipts.set(id, value);
-          controls.applied++;
-
-          return Effect.succeed(
-            change.kind === "forget" ? { id: value.id, revision: value.revision } : value
-          );
-        }),
-    });
-
-    const local = sharedMemoryEligibilityLayerAt(() => settingsPath).pipe(Layer.provide(privacy));
-    const commands = fakeCommands().commands;
-
-    const services = yield* Layer.build(Layer.mergeAll(local, service));
-    const { origin } = yield* mcpHttp(commands).pipe(Effect.provide(services));
-
-    const tokens = yield* McpTokens;
-
-    return { origin, binding, tokens, dispatch, commands, session: record.session };
-  });
-
-  const run = async <A, E>(
-    effect: Effect.Effect<A, E, Engine | EventStore | McpTokens | Scope.Scope>
-  ) => {
-    try {
-      return await Effect.runPromise(Effect.scoped(effect.pipe(Effect.provide(layers))));
-    } finally {
-      removeTempDir(root);
-    }
-  };
-
-  return {
-    controls,
-    run,
-    start,
-    ask,
-    enable: (enabled: boolean) => settings.set(SHARED_MEMORY_ENABLED_KEY, enabled),
-  };
 };
-
-const connect = Effect.fnUntraced(function* (
-  fixture: { origin: string; tokens: McpTokens["Service"] },
-  binding: McpBinding,
-  existingToken?: string
-) {
-  const token = existingToken ?? (yield* fixture.tokens.issue(binding));
-
-  const client = yield* Effect.acquireRelease(
-    Effect.sync(() => new Client({ name: "memory-test", version: "1" })),
-    (client) => Effect.promise(() => client.close())
-  );
-
-  yield* Effect.promise(() =>
-    client.connect(
-      // SAFETY: the SDK's optional sessionId differs only under exactOptionalPropertyTypes.
-      new StreamableHTTPClientTransport(new URL(`${fixture.origin}/mcp/${token}`)) as Transport
-    )
-  );
-
-  return client;
-});
-
-const pendingRequest = Effect.map(
-  waitFor((m) => (m.sessions.get(SESSION)?.pending.size ?? 0) > 0),
-  (model) => Option.getOrThrow(Option.fromIterable(model.sessions.get(SESSION)!.pending.values()))
-);
 
 const names = new Set(["recall", "remember", "forget"]);
 
@@ -435,8 +112,8 @@ test("memory catalog is opt-in and cached calls fail closed; only nonempty recal
   );
 });
 
-test("committed Worker rejection closes memory before the token subscriber runs", async () => {
-  const f = fixture();
+test("committed Worker rejection closes memory and refuses a waiting write before token revocation", async () => {
+  const f = fixture(false, true);
   f.enable(true);
   await f.run(
     Effect.gen(function* () {
@@ -480,6 +157,20 @@ test("committed Worker rejection closes memory before the token subscriber runs"
       expect((yield* Effect.promise(() => catalog(client))).map((tool) => tool.name)).toContain(
         "recall"
       );
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      f.controls.pauseWrite = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release))
+      );
+
+      const write = yield* Effect.promise(() =>
+        client.callTool({
+          name: "remember",
+          arguments: { title: "Worker note", body: "Synthetic lesson" },
+        })
+      ).pipe(Effect.forkScoped);
+
+      yield* Deferred.await(waiting);
       yield* commit(
         DomainEvent.cases.AttemptRejected.make({
           constellationId,
@@ -491,6 +182,15 @@ test("committed Worker rejection closes memory before the token subscriber runs"
         })
       );
 
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(write)).isError).toBe(true);
+      expect(
+        yield* server.memory.search(
+          { kind: "user", view: { workspaceId: server.binding.workspaceId } },
+          {}
+        )
+      ).toEqual({ lessons: [], truncated: false });
+
       // No Constellation subscriber runs in this fixture: its old token row is still live.
       expect(yield* server.tokens.authenticate(token)).toEqual(binding);
       expect(yield* Effect.promise(() => catalog(client))).toEqual([]);
@@ -500,8 +200,7 @@ test("committed Worker rejection closes memory before the token subscriber runs"
       );
 
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result)).not.toContain(OLD_TEXT);
-      expect(f.controls.readCalls).toBe(0);
+      expect(JSON.stringify(result)).not.toContain("Synthetic lesson");
     })
   );
 });
@@ -719,3 +418,126 @@ test("a failed fence or a declined Approval retires the call without releasing s
     })
   );
 });
+
+test("a waiting, exactly approved Host draft survives an unrelated committed update", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+      const call = Effect.promise(() => client.callTool({ name: "remember", arguments: host }));
+      const write = yield* call.pipe(Effect.forkScoped);
+      const approval = yield* pendingRequest;
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      f.controls.pauseWrite = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release))
+      );
+      yield* f.ask(approval.id, "owner");
+      yield* Deferred.await(waiting);
+      yield* server.dispatch(
+        Command.cases.RenameSession.make({ sessionId: SESSION, title: "Updated session name" })
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      const result = yield* Fiber.join(write);
+      expect(JSON.stringify(result)).toContain("Saved L-1 (revision 1)");
+      expect(yield* call).toEqual(result);
+      expect(
+        yield* server.memory.read(
+          { kind: "user", view: { workspaceId: null } },
+          { id: LessonId.make("L-1") }
+        )
+      ).toMatchObject({
+        title: host.title,
+        body: host.body,
+        sourceTurn: { sessionId: SESSION, turnId: approval.turnId },
+      });
+    })
+  );
+});
+
+for (const revocation of ["stop", "binding", "opt-out", "owner", "stop-and-continue"] as const) {
+  test(`a real lesson write waiting at SQLite refuses ${revocation}`, async () => {
+    const f = fixture(true, true);
+    f.enable(true);
+
+    await f.run(
+      Effect.gen(function* () {
+        const server = yield* f.start();
+        const token = yield* server.tokens.issue(server.binding);
+        const client = yield* connect(server, server.binding, token);
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        const pause = Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(release))
+        );
+
+        const protectedWrite = revocation === "owner" || revocation === "stop-and-continue";
+        const args = protectedWrite ? host : { ...host, scope: "workspace" };
+
+        if (revocation === "binding" || revocation === "opt-out") f.controls.pauseCommit = pause;
+
+        if (revocation === "stop") f.controls.pauseWrite = pause;
+
+        const call = yield* Effect.promise(() =>
+          client.callTool({ name: "remember", arguments: args })
+        ).pipe(Effect.forkScoped);
+
+        if (protectedWrite) {
+          const approval = yield* pendingRequest;
+
+          if (revocation === "owner") f.controls.pauseCommit = pause;
+          else f.controls.pauseWrite = pause;
+          yield* f.ask(approval.id, "owner");
+        }
+
+        yield* Deferred.await(waiting);
+
+        switch (revocation) {
+          case "owner":
+            f.controls.owner = false;
+
+            break;
+          case "binding":
+            yield* server.tokens.revokeSession(SESSION);
+
+            break;
+          case "opt-out":
+            f.enable(false);
+
+            break;
+          case "stop":
+          case "stop-and-continue":
+            yield* server.dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* waitFor(
+              (model) => model.sessions.get(SESSION)?.turns[0]?.status === "interrupted"
+            );
+
+            if (revocation === "stop-and-continue") {
+              yield* server.dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
+              yield* waitFor((model) => model.sessions.get(SESSION)?.session.state === "working");
+            }
+
+            break;
+        }
+
+        yield* Deferred.succeed(release, undefined);
+
+        expect((yield* Fiber.join(call)).isError).toBe(true);
+        expect(
+          yield* server.memory.search(
+            { kind: "user", view: { workspaceId: server.binding.workspaceId } },
+            {}
+          )
+        ).toEqual({
+          lessons: [],
+          truncated: false,
+        });
+      })
+    );
+  });
+}

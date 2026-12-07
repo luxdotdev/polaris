@@ -479,9 +479,7 @@ export const mcpHttp = (
                 started,
                 {
                   visualize: url.searchParams.get("visuals") !== "off",
-                  liveMemoryBinding: tokens
-                    .authenticate(token)
-                    .pipe(Effect.orElseSucceed(() => null)),
+                  liveMemoryBinding: () => tokens.authenticateNow(token),
                 },
                 AbortSignal.any([request.signal, controller.signal])
               ),

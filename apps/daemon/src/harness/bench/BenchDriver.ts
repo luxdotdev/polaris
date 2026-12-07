@@ -51,7 +51,7 @@ import { commandSnapshots } from "../../git/commandSnapshots.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { childEnv } from "../../service/childEnv.ts";
 import { runSubagent } from "./subagent.ts";
-import { isPreambleProbe, isToolProbe, preambleProbe, toolProbe } from "./preamble.ts";
+import { harnessProbe, isHarnessProbe } from "./preamble.ts";
 import { steerItem } from "../userMessage.ts";
 
 const BenchTurnScriptSchema = Schema.Struct({
@@ -420,8 +420,7 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
     Effect.gen(function* () {
       const reviewer = isReviewerPrompt(input.prompt);
       const drafting = isAcceptDraftPrompt(input.prompt);
-      const calling = isToolProbe(input.prompt);
-      const probing = isPreambleProbe(input.prompt) || calling;
+      const probing = isHarnessProbe(input.prompt);
 
       const script = probing
         ? { ...DEFAULT_SCRIPT, items: 0 }
@@ -447,9 +446,7 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
         yield* emit(
           HarnessEvent.ItemCompleted({
             turnId,
-            item: calling
-              ? yield* toolProbe(options, turnId, input.prompt)
-              : yield* preambleProbe(options, turnId),
+            item: yield* harnessProbe(options, turnId, input.prompt),
           })
         );
       const files = touchFiles(options.cwd, turnId, script.touchFiles);
