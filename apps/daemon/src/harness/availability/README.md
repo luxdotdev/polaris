@@ -10,10 +10,12 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 
 ## Statuses
 
+<!-- Status order and sign-in argv from stageHarnessProbe in probe.ts -->
+
 Checked in this order, stopping at the first that applies:
 
 1. **`not-installed`**: no binary. `signInArgv` is null; Clients show the catalogue's `setup.install` line and link `setup.docsUrl`; Polaris never installs a Harness.
-2. **`unknown`**: `<binary> --version` failed. `detail` is its first stderr line.
+2. **`unknown`**: `<binary> --version` failed or did not report a recognized version. `detail` gives a fixed reason, such as a timeout, an exit code, or unrecognized version output. It never includes the CLI’s stderr.
 3. **`outdated`**: the version is below the catalogue entry's `minVersion` (`compareVersions`: `Bun.semver.order`, except that a dated version's build hash, as Cursor CLI's `2026.12.01-2cce722`, is ignored rather than read as a prerelease). Sign-in isn't checked: an old binary may not have the status command.
 4. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below).
 
@@ -67,9 +69,17 @@ Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 - **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does (1.0.89).
 - **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. On macOS, `fx status --json` (0.0.18) took 111 ms signed in; it still reported the same provider count with outbound networking denied (77 ms). The plain run changed metadata on `auth.lock` only. With a temporary home it reported `auth: "missing"` in 68–73 ms, creating `auth.lock` only if `$FX_HOME` already existed.
 - **Cursor CLI:** `--version` writes `~/.cursor/cli-config.json`, so it runs with `CURSOR_CONFIG_DIR` on an empty scratch directory; both commands also write its compile cache under `~/Library/Caches/cursor-compile-cache`, as every start does. `status` leaves `cli-config.json` unchanged. Measured with 2026.12.01-2cce722.
-- Commands run directly as argv (no shell), in the user's home directory with stdin closed, a 5 s timeout, and a 64 KiB cap on each output stream. A timeout or overflow is `unknown`; partial output is discarded.
 
-Tested with fake binaries on PATH (`probe.test.ts`), which assert which commands ran and that a never-run Host's home stays empty.
+## Probe subprocesses
+
+<!-- Probe subprocess environment, output, and cleanup in probe.ts -->
+
+- Commands run in the user's home directory with stdin closed, a 5 s timeout, and a 64 KiB cap on each output stream. A timeout or overflow is `unknown`; partial output is discarded.
+- The child environment contains only PATH (absolute entries), home, user, locale, temporary directories, standard XDG locations, Windows startup variables, and the selected Harness's config and no-update settings. For fx this includes [`FX_HOME`](https://fx.sh/docs/configure-fx/configuration); agy uses its home under `~/.gemini/antigravity-cli` and gets no extra variables. `POLARIS_*` binary overrides are used for lookup, not passed to the child. Provider keys, tokens, proxy credentials and `SSH_AUTH_SOCK` are not inherited.
+- Failed version probes put only the classified reason on the wire. If the CLI wrote to stderr, the Daemon's debug log records a redaction marker instead of any subprocess text.
+- On POSIX, probes own a process group. A timeout, output overflow, interruption, or a helper left in the group at completion triggers SIGTERM; the group gets SIGKILL after a 100 ms grace if still present. Windows uses `taskkill /T /F` while the probe's root is alive (ADR 0061). Neither mechanism is a sandbox for a process that leaves its group or tree.
+
+Tests use fake binaries on PATH to check the environment, classified reports, sign-in behavior, and timeout cleanup.
 
 ## Cost
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_CATALOGUE } from "@polaris/protocol";
 import { Deferred, Duration, Effect, Fiber, Option, type Scope, Stream } from "effect";
@@ -15,6 +15,7 @@ import {
 import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 import { runProbe } from "./probe.ts";
 import { bunFake, shellFake, shPath } from "../testing/shellFake.ts";
+import { isRunning } from "../../platform/processes.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const dirs: Array<string> = [];
@@ -74,8 +75,50 @@ test("a probe that times out cannot report success from partial stdout", async (
   expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
     exitCode: null,
     stdout: "",
+    failure: "timed out",
   });
 }, 8_000);
+
+// A killed orphan can briefly be a zombie on POSIX; it can no longer do work.
+const isLive = (pid: number) => {
+  const stat = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(pid)]);
+
+  return stat.exitCode === 0 && !stat.stdout.toString().trim().startsWith("Z");
+};
+
+test.skipIf(process.platform === "win32")(
+  "a probe timeout escalates when a grandchild ignores SIGTERM",
+  async () => {
+    const host = fakeHost();
+
+    const grandchild = `
+    const { writeFileSync } = require("node:fs");
+    process.on("SIGTERM", () => writeFileSync("term-received", "yes"));
+    writeFileSync("grandchild-pid", String(process.pid));
+    await Bun.sleep(12_000);
+  `;
+
+    const helper = `await Bun.spawn([process.execPath, "-e", ${JSON.stringify(grandchild)}]).exited`;
+    const root = `await Bun.spawn([process.execPath, "-e", ${JSON.stringify(helper)}], { stdout: "inherit", stderr: "inherit" }).exited`;
+    const argv = [process.execPath, "-e", root];
+    let pid: number | undefined;
+
+    try {
+      expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
+        exitCode: null,
+      });
+      pid = Number(readFileSync(join(host.env.HOME, "grandchild-pid"), "utf8"));
+      expect(pid).toBeGreaterThan(0);
+
+      for (let i = 0; i < 20 && isLive(pid); i++) await Bun.sleep(10);
+      expect(isLive(pid)).toBe(false);
+      expect(readFileSync(join(host.env.HOME, "term-received"), "utf8")).toBe("yes");
+    } finally {
+      if (pid !== undefined && pid > 0 && isRunning(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+  8_000
+);
 
 describe("harness.availability", () => {
   test("probes once, answers from the cache, probes again on refresh", async () => {
