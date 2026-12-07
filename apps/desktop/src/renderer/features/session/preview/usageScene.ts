@@ -66,11 +66,27 @@ export const usageLimits = (scene: string) => [
 
 export const isUsage = (scene: string) => scene === "usage-2" || scene === "usage-3";
 
-/** The composer's usage-running-low scenes: alone, and behind the context bar near 100%. */
-export const LOW_USAGE_SCENES = ["low-usage", "low-usage-context"] as const;
+/**
+ * The composer's usage-running-low scenes: alone, behind the context bar near 100%, and a
+ * status-only warning (no percentage).
+ */
+export const LOW_USAGE_SCENES = ["low-usage", "low-usage-context", "low-usage-status"] as const;
 
-export const lowUsageLimits = () => [
+const statusOnly = (scope: string) =>
+  new PlanLimit({
+    harness: "claude",
+    kind: "weekly",
+    scope,
+    windowMinutes: 10_080,
+    usedPercent: null,
+    status: "warning",
+    resetsAt: later(2 * 24 * 60),
+    observedAt: ago(1),
+    plan: "max",
+  });
+
+export const lowUsageLimits = (scene: string) => [
   window_("claude", "five-hour", null, 46),
   window_("claude", "weekly", null, 71),
-  window_("claude", "weekly", "Opus", 92),
+  scene === "low-usage-status" ? statusOnly("Opus") : window_("claude", "weekly", "Opus", 92),
 ];

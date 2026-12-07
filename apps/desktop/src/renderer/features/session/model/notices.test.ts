@@ -42,6 +42,7 @@ const usage = usageLow({
       weeklyPerSession: null,
     },
   ],
+  hostKey: "studio",
   harness: "claude",
   model: "opus",
   dismissed: [],

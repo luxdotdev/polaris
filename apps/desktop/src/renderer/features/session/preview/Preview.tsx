@@ -171,8 +171,9 @@ const windowsWorktree = new Worktree({
   isMain: true,
 });
 
-/** The planning session at rest, before its todo list, its context at 95% when `full`. */
-const lowUsage = (full: boolean): SessionModel => {
+/** The planning session at rest, before its todo list; its context at 95% on `low-usage-context`. */
+const lowUsage = (scene: (typeof LOW_USAGE_SCENES)[number]): SessionModel => {
+  const full = scene === "low-usage-context";
   const m = planning();
   const s = m.session;
 
@@ -182,7 +183,7 @@ const lowUsage = (full: boolean): SessionModel => {
     ? new ContextUsage({ usedTokens: 190_000, windowTokens: 200_000 })
     : s.contextUsage;
 
-  const id = SessionId.make(full ? "s-low-usage-context" : "s-low-usage");
+  const id = SessionId.make(`s-${scene}`);
 
   return {
     ...m,
@@ -226,8 +227,9 @@ const SCENES = {
   "traces-output": tracesOutput,
   shared,
   "shared-recall": sharedRecall,
-  "low-usage": () => lowUsage(false),
-  "low-usage-context": () => lowUsage(true),
+  "low-usage": () => lowUsage("low-usage"),
+  "low-usage-context": () => lowUsage("low-usage-context"),
+  "low-usage-status": () => lowUsage("low-usage-status"),
 } as const;
 
 const SCENE_NAMES = [
@@ -398,7 +400,7 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
 
   if (kind === "traces.watch") return [fixtureSnapshot("traces")];
 
-  if (kind === "plan-limits" && scene.startsWith("low-usage")) return lowUsageLimits();
+  if (kind === "plan-limits" && scene.startsWith("low-usage")) return lowUsageLimits(scene);
 
   return kind === "plan-limits" ? LIMITS : [];
 };

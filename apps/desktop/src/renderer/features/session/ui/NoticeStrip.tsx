@@ -23,7 +23,6 @@ import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
 import type { UsageLow } from "../model/usageLow.ts";
 import { leftPhrase, shortDuration, windowName } from "../../harness/model/limits.ts";
-import { useNow } from "../../../shell/useNow.ts";
 import { WELL } from "./marks.tsx";
 import { SubagentMoon } from "./subagentRow.tsx";
 import { Step } from "./plan.tsx";
@@ -51,6 +50,8 @@ export interface NoticeStripProps {
   readonly onDismissContext: (share: number) => void;
   /** Closes the usage notice until less is left (`usageLow`'s `dismissed`). */
   readonly onDismissUsage?: ((low: UsageLow) => void) | undefined;
+  /** The clock usage low's countdown reads; its reading's own time until one is given. */
+  readonly now?: number | undefined;
   readonly onSwitchModel: () => void;
   /** The fan-out suggestion's "Plan constellation", and its close. */
   readonly onPlanConstellation?: (() => void) | undefined;
@@ -69,6 +70,20 @@ const ClockGlyph = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
     <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.1" />
     <path d="M6 3.5V6l1.75 1.25" fill="none" stroke="currentColor" strokeWidth="1.1" />
+  </svg>
+);
+
+/** A status-only usage reading: a dial with no fill, since there is no share to show. */
+const DialGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+    <path d="M1.75 8a4.25 4.25 0 1 1 8.5 0" fill="none" stroke="currentColor" strokeWidth="1.2" />
+    <path
+      d="M6 8l2-2.75"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+    />
   </svg>
 );
 
@@ -370,11 +385,17 @@ const Usage = ({
   readonly props: NoticeStripProps;
   readonly more: ReactNode;
 }) => {
-  const words = usageWords(low, useNow(60_000));
+  const words = usageWords(low, props.now ?? Date.parse(low.limit.observedAt));
 
   return (
     <div className={ROW} data-testid="notice-usage">
-      <ContextRing share={low.left === null ? 1 : 1 - low.left / 100} className="size-3" />
+      {low.left === null ? (
+        <span className="text-text-subtle" data-testid="usage-status-glyph">
+          <DialGlyph />
+        </span>
+      ) : (
+        <ContextRing share={1 - low.left / 100} className="size-3" />
+      )}
       <span className="text-body text-text-strong tabular shrink-0 font-medium">{words.title}</span>
       {words.detail === null ? null : (
         <span className="text-caption text-text-subtle tabular min-w-0 truncate">

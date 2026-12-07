@@ -4,7 +4,7 @@
  * the Harness can't switch).
  */
 import type { Command, RequestId, SessionId } from "@polaris/protocol";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { turnNumber } from "../model/turnGroups.ts";
 import { type Harness, sessionCelestial } from "@polaris/ui";
 import { Commands } from "../../../commands.ts";
@@ -55,8 +55,13 @@ import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
-import { dismissUsage, type UsageDismissal, usageLow } from "../model/usageLow.ts";
-import { useNow } from "../../../shell/useNow.ts";
+import {
+  dismissUsage,
+  liveDismissals,
+  type UsageDismissal,
+  usageLow,
+  usageMayRunLow,
+} from "../model/usageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
@@ -128,6 +133,51 @@ const latestFanOut = (turns: SessionModel["turns"]) => {
   return latest === undefined ? null : { id: latest.turn.id, subagents: latest.subagents.length };
 };
 
+/** A minute clock, running only while `active`. */
+const useClock = (active: boolean): number => {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const tick = () => setNow(Date.now());
+    // Catch up at once: the clock may have stood still since the composer opened.
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 60_000);
+
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [active]);
+
+  return now;
+};
+
+/** The usage-low notice, its closes, and the clock its expiry and countdown read. */
+const useUsageLow = (hostKey: string, session: SessionData) => {
+  const [dismissed, setDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
+
+  const scope = {
+    limits: usePlanLimits(hostKey),
+    hostKey,
+    harness: session.harness,
+    model: session.model,
+  };
+
+  const now = useClock(usageMayRunLow(scope));
+  const live = liveDismissals({ ...scope, dismissed, now });
+
+  // A close is forgotten once its reset passes or its window recovers (state adjusted in render).
+  if (live.length !== dismissed.length) setDismissed(live);
+
+  return {
+    low: usageLow({ ...scope, dismissed: live, now }),
+    now,
+    dismiss: (low: NonNullable<ReturnType<typeof usageLow>>) =>
+      setDismissed((d) => dismissUsage(d, low)),
+  };
+};
+
 export const SessionComposer = (props: SessionComposerProps) => {
   const { hostKey, uiKey, harness, session, model } = props;
   const host = useHost(hostKey);
@@ -161,9 +211,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
-  const [usageDismissed, setUsageDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
-  const planLimits = usePlanLimits(hostKey);
-  const now = useNow(60_000);
+  const usage = useUsageLow(hostKey, session);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -391,13 +439,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           outbox: ui.outbox,
           contextShare: contextShare(session),
           contextDismissedAt,
-          usage: usageLow({
-            limits: planLimits,
-            harness: session.harness,
-            model: session.model,
-            dismissed: usageDismissed,
-            now,
-          }),
+          usage: usage.low,
           limited: session.state === "limited",
           resetsAt: session.limitResetsAt ?? null,
           subagents: roster.rows,
@@ -407,7 +449,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
         onUnqueue={props.outbox.edit}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
-        onDismissUsage={(low) => setUsageDismissed((d) => dismissUsage(d, low))}
+        onDismissUsage={usage.dismiss}
+        now={usage.now}
         onSwitchModel={() => setPickerOpen(true)}
         onPlanConstellation={planConstellation}
         onDismissFanOut={() =>

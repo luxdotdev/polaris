@@ -6,7 +6,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { approval } from "../../../store/fixtures.testing.ts";
 import { type NoticeInput, notices } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
-import { usageLow } from "../model/usageLow.ts";
+import {
+  dismissUsage,
+  type UsageDismissal,
+  type UsageLowInput,
+  usageLow,
+} from "../model/usageLow.ts";
+import { useState } from "react";
 import { NoticeStrip, usageWords } from "./NoticeStrip.tsx";
 
 afterEach(() => cleanup());
@@ -114,33 +120,69 @@ describe("an approval in the notice strip", () => {
   });
 });
 
-describe("usage running low in the notice strip", () => {
-  const NOW = Date.parse("2026-12-07T10:00:00.000Z");
+type Limit = UsageLowInput["limits"][number];
 
-  const lowOn = (patch: { usedPercent: number | null; status?: "ok" | "warning" | "reached" }) =>
-    usageLow({
-      limits: [
-        {
-          harness: "claude",
-          kind: "weekly",
-          scope: "Opus",
-          windowMinutes: 10_080,
-          status: "ok",
-          resetsAt: "2026-12-09T10:00:00.000Z",
-          observedAt: "2026-12-07T09:00:00.000Z",
-          plan: "max",
-          weeklyPerSession: null,
-          ...patch,
-        },
-      ],
+const NOW = Date.parse("2026-12-07T10:00:00.000Z");
+
+const window_ = (patch: Partial<Limit>): Limit => ({
+  harness: "claude",
+  kind: "weekly",
+  scope: "Opus",
+  windowMinutes: 10_080,
+  usedPercent: 92,
+  status: "ok",
+  resetsAt: "2026-12-09T10:00:00.000Z",
+  observedAt: "2026-12-07T09:00:00.000Z",
+  plan: "max",
+  weeklyPerSession: null,
+  ...patch,
+});
+
+/** The composer's part in it: closes kept in state, as `SessionComposer` keeps them. */
+const Strip = (props: {
+  readonly limits: ReadonlyArray<Limit>;
+  readonly now?: number;
+  readonly contextShare?: number;
+}) => {
+  const [dismissed, setDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
+  const now = props.now ?? NOW;
+
+  const low = usageLow({
+    limits: props.limits,
+    hostKey: "studio",
+    harness: "claude",
+    model: "opus",
+    dismissed,
+    now,
+  });
+
+  return (
+    <NoticeStrip
+      harness="claude"
+      notices={notices({ ...quiet, contextShare: props.contextShare ?? null, usage: low })}
+      working={undefined}
+      onUnqueue={() => undefined}
+      onCompact={null}
+      onDismissContext={() => undefined}
+      onDismissUsage={(l) => setDismissed((d) => dismissUsage(d, l))}
+      onSwitchModel={() => undefined}
+      now={now}
+    />
+  );
+};
+
+const usageRow = () => screen.getByTestId("notice-usage");
+
+describe("usage running low in the notice strip", () => {
+  const words = (patch: Partial<Limit>) => {
+    const low = usageLow({
+      limits: [window_(patch)],
+      hostKey: "studio",
       harness: "claude",
       model: "opus",
       dismissed: [],
       now: NOW,
     });
-
-  const words = (patch: Parameters<typeof lowOn>[0]) => {
-    const low = lowOn(patch);
 
     return low === null ? null : usageWords(low, NOW);
   };
@@ -162,31 +204,59 @@ describe("usage running low in the notice strip", () => {
     });
   });
 
-  test("waits behind the context bar's +n and closes until less is left", () => {
-    const closed: Array<number | null> = [];
-    const low = lowOn({ usedPercent: 93 });
+  test("a status-only warning draws a dial, not a meter", () => {
+    render(<Strip limits={[window_({ usedPercent: null, status: "warning" })]} />);
 
-    const { unmount } = show({ contextShare: 0.95, usage: low });
+    expect(within(usageRow()).getByTestId("usage-status-glyph")).not.toBeNull();
+    expect(usageRow().querySelector("[data-slot='context-ring']")).toBeNull();
+  });
+
+  test("waits behind the context bar, and +1 opens it under the bar", () => {
+    render(<Strip limits={[window_({ usedPercent: 93 })]} contextShare={0.95} />);
+
+    expect(screen.queryByTestId("notice-usage")).toBeNull();
+    fireEvent.click(screen.getByTestId("notice-more"));
 
     expect(screen.getByTestId("notice-context")).not.toBeNull();
-    expect(screen.queryByTestId("notice-usage")).toBeNull();
-    expect(screen.getByTestId("notice-more").textContent).toContain("+1");
-    unmount();
+    expect(usageRow().textContent).toContain("Usage 7% left");
+  });
 
+  test("closing one window shows the next one low", () => {
     render(
-      <NoticeStrip
-        harness="claude"
-        notices={notices({ ...quiet, usage: low })}
-        working={undefined}
-        onUnqueue={() => undefined}
-        onCompact={null}
-        onDismissContext={() => undefined}
-        onDismissUsage={(l) => closed.push(l.left)}
-        onSwitchModel={() => undefined}
+      <Strip
+        limits={[
+          window_({ kind: "five-hour", scope: null, usedPercent: 93 }),
+          window_({ usedPercent: 92 }),
+        ]}
       />
     );
 
-    fireEvent.click(within(screen.getByTestId("notice-usage")).getByLabelText("Close"));
-    expect(closed).toEqual([7]);
+    expect(usageRow().textContent).toContain("5-hour");
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+
+    expect(usageRow().textContent).toContain("Weekly (Opus)");
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+
+    expect(screen.queryByTestId("notice-strip")).toBeNull();
+  });
+
+  test("a closed warning returns in the window's next cycle", () => {
+    const before = [window_({ usedPercent: 95 })];
+    const { rerender } = render(<Strip limits={before} />);
+
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+    expect(screen.queryByTestId("notice-usage")).toBeNull();
+
+    const next = [window_({ usedPercent: 95, resetsAt: "2026-12-16T10:00:00.000Z" })];
+
+    rerender(<Strip limits={next} now={Date.parse("2026-12-09T10:00:00.000Z")} />);
+    expect(usageRow().textContent).toContain("Usage 5% left");
+  });
+
+  test("a reached window has Switch model and no close", () => {
+    render(<Strip limits={[window_({ usedPercent: 100 })]} />);
+
+    expect(within(usageRow()).getByText("Switch model")).not.toBeNull();
+    expect(within(usageRow()).queryByLabelText("Close")).toBeNull();
   });
 });
