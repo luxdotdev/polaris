@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ProcessStatus } from "../processTable.ts";
+import { collectUntilRetired } from "./command.ts";
 import { startWindowsProcess } from "./index.ts";
 import { OwnedProcessTree, stopPosixTree } from "./tree.ts";
 
@@ -33,7 +34,12 @@ test("teardown escalates against captured descendants after the agent exits", as
     status: (pid) => rows.get(pid),
     children: (pid) => [...rows.keys()].filter((child) => rows.get(child)?.parentPid === pid),
     signal: (pid, signal) => {
-      if (pid === -10 && signal === "SIGTERM") {
+      if (signal === "SIGKILL") rows.delete(pid);
+    },
+    signalGroup: (pgid, signal) => {
+      if (![...rows.values()].some(({ group }) => group === pgid)) return "absent";
+
+      if (signal === "SIGTERM") {
         exitCode = 0;
         rows.delete(10);
         rows.set(20, row(1, 20, "b"));
@@ -41,10 +47,9 @@ test("teardown escalates against captured descendants after the agent exits", as
         rows.set(50, row(1, 50, "unrelated"));
       }
 
-      if (signal === "SIGKILL") {
-        if (pid === -10) rows.delete(40);
-        else rows.delete(pid);
-      }
+      if (signal === "SIGKILL") rows.delete(40);
+
+      return "sent";
     },
   });
 
@@ -53,25 +58,75 @@ test("teardown escalates against captured descendants after the agent exits", as
   expect([...rows.keys()]).toEqual([50]);
 });
 
-test("after a successful exit, the reaper retires only identities recovered by the ownership scan", async () => {
-  const root = { pid: 10, exitCode: 0, signalCode: null };
+test.each(["new leader", "observed empty"])(
+  "the macOS reaper leaves a reused group alone (%s)",
+  async (reuse) => {
+    const root = { pid: 10, exitCode: 0, signalCode: null };
 
-  const rows = new Map<number, ProcessStatus>([
-    [20, { parentPid: 1, group: 20, started: "owned", dead: false }],
-    [30, { parentPid: 1, group: 10, started: "unrelated", dead: false }],
-  ]);
+    const rows = new Map<number, ProcessStatus>([
+      [10, { parentPid: 2, group: 10, started: "original", dead: false }],
+      [20, { parentPid: 1, group: 20, started: "owned", dead: false }],
+    ]);
+
+    let groupReused = false;
+
+    const tree = new OwnedProcessTree(root.pid, {
+      status: (pid) => rows.get(pid),
+      children: () => [],
+      signal: (pid) => void rows.delete(pid),
+      signalGroup: (_, signal) => {
+        if (!groupReused) {
+          rows.set(30, { parentPid: 1, group: 10, started: "unrelated", dead: false });
+          groupReused = true;
+
+          return "absent";
+        }
+
+        if (signal !== 0) rows.delete(30);
+
+        return "sent";
+      },
+    });
+
+    rows.delete(10);
+
+    if (reuse === "new leader") {
+      rows.set(10, { parentPid: 2, group: 10, started: "replacement", dead: false });
+      rows.set(30, { parentPid: 10, group: 10, started: "unrelated", dead: false });
+      groupReused = true;
+    }
+
+    expect(await stopPosixTree(root, tree, () => tree.remember([[20, "owned"]]))).toBe(true);
+    expect([...rows.keys()].filter((pid) => pid !== 10)).toEqual([30]);
+    expect(rows.get(10)?.started).toBe(reuse === "new leader" ? "replacement" : undefined);
+  }
+);
+
+test("macOS retirement fails if the group has members after SIGKILL", async () => {
+  const root = { pid: 10, exitCode: 0, signalCode: null };
+  const signals = new Set<number | NodeJS.Signals>();
 
   const tree = new OwnedProcessTree(root.pid, {
-    status: (pid) => rows.get(pid),
+    status: () => undefined,
     children: () => [],
-    signal: (pid) => {
-      if (pid === -10) rows.delete(30);
-      else rows.delete(pid);
+    signal() {},
+    signalGroup: (_, signal) => {
+      signals.add(signal);
+
+      return "sent";
     },
   });
 
-  expect(await stopPosixTree(root, tree, () => tree.remember([[20, "owned"]]))).toBe(true);
-  expect([...rows.keys()]).toEqual([30]);
+  const result = await collectUntilRetired(
+    { retire: () => stopPosixTree(root, tree, undefined, 25) },
+    { signal: new AbortController().signal, timeoutMs: 500 },
+    async () => "[]",
+    (reason) => reason
+  );
+
+  expect(result).toBe("could not retire");
+  expect(signals.has("SIGTERM")).toBe(true);
+  expect(signals.has("SIGKILL")).toBe(true);
 });
 
 test.each([0, 1])(

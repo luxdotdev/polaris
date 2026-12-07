@@ -1,6 +1,44 @@
 import { expect, test } from "bun:test";
 import { retireContainedJob } from "../windowsNative.ts";
+import { collectUntilRetired } from "./command.ts";
+import { linuxRetirement } from "./linuxRetirement.ts";
+import { STOP_PROCESS } from "./messages.ts";
 import { signalPinned } from "./pidfd.ts";
+
+test("an unresponsive Linux supervisor does not keep the CLI waiting for retirement", async () => {
+  const exit = Promise.withResolvers<number>();
+  const watchdog = setTimeout(() => exit.resolve(1), 250);
+  const messages: Array<unknown> = [];
+
+  const retire = linuxRetirement(
+    {
+      exitCode: null,
+      signalCode: null,
+      exited: exit.promise,
+      send: (message) => void messages.push(message),
+      kill: () => {
+        throw new Error("The supervisor must stay alive to retire adopted children");
+      },
+    },
+    10
+  );
+
+  try {
+    const result = await collectUntilRetired(
+      { retire },
+      { signal: new AbortController().signal, timeoutMs: 1_000 },
+      async () => "[]",
+      (reason) => reason
+    );
+
+    expect(result).toBe("could not retire");
+    expect(await retire()).toBe(false);
+    expect(messages).toEqual([STOP_PROCESS]);
+  } finally {
+    clearTimeout(watchdog);
+    exit.resolve(0);
+  }
+});
 
 test("Linux skips a process whose identity changed as it acquired the pidfd", () => {
   const openFds = new Set<number>();

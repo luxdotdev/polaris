@@ -6,8 +6,9 @@ import { executableOf } from "../executable.ts";
 import { containProcessUntilEmpty } from "../windowsNative.ts";
 import { trackDarwinProcess } from "./darwin.ts";
 import { newOwner, OWNER_ENV } from "./darwinOwnership.ts";
-import { startMessage, STOP_PROCESS } from "./messages.ts";
-import { type OwnedProcessTree, running } from "./tree.ts";
+import { linuxRetirement } from "./linuxRetirement.ts";
+import { startMessage } from "./messages.ts";
+import type { OwnedProcessTree } from "./tree.ts";
 
 type Stdio = "pipe" | "ignore";
 
@@ -86,23 +87,7 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
     throw error;
   }
 
-  let retirement: Promise<boolean> | undefined;
-
-  const stop = async () => {
-    if (running(child)) {
-      try {
-        child.send(STOP_PROCESS);
-      } catch {
-        child.kill("SIGTERM");
-      }
-    }
-
-    await child.exited;
-
-    return child.signalCode === null;
-  };
-
-  return { child, retire: () => (retirement ??= stop()) };
+  return { child, retire: linuxRetirement(child) };
 };
 
 /** Owns one CLI invocation; retirement must also be awaited after a successful exit. */

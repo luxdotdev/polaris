@@ -1,4 +1,17 @@
+import { Schema } from "effect";
 import { processChildren, processStatus } from "../processTable.ts";
+
+type GroupResult = "absent" | "sent" | "unconfirmed";
+
+const isMissing = Schema.is(Schema.Struct({ code: Schema.Literal("ESRCH") }));
+
+const signalGroup = (pgid: number, signal: NodeJS.Signals | 0): GroupResult => {
+  try {
+    return process.kill(-pgid, signal) ? "sent" : "unconfirmed";
+  } catch (error) {
+    return isMissing(error) ? "absent" : "unconfirmed";
+  }
+};
 
 const signalProcess = (pid: number, signal: NodeJS.Signals): void => {
   try {
@@ -12,22 +25,25 @@ interface TreeTable {
   readonly children: typeof processChildren;
   readonly status: typeof processStatus;
   readonly signal: (pid: number, signal: NodeJS.Signals, started?: string) => void;
+  readonly signalGroup?: typeof signalGroup;
 }
 
-const liveTable: TreeTable = {
+const darwinTable: TreeTable = {
   children: processChildren,
   status: processStatus,
   signal: signalProcess,
+  signalGroup,
 };
 
 /** Retains identities through reparenting and checks them again before signalling. */
 export class OwnedProcessTree {
   private readonly descendants = new Map<number, string>();
   private readonly started: string | undefined;
+  private groupGone = false;
 
   constructor(
     private readonly pid: number,
-    private readonly table = liveTable
+    private readonly table = darwinTable
   ) {
     this.started = table.status(pid)?.started;
   }
@@ -69,14 +85,25 @@ export class OwnedProcessTree {
     }
   }
 
-  signal(signal: NodeJS.Signals): void {
+  private signalGroup(signal: NodeJS.Signals | 0): GroupResult {
+    if (this.groupGone || this.table.signalGroup === undefined) return "absent";
     const root = this.table.status(this.pid);
 
-    const groupOwned =
-      root !== undefined && root.started === this.started && root.group === this.pid;
+    // The detached group's ID stays reserved while any member remains.
+    const reused = root !== undefined && (root.started !== this.started || root.group !== this.pid);
+    const result = reused ? "absent" : this.table.signalGroup(this.pid, signal);
+    this.groupGone = result === "absent";
 
-    if (groupOwned) this.table.signal(-this.pid, signal);
-    this.signalDescendants(signal, groupOwned ? this.pid : undefined);
+    return result;
+  }
+
+  hasRemainingGroup(): boolean {
+    return this.signalGroup(0) !== "absent";
+  }
+
+  signal(signal: NodeJS.Signals): void {
+    const groupSignalled = this.signalGroup(signal) === "sent";
+    this.signalDescendants(signal, groupSignalled ? this.pid : undefined);
   }
 
   signalDescendants(signal: NodeJS.Signals, skipGroup?: number): void {
@@ -101,7 +128,7 @@ export class OwnedProcessTree {
 
 export type Child = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
 
-export const running = (child: Child): boolean =>
+export const running = (child: Pick<Child, "exitCode" | "signalCode">): boolean =>
   child.exitCode === null && child.signalCode === null;
 
 export const TERM_GRACE_MS = 150;
@@ -114,14 +141,15 @@ const waitFor = async (done: () => boolean, deadline: number): Promise<void> => 
 export const stopPosixTree = async (
   child: Child,
   tree: OwnedProcessTree,
-  scan = () => {}
+  scan = () => {},
+  killGraceMs = 1_500
 ): Promise<boolean> => {
   const capture = () => {
     scan();
     tree.capture();
   };
 
-  const stopped = () => !running(child) && !tree.hasLiveDescendants();
+  const stopped = () => !running(child) && !tree.hasRemainingGroup() && !tree.hasLiveDescendants();
   capture();
 
   if (stopped()) return true;
@@ -129,7 +157,7 @@ export const stopPosixTree = async (
   await waitFor(stopped, performance.now() + TERM_GRACE_MS);
   capture();
 
-  const deadline = performance.now() + 1500;
+  const deadline = performance.now() + killGraceMs;
 
   while (!stopped() && performance.now() < deadline) {
     tree.signal("SIGKILL");
