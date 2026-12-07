@@ -1200,6 +1200,18 @@ The authenticated Host setting is configuration outside EventStore, like SQL
 dialect and Python interpreter selection. No EventStore command, commit, stream,
 acknowledgment or recovery semantics change. Runtime trace replay includes Evict.
 
+## Shared Memory Approvals (ENG-1278)
+
+The `memory` request in `polaris_test.qnt` abstracts the Daemon-owned question opened by
+`engine/userDecisions.ts`. `mac` represents a live enrolled owner, not a device name in the
+implementation. `decideClient` models the guard in `sharedMemory/decisionAuthority.ts`: a pending
+question on the current Turn can only be answered by the owner, and a committed Stop refuses even
+an owner answer and a late request before the Harness ends the Turn. The Daemon withdraws that question using the
+existing withdrawal event (modeled with `HExpire`). After the decision, the continuation checks for
+Stop and Turn boundary events: Continue keeps the Turn ID but does not restore Approval authority.
+`mcp/tools/memory.slow.test.ts` drives the real Engine and local MCP transport through these races. Lesson persistence and the separate Share/Fork
+fence are not represented by this Approval model.
+
 ## Data Source Approvals (ENG-644)
 
 `data_approvals` in `polaris.qnt` refines the existing HRequest/Respond lifecycle with exact target and whole-server remembering, duplicate requests, bounded waits, revocation and restart. `engine/session.ts` decides `data.approvalRequested`; `data/approvals.ts` commits its events, and `data/approvalStore.ts` projects durable decisions into data.sqlite. Approvals remain pending only with a Turn in flight; waits leave the card in place. Target identity includes engine, host, port, database and user; source names are not permission keys. The existing commit/replay/first-response-wins properties still apply. `verification/dataApprovals.model.slow.test.ts` drives the real machine and persistence against an independent model.

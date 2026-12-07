@@ -15,15 +15,25 @@ import { Context, Data, Effect, Layer, Match, Option, Predicate, Stream } from "
 import type { ServiceError } from "../services.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import {
+  isMemoryDecision,
+  memoryDecisionPrefix,
+  openMemoryDecision,
+} from "../sharedMemory/decisionAuthority.ts";
 
 export interface UserDecisionInput {
   readonly text: string;
   readonly options: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
   readonly timeoutMs: number;
+  /** A Shared Memory Approval is bound to one Turn. The title alone may go into pushes. */
+  readonly memory?: { readonly title: string; readonly turnId: ApprovalRequest["turnId"] };
 }
 
 export type UserDecisionOutcome = Data.TaggedEnum<{
-  Answered: { readonly text: string };
+  Answered: {
+    readonly text: string;
+    readonly stillAuthorized?: Effect.Effect<boolean, ServiceError>;
+  };
   Dismissed: { readonly reason: string | null };
   TimedOut: Record<never, never>;
   /** It went away unanswered: the Turn ended or was stopped, or the Daemon restarted. */
@@ -34,10 +44,11 @@ export type UserDecisionOutcome = Data.TaggedEnum<{
 
 export const UserDecisionOutcome = Data.taggedEnum<UserDecisionOutcome>();
 
-/** Every decision's request id starts with this, so a reply never goes to the Harness. */
+/** Identifies Navigator decisions that the Daemon, not the Harness, consumes. */
 export const USER_DECISION_PREFIX = "navigator-decision-";
 
-export const isUserDecision = (requestId: string) => requestId.startsWith(USER_DECISION_PREFIX);
+export const isUserDecision = (requestId: RequestId) =>
+  requestId.startsWith(USER_DECISION_PREFIX) || isMemoryDecision(requestId);
 
 export const DECISION_TIMED_OUT = "No answer in time";
 
@@ -62,12 +73,12 @@ export const decisionRequest = (
     sessionId,
     turnId,
     kind: "question",
-    title: titleOf(input.text),
-    detail: input.text,
+    title: input.memory?.title ?? titleOf(input.text),
+    detail: input.memory === undefined ? input.text : null,
     options: input.options.map((option) => option.label),
     questions: [
       new ApprovalQuestion({
-        header: "Navigator",
+        header: input.memory === undefined ? "Navigator" : "Shared memory",
         question: input.text,
         options: input.options.map(
           (option) =>
@@ -79,11 +90,17 @@ export const decisionRequest = (
     openedAt,
   });
 
-const outcomeOf = (event: DomainEvent | undefined): UserDecisionOutcome =>
+const outcomeOf = (
+  event: DomainEvent | undefined,
+  stillAuthorized: Effect.Effect<boolean, ServiceError> | undefined
+): UserDecisionOutcome =>
   Match.value(event).pipe(
     Match.tag("ApprovalResolved", ({ decision }) =>
       ApprovalDecision.match(decision, {
-        Answer: ({ text }): UserDecisionOutcome => UserDecisionOutcome.Answered({ text }),
+        Answer: ({ text }): UserDecisionOutcome =>
+          UserDecisionOutcome.Answered(
+            stillAuthorized === undefined ? { text } : { text, stillAuthorized }
+          ),
         Deny: ({ reason }): UserDecisionOutcome => UserDecisionOutcome.Dismissed({ reason }),
         Allow: (): UserDecisionOutcome => UserDecisionOutcome.Dismissed({ reason: null }),
         Provided: (): UserDecisionOutcome => UserDecisionOutcome.Dismissed({ reason: null }),
@@ -157,7 +174,8 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
   const wait = Effect.fnUntraced(function* (
     sessionId: SessionId,
     requestId: RequestId,
-    input: UserDecisionInput
+    input: UserDecisionInput,
+    stillAuthorized: (() => boolean) | undefined
   ) {
     const commits = yield* rt.store.subscribe({ sessionId });
     const record = (yield* rt.store.model).sessions.get(sessionId);
@@ -165,7 +183,12 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (record === undefined) return UserDecisionOutcome.NotFound();
     const turn = workingTurn(record);
 
-    if (turn === undefined) return UserDecisionOutcome.NoTurn();
+    if (
+      turn === undefined ||
+      (input.memory !== undefined &&
+        (input.memory.turnId !== turn.id || turn.interruptRequestedAt != null))
+    )
+      return UserDecisionOutcome.NoTurn();
 
     const opened = yield* rt.signal(sessionId, {
       type: "harness.approvalRequested",
@@ -175,8 +198,20 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (!Predicate.isTagged(opened, "Committed") || opened.sequence === null)
       return UserDecisionOutcome.NoTurn();
 
+    const decisionEnded = Effect.gen(function* () {
+      const current = (yield* rt.store.model).sessions.get(sessionId);
+
+      if (current?.pending.has(requestId) !== true) return true;
+
+      if (input.memory === undefined || workingTurn(current)?.interruptRequestedAt == null)
+        return false;
+      yield* withdraw(sessionId, requestId, "The turn was stopped");
+
+      return true;
+    });
+
     const answered = yield* commits.pipe(
-      Stream.mapEffect(() => Effect.map(pending(sessionId, requestId), (still) => !still)),
+      Stream.mapEffect(() => decisionEnded),
       Stream.takeUntil((done) => done),
       Stream.runDrain,
       Effect.timeoutOption(input.timeoutMs)
@@ -185,15 +220,34 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (Option.isNone(answered) && (yield* pending(sessionId, requestId)))
       yield* withdraw(sessionId, requestId, DECISION_TIMED_OUT);
 
-    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence));
+    const guard =
+      stillAuthorized === undefined
+        ? undefined
+        : rt.store
+            .readEvents({
+              after: opened.sequence,
+              upTo: Number.MAX_SAFE_INTEGER,
+              sessionId,
+              eventTypes: ["InterruptRequested", "TurnEnded", "TurnStarted"],
+            })
+            .pipe(Effect.map((events) => events.length === 0 && stillAuthorized()));
+
+    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), guard);
   });
 
   return {
     ask: (sessionId, input) =>
       Effect.suspend(() => {
-        const requestId = RequestId.make(`${USER_DECISION_PREFIX}${crypto.randomUUID()}`);
+        const prefix = input.memory === undefined ? USER_DECISION_PREFIX : memoryDecisionPrefix;
+        const requestId = RequestId.make(`${prefix}${crypto.randomUUID()}`);
 
-        return Effect.scoped(wait(sessionId, requestId, input)).pipe(
+        const gate =
+          input.memory === undefined
+            ? undefined
+            : openMemoryDecision(rt.store, requestId, sessionId);
+
+        return Effect.scoped(wait(sessionId, requestId, input, gate?.authorized)).pipe(
+          Effect.ensuring(Effect.sync(() => gate?.close())),
           // A tool call the agent abandons withdraws its question.
           Effect.onInterrupt(() =>
             Effect.ignore(withdraw(sessionId, requestId, "The agent stopped waiting"))

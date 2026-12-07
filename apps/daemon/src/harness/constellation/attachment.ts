@@ -37,7 +37,10 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
 
   const started: LeadStarted = yield* leadStarted;
 
-  const options = { visualize: visuals !== "off" };
+  const options = {
+    visualize: visuals !== "off",
+    liveMemoryBinding: tokens.authenticate(token).pipe(Effect.orElseSucceed(() => null)),
+  };
 
   const listTools = async (): Promise<ReadonlyArray<BoundTool>> => {
     const current = await Effect.runPromise(tokens.authenticate(token));
