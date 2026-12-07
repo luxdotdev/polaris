@@ -29,17 +29,19 @@ describe("a host's remote access row", () => {
     expect(html).not.toContain(TAILNET_NOTE.replace("'", "&#x27;"));
   });
 
-  test("off without a gateway, the switch is disabled and says the gateway isn't running", () => {
+  test("off without a remote listener, the switch is disabled and says it isn't running", () => {
     const html = render({ ...off, reason: "gateway-not-running" });
 
-    expect(html).toContain("The gateway isn&#x27;t running on this host.");
+    expect(html).toContain("The daemon&#x27;s remote listener isn&#x27;t running on this host.");
     expect(html).toContain(DISABLED);
   });
 
   test("on but serving something else, it says so and can still be turned off", () => {
     const html = render({ ...off, state: "on", reason: "serving-elsewhere" });
 
-    expect(html).toContain("Tailscale serves /polaris to something other than this host");
+    expect(html).toContain(
+      "Tailscale serves /polaris to something other than the daemon&#x27;s remote listener."
+    );
     expect(html).toContain('aria-checked="true"');
     expect(html).not.toContain(DISABLED);
   });

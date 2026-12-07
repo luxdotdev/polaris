@@ -253,7 +253,7 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
           onCheckedChange={(on) => void enabled(on)}
         />
       }
-      status={memoryLine(memory, clientLabel) ?? "Nothing leaves the machine"}
+      status={memoryLine(memory, clientLabel) ?? "Runs locally"}
       action={
         <SettingsButton aria-expanded={ownOpen} onClick={() => setOwnOpen(!ownOpen)}>
           Use my own model server…

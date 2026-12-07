@@ -141,9 +141,7 @@ test("a desktop app that holds user access is asked about a new one once, and Al
 
   expect(titles).toHaveLength(1);
   expect(
-    screen.getByText(
-      "Only if it shows 4F2-91C. It can then approve, send turns and start agent sessions on lucas-rpi."
-    )
+    screen.getByText("Only if it shows 4F2-91C. Allowing grants user access on lucas-rpi.")
   ).toBeDefined();
 
   act(() => screen.getByRole("button", { name: "Allow" }).click());
@@ -206,9 +204,7 @@ test("revoking asks in place with what stops, then revokes that desktop app", as
   act(() => screen.getAllByRole("button", { name: "Revoke" })[1]?.click());
 
   expect(
-    screen.getByText(
-      "MacBook Pro stops approving, sending turns and starting agent sessions on lucas-rpi now. It can ask again."
-    )
+    screen.getByText("MacBook Pro loses user access on lucas-rpi now. It can ask again.")
   ).toBeDefined();
   expect(sent).toEqual([]);
 
@@ -243,7 +239,7 @@ test("a waiting desktop app shows its code and no list; one that holds access sh
   );
 
   expect(page.container.textContent).toBe(
-    "This desktop app is waiting to be allowed on lucas-rpi. Until then it only reads there: it can't approve, send turns, start agent sessions or change anything. Allow it from a desktop app that already uses lucas-rpi; it shows the same code.4F2-91C"
+    "This desktop app is waiting to be allowed on lucas-rpi. Read-only until allowed. Allow it from a desktop app that already uses lucas-rpi; it shows the same code.4F2-91C"
   );
 
   act(() => setUserAccess("pi", held()));

@@ -26,9 +26,10 @@ const REASONS: Record<NonNullable<Status["reason"]>, string> = {
     "Tailscale Funnel is on for port 443 on this host. Turning on remote access would turn it off, so Polaris leaves it alone.",
   "https-disabled": "Enable HTTPS certificates for your tailnet in the Tailscale admin console.",
   "needs-operator": "Run `sudo tailscale set --operator=$USER` on this host once.",
-  "gateway-not-running": "The gateway isn't running on this host. Restart its daemon.",
+  "gateway-not-running":
+    "The daemon's remote listener isn't running on this host. Restart its daemon.",
   "serving-elsewhere":
-    "Tailscale serves /polaris to something other than this host's gateway. Turn it off, or on again.",
+    "Tailscale serves /polaris to something other than the daemon's remote listener. Turn it off, or on again.",
   failed: "Tailscale didn't answer as expected.",
 };
 

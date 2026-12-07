@@ -64,7 +64,7 @@ export const SetupState = ({
         testId="simulator-setup"
         icon={Tile}
         title="Xcode is finishing an update"
-        fact={`iOS Simulators on ${hostLabel} are ready when it's done.`}
+        fact={`iOS simulators on ${hostLabel} are ready when it's done.`}
       />
     );
 
@@ -74,8 +74,8 @@ export const SetupState = ({
         <OutputEmpty
           testId="simulator-setup"
           icon={Tile}
-          title="iOS Simulators need Xcode"
-          fact={`Xcode isn't installed on ${hostLabel}. Install it from the App Store and open it once to add a Simulator.`}
+          title="iOS simulators need Xcode"
+          fact={`Xcode isn't installed on ${hostLabel}. Install it from the App Store and open it once to add a simulator.`}
           action={
             <div className="flex gap-2">
               <Button onClick={() => open(XCODE_URL)}>Open the App Store</Button>
@@ -89,7 +89,7 @@ export const SetupState = ({
         <OutputEmpty
           testId="simulator-setup"
           icon={Tile}
-          title="Android Simulators need the Android SDK"
+          title="Android simulators need the Android SDK"
           fact={`No Android SDK found on ${hostLabel}. Install Android Studio or its command-line tools, then set ANDROID_HOME.`}
           action={
             <div className="flex gap-2">
@@ -108,7 +108,7 @@ export const SetupState = ({
         <OutputEmpty
           testId="simulator-setup"
           icon={Tile}
-          title="Android Simulators need ffmpeg"
+          title="Android simulators need ffmpeg"
           fact={`${hostLabel} has the Android SDK, but not ffmpeg to stream it. Install it with one line:`}
           action={
             <div className="flex w-full flex-col items-center gap-3">
@@ -130,7 +130,7 @@ export const SetupState = ({
         <OutputEmpty
           testId="simulator-setup"
           icon={Tile}
-          title="Android Simulators need KVM"
+          title="Android simulators need KVM"
           fact={`${hostLabel} can't open /dev/kvm. Add yourself to the kvm group, or turn on nested virtualization where this VM runs.`}
           action={
             <div className="flex w-full flex-col items-center gap-3">
@@ -158,7 +158,7 @@ export const NoSimulators = ({
   <OutputEmpty
     testId="simulator-empty"
     icon={Tile}
-    title={`No Simulators on ${hostLabel}`}
+    title={`No simulators on ${hostLabel}`}
     fact={emptyFact(support)}
     action={<Button onClick={() => checkAgain(hostKey)}>Check again</Button>}
   />
@@ -236,7 +236,7 @@ export const Failed = ({ hostLabel, device, detail, onRestart }: FailedProps) =>
       hue="neutral"
       icon={<PixelAlertIcon size={24} className="text-text-strong" />}
       title={`Simulators stopped on ${hostLabel}`}
-      fact={`${device} is still booted. Agents' Simulator tools fail until you restart.`}
+      fact={`${device} is still booted. Agents' simulator tools fail until you restart.`}
       action={
         <div className="flex w-full flex-col items-center gap-3">
           {detail === "" ? null : (

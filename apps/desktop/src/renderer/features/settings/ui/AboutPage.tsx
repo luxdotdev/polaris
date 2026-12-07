@@ -264,7 +264,7 @@ const Updates = ({
           caption={
             view.automatic
               ? "On launch and every 6 hours; downloads in the background"
-              : "Off · Polaris checks only when you choose Check now"
+              : "Checks only when you choose Check now"
           }
           checked={view.automatic}
           disabled={changing || !view.supported}

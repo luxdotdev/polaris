@@ -50,7 +50,7 @@ export const Reveal = ({
         </div>
         <p className="text-caption text-text-subtle">
           {reach === null
-            ? `Remote access is off, so only extensions running on ${hostLabel} can connect, through its daemon's socket`
+            ? `Remote access is off, so only extensions running on ${hostLabel} can connect.`
             : `Reaches ${hostLabel} at ${reach} through remote access`}
         </p>
         <span className="flex-1" />

@@ -18,17 +18,18 @@ import {
 import { useAllowApp } from "./AllowApp.tsx";
 import { AllowStepView, AppIcon, StatusWellView } from "./parts.tsx";
 
-/** The age of the last check, ticking each second while the card is shown. */
-const useAgo = (checkedAt: string) => {
+/** The age of the last check, ticking only during setup while waiting on permissions. */
+const useAgo = (checkedAt: string, active: boolean) => {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if (!active) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [active]);
 
-  return checkedAgo(checkedAt, now);
+  return active ? checkedAgo(checkedAt, now) : undefined;
 };
 
 const AllowedRow = ({
@@ -73,7 +74,7 @@ const AllowedList = ({
         <span className="flex min-w-0 items-center gap-3">
           <span className="text-caption text-text-subtle truncate">
             {allowed.length === 0
-              ? "None yet; each app asks first"
+              ? "Each app asks first"
               : "Any agent session here can use these without asking"}
           </span>
           {allow.button}
@@ -103,7 +104,7 @@ const Body = ({
   actions,
 }: {
   readonly view: Exclude<CardView, { readonly kind: "collapsed" }>;
-  readonly kicker: string;
+  readonly kicker: string | undefined;
   readonly actions: ComputerUseActions;
 }) => {
   const check = (
@@ -119,12 +120,10 @@ const Body = ({
       </SettingsWell>
     );
 
-  const live = view.kind === "off" ? undefined : `live · ${kicker}`;
-
   return (
     <>
       <SettingsWell>
-        <StatusWellView well={view.well} kicker={live} />
+        <StatusWellView well={view.well} kicker={kicker} />
       </SettingsWell>
       {view.kind === "mac-setup" ? (
         <SettingsWell>
@@ -163,11 +162,13 @@ export interface ComputerUseCardProps {
 
 /** Renders nothing until the Host's first status (and on a Daemon without computer use). */
 export const ComputerUseCard = ({ host, feed, actions }: ComputerUseCardProps) => {
-  const ago = useAgo(feed.status?.checkedAt ?? "");
+  const view = feed.status === null ? null : cardView(host, feed.status.state, actions.opened);
 
-  if (feed.status === null) return null;
+  const active = view !== null && (view.kind === "mac-setup" || view.kind === "linux-setup");
+  const ago = useAgo(feed.status?.checkedAt ?? "", active);
 
-  const view = cardView(host, feed.status.state, actions.opened);
+  if (feed.status === null || view === null) return null;
+
   const toggle = switchOf(feed.status.state);
 
   if (view.kind === "collapsed")
@@ -190,7 +191,7 @@ export const ComputerUseCard = ({ host, feed, actions }: ComputerUseCardProps) =
         <span className="flex min-w-0 items-baseline gap-3">
           Computer use
           <span className="text-caption text-text-subtle truncate font-normal">
-            Agents on {host.name} can see and use its apps, one app at a time, with your approval
+            Operate desktop apps on {host.name} with your approval
           </span>
         </span>
       }

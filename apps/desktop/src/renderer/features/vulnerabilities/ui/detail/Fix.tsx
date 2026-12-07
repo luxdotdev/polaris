@@ -162,9 +162,7 @@ export const HistorySection = ({
           ))}
         </ol>
         {v.status === "fixed" ? (
-          <p className="text-caption text-text-subtle">
-            If a later sweep finds it again, it reopens and names that sweep.
-          </p>
+          <p className="text-caption text-text-subtle">Reopens if a later sweep finds it again.</p>
         ) : null}
       </section>
     </>

@@ -61,13 +61,9 @@ export interface HarnessGroup {
 }
 
 const HOW_DRIVEN = new Map([
-  ["claude", "Driven through the Agent SDK · hands off to its terminal one at a time"],
-  ["codex", "Driven through one shared app-server · co-attaches live in its terminal"],
-  ["opencode", "Driven through opencode serve · any provider you sign in to"],
-  ["antigravity", "Driven through the Agent Client Protocol"],
-  ["copilot", "Driven through the Agent Client Protocol"],
-  ["cursor", "Driven through the Agent Client Protocol"],
-  ["fx", "Driven through the Agent Client Protocol · one process per agent session"],
+  ["claude", "Hands off to its terminal one session at a time"],
+  ["codex", "Co-attaches live in its terminal"],
+  ["opencode", "Uses any provider you sign in to"],
 ]);
 
 const NOT_REPORTED: Readonly<Record<Exclude<HostProbe["kind"], "reported">, string>> = {

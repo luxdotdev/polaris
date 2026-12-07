@@ -32,7 +32,7 @@ describe("languageRows", () => {
 
   test("states read as the mockup's caption lines", () => {
     expect(row("typescript-go").state).toBe(
-      "Ready · uses each project's TypeScript once you trust it"
+      "Ready · uses each workspace's TypeScript once you trust it"
     );
     expect(row("html").state).toBe(
       "Not downloaded yet · vscode-langservers-extracted arrives with your first .html file"
@@ -54,7 +54,7 @@ describe("languageRows", () => {
       "TypeScript 7 is a native binary, so a Host without Node still has it ready",
       "typescript-language-server",
       "typescript-go",
-      "Ready · uses each project's TypeScript once you trust it",
+      "Ready · uses each workspace's TypeScript once you trust it",
     ],
   ])("%s", (_case, toolId, rowId, state) => {
     const withoutNode = facts().map((fact) =>
@@ -86,13 +86,13 @@ describe("languageRows", () => {
         label: "TypeScript 6 and older",
         value: "typescript-language-server 6.0.1",
         mono: true,
-        note: "after Trust, on Polaris's own Node",
+        note: "after trust, on Polaris's own Node",
       },
       {
         label: "Formatter",
         value: "prettier",
         mono: true,
-        note: "pinned by Polaris, using the project's config",
+        note: "pinned by Polaris, using the workspace's config",
       },
     ]);
     expect(row("pyright").facts.map((f) => f.label)).toEqual([

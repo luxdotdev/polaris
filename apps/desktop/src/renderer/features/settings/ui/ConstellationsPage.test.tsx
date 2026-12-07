@@ -123,11 +123,11 @@ test("a daemon that doesn't run workers says so instead of drawing empty slots",
   expect(card.getAllByTestId("worker-slots")).toHaveLength(1);
 });
 
-test("spend per constellation is on Usage, one click away", async () => {
+test("usage per constellation is on Usage, one click away", async () => {
   fake({});
   const navigation = await mount();
 
-  fireEvent.click(screen.getByRole("button", { name: "Spend in Usage…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Usage…" }));
   expect(navigation.store.getState().settings?.section).toBe("usage");
 });
 

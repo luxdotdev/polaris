@@ -106,7 +106,7 @@ export const WorkspaceTrustCard = ({
     <SettingsCard
       title="Language tooling trust"
       aside={trustedCount(trusted, rows.length)}
-      status="Trust gates language tooling only · constellations and worktrees never need it"
+      status="Applies to language tooling only"
     >
       <p className="text-caption text-text-subtle px-gap">
         Trusting a workspace lets language tooling run its own code on its host: its TypeScript and

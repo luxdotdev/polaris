@@ -241,7 +241,7 @@ export const ViewsPage = () => {
       <SettingsCard
         title="Views"
         aside={`${shown} of ${VIEW_IDS.length} in the title bar`}
-        status="Hiding a view never takes its tools from agents"
+        status="Hidden views stay available to agents"
         action={
           isCustom(views) ? (
             <SettingsButton onClick={() => save(applyPreset(views.preset))}>

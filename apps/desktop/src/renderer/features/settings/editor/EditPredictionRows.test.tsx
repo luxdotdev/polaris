@@ -80,10 +80,10 @@ test("A language's chip turns completion back on for it and leaves the others of
   await waitFor(() => expect(list.textContent).not.toContain("Python"));
 });
 
-test("The accept key shows the binding's key and says remapping isn't here yet", () => {
+test("The accept key shows the binding's key and points to Keyboard settings", () => {
   const page = render(<EditPredictionRows hosts={hosts} onError={() => undefined} />);
   expect(page.getByText("Tab")).toBeTruthy();
-  expect(page.getByText(/Tab by default/).textContent).toContain("Keyboard");
+  expect(page.getByText("Change in Settings → Keyboard")).toBeTruthy();
 });
 
 test("Clear history asks main to erase the outcome log and says so once it has", async () => {

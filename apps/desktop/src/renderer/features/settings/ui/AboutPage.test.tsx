@@ -279,6 +279,6 @@ test("each host shows its Polaris workspace and how it was found", () => {
   const card = within(screen.getByTestId("about-developer-mode"));
 
   expect(card.getByText("polaris · by git remote")).not.toBeNull();
-  expect(card.getByText("No polaris workspace found")).not.toBeNull();
+  expect(card.getByText("No Polaris workspace found")).not.toBeNull();
   expect(card.queryByText("old")).toBeNull();
 });

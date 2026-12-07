@@ -320,7 +320,7 @@ const VoiceExtensions = ({
       }
     >
       {pairings.length === 0 ? (
-        <SettingsEmpty>No extension is allowed voice; grant Voice when you pair one</SettingsEmpty>
+        <SettingsEmpty>No extension is allowed voice; grant voice when you pair one</SettingsEmpty>
       ) : (
         <SettingsWell aria-label="Extensions allowed voice">
           {pairings.map(({ pairing, host }) => (
