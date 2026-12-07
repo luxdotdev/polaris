@@ -111,7 +111,11 @@ const Window = Schema.Struct({
 
 const decodeWindow = Schema.decodeUnknownOption(Window);
 
-const Extra = Schema.Struct({ id: Schema.String, window: Schema.Json });
+const Extra = Schema.Struct({
+  id: Schema.String,
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  window: Schema.Json,
+});
 
 const decodeExtra = Schema.decodeUnknownOption(Extra);
 
@@ -208,8 +212,10 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Cod
   const extra = extras.flatMap((parsed) => {
     if (Option.isNone(parsed)) return [];
     const id = label(parsed.value.id);
+    // A title such as "Fable only" names the Model; the id is CodexBar's internal key.
+    const title = label(parsed.value.title?.replace(/\s+only$/i, "") ?? "");
 
-    return id === null ? [] : rateWindow(parsed.value.window, id, id);
+    return id === null ? [] : rateWindow(parsed.value.window, id, title ?? id);
   });
 
   const rates = [
