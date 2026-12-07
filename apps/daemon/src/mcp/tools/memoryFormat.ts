@@ -13,7 +13,7 @@ import { rejection } from "./shared.ts";
 const scope = (lesson: LessonSummary) =>
   LessonScope.match(lesson.scope, {
     Host: () => "Host",
-    Workspace: () => "Workspace",
+    Workspace: ({ workspaceId }) => `Workspace (${workspaceId})`,
   });
 
 const summary = (lesson: LessonSummary) =>
