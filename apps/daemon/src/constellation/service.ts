@@ -22,7 +22,7 @@ import type {
 } from "../engine/constellation.inputs.ts";
 import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { eventCapability, type ReadModel } from "../store/model.ts";
+import { eventCapability, type ReadModel, workingTurn } from "../store/model.ts";
 import { getDefaults, navigatorOnStart } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
 import { IDLE_NEXT } from "./nextStep.ts";
@@ -508,6 +508,11 @@ const make = Effect.gen(function* () {
               })
             );
 
+            const askingLead =
+              Predicate.isTagged(input, "LeadAsk") && record !== undefined
+                ? model.sessions.get(record.graph.leadSessionId)
+                : undefined;
+
             const ctx: ConstellationContext = {
               ...prepared,
               binding,
@@ -519,6 +524,7 @@ const make = Effect.gen(function* () {
               occupiedSessions: occupied(model, input.constellationId),
               offlineSessionIds: new Set(),
               navigatorState: navigatorStateOf(model.sessions, record?.graph),
+              leadTurnId: askingLead === undefined ? undefined : workingTurn(askingLead)?.id,
               commanded: true,
             };
 

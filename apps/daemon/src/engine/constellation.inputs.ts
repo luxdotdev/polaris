@@ -5,6 +5,7 @@ import type {
   HostId,
   SessionId,
   ToolCallReference,
+  TurnId,
   TurnItem,
 } from "@polaris/protocol";
 
@@ -62,6 +63,8 @@ export interface ConstellationContext {
   }>;
   /** The attached Navigator's Session State, which routes a question to the user (ADR 0124). */
   readonly navigatorState?: import("@polaris/protocol").SessionState | undefined;
+  /** The Turn in flight for the current Lead when a Lead question commits. */
+  readonly leadTurnId?: TurnId | undefined;
   /** Active worker sessions across all other Constellations on this Host. */
   readonly occupiedSessions: ReadonlySet<SessionId>;
 }

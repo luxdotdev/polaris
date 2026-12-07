@@ -2,6 +2,7 @@ import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
+import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
 
 /** Quint strings have no escape syntax; encode arbitrary text injectively as UTF-16 hex. */
 export const quintText = (text: string): string =>
@@ -58,6 +59,9 @@ export class ReplayGroup {
   readonly turns = new ReplayIds();
   readonly questions = new Map<string, string>();
   readonly watchTurns = new Set<string>();
+  readonly endedLeadTurns = new Set<string>();
+  readonly navigatorInputs = new Set<string>();
+  readonly replyStarts = new Set<string>();
   lead: string | null = null;
   navigator: string | null = null;
   isGraph = false;
@@ -140,16 +144,24 @@ const answered = (
   g: ReplayGroup,
   message: Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
 ): Array<string> => {
-  if (message.questionId == null || !Predicate.isTagged(message.target, "Worker")) return [];
+  if (message.questionId == null) return [];
 
-  return [
-    `QuestionAnswered({ id: ${g.questionId(message.target.attemptId, message.questionId)}, by: ${JSON.stringify(message.by ?? "user")} })`,
-  ];
+  const source = Predicate.isTagged(message.target, "Worker")
+    ? message.target.attemptId
+    : Predicate.isTagged(message.target, "Lead")
+      ? LEAD_QUESTION_ATTEMPT_ID
+      : null;
+
+  return source === null
+    ? []
+    : [
+        `QuestionAnswered({ id: ${g.questionId(source, message.questionId)}, by: ${JSON.stringify(message.by ?? "user")} })`,
+      ];
 };
 
 /** `turn`: the Watch Turn began on the Navigator, or the watch was steered into its live Turn. */
 const watched = (g: ReplayGroup, e: Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>) =>
-  `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: Set(${e.leadTurnIds.map((id) => g.turns.id(id)).join(", ")}), steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))} })`;
+  `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: Set(${e.leadTurnIds.map((id) => g.turns.id(id)).join(", ")}), steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))}, at: ${e.at === undefined ? -1 : Date.parse(e.at)} })`;
 
 const unblockTurn = (
   g: ReplayGroup,
@@ -307,10 +319,14 @@ export const mapGraphEvent = (
         ),
       AttemptStale: ({ attemptId }) => record(`AttemptStale(${g.attemptId(attemptId)})`),
       AttemptFresh: ({ attemptId }) => record(`AttemptFresh(${g.attemptId(attemptId)})`),
-      WorkerInputDelivered: ({ id, sessionId }) =>
-        record(
+      WorkerInputDelivered: ({ id, sessionId, at }) => {
+        if (g.lead === sessionId && g.navigatorInputs.has(id))
+          g.replyStarts.add(JSON.stringify([sessionId, at]));
+
+        return record(
           `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`
-        ),
+        );
+      },
       TaskDeclared: ({ task }) => records(declared(g, task)),
       TaskEdited: ({ task }) =>
         records([
@@ -401,6 +417,17 @@ export const mapGraphEvent = (
           `AttemptRecoveryContinued({ attempt: ${g.attemptId(attemptId)}, interruption: ${g.interruptions.id(interruptionId)} })`
         ),
       OperatorMessageSent: (message) => {
+        if (message.by === "navigator") g.navigatorInputs.add(message.id);
+
+        if (Predicate.isTagged(message.target, "Navigator")) {
+          if (message.detectedQuestion !== undefined)
+            return record(`NavigatorProseQuestion(${g.turns.id(message.detectedQuestion.turnId)})`);
+
+          if (message.by !== "lead") throw new Error("Only the Lead sends a Navigator message");
+
+          return record("NavigatorMessaged");
+        }
+
         g.messages.set(message.id, {
           revision: message.revision,
           attemptId: Predicate.isTagged(message.target, "Worker") ? message.target.attemptId : null,
@@ -423,11 +450,11 @@ export const mapGraphEvent = (
 
         return record(`NavigatorAttached(${g.sessions.id(sessionId)})`);
       },
-      NavigatorReleased: ({ sessionId, reason }) => {
+      NavigatorReleased: ({ sessionId, reason, finalWatch }) => {
         g.navigator = null;
 
         return record(
-          `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)} })`
+          `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)}, finalWatch: ${finalWatch === true} })`
         );
       },
       NavigatorWatched: (e) => record(watched(g, e)),
@@ -548,12 +575,30 @@ export const mapFirstTurn = (g: ReplayGroup, turn: Turn, host: string): Array<st
   return [g.event(host, `FirstTurnStarted(${g.attemptId(attempt)})`)];
 };
 
-/** A Lead Turn's end opens or joins the Navigator's window; without a Navigator it is no model event. */
+/** A Lead Turn joins the digest. */
 export const mapLeadTurnEnd = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
-  if (g.navigator === null || g.lead !== turn.sessionId) return [];
+  if (g.navigator === null || g.lead !== turn.sessionId || turn.endedAt === null) return [];
 
   if (host !== g.owner)
     throw new Error("A Lead Turn was not committed by the Constellation's owner");
 
-  return [g.event(host, `LeadTurnEnded(${g.turns.id(turn.id)})`)];
+  g.endedLeadTurns.add(turn.id);
+
+  return [
+    g.event(
+      host,
+      `LeadTurnEnded({ id: ${g.turns.id(turn.id)}, at: ${Date.parse(turn.endedAt)}, reply: ${g.replyStarts.has(JSON.stringify([turn.sessionId, turn.startedAt]))} })`
+    ),
+  ];
+};
+
+/** A resumed Lead Turn reuses its ID, so the previous end stops being pending. */
+export const mapLeadTurnStart = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
+  if (g.navigator === null || g.lead !== turn.sessionId || !g.endedLeadTurns.delete(turn.id))
+    return [];
+
+  if (host !== g.owner)
+    throw new Error("A Lead Turn was not committed by the Constellation's owner");
+
+  return [g.event(host, `LeadTurnReopened(${g.turns.id(turn.id)})`)];
 };

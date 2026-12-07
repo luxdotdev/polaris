@@ -23,6 +23,7 @@ export const gatingCapabilities: ReadonlyArray<Capability> = [
   "constellation",
   "constellation.logbook",
   "constellation.navigator",
+  "constellation.navigator-messages",
   "constellation.loops",
   "constellation.retarget",
   "constellation.held-messages",
@@ -84,7 +85,10 @@ export const eventCapability = (event: DomainEvent): Capability | null =>
       NotificationQueued: (e): Capability =>
         Predicate.isTagged(e.notification.item, "Loop") ? "constellation.loops" : "constellation",
       LeadNotified: needs("constellation"),
-      OperatorMessageSent: needs("constellation"),
+      OperatorMessageSent: (e): Capability =>
+        Predicate.isTagged(e.target, "Navigator")
+          ? "constellation.navigator-messages"
+          : "constellation",
       OperatorMessageHeld: needs("constellation.held-messages"),
       OperatorMessageRouted: needs("constellation.held-messages"),
       OperatorMessageResolved: needs("constellation"),

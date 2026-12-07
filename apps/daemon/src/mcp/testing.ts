@@ -94,6 +94,7 @@ export const LEAD_TOOL_NAMES = [
   "dispatch",
   "review",
   "answer",
+  "ask",
   "message",
   "loop",
   "retarget",

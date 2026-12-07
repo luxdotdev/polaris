@@ -1,7 +1,13 @@
 import "../../../test/dom.testing.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { AnswerAction, AttemptId, ConstellationQuestion, OpenQuestion } from "@polaris/protocol";
+import {
+  AnswerAction,
+  AttemptId,
+  ConstellationQuestion,
+  LEAD_QUESTION_ATTEMPT_ID,
+  OpenQuestion,
+} from "@polaris/protocol";
 import { type AnswerInput, installConstellationClient, type Outcome } from "../client.ts";
 import { B1_QUESTION, C1 } from "../../sessions/preview/fixtures.ts";
 import { startedRecord } from "../model/fold.ts";
@@ -90,6 +96,59 @@ test("an answer goes to the Lead's Host as the user's answer to that question", 
     })
   );
   await waitFor(() => expect(screen.queryByLabelText("Answer B1")).toBeNull());
+});
+
+test("a Lead question is pinned when escalated and sends the reply to the Lead", async () => {
+  const question = new ConstellationQuestion({
+    id: "q1",
+    to: "user",
+    text: "Which data format should we use?",
+    blocking: true,
+  });
+
+  const dock = (routedTo: "navigator" | "user") => (
+    <LeadQuestions
+      hostKey="local"
+      record={startedRecord(
+        {
+          ...C1.constellation,
+          openQuestions: [
+            new OpenQuestion({
+              attemptId: LEAD_QUESTION_ATTEMPT_ID,
+              question,
+              askedAt: "2026-10-01T12:00:00Z",
+              routedTo,
+            }),
+          ],
+        },
+        1
+      )}
+    />
+  );
+
+  const view = render(dock("navigator"));
+
+  expect(screen.queryByText(question.text)).toBeNull();
+  view.rerender(dock("user"));
+  fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+  fireEvent.change(screen.getByLabelText("Answer the lead"), { target: { value: "Use CSV." } });
+  fireEvent.click(screen.getByRole("button", { name: "Send to the lead" }));
+
+  await waitFor(() =>
+    expect(sent).toMatchObject([
+      {
+        hostKey: "local",
+        input: {
+          constellationId: C1.constellation.id,
+          action: AnswerAction.cases.Question.make({
+            attemptId: LEAD_QUESTION_ATTEMPT_ID,
+            questionId: question.id,
+            text: "Use CSV.",
+          }),
+        },
+      },
+    ])
+  );
 });
 
 test("a refused answer keeps the field and its text", async () => {

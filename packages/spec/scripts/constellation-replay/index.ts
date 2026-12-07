@@ -6,6 +6,7 @@ import {
   mapFirstTurn,
   mapGraphEvent,
   mapLeadTurnEnd,
+  mapLeadTurnStart,
   watchTurnKey,
   mapResourceEvent,
   quintText,
@@ -168,7 +169,7 @@ const attachFirstTurn = (
 ) => {
   for (const group of groups.values()) {
     if (!group.isGraph) continue;
-    const first = mapFirstTurn(group, turn, host);
+    const first = [...mapFirstTurn(group, turn, host), ...mapLeadTurnStart(group, turn, host)];
 
     if (first.length === 0) continue;
     const items = mapped.get(group) ?? [];

@@ -1,0 +1,93 @@
+export const LEAD_REASK_NOTE =
+  "Re-ask the user with `ask`. Put lettered or numbered choices in `ask`, not in your Turn text.";
+
+const FENCE = /^(`{3,}|~{3,})/;
+
+function* proseLines(text: string) {
+  let fence = "";
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const marker = FENCE.exec(line)?.[0];
+
+    if (fence !== "") {
+      if (marker === line && marker.startsWith(fence)) fence = "";
+    } else if (marker !== undefined) {
+      fence = marker;
+    } else {
+      yield line.replaceAll(/\*\*|__/g, "");
+    }
+  }
+}
+
+const QUESTION_START =
+  /^(?:who|what|which|when|where|why|how|do|does|did|is|are|was|were|can|could|would|will|should|shall|may|have|has)\b/i;
+
+const DECISION_QUESTION =
+  /^(?:which|(?:(?:what|how|where|when) )?(?:should|shall) (?:i|we)|(?:can|may) i|any (?:preferences?|objections?))\b/i;
+
+const addressesUser = (line: string) =>
+  line.split(/(?<=[.!?])\s+/).some((sentence) => {
+    const question = sentence.replace(/^(?:[-*+]|#+)\s+/, "");
+
+    return (
+      question.endsWith("?") &&
+      (DECISION_QUESTION.test(question) ||
+        (QUESTION_START.test(question) && /\b(?:you|your)\b/i.test(question)))
+    );
+  });
+
+const LABEL = /^(?:[-*+]\s+)?(?:(option)\s+)?(?:\(([a-z]|\d+)\)|([a-z]|\d+)[.):])\s+(.+)$/i;
+
+const CHOICE_CONTEXT = /\b(?:options?|alternatives?|choose|pick|preferences?)\b/i;
+
+const STATUS_CONTEXT =
+  /^(?:#{1,6}\s+)?(?:progress|status|summary|what changed|changes|checks|testing|next steps|remaining work|implementation plan|done)\b/i;
+
+const STATUS_ITEM =
+  /^(?:added|changed|completed|deployed|fixed|implemented|merged|passed|removed|ran|updated|verified)\b|\b(?:complete|completed|done|in progress|in review|pending|blocked|passing|passed|failed|green|skipped)[.!]?$/i;
+
+const option = (line: string, context: string) => {
+  const match = LABEL.exec(line);
+
+  if (match === null) return null;
+  const [, explicit, paren, bare, body = ""] = match;
+  const label = (paren ?? bare ?? "").toLowerCase();
+  const lettered = /^[a-z]$/.test(label);
+
+  return {
+    label: lettered ? label.charCodeAt(0) : Number(label),
+    lettered,
+    choice:
+      lettered ||
+      explicit !== undefined ||
+      CHOICE_CONTEXT.test(context) ||
+      (!STATUS_CONTEXT.test(context) && !STATUS_ITEM.test(body)),
+  };
+};
+
+/** Best-effort detection of choices or a question that asks the user for a decision. */
+export const isProseUserQuestion = (text: string): boolean => {
+  let context = "";
+  let previous: ReturnType<typeof option> = null;
+
+  for (const line of proseLines(text)) {
+    if (addressesUser(line)) return true;
+
+    if (line === "") continue;
+    const entry = option(line, context);
+
+    if (entry === null) context = line;
+
+    if (
+      previous?.choice &&
+      entry?.choice &&
+      previous.lettered === entry.lettered &&
+      previous.label + 1 === entry.label
+    )
+      return true;
+    previous = entry;
+  }
+
+  return false;
+};

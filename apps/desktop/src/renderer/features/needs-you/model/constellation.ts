@@ -2,7 +2,7 @@
  * Constellation items in the Needs You inbox (spec §5; DESIGN.md, Constellation (DAG) → Needs
  * you; Paper C5): grouped under each Lead, in the decided priority order. Pure, so it is tested.
  */
-import type { ApprovalRequest, ConstellationQuestion, TaskId } from "@polaris/protocol";
+import type { ApprovalRequest, AttemptId, ConstellationQuestion, TaskId } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import type { HostModel, SessionEntry } from "../../../store/hostModel.ts";
 import type { Plain } from "../../../store/plain.ts";
@@ -52,6 +52,8 @@ export interface ConstellationItem {
   /** An approval (or a Harness question) the session is blocked on. */
   readonly request?: Plain<ApprovalRequest>;
   readonly question?: Plain<ConstellationQuestion>;
+  /** The reply target, including the Lead sentinel when there is no Attempt. */
+  readonly questionAttemptId?: AttemptId;
   /** The share of the context window used, for the context items. */
   readonly context?: number;
   /** For workers: their row, so actions know the Attempt. */
@@ -162,6 +164,7 @@ const questionItems = (
       taskId: row?.taskId ?? null,
       since: askedAt,
       question,
+      questionAttemptId: attemptId,
     };
 
     return row === undefined ? shown : { ...shown, worker: row };

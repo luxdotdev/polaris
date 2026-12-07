@@ -70,6 +70,14 @@ describe("the Navigator steers only by messaging the Lead", () => {
     ]);
   });
 
+  test("only the attached Navigator's Lead can send it a direct message", () => {
+    const input = message(MessageTarget.cases.Navigator.make({}));
+
+    expect(sent(attached, LEAD, input)).toEqual([{ by: "lead", target: "Navigator" }]);
+    expect(codes(attached, NAV, input)).toContain("E-AUTHORITY");
+    expect(codes(release(attached), LEAD, input)).toContain("E-TARGET");
+  });
+
   test("the Lead's own messages stay labeled as the Lead's", () => {
     expect(sent(attached, LEAD, message(MessageTarget.cases.All.make({})))).toEqual([
       { by: "lead", target: "All" },

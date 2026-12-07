@@ -102,6 +102,7 @@ export const unblocksAttempt = (record: ConstellationRecord, attempt: Attempt, i
     MessageTarget.match(message.target, {
       Worker: ({ attemptId }) => attemptId === attempt.id,
       Lead: () => false,
+      Navigator: () => false,
       All: () => false,
     })
   );

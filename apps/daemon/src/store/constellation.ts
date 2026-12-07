@@ -13,6 +13,7 @@ import {
   type MessageRoute,
   PendingOperatorMessage,
   type DomainEvent,
+  LEAD_QUESTION_ATTEMPT_ID,
   liveQuestions,
   OpenQuestion,
   type TaskDefinition,
@@ -607,6 +608,9 @@ export const foldConstellation = (
       };
     },
     OperatorMessageSent: (e) => {
+      // Navigator messages are covered by NavigatorWatched, not by worker delivery.
+      if (Predicate.isTagged(e.target, "Navigator")) return;
+
       const recipients = graph.attempts
         .filter(
           (a) =>
@@ -624,8 +628,13 @@ export const foldConstellation = (
         stamps: stamped(next, stampKey("message", e.id), at),
       };
 
-      if (e.questionId !== null && Predicate.isTagged(e.target, "Worker")) {
-        const { attemptId } = e.target;
+      const attemptId = Predicate.isTagged(e.target, "Worker")
+        ? e.target.attemptId
+        : Predicate.isTagged(e.target, "Lead")
+          ? LEAD_QUESTION_ATTEMPT_ID
+          : undefined;
+
+      if (e.questionId !== null && attemptId !== undefined) {
         const key = questionKey(attemptId, e.questionId);
         const question = next.questions.get(key);
         graph = new Constellation({
@@ -760,7 +769,13 @@ export const foldConstellation = (
     },
   });
 
-  const watch = foldNavigatorWatch(record.watch, event, at, record.graph.leadSessionId, record);
+  const watch = foldNavigatorWatch(
+    record.watch,
+    event,
+    at,
+    record.graph.leadSessionId,
+    record.sentMessages
+  );
 
   if (watch !== next.watch) next = { ...next, watch };
 

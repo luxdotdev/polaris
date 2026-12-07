@@ -43,6 +43,7 @@ const forTheLead = ConstellationEvent.isAnyOf([
 /** A message to the Lead, or to a sibling pair's worker: not one to every worker, or to another Task's. */
 const heldMessage = (target: MessageTarget, attempts: ReadonlySet<Attempt["id"]>) =>
   Predicate.isTagged(target, "Lead") ||
+  Predicate.isTagged(target, "Navigator") ||
   (Predicate.isTagged(target, "Worker") && attempts.has(target.attemptId));
 
 /** The sibling pairs' worker Tasks in this graph; empty when the caller sees it all. */

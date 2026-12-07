@@ -11,7 +11,7 @@ import {
   WorkerPlacement,
   type ConstellationRejected,
 } from "@polaris/protocol";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Match, Predicate, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
@@ -292,14 +292,48 @@ export const leadTools = (
     { mutates: true }
   ),
   define(
+    "ask",
+    "Ask the user for a decision through Polaris when a Navigator is attached. The Navigator can answer from the user's instructions or pass the question to the user. Do not put lettered or numbered choices in Turn text; put the question and its choices here. The answer arrives in a later Turn. Only the user grants permission approvals.",
+    Schema.Struct({
+      text: C.LeadAsk.fields.text.annotate({
+        description: "The question and any choices, answerable on their own.",
+      }),
+      blocking: Schema.optionalKey(
+        C.LeadAsk.fields.blocking.annotate({
+          description: "True when no further work is possible until the answer. Default false.",
+        })
+      ),
+    }),
+    ({ text, blocking }) =>
+      submit(
+        C.LeadAsk.make({
+          constellationId: binding.constellationId,
+          text,
+          blocking: blocking ?? false,
+        })
+      ),
+    {
+      mutates: true,
+      summary: "Question recorded for the user.",
+      next: "Continue any unblocked work. The answer arrives through Polaris.",
+    }
+  ),
+  define(
     "message",
-    "Steer one worker by short Task id or worker session name, or send a note to all workers with to: all.",
+    "Steer one worker by short Task id or worker session name, send a note to all workers with to: all, or wake the attached Navigator with to: navigator. For user decisions, use ask instead.",
     Schema.Struct({ to: Schema.NonEmptyString, text: Schema.NonEmptyString }),
     Effect.fnUntraced(function* (input) {
-      const target =
-        input.to === "all"
-          ? MessageTarget.cases.All.make({})
-          : MessageTarget.cases.Worker.make({ attemptId: yield* resolve.attempt(input.to) });
+      const target = yield* Match.value(input.to).pipe(
+        Match.when("all", () => Effect.succeed(MessageTarget.cases.All.make({}))),
+        Match.whenOr("navigator", "@navigator", () =>
+          Effect.succeed(MessageTarget.cases.Navigator.make({}))
+        ),
+        Match.orElse((to) =>
+          Effect.map(resolve.attempt(to), (attemptId) =>
+            MessageTarget.cases.Worker.make({ attemptId })
+          )
+        )
+      );
 
       return messaged(
         yield* submit(

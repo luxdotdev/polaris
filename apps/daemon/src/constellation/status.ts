@@ -14,6 +14,7 @@ import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import { loopEventLine, loopStatusLines } from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
+import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { type HostSlots, phaseOf, phaseText, slotLine, workerLine } from "./slots.ts";
@@ -280,6 +281,7 @@ export const statusOutline = (
   const lines = [
     `${graph.name} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
+    ...navigatorDigestLine(record),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view.held));
@@ -318,7 +320,10 @@ export const statusOutline = (
   const slots = host === undefined ? null : slotLine(host, graph.id);
 
   if (slots !== null) lines.push(slots);
-  lines.push(`Lead updates queued: ${graph.pendingNotifications.length}`);
+  lines.push(
+    `Lead updates queued: ${graph.pendingNotifications.length}`,
+    ...navigatorDigestLine(record)
+  );
 
   if (
     graph.tasks.length > 0 &&
@@ -392,6 +397,7 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     OperatorMessageSent: (x) =>
       `Message ${x.id} to ${Match.value(x.target).pipe(
         Match.tag("Lead", () => "you"),
+        Match.tag("Navigator", () => "the Navigator"),
         Match.tag("All", () => "all workers"),
         Match.tag("Worker", (t) => task(t.attemptId)),
         Match.exhaustive
@@ -464,6 +470,7 @@ export const statusSince = (
 
   return [
     `${graph.name} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    ...navigatorDigestLine(record),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

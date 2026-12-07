@@ -1,5 +1,6 @@
 import {
   ConstellationEvent,
+  LEAD_QUESTION_ATTEMPT_ID,
   type AttemptState,
   type TaskState,
   type ConstellationState,
@@ -104,6 +105,8 @@ export interface Reference {
   slotStalls: Set<string>;
   /** The attached Navigator (ADR 0124); null without one or once it is released. */
   navigator: string | null;
+  finalNavigator: string | null;
+  navigatorSignal: boolean;
   /** Whether a Navigator was ever attached: v1 has one per Constellation. */
   navigated: boolean;
   /** Lead Turns that ended since the last Watch Turn, while a Navigator is attached. */
@@ -126,6 +129,8 @@ export const emptyReference = (): Reference => ({
   delivered: new Set(),
   slotStalls: new Set(),
   navigator: null,
+  finalNavigator: null,
+  navigatorSignal: false,
   navigated: false,
   unwatched: new Set(),
   watched: new Set(),
@@ -179,6 +184,7 @@ export const referenceRoutedTo = (ref: Reference, question: RefQuestion, live: b
 
 /** A question stays open while unanswered and its Attempt is working, blocked or in review. */
 export const referenceOpen = (ref: Reference, question: RefQuestion) => {
+  if (question.attemptId === LEAD_QUESTION_ATTEMPT_ID) return question.answeredBy === null;
   const state = ref.attempts.get(question.attemptId)?.state;
 
   return (
@@ -198,13 +204,20 @@ const attachNavigator = (ref: Reference, sessionId: string) => {
 };
 
 /** The reason names the closing state; the wire's "canceled" is reserved and never emitted. */
-const releaseNavigator = (ref: Reference, sessionId: string, reason: string) => {
+const releaseNavigator = (
+  ref: Reference,
+  sessionId: string,
+  reason: string,
+  finalWatch: boolean
+) => {
   if (ref.navigator !== sessionId) throw new Error("reference: released a session not attached");
 
   if (reason !== ref.state) throw new Error("reference: release reason is not the closing state");
   ref.navigator = null;
-  ref.unwatched.clear();
   ref.routed.clear();
+
+  if (finalWatch) ref.finalNavigator = sessionId;
+  else ref.unwatched.clear();
 };
 
 /**
@@ -212,14 +225,22 @@ const releaseNavigator = (ref: Reference, sessionId: string, reason: string) => 
  * none, a question must be pending. The log cannot show one that fell back, so any counts.
  */
 const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<string>) => {
-  if (ref.navigator !== navigator) throw new Error("reference: Watch Turn without its Navigator");
+  if ((ref.navigator ?? ref.finalNavigator) !== navigator)
+    throw new Error("reference: Watch Turn without its Navigator");
 
-  if (turns.length === 0 && ref.routed.size === 0)
+  if (
+    turns.length === 0 &&
+    ref.routed.size === 0 &&
+    ref.finalNavigator === null &&
+    !ref.navigatorSignal
+  )
     throw new Error("reference: a Watch Turn with nothing pending");
 
   if (new Set(turns).size !== ref.unwatched.size)
     throw new Error("reference: a Watch Turn covers its whole window, once");
   ref.routed.clear();
+  ref.finalNavigator = null;
+  ref.navigatorSignal = false;
 
   for (const turn of turns) {
     if (!ref.unwatched.delete(turn)) throw new Error("reference: Lead Turn watched twice");
@@ -258,13 +279,17 @@ const answer = (
   question.answeredBy = by;
 };
 
-/** Lead Turns are Session events: one that ends under a Navigator opens or joins its window. */
-const leadTurnEnded = (ref: Reference, domain: DomainEvent) => {
-  if (!Predicate.isTagged(domain, "TurnEnded")) return;
+/** A still-open Lead Turn cannot join the digest, even if Continue reused its ID. */
+const leadTurn = (ref: Reference, domain: DomainEvent) => {
+  if (ref.navigator === null) return;
 
-  if (ref.navigator === null || domain.turn.sessionId !== ref.lead) return;
+  if (Predicate.isTagged(domain, "TurnEnded") && domain.turn.sessionId === ref.lead)
+    ref.unwatched.add(domain.turn.id);
 
-  if (!ref.watched.has(domain.turn.id)) ref.unwatched.add(domain.turn.id);
+  if (Predicate.isTagged(domain, "TurnStarted") && domain.turn.sessionId === ref.lead) {
+    ref.unwatched.delete(domain.turn.id);
+    ref.watched.delete(domain.turn.id);
+  }
 };
 
 const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
@@ -342,7 +367,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
   for (const domain of events) {
     const event = graphEvent(domain);
 
-    leadTurnEnded(ref, domain);
+    leadTurn(ref, domain);
 
     if (event === null) continue;
     ref.revision = event.revision;
@@ -480,18 +505,31 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }
       },
       OperatorMessageSent: (e) => {
+        if (Predicate.isTagged(e.target, "Navigator")) {
+          if (ref.navigator === null || (e.by !== "lead" && e.detectedQuestion === undefined))
+            throw new Error(
+              "reference: a Navigator message needs an attached Navigator and its Lead"
+            );
+          ref.navigatorSignal = true;
+        }
+
         // `by` is null only on logs older than the field, which had no Navigator.
         if (e.questionId != null && Predicate.isTagged(e.target, "Worker"))
           answer(ref, e.target.attemptId, e.questionId, e.by ?? "user");
+        else if (e.questionId != null && Predicate.isTagged(e.target, "Lead"))
+          answer(ref, LEAD_QUESTION_ATTEMPT_ID, e.questionId, e.by ?? "user");
       },
       OperatorMessageHeld: () => {},
       OperatorMessageRouted: () => {},
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
       NavigatorAttached: (e) => attachNavigator(ref, e.sessionId),
-      NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason),
+      NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason, e.finalWatch === true),
       NavigatorWatched: (e) => watch(ref, e.navigatorSessionId, e.leadTurnIds),
-      QuestionEscalated: (e) => escalate(ref, e.attemptId, e.questionId),
+      QuestionEscalated: (e) => {
+        escalate(ref, e.attemptId, e.questionId);
+        ref.navigatorSignal = true;
+      },
       LogbookNoted: () => {},
       InspectionStarted: (e) =>
         patch(ref, e, {

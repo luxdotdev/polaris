@@ -30,6 +30,9 @@ export const AttemptId = Schema.String.pipe(Schema.brand("AttemptId"));
 
 export type AttemptId = typeof AttemptId.Type;
 
+/** The question namespace for the Lead, which has no worker Attempt. */
+export const LEAD_QUESTION_ATTEMPT_ID = AttemptId.make("@lead");
+
 export const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export type Revision = typeof Revision.Type;
@@ -588,6 +591,8 @@ export const NotificationItem = Schema.TaggedUnion({
     attemptId: AttemptId,
     question: ConstellationQuestion,
     routedTo: optionalNullable(QuestionRoute),
+    /** The Lead Turn that asked this question, when it was asked during a Turn. */
+    leadTurnId: Schema.optionalKey(TurnId),
   },
   Proposal: { attemptId: AttemptId, proposalId: Schema.String },
   /** `actor`: a Teammate who sent it through a Share; null for the owner. */
@@ -664,12 +669,16 @@ export const inspecting = (attempt: {
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
 
-/** The open questions whose Attempt is still live: a question closes when its Attempt settles. */
+/** Lead questions have no Attempt; worker questions close when their Attempt settles. */
 export const liveQuestions = <Q extends { readonly attemptId: string }>(
   questions: ReadonlyArray<Q>,
   attempts: ReadonlyArray<{ readonly id: string; readonly state: string }>
 ): ReadonlyArray<Q> =>
-  questions.filter((q) => attempts.some((a) => a.id === q.attemptId && LIVE_ATTEMPT.has(a.state)));
+  questions.filter(
+    (q) =>
+      q.attemptId === LEAD_QUESTION_ATTEMPT_ID ||
+      attempts.some((a) => a.id === q.attemptId && LIVE_ATTEMPT.has(a.state))
+  );
 
 export class TaskProjection extends Schema.Class<TaskProjection>("ConstellationTaskProjection")({
   taskId: TaskId,

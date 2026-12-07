@@ -49,6 +49,7 @@ import {
   type VulnerabilityBooks,
   type VulnerabilityEvent,
 } from "./vulnerabilities.ts";
+import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
 import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
@@ -691,6 +692,31 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   VulnerabilitiesMerged: foldVulnerabilityEvent,
 });
 
+type WatchTurnEvent = Extract<DomainEvent, { _tag: "TurnEnded" | "TurnStarted" }>;
+
+export const foldLeadTurn = (model: ReadModel, event: WatchTurnEvent): ReadModel => {
+  const { turn } = event;
+  let constellations: Map<ConstellationId, ConstellationRecord> | undefined;
+
+  for (const [id, record] of model.constellations) {
+    if (
+      record.graph.leadSessionId !== turn.sessionId ||
+      record.graph.navigatorSessionId == null ||
+      record.watch === null
+    )
+      continue;
+
+    const watch = DomainEvent.guards.TurnEnded(event)
+      ? foldEndedLeadTurn(record.watch, turn)
+      : foldReopenedLeadTurn(record.watch, turn.id);
+
+    if (watch !== record.watch)
+      (constellations ??= new Map(model.constellations)).set(id, { ...record, watch });
+  }
+
+  return constellations === undefined ? model : { ...model, constellations };
+};
+
 export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
   const graph = graphEvent(envelope.event);
 
@@ -717,7 +743,12 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
     byClient: envelope.commandId !== null,
   });
 
-  return { ...next, sequence: envelope.sequence };
+  const folded =
+    DomainEvent.guards.TurnEnded(envelope.event) || DomainEvent.guards.TurnStarted(envelope.event)
+      ? foldLeadTurn(next, envelope.event)
+      : next;
+
+  return { ...folded, sequence: envelope.sequence };
 };
 
 /**

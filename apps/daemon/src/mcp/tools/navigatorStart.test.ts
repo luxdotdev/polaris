@@ -167,13 +167,10 @@ describe("plan start under the Host's Navigator setting", () => {
       })
     );
 
-    expect(outcome).toEqual({
-      isError: false,
-      prompts: ["Build the CSV importer: A1 parses rows."],
-      lead: LEAD,
-      navigator: NAV,
-      workspace: WS,
-    });
+    expect(outcome).toMatchObject({ isError: false, lead: LEAD, navigator: NAV, workspace: WS });
+    expect(outcome.prompts).toHaveLength(1);
+    expect(outcome.prompts[0]).toContain("Build the CSV importer: A1 parses rows.");
+    expect(outcome.prompts[0]).toContain("Ask for user decisions with the Polaris ask tool.");
   });
 
   test.each([

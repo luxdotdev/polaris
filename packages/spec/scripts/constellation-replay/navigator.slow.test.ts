@@ -99,7 +99,12 @@ const began = E.AttemptStarted.make({
   }),
 });
 
-const turn = (id: string, sessionId: SessionId, trigger: TurnTrigger | null = null) =>
+const turn = (
+  id: string,
+  sessionId: SessionId,
+  trigger: TurnTrigger | null = null,
+  endedAt: string | null = null
+) =>
   new Turn({
     id: TurnId.make(id),
     sessionId,
@@ -109,17 +114,22 @@ const turn = (id: string, sessionId: SessionId, trigger: TurnTrigger | null = nu
     attachments: [],
     model: null,
     effort: null,
-    status: "working",
+    status: endedAt === null ? "working" : "completed",
     checkpointBefore: null,
     checkpointAfter: null,
     startedAt: time,
-    endedAt: null,
+    endedAt,
   });
 
-const leadTurnEnded = (id: string) => E.TurnEnded.make({ turn: turn(id, lead) });
+const leadTurnEnded = (id: string) =>
+  E.TurnEnded.make({
+    turn: turn(id, lead, null, time),
+  });
+
+const ceiling = new Date(Date.parse(time) + 30 * 60_000).toISOString();
 
 /** A Watch Turn as it is committed: the Turn begins on the Navigator with the event that records it. */
-const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true) => {
+const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true, at = ceiling) => {
   const leadTurnIds = leadTurns.map((t) => TurnId.make(t));
 
   const recorded = E.NavigatorWatched.make({
@@ -128,6 +138,7 @@ const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true) => {
     turnId: TurnId.make(id),
     leadTurnIds,
     steered: false,
+    at,
   });
 
   const trigger = TurnTrigger.cases.WatchTurn.make({
@@ -141,10 +152,19 @@ const watch = (id: string, leadTurns: ReadonlyArray<string>, begins = true) => {
     : [recorded];
 };
 
+const direct = E.OperatorMessageSent.make({
+  ...graph,
+  id: "direct",
+  authority: "conversation",
+  target: MessageTarget.cases.Navigator.make({}),
+  text: "Check the input format.",
+  by: "lead",
+});
+
 const completed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
 
-const release = (reason: "completed" | "canceled") =>
-  E.NavigatorReleased.make({ ...graph, sessionId: navigator, reason });
+const release = (reason: "completed" | "canceled", finalWatch = false) =>
+  E.NavigatorReleased.make({ ...graph, sessionId: navigator, reason, finalWatch });
 
 const released = release("completed");
 
@@ -223,8 +243,45 @@ test("Watch Turns replay as one per window of ended Lead Turns", async () => {
 
   await expectVerdicts([
     [
+      "a routine Turn cannot justify a watch below the ceiling",
+      trace([...navigated, ended, batch(watch("early", ["lead-1", "lead-2"], true, time))]),
+      false,
+    ],
+    [
+      "completion releases authority but takes the digest on one final wake",
+      trace([
+        ...navigated,
+        ended,
+        batch([completed, release("completed", true)]),
+        batch(watch("final", ["lead-1", "lead-2"], true, time)),
+      ]),
+      true,
+    ],
+    [
+      "a direct Lead message wakes with the digest before the ceiling",
+      trace([
+        ...navigated,
+        ended,
+        batch([direct]),
+        batch(watch("direct", ["lead-1", "lead-2"], true, time)),
+      ]),
+      true,
+    ],
+    [
       "one Watch Turn for two Lead Turns",
       trace([...navigated, ended, batch(watch("watch-1", ["lead-1", "lead-2"]))]),
+      true,
+    ],
+    [
+      "Continue removes the interrupted end until the same Lead Turn ends again",
+      trace([
+        ...navigated,
+        batch([leadTurnEnded("continued")]),
+        batch([E.TurnStarted.make({ turn: turn("continued", lead) }), direct]),
+        batch(watch("direct", [], true, time)),
+        batch([leadTurnEnded("continued")]),
+        batch(watch("continued-result", ["continued"])),
+      ]),
       true,
     ],
     [

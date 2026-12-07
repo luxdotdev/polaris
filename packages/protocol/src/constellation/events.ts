@@ -223,6 +223,8 @@ export const constellationEventFields = {
     actor: optionalNullable(Actor),
     /** Who sent it; null on events written before it was recorded. */
     by: optionalNullable(Schema.Literals(["user", "lead", "navigator"])),
+    /** The Daemon identified an unfiled user question in this ended Lead Turn. */
+    detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
   },
   WorkerInputDelivered: { ...graph, id: Schema.String, sessionId: SessionId, at: Timestamp },
   /** An operator message no live recipient can hear yet; `hold` says what releases it. */
@@ -257,6 +259,8 @@ export const constellationEventFields = {
     ...graph,
     sessionId: SessionId,
     reason: Schema.Literals(["completed", "canceled", "archived"]),
+    /** New completions owe one last Watch Turn; old releases do not open a window. */
+    finalWatch: Schema.optionalKey(Schema.Boolean),
   },
   /** A Watch Turn began on the Navigator for the Lead Turns that ended. */
   NavigatorWatched: {
@@ -265,6 +269,8 @@ export const constellationEventFields = {
     turnId: TurnId,
     leadTurnIds: Schema.Array(TurnId),
     steered: Schema.Boolean,
+    /** The delivery clock: absent on watches written before the digest ceiling. */
+    at: Schema.optionalKey(Timestamp),
   },
   /** The Navigator passed a question it would not answer up to the user. */
   QuestionEscalated: { ...graph, attemptId: AttemptId, questionId: Schema.String },

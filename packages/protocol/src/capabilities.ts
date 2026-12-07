@@ -20,6 +20,8 @@ export const Capability = Schema.Literals([
   "constellation.logbook",
   /** A Navigator above the Lead: its settings, events and Watch Turn trigger (ADR 0124). */
   "constellation.navigator",
+  /** Operator messages can target the Navigator (ENG-1276). */
+  "constellation.navigator-messages",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
   /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
