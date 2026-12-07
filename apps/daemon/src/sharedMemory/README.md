@@ -2,7 +2,7 @@
 
 [ENG-1278](https://linear.app/luxdev/issue/ENG-1278) · [Research and benchmarks](../../../../docs/research/shared-memory.md)
 
-One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMemory.enabled` defaults to `false`; only a Desktop App with user access may change it. `shared-memory` in `hello` means the Daemon implements the RPCs, not that the setting is on. The contract-only Daemon returns `Unsupported` and does not advertise the capability. Opening an idle Daemon must not open a lesson database or start a timer.
+One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMemory.enabled` defaults to `false`; only a Desktop App with user access may change it. `shared-memory` in `hello` means the Daemon implements the RPCs, not that the setting is on. A server without the live handlers returns `Unsupported` and does not advertise the capability. Opening an idle Daemon must not open a lesson database or start a timer.
 
 ## Records and mutations
 
@@ -26,11 +26,11 @@ One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMe
 - `SharedMemory.brief(reader)` returns `{ markdown }` of at most 4,000 characters (empty string when no lesson is selected). Startup and `memory.preview` call the same generator over the same visible lessons; the preview does not reformat it. Harness delivery may wrap it in its instructions, but must not supply a second selection or rendering of lessons. Current user instructions, Workspace rules and permissions outrank every lesson.
 - `SharedMemoryEligibility.forSession(sessionId)` is the one Daemon policy shared by MCP and startup. Resolve current eligibility from the setting, trusted local identity, privacy, and Inspector and paired Sweep restrictions. Refuse unknown facts rather than treating them as eligible. Recheck at each MCP call (including cached catalogs), after any Approval, and before startup delivery. No context is loaded on resume. A write requires a current source Turn. Only `forSession` may produce the context for an Agent Session.
 - The local Polaris MCP descriptors are in `../mcp/tools/memoryCatalog.ts`: `recall { id }` or `{ query?, limit? }`; `remember { title, body, scope?, requestId? }` or `{ id, expectedRevision, title, body, requestId? }`; `forget { id, expectedRevision, requestId? }`. A new lesson defaults to Workspace. Host scope requires a one-off owner Approval. No request carries an actor, an Approval, a source Turn, a Host ID or a target Workspace ID.
-- The enrolled Desktop App alone can call `memory.search { workspaceId, query?, limit? }`, `memory.read { workspaceId, id }`, `memory.preview { workspaceId }`, `memory.revise { id, expectedRevision, title, body, requestId? }` and `memory.forget { id, expectedRevision, requestId? }`. Owner mutations cannot be manufactured by MCP or by a field in an RPC.
+- A Desktop App with live user access can call `memory.search { workspaceId, query?, limit? }`, `memory.read { workspaceId, id }`, `memory.preview { workspaceId }`, `memory.revise { id, expectedRevision, title, body, requestId? }` and `memory.forget { id, expectedRevision, requestId? }`. The handlers check opt-in on each dispatch and return `SharedMemoryError` with reason `disabled` before touching storage when the setting is off. Owner mutations cannot be manufactured by MCP or by a field in an RPC.
 
 ## Storage
 
-`sharedMemoryLayer(daemonRoot)` owns the one Host-local database under `shared-memory/lessons.sqlite`. Building the Layer and reading an empty store do not create files. It opens on the first write (or first read of an existing store) and closes with the Layer. POSIX uses a `0700` directory and `0600` database; Windows inherits the Daemon state directory's ACLs. The file is not a Daemon Source. There are no background tasks or timers.
+`sharedMemoryLayer(daemonRoot)` owns the one Host-local database under `shared-memory/lessons.sqlite`. The production Daemon loads it on the first authorized memory call. Building the Layer and reading an empty store do not create files. It opens on the first write (or first read of an existing store) and closes with the Layer. POSIX uses a `0700` directory and `0600` database; Windows inherits the Daemon state directory's ACLs. The file is not a Daemon Source. There are no background tasks or timers.
 
 Search tokenizes bounded input into literal lexical terms and intersects them with the visible scopes in FTS5. It orders matches by newest Lesson ID rather than using corpus-wide relevance statistics. The list and brief use most recently updated visible lessons. The brief adds only complete lessons that fit. Both title and body are removed from future reads and the index on forget; historical guards store normalized hashes, not text. This does not erase prior Turns, backups, or other copies made before removal.
 
@@ -42,7 +42,8 @@ The store needs SQLite FTS5 with `secure-delete` support (SQLite 3.42+). On crea
 | --- | --- |
 | P | `SharedMemory` implementation and database, compare-and-write, protection and receipts, one brief generator. |
 | M | Live `forSession`, local MCP list/call (including `recordExposure`), output and error formatting, exact Approval with owner decision enforcement and fencing before session-visible disclosure. |
-| R | Desktop RPC handlers and production capability announcement; replace the contract-only capability test exception when the live handlers land. |
+| R | Desktop RPC handlers, production capability announcement and the one `SharedMemory` provider in `serve.ts`'s `engineServices`. |
+| I | Use that same provider for MCP and Harness startup; bind live eligibility and privacy without creating a second store. |
 | H | Fresh Harness delivery using the same eligibility and `SharedMemory.brief`; implements `recordExposure` and ordering with Share and Fork boundaries, including inherited fences. |
 | U | Settings and the `MEMORY.md` navigator using the typed Desktop RPCs. |
 | T | Disposable verification fixtures; live tests wait for the real service and its adapters. |

@@ -25,6 +25,7 @@ import {
   SessionId,
   type Share,
   ShareGate,
+  SharedMemoryRpcs,
   type ShareRole,
   ShareTarget,
   type ShareTouch,
@@ -121,7 +122,9 @@ export const Probe = TeammateRpcs.merge(
     RevokeUserAccess,
     ConstellationPlan,
     ConstellationSetState
-  ).middleware(ShareGate)
+  )
+    .merge(SharedMemoryRpcs)
+    .middleware(ShareGate)
 );
 
 export const hello = {

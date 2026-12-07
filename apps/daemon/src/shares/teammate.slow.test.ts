@@ -11,6 +11,8 @@ import {
   Command,
   CommandId,
   GitDiffSpec,
+  LessonId,
+  LessonRevision,
   NotFound,
   TurnId,
   StatementRejected,
@@ -170,9 +172,18 @@ test("a Teammate that presents the owner's user key still holds no user access",
       expect(owner.requests).toEqual([]);
 
       // What only the owner may is refused by the Share gate, and its Turn is the Teammate's.
-      const refused = yield* Effect.flip(client["userAccess.revoke"]({ id: app!.id }));
+      const refused = yield* Effect.all([
+        Effect.flip(client["userAccess.revoke"]({ id: app!.id })),
+        Effect.flip(client["memory.preview"]({ workspaceId: null })),
+        Effect.flip(
+          client["memory.forget"]({
+            id: LessonId.make("L-1"),
+            expectedRevision: LessonRevision.make(1),
+          })
+        ),
+      ]);
 
-      expect(refused._tag).toBe("NotShared");
+      expect(refused.map((error) => error._tag)).toEqual(["NotShared", "NotShared", "NotShared"]);
       expect(yield* outcome(client, sendTurn)).toMatchObject({
         actor: Actor.cases.Teammate.make({
           shareId: share.id,

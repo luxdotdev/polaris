@@ -21,6 +21,8 @@ import {
   SessionId,
   SessionPlacement,
   SessionStreamItem,
+  SHARED_MEMORY_CAPABILITY,
+  SHARED_MEMORY_ENABLED_KEY,
   TurnItem,
   VoiceError,
   WorkspaceId,
@@ -77,6 +79,44 @@ const startDaemon = async (home = tempDir("polaris-lazy-home-")) => {
 
   return { daemon, socket };
 };
+
+test("the production Daemon serves Shared Memory without creating an idle or empty store", async () => {
+  const home = tempDir("polaris-memory-home-");
+  const { daemon, socket } = await startDaemon(home);
+  const store = join(home, "shared-memory");
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* connectRpc(yield* socketTransport(socket));
+
+          const hello = yield* client.hello({
+            clientName: "shared-memory-test",
+            clientVersion: "0",
+            deviceLabel: "test",
+            ...TEST_USER_KEY,
+            capabilities: [],
+          });
+
+          expect(hello.capabilities).toContain(SHARED_MEMORY_CAPABILITY);
+          expect(existsSync(store)).toBe(false);
+          const view = { workspaceId: null };
+          expect(yield* Effect.flip(client["memory.preview"](view))).toMatchObject({
+            reason: "disabled",
+          });
+          yield* client["settings.set"]({ key: SHARED_MEMORY_ENABLED_KEY, value: true });
+          expect(yield* client["memory.preview"](view)).toEqual({ markdown: "" });
+          expect(yield* client["memory.search"](view)).toEqual({ lessons: [], truncated: false });
+          expect(existsSync(store)).toBe(false);
+        })
+      )
+    );
+  } finally {
+    daemon.kill();
+    await daemon.exited;
+  }
+});
 
 test("the first Usage, Reviewer, accept, voice and Origins requests after start load and answer", async () => {
   const { daemon, socket } = await startDaemon();

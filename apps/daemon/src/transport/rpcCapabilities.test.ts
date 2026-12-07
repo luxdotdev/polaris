@@ -50,14 +50,8 @@ const previewServed = new Set<string>(
 /** What `hello` announces: the transport's own capabilities with `serve.ts`'s. */
 const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
-// R removes this exception when the production memory handlers are live (ENG-1278).
-const contractOnlyRpcs = new Set(SharedMemoryRpcs.requests.keys());
-
 const conditional = (tag: string) =>
-  languageServed.has(tag) ||
-  simulatorServed.has(tag) ||
-  previewServed.has(tag) ||
-  contractOnlyRpcs.has(tag);
+  languageServed.has(tag) || simulatorServed.has(tag) || previewServed.has(tag);
 
 test("this Daemon announces the capability of every RPC it serves, so no Client guard refuses it", () => {
   const refused = [...DaemonRpcs.requests.values()].flatMap(({ _tag: tag }) =>
@@ -67,8 +61,9 @@ test("this Daemon announces the capability of every RPC it serves, so no Client 
   expect(refused).toEqual([]);
 });
 
-test("the contract-only Daemon does not advertise Shared Memory and its defaults refuse every memory RPC", async () => {
-  expect(announced).not.toContain(SHARED_MEMORY_CAPABILITY);
+test("production announces Shared Memory; a server using only the defaults does not supply it", async () => {
+  expect(announced).toContain(SHARED_MEMORY_CAPABILITY);
+  expect(TRANSPORT_CAPABILITIES).not.toContain(SHARED_MEMORY_CAPABILITY);
 
   await Effect.runPromise(
     Effect.scoped(
