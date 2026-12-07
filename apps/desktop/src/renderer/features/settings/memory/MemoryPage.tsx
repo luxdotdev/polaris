@@ -254,7 +254,8 @@ const HostNotice = ({
   if (!value.value)
     return (
       <SettingsEmpty>
-        Shared memory is off on {host.label}. Turn it on to view saved lessons.
+        Shared memory is off on {host.label}. Agent sessions that receive saved lessons can’t be
+        shared, even after you turn the pilot off.
       </SettingsEmpty>
     );
 

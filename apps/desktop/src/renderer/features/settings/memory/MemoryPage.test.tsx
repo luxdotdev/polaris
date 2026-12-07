@@ -259,6 +259,11 @@ test("setting starts off and requests no lesson or preview until the selected ho
   const toggle = screen.getByRole("switch", { name: "Shared memory on this host" });
 
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(
+    screen.getByText(
+      /Agent sessions that receive saved lessons can’t be shared, even after you turn the pilot off/
+    )
+  ).not.toBeNull();
   expect(fake.sent("memory.search")).toEqual([]);
   expect(fake.sent("memory.preview")).toEqual([]);
   await act(async () => {
