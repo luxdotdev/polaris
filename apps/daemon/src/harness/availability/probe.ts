@@ -297,27 +297,35 @@ const PROVIDERS = new Map([
   ["foundry", "Microsoft Foundry"],
 ]);
 
-const titled = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+const CLAUDE_PLANS = new Map([
+  ["free", "Claude Free"],
+  ["pro", "Claude Pro"],
+  ["max", "Claude Max"],
+  ["team", "Claude Team"],
+  ["enterprise", "Claude Enterprise"],
+]);
 
-/** "Claude Max", "API key", "Amazon Bedrock"; null when the status doesn't say. */
+/** A public sign-in classification, never a label copied from the status command. */
 export const claudeSignInKind = (status: typeof ClaudeAuthStatus.Type): string | null => {
+  if (!status.loggedIn) return null;
   const provider = status.apiProvider ?? "firstParty";
 
-  if (provider !== "firstParty") return PROVIDERS.get(provider) ?? provider;
+  if (provider !== "firstParty") return PROVIDERS.get(provider) ?? null;
 
-  if (status.subscriptionType) return `Claude ${titled(status.subscriptionType)}`;
+  if (status.subscriptionType) return CLAUDE_PLANS.get(status.subscriptionType) ?? null;
 
-  return status.authMethod && /api/i.test(status.authMethod) ? "API key" : null;
+  return status.authMethod === "api_key" ? "API key" : null;
 };
 
 /** "Logged in using ChatGPT" → "ChatGPT"; "…using an API key - sk-…" → "API key" (never the key). */
 export const codexSignInKind = (output: string): string | null => {
-  const match = /logged in using (?:an? )?([^\n-]+?)\s*(?:-|$)/im.exec(output);
-  const kind = match?.[1]?.trim() ?? "";
+  for (const line of output.split(/\r?\n/)) {
+    if (/^logged in using chatgpt$/i.test(line)) return "ChatGPT";
 
-  if (kind === "") return null;
+    if (/^logged in using (?:an? )?api key(?: - .+)?$/i.test(line)) return "API key";
+  }
 
-  return /^api key$/i.test(kind) ? "API key" : kind;
+  return null;
 };
 
 const decodeClaudeAuth = Schema.decodeUnknownOption(ClaudeAuthStatus);

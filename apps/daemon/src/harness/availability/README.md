@@ -6,7 +6,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 |---|---|
 | `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX`, else PATH), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
 | `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. Its layer also provides `HarnessSignIn` (below). |
-| `AvailabilityRpcs.ts` | `harness.availability` (`refresh` with user access can probe again) and `harness.watchAvailability` (the current report, then each new one). |
+| `AvailabilityRpcs.ts` | `harness.availability` and `harness.watchAvailability` share one user-access check. Without user access, they only read the cache, which starts with every Harness `unknown`. A watch also receives later reports without requesting probes. |
 
 ## Statuses
 
@@ -17,7 +17,7 @@ Checked in this order, stopping at the first that applies:
 1. **`not-installed`**: no binary. `signInArgv` is null; Clients show the catalogue's `setup.install` line and link `setup.docsUrl`; Polaris never installs a Harness.
 2. **`unknown`**: `<binary> --version` failed or did not report a recognized version. `detail` gives a fixed reason, such as a timeout, an exit code, or unrecognized version output. It never includes the CLI’s stderr.
 3. **`outdated`**: the version is below the catalogue entry's `minVersion` (`compareVersions`: `Bun.semver.order`, except that a dated version's build hash, as Cursor CLI's `2026.12.01-2cce722`, is ignored rather than read as a prerelease). Sign-in isn't checked: an old binary may not have the status command.
-4. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below).
+4. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below). Claude Code and Codex may also report a known plan or provider classification; raw sign-in labels never leave the probe.
 
 `signInArgv` is the catalogue's `setup.signInCommand` with the binary the Daemon found as `argv[0]`, for `terminal.open` on the Host. That matters under launchd / systemd, whose PATH often lacks nvm or Homebrew. Polaris never signs in for the user; the Harness does, in its own terminal. Once that terminal exits, a Client asks `harness.availability` with `refresh: true`.
 
@@ -83,9 +83,9 @@ Tests use fake binaries on PATH to check the environment, classified reports, si
 
 ## Cost
 
-- **On demand.** Nothing runs until a Client asks. The first `harness.availability` or `harness.watchAvailability` triggers a probe; later calls read the cache. Concurrent asks share a probe. No timer periodically wakes the Daemon.
+- **On demand.** A Client with user access can start a probe through `harness.availability` or `harness.watchAvailability`. Without user access, neither can start one. Concurrent asks share a probe. No timer periodically wakes the Daemon.
 - **Antigravity CLI does not hold up other Harnesses.** The first report follows the other probes and `agy --version`, without waiting for `agy usage --json`. It carries Antigravity CLI's previous status for the same binary and version, or `unknown` until sign-in is checked. The watch publishes the updated row when usage answers or times out.
-- **Staleness.** A report older than `STALE_AFTER` (1 min) may miss a sign-in or install. `get(false)` answers it at once and starts a probe; `get("when-stale")` waits for the first report (used for Suggested Reply). An explicit `get(true)` asks for a probe started after the request and waits for its final report, so a Client coming back from a sign-in terminal gets the new sign-in result.
+- **Staleness.** A report older than `STALE_AFTER` (1 min) may miss a sign-in or install. `get(false)` answers it at once and requests a background probe; `get("when-stale")` waits for the first report (used for Suggested Reply). An explicit `get(true)` waits for the full report if a probe is due or already running. All batch requests share a one-minute minimum interval.
 - **No driver is loaded.** This module imports neither the Claude Agent SDK, the Codex bindings nor the OpenCode driver, and doesn't go through `HarnessDriver.probe` (which would load them through `lazyDriver`). `probe.test.ts` checks, in a fresh process, that probing leaves them unloaded.
 - The first report runs the local status probes in parallel per Harness. In one live run on the measured Mac, the first report reached the watch in 1.01 s and the Antigravity CLI result followed at 2.88 s. Its network check has a 5 s timeout.
 - `POLARIS_BENCH_HARNESS=1` (benchmarks, the dev Desktop App) reports Claude Code and Codex `ready` at version `bench` without probing them: the bench Harness stands in for exactly those (`../bench/kinds.ts`). Every other Harness is probed as usual.

@@ -61,6 +61,51 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
     )
   );
 
+  test("usage CLIs inherit only standard locale keys with locale-shaped values", () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const capture = join(root, "locale-env");
+
+        const locales = {
+          LANG: "en_US.UTF-8",
+          LC_ALL: "C.UTF-8",
+          LC_CTYPE: "POSIX",
+          LC_MESSAGES: "fr_FR",
+          LC_NUMERIC: "de_DE.UTF-8",
+          LC_TIME: "en_GB.UTF-8",
+          LC_COLLATE: "sv_SE",
+        };
+
+        const rejected = {
+          LANGUAGE: "en:fr",
+          LC_TOKEN: "C",
+          LC_SECRET: "synthetic-locale-secret",
+          LC_PAPER: "en_US.UTF-8",
+          LC_MONETARY: "synthetic/key with spaces",
+        };
+
+        const keys = Object.keys({ ...locales, ...rejected });
+        fakeSource(
+          root,
+          "agy",
+          `await Bun.write(${JSON.stringify(capture)}, JSON.stringify(Object.fromEntries(
+             ${JSON.stringify(keys)}.map(key => [key, process.env[key]])
+           ))); ${printJson(agyOutput)}`
+        );
+        const reports = yield* Queue.unbounded<PlanLimit>();
+
+        const { refresh } = yield* startLimitSources(
+          { env: { PATH: root, ...locales, ...rejected }, codexBarSetting: Effect.succeed(false) },
+          (limit) => Queue.offer(reports, limit).pipe(Effect.asVoid)
+        );
+
+        yield* refresh;
+        yield* Queue.take(reports);
+        expect(readFileSync(capture, "utf8")).toEqual(JSON.stringify(locales));
+      })
+    ));
+
   test("the five-minute timer refreshes with no watch", () =>
     run(
       Effect.gen(function* () {
