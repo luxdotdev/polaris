@@ -35,6 +35,7 @@ import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
+import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
@@ -53,6 +54,8 @@ export interface DispatchInput {
   readonly agentAuthorized?: boolean;
   /** A Teammate's Share role on the session (`DecideContext.shareRole`). */
   readonly shareRole?: ShareRole | null;
+  /** Trusted, live enrolled Desktop authority; never decoded from an RPC payload. */
+  readonly memoryOwner?: (() => boolean) | undefined;
 }
 
 export type Dispatch = (
@@ -312,6 +315,25 @@ const make = Effect.gen(function* () {
         commandId,
         decide: (model) => {
           before = model;
+
+          if (
+            Predicate.isTagged(command, "RespondToApproval") &&
+            isMemoryDecision(command.requestId) &&
+            !authorizeMemoryDecision(
+              store,
+              model,
+              command.requestId,
+              command.sessionId,
+              input.memoryOwner
+            )
+          )
+            return Effect.fail(
+              new CommandRejected({
+                commandId,
+                reason:
+                  "Only an enrolled desktop app can answer this pending Shared Memory approval.",
+              })
+            );
 
           if (argvSession !== null) {
             const running =

@@ -17,8 +17,8 @@ module polaris_test {
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
-    REQUESTS = Set("r1", "r2"),
-    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1"),
+    REQUESTS = Set("r1", "r2", "memory"),
+    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1", "memory" -> "s1"),
     CAPACITY = 2,
     MAX_LOG = 20,
     MAX_CRASHES = 2,
@@ -99,6 +99,31 @@ module polaris_test {
       .then(commitBatch)
       .then(publishBatch)
       .expect(viewOf(log, "s1").state == "needs-you" and safety)
+
+  // `memory` abstracts a Daemon-owned question; `mac` abstracts live enrolled owner authority.
+  pure val memoryDecision = Respond({ session: "s1", req: "memory" })
+
+  action waitingOnMemory = turnRunning
+    .then(harnessReports("s1", HRequest("memory")))
+    .then(commitBatch).then(publishBatch)
+
+  run memoryApprovalRequiresEnrolledOwnerTest = waitingOnMemory
+    .then(clientSends("phone", "k2", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(answers.get("k2") == [Rejected] and viewOf(log, "s1").pending == Set("memory"))
+    .then(clientSends("mac", "k3", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and safety)
+
+  run stopWinsBeforeMemoryApprovalTest = waitingOnMemory
+    .then(clientSends("mac", "k2", Interrupt("s1")))
+    .then(commitBatch).then(publishBatch)
+    .then(clientSends("mac", "k3", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(answers.get("k3") == [Rejected] and viewOf(log, "s1").stopAsked)
+    .then(harnessReports("s1", HExpire("memory")))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and safety)
 
   run groupCommitDecidesInOrderTest =
     init

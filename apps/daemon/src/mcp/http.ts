@@ -1,3 +1,4 @@
+import { attachMemoryFromContext } from "./tools/memory.ts";
 import { settingsAccessAt } from "../settings/rpc.ts";
 import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
@@ -358,6 +359,7 @@ export const mcpHttp = (
     const store = yield* Effect.serviceOption(EventStore);
     const held = heldFromPairs(Option.getOrUndefined(store));
     yield* inspectionToolsFromContext(commands, held);
+    yield* attachMemoryFromContext(commands);
     attachNavigatorHooks(commands, navigatorQuestionHooks);
 
     const started: LeadStarted = yield* leadStarted;
@@ -423,17 +425,15 @@ export const mcpHttp = (
           if (!loopbackRequest(request)) return new Response(null, { status: 403 });
           const token = /^\/mcp\/([a-f0-9]{64})$/.exec(url.pathname)?.[1];
 
-          const binding =
-            token === undefined ? null : await Effect.runPromise(tokens.authenticate(token));
+          if (token === undefined) return new Response(null, { status: 401 });
+          const binding = await Effect.runPromise(tokens.authenticate(token));
 
           // A closed binding still answers, with why, so its Harness keeps the transport.
           const caller: Caller | null =
             binding ??
-            (token === undefined
-              ? null
-              : await Effect.runPromise(
-                  tokens.revocation(token).pipe(Effect.orElseSucceed(() => null))
-                ));
+            (await Effect.runPromise(
+              tokens.revocation(token).pipe(Effect.orElseSucceed(() => null))
+            ));
 
           if (caller === null) return new Response(null, { status: 401 });
 
@@ -477,7 +477,12 @@ export const mcpHttp = (
                 message.value,
                 commands,
                 started,
-                { visualize: url.searchParams.get("visuals") !== "off" },
+                {
+                  visualize: url.searchParams.get("visuals") !== "off",
+                  liveMemoryBinding: tokens
+                    .authenticate(token)
+                    .pipe(Effect.orElseSucceed(() => null)),
+                },
                 AbortSignal.any([request.signal, controller.signal])
               ),
             id

@@ -1,3 +1,4 @@
+import { availableMemoryTools, type LiveMemoryBinding } from "./memory.ts";
 import { inspectionTools } from "../inspection/catalog.ts";
 import { settingsTool } from "./settings.ts";
 import { CommandId, Revision, TaskId } from "@polaris/protocol";
@@ -96,6 +97,7 @@ const visualizationsFor = (commands: ConstellationCommands) => {
 export interface CatalogOptions {
   /** False when the Visuals setting was `off` as the session opened: no `visualize`. */
   readonly visualize?: boolean;
+  readonly liveMemoryBinding?: LiveMemoryBinding;
 }
 
 /** A closed Lead binding starts its `next` Constellation; any other starts its own id. */
@@ -310,4 +312,5 @@ export const availableConstellationTools = async (
 ): Promise<ReadonlyArray<BoundTool>> => [
   ...constellationTools(...args),
   ...(await inspectionTools(args[1], args[0].sessionId)),
+  ...(await availableMemoryTools(args[1], args[0], args[3]?.liveMemoryBinding)),
 ];

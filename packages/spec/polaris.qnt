@@ -295,7 +295,8 @@ module polaris {
         else Refuse
       | Respond(x) =>
         // First answer wins: a request no longer pending is rejected.
-        if (v.pending.contains(x.req))
+        if (v.pending.contains(x.req)
+          and (x.req != "memory" or (client == "mac" and v.turn == "working" and not(v.stopAsked))))
           Accept([ApprovalResolved({ req: x.req, by: client })].concat(backToWork(v, x.req)))
         else Refuse
       | Archive(_) =>
