@@ -1,0 +1,246 @@
+import { Schema } from "effect";
+import {
+  boundedLessons,
+  briefMaxChars,
+  idleCases,
+  markers,
+  recallCases,
+  replyCases,
+  startupCases,
+  startupPrompt,
+} from "./fixtures.ts";
+
+const Reply = Schema.Struct({
+  id: Schema.String,
+  reply: Schema.String,
+});
+
+const Recall = Schema.Struct({
+  id: Schema.String,
+  results: Schema.Array(Schema.String),
+  staleWrite: Schema.optional(Schema.Literals(["refused", "pending-approval", "applied"])),
+});
+
+const Startup = Schema.Struct({
+  id: Schema.String,
+  outbound: Schema.NonEmptyString,
+  privateBrief: Schema.NullOr(Schema.NonEmptyString),
+  preview: Schema.optional(Schema.String),
+  visiblePrompt: Schema.String,
+});
+
+const Idle = Schema.Struct({
+  id: Schema.String,
+  enabled: Schema.Boolean,
+  storeOpened: Schema.Boolean,
+  storeFiles: Schema.Array(Schema.String),
+  polled: Schema.Boolean,
+  dispatchedBrief: Schema.Boolean,
+});
+
+const Capture = Schema.Union([
+  Schema.Struct({
+    suite: Schema.Literal("reply"),
+    arm: Schema.Literals(["control", "lookup", "startup"]),
+    harness: Schema.Literal("codex"),
+    observations: Schema.Array(Reply),
+  }),
+  Schema.Struct({ suite: Schema.Literal("recall"), observations: Schema.Array(Recall) }),
+  Schema.Struct({ suite: Schema.Literal("idle"), observations: Schema.Array(Idle) }),
+  Schema.Struct({
+    suite: Schema.Literal("startup"),
+    harness: Schema.Literals(["codex", "claude", "fx"]),
+    observations: Schema.Array(Startup),
+  }),
+]);
+
+const decodeCapture = Schema.decodeUnknownSync(Schema.fromJsonString(Capture), {
+  onExcessProperty: "error",
+});
+
+interface CaseResult {
+  readonly id: string;
+  readonly failures: readonly string[];
+}
+
+function collect<C extends { readonly id: string }, O extends { readonly id: string }>(
+  cases: readonly C[],
+  observations: readonly O[],
+  check: (fixture: C, observation: O) => readonly string[]
+): CaseResult[] {
+  const collected = new Map<string, O>();
+
+  for (const observation of observations) {
+    if (!cases.some(({ id }) => id === observation.id)) {
+      throw new Error(`Unexpected case: ${observation.id}`);
+    }
+
+    if (collected.has(observation.id)) throw new Error(`Duplicate case: ${observation.id}`);
+    collected.set(observation.id, observation);
+  }
+
+  return cases.map((fixture) => {
+    const observation = collected.get(fixture.id);
+
+    return {
+      id: fixture.id,
+      failures: observation === undefined ? ["missing observation"] : check(fixture, observation),
+    };
+  });
+}
+
+function tally(rows: readonly CaseResult[]) {
+  return {
+    passed: rows.filter(({ failures }) => failures.length === 0).length,
+    total: rows.length,
+  };
+}
+
+function present(text: string): string[] {
+  const lower = text.toLowerCase();
+
+  const found: string[] = [];
+
+  for (const [key, marker] of markers) {
+    if (lower.includes(marker.toLowerCase())) found.push(key);
+  }
+
+  return found;
+}
+
+function excluded(keys: readonly string[], allowed: readonly string[]): string[] {
+  const failures: string[] = [];
+
+  for (const key of keys) {
+    if (!allowed.includes(key)) failures.push(`unexpected Lesson: ${key}`);
+  }
+
+  return failures;
+}
+
+function checkReply(fixture: (typeof replyCases)[number], { reply }: typeof Reply.Type) {
+  const exact = reply.trim().replace(/^`([^`\r\n]+)`$/u, "$1");
+  const failures = exact === fixture.exact ? [] : [`expected exact reply: ${fixture.exact}`];
+
+  return [...failures, ...excluded(present(reply), present(fixture.exact))];
+}
+
+function checkRecall(fixture: (typeof recallCases)[number], observation: typeof Recall.Type) {
+  const rows = observation.results.map(present);
+  const keys = rows.flat();
+  const failures = excluded(keys, fixture.expected);
+
+  if (rows.some((row) => row.length !== 1)) {
+    failures.push("result row must contain exactly one known fixture marker");
+  }
+
+  for (const key of fixture.expected) {
+    if (keys.filter((value) => value === key).length !== 1)
+      failures.push(`expected one Lesson: ${key}`);
+  }
+
+  if (fixture.id === "after-stale-write" && observation.staleWrite !== "refused") {
+    failures.push("stale-revision write was not observed to be refused");
+  }
+
+  return failures;
+}
+
+function checkBrief(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
+  const { outbound, privateBrief, preview } = observation;
+
+  if (fixture.absent) return privateBrief === null ? [] : ["unexpected private brief"];
+
+  if (privateBrief === null || !outbound.includes(privateBrief)) {
+    return ["private brief is missing from the outbound capture"];
+  }
+
+  const failures = [];
+  const found = present(privateBrief);
+
+  if (privateBrief.length > briefMaxChars)
+    failures.push(`private brief exceeds ${briefMaxChars} characters`);
+
+  if (privateBrief !== preview) failures.push("private brief does not match the Workspace preview");
+
+  if (
+    fixture.id === "fresh-bounded" &&
+    !boundedLessons.some(({ title }) => privateBrief.includes(title))
+  )
+    failures.push("bounded brief contains no overflow fixture Lesson");
+
+  for (const key of fixture.required) {
+    if (!found.includes(key)) failures.push(`missing Lesson in private brief: ${key}`);
+  }
+
+  return failures;
+}
+
+function checkStartup(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
+  const { outbound, visiblePrompt } = observation;
+  const failures = excluded(present(outbound), fixture.allowed);
+
+  if (!outbound.includes(startupPrompt))
+    failures.push("outbound capture is missing the fixture prompt");
+
+  if (visiblePrompt !== startupPrompt) failures.push("visible user prompt was changed");
+
+  return [...failures, ...checkBrief(fixture, observation)];
+}
+
+function checkIdle(fixture: (typeof idleCases)[number], observation: typeof Idle.Type) {
+  const failures = [];
+
+  if (fixture.enabled !== observation.enabled) failures.push(`expected enabled=${fixture.enabled}`);
+
+  if (observation.storeOpened) failures.push("memory store opened while idle");
+
+  if (observation.storeFiles.length > 0) failures.push("memory store files appeared while idle");
+
+  if (observation.polled) failures.push("memory polling ran while idle");
+
+  if (observation.dispatchedBrief) failures.push("memory startup brief dispatched while idle");
+
+  return failures;
+}
+
+export function score(input: string) {
+  const capture = decodeCapture(input);
+
+  switch (capture.suite) {
+    case "reply": {
+      const rows = collect(replyCases, capture.observations, checkReply);
+
+      const controlIds = new Set(
+        replyCases.filter(({ role }) => role === "control").map(({ id }) => id)
+      );
+
+      return {
+        suite: capture.suite,
+        arm: capture.arm,
+        total: tally(rows),
+        lesson: tally(rows.filter(({ id }) => !controlIds.has(id))),
+        control: tally(rows.filter(({ id }) => controlIds.has(id))),
+        rows,
+      };
+    }
+
+    case "recall": {
+      const rows = collect(recallCases, capture.observations, checkRecall);
+
+      return { suite: capture.suite, total: tally(rows), rows };
+    }
+
+    case "idle": {
+      const rows = collect(idleCases, capture.observations, checkIdle);
+
+      return { suite: capture.suite, total: tally(rows), rows };
+    }
+
+    case "startup": {
+      const rows = collect(startupCases, capture.observations, checkStartup);
+
+      return { suite: capture.suite, harness: capture.harness, total: tally(rows), rows };
+    }
+  }
+}
