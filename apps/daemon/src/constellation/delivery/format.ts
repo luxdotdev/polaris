@@ -120,10 +120,11 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
     Match.tag("OperatorMessage", (i) => {
       const message = record.sentMessages.get(i.messageId);
 
-      const target =
-        message !== undefined && "attemptId" in message.target
-          ? worker(message.target.attemptId)
-          : "the workers";
+      const target = Match.value(message?.target).pipe(
+        Match.tag("Lead", () => "the Lead"),
+        Match.tag("Worker", ({ attemptId }) => worker(attemptId)),
+        Match.orElse(() => "the workers")
+      );
 
       const teller = userName(i.actor);
 
