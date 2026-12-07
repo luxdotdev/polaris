@@ -9,7 +9,11 @@ import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
 import { hostSettings, hostSettingsPath, subscribeSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn, type ReadModel } from "../store/model.ts";
-import { canUseSharedMemory, SharedMemoryEligibility } from "./eligibility.ts";
+import {
+  canUseSharedMemory,
+  SharedMemoryEligibility,
+  type MemoryAgentContext,
+} from "./eligibility.ts";
 
 /** The Share/Fork boundary owns both the live privacy query and the durable exposure commit. */
 export class MemorySessionPrivacy extends Context.Service<
@@ -63,6 +67,47 @@ const hasTrustedStarter = (model: ReadModel, sessionId: SessionId) => {
   return true;
 };
 
+const contextFor = Effect.fnUntraced(function* (
+  model: ReadModel,
+  sessionId: SessionId,
+  isPrivate: boolean
+) {
+  const record = model.sessions.get(sessionId);
+
+  if (
+    record === undefined ||
+    record.session.state === "archived" ||
+    !model.workspaces.has(record.session.workspaceId)
+  )
+    return yield* ineligible();
+
+  if (
+    !canUseSharedMemory({
+      enabled: true,
+      private: isPrivate,
+      local: hasTrustedStarter(model, sessionId),
+      inspector: record.session.worker?.role === "inspector",
+      pairedSweep: hostRecordsHeld(model.constellations, sessionId, "Shared Memory") !== null,
+    })
+  )
+    return yield* ineligible();
+
+  const turn = workingTurn(record);
+
+  if (turn?.interruptRequestedAt != null) return yield* ineligible();
+
+  return {
+    sessionId,
+    workspaceId: record.session.workspaceId,
+    sourceTurn: turn === undefined ? null : { sessionId, turnId: turn.id },
+  };
+});
+
+const sameSource = (expected: MemoryAgentContext, current: MemoryAgentContext) =>
+  expected.sourceTurn !== null &&
+  current.sourceTurn?.turnId === expected.sourceTurn.turnId &&
+  current.workspaceId === expected.workspaceId;
+
 export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
   Layer.effect(
     SharedMemoryEligibility,
@@ -82,55 +127,54 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
         (unsubscribe) => Effect.sync(unsubscribe)
       );
 
-      const enabled = Effect.try({
-        try: () =>
-          (enabledValue ??= hostSettings(path).get(SHARED_MEMORY_ENABLED_KEY).value === true),
-        catch: disabled,
+      const isEnabled = () =>
+        (enabledValue ??= hostSettings(path).get(SHARED_MEMORY_ENABLED_KEY).value === true);
+
+      const enabled = Effect.try({ try: isEnabled, catch: disabled });
+
+      const admission = Effect.fnUntraced(function* (sessionId: SessionId) {
+        if (!(yield* enabled)) return yield* disabled();
+        const isPrivate = yield* privacy.isPrivate(sessionId);
+        const model = yield* store.model;
+        const context = yield* contextFor(model, sessionId, isPrivate);
+
+        return { model, context };
       });
 
-      const forSession: SharedMemoryEligibility["Service"]["forSession"] = Effect.fnUntraced(
-        function* (sessionId) {
-          if (!(yield* enabled)) return yield* disabled();
-          const isPrivate = yield* privacy.isPrivate(sessionId);
-          const model = yield* store.model;
-          const record = model.sessions.get(sessionId);
-
-          if (
-            record === undefined ||
-            record.session.state === "archived" ||
-            !model.workspaces.has(record.session.workspaceId)
-          )
-            return yield* ineligible();
-
-          if (
-            !canUseSharedMemory({
-              enabled: true,
-              private: isPrivate,
-              local: hasTrustedStarter(model, sessionId),
-              inspector: record.session.worker?.role === "inspector",
-              pairedSweep:
-                hostRecordsHeld(model.constellations, sessionId, "Shared Memory") !== null,
-            })
-          )
-            return yield* ineligible();
-
-          const turn = workingTurn(record);
-
-          if (turn?.interruptRequestedAt != null) return yield* ineligible();
-
-          return {
-            sessionId,
-            workspaceId: record.session.workspaceId,
-            sourceTurn: turn === undefined ? null : { sessionId, turnId: turn.id },
-          };
-        }
-      );
-
       return SharedMemoryEligibility.of({
-        forSession,
+        forSession: (sessionId) => admission(sessionId).pipe(Effect.map(({ context }) => context)),
+        forMutation: (expected, since, verifyCaller) => (write) => {
+          const moved = ineligible();
+
+          return privacy.serialize(
+            Effect.gen(function* () {
+              const { model, context } = yield* admission(expected.sessionId);
+
+              if (!sameSource(expected, context)) return yield* ineligible();
+
+              const boundaries = yield* store
+                .readEvents({
+                  after: since,
+                  upTo: model.sequence,
+                  sessionId: context.sessionId,
+                  eventTypes: ["InterruptRequested", "TurnEnded", "TurnStarted"],
+                })
+                .pipe(Effect.mapError(ineligible));
+
+              if (boundaries.length !== 0) return yield* ineligible();
+
+              return yield* write(() => {
+                if (!isEnabled()) throw disabled();
+
+                if (!store.isCurrentModel(model)) throw moved;
+                verifyCaller(model);
+              });
+            }).pipe(Effect.retry({ times: 2, while: (error) => error === moved }))
+          );
+        },
         recordExposure: (sessionId) =>
           privacy.serialize(
-            forSession(sessionId).pipe(Effect.andThen(privacy.recordExposure(sessionId)))
+            admission(sessionId).pipe(Effect.andThen(privacy.recordExposure(sessionId)))
           ),
       });
     })

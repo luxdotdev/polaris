@@ -132,6 +132,8 @@ export class EventStore extends Context.Service<
   EventStore,
   {
     readonly model: Effect.Effect<ReadModel>;
+    /** Synchronous witness for a private side-store commit. False during durable publication. */
+    readonly isCurrentModel: (model: ReadModel) => boolean;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInputNow?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInput: (sessionId: SessionId) => Effect.Effect<boolean>;
@@ -234,7 +236,8 @@ export class EventStore extends Context.Service<
       const { subscriberCapacity } = yield* StoreConfig;
       const hub = new LiveHub(subscriberCapacity);
       const startupIndex = new StartupGraphIndex(loaded);
-      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex });
+      const publication = { inProgress: false };
+      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex, publication });
 
       const readEvents = (options: {
         readonly after: number;
@@ -389,6 +392,7 @@ export class EventStore extends Context.Service<
 
       return EventStore.of({
         model: Ref.get(modelRef),
+        isCurrentModel: (model) => !publication.inProgress && Ref.getUnsafe(modelRef) === model,
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         hasQueuedInputNow: (sessionId) => startupIndex.queuedTurns.has(sessionId),
         hasQueuedInput: (sessionId) => Effect.sync(() => startupIndex.queuedTurns.has(sessionId)),
@@ -471,6 +475,7 @@ interface CommitTarget {
   readonly modelRef: Ref.Ref<ReadModel>;
   readonly hub: LiveHub;
   readonly startupIndex: StartupGraphIndex;
+  readonly publication: { inProgress: boolean };
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
@@ -486,7 +491,7 @@ interface Batch {
 const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
 
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
-const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
+const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
     /** A drain is scheduled or running; later commits queue for it. */
@@ -608,16 +613,22 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
         for (const { options } of pending) outcomes.push(yield* decideOne(batch, options));
 
         if (batch.writes.length > 0) {
-          yield* sql
-            .withTransaction(Effect.forEach(batch.writes, (write) => write, { discard: true }))
-            .pipe(Effect.mapError(storeError("commit events")));
+          publication.inProgress = true;
+
+          try {
+            yield* sql
+              .withTransaction(Effect.forEach(batch.writes, (write) => write, { discard: true }))
+              .pipe(Effect.mapError(storeError("commit events")));
+
+            yield* Ref.update(modelRef, () => {
+              for (const envelope of batch.published) startupIndex.committed(envelope.event);
+
+              return batch.next;
+            });
+          } finally {
+            publication.inProgress = false;
+          }
         }
-
-        yield* Ref.update(modelRef, () => {
-          for (const envelope of batch.published) startupIndex.committed(envelope.event);
-
-          return batch.next;
-        });
 
         for (const envelope of batch.published) {
           const event = envelope.event;

@@ -60,6 +60,11 @@ export const memoryMutationReceipt = ({
 
 type MemoryEffect<A> = Effect.Effect<A, SharedMemoryError>;
 
+/** Prepare live authority, then verify it synchronously inside the SQLite transaction. */
+export interface MemoryWriteGuard {
+  <A>(write: (verify: () => void) => MemoryEffect<A>): MemoryEffect<A>;
+}
+
 export class SharedMemory extends Context.Service<
   SharedMemory,
   {
@@ -71,21 +76,25 @@ export class SharedMemory extends Context.Service<
     readonly brief: (reader: MemoryReader) => MemoryEffect<SharedMemoryBrief>;
     readonly create: (
       actor: MemoryAgent,
-      input: CreateLessonInput
+      input: CreateLessonInput,
+      guard: MemoryWriteGuard
     ) => MemoryEffect<LessonMutation<Lesson>>;
     readonly revise: (
       actor: MemoryActor,
-      input: ReviseLessonInput
+      input: ReviseLessonInput,
+      guard: MemoryWriteGuard
     ) => MemoryEffect<LessonMutation<Lesson>>;
     readonly forget: (
       actor: MemoryActor,
-      input: ForgetLessonInput
+      input: ForgetLessonInput,
+      guard: MemoryWriteGuard
     ) => MemoryEffect<LessonMutation<ForgottenLesson>>;
     /** Only the authenticated owner continuation may apply the exact live reservation. */
     readonly applyApproved: (
       actor: MemoryAgent,
       change: MemoryApprovalChange,
-      requestId: RequestId
+      requestId: RequestId,
+      guard: MemoryWriteGuard
     ) => MemoryEffect<Lesson | ForgottenLesson>;
   }
 >()("polaris/daemon/shared-memory/SharedMemory") {}

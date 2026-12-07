@@ -54,7 +54,9 @@ import {
   SharedMemory,
   type LessonMutation,
   type MemoryApprovalChange,
+  type MemoryWriteGuard,
 } from "../../sharedMemory/service.ts";
+import { sharedMemoryLayer } from "../../sharedMemory/store/index.ts";
 import { RequestShare } from "../../shares/connection.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConnectionActor, userActor } from "../../transport/actor.ts";
@@ -73,7 +75,22 @@ const CON = ConstellationId.make("memory-http-test");
 const failure = (reason: SharedMemoryError["reason"]) =>
   Effect.fail(new SharedMemoryError({ reason, message: OLD_TEXT, fix: OLD_TEXT }));
 
-const fixture = (confirmStop = false) => {
+const guardedFakeWrite = <A>(guard: MemoryWriteGuard, write: Effect.Effect<A, SharedMemoryError>) =>
+  guard((verify) =>
+    Effect.try({
+      try: verify,
+      catch: (cause) =>
+        cause instanceof SharedMemoryError
+          ? cause
+          : new SharedMemoryError({
+              reason: "storage",
+              message: "Could not write fixture",
+              fix: "Check the test fixture.",
+            }),
+    }).pipe(Effect.andThen(write))
+  );
+
+const fixture = (confirmStop = false, realStore = false) => {
   const root = newTempDir("pl-m-memory-", { short: true });
   const settingsPath = join(root, "host-settings.json");
   const settings = hostSettings(settingsPath);
@@ -93,6 +110,7 @@ const fixture = (confirmStop = false) => {
     owner: true,
     ownerChecks: Number.POSITIVE_INFINITY,
     pausePrivacy: Effect.void,
+    pauseWrite: Effect.void,
   };
 
   const ask = (
@@ -233,78 +251,112 @@ const fixture = (confirmStop = false) => {
           return { lessons: controls.empty ? [] : [summary], truncated: false };
         }),
       brief: () => Effect.succeed({ markdown: "" }),
-      create: (_actor, { title, body, scope, requestId }) =>
-        Effect.sync(() => {
-          const receipt = requestId === undefined ? undefined : receipts.get(requestId);
+      create: (_actor, { title, body, scope, requestId }, guard) =>
+        guardedFakeWrite(
+          guard,
+          Effect.sync<LessonMutation<Lesson>>(() => {
+            const receipt = requestId === undefined ? undefined : receipts.get(requestId);
 
-          if (receipt !== undefined) return { kind: "applied", value: receipt };
+            if (receipt !== undefined) return { kind: "applied", value: receipt };
 
-          if (scope === "host")
-            return {
-              kind: "approval-required",
-              change: {
-                kind: "create",
-                scope,
-                after: { title, body },
-                sourceTurn: saved.sourceTurn,
-              },
+            if (scope === "host")
+              return {
+                kind: "approval-required",
+                change: {
+                  kind: "create",
+                  scope,
+                  after: { title, body },
+                  sourceTurn: saved.sourceTurn,
+                },
+              };
+
+            const value = {
+              ...saved,
+              id: LessonId.make("L-2"),
+              revision: LessonRevision.make(1),
+              title,
+              body,
             };
 
-          const value = {
-            ...saved,
-            id: LessonId.make("L-2"),
-            revision: LessonRevision.make(1),
-            title,
-            body,
-          };
+            if (requestId !== undefined) receipts.set(requestId, value);
+            controls.applied++;
 
-          if (requestId !== undefined) receipts.set(requestId, value);
-          controls.applied++;
+            return { kind: "applied", value };
+          })
+        ),
+      revise: (_actor, { requestId, title, body }, guard) =>
+        guardedFakeWrite(
+          guard,
+          Effect.suspend<LessonMutation<Lesson>, SharedMemoryError, never>(() => {
+            const receipt = requestId === undefined ? undefined : receipts.get(requestId);
 
-          return { kind: "applied", value };
-        }),
-      revise: (_actor, { requestId, title, body }) =>
-        Effect.suspend<LessonMutation<Lesson>, SharedMemoryError, never>(() => {
-          const receipt = requestId === undefined ? undefined : receipts.get(requestId);
+            if (receipt !== undefined)
+              return Effect.succeed({ kind: "applied" as const, value: receipt });
 
-          if (receipt !== undefined)
-            return Effect.succeed({ kind: "applied" as const, value: receipt });
+            if (controls.rejectRevision || (requestId !== undefined && reserved.has(requestId)))
+              return failure("conflict");
 
-          if (controls.rejectRevision || (requestId !== undefined && reserved.has(requestId)))
-            return failure("conflict");
+            if (requestId !== undefined) reserved.add(requestId);
 
-          if (requestId !== undefined) reserved.add(requestId);
+            return Effect.succeed({
+              kind: "approval-required" as const,
+              change: { kind: "revise", before: saved, after: { title, body } } as const,
+            });
+          })
+        ),
+      forget: (_actor, _input, guard) =>
+        guardedFakeWrite(
+          guard,
+          Effect.succeed({ kind: "approval-required", change: { kind: "forget", before: saved } })
+        ),
+      applyApproved: (_actor, change: MemoryApprovalChange, id, guard) =>
+        guardedFakeWrite(
+          guard,
+          Effect.suspend(() => {
+            if (controls.rejectRevision) return failure("conflict");
+            const value = { ...saved, revision: LessonRevision.make(3) };
 
-          return Effect.succeed({
-            kind: "approval-required" as const,
-            change: { kind: "revise", before: saved, after: { title, body } } as const,
-          });
-        }),
-      forget: () =>
-        Effect.succeed({ kind: "approval-required", change: { kind: "forget", before: saved } }),
-      applyApproved: (_actor, change: MemoryApprovalChange, id) =>
-        Effect.suspend(() => {
-          if (controls.rejectRevision) return failure("conflict");
-          const value = { ...saved, revision: LessonRevision.make(3) };
+            if (id !== undefined) receipts.set(id, value);
+            controls.applied++;
 
-          if (id !== undefined) receipts.set(id, value);
-          controls.applied++;
-
-          return Effect.succeed(
-            change.kind === "forget" ? { id: value.id, revision: value.revision } : value
-          );
-        }),
+            return Effect.succeed(
+              change.kind === "forget" ? { id: value.id, revision: value.revision } : value
+            );
+          })
+        ),
     });
 
     const local = sharedMemoryEligibilityLayerAt(() => settingsPath).pipe(Layer.provide(privacy));
     const commands = fakeCommands().commands;
 
-    const services = yield* Layer.build(Layer.mergeAll(local, service));
+    const waitAtWrite =
+      (guard: MemoryWriteGuard): MemoryWriteGuard =>
+      (write) =>
+        guard((verify) => {
+          const pause = controls.pauseWrite;
+          controls.pauseWrite = Effect.void;
+
+          return pause.pipe(Effect.andThen(write(verify)));
+        });
+
+    const real = Layer.effect(
+      SharedMemory,
+      Effect.map(SharedMemory, (memory): SharedMemory["Service"] => ({
+        ...memory,
+        create: (actor, input, guard) => memory.create(actor, input, waitAtWrite(guard)),
+        applyApproved: (actor, change, id, guard) =>
+          memory.applyApproved(actor, change, id, waitAtWrite(guard)),
+      }))
+    ).pipe(Layer.provide(sharedMemoryLayer(root)));
+
+    const services = yield* Layer.build(Layer.mergeAll(local, realStore ? real : service));
     const { origin } = yield* mcpHttp(commands).pipe(Effect.provide(services));
 
     const tokens = yield* McpTokens;
 
-    return { origin, binding, tokens, dispatch, commands, session: record.session };
+    const memory = yield* Effect.provide(SharedMemory, services);
+
+    return { origin, binding, tokens, dispatch, commands, memory, session: record.session };
   });
 
   const run = async <A, E>(
@@ -435,8 +487,8 @@ test("memory catalog is opt-in and cached calls fail closed; only nonempty recal
   );
 });
 
-test("committed Worker rejection closes memory before the token subscriber runs", async () => {
-  const f = fixture();
+test("committed Worker rejection closes memory and refuses a waiting write before token revocation", async () => {
+  const f = fixture(false, true);
   f.enable(true);
   await f.run(
     Effect.gen(function* () {
@@ -480,6 +532,20 @@ test("committed Worker rejection closes memory before the token subscriber runs"
       expect((yield* Effect.promise(() => catalog(client))).map((tool) => tool.name)).toContain(
         "recall"
       );
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      f.controls.pauseWrite = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release))
+      );
+
+      const write = yield* Effect.promise(() =>
+        client.callTool({
+          name: "remember",
+          arguments: { title: "Worker note", body: "Synthetic lesson" },
+        })
+      ).pipe(Effect.forkScoped);
+
+      yield* Deferred.await(waiting);
       yield* commit(
         DomainEvent.cases.AttemptRejected.make({
           constellationId,
@@ -491,6 +557,15 @@ test("committed Worker rejection closes memory before the token subscriber runs"
         })
       );
 
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(write)).isError).toBe(true);
+      expect(
+        yield* server.memory.search(
+          { kind: "user", view: { workspaceId: server.binding.workspaceId } },
+          {}
+        )
+      ).toEqual({ lessons: [], truncated: false });
+
       // No Constellation subscriber runs in this fixture: its old token row is still live.
       expect(yield* server.tokens.authenticate(token)).toEqual(binding);
       expect(yield* Effect.promise(() => catalog(client))).toEqual([]);
@@ -500,8 +575,7 @@ test("committed Worker rejection closes memory before the token subscriber runs"
       );
 
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result)).not.toContain(OLD_TEXT);
-      expect(f.controls.readCalls).toBe(0);
+      expect(JSON.stringify(result)).not.toContain("Synthetic lesson");
     })
   );
 });
@@ -719,3 +793,82 @@ test("a failed fence or a declined Approval retires the call without releasing s
     })
   );
 });
+
+for (const revocation of ["stop", "binding", "opt-out", "owner", "stop-and-continue"] as const) {
+  test(`a real lesson write waiting at SQLite refuses ${revocation}`, async () => {
+    const f = fixture(true, true);
+    f.enable(true);
+
+    await f.run(
+      Effect.gen(function* () {
+        const server = yield* f.start();
+        const token = yield* server.tokens.issue(server.binding);
+        const client = yield* connect(server, server.binding, token);
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        const pause = Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(release))
+        );
+
+        const protectedWrite = revocation === "owner" || revocation === "stop-and-continue";
+        const args = protectedWrite ? host : { ...host, scope: "workspace" };
+
+        if (!protectedWrite) f.controls.pauseWrite = pause;
+
+        const call = yield* Effect.promise(() =>
+          client.callTool({ name: "remember", arguments: args })
+        ).pipe(Effect.forkScoped);
+
+        if (protectedWrite) {
+          const approval = yield* pendingRequest;
+          f.controls.pauseWrite = pause;
+          yield* f.ask(approval.id, "owner");
+        }
+
+        yield* Deferred.await(waiting);
+
+        switch (revocation) {
+          case "owner":
+            f.controls.owner = false;
+
+            break;
+          case "binding":
+            yield* server.tokens.revokeSession(SESSION);
+
+            break;
+          case "opt-out":
+            f.enable(false);
+
+            break;
+          case "stop":
+          case "stop-and-continue":
+            yield* server.dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* waitFor(
+              (model) => model.sessions.get(SESSION)?.turns[0]?.status === "interrupted"
+            );
+
+            if (revocation === "stop-and-continue") {
+              yield* server.dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
+              yield* waitFor((model) => model.sessions.get(SESSION)?.session.state === "working");
+            }
+
+            break;
+        }
+
+        yield* Deferred.succeed(release, undefined);
+
+        expect((yield* Fiber.join(call)).isError).toBe(true);
+        expect(
+          yield* server.memory.search(
+            { kind: "user", view: { workspaceId: server.binding.workspaceId } },
+            {}
+          )
+        ).toEqual({
+          lessons: [],
+          truncated: false,
+        });
+      })
+    );
+  });
+}

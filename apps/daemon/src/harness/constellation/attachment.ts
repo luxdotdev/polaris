@@ -39,7 +39,7 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
 
   const options = {
     visualize: visuals !== "off",
-    liveMemoryBinding: tokens.authenticate(token).pipe(Effect.orElseSucceed(() => null)),
+    liveMemoryBinding: () => tokens.authenticateNow(token),
   };
 
   const listTools = async (): Promise<ReadonlyArray<BoundTool>> => {

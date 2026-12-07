@@ -1,4 +1,4 @@
-import { RequestId, type ForgetLessonInput, type SharedMemoryError } from "@polaris/protocol";
+import { RequestId, SharedMemoryError, type ForgetLessonInput } from "@polaris/protocol";
 import { Effect, Option, Predicate, Result } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { SharedMemoryEligibility } from "../../sharedMemory/eligibility.ts";
@@ -9,6 +9,7 @@ import {
   type MemoryAgent,
   type MemoryApprovalChange,
   type MemoryMutationReceipt,
+  type MemoryWriteGuard,
 } from "../../sharedMemory/service.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
@@ -32,7 +33,7 @@ import {
   type McpToolResult,
 } from "./shared.ts";
 
-export type LiveMemoryBinding = Effect.Effect<McpBinding | null>;
+export type LiveMemoryBinding = () => McpBinding | null;
 
 type Ask = Engine["Service"]["askUser"];
 
@@ -100,22 +101,25 @@ const bindingIsCurrent = (model: ReadModel, binding: McpBinding) => {
   });
 };
 
-const access = (ports: Ports, binding: McpBinding, authenticate: LiveMemoryBinding) => {
+const isLiveCaller = (binding: McpBinding, authenticate: LiveMemoryBinding) => {
   const expected = JSON.stringify(binding);
+
+  return (model: ReadModel) => {
+    const live = authenticate();
+
+    return live !== null && JSON.stringify(live) === expected && bindingIsCurrent(model, live);
+  };
+};
+
+const access = (ports: Ports, binding: McpBinding, authenticate: LiveMemoryBinding) => {
+  const authorized = isLiveCaller(binding, authenticate);
 
   return Effect.gen(function* () {
     const context = yield* ports.eligibility
       .forSession(binding.sessionId)
       .pipe(Effect.mapError(memoryRefusal));
 
-    const live = yield* authenticate;
-
-    if (
-      live === null ||
-      JSON.stringify(live) !== expected ||
-      !bindingIsCurrent(yield* ports.model, live)
-    )
-      return yield* ineligible();
+    if (!authorized(yield* ports.model)) return yield* ineligible();
 
     return context;
   });
@@ -135,12 +139,20 @@ const notApproved = () =>
     "Leave the lesson unchanged. Ask the user before starting a new request."
   );
 
+const authorityError = () =>
+  new SharedMemoryError({
+    reason: "ineligible",
+    message: "Shared Memory authority changed before the write",
+    fix: "Check the live turn and user access before trying again.",
+  });
+
 const approvedMutation = Effect.fnUntraced(function* (
   ports: Ports,
   check: ReturnType<typeof access>,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
-  requestId: RequestId
+  requestId: RequestId,
+  guardFor: (owner?: () => boolean) => MemoryWriteGuard
 ) {
   const turn = actor.context.sourceTurn;
 
@@ -168,18 +180,15 @@ const approvedMutation = Effect.fnUntraced(function* (
     })
     .pipe(Effect.mapError(notApproved));
 
-  const context = yield* checkTurn;
-
   if (
     !Predicate.isTagged(decision, "Answered") ||
     decision.text !== APPROVE ||
-    decision.stillAuthorized === undefined ||
-    !(yield* decision.stillAuthorized.pipe(Effect.mapError(notApproved)))
+    decision.memoryOwner === undefined
   )
     return yield* notApproved();
 
   return yield* ports.store
-    .applyApproved({ kind: "agent", context }, change, requestId)
+    .applyApproved(actor, change, requestId, guardFor(decision.memoryOwner))
     .pipe(Effect.mapError(memoryRefusal));
 });
 
@@ -187,13 +196,15 @@ const remember = (
   { store }: Ports,
   actor: MemoryAgent,
   { id, expectedRevision, title, body, scope }: RememberInput,
-  requestId: RequestId
+  requestId: RequestId,
+  guard: MemoryWriteGuard
 ) =>
   id !== undefined && expectedRevision !== undefined
-    ? store.revise(actor, { id, expectedRevision, title, body, requestId })
+    ? store.revise(actor, { id, expectedRevision, title, body, requestId }, guard)
     : store.create(
         actor,
-        scope === undefined ? { title, body, requestId } : { title, body, scope, requestId }
+        scope === undefined ? { title, body, requestId } : { title, body, scope, requestId },
+        guard
       );
 
 const splitMutation = ({ requestId, ...payload }: RememberInput | ForgetLessonInput) => ({
@@ -208,6 +219,7 @@ const memoryTools = (
 ): ReadonlyArray<BoundTool> => {
   const { sessionId } = binding;
   const check = access(ports, binding, authenticate);
+  const authorized = isLiveCaller(binding, authenticate);
 
   const deliver = (read: boolean) =>
     read
@@ -222,9 +234,11 @@ const memoryTools = (
     run: (
       actor: MemoryAgent,
       input: I,
-      id: RequestId
+      id: RequestId,
+      guard: MemoryWriteGuard
     ) => Effect.Effect<LessonMutation<MemoryMutationReceipt>, SharedMemoryError>
   ) {
+    const { sequence } = yield* ports.model;
     const context = yield* check;
 
     if (context.sourceTurn === null) return yield* noTurn();
@@ -233,13 +247,20 @@ const memoryTools = (
     const call = ports.ids.begin(sessionId, tool, requestId, payload);
     const key = requestId ?? RequestId.make(call.id);
 
+    const guardFor = (owner?: () => boolean) =>
+      ports.eligibility.forMutation(context, sequence, (model) => {
+        if (!authorized(model) || owner?.() === false) throw authorityError();
+      });
+
     const change: Effect.Effect<McpToolResult> = Effect.gen(function* () {
-      const mutation = yield* run(actor, input, key).pipe(Effect.mapError(memoryRefusal));
+      const mutation = yield* run(actor, input, key, guardFor()).pipe(
+        Effect.mapError(memoryRefusal)
+      );
 
       const receipt =
         mutation.kind !== "approval-required"
           ? mutation.value
-          : yield* approvedMutation(ports, check, actor, mutation.change, key);
+          : yield* approvedMutation(ports, check, actor, mutation.change, key, guardFor);
 
       return mutationReceipt(tool, memoryMutationReceipt(receipt));
     }).pipe(
@@ -284,7 +305,10 @@ const memoryTools = (
       rememberTool.name,
       rememberTool.description,
       rememberTool.input,
-      (input) => mutate("remember", input, (actor, input, id) => remember(ports, actor, input, id)),
+      (input) =>
+        mutate("remember", input, (actor, input, id, guard) =>
+          remember(ports, actor, input, id, guard)
+        ),
       { annotations: rememberTool.annotations }
     ),
     sessionTool(
@@ -292,8 +316,8 @@ const memoryTools = (
       forget.description,
       forget.input,
       (input) =>
-        mutate("forget", input, (actor, input, requestId) =>
-          ports.store.forget(actor, { ...input, requestId })
+        mutate("forget", input, (actor, input, requestId, guard) =>
+          ports.store.forget(actor, { ...input, requestId }, guard)
         ),
       { annotations: forget.annotations }
     ),

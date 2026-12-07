@@ -5,6 +5,8 @@ import type {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Context, type Effect } from "effect";
+import type { ReadModel } from "../store/model.ts";
+import type { MemoryWriteGuard } from "./service.ts";
 
 /** Resolved by the Daemon after authenticating a local session, never decoded from tool input. */
 export interface MemoryAgentContext {
@@ -37,6 +39,11 @@ export class SharedMemoryEligibility extends Context.Service<
     readonly forSession: (
       sessionId: SessionId
     ) => Effect.Effect<MemoryAgentContext, SharedMemoryError>;
+    readonly forMutation: (
+      context: MemoryAgentContext,
+      since: number,
+      verifyCaller: (model: ReadModel) => void
+    ) => MemoryWriteGuard;
     /** Fence nonempty delivery, including session-visible Approval detail, against Shares and Forks. */
     readonly recordExposure: (sessionId: SessionId) => Effect.Effect<void, SharedMemoryError>;
   }

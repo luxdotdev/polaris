@@ -1207,10 +1207,12 @@ The `memory` request in `polaris_test.qnt` abstracts the Daemon-owned question o
 implementation. `decideClient` models the guard in `sharedMemory/decisionAuthority.ts`: a pending
 question on the current Turn can only be answered by the owner, and a committed Stop refuses even
 an owner answer and a late request before the Harness ends the Turn. The Daemon withdraws that question using the
-existing withdrawal event (modeled with `HExpire`). After the decision, the continuation checks for
-Stop and Turn boundary events: Continue keeps the Turn ID but does not restore Approval authority.
-`mcp/tools/memory.slow.test.ts` drives the real Engine and local MCP transport through these races. Lesson persistence and the separate Share/Fork
-fence are not represented by this Approval model.
+existing withdrawal event (modeled with `HExpire`). The lesson write guard in
+`sharedMemory/sessionEligibility.ts` checks committed Stop and Turn boundaries from the start of the
+call, not just the owner decision: Continue keeps the Turn ID but does not restore that authority.
+The guard also verifies the live binding and enrolled owner synchronously at the lesson transaction.
+`mcp/tools/memory.slow.test.ts` drives the real Engine, MCP and SQLite store through these checks.
+Lesson persistence and the separate Share/Fork fence are not represented by this Approval model.
 
 ## Data Source Approvals (ENG-644)
 

@@ -32,7 +32,7 @@ export interface UserDecisionInput {
 export type UserDecisionOutcome = Data.TaggedEnum<{
   Answered: {
     readonly text: string;
-    readonly stillAuthorized?: Effect.Effect<boolean, ServiceError>;
+    readonly memoryOwner?: () => boolean;
   };
   Dismissed: { readonly reason: string | null };
   TimedOut: Record<never, never>;
@@ -92,14 +92,14 @@ export const decisionRequest = (
 
 const outcomeOf = (
   event: DomainEvent | undefined,
-  stillAuthorized: Effect.Effect<boolean, ServiceError> | undefined
+  memoryOwner: (() => boolean) | undefined
 ): UserDecisionOutcome =>
   Match.value(event).pipe(
     Match.tag("ApprovalResolved", ({ decision }) =>
       ApprovalDecision.match(decision, {
         Answer: ({ text }): UserDecisionOutcome =>
           UserDecisionOutcome.Answered(
-            stillAuthorized === undefined ? { text } : { text, stillAuthorized }
+            memoryOwner === undefined ? { text } : { text, memoryOwner }
           ),
         Deny: ({ reason }): UserDecisionOutcome => UserDecisionOutcome.Dismissed({ reason }),
         Allow: (): UserDecisionOutcome => UserDecisionOutcome.Dismissed({ reason: null }),
@@ -175,7 +175,7 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     sessionId: SessionId,
     requestId: RequestId,
     input: UserDecisionInput,
-    stillAuthorized: (() => boolean) | undefined
+    memoryOwner: (() => boolean) | undefined
   ) {
     const commits = yield* rt.store.subscribe({ sessionId });
     const record = (yield* rt.store.model).sessions.get(sessionId);
@@ -220,19 +220,7 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (Option.isNone(answered) && (yield* pending(sessionId, requestId)))
       yield* withdraw(sessionId, requestId, DECISION_TIMED_OUT);
 
-    const guard =
-      stillAuthorized === undefined
-        ? undefined
-        : rt.store
-            .readEvents({
-              after: opened.sequence,
-              upTo: Number.MAX_SAFE_INTEGER,
-              sessionId,
-              eventTypes: ["InterruptRequested", "TurnEnded", "TurnStarted"],
-            })
-            .pipe(Effect.map((events) => events.length === 0 && stillAuthorized()));
-
-    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), guard);
+    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), memoryOwner);
   });
 
   return {
