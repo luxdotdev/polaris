@@ -18,6 +18,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 export interface LimitSourceOptions {
   readonly codexBarSetting: Effect.Effect<boolean | null | undefined>;
   readonly subscribeCodexBarOff?: (off: () => void) => () => void;
+  /** The user turned CodexBar back on: poll it at once, past the rate limit. */
+  readonly subscribeCodexBarOn?: (on: () => void) => () => void;
   readonly searchPath?: string;
   readonly env?: Env;
   readonly timeoutMs?: number;
@@ -42,13 +44,18 @@ const detect = (options: LimitSourceOptions, env: Env) => {
 const rateLimited = <A, R>(poll: (binary: string) => Effect.Effect<A, never, R>) => {
   let last: bigint | undefined;
 
-  return Effect.fnUntraced(function* (binary: string) {
-    const now = yield* Clock.monotonicTimeNanos;
+  return {
+    poll: Effect.fnUntraced(function* (binary: string) {
+      const now = yield* Clock.monotonicTimeNanos;
 
-    if (last !== undefined && now - last < MIN_REFRESH_NS) return;
-    last = now;
-    yield* poll(binary);
-  });
+      if (last !== undefined && now - last < MIN_REFRESH_NS) return;
+      last = now;
+      yield* poll(binary);
+    }),
+    reset: () => {
+      last = undefined;
+    },
+  };
 };
 
 export const startLimitSources = Effect.fnUntraced(function* (
@@ -105,7 +112,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
     return decode(text, new Date(yield* Clock.currentTimeMillis).toISOString());
   });
 
-  const pollAgy = rateLimited(
+  const agyLimiter = rateLimited(
     Effect.fnUntraced(function* (binary: string) {
       const { agyLimits } = yield* Effect.promise(() => import("./decode.ts"));
       const limits = yield* read(binary, agyLimits);
@@ -120,7 +127,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
     })
   );
 
-  const pollCodexBar = rateLimited(
+  const codexBarLimiter = rateLimited(
     Effect.fnUntraced(function* (binary: string) {
       const generation = disabledGeneration;
 
@@ -167,11 +174,20 @@ export const startLimitSources = Effect.fnUntraced(function* (
   const pass = Effect.gen(function* () {
     yield* Queue.take(pending);
 
-    if (agy !== null) yield* pollAgy(agy);
+    if (agy !== null) yield* agyLimiter.poll(agy);
 
     if (codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
-      yield* pollCodexBar(codexbar);
+      yield* codexBarLimiter.poll(codexbar);
   });
+
+  if (codexbar !== null && options.subscribeCodexBarOn !== undefined) {
+    const stop = options.subscribeCodexBarOn(() => {
+      codexBarLimiter.reset();
+      Queue.offerUnsafe(pending, undefined);
+    });
+
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+  }
 
   yield* Effect.forkScoped(Effect.forever(pass));
   yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(REFRESH_MS), refresh)));

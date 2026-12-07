@@ -226,3 +226,38 @@ test("the first watch of a disabled Host drops persisted CodexBar data even with
       expect(storedKeys(dbPath)).toEqual({ limits: keys, history: keys, absences: [] });
     })
   ));
+
+test.skipIf(process.platform === "win32")(
+  "turning CodexBar back on within the rate limit polls it at once",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const { withCli, settings } = fixture(root);
+        const { clock } = yield* manualPollClock;
+        let seen = 0;
+        reply(root, "codexbar", [provider("claude", 25)]);
+
+        const frames = yield* Effect.flatMap(UsageIndex, (index) =>
+          index
+            .changes(() => true)
+            .pipe(
+              Stream.tap((item) =>
+                Effect.sync(() => {
+                  if (changed(item, 25) && ++seen === 1) settings.set("usage.codexbar", false);
+
+                  if (UsageStreamItem.guards.PlanLimitRemoved(item))
+                    settings.set("usage.codexbar", true);
+                })
+              ),
+              Stream.takeUntil(() => seen === 2),
+              Stream.runCollect
+            )
+        ).pipe(Effect.provide(withCli), Effect.provideService(Clock.Clock, clock));
+
+        expect(reduced(frames)).toEqual([
+          expect.objectContaining({ provider: "claude", source: "codexbar", usedPercent: 25 }),
+        ]);
+      })
+    )
+);
