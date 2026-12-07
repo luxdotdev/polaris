@@ -31,6 +31,8 @@ const sessions = Layer.succeed(UsageSessions, {
   activity: Stream.empty,
 });
 
+const unclassifiedPlan = "Preview Workspace";
+
 const encodeFrame = Schema.encodeSync(Schema.fromJsonString(UsageStreamItem));
 
 const observability = () => {
@@ -51,7 +53,7 @@ const observability = () => {
 };
 
 test.skipIf(process.platform === "win32")(
-  "the Usage watch sends persisted cache before the CLI, then publishes only hashed identity",
+  "the Usage watch sends persisted cache before the CLI, then publishes only classified labels and hashed identity",
   () =>
     Effect.runPromise(
       Effect.scoped(
@@ -73,7 +75,7 @@ test.skipIf(process.platform === "win32")(
       const { existsSync } = require("node:fs");
       while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
       console.error(${JSON.stringify(`${EMAIL} ${ORG}`)});
-      ${printJson(codexOutput())}
+      ${printJson(codexOutput(EMAIL, ORG, unclassifiedPlan))}
     `
           );
           yield* Effect.flatMap(PlanLimitSink, (sink) => sink.report(known)).pipe(
@@ -144,6 +146,7 @@ test.skipIf(process.platform === "win32")(
           expect(out.inspect()).toContain("usage.planLimit");
 
           for (const boundary of [wire, stored, out.inspect()]) {
+            expect(boundary).not.toContain(unclassifiedPlan);
             expect(boundary.toLowerCase()).not.toContain(EMAIL);
             expect(boundary.toLowerCase()).not.toContain(ORG.toLowerCase());
           }

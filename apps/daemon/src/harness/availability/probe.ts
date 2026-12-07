@@ -2,13 +2,13 @@
  * Probes one Harness on this Host: its binary's `--version`, then its own sign-in status.
  * Polaris never reads credentials (ADR 0001) or imports a driver (ENG-196).
  */
-import { findExecutable } from "../../platform/executable.ts";
+import { findExecutable, hasDirectory, pathOf } from "../../platform/executable.ts";
 import { collectUntilRetired, runOwnedCommand } from "../../platform/reaper/command.ts";
 import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
 import { isWindowsBaseKey, repositoryChild } from "../../service/childEnv.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join, win32 } from "node:path";
 import {
   FxConnectedProviders,
   HarnessAvailability,
@@ -93,12 +93,25 @@ const BASE_ENV: ReadonlySet<string> = new Set([
 
 const home = (env: ProbeEnv): string => env.HOME || homedir();
 
+const absoluteProbePath = (path: string): string => {
+  const entries = path.split(delimiter);
+
+  if (process.platform !== "win32") return entries.filter(isAbsolute).join(delimiter);
+
+  return entries
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((entry) => win32.isAbsolute(entry) && win32.parse(entry).root.length > 1)
+    .join(delimiter);
+};
+
 const baseProbeEnv = (env: ProbeEnv): ProbeEnv => {
   const allowed = new Map<string, string>();
 
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && (BASE_ENV.has(key) || isWindowsBaseKey(key)))
-      allowed.set(key, value);
+    if (value === undefined || !(BASE_ENV.has(key) || isWindowsBaseKey(key))) continue;
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+
+    allowed.set(key, name === "PATH" ? absoluteProbePath(value) : value);
   }
 
   allowed.set("HOME", home(env));
@@ -226,13 +239,23 @@ const comparable = (version: string): string => {
 export const compareVersions = (a: string, b: string): -1 | 0 | 1 =>
   Bun.semver.order(comparable(a), comparable(b));
 
-const readVersion = (run: RunResult, minVersion: string) => {
-  const version = run.exitCode === 0 ? parseVersion(run.stdout) : null;
+const FX_AGY_VERSION = /^(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}$/;
+
+const releaseVersion = (text: string): string | null => {
+  const token = text.trim();
+
+  return FX_AGY_VERSION.test(token) ? token : null;
+};
+
+const readVersion = (run: RunResult, entry: HarnessEntry<KnownHarnessKind>) => {
+  if (run.exitCode !== 0) return null;
+  const parse = entry.kind === "fx" || entry.kind === "antigravity" ? releaseVersion : parseVersion;
+  const version = parse(run.stdout);
 
   if (version === null) return null;
 
   try {
-    return { version, belowMinimum: compareVersions(version, minVersion) < 0 };
+    return { version, belowMinimum: compareVersions(version, entry.minVersion) < 0 };
   } catch {
     return null;
   }
@@ -419,7 +442,9 @@ const cursor: Prober = {
 const decodeFxStatus = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      connected_providers: Schema.optionalKey(FxConnectedProviders),
+      connected_providers: Schema.optionalKey(
+        Schema.Array(Schema.Literals(["codex", "gateway", "grok"])).check(Schema.isMaxLength(16))
+      ),
       auth: Schema.optionalKey(Schema.String),
     })
   )
@@ -441,7 +466,10 @@ const fx: Prober = {
         const providers = decoded.value.connected_providers;
 
         if (providers !== undefined)
-          return { ...(providers.length > 0 ? ready : signedOut), connectedProviders: providers };
+          return {
+            ...(providers.length > 0 ? ready : signedOut),
+            connectedProviders: [...new Set(providers)],
+          };
 
         if (decoded.value.auth === "missing") return signedOut;
       }
@@ -500,18 +528,24 @@ const PROBERS: Record<KnownHarnessKind, Prober> = {
   fx,
 };
 
-/** The binary a Harness runs as on this Host, or null when it isn't installed. */
+/** Finds a Harness on the absolute PATH, or at the user's explicit override. */
 export const harnessBinary = (kind: KnownHarnessKind, env: ProbeEnv): string | null => {
   const prober = PROBERS[kind];
   const override = env[prober.binaryEnv];
 
-  if (override) {
+  if (override && hasDirectory(override)) {
     const path = findExecutable(override, env);
 
     return path !== null && existsSync(path) ? path : null;
   }
 
-  return findExecutable(prober.binary, env);
+  const path = absoluteProbePath(pathOf(env));
+
+  // An empty PATH would make findExecutable retry against the Daemon's unsanitized PATH.
+  if (path === "") return null;
+  const pathExt = Object.entries(env).findLast(([key]) => key.toUpperCase() === "PATHEXT")?.[1];
+
+  return findExecutable(override || prober.binary, { PATH: path, PATHEXT: pathExt });
 };
 
 /** `<binary> --version`, with `scratchHomeEnv` on a fresh empty directory removed afterwards. */
@@ -573,7 +607,7 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
   const signInArgv = [path, ...entry.setup.signInCommand.slice(1)];
   const run = yield* versionRun(path, probeEnv, prober.scratchHomeEnv ?? null);
 
-  const detected = readVersion(run, entry.minVersion);
+  const detected = readVersion(run, entry);
 
   if (detected === null) {
     const detail = failureDetail(

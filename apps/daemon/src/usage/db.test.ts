@@ -5,8 +5,8 @@ import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { openUsageDb } from "./db.ts";
 import { limitHistory } from "./limitHistory.ts";
 
-test.each(["0", "1"])(
-  "Plan Limit cache version %s drops legacy hashes, absence markers and history, not tokens",
+test.each(["0", "1", "2"])(
+  "Plan Limit cache version %s drops legacy limits, absence markers and history, not tokens",
   (version) => {
     const root = newTempDir("usage-db-", { short: true });
     const path = join(root, "usage.sqlite");

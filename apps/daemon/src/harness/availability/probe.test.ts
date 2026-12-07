@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { HARNESS_CATALOGUE, HarnessAvailability, type KnownHarnessKind } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import {
@@ -91,7 +91,7 @@ describe("probeHarness", () => {
     fakeBinary(host, "custom-fx", {
       version: "echo 0.0.18; exit 0",
       status: `echo "$FX_HOME" >> "../calls.log"
-echo '{"auth":"Codex subscription","connected_providers":["codex","provider.other_2-test"],"account":"someone@example.com"}'`,
+echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"account":"someone@example.com"}'`,
     });
 
     const report = await probe("fx", env);
@@ -101,7 +101,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
       version: "0.0.18",
       signInArgv: [binary, "login"],
       permissionModes: ["supervised", "auto", "full-access"],
-      connectedProviders: ["codex", "provider.other_2-test"],
+      connectedProviders: ["codex", "gateway"],
       signInKind: null,
     });
     expect(JSON.stringify(report)).not.toContain("someone@example.com");
@@ -182,11 +182,12 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
   });
 
   test.each([
+    ["unlisted backend", ["codex", "preview-backend"]],
     ["account address", ["codex", "someone@example.com"]],
     ["account label", ["someone example"]],
     ["newline", ["codex\n"]],
     ["overlong id", ["a".repeat(65)]],
-    ["too many ids", Array.from({ length: 17 }, (_, i) => `provider-${i}`)],
+    ["too many ids", Array.from({ length: 17 }, () => "codex")],
   ] as const)("fx drops an invalid provider list with %s", async (_label, providers) => {
     const host = fakeHost();
     fakeBinary(host, "fx", {
@@ -198,6 +199,19 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","provider.othe
       status: "unknown",
       connectedProviders: null,
     });
+  });
+
+  test.each([
+    ["fx", "fx", "0.0.19-preview.2"],
+    ["antigravity", "agy", `1.5.26+${"build".repeat(40)}`],
+  ] as const)("%s publishes only a release version", async (kind, binary, version) => {
+    const host = fakeHost();
+    bunFake(host.bin, binary, `console.log(${JSON.stringify(version)});`);
+
+    const report = await probe(kind, host.env);
+
+    expect(report.version).toBeNull();
+    expect(JSON.stringify(Schema.encodeSync(HarnessAvailability)(report))).not.toContain(version);
   });
 
   test("parses the versions the Harnesses print", () => {
@@ -678,22 +692,33 @@ describe("sign-in kind", () => {
   });
 });
 
-test("a Harness is found by its absolute path: a `.` PATH entry and a relative override are the Daemon's cwd's", () => {
-  const daemonCwd = newTempDir("polaris-harness-cwd-");
-  dirs.push(daemonCwd);
-  const program = basename(hostProgram(daemonCwd, "claude", "x"));
-  const home = process.cwd();
-  process.chdir(daemonCwd);
+test.each([
+  ["fx", "fx", "POLARIS_FX"],
+  ["antigravity", "agy", "POLARIS_ANTIGRAVITY"],
+] as const)(
+  "%s resolves only absolute PATH entries, unless explicitly overridden with a file path",
+  (kind, binary, override) => {
+    const host = fakeHost();
+    const version = entry(kind).testedVersion;
+    const cwdProgram = hostProgram(host.home, binary, version);
+    hostProgram(join(host.home, "relative"), binary, version);
+    const absoluteProgram = hostProgram(host.bin, binary, version);
+    const cwd = process.cwd();
+    process.chdir(host.home);
 
-  try {
-    // A relative result would start the Workspace's own `claude` once spawned there.
-    const expected = join(process.cwd(), program);
+    try {
+      const relative = ["", ".", "relative", ""].join(delimiter);
+      const pathKey = process.platform === "win32" ? "Path" : "PATH";
 
-    expect([
-      harnessBinary("claude", { PATH: "." }),
-      harnessBinary("claude", { PATH: "", POLARIS_CLAUDE: `./${program}` }),
-    ]).toEqual([expected, expected]);
-  } finally {
-    process.chdir(home);
+      expect(harnessBinary(kind, { [pathKey]: relative })).toBeNull();
+      expect(harnessBinary(kind, { [pathKey]: `${relative}${delimiter}${host.bin}` })).toBe(
+        absoluteProgram
+      );
+      expect(
+        harnessBinary(kind, { [pathKey]: relative, [override]: `./${basename(cwdProgram)}` })
+      ).toBe(join(process.cwd(), basename(cwdProgram)));
+    } finally {
+      process.chdir(cwd);
+    }
   }
-});
+);

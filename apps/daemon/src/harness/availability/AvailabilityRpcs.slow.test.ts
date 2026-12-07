@@ -204,7 +204,8 @@ describe("harness.availability", () => {
                     Effect.map(Option.getOrThrow)
                   );
 
-            expect(report).toEqual(first);
+            expect(statuses(report)).toEqual(statuses(first));
+            expect(report.checkedAt).toBe(first.checkedAt);
 
             const unexpected = yield* Effect.promise(() => host.probes()).pipe(
               Effect.repeat({
@@ -221,6 +222,46 @@ describe("harness.availability", () => {
       );
     }
   );
+
+  test("only user access receives the sign-in command in reads and watches", async () => {
+    const host = fakeHost();
+    shellFake(
+      host.env.PATH,
+      "fx",
+      `if [ "$1" = "--version" ]; then echo 0.0.18; exit 0; fi
+echo '{"connected_providers":[]}'`
+    );
+    shellFake(host.env.PATH, "agy", "echo 1.5.25");
+
+    const [allowed, denied, passive] = await run(
+      host.env,
+      Effect.gen(function* () {
+        const allowed = yield* force();
+        const denied = yield* force(false);
+        const rpc = yield* client;
+
+        const passive = yield* rpc["harness.watchAvailability"]({}).pipe(
+          Stream.runHead,
+          Effect.map(Option.getOrThrow)
+        );
+
+        return [allowed, denied, passive] as const;
+      })
+    );
+
+    for (const kind of ["fx", "antigravity"]) {
+      expect(allowed.harnesses.find((row) => row.harness === kind)?.signInArgv?.[0]).toStartWith(
+        host.env.PATH
+      );
+
+      for (const report of [denied, passive]) {
+        expect(report.harnesses.find((row) => row.harness === kind)).toMatchObject({
+          status: "needs-sign-in",
+          signInArgv: null,
+        });
+      }
+    }
+  });
 
   test("only user access can refresh availability and reconnects share the same minimum interval", async () => {
     const host = fakeHost();
@@ -251,7 +292,8 @@ describe("harness.availability", () => {
     expect(statuses(observed.cold)).toMatchObject({ codex: "unknown", claude: "unknown" });
     expect(observed.coldCount).toBe(0);
     expect(observed.early).toEqual(observed.first);
-    expect(observed.denied).toEqual(observed.first);
+    expect(statuses(observed.denied)).toEqual(statuses(observed.first));
+    expect(observed.denied.checkedAt).toBe(observed.first.checkedAt);
     expect(observed.before).toBe(1);
     expect(observed.fresh.map((value) => statuses(value).codex)).toEqual([
       "ready",
@@ -289,7 +331,8 @@ describe("harness.availability", () => {
       cursor: "not-installed",
       fx: "not-installed",
     });
-    expect(second).toEqual(first);
+    expect(statuses(second)).toEqual(statuses(first));
+    expect(second.checkedAt).toBe(first.checkedAt);
     expect(statuses(refreshed)).toEqual({
       claude: "not-installed",
       codex: "ready",
@@ -475,6 +518,11 @@ describe("harness.availability", () => {
       expect(reports.map((r) => statuses(r).codex)).toEqual(
         holds ? ["needs-sign-in", "ready"] : ["unknown", "needs-sign-in", "ready"]
       );
+
+      const hasSignInCommand = (report: HostHarnesses) =>
+        report.harnesses.some((row) => row.harness === "codex" && row.signInArgv !== null);
+
+      expect(reports.map(hasSignInCommand)).toEqual(holds ? [true, true] : [false, false, false]);
       expect(await host.probes()).toBe(2);
     }
   );
