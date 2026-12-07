@@ -91,7 +91,7 @@ describe("probeHarness", () => {
     fakeBinary(host, "custom-fx", {
       version: "echo 0.0.18; exit 0",
       status: `echo "$FX_HOME" >> "$POLARIS_TEST_CALLS"
-echo '{"auth":"Codex subscription","connected_providers":["codex"],"account":"someone@example.com"}'`,
+echo '{"auth":"Codex subscription","connected_providers":["codex","provider.other_2-test"],"account":"someone@example.com"}'`,
     });
 
     const report = await probe("fx", env);
@@ -101,8 +101,11 @@ echo '{"auth":"Codex subscription","connected_providers":["codex"],"account":"so
       version: "0.0.18",
       signInArgv: [binary, "login"],
       permissionModes: ["supervised", "auto", "full-access"],
+      connectedProviders: ["codex", "provider.other_2-test"],
+      signInKind: null,
     });
     expect(JSON.stringify(report)).not.toContain("someone@example.com");
+    expect(JSON.stringify(report)).not.toContain("Codex subscription");
     expect(host.calls()).toEqual(["--version", "status --json", fxHome]);
   });
 
@@ -120,6 +123,25 @@ echo '{"auth":"Codex subscription","connected_providers":["codex"],"account":"so
     fakeBinary(host, "fx", { version: "echo 0.0.18; exit 0", status });
 
     expect((await probe("fx", host.env)).status).toBe(expected);
+  });
+
+  test.each([
+    ["account address", ["codex", "someone@example.com"]],
+    ["account label", ["someone example"]],
+    ["newline", ["codex\n"]],
+    ["overlong id", ["a".repeat(65)]],
+    ["too many ids", Array.from({ length: 17 }, (_, i) => `provider-${i}`)],
+  ] as const)("fx drops an invalid provider list with %s", async (_label, providers) => {
+    const host = fakeHost();
+    fakeBinary(host, "fx", {
+      version: "echo 0.0.18; exit 0",
+      status: `printf '%s' '${JSON.stringify({ connected_providers: providers })}'`,
+    });
+
+    expect(await probe("fx", host.env)).toMatchObject({
+      status: "unknown",
+      connectedProviders: null,
+    });
   });
 
   test("parses the versions the Harnesses print", () => {

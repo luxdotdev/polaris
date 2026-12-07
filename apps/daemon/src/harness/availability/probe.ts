@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FxConnectedProviders,
   HarnessAvailability,
   type HarnessEntry,
   type HarnessStatus,
@@ -32,6 +33,7 @@ interface SignInState {
   readonly detail: string | null;
   /** How it's signed in, when its status command says ("Claude Max", "ChatGPT"). */
   readonly kind?: string | null;
+  readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
 }
 
 interface Prober {
@@ -314,7 +316,7 @@ const cursor: Prober = {
 const decodeFxStatus = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      connected_providers: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+      connected_providers: Schema.optionalKey(FxConnectedProviders),
       auth: Schema.optionalKey(Schema.String),
     })
   )
@@ -334,7 +336,8 @@ const fx: Prober = {
       if (Option.isSome(decoded)) {
         const providers = decoded.value.connected_providers;
 
-        if (providers !== undefined) return providers.length > 0 ? ready : signedOut;
+        if (providers !== undefined)
+          return { ...(providers.length > 0 ? ready : signedOut), connectedProviders: providers };
 
         if (decoded.value.auth === "missing") return signedOut;
       }
@@ -422,12 +425,14 @@ const availability = (
   entry: HarnessEntry<KnownHarnessKind>,
   fields: Pick<HarnessAvailability, "status" | "version" | "detail" | "signInArgv"> & {
     readonly signInKind?: string | null;
+    readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
   }
 ) =>
   new HarnessAvailability({
     harness: entry.kind,
     minVersion: entry.minVersion,
     signInKind: null,
+    connectedProviders: null,
     olderThanTested: fields.status === "outdated" ? null : olderThanTested(entry, fields.version),
     permissionModes: keptModes(driverCapabilities(entry.kind)),
     ...fields,

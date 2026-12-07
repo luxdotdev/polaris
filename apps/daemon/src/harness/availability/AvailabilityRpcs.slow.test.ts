@@ -95,6 +95,7 @@ describe("harness.availability", () => {
     );
 
     expect(first.harnesses.map((h) => h.harness)).toEqual(HARNESS_CATALOGUE.map((h) => h.kind));
+    expect(first.harnesses.every((h) => h.connectedProviders === null)).toBe(true);
     expect(statuses(first)).toEqual({
       claude: "not-installed",
       codex: "needs-sign-in",
