@@ -7,6 +7,7 @@ export {
   refreshAvailability,
   useAvailability,
   useAvailabilityReports,
+  useConnectedProviders,
   useHarnessModels,
   useHarnessRunning,
   useRunningHarnesses,

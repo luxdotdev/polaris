@@ -45,7 +45,7 @@ const input = (
 const low = (limits: ReadonlyArray<Limit>, patch: Partial<UsageLowInput> = {}) =>
   usageLow(input(limits, patch));
 
-const shownOn = (limits: ReadonlyArray<Limit>, patch: Partial<UsageLowInput> = {}) => {
+const shown = (limits: ReadonlyArray<Limit>, patch: Partial<UsageLowInput> = {}) => {
   const shown = low(limits, patch);
 
   if (shown === null) throw new Error("expected a window running low");
@@ -80,7 +80,7 @@ describe("usage running low", () => {
     expect(low([opus], { model: null })).toBeNull();
   });
 
-  test("a reached window first, then measured readings by what's left, then status-only", () => {
+  test("a reached window first, then measured readings at any share left, then status-only", () => {
     const statusOnly = limit({
       kind: "weekly",
       scope: "Opus",
@@ -94,7 +94,7 @@ describe("usage running low", () => {
 
     expect(low([fiveHour, weekly])?.limit.kind).toBe("weekly");
     expect(low([statusOnly, fiveHour])?.limit.kind).toBe("five-hour");
-    expect(low([statusOnly, limit({ usedPercent: 60, status: "warning" })])?.left).toBeNull();
+    expect(low([statusOnly, limit({ usedPercent: 60, status: "warning" })])?.left).toBe(40);
     expect(low([fiveHour, weekly, reached])?.limit.scope).toBe("Opus");
   });
 
@@ -113,7 +113,7 @@ describe("usage running low", () => {
 
 describe("closing the usage notice", () => {
   test("holds until less is left or the limit is reached", () => {
-    const dismissed = dismissUsage([], shownOn([limit({ usedPercent: 92 })]));
+    const dismissed = dismissUsage([], shown([limit({ usedPercent: 92 })]), "studio");
 
     expect(low([limit({ usedPercent: 92 })], { dismissed })).toBeNull();
     expect(low([limit({ usedPercent: 93 })], { dismissed })?.left).toBe(7);
@@ -123,13 +123,13 @@ describe("closing the usage notice", () => {
   test("steps aside for the next window low", () => {
     const fiveHour = limit({ usedPercent: 93 });
     const weekly = limit({ kind: "weekly", usedPercent: 92 });
-    const dismissed = dismissUsage([], shownOn([fiveHour, weekly]));
+    const dismissed = dismissUsage([], shown([fiveHour, weekly]), "studio");
 
     expect(low([fiveHour, weekly], { dismissed })?.limit.kind).toBe("weekly");
   });
 
   test("is one Host's and one Harness's: Codex's 5-hour still shows", () => {
-    const dismissed = dismissUsage([], shownOn([limit({ usedPercent: 95 })]));
+    const dismissed = dismissUsage([], shown([limit({ usedPercent: 95 })]), "studio");
     const codex = [limit({ harness: "codex", usedPercent: 95 })];
 
     expect(low(codex, { harness: "codex", model: "gpt-6.1-sol", dismissed })?.left).toBe(5);
@@ -137,7 +137,7 @@ describe("closing the usage notice", () => {
   });
 
   test("lasts until the window's known reset: a reading after it shows again", () => {
-    const dismissed = dismissUsage([], shownOn([limit({ usedPercent: 95 })]));
+    const dismissed = dismissUsage([], shown([limit({ usedPercent: 95 })]), "studio");
     const same = [limit({ usedPercent: 95, resetsAt: "2026-12-07T12:01:00.000Z" })];
     const next = [limit({ usedPercent: 95, resetsAt: "2026-12-07T17:00:00.000Z" })];
 
@@ -147,7 +147,7 @@ describe("closing the usage notice", () => {
 
   test("with no known reset, holds while the window stays low and is forgotten once it recovers", () => {
     const noReset = (usedPercent: number) => [limit({ usedPercent, resetsAt: null })];
-    const dismissed = dismissUsage([], shownOn(noReset(95)));
+    const dismissed = dismissUsage([], shown(noReset(95)), "studio");
     const afterRecovery = liveDismissals(input(noReset(40), { dismissed }));
 
     expect(liveDismissals(input(noReset(96), { dismissed }))).toEqual(dismissed);
@@ -155,8 +155,36 @@ describe("closing the usage notice", () => {
     expect(low(noReset(95), { dismissed: afterRecovery })?.left).toBe(5);
   });
 
+  test("stays closed in another session's view until its known reset", () => {
+    const window = [limit({ usedPercent: 95 })];
+    const dismissed = dismissUsage([], shown(window), "studio");
+    const elsewhere = { limits: [], hostKey: "pi", now: NOW, dismissed };
+
+    expect(liveDismissals(elsewhere)).toEqual(dismissed);
+    expect(liveDismissals({ ...elsewhere, now: Date.parse("2026-12-07T12:00:00.000Z") })).toEqual(
+      []
+    );
+  });
+
+  test("with no known reset, only this Host's reading of the window can show it recovered", () => {
+    const dismissed = dismissUsage(
+      [],
+      shown([limit({ usedPercent: 95, resetsAt: null })]),
+      "studio"
+    );
+
+    const recovered = [limit({ usedPercent: 40, resetsAt: null })];
+
+    expect(liveDismissals({ limits: recovered, hostKey: "pi", now: NOW, dismissed })).toEqual(
+      dismissed
+    );
+    expect(liveDismissals({ limits: recovered, hostKey: "studio", now: NOW, dismissed })).toEqual(
+      []
+    );
+  });
+
   test("is forgotten once its reset passes", () => {
-    const dismissed = dismissUsage([], shownOn([limit({ usedPercent: 95 })]));
+    const dismissed = dismissUsage([], shown([limit({ usedPercent: 95 })]), "studio");
     const at = (now: number) => input([limit({ usedPercent: 95 })], { dismissed, now });
 
     expect(liveDismissals(at(NOW))).toEqual(dismissed);
@@ -165,13 +193,73 @@ describe("closing the usage notice", () => {
 });
 
 describe("the clock usage low reads", () => {
-  test("runs only while some window of this Harness is low", () => {
-    const on = (limits: ReadonlyArray<Limit>) =>
-      usageMayRunLow({ limits, hostKey: "studio", harness: "claude", model: "claude-opus-5-5" });
+  const on = (limits: ReadonlyArray<Limit>, now = NOW) =>
+    usageMayRunLow({ limits, hostKey: "studio", harness: "claude", model: "opus", now });
 
+  test("runs only while some window of this Harness is low", () => {
     expect(on([limit({ usedPercent: 40 })])).toBe(false);
-    expect(on([limit({ harness: "codex", usedPercent: 99 })])).toBe(false);
+    expect(on([limit({ harness: "codex", provider: "codex", usedPercent: 99 })])).toBe(false);
     expect(on([limit({ usedPercent: 95 })])).toBe(true);
+  });
+
+  test("stops once every low window is past its reset, and starts again on a fresh reading", () => {
+    const before = [limit({ usedPercent: 95, resetsAt: "2026-12-07T12:00:00.000Z" })];
+    const fresh = [limit({ usedPercent: 95, resetsAt: "2026-12-07T17:00:00.000Z" })];
+    const afterReset = Date.parse("2026-12-07T12:00:00.000Z");
+
+    expect(on(before, afterReset - 60_000)).toBe(true);
+    expect(on(before, afterReset)).toBe(false);
+    expect(on(fresh, afterReset)).toBe(true);
+  });
+});
+
+describe("matching a session by provider", () => {
+  const codexBar = (patch: Partial<Limit>) =>
+    limit({ source: "codexbar", account: "acct-1", usedPercent: 95, ...patch });
+
+  test("fx on the codex provider warns about a CodexBar codex window", () => {
+    const codex = codexBar({ provider: "codex", harness: "codex" });
+    const fx = { harness: "fx", model: "gpt-6.2-sol", providers: ["codex"] };
+
+    expect(low([codex], fx)?.limit.provider).toBe("codex");
+    expect(low([codex], { ...fx, providers: ["grok"] })).toBeNull();
+  });
+
+  test("OpenCode on anthropic warns about Claude's windows, never another provider's", () => {
+    const oc = { harness: "opencode", model: "anthropic/claude-opus-5-5", providers: ["claude"] };
+    const go = limit({ provider: "opencode", harness: "opencode", plan: "go", usedPercent: 95 });
+
+    expect(low([codexBar({})], oc)?.limit.source).toBe("codexbar");
+    expect(low([limit({ usedPercent: 95 })], oc)?.limit.harness).toBe("claude");
+    expect(low([go, codexBar({ provider: "cursor", harness: "cursor" })], oc)).toBeNull();
+  });
+
+  test("without known providers, matches by Harness as before", () => {
+    const fx = { harness: "fx", model: "gpt-6.2-sol", providers: null };
+
+    expect(low([codexBar({ provider: "codex", harness: "codex" })], fx)).toBeNull();
+    expect(low([limit({ provider: "fx", harness: "fx", usedPercent: 95 })], fx)?.left).toBe(5);
+  });
+
+  test("a close is one provider's and one account's", () => {
+    const harness = limit({ usedPercent: 95 });
+    const other = codexBar({ usedPercent: 94 });
+    const dismissed = dismissUsage([], shown([harness, other]), "studio");
+
+    expect(low([harness, other], { dismissed })?.limit.account).toBe("acct-1");
+  });
+});
+
+describe("a 5-hour window the plan doesn't have", () => {
+  test("a five-hour reading older than its account's latest never warns (Claude Ultra)", () => {
+    const later = "2026-12-07T09:30:00.000Z";
+    const weekly = limit({ kind: "weekly", plan: "ultra", usedPercent: 50, observedAt: later });
+    const staleFiveHour = limit({ plan: "max", usedPercent: 97 });
+
+    expect(low([weekly, staleFiveHour])).toBeNull();
+    expect(low([limit({ usedPercent: 97, observedAt: later }), weekly])?.limit.kind).toBe(
+      "five-hour"
+    );
   });
 });
 

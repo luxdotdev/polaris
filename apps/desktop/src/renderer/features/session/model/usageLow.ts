@@ -1,9 +1,9 @@
 /**
  * Usage running low (DESIGN.md, The composer: Usage running low): the Plan Limit window, of
- * those covering the session's Harness and Model, nearest its limit once 10% or less is left
+ * those covering the session's providers and Model, nearest its limit once 10% or less is left
  * or the Harness says it is near or at it.
  */
-import type { PlanLimit } from "@polaris/protocol";
+import { type PlanLimit, planLimitKey } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 
 type Limit = Plain<PlanLimit>;
@@ -17,13 +17,16 @@ export interface UsageLow {
   readonly left: number | null;
   /** The window refuses work until it resets. */
   readonly reached: boolean;
-  /** Keys the close: (Host, Harness, `kind`, `scope`). */
+  /** Keys the close: (Host, Harness, `provider`, `account`, `kind`, `scope`). */
   readonly key: string;
 }
 
 /** A closed notice: its window, what was left (-1 for a status-only reading) and its reset. */
 export interface UsageDismissal {
   readonly key: string;
+  readonly hostKey: string;
+  /** The window's `planLimitKey`, to see it recover on this Host from any session. */
+  readonly window: string;
   readonly left: number;
   readonly resetsAt: string | null;
 }
@@ -33,6 +36,8 @@ export interface UsageLowInput {
   readonly hostKey: string;
   readonly harness: string;
   readonly model: string | null;
+  /** From `sessionProviders`; null or absent matches by Harness instead. */
+  readonly providers?: ReadonlyArray<string> | null;
   /** The notices the user closed, at most one per window (`dismissUsage`). */
   readonly dismissed: ReadonlyArray<UsageDismissal>;
   /** A window whose reset has passed is read as reset (harness/limits/README.md, Gaps). */
@@ -117,6 +122,47 @@ const low = (limit: Limit, key: string): UsageLow | null => {
 const expired = (limit: Limit, now: number) =>
   limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now;
 
+const accountOf = (limit: Limit) => JSON.stringify([limit.provider, limit.account]);
+
+/**
+ * A 5-hour reading older than its account's latest one: that later reading came without a 5-hour
+ * window, so the plan no longer has one (Claude Ultra).
+ */
+const staleFiveHour = (limits: ReadonlyArray<Limit>) => {
+  const latest = new Map<string, number>();
+
+  for (const l of limits) {
+    const at = Date.parse(l.observedAt);
+    latest.set(accountOf(l), Math.max(at, latest.get(accountOf(l)) ?? at));
+  }
+
+  return (l: Limit) =>
+    l.kind === "five-hour" && Date.parse(l.observedAt) < (latest.get(accountOf(l)) ?? 0);
+};
+
+type View = Omit<UsageLowInput, "dismissed">;
+
+const drawsOn = (l: Limit, view: View) =>
+  (view.providers ?? null) === null
+    ? l.harness === view.harness
+    : (view.providers ?? []).includes(l.provider);
+
+/** The windows this session draws on, read now. */
+const candidates = (view: View): ReadonlyArray<Limit> => {
+  const stale = staleFiveHour(view.limits);
+
+  return view.limits.filter(
+    (l) =>
+      drawsOn(l, view) &&
+      !stale(l) &&
+      !expired(l, view.now) &&
+      (l.scope === null || scopeCovers(l.scope, view.model))
+  );
+};
+
+const keyOf = (view: View, l: Limit) =>
+  JSON.stringify([view.hostKey, view.harness, l.provider, l.account, l.kind, l.scope]);
+
 /** Closed, its reset not yet passed, with no less left and not reached. */
 const holds = (d: UsageDismissal, u: UsageLow, now: number) =>
   d.key === u.key &&
@@ -124,47 +170,67 @@ const holds = (d: UsageDismissal, u: UsageLow, now: number) =>
   (u.left ?? -1) >= d.left &&
   (d.resetsAt === null || Date.parse(d.resetsAt) > now);
 
-/** Reached first, then measured readings by what's left; a status-only warning after those ≤10%. */
-const urgency = (u: UsageLow) => {
-  if (u.reached) return -1;
+/** Reached first, then measured readings by what's left, then status-only warnings. */
+const urgency = (u: UsageLow): readonly [number, number] => {
+  if (u.reached) return [0, 0];
 
-  return u.left ?? USAGE_LOW_LEFT + 1;
+  return u.left === null ? [2, 0] : [1, u.left];
+};
+
+const byUrgency = (a: UsageLow, b: UsageLow) => {
+  const [ra, la] = urgency(a);
+  const [rb, lb] = urgency(b);
+
+  return ra - rb || la - lb;
 };
 
 /** Every window low now, closed or not, most urgent first. */
-const lowWindows = (input: Omit<UsageLowInput, "dismissed">): ReadonlyArray<UsageLow> =>
-  input.limits
-    .filter((l) => l.harness === input.harness && !expired(l, input.now))
-    .filter((l) => l.scope === null || scopeCovers(l.scope, input.model))
-    .map((l) => low(l, JSON.stringify([input.hostKey, input.harness, l.kind, l.scope])))
+const lowWindows = (view: View): ReadonlyArray<UsageLow> =>
+  candidates(view)
+    .map((l) => low(l, keyOf(view, l)))
     .filter((u) => u !== null)
-    .toSorted((a, b) => urgency(a) - urgency(b));
+    .toSorted(byUrgency);
 
 /** The window to warn about, or null; a closed one steps aside for the next. */
 export const usageLow = (input: UsageLowInput): UsageLow | null =>
   lowWindows(input).find((u) => !input.dismissed.some((d) => holds(d, u, input.now))) ?? null;
 
-/** Whether any window could warn, ignoring closes and the clock: only then does it need `now`. */
-export const usageMayRunLow = (input: Omit<UsageLowInput, "dismissed" | "now">): boolean =>
-  lowWindows({ ...input, now: Number.NEGATIVE_INFINITY }).length > 0;
+/** Whether some window is low and not yet past its reset at `now`: only then does the clock run. */
+export const usageMayRunLow = (view: View): boolean => lowWindows(view).length > 0;
 
 /** Records a close, replacing an earlier one of the same window. */
 export const dismissUsage = (
   dismissed: ReadonlyArray<UsageDismissal>,
-  u: UsageLow
+  u: UsageLow,
+  hostKey: string
 ): ReadonlyArray<UsageDismissal> => [
   ...dismissed.filter((d) => d.key !== u.key),
-  { key: u.key, left: u.left ?? -1, resetsAt: u.limit.resetsAt },
+  {
+    key: u.key,
+    hostKey,
+    window: planLimitKey(u.limit),
+    left: u.left ?? -1,
+    resetsAt: u.limit.resetsAt,
+  },
 ];
 
-/**
- * The closes still in force: one is forgotten once its reset passes or its window recovers
- * (no longer low), so the next time it runs low it shows again.
- */
-export const liveDismissals = (input: UsageLowInput): ReadonlyArray<UsageDismissal> => {
-  const lowKeys = new Set(lowWindows(input).map((u) => u.key));
+/** What a close's life reads: the Host's Plan Limits and the time, never the session. */
+export type HostReadings = Pick<UsageLowInput, "limits" | "hostKey" | "now">;
 
-  return input.dismissed.filter(
-    (d) => lowKeys.has(d.key) && (d.resetsAt === null || Date.parse(d.resetsAt) > input.now)
+/** This Host's reading of the closed window shows it reset or no longer low. */
+const recovered = (d: UsageDismissal, view: HostReadings) =>
+  d.hostKey === view.hostKey &&
+  view.limits.some(
+    (l) => planLimitKey(l) === d.window && (expired(l, view.now) || low(l, d.key) === null)
   );
-};
+
+/**
+ * The closes still in force, whatever session is in view: one is forgotten once its known reset
+ * passes or its window is seen to recover, so the next time it runs low it shows again.
+ */
+export const liveDismissals = (
+  input: HostReadings & Pick<UsageLowInput, "dismissed">
+): ReadonlyArray<UsageDismissal> =>
+  input.dismissed.filter(
+    (d) => (d.resetsAt === null || Date.parse(d.resetsAt) > input.now) && !recovered(d, input)
+  );

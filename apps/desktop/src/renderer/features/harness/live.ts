@@ -168,6 +168,20 @@ export const useAvailabilityReports = (
   return useStore(live, (s) => s.reports) ?? NO_REPORTS;
 };
 
+/** A Harness's `connectedProviders` on a Host (fx), live; null until reported or for others. */
+export const useConnectedProviders = (
+  hostKey: string,
+  harness: string
+): ReadonlyArray<string> | null => {
+  useAvailability(hostKey);
+
+  return useStore(
+    live,
+    (s) =>
+      s.reports[hostKey]?.harnesses.find((h) => h.harness === harness)?.connectedProviders ?? null
+  );
+};
+
 const NO_LIMITS: ReadonlyArray<LimitData> = [];
 
 /** A Host's Plan Limits, live (capability `usage`); empty where the Daemon has none. */

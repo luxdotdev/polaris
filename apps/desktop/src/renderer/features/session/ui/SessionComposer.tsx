@@ -4,7 +4,7 @@
  * the Harness can't switch).
  */
 import type { Command, RequestId, SessionId } from "@polaris/protocol";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { turnNumber } from "../model/turnGroups.ts";
 import { type Harness, sessionCelestial } from "@polaris/ui";
 import { Commands } from "../../../commands.ts";
@@ -14,7 +14,7 @@ import { useUploads } from "../../attachments/index.ts";
 import { useLeadConstellation, useWorkerAttempt } from "../../constellation/hooks.ts";
 import { fanOut } from "../../constellation/model/fanout.ts";
 import { send, showFailure } from "../dispatch.ts";
-import { HarnessChip, useHarnessModels, usePlanLimits } from "../../harness/index.ts";
+import { HarnessChip, useHarnessModels } from "../../harness/index.ts";
 import { hasCapability, useElapsed, useHost } from "../hooks.ts";
 import { formatElapsed, tildePath } from "../model/format.ts";
 import { runningCommands, runningPhrase } from "../model/running.ts";
@@ -55,13 +55,7 @@ import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
-import {
-  dismissUsage,
-  liveDismissals,
-  type UsageDismissal,
-  usageLow,
-  usageMayRunLow,
-} from "../model/usageLow.ts";
+import { useUsageLow } from "./useUsageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
@@ -131,51 +125,6 @@ const latestFanOut = (turns: SessionModel["turns"]) => {
   const latest = turns.at(-1);
 
   return latest === undefined ? null : { id: latest.turn.id, subagents: latest.subagents.length };
-};
-
-/** A minute clock, running only while `active`. */
-const useClock = (active: boolean): number => {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!active) return undefined;
-    const tick = () => setNow(Date.now());
-    // Catch up at once: the clock may have stood still since the composer opened.
-    const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, 60_000);
-
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [active]);
-
-  return now;
-};
-
-/** The usage-low notice, its closes, and the clock its expiry and countdown read. */
-const useUsageLow = (hostKey: string, session: SessionData) => {
-  const [dismissed, setDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
-
-  const scope = {
-    limits: usePlanLimits(hostKey),
-    hostKey,
-    harness: session.harness,
-    model: session.model,
-  };
-
-  const now = useClock(usageMayRunLow(scope));
-  const live = liveDismissals({ ...scope, dismissed, now });
-
-  // A close is forgotten once its reset passes or its window recovers (state adjusted in render).
-  if (live.length !== dismissed.length) setDismissed(live);
-
-  return {
-    low: usageLow({ ...scope, dismissed: live, now }),
-    now,
-    dismiss: (low: NonNullable<ReturnType<typeof usageLow>>) =>
-      setDismissed((d) => dismissUsage(d, low)),
-  };
 };
 
 export const SessionComposer = (props: SessionComposerProps) => {

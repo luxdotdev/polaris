@@ -167,7 +167,7 @@ const Strip = (props: {
       onUnqueue={() => undefined}
       onCompact={null}
       onDismissContext={() => undefined}
-      onDismissUsage={(l) => setDismissed((d) => dismissUsage(d, l))}
+      onDismissUsage={(l) => setDismissed((d) => dismissUsage(d, l, "studio"))}
       onSwitchModel={() => undefined}
       now={now}
     />
