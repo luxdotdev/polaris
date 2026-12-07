@@ -57,6 +57,7 @@ import {
 } from "./SubagentOutput.tsx";
 import { EditorPlaceProvider, OpenInEditorButton } from "../../editor-links/index.ts";
 import { BrowserOutputTab, SessionBrowser } from "./BrowserOutput.tsx";
+import { OutputTabStrip } from "./OutputTabStrip.tsx";
 import { SessionSimulator, SimulatorOutputTab, useSimulatorTab } from "./SimulatorOutput.tsx";
 import { useSettings } from "../../settings/index.ts";
 import { AsideOutput, AsideOutputTab } from "../aside/index.ts";
@@ -688,45 +689,52 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
         className="bg-panel flex h-full min-h-0 min-w-0 flex-col"
         data-testid="session-output"
       >
-        <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b px-3">
-          {lead?.tabs(on)}
-          <OutputTab id="changes" on={onChanges} onClick={() => pick("changes")}>
-            Changes
-          </OutputTab>
-          <DataOutputTab on={on === "data"} visible={dataTab.visible} onPick={() => pick("data")} />
-          <TracesOutputTab tab={tracesTab} on={on === "traces"} onPick={() => pick("traces")} />
-          <BrowserOutputTab
-            hostKey={hostKey}
-            sessionId={sessionId}
-            on={on === "browser"}
-            harness={harness}
-          />
-          <SimulatorOutputTab
-            hostKey={hostKey}
-            sessionId={sessionId}
-            on={on === "simulator"}
-            harness={harness}
-          />
-          <AsideOutputTab
-            hostKey={hostKey}
-            sessionId={sessionId}
-            on={on === "aside"}
-            harness={harness ?? "starlight"}
-          />
-          {subagent === null ? null : (
-            <SubagentTab shown={subagent} harness={harness} onClose={close} />
-          )}
-          <span className="flex-1" />
-          {on === "constellation" || on === "logbook" ? lead?.actions : null}
-          {onChanges ? (
-            <DiffSummary
-              groups={groups}
-              narrowed={narrowed}
-              whole={whole}
-              state={state}
-              onPick={(id) => showTurnDiff(key, id)}
+        <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b pr-3">
+          <OutputTabStrip on={on}>
+            {lead?.tabs(on)}
+            <OutputTab id="changes" on={onChanges} onClick={() => pick("changes")}>
+              Changes
+            </OutputTab>
+            <DataOutputTab
+              on={on === "data"}
+              visible={dataTab.visible}
+              onPick={() => pick("data")}
             />
-          ) : null}
+            <TracesOutputTab tab={tracesTab} on={on === "traces"} onPick={() => pick("traces")} />
+            <BrowserOutputTab
+              hostKey={hostKey}
+              sessionId={sessionId}
+              on={on === "browser"}
+              harness={harness}
+            />
+            <SimulatorOutputTab
+              hostKey={hostKey}
+              sessionId={sessionId}
+              on={on === "simulator"}
+              harness={harness}
+            />
+            <AsideOutputTab
+              hostKey={hostKey}
+              sessionId={sessionId}
+              on={on === "aside"}
+              harness={harness ?? "starlight"}
+            />
+            {subagent === null ? null : (
+              <SubagentTab shown={subagent} harness={harness} onClose={close} />
+            )}
+            <span className="flex-1" />
+            {onChanges ? (
+              <DiffSummary
+                groups={groups}
+                narrowed={narrowed}
+                whole={whole}
+                state={state}
+                onPick={(id) => showTurnDiff(key, id)}
+              />
+            ) : null}
+          </OutputTabStrip>
+          {/* A Lead's or Navigator's action stays in view while the tabs scroll. */}
+          {on === "constellation" || on === "logbook" ? lead?.actions : null}
           {session === null ? null : (
             <IconButton
               size="sm"

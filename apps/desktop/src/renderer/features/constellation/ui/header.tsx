@@ -34,7 +34,7 @@ export const Header = (props: HeaderProps) => {
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2"
       data-testid="constellation-header"
     >
-      {/* One row at any width: the name and its state truncate so Stats and the selector stay whole. */}
+      {/* One row at any width: the state truncates first, then the name; Stats and the selector stay whole. */}
       <span
         className="flex min-w-0 basis-full items-center gap-3"
         data-testid="constellation-title"
@@ -42,7 +42,7 @@ export const Header = (props: HeaderProps) => {
         <ConstellationMark />
         <h2 className="text-heading-sm text-text-strong min-w-12 shrink truncate">{c.name}</h2>
         <span
-          className="text-body text-text-subtle min-w-0 shrink-[2] truncate"
+          className="text-body text-text-subtle min-w-0 shrink-[20] truncate"
           data-testid="constellation-state"
         >
           {ledBy} · {c.state}
