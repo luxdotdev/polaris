@@ -475,7 +475,7 @@ const pending = (sim: Sim) => {
 };
 
 const route = (sim: Sim, final: boolean): "turn" | "steer" | null => {
-  if (sim.presence === "idle") return "turn";
+  if (sim.presence === "idle" || (final && sim.presence === "dormant")) return "turn";
 
   return !final && sim.presence === "working" && sim.canSteer ? "steer" : null;
 };
@@ -808,7 +808,6 @@ const play = (
 
 const RUNS = pbtRuns(40);
 
-/** How a run ends: open, or completed and then archived with a Lead Turn and a window after it. */
 const closings = [[], [9, 29, 4, 8], [9, 4, 29, 8, 39, 4, 8]];
 
 test(
@@ -884,10 +883,15 @@ test.each([68, 78, 88, 98])(
   }
 );
 
-test("a completed Constellation delivers and recovers the same final Watch Turn", async () => {
-  // Complete while the Navigator is working; an end after release does not join the final digest.
-  const sim = await play([4, 9, 5, 29, 4, 8, 6, 8, 70], { canSteer: true });
+test.each([
+  ["working", [4, 9, 5, 29, 4, 8, 6, 8, 70]],
+  ["dormant", [4, 9, 7, 29, 4, 8, 70]],
+] as const)(
+  "completion delivers and recovers the final Watch for a %s Navigator",
+  async (_, ops) => {
+    const sim = await play(ops, { canSteer: true });
 
-  expect(sim.ref.state).toBe("archived");
-  expect(watches(sim).map((e) => e.leadTurnIds.length)).toEqual([1]);
-});
+    expect(sim.ref.state).toBe("archived");
+    expect(watches(sim).map((e) => e.leadTurnIds.length)).toEqual([1]);
+  }
+);
