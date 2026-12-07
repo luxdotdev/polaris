@@ -288,7 +288,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
             const turn = startedTurn(result.envelopes.map((e) => e.event));
 
             if (turn !== undefined) {
-              yield* effects.runTurn(turn, prompt);
+              yield* effects.runTurn(turn, prompt, "new-turn");
               yield* store.markQueuedInput(attempt.sessionId);
             }
           }

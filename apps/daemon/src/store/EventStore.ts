@@ -575,7 +575,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
         );
 
         if (fences !== undefined) {
-          const inherited = memoryPrivacy.fenceOnCreation(event, fences, batch.fences);
+          const inherited = memoryPrivacy.fenceOnTransfer(event, next, fences, batch.fences);
 
           if (inherited !== null) {
             fences.add(inherited);

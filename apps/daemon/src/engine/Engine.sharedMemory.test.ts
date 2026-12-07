@@ -12,10 +12,20 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Deferred, Effect, Layer } from "effect";
+import { engineDeliveryLayer } from "../constellation/delivery/engine.ts";
+import {
+  send as sendCommitted,
+  session as constellationSession,
+  WORKER,
+} from "../constellation/delivery/testing.ts";
+import { recoverAttempt, RECOVERY_PROMPT } from "../constellation/recovery.ts";
+import { ConstellationOwner } from "../constellation/runtime.ts";
 import { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
 import { SharedMemory } from "../sharedMemory/service.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
+import { CID, draft, HOST, planned } from "./constellation.testing.ts";
+import { recoveryCandidates, recoverSession } from "./recovery.constellation.ts";
 import {
   cid,
   completesTurns,
@@ -273,5 +283,49 @@ test("a Host-local Harness started by a Remote Agent is not eligible for the pri
       expect(driver.latest(id)?.options.sharedMemoryBrief).toBeUndefined();
       expect((yield* EventStore).memoryPrivacy.exposed(id)).toBe(false);
     }).pipe(Effect.provide(layer))
+  );
+});
+
+test("automatic Continue of a cursorless first Worker Turn does not receive a startup brief", async () => {
+  const { layer, driver, reads } = world("a private lesson that recovery must not load");
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionCreated.make({ session: constellationSession(WORKER) }),
+            DomainEvent.cases.ConstellationStarted.make({
+              constellationId: CID,
+              revision: 0,
+              constellation: planned().graph,
+            }),
+            DomainEvent.cases.AttemptStarted.make({
+              constellationId: CID,
+              revision: 1,
+              attempt: draft(undefined, "a-first", WORKER),
+            }),
+          ]),
+      });
+      yield* sendCommitted(WORKER, "First work");
+      yield* recoverSession({ store }, WORKER, "restart", new Date().toISOString());
+      const recovered = yield* store.model;
+      const [candidate] = recoveryCandidates(recovered);
+      expect(candidate?.sessionId).toBe(WORKER);
+      expect(recovered.sessions.get(WORKER)?.turns[0]).toMatchObject({
+        index: 0,
+        status: "interrupted",
+      });
+      expect(recovered.sessions.get(WORKER)?.session.harnessCursor).toBeNull();
+
+      yield* recoverAttempt(candidate!).pipe(Effect.provideService(ConstellationOwner, HOST));
+      yield* idle(WORKER);
+      expect(driver.latest(WORKER)?.turns[0]?.prompt).toContain(RECOVERY_PROMPT);
+      expect(driver.latest(WORKER)?.options.sharedMemoryBrief).toBeUndefined();
+      expect(store.memoryPrivacy.exposed(WORKER)).toBe(false);
+      expect(reads()).toBe(0);
+    }).pipe(Effect.provide(engineDeliveryLayer.pipe(Layer.provideMerge(layer))))
   );
 });

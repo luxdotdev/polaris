@@ -349,3 +349,59 @@ test("expiry alone does not let a fenced Worker join a shared Constellation", as
     () => now
   );
 });
+
+test("a private Lead Handover fences the successor and the Constellation", async () => {
+  const root = tempDir("pl-share-handover-");
+
+  await withIssuer((server) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const shares = yield* Shares;
+        yield* seed(store);
+        yield* fence(store, LEAD);
+        yield* commit(store, addLead());
+        expect((yield* store.model).constellations.get(CID)?.graph.leadSessionId).toBe(PRIVATE);
+
+        for (const target of [direct(PRIVATE), GRAPH])
+          expect(yield* refusal(shares.create(invite(server, target), OWNER))).toMatchObject({
+            reason: "private-context",
+          });
+      }).pipe(Effect.provide(host(root, server)))
+    )
+  );
+});
+
+test("a private Lead Handover refuses a previously shared successor, while an ordinary Handover works", async () => {
+  const root = tempDir("pl-share-prior-handover-");
+
+  await withIssuer((server) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const shares = yield* Shares;
+        yield* seed(store);
+        const share = yield* shares.create(invite(server, direct(PRIVATE)), OWNER);
+        yield* shares.revoke(share.id, OWNER);
+        yield* fence(store, LEAD);
+        expect(yield* refusal(commit(store, addLead()))).toBeInstanceOf(ServiceError);
+        expect((yield* store.model).constellations.get(CID)?.graph.leadSessionId).toBe(LEAD);
+      }).pipe(Effect.provide(host(root, server)))
+    )
+  );
+
+  const ordinary = tempDir("pl-share-ordinary-handover-");
+  await withIssuer((server) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const shares = yield* Shares;
+        yield* seed(store);
+        const share = yield* shares.create(invite(server, direct(PRIVATE)), OWNER);
+        yield* commit(store, addLead());
+        expect((yield* store.model).constellations.get(CID)?.graph.leadSessionId).toBe(PRIVATE);
+        expect(yield* shares.every).toEqual([share]);
+      }).pipe(Effect.provide(host(ordinary, server)))
+    )
+  );
+});

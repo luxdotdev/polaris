@@ -2008,17 +2008,17 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
-    enabled: bool, childExists: bool, childCheckpointContainsLesson: bool, refused: bool
+    enabled: bool, childExists: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
   def safety = s.fenced.intersect(s.shared) == Set()
     and s.fenced.intersect(s.published) == Set()
     and s.opened.subseteq(s.fenced)
-    and (not(s.childCheckpointContainsLesson) or s.fenced.contains(1))
+    and (not(s.childContextContainsLesson) or s.fenced.contains(1))
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
-    childExists: false, childCheckpointContainsLesson: false, refused: false
+    childExists: false, childContextContainsLesson: false, refused: false
   }
 
   action expose(id: int, nonempty: bool): bool =
@@ -2045,9 +2045,17 @@ module shared_memory_privacy {
     published: s.published.exclude(Set(id)) }
   action fork = all {
     not(s.childExists),
-    s' = { ...s, childExists: true, childCheckpointContainsLesson: s.fenced.contains(0),
+    s' = { ...s, childExists: true, childContextContainsLesson: s.fenced.contains(0),
       fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
   }
+  action transfer =
+    if (s.fenced.contains(0) and s.previouslyShared.contains(1))
+      s' = { ...s, refused: true }
+    else s' = { ...s, childExists: true, refused: false,
+      childContextContainsLesson: s.childContextContainsLesson or s.fenced.contains(0),
+      fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
+  action handover = transfer
+  action watch(hasLeadTurns: bool): bool = if (hasLeadTurns) transfer else s' = s
   action disable = s' = { ...s, enabled: false }
   action restart = s' = { ...s, opened: Set() }
 
@@ -2061,8 +2069,17 @@ module shared_memory_privacy {
   run expiryAloneCannotAuthorizeExpansionTest = init.then(share(Set(2))).then(expire)
     .then(expose(0, true)).then(expand(0)).then(rollbackClock)
     .expect(s.refused and s.shared == Set(2) and safety)
+  run privateHandoverFencesSuccessorTest = init.then(expose(0, true)).then(handover).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run handoverCannotReusePreviouslySharedSuccessorTest = init.then(fork).then(share(Set(1))).then(revoke(1))
+    .then(expose(0, true)).then(handover)
+    .expect(s.refused and not(s.childContextContainsLesson) and safety)
+  run watchCopyFencesNavigatorTest = init.then(expose(0, true)).then(watch(true)).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run watchWithoutLeadTurnsDoesNotFenceTest = init.then(fork).then(expose(0, true)).then(watch(false))
+    .then(share(Set(1))).expect(not(s.refused) and s.fenced == Set(0) and safety)
   run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
-    .expect(not(s.refused) and not(s.childCheckpointContainsLesson) and safety)
+    .expect(not(s.refused) and not(s.childContextContainsLesson) and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.

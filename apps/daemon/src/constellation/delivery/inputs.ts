@@ -21,7 +21,12 @@ export interface DeliverySessionEffects {
     sessionId: SessionId,
     effect: Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E, R>;
-  readonly runTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
+  /** Only an explicitly new local Turn may attach fresh startup context. */
+  readonly runTurn: (
+    turn: Turn,
+    prompt: string,
+    origin?: "new-turn" | "continue"
+  ) => Effect.Effect<void>;
   readonly canSteer: (sessionId: SessionId) => Effect.Effect<boolean>;
   /** True when the Harness took the text into its live Turn; false when it had none to steer. */
   readonly steer: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;

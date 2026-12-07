@@ -59,17 +59,21 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
     );
   };
 
+  const previouslyShared = (current: ReadModel, sessionId: SessionId, all: ReadonlyArray<Share>) =>
+    all.some(({ target }) => sharedMemoryTarget(current, target, sessionId))
+      ? Effect.succeed(true)
+      : historicalMembership(sessionId, all);
+
   const isShared = Effect.fnUntraced(function* (sessionId: SessionId) {
     if (shares === undefined) return true;
     const all = yield* shares;
 
     if (all.length === 0) return false;
-    const current = yield* model;
 
-    return all.some(({ target }) => sharedMemoryTarget(current, target, sessionId))
-      ? true
-      : yield* historicalMembership(sessionId, all);
+    return yield* previouslyShared(yield* model, sessionId, all);
   });
+
+  const refusal = () => new ServiceError({ service: "store", message: PRIVATE_SHARE_REFUSAL });
 
   const persist = (id: SessionId) => sql`
     INSERT OR IGNORE INTO private_memory_exposures (session_id) VALUES (${id})`;
@@ -101,21 +105,33 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       );
       fenced.add(id);
     }, Effect.uninterruptible),
-    fenceOnCreation: (
+    fenceOnTransfer: (
       event: DomainEvent,
+      before: ReadModel,
       current: ReadonlySet<SessionId>,
       staged: ReadonlySet<SessionId>
     ) => {
+      const protectedSession = (id: SessionId) =>
+        fenced.has(id) || current.has(id) || staged.has(id);
+
+      if (Predicate.isTagged(event, "LeadChanged"))
+        return protectedSession(event.from) ? event.to : null;
+
+      if (Predicate.isTagged(event, "NavigatorWatched")) {
+        const lead = before.constellations.get(event.constellationId)?.graph.leadSessionId;
+
+        return lead !== undefined && event.leadTurnIds.length > 0 && protectedSession(lead)
+          ? event.navigatorSessionId
+          : null;
+      }
+
       if (!Predicate.isTagged(event, "SessionCreated")) return null;
       const { id, parentSessionId, forkedFromTurnId } = event.session;
 
-      const parentFenced =
-        parentSessionId !== null &&
-        (fenced.has(parentSessionId) ||
-          current.has(parentSessionId) ||
-          staged.has(parentSessionId));
+      const inherits =
+        forkedFromTurnId !== null && parentSessionId !== null && protectedSession(parentSessionId);
 
-      return fenced.has(id) || (forkedFromTurnId !== null && parentFenced) ? id : null;
+      return fenced.has(id) || inherits ? id : null;
     },
     persist,
     committed: (ids: ReadonlySet<SessionId>) => {
@@ -128,17 +144,18 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       staged: ReadonlySet<SessionId>
     ) {
       if (shares === undefined || fenced.size + inherited.size + staged.size === 0) return null;
+      const all = yield* shares;
+
+      for (const id of inherited) if (yield* previouslyShared(next, id, all)) return refusal();
+
       // Expiry alone can be reversed by a wall-clock rollback; only revocation ends coverage here.
-      const publishable = (yield* shares).filter((share) => share.revokedAt === null);
+      const publishable = all.filter((share) => share.revokedAt === null);
 
       if (publishable.length === 0) return null;
 
       for (const id of new Set([...fenced, ...staged, ...inherited]))
         if (publishable.some(({ target }) => sharedMemoryTarget(next, target, id)))
-          return new ServiceError({
-            service: "store",
-            message: PRIVATE_SHARE_REFUSAL,
-          });
+          return refusal();
 
       return null;
     }),
