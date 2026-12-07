@@ -86,7 +86,7 @@ try {
   const preview = page.getByTestId("commit-preview");
 
   await preview.getByText(SUBJECT).waitFor({ timeout: 15_000 });
-  assert.match(await preview.innerText(), /Like your last commit/i);
+  assert.match(await preview.innerText(), /Last commit/i);
   await page.mouse.move(1430, 890);
   await page.waitForTimeout(800);
   await page.screenshot({ path: join(out, "editor-commit-preview.png") });

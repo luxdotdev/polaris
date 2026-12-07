@@ -107,7 +107,7 @@ test("a daemon older than the app says it can upgrade, and the aside counts the 
     "0.4.2 · upgrade",
   ]);
   expect(card.getByText("1 of 2 current")).not.toBeNull();
-  expect(card.getByText("Not connected")).not.toBeNull();
+  expect(card.getByText("Offline")).not.toBeNull();
 
   fireEvent.click(card.getByRole("button", { name: "Open hosts" }));
   expect(navigation.store.getState().settings?.section).toBe("hosts");

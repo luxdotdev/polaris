@@ -93,11 +93,11 @@ test("automatic is drawn as its chain, ending in rules only", async () => {
   ).toEqual(["Claude Code · Opus 5.5 high", "Codex · GPT-6.1-Sol", "Rules only"]);
 });
 
-test("an offline host dims and says it isn't connected", async () => {
+test("an offline host dims and says Offline", async () => {
   const card = await mount();
   const pi = card.getAllByTestId("reviewer-host").find((r) => r.dataset["host"] === "pi");
 
-  expect(pi?.textContent).toContain("Not connected");
+  expect(pi?.textContent).toContain("Offline");
   expect(fake.sent("review.reviewerSettings")).toEqual([{ hostKey: "mac", workspaceId: null }]);
 });
 

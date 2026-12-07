@@ -18,18 +18,23 @@ import {
 import { useAllowApp } from "./AllowApp.tsx";
 import { AllowStepView, AppIcon, StatusWellView } from "./parts.tsx";
 
-/** The age of the last check, ticking only during setup while waiting on permissions. */
-const useAgo = (checkedAt: string, active: boolean) => {
+/** Status well with a ticking check age, mounted only while waiting on setup permissions. */
+const SetupStatusWell = ({
+  well,
+  checkedAt,
+}: {
+  readonly well: Exclude<CardView, { readonly kind: "collapsed" }>["well"];
+  readonly checkedAt: string;
+}) => {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!active) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
 
     return () => clearInterval(timer);
-  }, [active]);
+  }, []);
 
-  return active ? checkedAgo(checkedAt, now) : undefined;
+  return <StatusWellView well={well} kicker={checkedAgo(checkedAt, now)} />;
 };
 
 const AllowedRow = ({
@@ -100,11 +105,11 @@ const AllowedList = ({
 /** The well for the status, then the step or the command that fixes it. */
 const Body = ({
   view,
-  kicker,
+  checkedAt,
   actions,
 }: {
   readonly view: Exclude<CardView, { readonly kind: "collapsed" }>;
-  readonly kicker: string | undefined;
+  readonly checkedAt: string;
   readonly actions: ComputerUseActions;
 }) => {
   const check = (
@@ -120,10 +125,16 @@ const Body = ({
       </SettingsWell>
     );
 
+  const ticking = view.kind === "mac-setup" || view.kind === "linux-setup";
+
   return (
     <>
       <SettingsWell>
-        <StatusWellView well={view.well} kicker={kicker} />
+        {ticking ? (
+          <SetupStatusWell well={view.well} checkedAt={checkedAt} />
+        ) : (
+          <StatusWellView well={view.well} />
+        )}
       </SettingsWell>
       {view.kind === "mac-setup" ? (
         <SettingsWell>
@@ -164,9 +175,6 @@ export interface ComputerUseCardProps {
 export const ComputerUseCard = ({ host, feed, actions }: ComputerUseCardProps) => {
   const view = feed.status === null ? null : cardView(host, feed.status.state, actions.opened);
 
-  const active = view !== null && (view.kind === "mac-setup" || view.kind === "linux-setup");
-  const ago = useAgo(feed.status?.checkedAt ?? "", active);
-
   if (feed.status === null || view === null) return null;
 
   const toggle = switchOf(feed.status.state);
@@ -205,7 +213,7 @@ export const ComputerUseCard = ({ host, feed, actions }: ComputerUseCardProps) =
       }
       status={allowedLine(feed.allowed.length)}
     >
-      <Body view={view} kicker={ago} actions={actions} />
+      <Body view={view} checkedAt={feed.status.checkedAt} actions={actions} />
       <AllowedList host={host} allowed={feed.allowed} actions={actions} />
     </SettingsCard>
   );

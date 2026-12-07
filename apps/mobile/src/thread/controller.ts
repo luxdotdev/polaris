@@ -150,7 +150,7 @@ export interface ThreadControllerOptions {
 
 /** A Turn whose answer was lost with the connection: the Host may have it, so only the user resends. */
 export const droppedSend = (hostName = "the host") =>
-  `Couldn't send: ${hostName} disconnected. Send again once it's back.`;
+  `Couldn't send: lost the connection to ${hostName}. Send again once it's back.`;
 
 /** `/btw` while the Aside still answers: the question stays in the composer. */
 export const ASIDE_BUSY = "The aside is still answering: stop it or wait, then ask again";

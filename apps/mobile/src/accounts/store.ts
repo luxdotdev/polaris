@@ -21,7 +21,7 @@ export interface Keychain {
 const refused = () =>
   new AccountsError({
     reason: "storage",
-    message: "Couldn't save your account on this iPhone. Unlock it and try again.",
+    message: "Couldn't access your account on this iPhone. Unlock it and try again.",
   });
 
 const attempt = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
