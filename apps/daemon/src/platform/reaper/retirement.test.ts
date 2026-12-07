@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { retireContainedJob } from "../../platform/windowsNative.ts";
+import { retireContainedJob } from "../windowsNative.ts";
 import { signalPinned } from "./pidfd.ts";
 
 test("Linux skips a process whose identity changed as it acquired the pidfd", () => {

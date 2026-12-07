@@ -1,11 +1,11 @@
 import { watchForks } from "./darwinForks.ts";
 import { ownedProcesses } from "./darwinOwnership.ts";
-import { DedicatedProcessTree, stopPosixTree, type Child } from "./dedicatedProcess.ts";
+import { OwnedProcessTree, stopPosixTree, type Child } from "./tree.ts";
 
 const FORK_CHECK_MS = 250;
 
-export const trackDarwinAgent = (child: Child, owner: string) => {
-  const tree = new DedicatedProcessTree(child.pid);
+export const trackDarwinProcess = (child: Child, owner: string) => {
+  const tree = new OwnedProcessTree(child.pid);
   const observer = watchForks();
   observer?.watch(child.pid);
   let retiring = false;
@@ -17,19 +17,19 @@ export const trackDarwinAgent = (child: Child, owner: string) => {
     tree.capture(observer?.watch);
   };
 
-  const endTurn = () => {
+  const endTracking = () => {
     clearInterval(timer);
     timer = undefined;
   };
 
-  const watchTurn = () => {
-    if (retiring) return endTurn;
+  const watchActivity = () => {
+    if (retiring) return endTracking;
     capture();
     timer ??= setInterval(() => {
       if (observer?.changed() !== false) tree.capture(observer?.watch);
     }, FORK_CHECK_MS).unref();
 
-    return endTurn;
+    return endTracking;
   };
 
   const scan = () => {
@@ -40,13 +40,15 @@ export const trackDarwinAgent = (child: Child, owner: string) => {
     }
   };
 
-  const retire = () => {
+  const stop = () => {
     retiring = true;
-    endTurn();
+    endTracking();
     observer?.close();
 
     return stopPosixTree(child, tree, scan);
   };
 
-  return { tree, retire, capture, watchTurn };
+  let retirement: ReturnType<typeof stop> | undefined;
+
+  return { tree, retire: () => (retirement ??= stop()), capture, watchActivity };
 };

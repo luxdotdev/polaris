@@ -29,6 +29,7 @@ import { AvailabilityRpcs, AvailabilityRpcsLive } from "./AvailabilityRpcs.ts";
 import { runProbe } from "./probe.ts";
 import { bunFake, shellFake, shPath } from "../testing/shellFake.ts";
 import { isRunning } from "../../platform/processes.ts";
+import { processStatus } from "../../platform/processTable.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const dirs: Array<string> = [];
@@ -123,11 +124,7 @@ test("a probe that times out cannot report success from partial stdout", async (
 }, 8_000);
 
 // A killed orphan can briefly be a zombie on POSIX; it can no longer do work.
-const isLive = (pid: number) => {
-  const stat = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(pid)]);
-
-  return stat.exitCode === 0 && !stat.stdout.toString().trim().startsWith("Z");
-};
+const isLive = (pid: number) => processStatus(pid)?.dead === false;
 
 test.skipIf(process.platform === "win32")(
   "a probe timeout escalates when a grandchild ignores SIGTERM",

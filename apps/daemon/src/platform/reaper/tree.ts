@@ -21,7 +21,7 @@ const liveTable: TreeTable = {
 };
 
 /** Retains identities through reparenting and checks them again before signalling. */
-export class DedicatedProcessTree {
+export class OwnedProcessTree {
   private readonly descendants = new Map<number, string>();
   private readonly started: string | undefined;
 
@@ -113,9 +113,9 @@ const waitFor = async (done: () => boolean, deadline: number): Promise<void> => 
 /** Starts synchronously so callers can signal every dedicated Harness before waiting. */
 export const stopPosixTree = async (
   child: Child,
-  tree: DedicatedProcessTree,
+  tree: OwnedProcessTree,
   scan = () => {}
-): Promise<void> => {
+): Promise<boolean> => {
   const capture = () => {
     scan();
     tree.capture();
@@ -124,7 +124,7 @@ export const stopPosixTree = async (
   const stopped = () => !running(child) && !tree.hasLiveDescendants();
   capture();
 
-  if (stopped()) return;
+  if (stopped()) return true;
   tree.signal("SIGTERM");
   await waitFor(stopped, performance.now() + TERM_GRACE_MS);
   capture();
@@ -136,4 +136,6 @@ export const stopPosixTree = async (
     await waitFor(stopped, Math.min(deadline, performance.now() + TERM_GRACE_MS));
     capture();
   }
+
+  return stopped();
 };

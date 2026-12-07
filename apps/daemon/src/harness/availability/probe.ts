@@ -2,9 +2,10 @@
  * Probes one Harness on this Host: its binary's `--version`, then its own sign-in status.
  * Polaris never reads credentials (ADR 0001) or imports a driver (ENG-196).
  */
-import { executableOf, findExecutable } from "../../platform/executable.ts";
-import { isRunning, killTree, ownProcessGroup } from "../../platform/processes.ts";
-import { childEnv, isWindowsBaseKey, repositoryChild } from "../../service/childEnv.ts";
+import { findExecutable } from "../../platform/executable.ts";
+import { collectUntilRetired, runOwnedCommand } from "../../platform/reaper/command.ts";
+import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
+import { isWindowsBaseKey, repositoryChild } from "../../service/childEnv.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,8 +60,6 @@ interface Prober {
 
 const PROBE_TIMEOUT_MS = 5_000;
 
-const TERMINATION_GRACE_MS = 100;
-
 const OUTPUT_LIMIT = 64 * 1024;
 
 const BASE_ENV: ReadonlySet<string> = new Set([
@@ -113,8 +112,6 @@ const baseProbeEnv = (env: ProbeEnv): ProbeEnv => {
 
 class ProbeOutputLimit extends Error {}
 
-type ProbeProcess = Bun.Subprocess<"ignore", "pipe", "pipe">;
-
 const readOutput = async (reader: {
   read(): Promise<{ done: true; value?: unknown } | { done?: false; value: Uint8Array }>;
 }): Promise<string> => {
@@ -133,24 +130,6 @@ const readOutput = async (reader: {
   }
 };
 
-const rootAlive = (proc: ProbeProcess) => proc.exitCode === null && proc.signalCode === null;
-
-const terminateProbe = async (proc: ProbeProcess): Promise<void> => {
-  if (ownProcessGroup()) {
-    await killTree(proc.pid, "SIGTERM");
-
-    // The leader can exit on SIGTERM while a helper still owns the group.
-    if (isRunning(-proc.pid)) {
-      await Bun.sleep(TERMINATION_GRACE_MS);
-      await killTree(proc.pid, "SIGKILL");
-    }
-  } else if (rootAlive(proc)) {
-    await killTree(proc.pid);
-  }
-
-  if (rootAlive(proc)) proc.kill("SIGKILL");
-};
-
 const failedRun = (failure: ProbeFailure): RunResult => ({
   exitCode: null,
   stdout: "",
@@ -158,68 +137,51 @@ const failedRun = (failure: ProbeFailure): RunResult => ({
   failure,
 });
 
-const collectOutput = async (proc: ProbeProcess, signal: AbortSignal): Promise<RunResult> => {
-  const out = proc.stdout.getReader();
-  const err = proc.stderr.getReader();
-  let stopping: Promise<void> | undefined;
-  let failure: ProbeFailure | undefined;
-
-  const stop = (reason?: ProbeFailure) => {
-    failure ??= reason;
-    stopping ??= terminateProbe(proc);
-    void Promise.allSettled([out.cancel(), err.cancel()]);
-  };
-
-  const interrupt = () => stop("was interrupted");
-  const deadline = setTimeout(() => stop("timed out"), PROBE_TIMEOUT_MS);
-  signal.addEventListener("abort", interrupt, { once: true });
-
-  try {
-    const [stdout, stderr, code] = await Promise.all([
-      readOutput(out),
-      readOutput(err),
-      proc.exited,
-    ]);
-
-    if (failure !== undefined) return failedRun(failure);
-
-    return proc.signalCode === null
-      ? { exitCode: code, stdout, stderr }
-      : { ...failedRun("was terminated"), stderr };
-  } catch (cause) {
-    stop(cause instanceof ProbeOutputLimit ? "exceeded the output limit" : "could not be read");
-
-    return failedRun(failure ?? "could not be read");
-  } finally {
-    clearTimeout(deadline);
-    signal.removeEventListener("abort", interrupt);
-
-    if (stopping === undefined && (rootAlive(proc) || (ownProcessGroup() && isRunning(-proc.pid))))
-      stop();
-    await stopping;
-    await proc.exited.catch(() => undefined);
-  }
-};
-
 const startProbe = async (
   argv: ReadonlyArray<string>,
   env: ProbeEnv,
   signal: AbortSignal,
   lookupEnv: ProbeEnv
-) => {
-  try {
-    const proc = Bun.spawn([executableOf(argv[0] ?? "", lookupEnv), ...argv.slice(1)], {
+): Promise<RunResult> => {
+  const owned = spawnOwnedProcess(
+    argv,
+    {
       cwd: home(env),
-      env: childEnv(env),
-      detached: ownProcessGroup(),
+      env,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-    });
+    },
+    lookupEnv
+  );
 
-    return await collectOutput(proc, signal);
-  } catch {
-    return failedRun("could not start");
+  const { child } = owned;
+  const out = child.stdout.getReader();
+  const err = child.stderr.getReader();
+
+  try {
+    return await collectUntilRetired(
+      owned,
+      { signal, timeoutMs: PROBE_TIMEOUT_MS },
+      async () => {
+        const [stdout, stderr, code] = await Promise.all([
+          readOutput(out),
+          readOutput(err),
+          child.exited,
+        ]);
+
+        return child.signalCode === null
+          ? { exitCode: code, stdout, stderr }
+          : { ...failedRun("was terminated"), stderr };
+      },
+      (reason) => failedRun(reason === "could not retire" ? "could not be read" : reason)
+    );
+  } catch (cause) {
+    return failedRun(
+      cause instanceof ProbeOutputLimit ? "exceeded the output limit" : "could not be read"
+    );
+  } finally {
+    await Promise.allSettled([out.cancel(), err.cancel()]);
   }
 };
 
@@ -229,16 +191,10 @@ const runCommand = (
   env: ProbeEnv,
   lookupEnv: ProbeEnv = env
 ): Effect.Effect<RunResult> =>
-  Effect.callback((resume) => {
-    const controller = new AbortController();
-    const done = startProbe(argv, env, controller.signal, lookupEnv);
-    void done.then((result) => resume(Effect.succeed(result)));
-
-    return Effect.promise(async () => {
-      controller.abort();
-      await done;
-    });
-  });
+  runOwnedCommand(
+    (signal) => startProbe(argv, env, signal, lookupEnv),
+    () => failedRun("could not start")
+  );
 
 /** Runs one probe command in the user's home directory; never fails. */
 export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Effect<RunResult> =>

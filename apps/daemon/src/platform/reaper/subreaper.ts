@@ -1,8 +1,8 @@
 import { dlopen } from "bun:ffi";
 import { constants } from "node:os";
-import { libcPath } from "../../platform/index.ts";
+import { libcPath } from "../index.ts";
 import { processChildren, processStatus } from "../processTable.ts";
-import { DedicatedProcessTree, running, TERM_GRACE_MS, type Child } from "./dedicatedProcess.ts";
+import { OwnedProcessTree, running, TERM_GRACE_MS, type Child } from "./tree.ts";
 import { openPidFdTable, signalPinned } from "./pidfd.ts";
 
 const PR_SET_CHILD_SUBREAPER = 36;
@@ -19,7 +19,7 @@ export const becomeSubreaper = () => {
   });
 
   if (symbols.prctl(PR_SET_CHILD_SUBREAPER, 1n, 0n, 0n, 0n) !== 0)
-    throw new Error("Could not make the ACP supervisor a Linux child subreaper");
+    throw new Error("Could not make the supervisor a Linux child subreaper");
 
   const reapAdopted = (child: Child) => {
     if (!running(child)) {
@@ -46,7 +46,7 @@ export const becomeSubreaper = () => {
   };
 
   return (child: Child) => {
-    const tree = new DedicatedProcessTree(process.pid, {
+    const tree = new OwnedProcessTree(process.pid, {
       children: processChildren,
       status: processStatus,
       signal: (pid, signal, started) => {

@@ -1,8 +1,6 @@
 import { dirname, isAbsolute } from "node:path";
-import { Effect } from "effect";
-import { executableOf } from "../../platform/executable.ts";
-import { killTree, ownProcessGroup } from "../../platform/processes.ts";
-import { childEnv } from "../../service/childEnv.ts";
+import { collectUntilRetired, runOwnedCommand } from "../../platform/reaper/command.ts";
+import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
 
 const TIMEOUT_MS = 15_000;
 
@@ -38,47 +36,37 @@ const readOutput = async (
 const collect = async (binary: string, options: CommandOptions, signal: AbortSignal) => {
   if (!isAbsolute(binary)) return null;
 
-  const child = Bun.spawn([executableOf(binary), "usage", "--json"], {
+  const owned = spawnOwnedProcess([binary, "usage", "--json"], {
     cwd: dirname(binary),
-    env: childEnv(options.env),
-    detached: ownProcessGroup(),
+    env: options.env,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
   });
 
+  const { child } = owned;
   const reader = child.stdout.getReader();
-  let stopping: Promise<void> | undefined;
-
-  const stop = () => {
-    if (stopping !== undefined) return;
-    stopping = killTree(child.pid, "SIGKILL").then(() => {
-      if (child.exitCode === null) child.kill("SIGKILL");
-    });
-    void reader.cancel().catch(() => undefined);
-  };
-
-  const timer = setTimeout(stop, options.timeoutMs ?? TIMEOUT_MS);
-  signal.addEventListener("abort", stop, { once: true });
 
   try {
-    const text = await readOutput(() => reader.read(), options.maxBytes ?? MAX_BYTES);
+    return await collectUntilRetired(
+      owned,
+      { signal, timeoutMs: options.timeoutMs ?? TIMEOUT_MS },
+      async () => {
+        const text = await readOutput(() => reader.read(), options.maxBytes ?? MAX_BYTES);
 
-    if (text === null) stop();
-    const code = await child.exited;
-
-    return stopping === undefined && code === 0 ? text : null;
+        return text !== null && (await child.exited) === 0 ? text : null;
+      },
+      () => null
+    );
   } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
-
-    if (child.exitCode === null) stop();
-    await stopping;
-    await child.exited;
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 };
 
 /** Untrusted output, exit failures and spawn errors never enter the Effect's error channel. */
 export const usageCommand = (binary: string, options: CommandOptions) =>
-  Effect.promise((signal) => collect(binary, options, signal).catch(() => null));
+  runOwnedCommand(
+    (signal) => collect(binary, options, signal),
+    () => null
+  );

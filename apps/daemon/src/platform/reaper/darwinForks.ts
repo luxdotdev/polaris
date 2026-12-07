@@ -1,5 +1,5 @@
 import { dlopen } from "bun:ffi";
-import { libcPath } from "../../platform/index.ts";
+import { libcPath } from "../index.ts";
 
 const open = () =>
   dlopen(libcPath(), {

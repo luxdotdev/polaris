@@ -1,9 +1,9 @@
 import { dlopen } from "bun:ffi";
 import { randomBytes } from "node:crypto";
-import { libcPath } from "../../platform/index.ts";
+import { libcPath } from "../index.ts";
 import { processStatus } from "../processTable.ts";
 
-export const OWNER_ENV = "POLARIS_ACP_OWNER";
+export const OWNER_ENV = "POLARIS_PROCESS_OWNER";
 
 export const newOwner = () => randomBytes(16).toString("hex");
 

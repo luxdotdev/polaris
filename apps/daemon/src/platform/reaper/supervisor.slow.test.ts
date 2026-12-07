@@ -8,8 +8,8 @@ test("the supervisor fails closed when its startup gate is never opened", async 
       process.execPath,
       "-e",
       `
-    import { runAcpSupervisor } from ${module};
-    process.exit(await runAcpSupervisor([process.execPath, "-e", "console.log('started')"], 25));
+    import { runProcessSupervisor } from ${module};
+    process.exit(await runProcessSupervisor([process.cwd(), process.execPath, "-e", "console.log('started')"], 25));
   `,
     ],
     {
@@ -29,5 +29,5 @@ test("the supervisor fails closed when its startup gate is never opened", async 
 
   expect(code).toBe(1);
   expect(out).toBe("");
-  expect(error).toContain("Timed out waiting to start the dedicated ACP agent");
+  expect(error).toContain("Timed out waiting to start the supervised process");
 });

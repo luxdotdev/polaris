@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { HarnessProcesses } from "./processIdentity.ts";
-import { linuxProcessIdentity, parentPid, type ProcessIdentity } from "./processTable.ts";
+import { linuxProcessIdentity, parentPid, type ProcessIdentity } from "../platform/processTable.ts";
 
 /** A process table where `hidden` PIDs belong to another user: their parent is readable, their start time isn't. */
 const fakeTable = (rows: Map<number, ProcessIdentity>, hidden: ReadonlySet<number> = new Set()) => {

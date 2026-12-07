@@ -1,63 +1,56 @@
-import { Option, Schema } from "effect";
-import { executableOf } from "../../platform/executable.ts";
-import { harnessEnv } from "../environment.ts";
-
-export const START_AGENT = "polaris-acp-start";
-
-export const STOP_AGENT = "polaris-acp-stop";
-
-const decodeControl = Schema.decodeUnknownOption(Schema.Literals([START_AGENT, STOP_AGENT]));
+import { childEnv } from "../../service/childEnv.ts";
+import { isAbsolute } from "node:path";
+import { Option } from "effect";
+import { executableOf } from "../executable.ts";
+import { decodeControl, STOP_PROCESS } from "./messages.ts";
 
 const START_TIMEOUT_MS = 5_000;
 
-/** Inherit the ACP pipes unchanged. The parent never sends protocol frames over IPC. */
-export const runAcpSupervisor = async (
-  argv: ReadonlyArray<string>,
+/** Inherit the command’s stdio unchanged. The parent never sends protocol frames over IPC. */
+export const runProcessSupervisor = async (
+  [cwd, program, ...args]: ReadonlyArray<string>,
   startTimeout = START_TIMEOUT_MS
 ): Promise<number> => {
-  if (process.send === undefined) return 1;
+  if (process.send === undefined || !cwd || !program || !isAbsolute(program)) return 1;
   const stopped = new AbortController();
-  const start = Promise.withResolvers<boolean>();
+  const start = Promise.withResolvers<Record<string, string> | undefined>();
 
   const onDisconnect = () => {
-    start.resolve(false);
+    start.resolve(undefined);
     stopped.abort();
   };
 
   const onMessage = (message: Parameters<typeof decodeControl>[0]) => {
     const control = Option.getOrUndefined(decodeControl(message));
 
-    if (control === START_AGENT) start.resolve(true);
-
-    if (control === STOP_AGENT) onDisconnect();
+    if (control === STOP_PROCESS) onDisconnect();
+    else if (control !== undefined) start.resolve(control.env);
   };
 
   process.once("disconnect", onDisconnect);
 
   if (process.platform === "linux") process.once("SIGTERM", onDisconnect);
   process.on("message", onMessage);
-  const deadline = setTimeout(() => start.resolve(false), startTimeout);
+  const deadline = setTimeout(() => start.resolve(undefined), startTimeout);
 
   if (process.connected === false) onDisconnect();
 
   try {
-    const permitted = await start.promise;
+    const env = await start.promise;
     clearTimeout(deadline);
 
     if (stopped.signal.aborted) return 0;
 
-    if (!permitted) throw new Error("Timed out waiting to start the dedicated ACP agent");
+    if (env === undefined) throw new Error("Timed out waiting to start the supervised process");
 
     const adopt =
       process.platform === "linux" ? (await import("./subreaper.ts")).becomeSubreaper() : undefined;
 
     if (stopped.signal.aborted) return 0;
 
-    const [program, ...args] = argv;
-    const env = harnessEnv();
-
-    const child = Bun.spawn([executableOf(program ?? "", env), ...args], {
-      env,
+    const child = Bun.spawn([executableOf(program), ...args], {
+      cwd,
+      env: childEnv(env),
       detached: process.platform === "linux",
       stdin: "inherit",
       stdout: "inherit",

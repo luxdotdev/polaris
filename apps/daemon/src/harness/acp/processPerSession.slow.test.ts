@@ -25,7 +25,7 @@ import {
 import { LiveItem } from "../../store/EventStore.ts";
 import type { HarnessDriver } from "../HarnessDriver.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
-import { processStatus } from "../processTable.ts";
+import { processStatus } from "../../platform/processTable.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { type AcpHarness, COPILOT, FX } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";

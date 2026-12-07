@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { libcPath } from "../platform/index.ts";
+import { libcPath } from "./index.ts";
 
 export interface ProcessIdentity {
   readonly parentPid: number;

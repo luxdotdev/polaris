@@ -122,9 +122,9 @@ switch (command) {
     break;
   }
 
-  case "acp-supervisor": {
-    const { runAcpSupervisor } = await import("./harness/acp/supervisor.ts");
-    process.exit(await runAcpSupervisor(args));
+  case "process-supervisor": {
+    const { runProcessSupervisor } = await import("./platform/reaper/supervisor.ts");
+    process.exit(await runProcessSupervisor(args));
     break;
   }
 

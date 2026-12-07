@@ -1,5 +1,5 @@
 import { dlopen } from "bun:ffi";
-import { libcPath } from "../../platform/index.ts";
+import { libcPath } from "../index.ts";
 import { processStatus } from "../processTable.ts";
 
 // These syscall numbers are shared by the supported Linux targets (arm64 and x64).
@@ -45,10 +45,10 @@ export const openPidFdTable = (): PidFdTable => {
 
   const self = table.open(process.pid);
 
-  if (self < 0) throw new Error("Dedicated ACP needs Linux pidfd support");
+  if (self < 0) throw new Error("Process supervision needs Linux pidfd support");
 
   try {
-    if (table.send(self, 0) !== 0) throw new Error("Dedicated ACP cannot signal Linux pidfds");
+    if (table.send(self, 0) !== 0) throw new Error("Process supervisor cannot signal Linux pidfds");
   } finally {
     table.close(self);
   }
