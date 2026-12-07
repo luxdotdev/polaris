@@ -5,6 +5,7 @@ import {
   AgentSession,
   DomainEvent,
   InviteId,
+  isShareLive,
   PersonId,
   SessionId,
   ShareRefused,
@@ -312,9 +313,10 @@ test("an existing Constellation Share blocks exposure to a subsequently attached
   );
 });
 
-test("renewing an expired Constellation Share checks agents added since it expired", async () => {
-  const root = tempDir("pl-share-renew-");
-  let now = Date.now();
+test("expiry alone does not let a fenced Worker join a shared Constellation", async () => {
+  const root = tempDir("pl-share-clock-");
+  const beforeExpiry = Date.parse("2024-01-01T00:00:00.000Z");
+  let now = beforeExpiry;
   const expiresAt = new Date(now + 1000).toISOString();
 
   await withIssuer(
@@ -327,14 +329,21 @@ test("renewing an expired Constellation Share checks agents added since it expir
           const share = yield* shares.create(invite(server, GRAPH, expiresAt), OWNER);
           now += 1001;
           yield* fence(store);
-          yield* commit(store, addWorker());
+          expect(yield* refusal(commit(store, addWorker()))).toBeInstanceOf(ServiceError);
 
-          expect(yield* refusal(shares.renew(share.id, null, OWNER))).toMatchObject({
-            reason: "private-context",
-          });
-          const [listing] = yield* shares.list(GRAPH);
-          expect(listing?.share.expiresAt).toBe(expiresAt);
-          expect(listing?.log.map((entry) => entry._tag)).not.toContain("Renewed");
+          yield* commit(store, addWorker(OTHER, "a-public"));
+          expect((yield* shares.every).filter((entry) => isShareLive(entry, now))).toEqual([]);
+
+          now = beforeExpiry;
+          expect((yield* shares.every).filter((entry) => isShareLive(entry, now))).toEqual([share]);
+          expect(
+            (yield* store.model).constellations.get(CID)?.graph.attempts.map((a) => a.sessionId)
+          ).toEqual([OTHER]);
+          yield* shares.revoke(share.id, OWNER);
+          yield* commit(store, addWorker());
+          expect(
+            (yield* store.model).constellations.get(CID)?.graph.attempts.map((a) => a.sessionId)
+          ).toEqual([OTHER, PRIVATE]);
         }).pipe(Effect.provide(host(root, server)))
       ),
     () => now

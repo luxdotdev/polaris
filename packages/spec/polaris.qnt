@@ -2007,16 +2007,17 @@ module fork_permission_mode {
 // Content-free durable metadata, serialized with Share publication and Fork creation (ENG-1278).
 module shared_memory_privacy {
   type State = {
-    fenced: Set[int], shared: Set[int], previouslyShared: Set[int], opened: Set[int],
+    fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
     enabled: bool, childExists: bool, childCheckpointContainsLesson: bool, refused: bool
   }
   var s: State
   def safety = s.fenced.intersect(s.shared) == Set()
+    and s.fenced.intersect(s.published) == Set()
     and s.opened.subseteq(s.fenced)
     and (not(s.childCheckpointContainsLesson) or s.fenced.contains(1))
 
   action init = s' = {
-    fenced: Set(), shared: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
+    fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
     childExists: false, childCheckpointContainsLesson: false, refused: false
   }
 
@@ -2030,10 +2031,18 @@ module shared_memory_privacy {
   action share(targets: Set[int]): bool =
     if (s.fenced.intersect(targets) != Set() or (targets.contains(1) and not(s.childExists)))
       s' = { ...s, refused: true }
-    else s' = { ...s, shared: s.shared.union(targets),
+    else s' = { ...s, shared: s.shared.union(targets), published: s.published.union(targets),
       previouslyShared: s.previouslyShared.union(targets), refused: false }
 
-  action revoke(id: int): bool = s' = { ...s, shared: s.shared.exclude(Set(id)) }
+  // An expired publication can be revived by the Host clock; membership expands the publication itself.
+  action expire = s' = { ...s, shared: Set() }
+  action expand(id: int): bool =
+    if (s.fenced.contains(id)) s' = { ...s, refused: true }
+    else s' = { ...s, published: s.published.union(Set(id)),
+      previouslyShared: s.previouslyShared.union(Set(id)), refused: false }
+  action rollbackClock = s' = { ...s, shared: s.published }
+  action revoke(id: int): bool = s' = { ...s, shared: s.shared.exclude(Set(id)),
+    published: s.published.exclude(Set(id)) }
   action fork = all {
     not(s.childExists),
     s' = { ...s, childExists: true, childCheckpointContainsLesson: s.fenced.contains(0),
@@ -2049,6 +2058,9 @@ module shared_memory_privacy {
   run exposureWinsExpansionTest = init.then(expose(0, true)).then(fork).then(disable).then(restart)
     .then(share(Set(1)))
     .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run expiryAloneCannotAuthorizeExpansionTest = init.then(share(Set(2))).then(expire)
+    .then(expose(0, true)).then(expand(0)).then(rollbackClock)
+    .expect(s.refused and s.shared == Set(2) and safety)
   run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
     .expect(not(s.refused) and not(s.childCheckpointContainsLesson) and safety)
 }

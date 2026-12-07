@@ -1,5 +1,4 @@
 import {
-  isShareLive,
   PRIVATE_SHARE_REFUSAL,
   type DomainEvent,
   SessionId,
@@ -7,7 +6,7 @@ import {
   type ShareTarget,
   SharedMemoryError,
 } from "@polaris/protocol";
-import { Clock, Effect, Predicate, Semaphore } from "effect";
+import { Effect, Predicate, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql";
 import { ServiceError } from "../services.ts";
 import { sharedMemoryTarget } from "../shares/shared.ts";
@@ -129,13 +128,13 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       staged: ReadonlySet<SessionId>
     ) {
       if (shares === undefined || fenced.size + inherited.size + staged.size === 0) return null;
-      const now = yield* Clock.currentTimeMillis;
-      const live = (yield* shares).filter((share) => isShareLive(share, now));
+      // Expiry alone can be reversed by a wall-clock rollback; only revocation ends coverage here.
+      const publishable = (yield* shares).filter((share) => share.revokedAt === null);
 
-      if (live.length === 0) return null;
+      if (publishable.length === 0) return null;
 
       for (const id of new Set([...fenced, ...staged, ...inherited]))
-        if (live.some(({ target }) => sharedMemoryTarget(next, target, id)))
+        if (publishable.some(({ target }) => sharedMemoryTarget(next, target, id)))
           return new ServiceError({
             service: "store",
             message: PRIVATE_SHARE_REFUSAL,
