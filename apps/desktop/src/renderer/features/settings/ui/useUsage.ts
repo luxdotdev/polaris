@@ -14,15 +14,10 @@ import type { HostView, RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { usageChangeAction } from "../model/indexing.ts";
+import { flipCodexBar, refreshCodexBar, useCodexBarSettings } from "../codexBar.ts";
 import {
-  type CodexBarSetting,
   type CodexBarSwitch,
   codexBarSwitches,
-  canFlip,
-  flipped,
-  PENDING,
-  readSettled,
-  writeSettled,
   type HostUsage,
   scopeOf,
   type UsageScope,
@@ -65,85 +60,6 @@ const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =
       h.status.state === "connected" && h.status.capabilities.includes(capability) ? [h.key] : []
     )
   );
-
-type Apply = (hostKey: string, next: (s: CodexBarSetting) => CodexBarSetting) => void;
-
-/**
- * One queue per Host for `usage.codexbar`: reads and writes run strictly one at a time, in order,
- * so a read never overlaps a write. A read already waiting in the queue covers any asked meanwhile.
- */
-const codexBarQueues = (apply: Apply) => {
-  const queues = new Map<string, { tail: Promise<void>; readWaiting: boolean }>();
-
-  const queueOf = (hostKey: string) => {
-    const known = queues.get(hostKey);
-
-    if (known !== undefined) return known;
-    const fresh = { tail: Promise.resolve(), readWaiting: false };
-
-    queues.set(hostKey, fresh);
-
-    return fresh;
-  };
-
-  const read = (hostKey: string) => {
-    const q = queueOf(hostKey);
-
-    if (q.readWaiting) return;
-    q.readWaiting = true;
-    q.tail = q.tail.then(async () => {
-      q.readWaiting = false;
-      const result = await polaris().request("usage.codexbar", { hostKey });
-
-      const answer = result.ok
-        ? ({ ok: true, value: result.value } as const)
-        : ({ ok: false } as const);
-
-      apply(hostKey, (s) => readSettled(s, answer));
-    });
-  };
-
-  const write = (hostKey: string, enabled: boolean) => {
-    const q = queueOf(hostKey);
-
-    apply(hostKey, (s) => flipped(s, enabled));
-    q.tail = q.tail.then(async () => {
-      const result = await polaris().request("usage.setCodexbar", { hostKey, enabled });
-
-      const answer = result.ok
-        ? ({ ok: true } as const)
-        : ({ ok: false, message: result.error.message } as const);
-
-      apply(hostKey, (s) => writeSettled(s, answer));
-    });
-  };
-
-  return { read, write };
-};
-
-/**
- * Each Host's stored `usage.codexbar`, read where CodexBar is found and written only on a flip.
- * The switch is disabled while its Host's write is in flight; a refusal shows what the Host confirmed.
- */
-const useCodexBarSettings = (found: string) => {
-  const [settings, setSettings] = useState<PerHost<CodexBarSetting>>({});
-
-  const [queues] = useState(() =>
-    codexBarQueues((hostKey, next) =>
-      setSettings((s) => ({ ...s, [hostKey]: next(s[hostKey] ?? PENDING) }))
-    )
-  );
-
-  useEffect(() => {
-    for (const hostKey of splitKeys(found)) queues.read(hostKey);
-  }, [found, queues]);
-
-  const set = (hostKey: string, enabled: boolean) => {
-    if (canFlip(settings[hostKey] ?? PENDING)) queues.write(hostKey, enabled);
-  };
-
-  return [settings, set] as const;
-};
 
 export const useUsage = (days: RangeDays): UsageData => {
   const appHosts = useApp((s) => s.hosts);
@@ -250,13 +166,17 @@ export const useUsage = (days: RangeDays): UsageData => {
   );
 
   const foundKeys = joinKeys(hosts.filter((h) => h.codexbarFound).map((h) => h.key));
-  const [settings, setCodexbar] = useCodexBarSettings(foundKeys);
+  const settings = useCodexBarSettings();
+
+  useEffect(() => {
+    for (const hostKey of splitKeys(foundKeys)) refreshCodexBar(hostKey);
+  }, [foundKeys]);
 
   return {
     ...scopeOf(hosts, null),
     hosts,
     loading: hosts.length > 0 && queried !== `${days}|${hostKeys}`,
     codexbar: codexBarSwitches(hosts, settings),
-    setCodexbar,
+    setCodexbar: flipCodexBar,
   };
 };

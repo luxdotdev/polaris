@@ -5,9 +5,10 @@ import {
   codexBarSwitches,
   flipped,
   type HostUsage,
-  PENDING,
   readSettled,
+  readStarted,
   scopeOf,
+  UNREAD,
   writeSettled,
 } from "./byHost.ts";
 import { type Limit, limitRows } from "./planLimits.ts";
@@ -109,7 +110,7 @@ describe("byHost", () => {
 
 describe("the CodexBar switch", () => {
   const found = HOSTS.map((h) => ({ ...h, codexbarFound: h.key === "mac" }));
-  const read = (value: boolean | null) => readSettled(PENDING, { ok: true, value });
+  const read = (value: boolean | null) => readSettled(readStarted(UNREAD), { ok: true, value });
   const one = (s: CodexBarSetting) => codexBarSwitches(found, { mac: s })[0];
 
   test("shows only on Hosts where CodexBar is found", () => {
@@ -118,7 +119,7 @@ describe("the CodexBar switch", () => {
 
   test("waits, disabled, for the first read; a failed read keeps it disabled", () => {
     expect(codexBarSwitches(found, {})[0]?.disabled).toBe(true);
-    expect(one(readSettled(PENDING, { ok: false }))).toMatchObject({
+    expect(one(readSettled(readStarted(UNREAD), { ok: false }))).toMatchObject({
       disabled: true,
       error: { kind: "read" },
     });
@@ -133,10 +134,10 @@ describe("the CodexBar switch", () => {
     expect(one(read(null))?.disabled).toBe(false);
   });
 
-  test("a read that lands while a flip waits behind it keeps showing the flip", () => {
-    const off = readSettled(flipped(read(null), false), { ok: true, value: null });
+  test("a read waits while a write is in flight, so the switch keeps showing the flip", () => {
+    const off = flipped(read(null), false);
 
-    expect(one(off)).toMatchObject({ checked: false, disabled: true });
+    expect(readStarted(off)).toBe(off);
     expect(one(writeSettled(off, { ok: true }))).toMatchObject({ checked: false, disabled: false });
   });
 
@@ -156,6 +157,24 @@ describe("the CodexBar switch", () => {
       checked: false,
       disabled: false,
       error: { kind: "write", message: "denied" },
+    });
+  });
+
+  test("a refused write's message stays through a later read, until the next flip", () => {
+    const refused = writeSettled(flipped(read(null), false), { ok: false, message: "denied" });
+    const reread = readSettled(readStarted(refused), { ok: true, value: null });
+
+    expect(one(reread)).toMatchObject({ checked: true, error: { kind: "write" } });
+    expect(one(flipped(reread, false))?.error).toBeNull();
+  });
+
+  test("a successful read clears a failed read's message", () => {
+    const failed = readSettled(readStarted(UNREAD), { ok: false });
+
+    expect(one(readSettled(readStarted(failed), { ok: true, value: false }))).toMatchObject({
+      checked: false,
+      disabled: false,
+      error: null,
     });
   });
 });

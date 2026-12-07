@@ -10,6 +10,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { codexBarStore } from "../codexBar.ts";
 import type { Limit } from "../model/planLimits.ts";
 import { UsagePage } from "./UsagePage.tsx";
 
@@ -52,6 +53,7 @@ const PER_HOST = new Map([
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  codexBarStore.setState({}, true);
   bridge = installFakeBridge();
 
   bridge.answer("usage.query", ({ hostKey }) => {
@@ -213,7 +215,7 @@ describe("Read limits from CodexBar", () => {
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
   });
 
-  test("a re-read asked during a write runs after it, so the switch keeps the written value", async () => {
+  test("a host that becomes eligible during a write doesn't re-read it, so the switch keeps the written value", async () => {
     // A fake Host: reads return what it stores when they run; each answer waits until released.
     const stored = new Map<string, boolean | null>();
     const waiting: Array<() => void> = [];
@@ -269,8 +271,93 @@ describe("Read limits from CodexBar", () => {
 
     expect(stored.get("mac")).toBe(false);
     expect(mine).toEqual(["false", "true", "true"]);
-    // The two re-reads asked while the write ran became one.
-    expect(bridge.sent("usage.codexbar").filter((r) => r.hostKey === "mac")).toHaveLength(2);
+    // No read of Mac starts while its write is in flight; the write's answer is newer.
+    expect(bridge.sent("usage.codexbar").filter((r) => r.hostKey === "mac")).toHaveLength(1);
+  });
+
+  const deferred = () => {
+    const waiting: Array<() => void> = [];
+
+    const release = async () => {
+      await act(async () => {
+        for (const go of waiting.splice(0)) go();
+      });
+    };
+
+    return { waiting, release };
+  };
+
+  test("reopened during a write, the page shows the flip and reads only after the write", async () => {
+    const { waiting, release } = deferred();
+
+    bridge.answerOk("usage.codexbar", null);
+    bridge.answer(
+      "usage.setCodexbar",
+      () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
+    );
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    cleanup();
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
+    expect(bridge.sent("usage.codexbar")).toHaveLength(1);
+
+    await release();
+
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+  });
+
+  test("a write started before the page closes still lands, and the next page shows it", async () => {
+    const { waiting, release } = deferred();
+    const errors: Array<unknown> = [];
+    const original = console.error;
+
+    bridge.answerOk("usage.codexbar", null);
+    bridge.answer(
+      "usage.setCodexbar",
+      () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
+    );
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    cleanup();
+    console.error = (...args: Array<unknown>) => errors.push(args);
+
+    try {
+      await release();
+    } finally {
+      console.error = original;
+    }
+
+    expect(errors).toEqual([]);
+    expect(codexBarStore.getState()["mac"]).toMatchObject({ confirmed: false, op: null });
+
+    bridge.answerOk("usage.codexbar", false);
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("a refused write's message stays through a later successful read", async () => {
+    bridge.answerOk("usage.codexbar", null);
+    bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
+    await mount([usageHost("mac", "Mac Studio", true)]);
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    cleanup();
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    expect(bridge.sent("usage.codexbar")).toHaveLength(2);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't save on Mac Studio: only the user can"
+    );
   });
 
   test("reads off only when the host's setting is false", async () => {
