@@ -32,9 +32,18 @@ const rank = (limit: LimitData) => {
   return (at === -1 ? ORDER.length : at) * 2 + (limit.scope === null ? 0 : 1);
 };
 
-/** One Harness's windows, whole-plan first, five-hour before weekly. */
-export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) =>
-  limits.filter((l) => l.harness === harness).toSorted((a, b) => rank(a) - rank(b));
+/**
+ * One Harness's windows, whole-plan first, five-hour before weekly: its own login's readings,
+ * or CodexBar's for one account when the Harness reported none.
+ */
+export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) => {
+  const mine = limits.filter((l) => l.harness === harness);
+  const own = mine.filter((l) => l.source === "harness");
+  const newest = mine.toSorted((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const shown = own.length > 0 ? own : mine.filter((l) => l.account === newest?.account);
+
+  return shown.toSorted((a, b) => rank(a) - rank(b));
+};
 
 /** "3m", "40m", "2h", "3d". */
 export const shortDuration = (ms: number): string => {

@@ -47,6 +47,19 @@ describe("Plan Limits", () => {
     ]);
   });
 
+  test("the picker shows the Harness's own login, and CodexBar's for one account only without it", () => {
+    const other = limit({ source: "codexbar", account: "b", usedPercent: 90 });
+
+    const older = limit({
+      source: "codexbar",
+      account: "c",
+      observedAt: "2026-09-30T10:00:00.000Z",
+    });
+
+    expect(limitsFor([other, limit()], "claude").map((l) => l.source)).toEqual(["harness"]);
+    expect(limitsFor([older, other], "claude").map((l) => l.account)).toEqual(["b"]);
+  });
+
   test("freshness reads live only while a session runs, else how old", () => {
     expect(freshness([limit()], NOW, true)).toBe("live");
     expect(freshness([limit({ observedAt: "2026-09-30T11:20:00.000Z" })], NOW, true)).toBe(

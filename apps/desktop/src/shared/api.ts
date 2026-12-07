@@ -526,6 +526,8 @@ export interface RequestOutputs
   "harness.spinnerVerbs": Plain<SpinnerVerbs> | null;
   "harness.availability": Plain<HostHarnesses>;
   "usage.query": UsageQueryView;
+  "usage.codexbar": boolean | null;
+  "usage.setCodexbar": null;
   "terminal.open": { readonly terminalId: TerminalId };
   "terminal.input": null;
   "terminal.resize": null;
