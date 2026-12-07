@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import {
+  type ForgottenLesson,
   HostId,
   HostInfo,
   type Lesson,
@@ -395,4 +396,67 @@ test("a connected Daemon without the pilot capability doesn't load memory settin
     "newer daemon"
   );
   expect(fake.methods()).toEqual([]);
+});
+
+test("a late forget refreshes the files without replacing another lesson's draft", async () => {
+  const pending = Promise.withResolvers<Result<ForgottenLesson>>();
+  const other = { ...hostSummary, body: "Second synthetic lesson body" };
+
+  fake.answer("memory.forget", () => pending.promise);
+  fake.answer("memory.read", ({ id }) => ({ ok: true, value: id === lesson.id ? lesson : other }));
+  await mount();
+  await openLesson();
+  await click("Forget…");
+  await click("Forget lesson");
+  await click(/Check fixture timestamps/);
+  await click("Edit");
+  const draft = screen.getByRole("textbox", { name: "Title" });
+
+  fireEvent.change(draft, { target: { value: "Keep this unsaved draft" } });
+  fake.answerOk("memory.search", { lessons: [hostSummary], truncated: false });
+  await act(async () =>
+    pending.resolve({ ok: true, value: { id: lesson.id, revision: LessonRevision.make(3) } })
+  );
+  expect(screen.queryByRole("button", { name: /Use the miniature ledger/ })).toBeNull();
+  expect(document.activeElement === draft).toBe(true);
+  expect(draft).toHaveProperty("value", "Keep this unsaved draft");
+  expect(screen.getByRole("heading", { name: hostSummary.title }).textContent).toBe(
+    hostSummary.title
+  );
+});
+
+test("a write denied by the Daemon hides all memory before the user-access feed updates", async () => {
+  fake.refuse("memory.revise", { code: "UserAccessRequired", message: "Denied" });
+  const { store } = await mount();
+
+  await editLesson();
+  await click("Save lesson");
+  expect(screen.queryByRole("navigation", { name: "Memory files" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "Shared memory on this host" })).toHaveProperty(
+    "disabled",
+    true
+  );
+  expect(screen.getByRole("alert").textContent).toContain("Reconnect");
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 2)] }));
+  expect(readPreview()).toBe(brief);
+});
+
+test("a denied preview also hides the lesson list, not just the preview", async () => {
+  fake.refuse("memory.preview", { code: "UserAccessRequired", message: "Denied" });
+  await mount();
+
+  expect(screen.queryByRole("navigation", { name: "Memory files" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Reconnect");
+});
+
+test("Edit focuses the title field and Cancel returns focus to Edit", async () => {
+  await mount();
+  await openLesson();
+  button("Edit").focus();
+  await click("Edit");
+  expect(document.activeElement === screen.getByRole("textbox", { name: "Title" })).toBe(true);
+  button("Cancel").focus();
+  await click("Cancel");
+  expect(document.activeElement === button("Edit")).toBe(true);
 });

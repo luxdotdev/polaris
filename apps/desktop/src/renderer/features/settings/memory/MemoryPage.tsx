@@ -15,7 +15,7 @@ import {
 } from "@polaris/ui";
 import { useCallback, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
-import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
+import { useApp, useConnection, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { stateWords } from "../../../shell/hostCopy.ts";
 import { polaris } from "../../bridge.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
@@ -37,15 +37,25 @@ const HostMemory = ({
 }) => {
   const workspaces = useApp((s) => s.hostModels[host.key]?.workspaces);
   const access = useUserAccess(host.key);
+  const { store } = useConnection();
   const { openSettings } = useShellActions();
   const [selected, setSelected] = useState<string>(initial ?? HOST_ONLY);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [deniedEpoch, setDeniedEpoch] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const { epoch } = host.status;
   const connected = pickable(host);
   const supported = host.status.capabilities.includes(SHARED_MEMORY_CAPABILITY);
-  const allowed = connected && supported && access?.standing === "held";
+  // Treat a live refusal as authoritative even while the access feed still says held.
+  const denied = deniedEpoch === epoch;
+  const allowed = connected && supported && !denied && access?.standing === "held";
+
+  const onAccessDenied = useCallback(() => {
+    const current = store.getState().hosts.find((h) => h.key === host.key)?.status;
+
+    if (current?.epoch === epoch && current.host?.hostId === hostId) setDeniedEpoch(epoch);
+  }, [store, host.key, hostId, epoch]);
 
   const setting = useCallback(
     () => polaris().request("memory.enabled", { hostKey: host.key, hostId, epoch }),
@@ -54,13 +64,14 @@ const HostMemory = ({
 
   const { value, last } = useMemoryRead(allowed ? `${epoch}/${refresh}` : null, setting, {
     retain: String(refresh),
+    onAccessDenied,
   });
 
   const known = "ok" in value && value.ok;
 
   const enabled = connected
     ? known && value.value
-    : last === true && (access === undefined || access.standing === "held");
+    : !denied && last === true && (access === undefined || access.standing === "held");
 
   const workspace = workspaces?.get(selected);
   const workspaceId = workspace?.id ?? null;
@@ -84,6 +95,7 @@ const HostMemory = ({
       });
 
       if (saved.ok) refetch();
+      else if (saved.error.code === "UserAccessRequired") onAccessDenied();
       else setFailure(memoryFailure(saved.error));
     } catch {
       setFailure("Couldn’t reach the host. Refresh before trying again.");
@@ -102,7 +114,7 @@ const HostMemory = ({
             : `${host.label} · ${stateWords(host.status.state) ?? "not connected"}`
         }
         action={
-          connected ? undefined : (
+          connected && !denied ? undefined : (
             <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
           )
         }
@@ -121,6 +133,7 @@ const HostMemory = ({
           connected={connected}
           supported={supported}
           access={access?.standing}
+          denied={denied}
           value={value}
           retry={refetch}
         />
@@ -161,6 +174,7 @@ const HostMemory = ({
             connected={allowed}
             writable={allowed && !busy}
             refresh={refetch}
+            onAccessDenied={onAccessDenied}
           />
         </SettingsCard>
       )}
@@ -173,11 +187,29 @@ type HostNoticeProps = {
   readonly connected: boolean;
   readonly supported: boolean;
   readonly access: UserAccessStanding | undefined;
+  readonly denied: boolean;
   readonly value: ReturnType<typeof useMemoryRead<boolean>>["value"];
   readonly retry: () => void;
 };
 
-const HostNotice = ({ host, connected, supported, access, value, retry }: HostNoticeProps) => {
+const HostNotice = ({
+  host,
+  connected,
+  supported,
+  access,
+  denied,
+  value,
+  retry,
+}: HostNoticeProps) => {
+  if (denied)
+    return (
+      <SettingsEmpty>
+        <span role="alert">
+          Shared memory access was refused on {host.label}. Reconnect to check user access again.
+        </span>
+      </SettingsEmpty>
+    );
+
   if (!connected)
     return (
       <SettingsEmpty>

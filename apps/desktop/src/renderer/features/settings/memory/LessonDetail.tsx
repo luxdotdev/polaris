@@ -1,7 +1,7 @@
 import { type Lesson, type LessonId, RequestId, SHARED_MEMORY_LIMITS } from "@polaris/protocol";
 import { SettingsButton, SettingsConfirmRow } from "@polaris/ui";
 import { Predicate } from "effect";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { requestTurn } from "../../session/revealTurn.ts";
@@ -78,6 +78,7 @@ const LessonEditor = ({
   writable,
   reload,
   changed,
+  onAccessDenied,
 }: {
   readonly lesson: Lesson;
   readonly hostLabel: string;
@@ -86,11 +87,16 @@ const LessonEditor = ({
   readonly writable: boolean;
   readonly reload: () => void;
   readonly changed: (forgotten: boolean) => void;
+  readonly onAccessDenied: () => void;
 }) => {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(lesson.title);
   const [body, setBody] = useState(lesson.body);
   const [busy, setBusy] = useState(false);
+  const titleField = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  const focusPending = useRef(false);
 
   const [failure, setFailure] = useState<{
     readonly code: string;
@@ -107,7 +113,22 @@ const LessonEditor = ({
   const dirty = title !== lesson.title || body !== lesson.body;
   const valid = title.trim() !== "" && body.trim() !== "";
 
+  useEffect(() => {
+    if (!focusPending.current) return;
+    focusPending.current = false;
+
+    const viewButton = stale ? reloadButton.current : editButton.current;
+
+    (editing ? titleField.current : viewButton)?.focus();
+  }, [editing, stale]);
+
+  const startEdit = () => {
+    focusPending.current = true;
+    setEditing(true);
+  };
+
   const reset = () => {
+    focusPending.current = true;
     setEditing(false);
     setTitle(lesson.title);
     setBody(lesson.body);
@@ -140,6 +161,7 @@ const LessonEditor = ({
           : await api.request("memory.forget", args);
 
       if (result.ok) changed(kind === "forget");
+      else if (result.error.code === "UserAccessRequired") onAccessDenied();
       else setFailure({ code: result.error.code, message: memoryFailure(result.error) });
     } catch {
       setFailure({
@@ -167,6 +189,7 @@ const LessonEditor = ({
           <label className="text-caption text-text-subtle">
             Title
             <input
+              ref={titleField}
               className={FIELD}
               value={title}
               maxLength={SHARED_MEMORY_LIMITS.title}
@@ -211,7 +234,12 @@ const LessonEditor = ({
             {...(canWrite ? {} : { disabledReason: "Changes aren’t available right now." })}
             onConfirm={() => void mutate("forget")}
           >
-            <SettingsButton variant="ghost" disabled={!canWrite} onClick={() => setEditing(true)}>
+            <SettingsButton
+              ref={editButton}
+              variant="ghost"
+              disabled={!canWrite}
+              onClick={startEdit}
+            >
               Edit
             </SettingsButton>
           </SettingsConfirmRow>
@@ -222,7 +250,11 @@ const LessonEditor = ({
           {failure.message}
         </p>
       )}
-      {stale && connected && <SettingsButton onClick={reload}>Reload lesson</SettingsButton>}
+      {stale && connected && (
+        <SettingsButton ref={reloadButton} onClick={reload}>
+          Reload lesson
+        </SettingsButton>
+      )}
     </div>
   );
 };
@@ -238,6 +270,7 @@ export const LessonDetail = ({
   reload,
   refresh,
   changed,
+  onAccessDenied,
 }: {
   readonly id: LessonId;
   readonly target: Target;
@@ -249,6 +282,7 @@ export const LessonDetail = ({
   readonly reload: () => void;
   readonly refresh: () => void;
   readonly changed: (forgotten: boolean) => void;
+  readonly onAccessDenied: () => void;
 }) => {
   const { hostKey, hostId, epoch, workspaceId } = target;
 
@@ -257,7 +291,10 @@ export const LessonDetail = ({
     [hostKey, hostId, epoch, workspaceId, id]
   );
 
-  const { value, last } = useMemoryRead(keyForRead, load, { retain: String(generation) });
+  const { value, last } = useMemoryRead(keyForRead, load, {
+    retain: String(generation),
+    onAccessDenied,
+  });
 
   return (
     <ReadMessage
@@ -276,6 +313,7 @@ export const LessonDetail = ({
           writable={writable}
           reload={reload}
           changed={changed}
+          onAccessDenied={onAccessDenied}
         />
       )}
     />

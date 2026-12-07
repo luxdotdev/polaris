@@ -152,10 +152,12 @@ const Preview = ({
   connected,
   retry,
   generation,
+  onAccessDenied,
 }: {
   readonly target: Target;
   readonly keyForRead: string | null;
   readonly generation: number;
+  readonly onAccessDenied: () => void;
   readonly connected: boolean;
   readonly retry: () => void;
 }) => {
@@ -166,7 +168,10 @@ const Preview = ({
     [hostKey, hostId, epoch, workspaceId]
   );
 
-  const { value, last } = useMemoryRead(keyForRead, load, { retain: String(generation) });
+  const { value, last } = useMemoryRead(keyForRead, load, {
+    retain: String(generation),
+    onAccessDenied,
+  });
 
   return (
     <div className="p-panel gap-gap flex min-w-0 flex-col">
@@ -205,15 +210,21 @@ export const Navigator = ({
   connected,
   writable,
   refresh,
+  onAccessDenied,
 }: {
   readonly host: HostView;
   readonly hostId: HostId;
   readonly workspaceId: WorkspaceId | null;
   readonly connected: boolean;
   readonly writable: boolean;
+  readonly onAccessDenied: () => void;
   readonly refresh: () => void;
 }) => {
-  const [picked, setPicked] = useState<LessonId | null>(null);
+  const [selection, setSelection] = useState<{
+    readonly id: LessonId;
+    readonly version: number;
+  } | null>(null);
+
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const [generation, setGeneration] = useState(0);
@@ -238,14 +249,26 @@ export const Navigator = ({
   const { value, last } = useMemoryRead(key === null ? null : `${key}/${term}`, load, {
     delay: term === "" ? 0 : 200,
     retain: `${generation}/${term}`,
+    onAccessDenied,
   });
 
-  const reload = () => setGeneration((n) => n + 1);
+  const pick = (id: LessonId | null) =>
+    setSelection((current) => {
+      if (id === null) return null;
 
-  const changed = (forgotten: boolean) => {
-    if (forgotten) setPicked(null);
-    reload();
+      return current?.id === id ? current : { id, version: 0 };
+    });
+
+  const reload = (id: LessonId, forgotten = false) => {
+    setGeneration((n) => n + 1);
+    setSelection((current) => {
+      if (current?.id !== id) return current;
+
+      return forgotten ? null : { id, version: current.version + 1 };
+    });
   };
+
+  const picked = selection?.id ?? null;
 
   return (
     <SettingsWell rows={false} className="@container grid min-w-0">
@@ -264,7 +287,7 @@ export const Navigator = ({
               name="MEMORY.md"
               note="Generated brief"
               selected={picked === null}
-              pick={() => setPicked(null)}
+              pick={() => pick(null)}
               disabled={!connected}
             />
           </ul>
@@ -301,34 +324,36 @@ export const Navigator = ({
                 searching={term !== ""}
                 sort={sort}
                 picked={picked}
-                pick={setPicked}
+                pick={pick}
                 workspaceId={workspaceId}
                 disabled={!connected}
               />
             )}
           />
         </nav>
-        {picked === null ? (
+        {selection === null ? (
           <Preview
             generation={generation}
             target={target}
             keyForRead={key}
             connected={connected}
             retry={refresh}
+            onAccessDenied={onAccessDenied}
           />
         ) : (
           <LessonDetail
-            generation={generation}
-            key={picked}
-            id={picked}
+            generation={selection.version}
+            key={selection.id}
+            id={selection.id}
             target={target}
             hostLabel={host.label}
-            keyForRead={key}
+            keyForRead={connected ? `${epoch}/${selection.version}` : null}
             connected={connected}
             writable={writable}
-            reload={reload}
+            reload={() => reload(selection.id)}
             refresh={refresh}
-            changed={changed}
+            changed={(forgotten) => reload(selection.id, forgotten)}
+            onAccessDenied={onAccessDenied}
           />
         )}
       </div>

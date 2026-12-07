@@ -12,7 +12,15 @@ interface Read<T> {
 export const useMemoryRead = <T>(
   key: string | null,
   load: () => Promise<Result<T>>,
-  { delay = 0, retain = "" }: { readonly delay?: number; readonly retain?: string } = {}
+  {
+    delay = 0,
+    retain = "",
+    onAccessDenied,
+  }: {
+    readonly delay?: number;
+    readonly retain?: string;
+    readonly onAccessDenied?: () => void;
+  } = {}
 ) => {
   const [read, setRead] = useState<Read<T> | null>(null);
   const [last, setLast] = useState<{ readonly retain: string; readonly value: T } | null>(null);
@@ -28,6 +36,8 @@ export const useMemoryRead = <T>(
       }));
 
       if (!current) return;
+
+      if (!result.ok && result.error.code === "UserAccessRequired") onAccessDenied?.();
       setRead({ key, result });
       setLast(result.ok ? { retain, value: result.value } : null);
     };
@@ -41,7 +51,7 @@ export const useMemoryRead = <T>(
 
       if (timer !== null) clearTimeout(timer);
     };
-  }, [key, load, delay, retain]);
+  }, [key, load, delay, retain, onAccessDenied]);
 
   const value: MemoryRead<T> =
     read !== null && read.key === key ? read.result : { kind: "loading" };
