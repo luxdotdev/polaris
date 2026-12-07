@@ -6,7 +6,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 |---|---|
 | `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX`, else PATH), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
 | `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. Its layer also provides `HarnessSignIn` (below). |
-| `AvailabilityRpcs.ts` | `harness.availability` (`refresh` probes again) and `harness.watchAvailability` (the current report, then each new one). |
+| `AvailabilityRpcs.ts` | `harness.availability` (`refresh` with user access can probe again) and `harness.watchAvailability` (the current report, then each new one). |
 
 ## Statuses
 
@@ -27,7 +27,7 @@ A status command only says whether credentials are on disk: `codex login status`
 
 - **Refused:** the Harness shows `needs-sign-in` (detail `SIGN_IN_REFUSED`) even while its status command says ready, and that Harness alone is probed again. A refusal of a Harness already refused probes nothing, and refusals probe one Harness at most once per `REFUSAL_PROBE_COOLDOWN` (30 s), checked against the clock when a refusal arrives, so no timer runs: a burst of failing workers costs one probe.
 - **A Turn completed:** the refusal is forgotten; if the Harness's own status command last said `needs-sign-in`, that Harness is probed once more. A Turn that completes while all is well probes nothing.
-- **`harness.availability` with `refresh: true`** (a Client's refresh once a sign-in terminal exits) forgets every refusal, then probes.
+- **`harness.availability` with `refresh: true`** (a Client's refresh once a sign-in terminal exits) is cache-only without user access. With user access it forgets refusals and joins the in-flight probe or starts a full probe at most once per minute. A full probe still publishes before the agy usage check completes.
 
 Polaris starts no process to recover: Claude Code reads its sign-in at each session's start, and Codex's shared app-server re-reads `auth.json` when a request gets a 401, so a `codex login` reaches it without restarting the Daemon or the app-server.
 

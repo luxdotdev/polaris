@@ -3,7 +3,7 @@ import { agyLimits, codexBarSnapshots } from "./decode.ts";
 import { agyOutput, codexOutput, EMAIL, EPOCH, ORG, RESET } from "./testing.ts";
 
 const codexBarLimits = (text: string, at: string) =>
-  codexBarSnapshots(text, at).flatMap((snapshot) => snapshot.limits);
+  codexBarSnapshots(text, at)?.accounts.flatMap((snapshot) => snapshot.limits) ?? [];
 
 const now = "2026-12-07T11:00:00.000Z";
 
@@ -30,7 +30,7 @@ test("agy emits the tightest bucket for each group and window, with no reset for
       resetsAt: null,
     },
   ]);
-  expect(agyLimits(JSON.stringify({ ...agyOutput, status: "FAILURE" }), now)).toEqual([]);
+  expect(agyLimits(JSON.stringify({ ...agyOutput, status: "FAILURE" }), now)).toBeNull();
 });
 
 test("CodexBar reports extra windows and providers without a Harness; skips placeholders, errors and epoch resets", () => {
@@ -63,7 +63,8 @@ test.each([
     secondary: { usedPercent: 18, windowMinutes: 10_080, resetsAt: RESET },
   };
 
-  const [snapshot] = codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now);
+  const [snapshot] =
+    codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now)?.accounts ?? [];
 
   expect(snapshot?.limits.map((limit) => limit.kind)).toContain("weekly");
   expect(snapshot?.noFiveHour).toEqual(
@@ -82,15 +83,43 @@ test.each([
   ["epoch reset", { usedPercent: 21, windowMinutes: 10_080, resetsAt: EPOCH }],
 ])("Claude Ultra with %s does not establish absence", (_label, secondary) => {
   const usage = { loginMethod: "ultra", primary: { usedPercent: 35 }, secondary };
-  const [snapshot] = codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now);
+
+  const [snapshot] =
+    codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now)?.accounts ?? [];
 
   expect(snapshot?.noFiveHour).toBeNull();
+});
+
+test("oversized agy and CodexBar inventories do not produce partial readings", () => {
+  const group = agyOutput.command.data.groups[0];
+  const groups = Array.from({ length: 33 }, (_, i) => ({ ...group, name: `group-${i}` }));
+  const oversizedAgy = { ...agyOutput, command: { data: { groups } } };
+  expect(
+    agyLimits(
+      JSON.stringify({ ...oversizedAgy, command: { data: { groups: groups.slice(0, 32) } } }),
+      now
+    )
+  ).toHaveLength(64);
+  expect(agyLimits(JSON.stringify(oversizedAgy), now) ?? []).toHaveLength(0);
+
+  const [base] = codexOutput();
+  const providers = Array.from({ length: 65 }, (_, i) => ({ ...base, provider: `provider-${i}` }));
+  expect(codexBarLimits(JSON.stringify(providers.slice(0, 64)), now)).toHaveLength(128);
+  expect(codexBarLimits(JSON.stringify(providers), now)).toHaveLength(0);
+
+  const extraRateWindows = Array.from({ length: 17 }, (_, i) => ({
+    id: `window-${i}`,
+    window: { usedPercent: 12, windowMinutes: 60 },
+  }));
+
+  const usage = { ...base?.usage, extraRateWindows };
+  expect(codexBarLimits(JSON.stringify([providers[0], { ...base, usage }]), now)).toHaveLength(0);
 });
 
 test("the account hash ignores identity case and whitespace but separates accounts and providers", () => {
   const read = (fixture: string) => codexBarLimits(fixture, now)[0]?.account;
   const first = read(JSON.stringify(codexOutput()));
-  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(first).toBe("3a6e034f4dcbcb5c125d50af0e28a317f2df2c241a7ae0a67cce34745ecf72a0");
   expect(
     read(JSON.stringify(codexOutput(` ${EMAIL.toUpperCase()} `, ` ${ORG.toUpperCase()} `)))
   ).toBe(first);

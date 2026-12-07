@@ -1,5 +1,5 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
-import { hostSettings } from "../settings/index.ts";
+import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
@@ -132,21 +132,17 @@ const bench = process.env.POLARIS_BENCH_HARNESS === "1";
  * The Usage index and the Plan Limit sink the drivers report to, loaded on
  * first use; `usage.watch` seeds Codex's last Plan Limits from its rollout logs.
  */
-const codexBarSetting = Effect.try(() => {
-  const { value } = hostSettings().get("usage.codexbar");
-
-  return value === false || value === true ? value : null;
-}).pipe(Effect.orElseSucceed(() => false));
+const usageSourceSettings = codexBarSettings();
 
 const benchLimitPath = process.env.POLARIS_BENCH_PLAN_LIMIT_PATH;
 
 const usageServices = lazyUsage(
   bench ? {} : { planLimitSeed: latestRolloutLimits() },
-  bench ? benchLimitSources(benchLimitPath) : { codexBarSetting }
+  bench ? benchLimitSources(benchLimitPath) : usageSourceSettings
 ).pipe(Layer.provide(UsageSessions.layer));
 
 function benchLimitSources(searchPath: string | undefined) {
-  return searchPath ? { searchPath, codexBarSetting } : undefined;
+  return searchPath ? { searchPath, ...usageSourceSettings } : undefined;
 }
 
 /** The relay sits under the Engine; the hosting it uses is built with the transport and bound below. */
@@ -468,6 +464,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "usage",
   "usage.plan-limit-sources",
   "usage.plan-limit-removals",
+  "usage.plan-limit-window-removals",
   "host.resources",
   "host.stats",
   "host-address",

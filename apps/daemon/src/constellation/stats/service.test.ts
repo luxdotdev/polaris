@@ -51,7 +51,7 @@ test("views reuse history, refresh Usage independently, enforce authority, and w
 
           return responses;
         }),
-      changes: Stream.empty,
+      changes: () => Stream.empty,
       planLimits: Effect.succeed([]),
     })
   );
@@ -194,7 +194,7 @@ test("a fresh Stats service after restart reconstructs the open owner stale inte
           query: () =>
             Effect.succeed(UsageReport.make({ buckets: [], indexedAt: null, indexing: false })),
           responses: () => Effect.succeed({ responses: [], indexedAt: null, indexing: false }),
-          changes: Stream.empty,
+          changes: () => Stream.empty,
           planLimits: Effect.succeed([]),
         })
       )

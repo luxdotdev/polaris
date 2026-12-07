@@ -20,7 +20,7 @@ export const accountIdentity = (provider: string, inner: Identity | null, outer:
     email === null && org === null
       ? null
       : createHash("sha256")
-          .update("polaris:plan-limit-account:v1\0")
+          .update("polaris.plan-account.v2\0")
           .update(JSON.stringify([provider, email, org]))
           .digest("hex");
 

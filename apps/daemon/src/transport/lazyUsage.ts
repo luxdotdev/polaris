@@ -1,8 +1,12 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
 import { Context, Effect, Layer, Scope, Stream } from "effect";
+import { paths } from "../paths.ts";
 import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
 import { UsageIndex } from "../usage/service.ts";
 import type { UsageSessions } from "../usage/sessions.ts";
+import { LimitSourceCache, type SourceInventory } from "../usage/sources/cache.ts";
 import { type LimitSourceOptions, startLimitSources } from "../usage/sources/index.ts";
 import type { UsageIndexOptions } from "../usage/UsageIndex.ts";
 import { cacheDaemonBuild } from "./lazy.ts";
@@ -27,21 +31,29 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
         Effect.gen(function* () {
           const module = yield* Effect.promise(() => import("../usage/UsageIndex.ts"));
 
+          const usageOptions =
+            external === undefined || sources === undefined
+              ? options
+              : {
+                  ...options,
+                  codexbarFound: Effect.succeed(external.codexbarFound),
+                  refreshLimitSources: external.refresh,
+                  codexBarSetting: sources.codexBarSetting,
+                };
+
           const built = yield* Layer.buildWithMemoMap(
-            module.UsageIndexLive({
-              ...options,
-              ...(external && {
-                codexbarFound: Effect.succeed(external.codexbarFound),
-                refreshLimitSources: external.refresh,
-              }),
-            }),
+            module.UsageIndexLive(usageOptions),
             memoMap,
             indexScope
           ).pipe(Effect.provide(context), Effect.orDie);
 
           loaded = Context.get(built, UsageIndex);
 
-          return { index: loaded, sink: Context.get(built, PlanLimitSink) };
+          return {
+            index: loaded,
+            sink: Context.get(built, PlanLimitSink),
+            cache: Context.get(built, LimitSourceCache),
+          };
         })
       );
 
@@ -50,8 +62,19 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
       const noFiveHour = (observation: PlanLimitObservation) =>
         Effect.flatMap(load, ({ sink }) => sink.noFiveHour(observation));
 
+      const reconcile = (inventory: SourceInventory) =>
+        Effect.suspend(() => {
+          if (loaded === null && !existsSync(options.dbPath ?? join(paths().root, "usage.sqlite")))
+            return Effect.void;
+
+          return Effect.flatMap(load, ({ cache }) => cache.reconcile(inventory));
+        });
+
       if (sources !== undefined) {
-        external = yield* Scope.provide(startLimitSources(sources, report, noFiveHour), scope);
+        external = yield* Scope.provide(
+          startLimitSources(sources, report, noFiveHour, reconcile),
+          scope
+        );
       }
 
       return Context.make(
@@ -60,7 +83,8 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
           refresh: (harnesses) => Effect.flatMap(load, ({ index }) => index.refresh(harnesses)),
           query: (query) => Effect.flatMap(load, ({ index }) => index.query(query)),
           responses: (query) => Effect.flatMap(load, ({ index }) => index.responses(query)),
-          changes: Stream.unwrap(Effect.map(load, ({ index }) => index.changes)),
+          changes: (refreshSources) =>
+            Stream.unwrap(Effect.map(load, ({ index }) => index.changes(refreshSources))),
           planLimits: Effect.suspend(() =>
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),

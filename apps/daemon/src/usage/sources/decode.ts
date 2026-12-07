@@ -8,6 +8,12 @@ import { Array as Arr, Option, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 import { accountIdentity, Identity } from "./identity.ts";
 
+export const MAX_CODEXBAR_ACCOUNTS = 64;
+
+const MAX_EXTRA_WINDOWS = 16;
+
+export const MAX_CODEXBAR_LIMITS = MAX_CODEXBAR_ACCOUNTS * (4 + MAX_EXTRA_WINDOWS);
+
 const nullable = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(Schema.NullOr(schema));
 
@@ -77,11 +83,13 @@ const agyBucket = (raw: Schema.Json, scope: string, account: string | null, obse
 };
 
 /** The most used bucket represents each group/window when the CLI reports more than one. */
-export const agyLimits = (text: string, observedAt: string): ReadonlyArray<PlanLimit> => {
+export const agyLimits = (text: string, observedAt: string): ReadonlyArray<PlanLimit> | null => {
   const decoded = decodeAgy(text);
 
-  if (Option.isNone(decoded)) return [];
+  if (Option.isNone(decoded)) return null;
   const { data } = decoded.value.command;
+
+  if (data.groups.length > 32) return null;
   const { account, label } = accountIdentity("antigravity", data.identity ?? null, data);
   const byKey = new Map<string, PlanLimit>();
 
@@ -168,6 +176,8 @@ const rateWindow = (
 };
 
 interface CodexBarSnapshot {
+  readonly provider: string;
+  readonly account: string | null;
   readonly limits: ReadonlyArray<PlanLimit>;
   readonly noFiveHour: PlanLimitObservation | null;
 }
@@ -187,11 +197,11 @@ const ultraWindow = (window: RateWindow) =>
   window.kind !== "five-hour" &&
   !(window.kind === "primary" && window.scope === null && window.windowMinutes === null);
 
-const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<CodexBarSnapshot> => {
-  const result = decodeProvider(raw);
-
-  if (Option.isNone(result)) return [];
-  const { provider, usage, error } = result.value;
+const codexBarProvider = (
+  row: typeof Provider.Type,
+  polledAt: string
+): ReadonlyArray<CodexBarSnapshot> => {
+  const { provider, usage, error } = row;
 
   if (usage == null || error != null) return [];
   const { account, label } = accountIdentity(provider, usage.identity ?? null, usage);
@@ -256,13 +266,31 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Cod
 
   const absent = ultraWeekly || (complete && hasSnapshot);
 
-  return [{ limits, noFiveHour: absent ? { provider, account, observedAt, source } : null }];
+  return [
+    {
+      provider,
+      account,
+      limits,
+      noFiveHour: absent ? { provider, account, observedAt, source } : null,
+    },
+  ];
 };
 
-export const codexBarSnapshots = (
-  text: string,
-  polledAt: string
-): ReadonlyArray<CodexBarSnapshot> =>
-  Option.getOrElse(decodeCodexBar(text), () => []).flatMap((raw) =>
-    codexBarProvider(raw, polledAt)
-  );
+export const codexBarSnapshots = (text: string, polledAt: string) => {
+  const decoded = decodeCodexBar(text);
+
+  if (Option.isNone(decoded) || decoded.value.length > MAX_CODEXBAR_ACCOUNTS) return null;
+  const providers = Arr.getSomes(decoded.value.map((raw) => decodeProvider(raw)));
+
+  if (providers.some(({ usage }) => (usage?.extraRateWindows?.length ?? 0) > MAX_EXTRA_WINDOWS))
+    return null;
+
+  return {
+    accounts: providers.flatMap((provider) => codexBarProvider(provider, polledAt)),
+    unavailable: new Set(
+      providers
+        .filter(({ usage, error }) => usage == null || error != null)
+        .map(({ provider }) => provider)
+    ),
+  };
+};
