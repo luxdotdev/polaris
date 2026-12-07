@@ -22,6 +22,13 @@ test("recall lists by default and cannot mix opening with search or exceed its b
   expect(() => recall({ limit: 21 }, inputDecodeOptions)).toThrow();
 });
 
+test("recall advertises its durable privacy side effect, not a read-only call", () => {
+  expect(memoryCatalog.recall.annotations).toMatchObject({
+    readOnlyHint: false,
+    openWorldHint: false,
+  });
+});
+
 test("remember accepts new lesson content or a revision-checked edit, not a scope change", () => {
   const edit = { ...content, id: "L-4", expectedRevision: 3 };
 

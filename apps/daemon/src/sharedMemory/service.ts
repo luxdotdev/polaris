@@ -30,7 +30,7 @@ export interface CreateLessonInput extends LessonContent {
   readonly requestId?: RequestId;
 }
 
-/** Exact snapshot to show in the Approval, and compare again when it returns. */
+/** Private snapshot for the owner Approval. Fence session-visible delivery of saved lesson text. */
 export type MemoryApprovalChange =
   | { readonly kind: "create"; readonly scope: "host"; readonly after: LessonContent }
   | { readonly kind: "revise"; readonly before: Lesson; readonly after: LessonContent }
@@ -39,6 +39,17 @@ export type MemoryApprovalChange =
 export type LessonMutation<A> =
   | { readonly kind: "applied"; readonly value: A }
   | { readonly kind: "approval-required"; readonly change: MemoryApprovalChange };
+
+export type MemoryMutationReceipt = Pick<Lesson, "id" | "revision">;
+
+/** The only lesson fields an agent mutation result can disclose. */
+export const memoryMutationReceipt = ({
+  id,
+  revision,
+}: MemoryMutationReceipt): MemoryMutationReceipt => ({
+  id,
+  revision,
+});
 
 type MemoryEffect<A> = Effect.Effect<A, SharedMemoryError>;
 
@@ -63,7 +74,7 @@ export class SharedMemory extends Context.Service<
       actor: MemoryActor,
       input: ForgetLessonInput
     ) => MemoryEffect<LessonMutation<ForgottenLesson>>;
-    /** Only from the Daemon's approval continuation, with fresh eligibility and the exact shown snapshot. */
+    /** Only after an authenticated owner decision on this exact snapshot and a fresh eligibility check. */
     readonly applyApproved: (
       actor: MemoryAgent,
       change: MemoryApprovalChange,

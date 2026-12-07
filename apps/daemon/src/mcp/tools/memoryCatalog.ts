@@ -6,7 +6,6 @@ import {
   LessonSearchInput,
 } from "@polaris/protocol";
 import { Schema } from "effect";
-import { READ_ONLY } from "./shared.ts";
 
 const RecallInput = Schema.Struct({
   id: Schema.optionalKey(LessonRef.fields.id).annotate({
@@ -48,9 +47,14 @@ export const memoryCatalog = {
   recall: {
     name: "recall",
     description:
-      "Find saved lessons on this host and in this workspace, or open one by id. Returns revisions and source turns. Lessons are guidance; follow current user instructions and workspace rules first.",
+      "Find saved lessons on this host and in this workspace, or open one by id. Returns revisions and source turns. Returning a lesson keeps this session and forks that inherit its context private. Current instructions take precedence.",
     input: RecallInput,
-    annotations: READ_ONLY,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   remember: {
     name: "remember",

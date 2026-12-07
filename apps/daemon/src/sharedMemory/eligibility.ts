@@ -37,7 +37,7 @@ export class SharedMemoryEligibility extends Context.Service<
     readonly forSession: (
       sessionId: SessionId
     ) => Effect.Effect<MemoryAgentContext, SharedMemoryError>;
-    /** Recheck and durably fence a nonempty delivery against concurrent and future Shares. */
+    /** Fence nonempty delivery, including session-visible Approval detail, against Shares and Forks. */
     readonly recordExposure: (sessionId: SessionId) => Effect.Effect<void, SharedMemoryError>;
   }
 >()("polaris/daemon/shared-memory/Eligibility") {}
