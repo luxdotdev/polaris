@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { agyLimits, codexBarSnapshots } from "./decode.ts";
-import { agyOutput, codexOutput, EMAIL, ORG, RESET } from "./testing.ts";
+import { agyOutput, codexOutput, EMAIL, EPOCH, ORG, RESET } from "./testing.ts";
 
 const codexBarLimits = (text: string, at: string) =>
   codexBarSnapshots(text, at).flatMap((snapshot) => snapshot.limits);
@@ -71,6 +71,20 @@ test.each([
       ? { provider: "claude", account: null, observedAt: now, source: "codexbar" }
       : null
   );
+});
+
+test.each([
+  ["no weekly reading", null],
+  [
+    "synthetic weekly reading",
+    { usedPercent: 0, windowMinutes: 10_080, isSyntheticPlaceholder: true },
+  ],
+  ["epoch reset", { usedPercent: 21, windowMinutes: 10_080, resetsAt: EPOCH }],
+])("Claude Ultra with %s does not establish absence", (_label, secondary) => {
+  const usage = { loginMethod: "ultra", primary: { usedPercent: 35 }, secondary };
+  const [snapshot] = codexBarSnapshots(JSON.stringify([{ provider: "claude", usage }]), now);
+
+  expect(snapshot?.noFiveHour).toBeNull();
 });
 
 test("the account hash ignores identity case and whitespace but separates accounts and providers", () => {

@@ -183,6 +183,10 @@ const noSessionWindow = (windows: ReadonlyArray<Schema.Json | undefined>) => {
   );
 };
 
+const ultraWindow = (window: RateWindow) =>
+  window.kind !== "five-hour" &&
+  !(window.kind === "primary" && window.scope === null && window.windowMinutes === null);
+
 const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<CodexBarSnapshot> => {
   const result = decodeProvider(raw);
 
@@ -208,12 +212,19 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Cod
     return id === null ? [] : rateWindow(parsed.value.window, id, id);
   });
 
-  const limits = [
+  const rates = [
     ...rateWindow(usage.primary, "primary", null),
     ...rateWindow(usage.secondary, "secondary", null),
     ...rateWindow(usage.tertiary, "tertiary", null),
     ...extra,
-  ].map((window) =>
+  ];
+
+  const ultraWeekly =
+    provider === "claude" &&
+    plan === "ultra" &&
+    rates.some((rate) => rate.windowMinutes === 10_080);
+
+  const limits = (ultraWeekly ? rates.filter(ultraWindow) : rates).map((window) =>
     PlanLimit.make({
       ...window,
       provider,
@@ -243,12 +254,9 @@ const codexBarProvider = (raw: Schema.Json, polledAt: string): ReadonlyArray<Cod
       )
     );
 
-  return [
-    {
-      limits,
-      noFiveHour: complete && hasSnapshot ? { provider, account, observedAt, source } : null,
-    },
-  ];
+  const absent = ultraWeekly || (complete && hasSnapshot);
+
+  return [{ limits, noFiveHour: absent ? { provider, account, observedAt, source } : null }];
 };
 
 export const codexBarSnapshots = (

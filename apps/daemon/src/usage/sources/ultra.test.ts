@@ -65,18 +65,37 @@ const seedHistory = Effect.fnUntraced(function* () {
   yield* sink.report(weekly(observed, 20));
 });
 
-const ultra = [
+interface Primary {
+  readonly usedPercent: number;
+  readonly windowMinutes?: number | null;
+  readonly resetsAt?: string;
+  readonly isSyntheticPlaceholder?: boolean;
+}
+
+const ultra = (loginMethod: string, primary: Primary) => [
   {
     provider: "claude",
     source: "oauth",
     usage: {
       identity: { accountEmail: EMAIL, providerID: "claude" },
-      loginMethod: "Claude Max 20x",
+      loginMethod,
       updatedAt: "2026-12-07T09:00:00Z",
-      primary: { usedPercent: 0, windowMinutes: 300, isSyntheticPlaceholder: true },
+      primary,
       secondary: { usedPercent: 21, windowMinutes: 10_080, resetsAt: reset },
     },
   },
+];
+
+const ultraPrimaries: ReadonlyArray<[string, string, Primary]> = [
+  [
+    "Claude Max 20x",
+    "synthetic primary",
+    { usedPercent: 0, windowMinutes: 300, isSyntheticPlaceholder: true },
+  ],
+  ["Claude Max 20x", "null duration", { usedPercent: 31, windowMinutes: null, resetsAt: reset }],
+  ["Claude Max 20x", "missing duration", { usedPercent: 31, resetsAt: reset }],
+  ["ultra", "null duration", { usedPercent: 31, windowMinutes: null, resetsAt: reset }],
+  ["ultra", "missing duration", { usedPercent: 31, resetsAt: reset }],
 ];
 
 const sessions = Layer.succeed(UsageSessions, {
@@ -85,8 +104,10 @@ const sessions = Layer.succeed(UsageSessions, {
   activity: Stream.empty,
 });
 
-const isUltra = (frame: UsageStreamItem) =>
-  UsageStreamItem.guards.PlanLimitChanged(frame) && frame.limit.plan === "ultra";
+const isUltraWeekly = (frame: UsageStreamItem) =>
+  UsageStreamItem.guards.PlanLimitChanged(frame) &&
+  frame.limit.plan === "ultra" &&
+  frame.limit.kind === "weekly";
 
 const maxReading = (updatedAt: string, usedPercent: number, windowMinutes: number | null) => [
   {
@@ -156,9 +177,9 @@ test.skipIf(process.platform === "win32")(
     )
 );
 
-test.skipIf(process.platform === "win32")(
-  "Ultra's synthetic primary removes only that account's stale window and history",
-  () =>
+test.skipIf(process.platform === "win32").each(ultraPrimaries)(
+  "%s with %s removes only that account's stale five-hour window and history",
+  (loginMethod, _description, primary) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -170,7 +191,7 @@ test.skipIf(process.platform === "win32")(
           fakeSource(
             root,
             "codexbar",
-            `process.stdout.write(${JSON.stringify(JSON.stringify(ultra))});`
+            `process.stdout.write(${JSON.stringify(JSON.stringify(ultra(loginMethod, primary)))});`
           );
           yield* Effect.gen(function* () {
             const sink = yield* PlanLimitSink;
@@ -179,7 +200,7 @@ test.skipIf(process.platform === "win32")(
           }).pipe(Effect.provide(cached));
 
           const frames = yield* Effect.flatMap(UsageIndex, (index) =>
-            index.changes.pipe(Stream.takeUntil(isUltra), Stream.runCollect)
+            index.changes.pipe(Stream.takeUntil(isUltraWeekly), Stream.runCollect)
           ).pipe(
             Effect.provide(
               lazyUsage(options, {
