@@ -86,14 +86,25 @@ export type CodexBarError =
 export interface CodexBarSetting {
   /** The switch waits on the first read; a failed read keeps it disabled. */
   readonly read: "pending" | "done" | "failed";
-  /** Null while unset: the switch reads on. */
+  /** What the Host last confirmed it stores; null while unset (the switch reads on). */
+  readonly confirmed: boolean | null;
+  /** What the switch shows: `confirmed`, or the user's flip while its write is in flight. */
   readonly value: boolean | null;
+  /** A write is in flight: the switch waits for it, so writes never overlap. */
+  readonly saving: boolean;
   readonly error: CodexBarError | null;
-  /** How many times the user flipped it: a read or write answer from before a flip is stale. */
+  /** How many times the user flipped it: a read asked before a flip is stale. */
   readonly flips: number;
 }
 
-export const PENDING: CodexBarSetting = { read: "pending", value: null, error: null, flips: 0 };
+export const PENDING: CodexBarSetting = {
+  read: "pending",
+  confirmed: null,
+  value: null,
+  saving: false,
+  error: null,
+  flips: 0,
+};
 
 /** A read's answer, unless the user flipped the switch since it was asked. */
 export const readSettled = (
@@ -101,27 +112,32 @@ export const readSettled = (
   askedAt: number,
   answer: { readonly ok: true; readonly value: boolean | null } | { readonly ok: false }
 ): CodexBarSetting => {
-  if (s.flips !== askedAt) return s;
+  if (s.flips !== askedAt || s.saving) return s;
 
   return answer.ok
-    ? { ...s, read: "done", value: answer.value, error: null }
+    ? { ...s, read: "done", confirmed: answer.value, value: answer.value, error: null }
     : { ...s, read: "failed", error: { kind: "read" } };
 };
 
-export const flipped = (s: CodexBarSetting, enabled: boolean): CodexBarSetting => ({
-  ...s,
-  value: enabled,
-  error: null,
-  flips: s.flips + 1,
-});
+/** Only a settled switch with no write in flight can flip. */
+export const canFlip = (s: CodexBarSetting): boolean => s.read === "done" && !s.saving;
 
-/** A refused write puts back the value before it, unless a newer flip replaced it. */
-export const writeRefused = (
+export const flipped = (s: CodexBarSetting, enabled: boolean): CodexBarSetting =>
+  canFlip(s) ? { ...s, value: enabled, saving: true, error: null, flips: s.flips + 1 } : s;
+
+/** A write's answer: the Host confirms the flip, or refuses it and the switch shows what it still stores. */
+export const writeSettled = (
   s: CodexBarSetting,
-  flipsAtWrite: number,
-  previous: boolean | null,
-  error: CodexBarError
-): CodexBarSetting => (s.flips === flipsAtWrite ? { ...s, value: previous, error } : s);
+  answer: { readonly ok: true } | { readonly ok: false; readonly message: string }
+): CodexBarSetting =>
+  answer.ok
+    ? { ...s, saving: false, confirmed: s.value }
+    : {
+        ...s,
+        saving: false,
+        value: s.confirmed,
+        error: { kind: "write", message: answer.message },
+      };
 
 /** One Host's "Read limits from CodexBar" switch. */
 export interface CodexBarSwitch {
@@ -132,7 +148,8 @@ export interface CodexBarSwitch {
 }
 
 /**
- * Only Hosts where CodexBar is found get the switch, disabled until its first read settles.
+ * Only Hosts where CodexBar is found get the switch, disabled until its first read settles
+ * and while a write is in flight.
  * Unset (null) reads on; only false reads off.
  */
 export const codexBarSwitches = (
@@ -147,7 +164,7 @@ export const codexBarSwitches = (
       {
         key: h.key,
         checked: codexBarEnabled(true, s.value),
-        disabled: s.read !== "done",
+        disabled: !canFlip(s),
         error: s.error,
       },
     ];

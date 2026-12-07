@@ -179,6 +179,38 @@ describe("Read limits from CodexBar", () => {
     );
   });
 
+  test("a second flip waits for the first write, and a refusal shows what the host still stores", async () => {
+    const pending: Array<() => void> = [];
+
+    bridge.answerOk("usage.codexbar", null);
+    bridge.answer(
+      "usage.setCodexbar",
+      () =>
+        new Promise((resolve) => {
+          pending.push(() =>
+            resolve({ ok: false, error: { code: "NotGranted", message: "only the user can" } })
+          );
+        })
+    );
+    await mount([usageHost("mac", "Mac Studio", true)]);
+
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+
+    expect(bridge.sent("usage.setCodexbar")).toEqual([{ hostKey: "mac", enabled: false }]);
+
+    await act(async () => {
+      for (const refuse of pending) refuse();
+    });
+
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+  });
+
   test("reads off only when the host's setting is false", async () => {
     bridge.answerOk("usage.codexbar", false);
     await mount([usageHost("mac", "Mac Studio", true)]);

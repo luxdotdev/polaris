@@ -8,7 +8,7 @@ import {
   PENDING,
   readSettled,
   scopeOf,
-  writeRefused,
+  writeSettled,
 } from "./byHost.ts";
 import { type Limit, limitRows } from "./planLimits.ts";
 import { type Bucket, pricedEstimate, usageSummary } from "./usage.ts";
@@ -139,16 +139,22 @@ describe("the CodexBar switch", () => {
     expect(one(readSettled(off, 0, { ok: true, value: null }))?.checked).toBe(false);
   });
 
-  test("a refused write puts back the value before it, unless a newer flip replaced it", () => {
+  test("waits, disabled, while a write is in flight, and ignores a flip meanwhile", () => {
     const off = flipped(read(null), false);
-    const refused = writeRefused(off, off.flips, null, { kind: "write", message: "denied" });
 
-    expect(one(refused)).toMatchObject({ checked: true, error: { kind: "write" } });
+    expect(one(off)).toMatchObject({ checked: false, disabled: true });
+    expect(flipped(off, true)).toBe(off);
+  });
 
-    const onAgain = flipped(off, true);
+  test("a refused write shows what the Host last confirmed, not the flip before it", () => {
+    const confirmedOff = writeSettled(flipped(read(null), false), { ok: true });
+    const refusedOn = writeSettled(flipped(confirmedOff, true), { ok: false, message: "denied" });
 
-    expect(
-      one(writeRefused(onAgain, off.flips, null, { kind: "write", message: "x" }))
-    ).toMatchObject({ checked: true, error: null });
+    expect(one(confirmedOff)).toMatchObject({ checked: false, disabled: false });
+    expect(one(refusedOn)).toMatchObject({
+      checked: false,
+      disabled: false,
+      error: { kind: "write", message: "denied" },
+    });
   });
 });

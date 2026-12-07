@@ -18,10 +18,11 @@ import {
   type CodexBarSetting,
   type CodexBarSwitch,
   codexBarSwitches,
+  canFlip,
   flipped,
   PENDING,
   readSettled,
-  writeRefused,
+  writeSettled,
   type HostUsage,
   scopeOf,
   type UsageScope,
@@ -67,11 +68,12 @@ const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =
 
 /**
  * Each Host's stored `usage.codexbar`, read only where CodexBar is found and written only on a
- * flip. A read or refused write from before the user's latest flip never overrides it.
+ * flip, one write at a time. A refused write shows what the Host last confirmed.
  */
 const useCodexBarSettings = (found: string) => {
   const [settings, setSettings] = useState<PerHost<CodexBarSetting>>({});
   const flips = useRef<Record<string, number>>({});
+  const writing = useRef(new Set<string>());
 
   useEffect(() => {
     let live = true;
@@ -103,21 +105,20 @@ const useCodexBarSettings = (found: string) => {
   const set = (hostKey: string, enabled: boolean) => {
     const before = settings[hostKey] ?? PENDING;
 
-    if (before.read !== "done") return;
-    const flipsAtWrite = before.flips + 1;
-
-    flips.current[hostKey] = flipsAtWrite;
+    if (!canFlip(before) || writing.current.has(hostKey)) return;
+    writing.current.add(hostKey);
+    flips.current[hostKey] = before.flips + 1;
     setSettings((s) => ({ ...s, [hostKey]: flipped(s[hostKey] ?? PENDING, enabled) }));
     void polaris()
       .request("usage.setCodexbar", { hostKey, enabled })
       .then((result) => {
-        if (result.ok) return;
-        const error = { kind: "write", message: result.error.message } as const;
+        writing.current.delete(hostKey);
 
-        setSettings((s) => ({
-          ...s,
-          [hostKey]: writeRefused(s[hostKey] ?? PENDING, flipsAtWrite, before.value, error),
-        }));
+        const answer = result.ok
+          ? ({ ok: true } as const)
+          : ({ ok: false, message: result.error.message } as const);
+
+        setSettings((s) => ({ ...s, [hostKey]: writeSettled(s[hostKey] ?? PENDING, answer) }));
       });
   };
 

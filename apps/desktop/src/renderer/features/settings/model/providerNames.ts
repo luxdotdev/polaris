@@ -1,6 +1,7 @@
+// Portions adapted from steipete/CodexBar@fb5adb1 (MIT)
 /**
- * Display names for the provider ids CodexBar reports (its provider descriptors at
- * steipete/CodexBar@fb5adb1), keyed without case or separators so `z-ai`, `zai` and `Z_AI` agree.
+ * Display names for the provider ids CodexBar reports (its provider descriptors), keyed without
+ * case or separators so `z-ai`, `zai` and `Z_AI` agree.
  */
 const NAMES = new Map<string, string>([
   ["abacus", "Abacus AI"],
