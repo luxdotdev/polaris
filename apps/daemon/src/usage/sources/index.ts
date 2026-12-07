@@ -15,6 +15,37 @@ const EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+const LOCALE_KEYS = new Set([
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "LC_NUMERIC",
+  "LC_TIME",
+  "LC_COLLATE",
+  "LC_MONETARY",
+]);
+
+const LOCALE_VALUE =
+  /^(?:C|POSIX|[a-z]{2,3}(?:[_-](?:[A-Z]{2}|[0-9]{3}))?)(?:\.[A-Za-z0-9-]{1,16})?(?:@[A-Za-z0-9]{1,16})?$/;
+
+const sourceEnv = (source: Env) => {
+  const env = repositoryEnv(source, {
+    XDG_CONFIG_HOME: source.XDG_CONFIG_HOME,
+    XDG_DATA_HOME: source.XDG_DATA_HOME,
+    XDG_CACHE_HOME: source.XDG_CACHE_HOME,
+    XDG_STATE_HOME: source.XDG_STATE_HOME,
+  });
+
+  for (const [key, value] of Object.entries(env)) {
+    if (key === "LANG" || key === "LANGUAGE" || key.startsWith("LC_")) {
+      if (!LOCALE_KEYS.has(key) || !LOCALE_VALUE.test(value)) delete env[key];
+    }
+  }
+
+  return env;
+};
+
 export interface LimitSourceOptions {
   readonly codexBarSetting: Effect.Effect<boolean | null | undefined>;
   readonly subscribeCodexBarOff?: (off: () => void) => () => void;
@@ -92,12 +123,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
 
     const text = yield* usageCommand(binary, {
       ...options,
-      env: repositoryEnv(env, {
-        XDG_CONFIG_HOME: env.XDG_CONFIG_HOME,
-        XDG_DATA_HOME: env.XDG_DATA_HOME,
-        XDG_CACHE_HOME: env.XDG_CACHE_HOME,
-        XDG_STATE_HOME: env.XDG_STATE_HOME,
-      }),
+      env: sourceEnv(env),
     });
 
     if (text === null) return null;

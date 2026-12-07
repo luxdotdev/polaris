@@ -1,7 +1,7 @@
 /** Handlers for `harness.availability` and `harness.watchAvailability`. */
 import { HarnessAvailabilityQuery, WatchHarnessAvailability } from "@polaris/protocol";
-import { Effect, Option } from "effect";
-import { RpcGroup } from "effect/rpc";
+import { Effect, Option, Stream } from "effect";
+import { type Rpc, RpcGroup } from "effect/rpc";
 import { holdsUserAccess } from "../../userAccess/connection.ts";
 import { Availability, HarnessSignIn } from "./Availability.ts";
 
@@ -16,16 +16,20 @@ export const AvailabilityRpcsLive = AvailabilityRpcs.toLayer(
     const availability = yield* Availability;
     const signIn = yield* Effect.serviceOption(HarnessSignIn);
 
-    return {
-      // A Client refreshes after a sign-in terminal exits, so it also forgets refused sign-ins.
-      "harness.availability": ({ refresh }, { client }) => {
-        if (!refresh) return availability.get(false);
-
+    const read = (client: Rpc.ServerClient, refresh: boolean) =>
+      Effect.suspend(() => {
         if (!holdsUserAccess(client.annotations)) return availability.get("cache-only");
 
+        if (!refresh) return availability.get(false);
+
+        // A Client refreshes after a sign-in terminal exits, so it also forgets refused sign-ins.
         return Option.isSome(signIn) ? signIn.value.recheck : availability.get(true);
-      },
-      "harness.watchAvailability": () => availability.changes,
+      });
+
+    return {
+      "harness.availability": ({ refresh }, { client }) => read(client, refresh),
+      "harness.watchAvailability": (_input, { client }) =>
+        Stream.unwrap(Effect.as(read(client, false), availability.changes)),
     };
   })
 );

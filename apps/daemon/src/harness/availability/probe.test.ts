@@ -651,6 +651,26 @@ describe("sign-in kind", () => {
     expect(claudeSignInKind({ loggedIn: true, authMethod: "claude.ai" })).toBeNull();
   });
 
+  test.each([
+    ["claude", { loggedIn: true, subscriptionType: "sample@example.test" }],
+    ["claude", { loggedIn: true, apiProvider: "synthetic-provider-token" }],
+    ["codex", "Logged in using Demo Team"],
+  ] as const)(
+    "%s reports readiness without an unclassified sign-in label",
+    async (kind, output) => {
+      const host = fakeHost();
+      writeFileSync(join(host.home, ".claude.json"), "{}");
+      mkdirSync(join(host.home, ".codex"));
+      bunFake(
+        host.bin,
+        kind,
+        `console.log(process.argv[2] === "--version" ? ${JSON.stringify(entry(kind).testedVersion)} : ${JSON.stringify(kind === "claude" ? JSON.stringify(output) : output)});`
+      );
+
+      expect(await probe(kind, host.env)).toMatchObject({ status: "ready", signInKind: null });
+    }
+  );
+
   test("Codex: how `codex login status` says it's signed in, never the key", () => {
     expect(codexSignInKind("Logged in using ChatGPT\n")).toBe("ChatGPT");
     expect(codexSignInKind("Logged in using an API key - sk-proj-***abcd\n")).toBe("API key");

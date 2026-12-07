@@ -1,5 +1,5 @@
 /**
- * Harness availability on this Host, cached: probed on the first ask, again on a refresh or
+ * Harness availability on this Host, cached: probed on the first authorized ask, again on a refresh or
  * an ask after `STALE_AFTER`. No timers, so an idle Daemon stays idle.
  * Antigravity CLI's usage check finishes after the first report. A Turn refused for its
  * sign-in marks that Harness signed out until sign-in works again (ENG-1153).
@@ -20,7 +20,6 @@ import {
   Fiber,
   Layer,
   Match,
-  Predicate,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -42,13 +41,30 @@ export type AvailabilityRefresh = boolean | "when-stale" | "cache-only";
 
 const PROBE_INTERVAL_NS = Duration.toNanosUnsafe(STALE_AFTER);
 
-const empty = new HostHarnesses({ checkedAt: new Date(0).toISOString(), harnesses: [] });
+const unknownReport = new HostHarnesses({
+  checkedAt: new Date(0).toISOString(),
+  harnesses: HARNESS_CATALOGUE.map(
+    (entry) =>
+      new HarnessAvailability({
+        harness: entry.kind,
+        status: "unknown",
+        version: null,
+        minVersion: entry.minVersion,
+        olderThanTested: null,
+        signInKind: null,
+        connectedProviders: null,
+        detail: null,
+        signInArgv: null,
+        permissionModes: keptModes(driverCapabilities(entry.kind)),
+      })
+  ),
+});
 
 export class Availability extends Context.Service<
   Availability,
   {
     readonly get: (refresh: AvailabilityRefresh) => Effect.Effect<HostHarnesses>;
-    /** The current report (probing if there is none yet), then each new one. */
+    /** The cached report, then each new one; never starts a probe. */
     readonly changes: Stream.Stream<HostHarnesses>;
   }
 >()("polaris/daemon/harness/Availability") {
@@ -119,7 +135,7 @@ const signedOut = (entry: HarnessAvailability) =>
         version: entry.version,
         minVersion: entry.minVersion,
         olderThanTested: entry.olderThanTested,
-        signInKind: entry.signInKind,
+        signInKind: null,
         connectedProviders: entry.connectedProviders ?? null,
         detail: SIGN_IN_REFUSED,
         signInArgv: entry.signInArgv,
@@ -232,8 +248,8 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
       return yield* Deferred.await(waitForAgy ? inFlight.done : inFlight.first);
     const cached = SubscriptionRef.getUnsafe(latest);
 
-    if (cached !== null && startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
-      return cached;
+    if (startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
+      return cached ?? unknownReport;
     const first = Deferred.makeUnsafe<HostHarnesses>();
     const done = Deferred.makeUnsafe<HostHarnesses>();
 
@@ -287,7 +303,7 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     return Effect.flatMap(isStale(report), (stale) => (stale ? probe : Effect.succeed(report)));
   });
 
-  const cached = Effect.sync(() => SubscriptionRef.getUnsafe(latest) ?? empty);
+  const cached = Effect.sync(() => SubscriptionRef.getUnsafe(latest) ?? unknownReport);
 
   const availability = Availability.of({
     get: (refresh) =>
@@ -297,9 +313,7 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         Match.when(true, () => fullProbe),
         Match.orElse(() => current)
       ),
-    changes: Stream.unwrap(
-      Effect.as(current, SubscriptionRef.changes(latest).pipe(Stream.filter(Predicate.isNotNull)))
-    ),
+    changes: SubscriptionRef.changes(latest).pipe(Stream.map((report) => report ?? unknownReport)),
   });
 
   const signIn = HarnessSignIn.of({
