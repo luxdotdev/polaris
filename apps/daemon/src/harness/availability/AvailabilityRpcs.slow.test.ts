@@ -366,6 +366,35 @@ describe("harness.availability", () => {
     expect(statuses(refreshed).codex).toBe("ready");
   });
 
+  test("Client requests within the batch interval cannot trigger the sign-in recovery probe", async () => {
+    const host = fakeHost();
+    host.signIn();
+
+    await run(
+      host.env,
+      Effect.gen(function* () {
+        yield* ask();
+        yield* (yield* HarnessSignIn).signInRefused("codex");
+        expect(yield* Effect.promise(() => host.probes())).toBe(2);
+
+        const read = yield* ask();
+        const watch = yield* userWatch.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+        const denied = yield* force(false);
+
+        for (const report of [read, watch, denied]) {
+          expect(report.harnesses.find((h) => h.harness === "codex")).toMatchObject({
+            status: "needs-sign-in",
+            detail: SIGN_IN_REFUSED,
+          });
+        }
+
+        const refreshed = yield* force();
+        expect(statuses(refreshed).codex).toBe("ready");
+        expect(yield* Effect.promise(() => host.probes())).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+  });
+
   test("a burst of refusals probes once; another within the cooldown probes nothing (ENG-1153)", async () => {
     const host = fakeHost();
     host.signIn();
