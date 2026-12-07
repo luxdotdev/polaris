@@ -8,7 +8,17 @@ const signalProcess = (pid: number, signal: NodeJS.Signals): void => {
   }
 };
 
-const liveTable = { children: processChildren, status: processStatus, signal: signalProcess };
+interface TreeTable {
+  readonly children: typeof processChildren;
+  readonly status: typeof processStatus;
+  readonly signal: (pid: number, signal: NodeJS.Signals, started?: string) => void;
+}
+
+const liveTable: TreeTable = {
+  children: processChildren,
+  status: processStatus,
+  signal: signalProcess,
+};
 
 /** Retains identities through reparenting and checks them again before signalling. */
 export class DedicatedProcessTree {
@@ -74,7 +84,7 @@ export class DedicatedProcessTree {
       const status = this.table.status(pid);
 
       if (status?.started !== started || status.dead || status.group === skipGroup) continue;
-      this.table.signal(pid, signal);
+      this.table.signal(pid, signal, started);
     }
   }
 

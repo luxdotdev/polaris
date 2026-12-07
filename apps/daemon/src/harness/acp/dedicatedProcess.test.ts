@@ -77,7 +77,7 @@ test("Windows gates the launch on job assignment and retires the job after a cra
       return () => {
         for (const member of job) live.delete(member);
 
-        return Promise.resolve();
+        return Promise.resolve(true);
       };
     }
   );

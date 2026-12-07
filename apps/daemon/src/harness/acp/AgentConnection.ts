@@ -51,7 +51,7 @@ export interface AgentConnection {
   /** Closes the ACP session if supported. The process is owned by its scope. */
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
   /** Waits for the child and the descendants captured during teardown to exit. */
-  readonly awaitExit: Effect.Effect<void>;
+  readonly awaitExit: Effect.Effect<void, HarnessError>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
@@ -155,15 +155,21 @@ export const spawnAgent = (
 
     type Process = ReturnType<typeof spawnAgentProcess>;
 
-    let retirement: Promise<void> | undefined;
+    let retirement: Promise<boolean | void> | undefined;
+    const unconfirmed = `${options.harness} tool process exit could not be confirmed`;
 
     const retire = (agent: Process) => (retirement ??= agent.retire?.());
 
     const awaitExit = (agent: Process) =>
       Effect.promise(async () => {
         await agent.child.exited;
-        await retire(agent);
-      });
+
+        return await retire(agent);
+      }).pipe(
+        Effect.flatMap((confirmed) =>
+          confirmed === false ? Effect.fail(fail(unconfirmed)) : Effect.void
+        )
+      );
 
     const stop = (agent: Process) =>
       Effect.sync(() => {
@@ -281,11 +287,14 @@ export const spawnAgent = (
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
 
-      if (options.dedicated) await retire(agent);
+      const confirmed = await retire(agent);
 
-      const reason = stopping
-        ? null
-        : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
+      const reason =
+        confirmed === false
+          ? unconfirmed
+          : stopping
+            ? null
+            : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
 
       for (const deferred of pending.values())
         Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));

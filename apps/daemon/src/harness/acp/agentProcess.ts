@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { isEmbeddedPath } from "../../platform/detect.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { ownProcessGroup } from "../../platform/processes.ts";
-import { containProcess } from "../../platform/windowsNative.ts";
+import { containProcessUntilEmpty } from "../../platform/windowsNative.ts";
 import { harnessEnv } from "../environment.ts";
 import { trackDarwinAgent } from "./darwinAgent.ts";
 import { newOwner, OWNER_ENV } from "./darwinOwnership.ts";
@@ -15,15 +15,15 @@ type WindowsChild = Pick<AgentChild, "pid" | "exited" | "send" | "kill">;
 
 interface AgentProcess {
   readonly child: AgentChild;
-  readonly retire?: () => Promise<void>;
+  readonly retire?: () => Promise<boolean | void>;
   readonly tree?: DedicatedProcessTree;
   readonly capture?: () => void;
   readonly watchTurn?: () => () => void;
 }
 
 /** No Harness code runs until the waiting supervisor is in its no-breakaway Job Object. */
-export const startWindowsAgent = (child: WindowsChild, contain = containProcess) => {
-  let closeJob: (() => Promise<void>) | undefined;
+export const startWindowsAgent = (child: WindowsChild, contain = containProcessUntilEmpty) => {
+  let closeJob: (() => Promise<boolean>) | undefined;
 
   try {
     closeJob = contain(child.pid);

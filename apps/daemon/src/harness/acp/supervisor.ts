@@ -8,8 +8,13 @@ export const STOP_AGENT = "polaris-acp-stop";
 
 const decodeControl = Schema.decodeUnknownOption(Schema.Literals([START_AGENT, STOP_AGENT]));
 
+const START_TIMEOUT_MS = 5_000;
+
 /** Inherit the ACP pipes unchanged. The parent never sends protocol frames over IPC. */
-export const runAcpSupervisor = async (argv: ReadonlyArray<string>): Promise<number> => {
+export const runAcpSupervisor = async (
+  argv: ReadonlyArray<string>,
+  startTimeout = START_TIMEOUT_MS
+): Promise<number> => {
   if (process.send === undefined) return 1;
   const stopped = new AbortController();
   const start = Promise.withResolvers<boolean>();
@@ -31,9 +36,17 @@ export const runAcpSupervisor = async (argv: ReadonlyArray<string>): Promise<num
 
   if (process.platform === "linux") process.once("SIGTERM", onDisconnect);
   process.on("message", onMessage);
+  const deadline = setTimeout(() => start.resolve(false), startTimeout);
+
+  if (process.connected === false) onDisconnect();
 
   try {
-    if (!(await start.promise) || stopped.signal.aborted) return 0;
+    const permitted = await start.promise;
+    clearTimeout(deadline);
+
+    if (stopped.signal.aborted) return 0;
+
+    if (!permitted) throw new Error("Timed out waiting to start the dedicated ACP agent");
 
     const adopt =
       process.platform === "linux" ? (await import("./subreaper.ts")).becomeSubreaper() : undefined;
