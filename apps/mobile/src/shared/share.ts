@@ -16,6 +16,7 @@ import {
   InviteId,
   NotFound,
   NotGranted,
+  PRIVATE_SHARE_REFUSAL,
   SessionId,
   ShareRefused,
   Unsupported,
@@ -123,6 +124,7 @@ const REFUSED = {
   "issuer-unreachable": (host: string) =>
     `${host} couldn't reach your Polaris account's server. Try again.`,
   ended: () => "This share has ended.",
+  "private-context": () => PRIVATE_SHARE_REFUSAL,
 } satisfies Record<ShareRefused["reason"], (host: string) => string>;
 
 /** What the sheet says when the Host refuses `shares.create` (null: it never answered). */

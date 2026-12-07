@@ -205,6 +205,8 @@ export interface OpenOptions {
   readonly serviceTier?: "default" | "priority" | null;
   /** Resume an existing Harness-native session; null starts a fresh one. */
   readonly resumeCursor: string | null;
+  /** Private, untrusted Markdown (at most 4,000 characters), supplied only for a fresh non-Fork after fencing. */
+  readonly sharedMemoryBrief?: string;
   /** The committed Turn that needs this connection when reopening a saved cursor. */
   readonly delivery?: TurnDelivery | undefined;
   /** A read-only session (the Reviewer): no network and no writes, where the Harness can enforce them. */

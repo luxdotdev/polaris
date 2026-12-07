@@ -174,6 +174,10 @@ test.each([
     new ShareRefused({ reason: "issuer-unreachable" }),
     "Mac Studio couldn't reach your Polaris account's server. Try again.",
   ],
+  [
+    new ShareRefused({ reason: "private-context" }),
+    "This share would expose private session context.",
+  ],
   [new NotFound({ what: "session", id: "s-1" }), "This session is no longer on Mac Studio."],
   [
     new Error("RpcClientError: Expected string, got undefined"),

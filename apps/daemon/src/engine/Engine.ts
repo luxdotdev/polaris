@@ -256,6 +256,7 @@ const make = Effect.gen(function* () {
             turnId: turn.id,
             prompt,
             attachments: turn.attachments,
+            fresh: turn.index === 0,
           })
         )
         .pipe(

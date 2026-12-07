@@ -3,7 +3,7 @@
  * the Constellation it belongs to, as its Lead, a Worker or its Navigator, so a Constellation's
  * Share covers Workers added after it was made.
  */
-import type { SessionId, Turn, TurnId } from "@polaris/protocol";
+import { type SessionId, ShareRefused, type Turn, type TurnId } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import type { ReadModel } from "../store/model.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -43,6 +43,19 @@ export const targetsOf = (model: Effect.Effect<ReadModel>, readTurn: ReadTurn): 
     ),
 });
 
+const sharePublication = (
+  model: Effect.Effect<ReadModel>,
+  privacy: Pick<EventStore["Service"]["memoryPrivacy"], "serialize" | "allowsTarget">
+): NonNullable<ShareTargets["publication"]> => ({
+  serialize: privacy.serialize,
+  check: (target) =>
+    Effect.flatMap(model, (current) =>
+      privacy.allowsTarget(current, target)
+        ? Effect.void
+        : Effect.fail(new ShareRefused({ reason: "private-context" }))
+    ),
+});
+
 /** Binds the Shares and the Engine to each other once the event store is up. */
 export const ShareTargetsLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -51,11 +64,13 @@ export const ShareTargetsLive = Layer.effectDiscard(
     const book = yield* ShareBook;
 
     book.bind(shares.every);
+    store.memoryPrivacy.bindShares(shares.every);
 
-    shares.bindTargets(
-      targetsOf(store.model, (sessionId, turnId) =>
+    shares.bindTargets({
+      ...targetsOf(store.model, (sessionId, turnId) =>
         Effect.orElseSucceed(store.readTurn({ sessionId, turnId }), () => null)
-      )
-    );
+      ),
+      publication: sharePublication(store.model, store.memoryPrivacy),
+    });
   })
 );

@@ -63,7 +63,8 @@ import { requestCompat } from "./compat.ts";
 import { daybreakSession, type DaybreakTurnStart, turnFailure } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
-import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { startupInstructions } from "../sharedMemoryBrief.ts";
 import {
   besideUserServers,
   insideProfile,
@@ -226,7 +227,7 @@ export const openSession = (
 
     const servers = yield* codexToolServers(config, options);
 
-    common.developerInstructions = polarisInstructions(options);
+    common.developerInstructions = startupInstructions(options);
 
     if (
       Object.keys({ ...options.environment, ...traceEnv }).length > 0 &&

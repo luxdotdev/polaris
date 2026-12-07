@@ -46,7 +46,8 @@ import {
   Stream,
 } from "effect";
 import { paths } from "../../paths.ts";
-import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { startupInstructions } from "../sharedMemoryBrief.ts";
 import {
   type HarnessDriver,
   HarnessError,
@@ -352,8 +353,7 @@ const openSession = Effect.fnUntraced(function* (
     permissionMode: toClaudePermissionMode(options.permissionMode),
     // Only makes `bypassPermissions` selectable later (full-access); it does not enable it.
     allowDangerouslySkipPermissions: true,
-    // Registered even in full-access, so prompts still work after a later mode change; the
-    // SDK's CLAUDE_SDK_CAN_USE_TOOL_SHADOWED warning is expected. See this driver's README.
+    // Registered in full-access for later mode changes; the SDK's shadowed warning is expected.
     canUseTool,
     includePartialMessages: true,
     ...suggestions.option(),
@@ -363,7 +363,7 @@ const openSession = Effect.fnUntraced(function* (
     forwardSubagentText: true,
     // Claude Code's own title for the session (title.ts); a reviewer's options replace it.
     hooks: titleHooks(emit),
-    systemPrompt: { type: "preset", preset: "claude_code", append: polarisInstructions(options) },
+    systemPrompt: { type: "preset", preset: "claude_code", append: startupInstructions(options) },
     settingSources: ["user", "project", "local"],
     additionalDirectories: [join(driver.stagingDir ?? paths().staging, options.sessionId)],
     env: harnessEnv({

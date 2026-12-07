@@ -75,6 +75,7 @@ export const sessionWith =
       readonly constellation?: NonNullable<OpenOptions["constellation"]>;
       readonly constellations?: NonNullable<OpenOptions["constellations"]>;
       readonly environment?: NonNullable<OpenOptions["environment"]>;
+      readonly sharedMemoryBrief?: string;
     } = {}
   ): Promise<{
     result: A;
