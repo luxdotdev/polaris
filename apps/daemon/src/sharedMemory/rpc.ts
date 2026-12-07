@@ -1,0 +1,86 @@
+import {
+  SHARED_MEMORY_ENABLED_KEY,
+  SharedMemoryError,
+  SharedMemoryRpcs,
+  type SharedMemoryView,
+} from "@polaris/protocol";
+import { Effect } from "effect";
+import type { Rpc } from "effect/rpc";
+import { hostSettings, hostSettingsPath } from "../settings/index.ts";
+import { hasMemoryOwnerAuthority } from "./ownerApproval.ts";
+import { type LessonMutation, SharedMemory } from "./service.ts";
+
+const owner = { kind: "user" } as const;
+
+const forOwner =
+  (path: () => string) =>
+  <A>({ client }: { client: Rpc.ServerClient }, run: () => Effect.Effect<A, SharedMemoryError>) =>
+    Effect.suspend(() => {
+      if (!hasMemoryOwnerAuthority(client.annotations))
+        return Effect.fail(
+          new SharedMemoryError({
+            reason: "ineligible",
+            message: "Only a Desktop App with user access can manage shared memory.",
+            fix: "Open Settings from a Desktop App enrolled on this host.",
+          })
+        );
+
+      if (hostSettings(path()).get(SHARED_MEMORY_ENABLED_KEY).value !== true)
+        return Effect.fail(
+          new SharedMemoryError({
+            reason: "disabled",
+            message: "Shared memory is off on this host.",
+            fix: "Turn on shared memory in Settings.",
+          })
+        );
+
+      return run();
+    }).pipe(
+      // The transport logs defects with their causes. Never let a storage defect carry lesson text there.
+      Effect.catchDefect(() =>
+        Effect.fail(
+          new SharedMemoryError({
+            reason: "storage",
+            message: "Shared memory could not complete this request.",
+            fix: "Try again from Settings.",
+          })
+        )
+      )
+    );
+
+const reader = (workspaceId: SharedMemoryView["workspaceId"]) => ({
+  ...owner,
+  view: { workspaceId },
+});
+
+const applied = <A>(result: LessonMutation<A>) =>
+  result.kind === "applied"
+    ? Effect.succeed(result.value)
+    : Effect.fail(
+        new SharedMemoryError({
+          reason: "protected",
+          message: "This lesson could not be changed.",
+          fix: "Reload the lesson before trying again.",
+        })
+      );
+
+export const sharedMemoryRpcHandlersAt = (path: () => string) => {
+  const authorize = forOwner(path);
+
+  return SharedMemoryRpcs.toLayer(
+    Effect.map(SharedMemory, (memory) => ({
+      "memory.search": ({ workspaceId, ...input }, request) =>
+        authorize(request, () => memory.search(reader(workspaceId), input)),
+      "memory.read": ({ workspaceId, id }, request) =>
+        authorize(request, () => memory.read(reader(workspaceId), { id })),
+      "memory.preview": ({ workspaceId }, request) =>
+        authorize(request, () => memory.brief(reader(workspaceId))),
+      "memory.revise": (input, request) =>
+        authorize(request, () => memory.revise(owner, input).pipe(Effect.flatMap(applied))),
+      "memory.forget": (input, request) =>
+        authorize(request, () => memory.forget(owner, input).pipe(Effect.flatMap(applied))),
+    }))
+  );
+};
+
+export const SharedMemoryRpcHandlers = sharedMemoryRpcHandlersAt(hostSettingsPath);
