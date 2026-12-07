@@ -223,6 +223,7 @@ describe("matching a session by provider", () => {
 
     expect(low([codex], fx)?.limit.provider).toBe("codex");
     expect(low([codex], { ...fx, providers: ["grok"] })).toBeNull();
+    expect(low([codex], { ...fx, providers: [] })).toBeNull();
   });
 
   test("OpenCode on anthropic warns about Claude's windows, never another provider's", () => {
@@ -251,15 +252,39 @@ describe("matching a session by provider", () => {
 });
 
 describe("a 5-hour window the plan doesn't have", () => {
-  test("a five-hour reading older than its account's latest never warns (Claude Ultra)", () => {
-    const later = "2026-12-07T09:30:00.000Z";
-    const weekly = limit({ kind: "weekly", plan: "ultra", usedPercent: 50, observedAt: later });
-    const staleFiveHour = limit({ plan: "max", usedPercent: 97 });
+  const ultraWeekly = limit({ kind: "weekly", plan: "ultra", usedPercent: 50 });
 
-    expect(low([weekly, staleFiveHour])).toBeNull();
-    expect(low([limit({ usedPercent: 97, observedAt: later }), weekly])?.limit.kind).toBe(
-      "five-hour"
-    );
+  test.each([
+    ["older", "2026-12-07T08:00:00.000Z"],
+    ["equal-age", "2026-12-07T09:00:00.000Z"],
+    ["newer", "2026-12-07T09:30:00.000Z"],
+  ])("Claude Ultra never warns about a %s 5-hour reading", (_, observedAt) => {
+    const fiveHour = limit({ plan: null, usedPercent: 97, observedAt });
+
+    expect(low([ultraWeekly, fiveHour])).toBeNull();
+  });
+
+  test("a newer 5-hour placeholder naming Ultra never warns", () => {
+    const placeholder = limit({
+      plan: "ultra",
+      usedPercent: 97,
+      observedAt: "2026-12-07T09:30:00.000Z",
+    });
+
+    expect(low([ultraWeekly, placeholder])).toBeNull();
+  });
+
+  test("a weekly-only update never hides a real 5-hour window on a plan that has one", () => {
+    const later = "2026-12-07T09:30:00.000Z";
+    const weekly = limit({ kind: "weekly", plan: "max", usedPercent: 50, observedAt: later });
+
+    expect(low([weekly, limit({ usedPercent: 97 })])?.limit.kind).toBe("five-hour");
+  });
+
+  test("only Claude's account is Ultra: another provider's 5-hour still warns", () => {
+    const codex = limit({ provider: "codex", harness: "codex", plan: "ultra", usedPercent: 97 });
+
+    expect(low([codex], { harness: "codex", model: "gpt-6.2-sol" })?.left).toBe(3);
   });
 });
 

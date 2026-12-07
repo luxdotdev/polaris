@@ -124,20 +124,33 @@ const expired = (limit: Limit, now: number) =>
 
 const accountOf = (limit: Limit) => JSON.stringify([limit.provider, limit.account]);
 
+/** Plans with no 5-hour window, by provider (Claude Ultra, formerly Max 20x). */
+const NO_FIVE_HOUR = new Map([["claude", new Set(["ultra"])]]);
+
 /**
- * A 5-hour reading older than its account's latest one: that later reading came without a 5-hour
- * window, so the plan no longer has one (Claude Ultra).
+ * The plan an account's latest reading names decides whether it has a 5-hour window at all, so a
+ * placeholder of any age never warns and a weekly-only update never hides a real one.
  */
-const staleFiveHour = (limits: ReadonlyArray<Limit>) => {
-  const latest = new Map<string, number>();
+const lacksWindow = (limits: ReadonlyArray<Limit>) => {
+  const latest = new Map<string, Limit>();
 
   for (const l of limits) {
-    const at = Date.parse(l.observedAt);
-    latest.set(accountOf(l), Math.max(at, latest.get(accountOf(l)) ?? at));
+    const seen = latest.get(accountOf(l));
+
+    if (
+      l.plan !== null &&
+      (seen === undefined || Date.parse(l.observedAt) >= Date.parse(seen.observedAt))
+    )
+      latest.set(accountOf(l), l);
   }
 
-  return (l: Limit) =>
-    l.kind === "five-hour" && Date.parse(l.observedAt) < (latest.get(accountOf(l)) ?? 0);
+  return (l: Limit) => {
+    const plan = latest.get(accountOf(l))?.plan ?? null;
+
+    return (
+      l.kind === "five-hour" && plan !== null && (NO_FIVE_HOUR.get(l.provider)?.has(plan) ?? false)
+    );
+  };
 };
 
 type View = Omit<UsageLowInput, "dismissed">;
@@ -149,12 +162,12 @@ const drawsOn = (l: Limit, view: View) =>
 
 /** The windows this session draws on, read now. */
 const candidates = (view: View): ReadonlyArray<Limit> => {
-  const stale = staleFiveHour(view.limits);
+  const absent = lacksWindow(view.limits);
 
   return view.limits.filter(
     (l) =>
       drawsOn(l, view) &&
-      !stale(l) &&
+      !absent(l) &&
       !expired(l, view.now) &&
       (l.scope === null || scopeCovers(l.scope, view.model))
   );
@@ -217,8 +230,9 @@ export const dismissUsage = (
 /** What a close's life reads: the Host's Plan Limits and the time, never the session. */
 export type HostReadings = Pick<UsageLowInput, "limits" | "hostKey" | "now">;
 
-/** This Host's reading of the closed window shows it reset or no longer low. */
+/** With no known reset: this Host's reading of the closed window shows it reset or no longer low. */
 const recovered = (d: UsageDismissal, view: HostReadings) =>
+  d.resetsAt === null &&
   d.hostKey === view.hostKey &&
   view.limits.some(
     (l) => planLimitKey(l) === d.window && (expired(l, view.now) || low(l, d.key) === null)

@@ -65,6 +65,10 @@ const useClock = (active: (now: number) => boolean): number => {
   return now;
 };
 
+/** The clock usage low reads: it runs only while some window `view` matches is low and unreset. */
+export const useUsageClock = (view: Omit<View, "now">): number =>
+  useClock((at) => usageMayRunLow({ ...view, now: at }));
+
 export const useUsageLow = (hostKey: string, session: SessionData) => {
   const connectedProviders = useConnectedProviders(hostKey, session.harness);
   const limits = usePlanLimits(hostKey);
@@ -82,7 +86,7 @@ export const useUsageLow = (hostKey: string, session: SessionData) => {
     }),
   };
 
-  const now = useClock((at) => usageMayRunLow({ ...scope, now: at }));
+  const now = useUsageClock(scope);
 
   useEffect(() => {
     pruneUsageCloses({ limits, hostKey, now });

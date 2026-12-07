@@ -8,10 +8,11 @@ const SINGLE = new Set(["claude", "codex", "antigravity", "cursor", "copilot"]);
 
 /**
  * OpenCode provider ids (opencode.ai/docs/providers) to CodexBar's. `opencode` (Zen) is paid from
- * credits, not a windowed plan, so it maps to none; `openai` assumes the ChatGPT sign-in.
+ * credits, so it maps to none; `anthropic` and `openai` assume a subscription (the row names it).
  */
 const OPENCODE = new Map([
   ["anthropic", "claude"],
+  ["claude-agent", "claude"],
   ["openai", "codex"],
   ["opencode-go", "opencode"],
 ]);
@@ -30,13 +31,16 @@ const prefixOf = (model: string | null) => {
   return model === null || slash <= 0 ? null : model.slice(0, slash);
 };
 
+/** The one connected provider, or the Model's prefix among several; none when that can't decide. */
 const fx = (input: SessionProviderInput): ReadonlyArray<string> | null => {
   const connected = input.connectedProviders ?? [];
 
   if (connected.length === 0) return null;
-  const source = prefixOf(input.model);
 
-  return source !== null && connected.includes(source) ? [source] : connected;
+  if (connected.length === 1) return connected;
+  const prefix = prefixOf(input.model);
+
+  return prefix !== null && connected.includes(prefix) ? [prefix] : [];
 };
 
 const opencode = (model: string | null): ReadonlyArray<string> | null => {

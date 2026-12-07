@@ -62,3 +62,18 @@ describe("a closed usage notice across sessions", () => {
     expect(visit(claude)?.left).toBe(5);
   });
 });
+
+describe("a close with a known reset", () => {
+  test("lasts until that reset, even when a reading above the threshold comes in between", () => {
+    const resetsAt = "2026-12-07T12:00:00.000Z";
+    const at = (usedPercent: number) => ({ ...claude, limits: [limit({ usedPercent, resetsAt })] });
+    const shown = visit(at(95));
+
+    if (shown === null) throw new Error("expected the weekly window low");
+    closeUsage(shown, "studio");
+    visit(at(85));
+
+    expect(visit(at(95))).toBeNull();
+    expect(visit({ ...at(95), now: Date.parse(resetsAt) - 1 })).toBeNull();
+  });
+});
