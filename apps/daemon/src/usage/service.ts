@@ -10,6 +10,13 @@ import { Context, type Effect, type Stream } from "effect";
 import type { UsageHarness } from "./indexer.ts";
 import type { UsageResponseQuery, UsageResponses } from "./responses.ts";
 
+/** No account id on a running Harness proves which account an account-keyed reading belongs to. */
+export const isActiveHarnessLimit = (harness: HarnessKind, limit: PlanLimit) =>
+  limit.source === "harness" &&
+  limit.account === null &&
+  limit.provider === harness &&
+  limit.harness === harness;
+
 export interface UsageQuery {
   readonly from: string;
   readonly to: string;

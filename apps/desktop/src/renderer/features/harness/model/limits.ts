@@ -3,7 +3,7 @@
  * each window has left and when it resets, and how fresh the numbers are. Near
  * a limit the words change, never the colour.
  */
-import { type HarnessKind, type PlanLimit, planLimitKey } from "@polaris/protocol";
+import type { HarnessKind, PlanLimit } from "@polaris/protocol";
 import { Match } from "effect";
 import type { Plain } from "../../../../shared/api.ts";
 import { forecast, shortForecast } from "./forecast.ts";
@@ -32,9 +32,18 @@ const rank = (limit: LimitData) => {
   return (at === -1 ? ORDER.length : at) * 2 + (limit.scope === null ? 0 : 1);
 };
 
-/** One Harness's windows, whole-plan first, five-hour before weekly. */
-export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) =>
-  limits.filter((l) => l.harness === harness).toSorted((a, b) => rank(a) - rank(b));
+/**
+ * One Harness's windows, whole-plan first, five-hour before weekly: its own login's readings,
+ * or CodexBar's for one account when the Harness reported none.
+ */
+export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) => {
+  const mine = limits.filter((l) => l.harness === harness);
+  const own = mine.filter((l) => l.source === "harness");
+  const newest = mine.toSorted((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const shown = own.length > 0 ? own : mine.filter((l) => l.account === newest?.account);
+
+  return shown.toSorted((a, b) => rank(a) - rank(b));
+};
 
 /** "3m", "40m", "2h", "3d". */
 export const shortDuration = (ms: number): string => {
@@ -143,11 +152,4 @@ export const limitHint = (
   const fresh = freshness(limits, now, running);
 
   return [...lines, fresh].filter((p) => p !== null).join(" · ");
-};
-
-/** Replaces the window with the same provider, account, kind and scope. */
-export const upsertLimit = (limits: ReadonlyArray<LimitData>, next: LimitData) => {
-  const key = planLimitKey(next);
-
-  return [...limits.filter((limit) => planLimitKey(limit) !== key), next];
 };

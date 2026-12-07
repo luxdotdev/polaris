@@ -17,11 +17,14 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
       "usage.watch": (_query, { client }) => {
         const capabilities = Context.getOrUndefined(client.annotations, ClientCapabilities) ?? [];
 
-        if (capabilities.includes("usage.plan-limit-sources")) return index.changes;
-
         return index.changes.pipe(
           Stream.filter((item) => {
+            if (UsageStreamItem.guards.PlanLimitRemoved(item))
+              return capabilities.includes("usage.plan-limit-removals");
+
             if (!UsageStreamItem.guards.PlanLimitChanged(item)) return true;
+
+            if (capabilities.includes("usage.plan-limit-sources")) return true;
             const { account, harness, provider } = item.limit;
 
             return account === null && harness === provider;

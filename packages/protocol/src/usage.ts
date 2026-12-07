@@ -206,9 +206,32 @@ export const UsageStreamItem = Schema.TaggedUnion({
   },
   /** A Plan Limit's latest value. On subscribe, the Daemon first sends every one it knows. */
   PlanLimitChanged: { limit: PlanLimit },
+  /** The provider no longer reports a five-hour window for this account. */
+  PlanLimitRemoved: {
+    provider: Schema.String,
+    account: Schema.NullOr(Schema.String),
+    kind: Schema.Literal("five-hour"),
+  },
 });
 
 export type UsageStreamItem = typeof UsageStreamItem.Type;
+
+export type PlanLimitChange = Exclude<UsageStreamItem, { readonly _tag: "UsageChanged" }>;
+
+export const applyPlanLimitChange = (limits: ReadonlyArray<PlanLimit>, change: PlanLimitChange) => {
+  if (UsageStreamItem.guards.PlanLimitChanged(change)) {
+    const key = planLimitKey(change.limit);
+
+    return [...limits.filter((limit) => planLimitKey(limit) !== key), change.limit];
+  }
+
+  return limits.filter(
+    (limit) =>
+      limit.provider !== change.provider ||
+      limit.account !== change.account ||
+      limit.kind !== change.kind
+  );
+};
 
 /** `a` + `b`, kind by kind. */
 export const addTokens = (a: TokenCounts, b: TokenCounts): TokenCounts =>

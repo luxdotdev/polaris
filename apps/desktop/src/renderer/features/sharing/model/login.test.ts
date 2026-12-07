@@ -36,6 +36,24 @@ describe("what a Contributor's turns run on", () => {
     );
   });
 
+  test("a CodexBar row for another account never stands in for the Harness login", () => {
+    const team = { ...limit("claude", "team"), source: "codexbar" as const, account: "hash-b" };
+    const personal = harnessLogin([team, limit("claude", "max")], "claude");
+
+    expect(loginWarning("contributor", personal, "claude")).toContain(
+      "personal Claude login (Max)"
+    );
+    expect(loginWarning("contributor", harnessLogin([team], "claude"), "claude")).toContain(
+      "can't tell which Claude login"
+    );
+  });
+
+  test("Claude's Ultra plan is a personal login", () => {
+    expect(
+      loginWarning("contributor", harnessLogin([limit("claude", "ultra")], "claude"), "claude")
+    ).toContain("personal Claude login (Ultra)");
+  });
+
   test("a Commenter share needs no warning", () => {
     expect(
       loginWarning("commenter", harnessLogin([limit("claude", "pro")], "claude"), "claude")

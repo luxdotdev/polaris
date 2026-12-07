@@ -51,3 +51,13 @@ test("a capacity block resets at the latest reached window of its own Harness, w
     "capacity-blocked until 2026-10-13T00:00:00.000Z"
   );
 });
+
+test("capacity waits do not use an unverified login", () => {
+  const reached = limit("reached", "2026-10-11T14:00:00.000Z");
+
+  for (const row of [
+    PlanLimit.make({ ...reached, source: "codexbar" }),
+    PlanLimit.make({ ...reached, account: "unverified-account" }),
+  ])
+    expect(capacityResetsAt("codex", [row], "2026-10-11T12:00:00.000Z")).toBeNull();
+});

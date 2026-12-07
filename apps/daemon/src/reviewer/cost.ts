@@ -10,6 +10,7 @@ import {
   ReviewCost,
   type SessionId,
 } from "@polaris/protocol";
+import { isActiveHarnessLimit } from "../usage/service.ts";
 import { Effect, Option } from "effect";
 import { UsageIndex } from "../usage/index.ts";
 import type { UsageHarness } from "../usage/indexer.ts";
@@ -58,7 +59,9 @@ export const planLimitNote = (
   harness: HarnessKind,
   limits: ReadonlyArray<PlanLimit>
 ): string | null => {
-  const tight = limits.filter((limit) => limit.harness === harness && limit.status !== "ok");
+  const tight = limits.filter(
+    (limit) => isActiveHarnessLimit(harness, limit) && limit.status !== "ok"
+  );
 
   if (tight.length === 0) return null;
   const reached = tight.some((limit) => limit.status === "reached");

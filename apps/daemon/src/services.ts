@@ -226,11 +226,18 @@ export class HarnessRegistry extends Context.Service<
  * each to every watcher, and the last value of each window survives restarts.
  * Implemented by `usage/`.
  */
+export type PlanLimitObservation = Pick<
+  PlanLimit,
+  "provider" | "account" | "source" | "observedAt"
+>;
+
 export class PlanLimitSink extends Context.Service<
   PlanLimitSink,
   {
-    /** The latest value of one Plan Limit window, keyed by (`harness`, `kind`, `scope`). */
+    /** The latest value of one Plan Limit window, keyed by (`provider`, `account`, `kind`, `scope`). */
     readonly report: (limit: PlanLimit) => Effect.Effect<void>;
+    /** An authoritative snapshot showed no five-hour window for this account. */
+    readonly noFiveHour: (reading: PlanLimitObservation) => Effect.Effect<void>;
   }
 >()("polaris/daemon/PlanLimitSink") {}
 

@@ -304,6 +304,8 @@ export const Capability = Schema.Literals([
   "usage",
   /** Plan Limits carry provider, account and source; the Harness can be null (ADR 0128). */
   "usage.plan-limit-sources",
+  /** `usage.watch` can remove a previously reported Plan Limit. */
+  "usage.plan-limit-removals",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.

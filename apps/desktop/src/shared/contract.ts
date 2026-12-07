@@ -429,6 +429,9 @@ export const RequestInputs = {
     harness: Schema.NullOr(HarnessKind),
     sessionId: Schema.NullOr(SessionId),
   }),
+  /** The Host's `usage.codexbar` setting: null until the user sets it (capability `usage.plan-limit-sources`). */
+  "usage.codexbar": onHost({}),
+  "usage.setCodexbar": onHost({ enabled: Schema.Boolean }),
   "terminal.open": onHost({
     cwd: Schema.String,
     cols: Schema.Int,
