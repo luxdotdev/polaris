@@ -129,7 +129,7 @@ const summarize = Effect.fn("Constellation.summarizeLead")(function* (
   if (Predicate.isTagged(commit, "Committed")) {
     const turn = startedTurn(commit.envelopes.map((e) => e.event));
 
-    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
+    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
   }
 
   yield* waitForBoundary(request.from);
@@ -241,7 +241,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
           yield* effects.retire(changed.event.from);
         const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-        if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
+        if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
       }
     })
   );

@@ -86,6 +86,7 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
         navigator === undefined ||
         route === null ||
         graph.graph.navigatorSessionId !== navigatorId ||
+        graph.graph.leadSessionId !== record.graph.leadSessionId ||
         graph.graph.revision !== record.graph.revision ||
         watchPending(graph, current.sessions).key !== pending.key
       )
@@ -148,7 +149,7 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
 
   if (turn === undefined)
     yield* effects.steer(navigatorId, watchPrompt(record, { ...said, steered: true }));
-  else yield* effects.runTurn(turn, turn.prompt);
+  else yield* effects.runTurn(turn, turn.prompt, "new-turn");
 
   const watchedEvent = committed.find((e) => Predicate.isTagged(e, "NavigatorWatched"));
 

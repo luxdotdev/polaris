@@ -8,25 +8,33 @@ import {
   ConstellationSettings,
   DomainEvent,
   MessageTarget,
+  PersonId,
   PlanOperation,
   SessionId,
   SetConstellationStateAction,
+  Share,
+  ShareId,
+  SharePerson,
+  ShareTarget,
+  SHARE_ROLE_GRANTS,
   TurnItem,
   TurnTrigger,
   WorkerPlacement,
   Workspace,
   watchTriggered,
 } from "@polaris/protocol";
-import { Clock, Effect, Predicate } from "effect";
+import { Clock, Effect, Exit, Predicate } from "effect";
 import { TestClock } from "effect/testing";
-import { A, AT, C, CID, B, WS, report, task } from "../../engine/constellation.testing.ts";
+import { A, AT, C, CID, B, HOST, WS, report, task } from "../../engine/constellation.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { GraphDecision } from "../decision.ts";
 import { navigatorLeadId } from "../navigator/index.ts";
 import { Constellations } from "../service.ts";
+import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { journalContext } from "./journal.ts";
+import { deliverWatch } from "./watchTurn.ts";
 import { finish, send, session, setup, signal, wait, world, WORKER } from "./testing.ts";
 
 const NAV = SessionId.make("navigator");
@@ -452,6 +460,9 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
   await w.run(
     Effect.gen(function* () {
       const delivery = yield* caughtUp(w);
+      const { memoryPrivacy } = yield* EventStore;
+      memoryPrivacy.bindShares(Effect.succeed([]));
+      yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(LEAD));
       const graphs = yield* Constellations;
       yield* graphs.command(
         { kind: "session", sessionId: LEAD },
@@ -493,6 +504,7 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
       // Blocking: no debounce.
       yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
       const turn = watchTurns(w)[1]!;
+      expect(memoryPrivacy.exposed(NAV)).toBe(false);
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
       expect(turn.prompt).toContain("Build · a question for the user");
       expect(turn.prompt).toContain(
@@ -532,3 +544,70 @@ test("a Lead digest Turn carries the ConstellationDigest trigger", async () => {
     })
   );
 });
+
+const directNavigatorShare = new Share({
+  id: ShareId.make("nav-share"),
+  target: ShareTarget.cases.Session.make({ sessionId: NAV }),
+  issuer: "https://example.com",
+  person: new SharePerson({
+    id: PersonId.make("nav-guest"),
+    login: "guest",
+    name: "Guest",
+    avatarUrl: null,
+    commitEmail: null,
+  }),
+  role: "commenter",
+  grant: SHARE_ROLE_GRANTS.commenter,
+  createdAt: AT,
+  expiresAt: "2099-01-01T00:00:00.000Z",
+  revokedAt: null,
+});
+
+test.each([
+  { route: "turn", shared: false },
+  { route: "steer", shared: false },
+  { route: "turn", shared: true },
+  { route: "steer", shared: true },
+])(
+  "a private Lead reply via $route fences or refuses a Navigator (shared: $shared)",
+  async ({ route, shared }) => {
+    const w = world();
+    const reply = "A private Lead reply";
+    await w.run(
+      Effect.gen(function* () {
+        yield* navigated;
+        const store = yield* EventStore;
+        const { memoryPrivacy } = store;
+        memoryPrivacy.bindShares(Effect.succeed(shared ? [directNavigatorShare] : []));
+        yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(LEAD));
+
+        if (route === "steer") {
+          yield* send(NAV, "Working already");
+          yield* signal(NAV, { type: "harness.opened" });
+        }
+
+        const ended = yield* leadEnds(reply);
+
+        const outcome = yield* Effect.exit(
+          deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST))
+        );
+
+        const delivered = route === "steer" ? w.steers[0] : watchTurns(w)[0]?.prompt;
+
+        if (shared) {
+          expect(Exit.isFailure(outcome)).toBe(true);
+          expect(delivered).toBeUndefined();
+          expect((yield* record).watch?.watched.has(ended)).toBe(false);
+        } else {
+          expect(delivered).toContain(reply);
+          expect((yield* record).watch?.watched.has(ended)).toBe(true);
+          expect(memoryPrivacy.allowsTarget(yield* store.model, directNavigatorShare.target)).toBe(
+            false
+          );
+        }
+
+        expect(memoryPrivacy.exposed(NAV)).toBe(!shared);
+      })
+    );
+  }
+);

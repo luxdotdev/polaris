@@ -153,7 +153,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return "skipped";
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-  if (turn !== undefined) yield* effects.runTurn(turn, input.text);
+  if (turn !== undefined) yield* effects.runTurn(turn, input.text, "new-turn");
 
   return "delivered";
 });
@@ -287,7 +287,7 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (id: Constella
   const turn = startedTurn(events);
 
   if (turn !== undefined) {
-    yield* effects.runTurn(turn, turn.prompt);
+    yield* effects.runTurn(turn, turn.prompt, "new-turn");
 
     return true;
   }
@@ -410,7 +410,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   if (Predicate.isTagged(result, "Committed")) {
     const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
+    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
   }
 });
 

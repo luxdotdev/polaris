@@ -217,6 +217,8 @@ export const RefreshStatement = Rpc.make("account.refreshStatement", {
 
 // ── The owner's RPCs ────────────────────────────────────────────────────────
 
+export const PRIVATE_SHARE_REFUSAL = "This share would expose private session context.";
+
 /** Why a Share could not be created or renewed. */
 export class ShareRefused extends Schema.TaggedError<ShareRefused>()("ShareRefused", {
   /**
@@ -224,6 +226,7 @@ export class ShareRefused extends Schema.TaggedError<ShareRefused>()("ShareRefus
    * only through its Constellation. `navigated`: the target is a Lead with a Navigator
    * attached, shared only through it. `invite`: the issuer does not know the Invite or the
    * capability. `issuer-unreachable`. `ended`: a revoked Share is not renewed.
+   * `private-context`: a covered Agent Session has received private context.
    */
   reason: Schema.Literals([
     "expiry",
@@ -232,8 +235,13 @@ export class ShareRefused extends Schema.TaggedError<ShareRefused>()("ShareRefus
     "invite",
     "issuer-unreachable",
     "ended",
+    "private-context",
   ]),
-}) {}
+}) {
+  override get message(): string {
+    return this.reason === "private-context" ? PRIVATE_SHARE_REFUSAL : super.message;
+  }
+}
 
 /**
  * Records a Share for the Invite the owner's Client made on the Account Server at `issuer`.

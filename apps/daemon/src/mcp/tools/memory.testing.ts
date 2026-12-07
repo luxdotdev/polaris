@@ -93,6 +93,7 @@ export const memoryFixture = (
     ownerChecks: Number.POSITIVE_INFINITY,
     pausePrivacy: Effect.void,
     pauseWrite: Effect.void,
+    pauseCommit: Effect.void,
   };
 
   const ask = (
@@ -135,23 +136,26 @@ export const memoryFixture = (
           );
     });
 
-  const privacy = Layer.succeed(MemorySessionPrivacy)({
-    serialize: (effect) => effect,
-    isPrivate: () =>
-      Effect.suspend(() => {
-        const pause = controls.pausePrivacy;
-        controls.pausePrivacy = Effect.void;
+  const privacy = Layer.effect(
+    MemorySessionPrivacy,
+    Effect.map(EventStore, ({ memoryPrivacy }) => ({
+      serialize: realStore ? memoryPrivacy.serialize : (effect) => effect,
+      isPrivate: () =>
+        Effect.suspend(() => {
+          const pause = controls.pausePrivacy;
+          controls.pausePrivacy = Effect.void;
 
-        return pause.pipe(Effect.map(() => controls.private));
-      }),
-    recordExposure: () =>
-      Effect.suspend(() => {
-        if (!controls.private || !controls.fence) return failure("ineligible");
-        controls.exposures++;
+          return pause.pipe(Effect.map(() => controls.private));
+        }),
+      recordExposure: () =>
+        Effect.suspend(() => {
+          if (!controls.private || !controls.fence) return failure("ineligible");
+          controls.exposures++;
 
-        return Effect.void;
-      }),
-  });
+          return Effect.void;
+        }),
+    }))
+  );
 
   const layers = Layer.mergeAll(
     engine(join(root, "state.sqlite")),
@@ -310,11 +314,15 @@ export const memoryFixture = (
     const waitAtWrite =
       (guard: MemoryWriteGuard): MemoryWriteGuard =>
       (write) =>
-        guard((verify) => {
-          const pause = controls.pauseWrite;
+        Effect.suspend(() => {
+          const pauseWrite = controls.pauseWrite;
+          const pauseCommit = controls.pauseCommit;
           controls.pauseWrite = Effect.void;
+          controls.pauseCommit = Effect.void;
 
-          return pause.pipe(Effect.andThen(write(verify)));
+          return pauseWrite.pipe(
+            Effect.andThen(guard((verify) => pauseCommit.pipe(Effect.andThen(write(verify)))))
+          );
         });
 
     const real = Layer.effect(

@@ -33,6 +33,7 @@ import {
   type TurnDelivery,
   type TurnInput,
 } from "../HarnessDriver.ts";
+import { sharedMemoryContext } from "../sharedMemoryBrief.ts";
 import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
@@ -606,7 +607,10 @@ export const openSession = (
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
       });
 
-    let preamblePending = true;
+    let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
+    const memory = harness.kind === "fx" ? sharedMemoryContext(options) : undefined;
+
+    if (memory !== undefined) preamble.push({ type: "text", text: memory });
 
     const runPrompt = (
       input: TurnInput,
@@ -617,9 +621,8 @@ export const openSession = (
         if (!ready || shuttingDown)
           return endTurn(input.turnId, { status: "interrupted", error: null });
 
-        const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
-
-        preamblePending = false;
+        const context = preamble;
+        preamble = [];
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
         return agent.conn

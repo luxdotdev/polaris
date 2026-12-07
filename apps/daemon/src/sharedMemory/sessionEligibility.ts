@@ -143,10 +143,8 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
 
       return SharedMemoryEligibility.of({
         forSession: (sessionId) => admission(sessionId).pipe(Effect.map(({ context }) => context)),
-        forMutation: (expected, since, verifyCaller) => (write) => {
-          const moved = ineligible();
-
-          return privacy.serialize(
+        forMutation: (expected, since, verifyCaller) => (write) =>
+          privacy.serialize(
             Effect.gen(function* () {
               const { model, context } = yield* admission(expected.sessionId);
 
@@ -163,15 +161,13 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
 
               if (boundaries.length !== 0) return yield* ineligible();
 
+              // EventStore also holds this privacy lock from decision through publication.
               return yield* write(() => {
                 if (!isEnabled()) throw disabled();
-
-                if (!store.isCurrentModel(model)) throw moved;
                 verifyCaller(model);
               });
-            }).pipe(Effect.retry({ times: 2, while: (error) => error === moved }))
-          );
-        },
+            })
+          ),
         recordExposure: (sessionId) =>
           privacy.serialize(
             admission(sessionId).pipe(Effect.andThen(privacy.recordExposure(sessionId)))
@@ -180,4 +176,16 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
     })
   );
 
-export const sharedMemoryEligibilityLayer = sharedMemoryEligibilityLayerAt(hostSettingsPath);
+const liveSessionPrivacy = Layer.effect(
+  MemorySessionPrivacy,
+  Effect.map(EventStore, ({ memoryPrivacy }) => ({
+    serialize: memoryPrivacy.serialize,
+    isPrivate: (sessionId: SessionId) =>
+      Effect.map(memoryPrivacy.isShared(sessionId), (shared) => !shared),
+    recordExposure: memoryPrivacy.recordExposure,
+  }))
+);
+
+export const liveSharedMemoryEligibility = sharedMemoryEligibilityLayerAt(hostSettingsPath).pipe(
+  Layer.provide(liveSessionPrivacy)
+);

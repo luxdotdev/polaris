@@ -82,6 +82,7 @@ import { releaseMemory, releaseWhenQuiet } from "../memory/index.ts";
 import { userPath } from "../service/userPath.ts";
 import { takeHandoff } from "../service/upgrade.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { liveSharedMemoryEligibility } from "../sharedMemory/sessionEligibility.ts";
 import { TerminalRpcsLive } from "../terminal/TerminalRpcs.ts";
 import { TerminalsDaemonLive } from "../terminal/Terminals.ts";
 import { UsageRpcsLive } from "../usage/UsageRpcs.ts";
@@ -238,6 +239,7 @@ export const engineServices = Layer.mergeAll(
   Layer.provideMerge(CommitIdentitiesLive),
   // A queued Turn's Extension is checked against the Pairings as it would start (ENG-941).
   Layer.provideMerge(PairingBook.layer),
+  Layer.provideMerge(liveSharedMemoryEligibility),
   Layer.provideMerge(lazySharedMemory),
   Layer.provideMerge(EventStore.layerLive)
 );

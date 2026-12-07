@@ -479,7 +479,9 @@ for (const revocation of ["stop", "binding", "opt-out", "owner", "stop-and-conti
         const protectedWrite = revocation === "owner" || revocation === "stop-and-continue";
         const args = protectedWrite ? host : { ...host, scope: "workspace" };
 
-        if (!protectedWrite) f.controls.pauseWrite = pause;
+        if (revocation === "binding" || revocation === "opt-out") f.controls.pauseCommit = pause;
+
+        if (revocation === "stop") f.controls.pauseWrite = pause;
 
         const call = yield* Effect.promise(() =>
           client.callTool({ name: "remember", arguments: args })
@@ -487,7 +489,9 @@ for (const revocation of ["stop", "binding", "opt-out", "owner", "stop-and-conti
 
         if (protectedWrite) {
           const approval = yield* pendingRequest;
-          f.controls.pauseWrite = pause;
+
+          if (revocation === "owner") f.controls.pauseCommit = pause;
+          else f.controls.pauseWrite = pause;
           yield* f.ask(approval.id, "owner");
         }
 

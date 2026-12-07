@@ -54,6 +54,7 @@ import type { ServiceError } from "../services.ts";
 import { StartupGraphIndex, startupSessions } from "./startupSessions.ts";
 import { type EphemeralItem, type InFlight, LiveHub, LiveItem } from "./hub.ts";
 import { MigrationsLayer } from "./migrations.ts";
+import { memoryPrivacyStore, type MemoryPrivacyBoundary } from "./memoryPrivacy.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
@@ -132,8 +133,7 @@ export class EventStore extends Context.Service<
   EventStore,
   {
     readonly model: Effect.Effect<ReadModel>;
-    /** Synchronous witness for a private side-store commit. False during durable publication. */
-    readonly isCurrentModel: (model: ReadModel) => boolean;
+    readonly memoryPrivacy: MemoryPrivacyBoundary;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInputNow?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInput: (sessionId: SessionId) => Effect.Effect<boolean>;
@@ -236,8 +236,12 @@ export class EventStore extends Context.Service<
       const { subscriberCapacity } = yield* StoreConfig;
       const hub = new LiveHub(subscriberCapacity);
       const startupIndex = new StartupGraphIndex(loaded);
-      const publication = { inProgress: false };
-      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex, publication });
+
+      const memoryPrivacy = yield* memoryPrivacyStore(sql, Ref.get(modelRef)).pipe(
+        Effect.mapError(storeError("load shared memory fences"))
+      );
+
+      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex, memoryPrivacy });
 
       const readEvents = (options: {
         readonly after: number;
@@ -392,7 +396,7 @@ export class EventStore extends Context.Service<
 
       return EventStore.of({
         model: Ref.get(modelRef),
-        isCurrentModel: (model) => !publication.inProgress && Ref.getUnsafe(modelRef) === model,
+        memoryPrivacy,
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         hasQueuedInputNow: (sessionId) => startupIndex.queuedTurns.has(sessionId),
         hasQueuedInput: (sessionId) => Effect.sync(() => startupIndex.queuedTurns.has(sessionId)),
@@ -475,7 +479,7 @@ interface CommitTarget {
   readonly modelRef: Ref.Ref<ReadModel>;
   readonly hub: LiveHub;
   readonly startupIndex: StartupGraphIndex;
-  readonly publication: { inProgress: boolean };
+  readonly memoryPrivacy: Effect.Success<ReturnType<typeof memoryPrivacyStore>>;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
@@ -486,12 +490,13 @@ interface Batch {
   readonly published: Array<EventEnvelope>;
   /** Receipts written earlier in this batch, not yet visible in SQL. */
   readonly receipts: Map<CommandId, Receipt>;
+  readonly fences: Set<SessionId>;
 }
 
 const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
 
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
-const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTarget) =>
+const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
     /** A drain is scheduled or running; later commits queue for it. */
@@ -544,37 +549,67 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTa
       return Exit.failCause(cause);
     };
 
-    const committed = (
+    const committed = Effect.fnUntraced(function* (
       batch: Batch,
       commandId: CommandId | null,
       events: ReadonlyArray<DomainEvent>
-    ): Outcome => {
+    ): Effect.fn.Return<Outcome> {
       const envelopes: Array<EventEnvelope> = [];
+      const writeStart = batch.writes.length;
+      const publishStart = batch.published.length;
+      const fences = memoryPrivacy.hasExposures() ? new Set<SessionId>() : undefined;
+      let next = batch.next;
 
       for (const event of events) {
         const envelope = new EventEnvelope({
-          sequence: Sequence.make(batch.next.sequence + 1),
+          sequence: Sequence.make(next.sequence + 1),
           occurredAt: batch.now,
           commandId,
           event,
         });
 
-        const after = project(batch.next, envelope);
+        const after = project(next, envelope);
         batch.writes.push(
           writeEvent(sql, envelope),
-          writeProjection(sql, { before: batch.next, after }, envelope)
+          writeProjection(sql, { before: next, after }, envelope)
         );
+
+        if (fences !== undefined) {
+          const inherited = memoryPrivacy.fenceOnTransfer(event, next, fences, batch.fences);
+
+          if (inherited !== null) {
+            fences.add(inherited);
+            batch.writes.push(memoryPrivacy.persist(inherited));
+          }
+        }
+
         envelopes.push(envelope);
         batch.published.push(envelope);
-        batch.next = after;
+        next = after;
       }
 
+      if (
+        fences !== undefined &&
+        (fences.size > 0 || next.constellations !== batch.next.constellations)
+      ) {
+        const refusal = yield* memoryPrivacy.validate(next, fences, batch.fences);
+
+        if (refusal !== null) {
+          batch.writes.length = writeStart;
+          batch.published.length = publishStart;
+
+          return Exit.fail(refusal);
+        }
+      }
+
+      if (fences !== undefined) for (const id of fences) batch.fences.add(id);
+      batch.next = next;
       const sequence = envelopes.at(-1)?.sequence ?? null;
 
       if (commandId !== null) writeReceipt(batch, commandId, { sequence, rejection: null });
 
-      return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: batch.next }));
-    };
+      return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: next }));
+    });
 
     /** Decide one command against the batch's model so far. */
     const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
@@ -595,7 +630,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTa
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : committed(batch, commandId, decided.value);
+          : yield* committed(batch, commandId, decided.value);
       });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>
@@ -606,6 +641,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTa
           writes: [],
           published: [],
           receipts: new Map(),
+          fences: new Set(),
         };
 
         const outcomes: Array<Outcome> = [];
@@ -613,22 +649,18 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTa
         for (const { options } of pending) outcomes.push(yield* decideOne(batch, options));
 
         if (batch.writes.length > 0) {
-          publication.inProgress = true;
-
-          try {
-            yield* sql
-              .withTransaction(Effect.forEach(batch.writes, (write) => write, { discard: true }))
-              .pipe(Effect.mapError(storeError("commit events")));
-
-            yield* Ref.update(modelRef, () => {
-              for (const envelope of batch.published) startupIndex.committed(envelope.event);
-
-              return batch.next;
-            });
-          } finally {
-            publication.inProgress = false;
-          }
+          yield* sql
+            .withTransaction(Effect.forEach(batch.writes, (write) => write, { discard: true }))
+            .pipe(Effect.mapError(storeError("commit events")));
         }
+
+        yield* Ref.update(modelRef, () => {
+          memoryPrivacy.committed(batch.fences);
+
+          for (const envelope of batch.published) startupIndex.committed(envelope.event);
+
+          return batch.next;
+        });
 
         for (const envelope of batch.published) {
           const event = envelope.event;
@@ -638,7 +670,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, publication }: CommitTa
         }
 
         return outcomes;
-      });
+      }).pipe(memoryPrivacy.serialize);
 
     const settle = (batch: ReadonlyArray<Pending>, outcomes: ReadonlyArray<Outcome>) => {
       for (let i = 0; i < batch.length; i++) Deferred.doneUnsafe(batch[i]!.deferred, outcomes[i]!);
