@@ -424,7 +424,7 @@ const createKillOnCloseJob = (): Handle => {
 };
 
 /** Enclose a child waiting at its startup gate; closing the job also retires its descendants. */
-export const containProcess = (pid: number): (() => void) => {
+export const containProcess = (pid: number): (() => Promise<void>) => {
   const job = createKillOnCloseJob();
   // AssignProcessToJobObject requires PROCESS_SET_QUOTA | PROCESS_TERMINATE.
   const process = k32().OpenProcess(0x100 | 0x1, 0, pid);
@@ -445,13 +445,9 @@ export const containProcess = (pid: number): (() => void) => {
     k32().CloseHandle(process);
   }
 
-  let open = true;
+  let retirement: Promise<void> | undefined;
 
-  return () => {
-    if (!open) return;
-    open = false;
-    k32().CloseHandle(job);
-  };
+  return () => (retirement ??= terminateJob(job));
 };
 
 const jobPids = (job: Handle): ReadonlyArray<number> => {
@@ -463,6 +459,17 @@ const jobPids = (job: Handle): ReadonlyArray<number> => {
     return [];
 
   return parseJobPids(new DataView(list.buffer));
+};
+
+const terminateJob = async (job: Handle): Promise<void> => {
+  try {
+    k32().TerminateJobObject(job, 1);
+
+    for (let waited = 0; waited < 5000 && activeProcesses(job) > 0; waited += 50)
+      await Bun.sleep(50);
+  } finally {
+    k32().CloseHandle(job);
+  }
 };
 
 const activeProcesses = (job: Handle): number => {
