@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agentsBody, consentBody, type ConsentView } from "./pages.ts";
+import { agentsBody, consentBody, gatewaysOf, type ConsentView } from "./pages.ts";
 
 const view: ConsentView = {
   name: "Example agent",
@@ -7,7 +7,7 @@ const view: ConsentView = {
   logo: null,
   redirectUri: "https://callback.example.dev/oauth/done?state=1",
   login: "sample-user",
-  gateway: "gateway.example.dev",
+  gateways: ["gateway.example.dev"],
 };
 
 const HOSTILE = `<script>alert(1)</script>"'&`;
@@ -15,13 +15,52 @@ const HOSTILE = `<script>alert(1)</script>"'&`;
 const ESCAPED = "&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;";
 
 describe("the consent page", () => {
-  test("says where the browser returns, what the gateway reads and when the token expires", () => {
+  test("says where the browser returns, what the gateway reads and how long the token lasts", () => {
     const page = consentBody(view);
 
     expect(page).toContain("this browser goes back to <strong>callback.example.dev</strong>.");
     expect(page).toContain("so <strong>gateway.example.dev</strong> can read them.");
-    expect(page).toContain("Its access token expires after 15 minutes");
-    expect(page).toContain("it stops within 15 minutes.");
+    expect(page).toContain(
+      "Its access token lasts 15 minutes, and the agent can renew it without asking you again."
+    );
+  });
+
+  test("says Disconnect ends renewal and the current token, not the agent sessions", () => {
+    const page = consentBody(view);
+
+    expect(page).toContain(
+      "it can't renew its access after that, and loses it when its current token expires. Agent sessions it started keep running."
+    );
+    expect(page).not.toContain("stops within");
+    expect(page).not.toContain("the agent renews it");
+  });
+
+  test.each([
+    ["com.example.agent:/callback", "com.example.agent:"],
+    ["com.example.agent://localhost/callback", "com.example.agent:"],
+    ["x-agent://127.0.0.1:9/cb", "x-agent:"],
+  ])("names a private-use redirect %p by its scheme", (redirectUri, scheme) => {
+    const page = consentBody({ ...view, redirectUri });
+
+    expect(page).toContain(
+      `this browser opens an app that handles <strong>${scheme}</strong> links.`
+    );
+    expect(page).not.toContain("an app on this computer");
+    expect(page).not.toContain("<strong></strong>");
+  });
+
+  test("names every gateway host", () => {
+    expect(consentBody({ ...view, gateways: ["a.example.dev", "b.example.dev"] })).toContain(
+      "so <strong>a.example.dev</strong> and <strong>b.example.dev</strong> can read them."
+    );
+    expect(
+      consentBody({ ...view, gateways: ["a.example.dev", "b.example.dev", "c.example.dev"] })
+    ).toContain(
+      "so <strong>a.example.dev</strong>, <strong>b.example.dev</strong> and <strong>c.example.dev</strong> can read them."
+    );
+    expect(consentBody({ ...view, gateways: [] })).toContain(
+      "pass through the Polaris gateway, which can read them."
+    );
   });
 
   test("names a loopback redirect as an app on this computer", () => {
@@ -48,7 +87,7 @@ describe("the consent page", () => {
       logo: `https://logo.example.dev/a.png" onerror="alert(1)`,
       redirectUri: null,
       login: HOSTILE,
-      gateway: HOSTILE,
+      gateways: [HOSTILE, `${HOSTILE}2`],
     });
 
     expect(page).not.toContain("<script");
@@ -56,7 +95,9 @@ describe("the consent page", () => {
     expect(page).toContain(`<h1>Connect ${ESCAPED} to Polaris?</h1>`);
     expect(page).toContain(`From <strong>${ESCAPED}</strong>`);
     expect(page).toContain(`Signed in as @${ESCAPED}.`);
-    expect(page).toContain(`so <strong>${ESCAPED}</strong> can read them.`);
+    expect(page).toContain(
+      `so <strong>${ESCAPED}</strong> and <strong>${ESCAPED}2</strong> can read them.`
+    );
     expect(page).toContain('src="https://logo.example.dev/a.png&#34; onerror=&#34;alert(1)"');
   });
 
@@ -64,6 +105,28 @@ describe("the consent page", () => {
     const page = consentBody({ ...view, redirectUri: "https://a&b.example.dev/cb" });
 
     expect(page).toContain("goes back to <strong>a&#38;b.example.dev</strong>.");
+  });
+});
+
+describe("the gateways a consent names", () => {
+  test("are every requested resource's host, once each", () => {
+    expect(
+      gatewaysOf(
+        [
+          "https://a.example.dev/mcp",
+          "https://b.example.dev/mcp",
+          "https://a.example.dev/other",
+          "not a url",
+        ],
+        ["https://default.example.dev/mcp"]
+      )
+    ).toEqual(["a.example.dev", "b.example.dev"]);
+  });
+
+  test("fall back to the first configured resource when none is requested", () => {
+    expect(
+      gatewaysOf([], ["https://default.example.dev/mcp", "https://second.example.dev/mcp"])
+    ).toEqual(["default.example.dev"]);
   });
 });
 
@@ -76,13 +139,15 @@ describe("the remote agents page", () => {
     lastUsedAt: null,
   };
 
-  test("lists each agent with Disconnect and when a disconnect takes effect", () => {
+  test("lists each agent with Disconnect and what a disconnect ends", () => {
     const page = agentsBody("sample-user", [agent]);
 
     expect(page).toContain("<strong>Example agent</strong>");
     expect(page).toContain("Connected 2026-11-02 · last used never");
     expect(page).toContain('<button name="agent" value="consent-1">Disconnect</button>');
-    expect(page).toContain("A disconnected agent stops within 15 minutes.");
+    expect(page).toContain(
+      "A disconnected agent can't renew its access, and loses it when its current access token expires. Agent sessions it started keep running."
+    );
   });
 
   test("escapes a hostile agent name, id and login", () => {

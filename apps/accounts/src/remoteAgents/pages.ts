@@ -66,15 +66,22 @@ export interface ConsentView {
   readonly logo: string | null;
   readonly redirectUri: string | null;
   readonly login: string;
-  readonly gateway: string;
+  readonly gateways: readonly string[];
 }
 
 const TOKEN_MINUTES = ACCESS_TOKEN_TTL_S / 60;
 
-/** Where the browser goes after Connect or Cancel: the client's redirect host, or this computer. */
+const SESSIONS_KEEP_RUNNING = "Agent sessions it started keep running.";
+
+const WEB_SCHEMES = new Set(["http:", "https:"]);
+
+/** Where the browser goes after Connect or Cancel: a web host, an app on this computer, or a scheme's app. */
 const returnsTo = (redirectUri: string | null) => {
   if (redirectUri === null || !URL.canParse(redirectUri)) return "";
   const back = new URL(redirectUri);
+
+  if (!WEB_SCHEMES.has(back.protocol))
+    return `<p>After you choose, this browser opens an app that handles <strong>${escape(back.protocol)}</strong> links.</p>`;
 
   const where = LOOPBACK.has(back.hostname)
     ? `an app on this computer (<strong>${escape(back.host)}</strong>)`
@@ -83,9 +90,22 @@ const returnsTo = (redirectUri: string | null) => {
   return `<p>After you choose, this browser goes back to ${where}.</p>`;
 };
 
+/** Names each gateway host in bold: "a", "a and b", "a, b and c". */
+const listed = (hosts: readonly string[]) => {
+  const bold = hosts.map((host) => `<strong>${escape(host)}</strong>`);
+  const last = bold.pop();
+
+  return bold.length === 0 ? (last ?? "") : `${bold.join(", ")} and ${last}`;
+};
+
+const gatewayReads = (gateways: readonly string[]) =>
+  gateways.length === 0
+    ? "<p>Its calls and their results pass through the Polaris gateway, which can read them.</p>"
+    : `<p>Its calls and their results pass through the Polaris gateway, so ${listed(gateways)} can read them.</p>`;
+
 /** The consent page's body: the client by its own name beside its real host, the gateway and the token's life. */
 export const consentBody = (view: ConsentView) =>
-  `${view.logo === null ? "" : `<img src="${escape(view.logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(view.name)} to Polaris?</h1><p>From <strong>${escape(view.host)}</strong>. The name is the agent's own; check the address.</p><p>Signed in as @${escape(view.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on.</p><p>Its calls and their results pass through the Polaris gateway, so <strong>${escape(view.gateway)}</strong> can read them.</p><p>Its access token expires after ${TOKEN_MINUTES} minutes, and the agent renews it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>; it stops within ${TOKEN_MINUTES} minutes.</p>${returnsTo(view.redirectUri)}<form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Cancel</button></form>`;
+  `${view.logo === null ? "" : `<img src="${escape(view.logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(view.name)} to Polaris?</h1><p>From <strong>${escape(view.host)}</strong>. The name is the agent's own; check the address.</p><p>Signed in as @${escape(view.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on.</p>${gatewayReads(view.gateways)}<p>Its access token lasts ${TOKEN_MINUTES} minutes, and the agent can renew it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: it can't renew its access after that, and loses it when its current token expires. ${SESSIONS_KEEP_RUNNING}</p>${returnsTo(view.redirectUri)}<form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Cancel</button></form>`;
 
 /** The client as the consent page shows it, or undefined when it isn't registered. */
 const clientOf = async (db: Database, clientId: string) => {
@@ -102,6 +122,13 @@ const clientOf = async (db: Database, clientId: string) => {
     host,
     logo: client.icon?.startsWith("https://") === true ? client.icon : null,
   };
+};
+
+/** The hosts of every requested resource, deduplicated; the default resource when none is named. */
+export const gatewaysOf = (resources: readonly string[], defaults: readonly string[]) => {
+  const requested = resources.length === 0 ? defaults.slice(0, 1) : resources;
+
+  return [...new Set(requested.map(hostOf).filter((host) => host !== ""))];
 };
 
 /** `/oauth/consent`: names the client, its host and the gateway; a POST records the answer. */
@@ -125,7 +152,7 @@ const consentPage = async (
       ...client,
       redirectUri: query.get("redirect_uri"),
       login: session.user.login,
-      gateway: hostOf(query.get("resource") ?? config.mcpResources[0] ?? null),
+      gateways: gatewaysOf(query.getAll("resource"), config.mcpResources),
     })
   );
 };
@@ -150,7 +177,7 @@ export const agentsBody = (login: string, agents: readonly AgentRow[]) => {
   return `<h1>Remote agents</h1><p>Signed in as @${escape(login)}.</p>${
     rows.length === 0
       ? "<p>No remote agents are connected.</p>"
-      : `<ul>${rows.join("")}</ul><p class="subtle">A disconnected agent stops within ${TOKEN_MINUTES} minutes.</p>`
+      : `<ul>${rows.join("")}</ul><p class="subtle">A disconnected agent can't renew its access, and loses it when its current access token expires. ${SESSIONS_KEEP_RUNNING}</p>`
   }`;
 };
 
