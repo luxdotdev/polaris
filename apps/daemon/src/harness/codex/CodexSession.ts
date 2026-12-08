@@ -63,8 +63,9 @@ import { requestCompat } from "./compat.ts";
 import { daybreakSession, type DaybreakTurnStart, turnFailure } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
-import { sessionAttachments } from "../../constellation/skills/preamble.ts";
-import { startupInstructions } from "../sharedMemoryBrief.ts";
+import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
+import { withStartupMemory } from "./startupMemory.ts";
 import {
   besideUserServers,
   insideProfile,
@@ -169,10 +170,14 @@ export const openSession = (
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
     const conn: RpcConnection = yield* config.appServer.connect;
     const daybreak = daybreakSession(options.model);
+    const memory = startupMemory(options);
 
     const initialized = yield* conn.request("initialize", {
       clientInfo: { name: "polaris", title: "Polaris", version: config.clientVersion },
-      capabilities: { experimentalApi: daybreak.optedIn, requestAttestation: false },
+      capabilities: {
+        experimentalApi: daybreak.optedIn || memory.enabled,
+        requestAttestation: false,
+      },
     } satisfies P.ClientParams["initialize"]);
 
     yield* conn.notify("initialized");
@@ -201,17 +206,7 @@ export const openSession = (
       appServerState: config.appServer.stateFile,
     });
 
-    const common: Pick<
-      P.ClientParams["thread/start"],
-      | "cwd"
-      | "approvalPolicy"
-      | "approvalsReviewer"
-      | "sandbox"
-      | "model"
-      | "serviceTier"
-      | "developerInstructions"
-      | "config"
-    > = {
+    const common: P.ClientParams["thread/start"] = {
       cwd: options.cwd,
       approvalPolicy: policy.approvalPolicy,
       approvalsReviewer: policy.approvalsReviewer,
@@ -227,7 +222,10 @@ export const openSession = (
 
     const servers = yield* codexToolServers(config, options);
 
-    common.developerInstructions = startupInstructions(options);
+    common.developerInstructions = withMemoryPrecedence(
+      polarisInstructions(options),
+      memory.enabled
+    );
 
     if (
       Object.keys({ ...options.environment, ...traceEnv }).length > 0 &&
@@ -771,8 +769,13 @@ export const openSession = (
         activeCodexTurn = started.turn.id;
       });
 
-    const startTurn = (turnId: TurnId, prompt: string, files: ReadonlyArray<Attachment> = []) =>
+    const startTurn = (
+      turn: Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">
+    ) =>
       Effect.gen(function* () {
+        const { turnId, prompt, attachments, admitsStartupMemory } = turn;
+        const readMemory = memory.take(turnId, admitsStartupMemory);
+
         if (activeCodexTurn !== null || pendingLocalTurn !== null)
           return yield* codexError("A Turn is already in progress; steer or interrupt it");
         const model = chosen.model ?? modelNow;
@@ -786,7 +789,7 @@ export const openSession = (
 
         if (call !== null) return yield* startHarnessCall(turnId, prompt, call);
 
-        const input = turnInput(prompt, files, yield* readInlineTexts(files));
+        const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
 
         const params: DaybreakTurnStart = {
           threadId,
@@ -810,9 +813,9 @@ export const openSession = (
 
         const { approvalsReviewer: _reviewer, effort: _effort, ...older } = params;
 
-        const result = yield* requestCompat(conn, "turn/start", params, older).pipe(
-          Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null)))
-        );
+        const result = yield* Effect.flatMap(readMemory, (markdown) =>
+          requestCompat(conn, "turn/start", withStartupMemory(params, markdown), older)
+        ).pipe(Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null))));
 
         const started = decodeTurnStart(result);
 
@@ -851,7 +854,7 @@ export const openSession = (
             serviceTier: input.serviceTier ?? null,
           };
 
-          return startTurn(input.turnId, input.prompt, input.attachments);
+          return startTurn(input);
         }),
       steer: steerText,
       stopBackground: (taskIds) =>
@@ -894,7 +897,7 @@ export const openSession = (
           if (!ApprovalDecision.guards.Answer(decision)) return;
 
           if (activeCodexTurn !== null) yield* steerText(decision.text);
-          else yield* startTurn(newTurnId(), decision.text);
+          else yield* startTurn({ turnId: newTurnId(), prompt: decision.text, attachments: [] });
         }),
       setPermissionMode: (mode) =>
         Effect.sync(() => {

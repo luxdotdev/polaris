@@ -87,6 +87,7 @@ export const makeCodexDriver = (
 
     const socketPath = options.socketPath ?? join(polarisHome(), "codex.sock");
     const clientVersion = options.clientVersion ?? "0.0.0";
+    const probe = Effect.suspend(() => probeCodex(codexPath()));
 
     const appServer = yield* acquireAppServer({
       codexPath: null,
@@ -112,7 +113,11 @@ export const makeCodexDriver = (
         constellations: true,
         inspector: true,
       },
-      probe: Effect.suspend(() => probeCodex(codexPath())),
+      probe,
+      canAttachSharedMemory: Effect.map(
+        probe,
+        ({ version }) => version !== null && Bun.semver.satisfies(version, ">=0.154.0")
+      ),
       listModels: Effect.suspend(() =>
         listCodexModels({ codexPath: codexPath(), socketPath, clientVersion })
       ),

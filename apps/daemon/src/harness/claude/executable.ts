@@ -5,6 +5,11 @@ import {
   type SpawnOptionsWithoutStdio,
 } from "node:child_process";
 import { win32 } from "node:path";
+import { Effect } from "effect";
+import { HarnessError } from "../HarnessDriver.ts";
+import { logStart } from "../startLog.ts";
+import type { QueryFn } from "./ClaudeDriver.ts";
+import { withoutShadowedWarning } from "./sdkWarnings.ts";
 import { type Launch, launchOf } from "../../platform/cmdShim.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { guardExit } from "../../resources/lostExit.ts";
@@ -66,3 +71,22 @@ export const claudeExecutable = (
       }
     : { pathToClaudeCodeExecutable: claudePath };
 };
+
+/** Starts the query; the SDK's expected shadowed-`canUseTool` warning becomes one debug line. */
+export const startQuery = Effect.fnUntraced(function* (
+  query: QueryFn,
+  params: Parameters<QueryFn>[0],
+  sessionId: string
+) {
+  const started = yield* Effect.try({
+    try: () => withoutShadowedWarning(() => query(params)),
+    catch: (cause) =>
+      new HarnessError({ harness: "claude", message: "Could not start Claude Code", cause }),
+  });
+
+  if (started.shadowed !== null)
+    yield* Effect.logDebug(`session ${sessionId}: ${started.shadowed}`);
+  yield* logStart(sessionId, "Claude Code started; waiting for it to be ready");
+
+  return started.value;
+});

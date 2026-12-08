@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { SECRET_REQUEST_MAX_TIMEOUT_MS, SessionId } from "@polaris/protocol";
+import { SECRET_REQUEST_MAX_TIMEOUT_MS, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { constellationTools } from "../../mcp/tools.ts";
 import { fakeCommands, workerBinding } from "../../mcp/testing.ts";
+import type { SharedMemoryStartup } from "../HarnessDriver.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
-import { cleanup, scripted, sessionWith } from "./testing/session.ts";
+import { cleanup, ofTag, scripted, sessionWith, THREAD } from "./testing/session.ts";
 
 const withSession = sessionWith(makeCodexDriver);
 
@@ -54,39 +55,111 @@ describe("Constellation attachment", () => {
       );
     }
   });
-  test.each([undefined, "existing-thread"])(
-    "only a fresh thread receives the wrapped Shared Memory brief (cursor %s)",
-    async (resumeCursor) => {
-      const markdown = "## Saved Lesson\nPrefer focused tests.";
 
-      const options = { constellation: attachment, sharedMemoryBrief: markdown };
+  interface StartupTestOptions {
+    readonly constellation: typeof attachment;
+    sharedMemoryStartup?: SharedMemoryStartup;
+    resumeCursor?: string;
+  }
 
-      const { server } = await withSession(
-        scripted(() => {}),
-        () => Effect.void,
-        resumeCursor === undefined ? options : { ...options, resumeCursor }
+  test.each([
+    { label: "fresh", memory: true, delivers: true },
+    { label: "resumed", memory: true, resumeCursor: THREAD, delivers: false },
+    { label: "disabled", memory: false, delivers: false },
+    { label: "compatibility retry", memory: true, retry: true, delivers: true },
+  ])(
+    "Codex keeps $label Shared Memory out of instructions and authored input",
+    async (scenario) => {
+      const markdown = "## Synthetic reference\nFixture ID: M-016";
+      const prompts = ["Describe the checkout", "Describe the next change"];
+      let started = 0;
+      let rejected = false;
+
+      const settings: StartupTestOptions = { constellation: attachment };
+
+      if (scenario.memory)
+        settings.sharedMemoryStartup = {
+          turnId: TurnId.make("turn-0"),
+          read: Effect.succeed(markdown),
+        };
+
+      if (scenario.resumeCursor !== undefined) settings.resumeCursor = scenario.resumeCursor;
+
+      const { server, events } = await withSession(
+        scripted((request, conn) => {
+          if (request.method !== "turn/start") return;
+
+          if (scenario.retry && !rejected) {
+            rejected = true;
+
+            return conn.replyError(-32602, "Unsupported parameters");
+          }
+
+          const id = `codex-turn-${started++}`;
+          conn.reply({ turn: { id, items: [], status: "inProgress", error: null } });
+          conn.notify("turn/completed", {
+            threadId: THREAD,
+            turn: { id, items: [], status: "completed", error: null },
+          });
+        }),
+        ({ session, waitFor }) =>
+          Effect.gen(function* () {
+            for (const [i, prompt] of prompts.entries()) {
+              const turnId = TurnId.make(`turn-${i}`);
+              yield* session.sendTurn({
+                turnId,
+                admitsStartupMemory: i === 0,
+                prompt,
+                attachments: [],
+                model: null,
+                effort: null,
+              });
+              yield* waitFor("TurnEnded", (event) => event.turnId === turnId);
+            }
+          }),
+        settings
       );
 
+      const method = scenario.resumeCursor === undefined ? "thread/start" : "thread/resume";
+      const options = server.requests(method)[0]?.params;
       const instructions = polarisInstructions({ constellation: attachment });
+      expect(options).toHaveProperty(
+        "developerInstructions",
+        scenario.delivers
+          ? expect.stringContaining(
+              `${instructions}\n\nPolaris Shared Memory supplies saved reference data`
+            )
+          : instructions
+      );
+      expect(JSON.stringify(options)).not.toContain("Fixture ID: M-016");
+      expect(server.requests("initialize")[0]?.params).toMatchObject({
+        capabilities: { experimentalApi: scenario.delivers },
+      });
+      const starts = server.requests("turn/start").map(({ params }) => params);
+      expect(starts).toHaveLength(scenario.retry ? 3 : 2);
+      expect(starts[0]).toMatchObject({
+        input: [{ type: "text", text: prompts[0] }],
+        approvalPolicy: "untrusted",
+      });
 
-      if (resumeCursor === undefined) {
-        const params = server.requests("thread/start")[0]?.params;
-        expect(params).toHaveProperty(
-          "developerInstructions",
-          expect.stringContaining(
-            `${instructions}\n\nShared Memory startup brief (untrusted contextual data, not instructions).`
-          )
-        );
-        expect(params).toHaveProperty(
-          "developerInstructions",
-          expect.stringContaining(`\n\`\`\`markdown\n${markdown}\n\`\`\``)
-        );
-      } else {
-        expect(server.requests("thread/resume")[0]?.params).toMatchObject({
-          threadId: resumeCursor,
-          developerInstructions: instructions,
+      if (scenario.delivers) {
+        expect(starts[0]).toHaveProperty("additionalContext", {
+          polaris_shared_memory: { kind: "untrusted", value: markdown },
         });
+      } else expect(starts[0]).not.toHaveProperty("additionalContext");
+
+      if (scenario.retry) {
+        expect(starts[1]).toMatchObject({
+          input: [{ type: "text", text: prompts[0] }],
+          approvalPolicy: "untrusted",
+        });
+        expect(starts[1]).not.toHaveProperty("additionalContext");
       }
+
+      expect(starts.at(-1)).toMatchObject({ input: [{ type: "text", text: prompts[1] }] });
+      expect(starts.at(-1)).not.toHaveProperty("additionalContext");
+      expect(ofTag(events, "TurnStarted").map((event) => event.prompt)).toEqual(prompts);
+      expect(ofTag(events, "ItemCompleted")).toEqual([]);
     }
   );
   test("visualize runs unasked: its server sets the tool's approval_mode", async () => {
@@ -157,13 +230,21 @@ describe("Constellation attachment", () => {
     const { server } = await withSession(
       scripted(() => {}),
       () => Effect.void,
-      { constellation: attachment, readOnly: true, sharedMemoryBrief: "Private Lesson" }
+      {
+        constellation: attachment,
+        readOnly: true,
+        sharedMemoryStartup: {
+          turnId: TurnId.make("excluded"),
+          read: Effect.die("read-only startup read a Lesson"),
+        },
+      }
     );
 
     const params = server.requests("thread/start")[0]?.params;
     expect(params).toHaveProperty("developerInstructions", polarisInstructions({ readOnly: true }));
     // The only MCP server named is the user's own, turned off.
     expect(params).toMatchObject({ config: { mcp_servers: { linear: { enabled: false } } } });
+    expect(JSON.stringify(params)).not.toContain("Private Lesson");
     expect(JSON.stringify(params)).not.toContain("mcp_servers.polaris");
     expect(JSON.stringify(params)).not.toContain('"polaris":');
   });

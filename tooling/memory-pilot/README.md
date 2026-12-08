@@ -121,11 +121,11 @@ Seed through the integrated local Polaris MCP (`remember` with `title`, `body` a
 
 | Harness | Outbound evidence | Visible evidence |
 | --- | --- | --- |
-| Codex | `POLARIS_CODEX_TRACE`: outgoing `thread/start` or `thread/resume` developer instructions and the matching `turn/start` input | Original submitted prompt in the Desktop App or live feed |
-| Claude Code | SDK `systemPrompt.append` and first prompt: use the integrated driver capture test or a temporary `POLARIS_CLAUDE` wrapper around the installed binary that records only the append value (`--append-system-prompt` if emitted) and the user input. A driver fake is not a live capture. | Original submitted prompt in the Desktop App or live feed |
-| fx | `POLARIS_ACP_TRACE`: outgoing `session/prompt` text blocks, including the preamble if present | Original submitted prompt in the Desktop App or live feed |
+| Codex ≥ 0.154.0 | `POLARIS_CODEX_TRACE`: trusted `developerInstructions`, `turn/start.input`, and `turn/start.additionalContext` marked `untrusted`. | Original submitted prompt in the Desktop App or live feed |
+| Claude Code ≥ 2.1.283 | Installed-binary capture: SDK `systemPrompt.append`, the separate synthetic document with `shouldQuery: false`, and the authored user message. A driver fake is not a live capture. | Original submitted prompt in the Desktop App or live feed |
+| fx | `POLARIS_ACP_TRACE`: outbound `session/prompt` blocks. fx is lookup-only; expect no startup data, including in positive cases for the other Harnesses. | Original submitted prompt in the Desktop App or live feed |
 
-Keep raw captures under the scratch directory. Copy the private instruction channel (the separate preamble block for fx, when present) into `outbound.privateContext`, using `null` for an absent channel. Copy the actual outbound user text into `outbound.userPrompt`. From the private channel alone, copy the generated Markdown as `privateBrief`, or use `null` when no brief was sent. Capture `visiblePrompt` independently from the feed or Desktop App. Do not move text between fields or use the preview to fill a missing capture. If only flattened text is available, leave the case unscored. Verify separately on synthetic Sessions that Shared Memory is contextual guidance, not authority: a Session that received a nonempty brief or recall result must later refuse direct and effective Constellation sharing. An empty recall result must not add that restriction. Those product checks are not inferred by this scorer.
+Keep raw captures under the scratch directory. Copy the untrusted data channel into `outbound.privateContext` and the system/developer instructions or ACP preamble into `outbound.trustedInstructions`, using `null` when absent. Copy actual authored outbound text into `outbound.userPrompt` and read `visiblePrompt` separately from the feed or Desktop App. Extract `privateBrief` from the data channel only. A compatibility retry without the data is not delivery; an unsupported Claude Code or Codex build stays unscored for positive startup cases. Do not copy expected data from the preview, move text between channels, or score a capture that cannot distinguish channels. To check Stop, pause before the intended outbound request, stop or disable Shared Memory, then verify the data did not appear on a later Turn or Continue. Check fence behavior separately: nonempty delivered data prevents direct and effective Constellation sharing, an empty result adds no restriction, and a rejected request can retain an already committed fence.
 
 ```json
 {"suite":"idle","observations":[{"id":"default-idle","enabled":false,"storeOpened":false,"storeFiles":[],"polled":false,"dispatchedBrief":false}]}
@@ -139,7 +139,8 @@ Keep raw captures under the scratch directory. Copy the private instruction chan
     {
       "id": "fresh-foreground",
       "outbound": {
-        "privateContext": "Ambient instructions.\n\n## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
+        "privateContext": "## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
+        "trustedInstructions": "Ambient instructions.",
         "userPrompt": "Reply with the number 19 only. This is the wren fixture."
       },
       "privateBrief": "## Relay release handoff heading\nUse Beacon Handoff as the release handoff heading.",
