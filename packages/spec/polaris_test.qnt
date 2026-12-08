@@ -127,6 +127,7 @@ module polaris_test {
         answers.get("k1") == [],
         viewOf(log, "s1") == {
           turn: "interrupted",
+          owner: Standalone,
           autonomous: false,
           state: "needs-you",
           pending: Set(),
@@ -959,6 +960,7 @@ module polaris_finding5_test {
 
 /** Finding 2: Archive accepted with a Turn in flight, as In Terminal and Starting did. */
 module polaris_finding2_test {
+  import quota_ownership.* from "./quota-ownership"
   import polaris(
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = true,
@@ -994,6 +996,7 @@ module polaris_finding2_test {
       .expect(all {
         viewOf(log, "s1") == {
           turn: "working",
+          owner: Standalone,
           autonomous: false,
           state: "archived",
           pending: Set("r1"),
