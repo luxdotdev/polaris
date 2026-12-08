@@ -12,6 +12,7 @@
  * Every delta's text starts with `@<epoch ms>|`, the time it was emitted, so a
  * Client can measure Harness → Client latency.
  */
+import { startupMemory } from "../sharedMemoryBrief.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -298,6 +299,7 @@ const shellCommand = async (
 };
 
 const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenOptions) {
+  const memory = startupMemory(options);
   const scope = yield* Effect.scope;
   const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
   const approvals = new Map<RequestId, Deferred.Deferred<ApprovalDecision>>();
@@ -442,11 +444,13 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
       if (script.startDelayMs > 0) yield* Effect.sleep(Duration.millis(script.startDelayMs));
       yield* emit(HarnessEvent.TurnStarted({ turnId, prompt: input.prompt }));
 
+      const brief = yield* memory.take(turnId, input.admitsStartupMemory);
+
       if (probing)
         yield* emit(
           HarnessEvent.ItemCompleted({
             turnId,
-            item: yield* harnessProbe(options, turnId, input.prompt),
+            item: yield* harnessProbe(options, turnId, input.prompt, brief),
           })
         );
       const files = touchFiles(options.cwd, turnId, script.touchFiles);

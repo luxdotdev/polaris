@@ -10,6 +10,7 @@ import {
   SharedMemoryError,
   Starter,
   TurnItem,
+  type TurnId,
 } from "@polaris/protocol";
 import { Deferred, Effect, Layer } from "effect";
 import { engineDeliveryLayer } from "../constellation/delivery/engine.ts";
@@ -22,6 +23,7 @@ import { recoverAttempt, RECOVERY_PROMPT } from "../constellation/recovery.ts";
 import { ConstellationOwner } from "../constellation/runtime.ts";
 import { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
 import { SharedMemory } from "../sharedMemory/service.ts";
+import { startupMemory } from "../harness/sharedMemoryBrief.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import { CID, draft, HOST, planned } from "./constellation.testing.ts";
@@ -61,10 +63,49 @@ const world = (
   options: {
     readonly beforeExposure?: Effect.Effect<void, SharedMemoryError> | undefined;
     readonly enabled?: boolean;
+    readonly harness?: "codex" | "fx" | undefined;
+    readonly canAttachSharedMemory?: boolean | undefined;
+    readonly beforeFirstDelivery?: Effect.Effect<void>;
   } = {}
 ) => {
-  const driver = makeFakeDriver("codex", { onTurn: completesTurns() });
+  const driver = makeFakeDriver(options.harness ?? "codex", { onTurn: completesTurns() });
+
+  const received = new Map<TurnId, string>();
   let reads = 0;
+  let currentMarkdown = markdown;
+  let enabled = options.enabled !== false;
+
+  const port = {
+    ...driver,
+    driver: {
+      ...driver.driver,
+      canAttachSharedMemory: Effect.succeed(options.canAttachSharedMemory !== false),
+      open: (open: Parameters<typeof driver.driver.open>[0]) =>
+        Effect.map(driver.driver.open(open), (session) => {
+          const memory = startupMemory(open);
+
+          return {
+            ...session,
+            sendTurn: (
+              turn: Parameters<typeof session.sendTurn>[0],
+              delivery?: Parameters<typeof session.sendTurn>[1]
+            ) => {
+              const read = memory.take(turn.turnId, turn.admitsStartupMemory);
+
+              return Effect.gen(function* () {
+                if (memory.enabled && options.beforeFirstDelivery !== undefined)
+                  yield* options.beforeFirstDelivery;
+                const brief = yield* read;
+
+                if (brief !== undefined) received.set(turn.turnId, brief);
+                yield* session.sendTurn(turn, delivery);
+              });
+            },
+          };
+        }),
+    },
+  };
+
   const unused = () => Effect.die("unexpected Shared Memory call");
 
   const memory = Layer.succeed(SharedMemory)({
@@ -78,7 +119,7 @@ const world = (
       Effect.sync(() => {
         reads += 1;
 
-        return { markdown };
+        return { markdown: currentMarkdown };
       }),
   });
 
@@ -93,7 +134,7 @@ const world = (
           Effect.gen(function* () {
             const session = (yield* model).sessions.get(sessionId)?.session;
 
-            if (options.enabled === false || session === undefined) return yield* refusal();
+            if (!enabled || session === undefined) return yield* refusal();
 
             return { sessionId, workspaceId: session.workspaceId, sourceTurn: null };
           }),
@@ -109,24 +150,35 @@ const world = (
 
   return {
     driver,
+    received,
+    replaceBrief: (text: string) => {
+      currentMarkdown = text;
+    },
+    disable: () => {
+      enabled = false;
+    },
     reads: () => reads,
     layer: engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
-      drivers: [driver],
+      drivers: [port],
       sharedMemory: Layer.merge(eligibility, memory),
     }),
   };
 };
 
-const start = (sessionId: SessionId, remote?: { clientId: string; name: string }) =>
+const start = (
+  sessionId: SessionId,
+  remote?: { clientId: string; name: string },
+  harness: "codex" | "fx" = "codex"
+) =>
   Effect.gen(function* () {
     const workspaceId = yield* register;
 
     const command = Command.cases.StartSession.make({
       sessionId,
       workspaceId,
-      harness: "codex",
+      harness,
       placement: SessionPlacement.cases.InPlace.make({}),
       permissionMode: "supervised",
       model: null,
@@ -164,7 +216,7 @@ test("a fresh Harness receives the exact bounded brief only after its fence and 
   const reached = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
 
-  const { layer, driver, reads } = world(markdown, {
+  const { layer, driver, reads, received } = world(markdown, {
     beforeExposure: Deferred.succeed(reached, undefined).pipe(
       Effect.andThen(Deferred.await(release))
     ),
@@ -176,12 +228,12 @@ test("a fresh Harness receives the exact bounded brief only after its fence and 
       expect(reads()).toBe(0);
       yield* start(id);
       yield* Deferred.await(reached).pipe(Effect.timeout("1 second"));
-      expect(driver.latest(id)).toBeUndefined();
+      expect(received.size).toBe(0);
       expect(memoryPrivacy.exposed(id)).toBe(false);
       yield* Deferred.succeed(release, undefined);
       const first = yield* idle(id);
       expect(memoryPrivacy.exposed(id)).toBe(true);
-      expect(driver.latest(id)?.options.sharedMemoryBrief).toBe(markdown);
+      expect([...received.values()]).toEqual([markdown]);
       expect(driver.latest(id)?.turns[0]?.prompt).toBe("First question");
       expect(first.sessions.get(id)?.turns[0]?.prompt).toBe("First question");
 
@@ -190,7 +242,7 @@ test("a fresh Harness receives the exact bounded brief only after its fence and 
       yield* send(id);
       yield* idle(id);
       expect(driver.latest(id)?.options.resumeCursor).toBe("cursor-1");
-      expect(driver.latest(id)?.options.sharedMemoryBrief).toBeUndefined();
+      expect(driver.latest(id)?.options.sharedMemoryStartup).toBeUndefined();
       expect(reads()).toBe(1);
     }).pipe(Effect.provide(layer))
   );
@@ -199,6 +251,8 @@ test("a fresh Harness receives the exact bounded brief only after its fence and 
 test.each([
   { name: "off", markdown: "private", enabled: false, reads: 0 },
   { name: "empty", markdown: "", enabled: true, reads: 1 },
+  { name: "lookup-only fx", harness: "fx" as const, markdown: "fixture", enabled: true, reads: 0 },
+  { name: "older CLI", canAttachSharedMemory: false, markdown: "fixture", enabled: true, reads: 0 },
   {
     name: "oversized",
     markdown: "x".repeat(SHARED_MEMORY_LIMITS.brief + 1),
@@ -209,21 +263,62 @@ test.each([
 ])("startup leaves the session unfenced: $name", async (scenario) => {
   const id = SessionId.make("omit");
 
-  const { layer, driver, reads } = world(scenario.markdown, {
+  const { layer, received, reads } = world(scenario.markdown, {
     enabled: scenario.enabled,
+    harness: scenario.harness,
+    canAttachSharedMemory: scenario.canAttachSharedMemory,
     beforeExposure: scenario.refuse === true ? Effect.fail(refusal()) : undefined,
   });
 
   await Effect.runPromise(
     Effect.gen(function* () {
-      yield* start(id);
+      yield* start(id, undefined, scenario.harness);
       yield* idle(id);
-      expect(driver.latest(id)?.options.sharedMemoryBrief).toBeUndefined();
+      expect(received.size).toBe(0);
       expect((yield* EventStore).memoryPrivacy.exposed(id)).toBe(false);
       expect(reads()).toBe(scenario.reads);
     }).pipe(Effect.provide(layer))
   );
 });
+
+test.each(["edited", "disabled", "stopped"] as const)(
+  "startup evaluates the live snapshot after open (%s)",
+  async (outcome) => {
+    const id = SessionId.make("memory-live-delivery");
+    const entered = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+
+    const fixture = world("original fixture", {
+      beforeFirstDelivery: Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Deferred.await(release))
+      ),
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* start(id);
+        yield* Deferred.await(entered).pipe(Effect.timeout("1 second"));
+        expect(fixture.reads()).toBe(0);
+
+        if (outcome === "disabled") fixture.disable();
+
+        if (outcome === "edited") fixture.replaceBrief("updated fixture");
+
+        if (outcome === "stopped") {
+          yield* dispatch(Command.cases.Interrupt.make({ sessionId: id }));
+          yield* waitFor((model) => model.sessions.get(id)?.turns[0]?.interruptRequestedAt != null);
+        }
+
+        yield* Deferred.succeed(release, undefined);
+        yield* idle(id);
+        expect([...fixture.received.values()]).toEqual(
+          outcome === "edited" ? ["updated fixture"] : []
+        );
+        expect((yield* EventStore).memoryPrivacy.exposed(id)).toBe(outcome === "edited");
+      }).pipe(Effect.provide(fixture.layer))
+    );
+  }
+);
 
 test("an unfenced committed Fork cannot pick up a parent's reply recorded after exposure", async () => {
   const parent = SessionId.make("parent");
@@ -281,7 +376,7 @@ test("a Host-local Harness started by a Remote Agent is not eligible for the pri
       yield* start(id, { clientId: "remote-app", name: "Remote" });
       yield* idle(id);
       expect(reads()).toBe(0);
-      expect(driver.latest(id)?.options.sharedMemoryBrief).toBeUndefined();
+      expect(driver.latest(id)?.options.sharedMemoryStartup).toBeUndefined();
       expect((yield* EventStore).memoryPrivacy.exposed(id)).toBe(false);
     }).pipe(Effect.provide(layer))
   );
@@ -324,7 +419,7 @@ test("automatic Continue of a cursorless first Worker Turn does not receive a st
       yield* recoverAttempt(candidate!).pipe(Effect.provideService(ConstellationOwner, HOST));
       yield* idle(WORKER);
       expect(driver.latest(WORKER)?.turns[0]?.prompt).toContain(RECOVERY_PROMPT);
-      expect(driver.latest(WORKER)?.options.sharedMemoryBrief).toBeUndefined();
+      expect(driver.latest(WORKER)?.options.sharedMemoryStartup).toBeUndefined();
       expect(store.memoryPrivacy.exposed(WORKER)).toBe(false);
       expect(reads()).toBe(0);
     }).pipe(Effect.provide(engineDeliveryLayer.pipe(Layer.provideMerge(layer))))

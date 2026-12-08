@@ -75,7 +75,7 @@ export const sessionWith =
       readonly constellation?: NonNullable<OpenOptions["constellation"]>;
       readonly constellations?: NonNullable<OpenOptions["constellations"]>;
       readonly environment?: NonNullable<OpenOptions["environment"]>;
-      readonly sharedMemoryBrief?: string;
+      readonly sharedMemoryStartup?: NonNullable<OpenOptions["sharedMemoryStartup"]>;
     } = {}
   ): Promise<{
     result: A;
@@ -157,11 +157,14 @@ export const FAKE_EFFECTIVE_CONFIG = {
 };
 
 export const scripted =
-  (rest: (request: ClientRequest, conn: FakeConnection) => void | Promise<void>): Handler =>
+  (
+    rest: (request: ClientRequest, conn: FakeConnection) => void | Promise<void>,
+    userAgent = FAKE_USER_AGENT
+  ): Handler =>
   (request, conn) => {
     switch (request.method) {
       case "initialize":
-        return conn.reply({ userAgent: FAKE_USER_AGENT, codexHome: "/home/user/.codex" });
+        return conn.reply({ userAgent, codexHome: "/home/user/.codex" });
       case "thread/start":
         return conn.reply({ thread: { id: THREAD } });
       case "thread/resume":
