@@ -360,6 +360,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
         events.VulnerabilityUpdated.make({
           ...on,
           sessionId: agent.sessionId,
+          pairing: d.paired.pairing,
           evidence: command.evidence,
           suggestedFix: command.suggestedFix,
           links: command.links,
@@ -385,6 +386,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
       decided.push(
         events.VulnerabilityDismissalProposed.make({
           ...on,
+          pairing: d.paired.pairing,
           proposal: new DismissalProposal({
             reason: command.proposeDismissal.reason,
             note: command.proposeDismissal.note,

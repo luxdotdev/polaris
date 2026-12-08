@@ -32,6 +32,8 @@ import {
   type TurnItem,
   type VulnerabilityRefused,
   type Worktree,
+  type WorkspaceId,
+  VULNERABILITY_EVENT_TAGS,
 } from "@polaris/protocol";
 import {
   Cause,
@@ -179,6 +181,11 @@ export class EventStore extends Context.Service<
       readonly sessionId: SessionId | null;
       readonly eventTypes?: ReadonlyArray<DomainEvent["_tag"]>;
     }) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
+    /** Internal record history, not part of the Host event stream. */
+    readonly readVulnerabilityEvents: (
+      workspaceId: WorkspaceId,
+      upTo: number
+    ) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
     /**
      * A session's Turns from SQL, ordered by index: those with `index < beforeIndex`
      * (all when null), at most the last `limit` of them (all when null).
@@ -412,6 +419,18 @@ export class EventStore extends Context.Service<
         inFlight: (sessionId) => Effect.sync(() => hub.inFlight(sessionId)),
         subscriberCount: Effect.sync(() => hub.size),
         readEvents,
+        readVulnerabilityEvents: (workspaceId, upTo) =>
+          sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events
+            WHERE event_type IN ${sql.in(VULNERABILITY_EVENT_TAGS.filter((tag) => tag !== "SweepStarted" && tag !== "SweepFinished"))}
+              AND COALESCE(json_extract(payload, '$.workspaceId'), json_extract(payload, '$.vulnerability.workspaceId')) = ${workspaceId}
+              AND sequence <= ${upTo} AND sequence > (
+                SELECT COALESCE(MAX(sequence), 0) FROM events WHERE event_type = 'WorkspaceRemoved'
+                  AND sequence <= ${upTo} AND json_extract(payload, '$.workspaceId') = ${workspaceId}
+              )
+            ORDER BY sequence`.pipe(
+            Effect.map((rows) => rows.map(decodeEventRow)),
+            Effect.mapError(storeError("read Vulnerability history"))
+          ),
         readConstellationEvents: (options) =>
           sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events WHERE constellation_id = ${options.constellationId} AND sequence > ${options.after} AND sequence <= ${options.upTo} ORDER BY sequence`.pipe(
             Effect.map((rows) => rows.map(decodeEventRow)),

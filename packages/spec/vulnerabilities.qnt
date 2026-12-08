@@ -59,12 +59,25 @@ module vulnerabilities_model {
   type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
                         open: bool, severity: int, preExisting: bool }
 
+  pure def heldBy(author: int, authorSide: int, written: int,
+                  review: int, side: int, round: int, phase: str): bool =
+    phase != "settled" and review > 0 and author == review and authorSide != side and written >= round
+
   pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
     val related = paired and (phase != "betweenRounds" or r.round < round)
-    val hidden = phase != "settled" and paired and r.side != side and r.round >= round
-    and { r.checkout == checkout or related, not(hidden) }
+    and { r.checkout == checkout or related, not(heldBy(r.review, r.side, r.round, review, side, round, phase)) }
   }
+
+  /** Replay one shared record's visible contributions in event order. */
+  type Contribution = { review: int, side: int, round: int, field: str, value: int }
+  type Contents = { suggestion: int, additions: Set[(str, int)] }
+
+  pure def readContents(writes: List[Contribution], review: int, side: int, round: int, phase: str): Contents =
+    writes.foldl({ suggestion: 0, additions: Set() }, (seen, write) =>
+      if (heldBy(write.review, write.side, write.round, review, side, round, phase)) seen
+      else if (write.field == "suggestion") { ...seen, suggestion: write.value }
+      else { ...seen, additions: seen.additions.union(Set((write.field, write.value))) })
 
   /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
@@ -443,6 +456,21 @@ module vulnerabilities {
     not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "betweenRounds")),
     not(visibleIn(previous, 2, 0, 2, 2, "betweenRounds")),
   })
+
+  run sharedRecordContributionsPublishTogetherTest = {
+    val published = { review: 1, side: 1, round: 1, field: "suggestion", value: 1 }
+    val current = { ...published, round: 2, value: 2 }
+    val own = { ...current, side: 2, field: "proof", value: 3 }
+    val writes = [published, current, { ...current, field: "location" }, { ...current, field: "fingerprint" },
+                  { ...current, field: "proof" }, { ...current, field: "commit" }, own]
+    val shared = Set(("location", 2), ("fingerprint", 2), ("proof", 2), ("commit", 2))
+    init.expect(and {
+      readContents(writes, 1, 2, 2, "dispatched") == { suggestion: 1, additions: Set(("proof", 3)) },
+      readContents(writes, 1, 1, 2, "dispatched") == { suggestion: 2, additions: shared },
+      readContents(writes, 1, 2, 2, "settled") == { suggestion: 2, additions: shared.union(Set(("proof", 3))) },
+      readContents(writes, 1, 2, 3, "betweenRounds") == readContents(writes, 1, 2, 2, "settled"),
+    })
+  }
 
   run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
     showsFixed(false, true),

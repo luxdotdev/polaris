@@ -43,6 +43,14 @@ of its author covers the fix. Unknown provenance does not release a sibling's in
 An accepted pair's Agent Session in the same Worktree keeps access to that published history,
 including after a new Round starts and before its workers are dispatched.
 
+A contribution to a shared record follows the same rule as a new record. A re-find names its
+Sweep; an update or dismissal proposal stamps the deciding Attempt's pair and Round even before
+its Sweep starts. Legacy writes use the fix's stamp or the covering Attempt, and a sibling's
+write with unknown provenance stays held. The paired view replays the Workspace's record events
+from the same store snapshot, skipping hidden inputs before the fold combines them. This keeps a
+published suggestion when a sibling replaces it, and a sibling's proof and locations do not take
+space in another pair's view. The ordinary Client view still uses the folded rows.
+
 For a record published in an earlier Round of the review, confirmation updates the shared Fixed
 status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
 no longer finds the Vulnerability, but it does not replace the original confirmation. History and

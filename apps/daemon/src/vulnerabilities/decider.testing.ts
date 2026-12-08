@@ -19,6 +19,7 @@ import {
   isVulnerabilityEvent,
   resolveVulnerability,
   type VulnerabilityBook,
+  type VulnerabilityEvent,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
@@ -64,6 +65,7 @@ export const NO_COVERAGE = new SweepCoverage({ clean: [], notChecked: [] });
 export class Scenario {
   book: VulnerabilityBook = emptyBook;
   readonly log: Array<DomainEvent> = [];
+  readonly history: Array<{ event: VulnerabilityEvent; occurredAt: string }> = [];
   /** The Constellations the decider reads the caller's pairing from; none by default. */
   graphs: ConstellationRecords = new Map();
   private tick = 0;
@@ -96,7 +98,10 @@ export class Scenario {
     for (const event of decided.success) {
       this.log.push(event);
 
-      if (isVulnerabilityEvent(event)) this.book = foldVulnerabilityEvent(this.book, event, at);
+      if (isVulnerabilityEvent(event)) {
+        this.history.push({ event, occurredAt: at });
+        this.book = foldVulnerabilityEvent(this.book, event, at);
+      }
     }
 
     return null;

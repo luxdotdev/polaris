@@ -1,12 +1,24 @@
 import { expect, test } from "bun:test";
-import { DomainEvent, SweepId, Workspace, type SessionId } from "@polaris/protocol";
+import {
+  CommandId,
+  DomainEvent,
+  EvidenceAttachment,
+  SweepId,
+  VulnerabilityEvidence,
+  VulnerabilityLink,
+  Workspace,
+  type SessionId,
+  type Vulnerability,
+} from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { v } from "../../vulnerabilities/decider.testing.ts";
+import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
+import { draft as finding, v } from "../../vulnerabilities/decider.testing.ts";
+import { fingerprintsOf } from "../../vulnerabilities/fingerprint.ts";
 import {
   AT,
   finish,
@@ -203,6 +215,185 @@ const accept = (attempt: typeof one) =>
 
     yield* decide(...acceptOf(attempt, revision));
   });
+
+const write = (session: SessionId, name: string, command: VulnerabilityCommand) =>
+  Vulnerabilities.use((service) =>
+    sessionVulnerabilityTools(service).run(session, CommandId.make(name), command)
+  );
+
+const update = (
+  suggestedFix: string | null,
+  evidence: VulnerabilityEvidence | null,
+  commits: string[]
+) =>
+  VulnerabilityCommand.Update({
+    vulnerabilityId: v(1),
+    suggestedFix,
+    evidence,
+    links: commits.map((sha) => VulnerabilityLink.cases.Commit.make({ sha })),
+    fix: null,
+    proposeDismissal: null,
+  });
+
+const published = "Use the published configuration";
+
+const changed = "Use the revised configuration";
+
+const suggestedFix = update(changed, null, []);
+
+const locationDraft = finding("Earlier finding", "high", "src/revised.ts");
+
+const findAgain = (draft: ReturnType<typeof finding>) =>
+  VulnerabilityCommand.Record({ draft, fingerprints: fingerprintsOf(draft, null), known: v(1) });
+
+const refind = findAgain(locationDraft);
+
+const note = EvidenceAttachment.cases.Test.make({ path: "test/config.test.ts", name: null });
+
+const proved = VulnerabilityEvidence.cases.Proved.make({ attachments: [note] });
+
+const proof = update(null, proved, []);
+
+const refindWithProof = findAgain({ ...locationDraft, evidence: proved });
+
+const sha = "abcdef12";
+
+const commitLink = update(null, null, [sha]);
+
+type Field = boolean | string | Vulnerability["locations"] | Vulnerability["evidence"] | null;
+
+const contributions: Array<{
+  name: string;
+  command: VulnerabilityCommand;
+  read: (record: Vulnerability | undefined) => Field | undefined;
+  before: Field;
+  after: Field;
+}> = [
+  {
+    name: "suggested fix",
+    command: suggestedFix,
+    read: (r) => r?.suggestedFix,
+    before: published,
+    after: changed,
+  },
+  {
+    name: "re-find location",
+    command: refind,
+    read: (r) => r?.locations,
+    before: finding("Earlier finding").locations,
+    after: [...finding("Earlier finding").locations, ...locationDraft.locations],
+  },
+  {
+    name: "re-find fingerprint",
+    command: refind,
+    read: (r) => r?.fingerprints.includes(refind.fingerprints[0] ?? ""),
+    before: false,
+    after: true,
+  },
+  {
+    name: "updated proof attachment",
+    command: proof,
+    read: (r) => r?.evidence,
+    before: VulnerabilityEvidence.cases.Reasoned.make({}),
+    after: proved,
+  },
+  {
+    name: "re-find proof attachment",
+    command: refindWithProof,
+    read: (r) => r?.evidence,
+    before: VulnerabilityEvidence.cases.Reasoned.make({}),
+    after: proved,
+  },
+  {
+    name: "Commit link",
+    command: commitLink,
+    read: (r) => r?.links.some((link) => VulnerabilityLink.guards.Commit(link) && link.sha === sha),
+    before: false,
+    after: true,
+  },
+];
+
+test.each(contributions)(
+  "a sibling's $name on shared history is held until its Round settles",
+  ({ command, read, before, after }) =>
+    run(
+      Effect.gen(function* () {
+        const { events, firstDispatch } = loopedReview(2);
+
+        yield* seed(events.slice(0, firstDispatch));
+        yield* reportFix;
+        yield* write(ONE, "published", update(published, null, []));
+        yield* commit(events.slice(firstDispatch));
+        yield* start(ONE);
+        yield* start(TWO);
+        const own = yield* write(ONE, "current", command);
+
+        expect(read(own.vulnerabilities.get(v(1)))).toEqual(after);
+        expect(read((yield* reading(TWO)).book.vulnerabilities.get(v(1)))).toEqual(before);
+        yield* finish(ONE);
+        yield* finish(TWO);
+        const next = loopedReview(3).events.slice(events.length);
+        const advance = next.findIndex(Predicate.isTagged("LoopRoundStarted"));
+
+        expect(advance).toBeGreaterThan(0);
+        yield* commit(next.slice(0, advance));
+        expect(read((yield* reading(TWO)).book.vulnerabilities.get(v(1)))).toEqual(after);
+        yield* commit(next.slice(advance));
+        expect(read((yield* reading(TWO)).book.vulnerabilities.get(v(1)))).toEqual(after);
+      })
+    )
+);
+
+test.each(["stamped", "legacy"])(
+  "a %s update before the sibling starts a Sweep stays held",
+  (format) =>
+    run(
+      Effect.gen(function* () {
+        yield* advanceRound(2);
+        yield* start(TWO);
+
+        if (format === "stamped") {
+          yield* write(ONE, "before-sweep", suggestedFix);
+        } else {
+          yield* commit([
+            DomainEvent.cases.VulnerabilityUpdated.make({
+              workspaceId: WS,
+              vulnerabilityId: v(1),
+              sessionId: ONE,
+              suggestedFix: changed,
+              evidence: null,
+              fix: null,
+              links: [],
+            }),
+          ]);
+        }
+
+        expect((yield* reading(ONE)).book.vulnerabilities.get(v(1))?.suggestedFix).toBe(changed);
+        expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.suggestedFix).toBeNull();
+      })
+    )
+);
+
+test("a sibling's re-find does not reopen the record in the other pair's view", () =>
+  run(
+    Effect.gen(function* () {
+      yield* openRound(2);
+      yield* finish(TWO, [v(1)]);
+      const reread = yield* start(TWO);
+
+      expect(reread.vulnerabilities.get(v(1))?.status).toBe("fixed");
+      // A later Sweep on the same side re-finds the record after the confirmation.
+      yield* finish(ONE);
+      yield* start(ONE);
+      const mine = yield* write(ONE, "refind-after-fix", refind);
+
+      expect(mine.vulnerabilities.get(v(1))?.status).toBe("open");
+      expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.status).toBe("fixed");
+      const independent = yield* write(TWO, "independent-refind", refind);
+
+      expect(independent.vulnerabilities.get(v(1))?.status).toBe("open");
+    })
+  ));
 
 test("settled standalone pairs can read and confirm each other's records from their own Worktrees", () =>
   run(

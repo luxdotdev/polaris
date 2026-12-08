@@ -220,10 +220,26 @@ export const VulnerabilitiesLive = Layer.effect(
       };
     });
 
-    const seenBy = (sessionId: SessionId, shown: VulnerabilityBook) =>
-      Effect.map(store.model, (model) =>
-        seenBook(pairingVisibility(model.constellations, sessionId), shown)
+    const seenBy = Effect.fnUntraced(function* (sessionId: SessionId, workspaceId: WorkspaceId) {
+      const model = yield* store.model;
+
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+      const visibility = pairingVisibility(model.constellations, sessionId);
+      const shown = scopedBook(model, workspaceId, undefined, sessionId);
+
+      if (visibility.sides.length === 0 || shown.vulnerabilities.size === 0) {
+        // Even an empty record list can have a sibling's Sweep to withhold.
+        return seenBook(visibility, shown, bookIn(model, workspaceId).sweeps, []);
+      }
+
+      const events = yield* store.readVulnerabilityEvents(workspaceId, model.sequence);
+
+      const history = events.flatMap(({ event, occurredAt }) =>
+        isVulnerabilityEvent(event) ? [{ event, occurredAt }] : []
       );
+
+      return seenBook(visibility, shown, bookIn(model, workspaceId).sweeps, history);
+    });
 
     const watch = (workspaceId: WorkspaceId, worktreeId?: WorktreeId) =>
       Stream.unwrap(

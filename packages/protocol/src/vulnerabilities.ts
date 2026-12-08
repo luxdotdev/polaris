@@ -499,12 +499,18 @@ export const vulnerabilityEventFields = {
     ...onVulnerability,
     /** The session that added them; null when the Daemon linked a Risk Finding itself. */
     sessionId: Schema.NullOr(SessionId),
+    /** The updating Attempt's pair and Round, even when it has not started a Sweep. */
+    pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
     evidence: Schema.NullOr(VulnerabilityEvidence),
     suggestedFix: Schema.NullOr(Schema.String),
     fix: Schema.NullOr(VulnerabilityFix),
     links: Schema.Array(VulnerabilityLink),
   },
-  VulnerabilityDismissalProposed: { ...onVulnerability, proposal: DismissalProposal },
+  VulnerabilityDismissalProposed: {
+    ...onVulnerability,
+    proposal: DismissalProposal,
+    pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
+  },
   /** Only the user's Clients record it. */
   VulnerabilityDismissed: { ...onVulnerability, dismissal: Dismissal },
   /** The user reopened a Dismissed one. */

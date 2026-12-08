@@ -78,13 +78,12 @@ export class Vulnerabilities extends Context.Service<
       sessionId?: SessionId
     ) => Effect.Effect<VulnerabilityBook, NotFound>;
     /**
-     * `book` as `sessionId` may see it: a pair's worker of a running paired Sweeps review Task
-     * gets nothing only its sibling pairs produced (`pairingVisibility`).
+     * The session's checkout book, without in-flight sibling contributions to a paired review.
      */
     readonly seenBy: (
       sessionId: SessionId,
-      book: VulnerabilityBook
-    ) => Effect.Effect<VulnerabilityBook>;
+      workspaceId: WorkspaceId
+    ) => Effect.Effect<VulnerabilityBook, NotFound | ServiceError>;
     /** The list, then the records each later change touched. */
     readonly watch: (
       workspaceId: WorkspaceId,
