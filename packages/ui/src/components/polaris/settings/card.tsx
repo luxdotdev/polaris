@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "../../../lib/cn";
-import { Kicker } from "../instrument-card";
 
 export interface SettingsWellProps extends HTMLAttributes<HTMLDivElement> {
   /** Rows with hairline dividers (the default), or free content such as instruments. */
@@ -14,7 +13,7 @@ export function SettingsWell({ rows = true, className, ...props }: SettingsWellP
     <div
       data-slot="settings-well"
       className={cn(
-        "border-hairline bg-well flex flex-col overflow-hidden rounded-[12px] border",
+        "bg-well flex flex-col overflow-hidden rounded-[12px]",
         rows && "divide-hairline divide-y",
         className
       )}
@@ -27,7 +26,7 @@ export interface SettingsCardProps extends Omit<HTMLAttributes<HTMLElement>, "ti
   readonly title: ReactNode;
   /** One aside: a summary ("4 of 5 on") or one control. */
   readonly aside?: ReactNode;
-  /** The footer's mono status line. */
+  /** The footer's status line, in sentence case. */
   readonly status?: ReactNode;
   /** At most one footer action, a SettingsButton. */
   readonly action?: ReactNode;
@@ -67,7 +66,7 @@ export function SettingsCard({
       {children}
       {footer ? (
         <footer className="pl-gap mt-auto flex min-h-10 items-center justify-between gap-3">
-          <Kicker className="min-w-0 truncate font-normal tracking-[0.06em]">{status}</Kicker>
+          <span className="text-caption text-text-subtle min-w-0 truncate">{status}</span>
           {action}
         </footer>
       ) : null}

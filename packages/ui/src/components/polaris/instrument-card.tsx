@@ -36,7 +36,7 @@ export interface InstrumentHeaderSlot {
 }
 
 export interface InstrumentFooterSlot {
-  /** The mono status line, set as a Kicker. */
+  /** The footer's status line, in sentence case. */
   readonly status: ReactNode;
   /** At most one action, at the trailing edge. */
   readonly action?: ReactNode | undefined;
@@ -56,7 +56,7 @@ export interface InstrumentSlots {
 
 export const HERO_MAX_HEIGHT = 160;
 
-const WELL = "rounded-[12px] border border-hairline bg-well";
+const WELL = "rounded-[12px] bg-well";
 
 const Well = ({ children }: { readonly children: ReactNode }) => (
   <div data-slot="instrument-well" className={cn(WELL, "shrink-0 overflow-hidden")}>
@@ -87,7 +87,7 @@ function Footer({ status, action }: InstrumentFooterSlot) {
       data-slot="instrument-footer"
       className="border-hairline flex min-h-9 shrink-0 items-center gap-2 border-t px-4 py-1.5"
     >
-      <Kicker className="min-w-0 flex-1 truncate">{status}</Kicker>
+      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{status}</span>
       {action}
     </footer>
   );

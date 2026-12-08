@@ -1,8 +1,9 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { Popover } from "../ui/popover";
 import { InstrumentCard, InstrumentPopoverContent, Kicker } from "./instrument-card";
+import { SettingsCard, SettingsWell } from "./settings";
 
 afterEach(cleanup);
 
@@ -53,5 +54,54 @@ describe("InstrumentCard", () => {
     render(<Kicker parts={["Sessions", 4]} />);
 
     expect(slot("kicker")?.textContent).toBe("Sessions · 4");
+  });
+});
+
+const HAIRLINE = /(^|\s)(border|ring-1)(\s|$)/;
+
+const CAPS = /(^|\s)(uppercase|font-mono)(\s|$)/;
+
+// DESIGN.md 2026-12-07 Q1-A and Q3-A: footers read as sentences; a well inside a card has no hairline.
+describe.each([
+  {
+    name: "InstrumentCard",
+    footer: "instrument-footer",
+    well: "instrument-well",
+    card: () => (
+      <InstrumentCard
+        header={{ title: "Usage" }}
+        wells={[<p key="a">Spend</p>]}
+        footer={{ status: "Pinned sessions are kept" }}
+      />
+    ),
+  },
+  {
+    name: "SettingsCard",
+    footer: "settings-card",
+    well: "settings-well",
+    card: () => (
+      <SettingsCard title="Auto-archive" status="Pinned sessions are kept">
+        <SettingsWell>
+          <p>Row</p>
+        </SettingsWell>
+      </SettingsCard>
+    ),
+  },
+])("$name", ({ footer, well, card }) => {
+  test("the footer status is sentence-case text, not a mono caps kicker", () => {
+    render(card());
+
+    const status = screen.getByText("Pinned sessions are kept");
+
+    expect(slot(footer)?.contains(status)).toBe(true);
+    expect(status.closest('[data-slot="kicker"]')).toBeNull();
+    expect(status.className).not.toMatch(CAPS);
+  });
+
+  test("its wells are tonal insets with no hairline of their own", () => {
+    render(card());
+
+    expect(slot(well)?.className).toContain("bg-well");
+    expect(slot(well)?.className).not.toMatch(HAIRLINE);
   });
 });

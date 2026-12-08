@@ -147,9 +147,9 @@ export const CompletionPlacement = ({
 }) => (
   <SettingsWell aria-label="Completion placement" data-testid="completion-placement">
     <div className="px-panel flex items-center gap-3 py-2">
-      <Kicker className="text-text-subtle min-w-0 flex-1 truncate">
+      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
         Where each host's completion runs · Auto picks the stronger machine
-      </Kicker>
+      </span>
       <Kicker className="text-text-subtle flex shrink-0 gap-3" aria-hidden>
         <span className={MODEL_LANE}>Model</span>
         <span className={PLACEMENT_LANE}>Runs on</span>
