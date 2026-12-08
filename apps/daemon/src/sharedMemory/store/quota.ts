@@ -23,15 +23,6 @@ export const storeBudget = (limits?: Partial<StoreBudget>) =>
 
 export type MutationStore = { readonly db: Database; readonly budget: StoreBudget };
 
-export const checkLessonSlot = ({ db, budget }: MutationStore) => {
-  // The AUTOINCREMENT high-water mark counts both live and retired Lesson IDs.
-  const full = db
-    .query("SELECT 1 FROM sqlite_sequence WHERE name = 'lessons' AND seq >= ?")
-    .get(budget.lessons);
-
-  if (full !== null) throw memoryError("capacity");
-};
-
 export const checkRevisionSlot = ({ budget }: MutationStore, revision: number) => {
   if (revision >= budget.revision) throw memoryError("capacity");
 };
@@ -41,7 +32,7 @@ export const checkRetainedBudget = (
   { db, budget }: MutationStore,
   { lessons = 0, guards = 0 }: { lessons?: number; guards?: number } = {}
 ) => {
-  const liveLimit = Math.min(Math.floor(budget.guards / 2), budget.requests);
+  const liveLimit = budget.lessons;
 
   const live = db
     .query<{ count: number }, [number]>(
@@ -55,6 +46,7 @@ export const checkRetainedBudget = (
   const guardRoom = budget.guards - 2 * charged - guards;
 
   if (
+    charged > liveLimit ||
     charged > budget.requests ||
     guardRoom < 0 ||
     db.query("SELECT 1 FROM guards LIMIT 1 OFFSET ?").get(guardRoom) !== null ||

@@ -304,9 +304,11 @@ test("user correction survives stale and autonomous replacements, including new 
         );
 
         const forgetId = RequestId.make("pending-forget");
+        const forgetting = session("billing-agent", "billing", "forget-turn");
         expect(
-          approvedChange(yield* store.forget(billing, { ...ref(correction), requestId: forgetId }))
-            .kind
+          approvedChange(
+            yield* store.forget(forgetting, { ...ref(correction), requestId: forgetId })
+          ).kind
         ).toBe("forget");
         expect(yield* store.read(billing, { id: saved.id })).toEqual(correction);
 
@@ -341,9 +343,10 @@ test("user correction survives stale and autonomous replacements, including new 
         expect(yield* store.read(billing, { id: saved.id })).toEqual(newer);
 
         const approvedId = RequestId.make("fresh-revision");
+        const editing = session("billing-agent", "billing", "edit-turn");
 
         const approved = approvedChange(
-          yield* store.revise(billing, {
+          yield* store.revise(editing, {
             ...ref(newer),
             title: newer.title,
             body: "Use the approved shared codec.",
@@ -351,7 +354,7 @@ test("user correction survives stale and autonomous replacements, including new 
           })
         );
 
-        yield* store.applyApproved(billing, approved, approvedId);
+        yield* store.applyApproved(editing, approved, approvedId);
         const final = yield* store.read(billing, { id: newer.id });
         expect(final).toMatchObject({
           protection: "user-protected",
@@ -613,32 +616,33 @@ test.each([
       })
     );
 
-    const request = (requestId: RequestId) =>
+    const request = (requestId: RequestId, actor = billing) =>
       Effect.gen(function* () {
         const store = trusted(yield* SharedMemory);
 
         switch (operation) {
           case "Host create":
-            return yield* store.create(billing, {
+            return yield* store.create(actor, {
               title: "Host guidance",
               body: "Check shared outputs.",
               scope: "host",
               requestId,
             });
           case "protected revise":
-            return yield* store.revise(billing, {
+            return yield* store.revise(actor, {
               ...ref(saved),
               title,
               body: "Different guidance.",
               requestId,
             });
           case "protected forget with an internal correlation ID":
-            return yield* store.forget(billing, { ...ref(saved), requestId });
+            return yield* store.forget(actor, { ...ref(saved), requestId });
         }
       });
 
     const draft = approvedChange<unknown>(await run(root, request(requestId)));
     const freshId = RequestId.make("fresh-request");
+    const freshTurn = session("billing-agent", "billing", "next-turn");
 
     const completed = await run(
       root,
@@ -651,8 +655,9 @@ test.each([
         expect(yield* store.read(billing, { id: saved.id })).toEqual(saved);
         expect((yield* store.search(hostReader, {})).lessons).toEqual([]);
 
-        const fresh = approvedChange<unknown>(yield* request(freshId));
-        const result = yield* store.applyApproved(billing, fresh, freshId);
+        expect((yield* Effect.flip(request(freshId))).reason).toBe("conflict");
+        const fresh = approvedChange<unknown>(yield* request(freshId, freshTurn));
+        const result = yield* store.applyApproved(freshTurn, fresh, freshId);
 
         return { draft: fresh, receipt: refReceipt(result) };
       })

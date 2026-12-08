@@ -22,12 +22,7 @@ import type {
 import { memoryError } from "./errors.ts";
 import { isGuarded, newGuardCount, rememberGuard } from "./guards.ts";
 import { insertLesson, readLesson, removeLesson, reviseLesson } from "./lessons.ts";
-import {
-  checkLessonSlot,
-  checkRetainedBudget,
-  checkRevisionSlot,
-  type MutationStore,
-} from "./quota.ts";
+import { checkRetainedBudget, checkRevisionSlot, type MutationStore } from "./quota.ts";
 import {
   completeApproval,
   mutationRequest,
@@ -157,7 +152,6 @@ export const create = (
 
   if (previous !== null) return { kind: "replayed", value: previous };
   checkGuard(db, actor, content);
-  checkLessonSlot(store);
 
   if (scope === "host")
     return approval(
@@ -296,7 +290,6 @@ const applyChange = (
   if (change.kind === "create") {
     const sourceTurn = approvedSource(actor, change.sourceTurn);
     checkGuard(db, actor, change.after);
-    checkLessonSlot(store);
 
     return insertLesson(db, { workspaceId: null, content: change.after, sourceTurn, now });
   }

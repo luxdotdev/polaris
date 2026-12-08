@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ import {
   type MemoryWriteGuard,
   SharedMemory,
 } from "../service.ts";
+import { lessonStorePath } from "./database.ts";
 import { sharedMemoryLayer } from "./index.ts";
 import type { StoreBudget } from "./quota.ts";
 
@@ -30,6 +32,11 @@ const agent: MemoryAgent = {
     workspaceId: WorkspaceId.make("release"),
     sourceTurn: { sessionId, turnId: TurnId.make("release-turn") },
   },
+};
+
+const nextTurn: MemoryAgent = {
+  ...agent,
+  context: { ...agent.context, sourceTurn: { sessionId, turnId: TurnId.make("next-turn") } },
 };
 
 const owner = { kind: "user" } as const;
@@ -75,16 +82,18 @@ const ref = ({ id, revision }: Pick<Lesson, "id" | "revision">) => ({
   expectedRevision: revision,
 });
 
-test("a retired lesson still occupies its lifetime slot and its receipt survives reopen", () =>
+test("forget frees an active slot without reusing the ID or losing its receipt", () =>
   fixture(async (root) => {
     const limits = { lessons: 1 };
     const requestId = RequestId.make("save-checklist");
     const input = { ...first, requestId };
+    const host = { ...second, scope: "host" as const, requestId: RequestId.make("host-notes") };
 
     const saved = await run(root, limits, (store) =>
       Effect.gen(function* () {
         const saved = applied(yield* store.create(agent, input, guard));
         expect((yield* Effect.flip(store.create(agent, second, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.create(agent, host, guard))).reason).toBe("capacity");
         yield* store.forget(owner, ref(saved), guard);
 
         return saved;
@@ -98,8 +107,11 @@ test("a retired lesson still occupies its lifetime slot and its receipt survives
           value: { id: saved.id, revision: saved.revision },
         });
         expect((yield* Effect.flip(store.create(agent, first, guard))).reason).toBe("protected");
-        const host = { ...second, scope: "host" as const, requestId: RequestId.make("host-notes") };
-        expect((yield* Effect.flip(store.create(agent, host, guard))).reason).toBe("capacity");
+        const replacement = applied(yield* store.create(agent, second, guard));
+        expect(replacement.id).not.toBe(saved.id);
+        expect((yield* store.search(agent, {})).lessons.map(({ id }) => id)).toEqual([
+          replacement.id,
+        ]);
       })
     );
   }));
@@ -191,7 +203,10 @@ test("completed receipts and abandoned reservations share a durable budget", () 
           requestId: RequestId.make("host-version"),
         };
 
-        expect((yield* Effect.flip(store.create(agent, alternate, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.create(agent, alternate, guard))).reason).toBe("conflict");
+        expect((yield* Effect.flip(store.create(nextTurn, alternate, guard))).reason).toBe(
+          "capacity"
+        );
         const other = { ...third, requestId: RequestId.make("local-version") };
         expect((yield* Effect.flip(store.create(agent, other, guard))).reason).toBe("capacity");
         const unkeyed = applied(yield* store.create(agent, third, guard));
@@ -205,6 +220,47 @@ test("completed receipts and abandoned reservations share a durable budget", () 
           guard
         );
         expect((yield* store.search(agent, {})).lessons.map(({ id }) => id)).toEqual([saved.id]);
+      })
+    );
+  }));
+
+test("the approval-turn migration preserves legacy receipts and exact abandoned requests", () =>
+  fixture(async (root) => {
+    const local = { ...first, requestId: RequestId.make("legacy-save") };
+    const host = { ...second, scope: "host" as const, requestId: RequestId.make("legacy-review") };
+
+    const saved = await run(root, {}, (store) =>
+      Effect.gen(function* () {
+        const saved = applied(yield* store.create(agent, local, guard));
+        pending(yield* store.create(agent, host, guard));
+
+        return saved;
+      })
+    );
+
+    using db = new Database(lessonStorePath(root));
+    db.exec(
+      "DROP INDEX requests_approval_turn; ALTER TABLE requests DROP COLUMN approval_turn; PRAGMA user_version = 1;"
+    );
+
+    await run(root, {}, (store) =>
+      Effect.gen(function* () {
+        expect(yield* store.create(agent, local, guard)).toEqual({
+          kind: "replayed",
+          value: { id: saved.id, revision: saved.revision },
+        });
+        expect((yield* Effect.flip(store.create(agent, host, guard))).reason).toBe("conflict");
+        const input = { ...host, requestId: RequestId.make("fresh-review") };
+        const draft = pending(yield* store.create(agent, input, guard));
+        yield* store.applyApproved(agent, draft, input.requestId, guard);
+
+        const another = {
+          ...third,
+          scope: "host" as const,
+          requestId: RequestId.make("separate-review"),
+        };
+
+        expect(pending(yield* store.create(agent, another, guard)).kind).toBe("create");
       })
     );
   }));

@@ -48,6 +48,13 @@ const schema = `
   PRAGMA user_version = 1;
 `;
 
+const addApprovalTurn = `
+  ALTER TABLE requests ADD COLUMN approval_turn TEXT;
+  CREATE UNIQUE INDEX requests_approval_turn ON requests(approval_turn)
+    WHERE approval_turn IS NOT NULL;
+  PRAGMA user_version = 2;
+`;
+
 const privateDirectory = (directory: string) => {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
@@ -96,7 +103,9 @@ const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
   if (version === 0) db.exec(schema);
-  else if (version !== 1) throw new Error("Unsupported lesson store version");
+
+  if (version === 0 || version === 1) db.exec(addApprovalTurn);
+  else if (version !== 2) throw new Error("Unsupported lesson store version");
 
   verifyIndex(db);
 };
