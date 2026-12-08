@@ -11,7 +11,12 @@ import {
   Starter,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
-import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
+import type {
+  ConstellationBinding,
+  ConstellationContext,
+} from "../../engine/constellation.inputs.ts";
+import { admitAttributedText } from "../../store/attributedText.ts";
+import type { ProtectTransfer } from "../../store/EventStore.ts";
 import type { ConstellationDecision } from "../../engine/constellation.ts";
 import { decideSession } from "../../engine/session.ts";
 import { pickCelestial } from "../../store/celestial.ts";
@@ -158,16 +163,33 @@ export const decideNavigatorStart = (
   };
 };
 
-const leadRefused = (): ConstellationDecision => ({
-  events: [],
-  rejection: refusal(undefined, [
+const leadRefusal = () =>
+  refusal(undefined, [
     finding(
       "E-LEAD",
       "The Navigator's Lead session could not be started",
       "Start the Constellation again from a live session in this workspace."
     ),
-  ]),
-});
+  ]);
+
+const leadRefused = (): ConstellationDecision => ({ events: [], rejection: leadRefusal() });
+
+/** Check the command's title and brief against the prospective Lead, including its Starter. */
+export const admitNavigatorStart = (binding: ConstellationBinding, command: NavigatorStart) =>
+  binding.kind === "user"
+    ? undefined
+    : Effect.fnUntraced(function* (protect: ProtectTransfer) {
+        const { name, brief } = command.start;
+
+        const admitted = yield* admitAttributedText(
+          [binding.sessionId],
+          navigatorLeadId(command.constellationId),
+          protect,
+          name.trim() !== "" || (brief?.trim() ?? "") !== ""
+        );
+
+        if (!admitted) return yield* leadRefusal();
+      });
 
 /** Run the new Lead's first Turn once its commit is durable; a replayed command starts nothing. */
 export const runLeadBrief = (

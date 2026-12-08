@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  AnswerAction,
   AttemptId,
   CommandId,
   ConstellationEvent,
@@ -530,23 +531,28 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
   );
 });
 
+const attachStandalone = Effect.gen(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        DomainEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          sessionId: STANDALONE,
+        }),
+      ]),
+  });
+});
+
 test("Watch replays a Claim's head without fencing the Navigator for unrendered Worker details", async () => {
   const w = world();
   await w.run(
     Effect.gen(function* () {
       yield* setup();
       const store = yield* EventStore;
-      yield* store.commit({
-        commandId: null,
-        decide: (model) =>
-          Effect.succeed([
-            DomainEvent.cases.NavigatorAttached.make({
-              constellationId: CID,
-              revision: model.constellations.get(CID)!.graph.revision + 1,
-              sessionId: STANDALONE,
-            }),
-          ]),
-      });
+      yield* attachStandalone;
       const privacy = store.memoryPrivacy;
       privacy.bindShares(Effect.succeed([]));
       yield* privacy.serialize(privacy.recordExposure(WORKER));
@@ -621,23 +627,26 @@ const replaceNavigator = Effect.gen(function* () {
   });
 });
 
-const directNavigatorShare = new Share({
-  id: ShareId.make("nav-share"),
-  target: ShareTarget.cases.Session.make({ sessionId: RECIPIENT }),
-  issuer: "https://example.com",
-  person: new SharePerson({
-    id: PersonId.make("nav-guest"),
-    login: "guest",
-    name: "Guest",
-    avatarUrl: null,
-    commitEmail: null,
-  }),
-  role: "commenter",
-  grant: SHARE_ROLE_GRANTS.commenter,
-  createdAt: AT,
-  expiresAt: "2099-01-01T00:00:00.000Z",
-  revokedAt: null,
-});
+const shareForNavigator = (sessionId: SessionId) =>
+  new Share({
+    id: ShareId.make("nav-share"),
+    target: ShareTarget.cases.Session.make({ sessionId }),
+    issuer: "https://example.com",
+    person: new SharePerson({
+      id: PersonId.make("nav-guest"),
+      login: "guest",
+      name: "Guest",
+      avatarUrl: null,
+      commitEmail: null,
+    }),
+    role: "commenter",
+    grant: SHARE_ROLE_GRANTS.commenter,
+    createdAt: AT,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    revokedAt: null,
+  });
+
+const directNavigatorShare = shareForNavigator(RECIPIENT);
 
 test.each([
   { route: "turn", shared: false },
@@ -688,6 +697,96 @@ test.each([
         }
 
         expect(memoryPrivacy.exposed(RECIPIENT)).toBe(!shared);
+      })
+    );
+  }
+);
+
+test.each([
+  { author: "lead", exposed: true, shared: true },
+  { author: "lead", exposed: true, shared: false },
+  { author: "lead", exposed: false, shared: true },
+  { author: "user", exposed: true, shared: true },
+] as const)(
+  "a $author decline in status and Watch (exposed: $exposed, shared: $shared)",
+  async (c) => {
+    const w = world();
+    const reason = "Use the existing column order";
+    const withheld = c.author === "lead" && c.exposed && c.shared;
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* attachStandalone;
+        const { memoryPrivacy } = yield* EventStore;
+        const graphs = yield* Constellations;
+        const { graph } = yield* record;
+        const lead = { kind: "session", sessionId: graph.leadSessionId } as const;
+        const navigator = { kind: "session", sessionId: STANDALONE } as const;
+        const worker = { kind: "session", sessionId: WORKER } as const;
+        const attemptId = AttemptId.make("a1");
+        memoryPrivacy.bindShares(Effect.succeed(c.shared ? [shareForNavigator(STANDALONE)] : []));
+
+        if (c.exposed) yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(lead.sessionId));
+
+        const proposed = yield* graphs.command(
+          worker,
+          commandId(),
+          C.WorkerPropose.make({ constellationId: CID, attemptId, task: task(B) })
+        );
+
+        const declined = yield* graphs.command(
+          c.author === "user" ? user : lead,
+          commandId(),
+          C.Answer.make({
+            constellationId: CID,
+            action: AnswerAction.cases.Proposal.make({
+              proposalId: proposed.proposals[0]!.proposalId,
+              accept: false,
+              reason,
+            }),
+          })
+        );
+
+        expect(declined.proposals).toEqual([]);
+        yield* graphs.command(
+          worker,
+          commandId(),
+          C.WorkerAsk.make({
+            constellationId: CID,
+            attemptId,
+            question: new ConstellationQuestion({
+              id: "base",
+              text: "Which branch?",
+              to: "user",
+              blocking: true,
+            }),
+          })
+        );
+        yield* deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST));
+
+        const turn = w.turns.find(
+          (turn) => turn.sessionId === STANDALONE && watchTriggered(turn.trigger)
+        );
+
+        expect(turn?.trigger).toMatchObject({ leadTurnIds: [] });
+        expect(memoryPrivacy.exposed(STANDALONE)).toBe(
+          c.author === "lead" && c.exposed && !c.shared
+        );
+
+        const view = { since: graph.revision };
+        const status = yield* graphs.status(navigator, CID, false, view);
+        const owner = yield* graphs.status(user, CID, false, view);
+        expect(owner.summary).toContain(`Proposal declined: ${reason}.`);
+
+        for (const text of [turn?.prompt, status.summary]) {
+          expect(text).toContain(
+            withheld
+              ? "Proposal declined: Private Worker text withheld."
+              : `Proposal declined: ${reason}.`
+          );
+
+          if (withheld) expect(text).not.toContain(reason);
+        }
       })
     );
   }

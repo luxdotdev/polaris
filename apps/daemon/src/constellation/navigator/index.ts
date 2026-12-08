@@ -6,6 +6,7 @@ export { defaultLeadBrief } from "./brief.ts";
 export { withNavigatorRelease } from "./release.ts";
 
 export {
+  admitNavigatorStart,
   decideNavigatorStart,
   navigatorLeadId,
   navigatorStarts,

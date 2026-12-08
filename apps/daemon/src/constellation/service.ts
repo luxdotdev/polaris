@@ -69,6 +69,7 @@ import { CleanupReports, cleanupText } from "./cleanup/reports.ts";
 import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import {
+  admitNavigatorStart,
   decideNavigatorStart,
   navigatorLeadId,
   navigatorStarts,
@@ -492,9 +493,13 @@ const make = Effect.gen(function* () {
         ? (input.start.settings?.navigator ?? (yield* navigatorOnStart))
         : false;
 
+    const navigatorStart = navigatorStarts(input, navigatorOn) ? input : null;
+
     const commit = yield* store
       .commit({
         commandId,
+        admitDelivery:
+          navigatorStart === null ? undefined : admitNavigatorStart(binding, navigatorStart),
         decide: Effect.fnUntraced(
           function* (model: ReadModel) {
             const record = model.constellations.get(input.constellationId);
@@ -560,8 +565,8 @@ const make = Effect.gen(function* () {
             };
 
             const decision =
-              record === undefined && navigatorStarts(input, navigatorOn)
-                ? decideNavigatorStart(model, input, ctx)
+              record === undefined && navigatorStart !== null
+                ? decideNavigatorStart(model, navigatorStart, ctx)
                 : withNavigatorRelease(record, decideConstellation(record, input, ctx));
 
             if (decision.rejection !== null) return yield* decision.rejection;
@@ -583,7 +588,7 @@ const make = Effect.gen(function* () {
       commit,
       prepared,
       input,
-      navigatorStart: navigatorStarts(input, navigatorOn) ? input : null,
+      navigatorStart,
     };
   });
 
