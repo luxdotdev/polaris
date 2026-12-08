@@ -93,8 +93,11 @@ its history. A held confirmation therefore cannot reject the write or hide it fr
 keeps the authoritative record Fixed and discards the superseded intent when the confirmation
 becomes visible. Other fields in the same update still apply. Fingerprints from held re-finds
 cannot redirect matches. A pair can still independently match an entirely held record's first
-report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
-cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.
+report, receiving credit without its sibling's draft. A Sweep finish answers with the author's
+observations and confirmations from its projected book until the Round publishes. Only a
+confirmation that also satisfies the stored rules makes a durable change to status. If a stored
+merge maps a Sweep's found and no-longer-found observations to the same id, the stored Sweep
+keeps it once, as found. This holds whether the merge came before or after the finish.
 
 The paired command checks the projected list against the snapshot byte budget before checking the
 stored list. Neither is an upper bound on the other: a held Sweep can grow the stored list, while

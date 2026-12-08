@@ -295,17 +295,21 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
     const sweep = yield* sweepOf(d, agent);
     const missing = yield* noLongerFound(d, sweep, command.noLongerFinds);
     const on = { workspaceId: d.workspaceId, sweepId: sweep.id };
+    const viewConfirmations = missing.filter((v) => confirms(v, sweep)).map((v) => v.id);
+
+    const observation = {
+      ...on,
+      coverage: command.coverage,
+      noLongerFound: missing.map((v) => v.id),
+    };
 
     return [
-      events.SweepFinished.make({
-        ...on,
-        coverage: command.coverage,
-        noLongerFound: missing.map((v) => v.id),
-      }),
-      // Fixed only here: a later Sweep, independent of every standing fix (`checkFix`).
-      ...missing
-        .filter((v) => confirms(v, sweep) && confirmsStored(d.book, v.id, sweep))
-        .map((v) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id })),
+      events.SweepFinished.make(
+        d.projection === undefined ? observation : { ...observation, viewConfirmations }
+      ),
+      ...viewConfirmations
+        .filter((id) => confirmsStored(d.book, id, sweep))
+        .map((vulnerabilityId) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId })),
     ];
   });
 

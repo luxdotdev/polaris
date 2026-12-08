@@ -1069,10 +1069,14 @@ checks the projected list first, then the stored list, with no per-list counts i
 fingerprints, except for a blind match on an entirely held record's original report. The runtime
 uses the same projection inside `vulnerabilities/layer.ts`'s commit callback, including earlier
 staged events, rather than deciding against a projection from before the commit.
-`showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
-without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
-`noLongerFound` even when another Sweep already made the record Fixed; a second observation does
-not replace the original confirmation. `afterFind` clears an existing label when a later
+`showsFixed` projects a sibling's durable confirmation only for previously published history,
+without revealing the confirming Sweep. `finishViews` separates what the author sees until its
+Round publishes from what the stored book can confirm. `normalizedMissing` drops duplicate ids
+and gives a found observation precedence when a merge would make it also no longer found.
+`worktreeRounds.test.ts` compares the complete MCP finish response with and without a held merge
+and tests normalization whether the merge comes before or after the finish. The status model's
+`finish` keeps each Sweep's `noLongerFound` even when another Sweep already made the record Fixed;
+a second observation does not replace the original confirmation. `afterFind` clears an existing label when a later
 observation is verified as changed. A legacy observation can leave the display label intact but
 permanently withholds the record's observation proof. The runtime persists that proof in the
 SQLite row, without inferring it from capped locations or backfilling old rows.

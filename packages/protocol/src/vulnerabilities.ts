@@ -478,6 +478,8 @@ export const vulnerabilityEventFields = {
     sweepId: SweepId,
     coverage: SweepCoverage,
     noLongerFound: Schema.Array(VulnerabilityId),
+    /** The pair's confirmation results before publication; stored confirmations are separate events. */
+    viewConfirmations: Schema.optionalKey(Schema.Array(VulnerabilityId)),
   },
   /** A new record, credited to the Sweep that found it. */
   VulnerabilityRecorded: {

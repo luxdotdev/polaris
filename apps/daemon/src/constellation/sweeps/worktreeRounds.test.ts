@@ -379,25 +379,28 @@ test("a finished pair's later contributions stay in its open Round", () =>
     })
   ));
 
-const sharedMergeRound = Effect.gen(function* () {
-  const { events, firstDispatch } = loopedReview(2);
+const sharedMergeRound = (withFix = false) =>
+  Effect.gen(function* () {
+    const { events, firstDispatch } = loopedReview(2);
 
-  yield* seed(events.slice(0, firstDispatch));
-  yield* start(ONE);
-  yield* record(ONE, "Earlier primary finding");
-  yield* record(ONE, "Earlier second finding", "src/second.ts");
-  yield* finish(ONE);
-  yield* commit(events.slice(firstDispatch));
-  yield* start(ONE);
-  yield* start(TWO);
-});
+    yield* seed(events.slice(0, firstDispatch));
+    yield* start(ONE);
+    yield* record(ONE, "Earlier primary finding");
+    yield* record(ONE, "Earlier second finding", "src/second.ts");
+
+    if (withFix) yield* fix(ONE, v(2));
+    yield* finish(ONE);
+    yield* commit(events.slice(firstDispatch));
+    yield* start(ONE);
+    yield* start(TWO);
+  });
 
 test.each(["working", "accepted"])(
   "a merge from the %s Attempt leaves its sibling's Round book unchanged",
   (state) =>
     run(
       Effect.gen(function* () {
-        yield* sharedMergeRound;
+        yield* sharedMergeRound();
 
         if (state === "accepted") {
           yield* finish(ONE);
@@ -454,7 +457,7 @@ test.each(["working", "accepted"])(
 test("opposing merges stay independent until the first applicable merge is published", () =>
   run(
     Effect.gen(function* () {
-      yield* sharedMergeRound;
+      yield* sharedMergeRound();
       yield* write(ONE, "primary-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
 
       const twoView = yield* write(
@@ -475,6 +478,80 @@ test("opposing merges stay independent until the first applicable merge is publi
       expect(settled.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
     })
   ));
+
+const finishBesideMerge = (held: boolean) =>
+  run(
+    Effect.gen(function* () {
+      yield* sharedMergeRound(true);
+
+      if (held)
+        yield* write(ONE, "held-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+      yield* write(TWO, "found-primary", refind);
+      const service = yield* Vulnerabilities;
+
+      const tool = vulnerabilityTools(
+        { sessionId: TWO, ids: idempotency() },
+        { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+      ).find((one) => one.name === "sweep_finish");
+
+      if (tool === undefined) return yield* Effect.die("Missing sweep_finish");
+
+      const result = yield* Effect.promise(() =>
+        tool.call({ clean: ["src"], notChecked: [], noLongerFinds: [v(2)] })
+      );
+
+      yield* finish(ONE);
+      yield* accept(draft(SR1, "w3", ONE));
+      yield* accept(draft(SR2, "w4", TWO));
+      const published = (yield* reading(TWO)).book;
+
+      return { result, published };
+    })
+  );
+
+test("a held merge does not change the sibling's Sweep finish response", async () => {
+  const ordinary = await finishBesideMerge(false);
+  const held = await finishBesideMerge(true);
+
+  expect(ordinary.result.content.map((part) => part.text).join("\n")).toContain("made 1 Fixed");
+  expect(JSON.stringify(held.result)).toBe(JSON.stringify(ordinary.result));
+  expect(ordinary.published.vulnerabilities.get(v(2))?.status).toBe("fixed");
+  expect(held.published.vulnerabilities.get(v(1))?.status).toBe("open");
+  expect(held.published.sweeps.get(SweepId.make("S-3"))?.fixed).toEqual([]);
+});
+
+test.each(["before", "after"])(
+  "a merge %s finish leaves one consistent published observation",
+  (when) =>
+    run(
+      Effect.gen(function* () {
+        yield* sharedMergeRound();
+
+        const merge = write(
+          ONE,
+          "round-merge",
+          VulnerabilityCommand.Merge({ from: v(2), into: v(1) })
+        );
+
+        if (when === "before") yield* merge;
+        yield* write(TWO, "found-primary", refind);
+        yield* finish(TWO, [v(2)]);
+
+        if (when === "after") yield* merge;
+        yield* finish(ONE);
+        yield* accept(draft(SR1, "w3", ONE));
+        yield* accept(draft(SR2, "w4", TWO));
+        const book = (yield* reading(TWO)).book;
+
+        expect(book.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
+        expect(book.sweeps.get(SweepId.make("S-3"))).toMatchObject({
+          found: [v(1)],
+          noLongerFound: [],
+          fixed: [],
+        });
+      })
+    )
+);
 
 test.each(["stamped", "legacy"])(
   "a %s update before the sibling starts a Sweep stays held",
