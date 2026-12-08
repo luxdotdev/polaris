@@ -494,12 +494,13 @@ const make = Effect.gen(function* () {
         : false;
 
     const navigatorStart = navigatorStarts(input, navigatorOn) ? input : null;
+    let admitStart: ReturnType<typeof admitNavigatorStart>;
 
     const commit = yield* store
       .commit({
         commandId,
         admitDelivery:
-          navigatorStart === null ? undefined : admitNavigatorStart(binding, navigatorStart),
+          navigatorStart === null ? undefined : (protect) => admitStart?.(protect) ?? Effect.void,
         decide: Effect.fnUntraced(
           function* (model: ReadModel) {
             const record = model.constellations.get(input.constellationId);
@@ -524,6 +525,10 @@ const make = Effect.gen(function* () {
               const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
 
               if (unsupported !== null) return yield* refusal(record, [unsupported]);
+
+              // Derive admission from the same title snapshot as the generated brief.
+              if (navigatorStart !== null)
+                admitStart = admitNavigatorStart(binding, navigatorStart, lead.session.title);
             }
 
             yield* checkPlacedWorkerModes(record, model, hostId, prepared.attempts);

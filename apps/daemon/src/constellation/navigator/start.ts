@@ -174,22 +174,37 @@ const leadRefusal = () =>
 
 const leadRefused = (): ConstellationDecision => ({ events: [], rejection: leadRefusal() });
 
-/** Check the command's title and brief against the prospective Lead, including its Starter. */
-export const admitNavigatorStart = (binding: ConstellationBinding, command: NavigatorStart) =>
-  binding.kind === "user"
-    ? undefined
-    : Effect.fnUntraced(function* (protect: ProtectTransfer) {
-        const { name, brief } = command.start;
+/** Admit command-authored text and the stored title that only the default brief copies. */
+export const admitNavigatorStart = (
+  binding: ConstellationBinding,
+  command: NavigatorStart,
+  navigatorTitle: string
+) => {
+  const { name, brief, leadSessionId } = command.start;
+  const hasCommandText = name.trim() !== "" || (brief?.trim() ?? "") !== "";
 
-        const admitted = yield* admitAttributedText(
-          [binding.sessionId],
-          navigatorLeadId(command.constellationId),
-          protect,
-          name.trim() !== "" || (brief?.trim() ?? "") !== ""
-        );
+  const commandAuthor =
+    binding.kind === "session" && hasCommandText ? binding.sessionId : undefined;
 
-        if (!admitted) return yield* leadRefusal();
-      });
+  const titleSource =
+    brief === undefined && navigatorTitle.trim() !== "" ? leadSessionId : undefined;
+
+  // A session Start's authenticated caller is the Navigator, so both sources name the same session.
+  const source = commandAuthor ?? titleSource;
+
+  if (source === undefined) return undefined;
+
+  return Effect.fnUntraced(function* (protect: ProtectTransfer) {
+    const admitted = yield* admitAttributedText(
+      [source],
+      navigatorLeadId(command.constellationId),
+      protect,
+      true
+    );
+
+    if (!admitted) return yield* leadRefusal();
+  });
+};
 
 /** Run the new Lead's first Turn once its commit is durable; a replayed command starts nothing. */
 export const runLeadBrief = (
