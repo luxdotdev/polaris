@@ -137,6 +137,27 @@ export class SweepCredit extends Schema.Class<SweepCredit>("SweepCredit")({
   at: Timestamp,
 }) {}
 
+/**
+ * The pair a Sweep or fix belongs to (ENG-1088): its session worked a pair of a Constellation
+ * review Task. The Daemon stamps it; it is never agent input.
+ */
+export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
+  constellationId: ConstellationId,
+  /** The review Task that named the pairs. */
+  taskId: TaskId,
+  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
+  worker: TaskId,
+  /** Absent for standalone reviews and Sweeps logged before Rounds were stamped. */
+  round: Schema.optionalKey(Schema.Int),
+  /** The Harness and Model the review Task named for this pair. */
+  harness: HarnessKind,
+  model: ModelId,
+  /** How many pairs the review Task was running when this Sweep started. */
+  pairs: Schema.Int,
+  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
+  partitioned: Schema.Boolean,
+}) {}
+
 /** A fix as an Agent Session reports it; only a later, independent Sweep makes it Fixed. */
 export class VulnerabilityFix extends Schema.Class<VulnerabilityFix>("VulnerabilityFix")({
   /** The session that made the fix, and the Harness and Model it ran on then. */
@@ -147,6 +168,8 @@ export class VulnerabilityFix extends Schema.Class<VulnerabilityFix>("Vulnerabil
   note: Schema.NullOr(Schema.String),
   /** The number of the Workspace's newest Sweep then (0: none); a later Sweep's is higher. */
   afterSweep: Schema.Int,
+  /** The writing pair and Round; absent on legacy fixes. */
+  pairing: optionalNullable(SweepPairing),
   at: Timestamp,
 }) {}
 
@@ -263,27 +286,6 @@ export class SweepSource extends Schema.Class<SweepSource>("SweepSource")({
 }) {}
 
 /**
- * The paired Sweeps a Sweep belongs to (ENG-1088): its session was the worker of one pair of
- * a Constellation review Task when it started. The Daemon stamps it; it is never agent input.
- */
-export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
-  constellationId: ConstellationId,
-  /** The review Task that named the pairs. */
-  taskId: TaskId,
-  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
-  worker: TaskId,
-  /** Absent for standalone reviews and Sweeps logged before Rounds were stamped. */
-  round: Schema.optionalKey(Schema.Int),
-  /** The Harness and Model the review Task named for this pair. */
-  harness: HarnessKind,
-  model: ModelId,
-  /** How many pairs the review Task was running when this Sweep started. */
-  pairs: Schema.Int,
-  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
-  partitioned: Schema.Boolean,
-}) {}
-
-/**
  * One security pass over a named part of a Workspace (CONTEXT.md: Sweep): an agent's, or a
  * scanner's report imported into it (`source`).
  */
@@ -308,7 +310,7 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   coverage: Schema.NullOr(SweepCoverage),
   /** The Vulnerabilities it recorded or found again. */
   found: Schema.Array(VulnerabilityId),
-  /** Earlier Open Vulnerabilities in its scope it no longer finds. */
+  /** Vulnerabilities it re-checked and no longer finds, including ones already Fixed. */
   noLongerFound: Schema.Array(VulnerabilityId),
   /** Those of `noLongerFound` it made Fixed (`checkFix`). */
   fixed: Schema.Array(VulnerabilityId),

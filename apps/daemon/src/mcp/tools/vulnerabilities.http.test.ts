@@ -248,6 +248,18 @@ test("a recorded flaw becomes Fixed only once a Sweep on another harness or mode
       expect(open.text).toContain("No open Vulnerabilities match in this checkout.");
       expect(closed.text).toContain("V-1 · Critical · Proved · Fixed");
 
+      yield* say(finder, "sweep_start", { scope: "the API" });
+
+      const observed = yield* say(finder, "sweep_finish", {
+        clean: ["src/api"],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      expect(observed.text).toContain("no longer finds 1, made 0 Fixed");
+      expect(observed.text).toContain("V-1: already Fixed; this Sweep also no longer finds it");
+      expect(yield* read()).toMatchObject({ status: "fixed", fixedBy: "S-3" });
+
       // Found again by a later Sweep, it is Open again: the fix did not hold.
       yield* say(finder, "sweep_start", { scope: "the API" });
       const back = yield* say(finder, "vulnerability_record", { ...SQLI, known: "V-1" });

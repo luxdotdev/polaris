@@ -166,13 +166,17 @@ const allOutcomes = (
     if (v === undefined) return [];
 
     if (sweep.fixed.includes(id)) return [{ id, outcome: "fixed" as const, reason: null }];
+
+    if (v.status === "fixed") return [{ id, outcome: "not-open" as const, reason: null }];
     const check = checkFix(v, sweep);
 
     return [
       {
         id,
         outcome: "stays-open" as const,
-        reason: clipped(check === "verified" ? "it was found again" : stillOpen(check)),
+        reason: clipped(
+          check === "verified" ? "this Sweep did not change its status" : stillOpen(check)
+        ),
       },
     ];
   }),

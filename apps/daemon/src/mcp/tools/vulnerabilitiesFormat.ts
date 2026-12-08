@@ -108,9 +108,13 @@ export const outcomes = (book: VulnerabilityBook, sweep: Sweep) =>
     if (v === undefined) return [];
 
     if (sweep.fixed.includes(id)) return [`${id}: Fixed, confirmed by this Sweep`];
+
+    if (v.status === "fixed") return [`${id}: already Fixed; this Sweep also no longer finds it`];
     const check = checkFix(v, sweep);
 
-    return [`${id}: stays Open; ${check === "verified" ? "it was found again" : stillOpen(check)}`];
+    return check === "verified"
+      ? [`${id}: no longer found; this Sweep did not change its status`]
+      : [`${id}: stays Open; ${stillOpen(check)}`];
   });
 
 export const attachment = (item: EvidenceAttachment) =>

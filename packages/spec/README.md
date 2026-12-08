@@ -1033,17 +1033,21 @@ the Risk Finding link, and persistence (`service.test.ts` restarts the store). S
 change Harness or Model between calls are not modelled: a Sweep keeps the runner it started
 with, a fix the one it was recorded on.
 
-**Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the
-book selection separately from the status simulator: `visibleIn` allows a checkout's own
-records and a paired review's prior Rounds, not a sibling's in-flight records or another
-checkout's unrelated history. `blocksLoop` counts only Open, non-pre-existing records at or
-above the threshold; `reportedAtExit` includes Open pre-existing records and Lows. The spec
-receives the checkout, Round and label as facts; it does not model Git or reconstruct an
-Attempt from a legacy Sweep. The runtime maps these in `vulnerabilities/scope.ts`,
-`vulnerabilities/preExisting.ts`, `constellation/sweeps/visibility.ts`, and
-`constellation/loop/check.ts`. `sweeps/worktreeRounds.test.ts` confirms a sibling record from
-an earlier Round through real commands while withholding current-Round work. Full graph
-admission and abandoned Sweep closure remain in the decider tests, not this status model.
+**Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the book
+selection separately from the status simulator. `visibleIn` allows the checkout's own records
+and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
+history. After the review settles, a participating Worktree still reads the shared history.
+`showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
+without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
+`noLongerFound` even when another Sweep already made the record Fixed; a second observation does
+not replace the original confirmation. `blocksLoop` counts only Open, non-pre-existing records at
+or above the threshold; `reportedAtExit` includes Open pre-existing records and Lows. The spec
+receives the checkout, Round and label as facts; it does not model Git or infer legacy provenance.
+The runtime maps these in `vulnerabilities/scope.ts`, `vulnerabilities/preExisting.ts`,
+`constellation/sweeps/visibility.ts` and `seenBook.ts`, and `constellation/loop/check.ts`.
+`sweeps/worktreeRounds.test.ts` exercises published fixes, both Sweep observations, and access
+after standalone acceptance through real commands. Full graph admission and abandoned Sweep
+closure remain in the decider tests, not this status model.
 
 **Tested against real code.** `apps/daemon/src/vulnerabilities/decider.test.ts` and
 `decider.models.test.ts` drive the real decider and fold through each rule above;

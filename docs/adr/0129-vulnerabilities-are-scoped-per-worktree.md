@@ -36,10 +36,17 @@ Visibility opens per Round, not per record or as soon as an individual Sweep fin
 Round, the existing independent-review rule still holds: a sibling-only record is `E-UNKNOWN`, and
 an independent fingerprint match can receive credit without exposing the sibling's work. When the
 review settles, or the Loop advances, records from that Round are available for confirmation. A
-Sweep stamps its Round from its Attempt. For existing Sweeps, the Daemon infers the Round only
-when the matching worker and Agent Session have an Attempt that covers the Sweep's start time;
-otherwise it does not disclose the record while the review is running. History and status tools
-keep the independent-review rules of ADR 0123.
+Sweep and a fix both stamp the pair and Round they belong to. Fixes from a published Round remain
+visible when their authors start another Sweep. Existing Sweeps infer their Round from the covering
+Attempt; an existing fix with no Round is released during a later review when a published Sweep
+of its author covers the fix. Unknown provenance does not release a sibling's in-flight work.
+A former pair's Agent Session in the same Worktree can still see its review's history once both
+pairs have been accepted.
+
+For a record published in an earlier Round of the review, confirmation updates the shared Fixed
+status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
+no longer finds the Vulnerability, but it does not replace the original confirmation. History and
+status tools keep the independent-review rules of ADR 0123.
 
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
 reviews). It counts only Open Vulnerabilities at or above the chosen Severity without the label.

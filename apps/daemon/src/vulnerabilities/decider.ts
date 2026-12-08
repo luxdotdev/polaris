@@ -250,7 +250,7 @@ const noLongerFound = (d: Deciding, sweep: Sweep, ids: ReadonlyArray<Vulnerabili
           `Leave ${target.id} out of noLongerFinds.`
         );
 
-      if (target.status === "open") targets.set(target.id, target);
+      if (target.status !== "dismissed") targets.set(target.id, target);
     }
 
     return [...targets.values()];
@@ -271,7 +271,7 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
       }),
       // Fixed only here: a later Sweep, independent of every standing fix (`checkFix`).
       ...missing
-        .filter((v) => checkFix(v, sweep) === "verified")
+        .filter((v) => v.status === "open" && checkFix(v, sweep) === "verified")
         .map((v) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id })),
     ];
   });
@@ -374,6 +374,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
                   commit: command.fix.commit,
                   note: command.fix.note,
                   afterSweep: d.numbers === undefined ? d.book.sweeps.size : d.numbers.sweep - 1,
+                  pairing: d.paired.pairing,
                   at: d.at,
                 }),
         })

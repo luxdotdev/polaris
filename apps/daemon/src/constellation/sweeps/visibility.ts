@@ -35,6 +35,10 @@ export interface PairingVisibility {
   readonly sides: ReadonlyArray<PairedSide>;
   /** The running review Task whose other pairs made this Sweep; null when the caller may see it. */
   readonly hidingSweep: (sweep: Sweep) => TaskId | null;
+  /** Whether a paired fix belongs to a sibling's withheld Round. */
+  readonly hidesFixBy: (pairing: SweepPairing) => boolean;
+  /** A Sweep of this review from a Round whose results have already been shared. */
+  readonly publishedSweep: (sweep: Sweep) => boolean;
   /** Another pair's worker Task of a review Task the caller is a pair of. */
   readonly hidesTask: (constellationId: ConstellationId, taskId: TaskId) => boolean;
   /** A review Task the caller is a pair of: what its pairs agree on is not the caller's to read. */
@@ -55,6 +59,8 @@ export interface PairingVisibility {
 export const SEES_EVERYTHING: PairingVisibility = {
   sides: [],
   hidingSweep: () => null,
+  hidesFixBy: () => false,
+  publishedSweep: () => false,
   hidesTask: () => false,
   hidesAgreement: () => false,
   hidesSession: () => false,
@@ -141,20 +147,38 @@ export const pairingVisibility = (
   const sideOf = (constellationId: ConstellationId, review: TaskId) =>
     sides.find((side) => side.constellationId === constellationId && side.review === review);
 
+  const publishedSweep = (sweep: Sweep) => {
+    const { pairing } = sweep;
+
+    if (pairing == null) return false;
+    const side = sideOf(pairing.constellationId, pairing.taskId);
+
+    return (
+      side !== undefined && previousRound(records.get(pairing.constellationId), sweep, side.round)
+    );
+  };
+
+  const sibling = (pairing: SweepPairing) => {
+    const side = sideOf(pairing.constellationId, pairing.taskId);
+
+    return side === undefined || side.own.has(pairing.worker) ? undefined : side;
+  };
+
   return {
     sides,
+    publishedSweep,
     hidingSweep: (sweep) => {
-      const { pairing } = sweep;
+      const side = sweep.pairing == null ? undefined : sibling(sweep.pairing);
 
-      if (pairing == null) return null;
+      return side === undefined || publishedSweep(sweep) ? null : side.review;
+    },
+    hidesFixBy: (pairing) => {
+      const side = sibling(pairing);
 
-      const side = sideOf(pairing.constellationId, pairing.taskId);
-
-      return side === undefined ||
-        side.own.has(pairing.worker) ||
-        previousRound(records.get(side.constellationId), sweep, side.round)
-        ? null
-        : side.review;
+      return (
+        side !== undefined &&
+        (pairing.round === undefined || side.round === null || pairing.round >= side.round)
+      );
     },
     hidesTask: (constellationId, taskId) =>
       sides.some((side) => side.constellationId === constellationId && side.siblings.has(taskId)),

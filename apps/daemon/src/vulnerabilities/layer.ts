@@ -65,7 +65,7 @@ const scopedBook = (
   checkoutBook(
     bookIn(model, workspaceId),
     sessionId === null ? worktreeId : sessionWorktree(model, workspaceId, sessionId),
-    sessionId === null ? undefined : relatedSweeps(workerContext(model, workspaceId, sessionId))
+    sessionId === null ? undefined : relatedSweeps(model, workspaceId, sessionId)
   );
 
 const callerSession = (caller: VulnerabilityRequest["caller"]) =>

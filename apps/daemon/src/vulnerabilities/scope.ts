@@ -10,6 +10,7 @@ import type {
 import { enclosingLoop, descendants } from "../constellation/loop/model.ts";
 import { activeAttempt } from "../constellation/projections.ts";
 import { pairOf } from "../constellation/sweeps/declare.ts";
+import { reviewRunning } from "../constellation/sweeps/visibility.ts";
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
@@ -41,7 +42,7 @@ export const workerContext = (model: ReadModel, workspaceId: WorkspaceId, sessio
   return undefined;
 };
 
-export const relatedSweeps = (context: ReturnType<typeof workerContext>) => {
+const activeSweeps = (context: ReturnType<typeof workerContext>) => {
   if (context === undefined) return undefined;
   const { graph, attempt } = context;
   const loop = enclosingLoop(graph.tasks, attempt.taskId);
@@ -53,6 +54,46 @@ export const relatedSweeps = (context: ReturnType<typeof workerContext>) => {
 
   return (sweep: Sweep) =>
     sweep.pairing?.constellationId === graph.id && sweep.pairing.taskId === pair.of;
+};
+
+/** After acceptance, the shared history stays available in that pair's Worktree. */
+const settledSweeps = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session?.workspaceId !== workspaceId) return undefined;
+  const reviews = new Map<Constellation["id"], Set<TaskId>>();
+
+  for (const record of model.constellations.values()) {
+    if (record.graph.workspaceId !== workspaceId) continue;
+
+    const acceptedHere = record.graph.attempts.filter(
+      (attempt) =>
+        attempt.state === "accepted" &&
+        attempt.sessionId === sessionId &&
+        attempt.worktree === session.cwd
+    );
+
+    if (acceptedHere.length === 0) continue;
+    const tasks = new Map(record.graph.tasks.map((task) => [task.id, task]));
+
+    const settled = acceptedHere.flatMap((attempt) => {
+      const pair = pairOf(tasks.get(attempt.taskId));
+
+      return pair !== null && !reviewRunning(record, pair.of) ? [pair.of] : [];
+    });
+
+    if (settled.length > 0) reviews.set(record.graph.id, new Set(settled));
+  }
+
+  return (sweep: Sweep) =>
+    sweep.pairing != null &&
+    reviews.get(sweep.pairing.constellationId)?.has(sweep.pairing.taskId) === true;
+};
+
+export const relatedSweeps = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
+  const active = workerContext(model, workspaceId, sessionId);
+
+  return active === undefined ? settledSweeps(model, workspaceId, sessionId) : activeSweeps(active);
 };
 
 /** The Workspace directory has no Worktree id in the Vulnerability book. */
