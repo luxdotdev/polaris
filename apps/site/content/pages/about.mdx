@@ -1,4 +1,4 @@
-Polaris is a desktop app for people who run several coding agents at once. It runs the harnesses you already use, Claude Code and Codex, on your Mac or on any Mac or Linux machine that you reach over SSH. One window shows every agent session on every host. Polaris stays quiet until an agent needs a decision, and its review puts the riskiest changes first.
+Polaris is a desktop app for people who run several coding agents at once. It runs the harnesses you already use, such as Claude Code and Codex, on your Mac or on another machine that you reach over SSH. One window shows every agent session on every host. Polaris stays quiet until an agent needs a decision, and its review shows the riskiest changes first.
 
 ## Who makes Polaris
 
@@ -6,9 +6,11 @@ lux.dev LLC makes and maintains Polaris. The source code for the Desktop App, th
 
 ## What Polaris is
 
-- **Free and open source.** Polaris costs nothing and needs no account or sign-in.
-- **On your machines.** A daemon on each host runs the agent sessions and keeps them running when the app is closed. Your code, prompts and agent output stay on your hosts.
-- **Not a harness or a model.** Polaris drives third-party harnesses and does not replace them. Each harness signs in to its own provider, and Polaris never holds those credentials.
+Polaris is free and open source, and it works without an account. You need an account only to share agent sessions with teammates.
+
+A daemon on each host runs the agent sessions and keeps them running when the app is closed. Your code, prompts and agent output stay on your hosts.
+
+Polaris drives third-party harnesses; it is neither a harness nor a model. Each harness signs in to its own provider, and Polaris never holds those credentials.
 
 The Desktop App is for macOS on Apple silicon. Windows builds for x64 and arm64 are experimental: Windows x64 runs a local daemon on the PC, while Windows on Arm has no daemon build yet and runs agents in WSL 2 or on remote hosts over SSH. A Mobile App for iPhone is in TestFlight by invitation.
 

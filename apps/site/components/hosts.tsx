@@ -44,15 +44,15 @@ const hosts: readonly Host[] = [
 const facts = [
   {
     title: "Uses the SSH you already have",
-    body: "Pick a host from your SSH config. Polaris shows what it will install and asks first.",
+    body: "Pick a host from your SSH config. Polaris shows what it will install there and asks first.",
   },
   {
-    title: "Stays out of the way",
-    body: "The daemon idles quietly, so it's at home on a small VM as much as a workstation.",
+    title: "Light enough for a small VM",
+    body: "The daemon uses little memory and almost no CPU while agents are idle.",
   },
   {
     title: "Picks up where you left off",
-    body: "Lose the connection and Polaris reconnects, then catches you up on every turn you missed.",
+    body: "When the connection drops, Polaris reconnects and shows you the turns you missed.",
   },
 ] as const;
 
@@ -71,7 +71,7 @@ export function Hosts() {
           </h2>
           <p className={lead}>
             Run agents on this Mac or on any machine you can reach over SSH. Every session shows up
-            in the same window, and remote agents keep working after you close the lid.
+            in one window. Agents on a remote host keep working when you close the lid.
           </p>
         </div>
         <HostPanel />

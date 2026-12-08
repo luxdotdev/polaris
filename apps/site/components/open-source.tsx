@@ -7,16 +7,19 @@ import { container, display, lead, SectionHeader } from "./section-header";
 const promises = [
   {
     title: "Apache-2.0",
-    body: "Read it, fork it, build on it. That covers the app and the daemon.",
+    body: "The license covers the Desktop App and the daemon, so you can fork either one.",
   },
-  { title: "No sign-in", body: "Download it and it opens. No account, no seats, no trial." },
+  {
+    title: "No sign-in",
+    body: "Polaris opens as soon as it is installed. You sign in only to share a session with a teammate.",
+  },
   {
     title: "Your agents",
-    body: "Polaris drives the coding agents you already have, on the plans you already pay for.",
+    body: "Polaris drives the coding agents you already use, on your own plans with their providers.",
   },
   {
     title: "Your machines",
-    body: "The app connects straight to your hosts over SSH. No Polaris server sits in between.",
+    body: "The app talks to the daemon on each host directly, locally or over SSH. No Polaris server sits in between.",
   },
 ] as const;
 
@@ -28,11 +31,11 @@ export function OpenSource() {
     >
       <SectionHeader label="03 — Yours" />
       <h2 id="yours" className={`${display} pt-3 lg:max-w-[900px] lg:pt-10`}>
-        Free. Open source. No account.
+        Free to use, with the source in public.
       </h2>
       <p className={`${lead} lg:max-w-[640px]`}>
-        No subscription, no trial, no sign-in. Polaris is Apache-2.0: download it, run it, read
-        every line.
+        Polaris has no paid tier. Download it and start supervising agents, then read the code
+        behind it whenever you want.
       </p>
       <div className="flex flex-col gap-6 pt-4 lg:gap-12 lg:pt-14 xl:flex-row xl:gap-16">
         <ul className="grid gap-5 pb-3 lg:grid-cols-2 lg:gap-x-10 lg:gap-y-10 lg:pt-2 lg:pb-0 xl:w-[560px] xl:shrink-0 2xl:w-[620px]">
@@ -81,8 +84,8 @@ function RepoCard() {
           Every line is on GitHub.
         </h3>
         <p className="text-site-muted max-w-[400px] text-[16px] leading-6">
-          The app, the daemon and this site, under Apache-2.0. Build it from source, open an issue
-          or send a pull request.
+          The Desktop App, the daemon and this site live in one repository. Build Polaris from
+          source, or open an issue or a pull request.
         </p>
       </div>
       <div className="relative flex flex-col items-start gap-3 pt-2">

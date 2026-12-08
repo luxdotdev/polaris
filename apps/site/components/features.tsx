@@ -41,11 +41,11 @@ const features: readonly Feature[] = [
     kicker: "Review",
     icon: "star",
     title: "Read the risky lines first.",
-    body: "A reviewer reads every change and ranks what it finds. Mark a finding as fine and it learns, for one change, one repo or everywhere. Critical findings always show.",
+    body: "A reviewer reads every change and ranks what it finds. Mark a finding as fine and the reviewer remembers it for this change, this repository or every repository.",
     facts: [
       "A risk summary for every turn and pull request",
       "Review in its own checkout, not your working tree",
-      "Gets sharper with every verdict",
+      "Critical findings are never hidden",
     ],
     shot: {
       alt: "A review with ranked findings beside the diff they point at.",
@@ -59,10 +59,8 @@ const features: readonly Feature[] = [
   {
     kicker: "Constellation",
     icon: "constellation",
-    title: "One plan. Many agents.",
-    body: "Hand a large change to one agent. It splits the work into tasks, starts an agent on each and holds every merge for review. You see the whole plan as a graph and can steer any agent in it.",
-    mobileBody:
-      "Hand a large change to one agent. It splits the work into tasks, starts an agent on each and holds every merge for review. Steer any agent in the graph.",
+    title: "Hand a large change to a lead agent.",
+    body: "The lead splits the work into tasks and starts an agent on each. The plan shows as a graph, and you can steer any agent in it.",
     facts: [
       "Claude Code, Codex and others in the same plan",
       "Every task on its own worktree",
@@ -89,11 +87,11 @@ export function Features() {
         <SectionHeader label="01 — Supervise" />
         <div className="flex flex-col gap-[18px] pt-3 lg:flex-row lg:items-end lg:gap-16 lg:pt-10 xl:gap-24">
           <h2 id="supervise" className={`${display} lg:w-[560px] lg:shrink-0 xl:w-[640px]`}>
-            Supervise your agents. Stop babysitting them.
+            Step in only when an agent needs you.
           </h2>
           <p className={`${lead} lg:w-[480px]`}>
-            Agents work for hours, in parallel. Polaris stays quiet until one needs a decision, a
-            review or a hand.
+            Agents can work for hours, several at once. Polaris tells you which one is waiting on
+            you and which of its changes to read first.
           </p>
         </div>
       </div>
@@ -142,7 +140,7 @@ function FeatureRow({ feature, first }: { readonly feature: Feature; readonly fi
         </p>
         <ul className="text-site-copy hidden flex-col gap-2.5 pt-2 text-[16px] leading-6 lg:flex">
           {feature.facts.map((fact) => (
-            <li key={fact}>— {fact}</li>
+            <li key={fact}>{fact}</li>
           ))}
         </ul>
       </div>
