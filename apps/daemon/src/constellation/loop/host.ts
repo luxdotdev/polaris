@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { emptyBook, listed } from "../../store/vulnerabilities.ts";
-import { loopBook, inLoop, leadWorktree } from "../../vulnerabilities/scope.ts";
+import { checkoutOf, loopBook, inLoop, leadWorktree } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
@@ -29,7 +29,9 @@ export const loopChecksLayer = Layer.effect(
             const all = model.vulnerabilities?.get(graph.workspaceId) ?? emptyBook;
             const worktree = leadWorktree(model, graph);
 
-            return countOpen(listed(loopBook(all, worktree, inLoop(graph, taskId))), of);
+            const scope = checkoutOf(model, graph.workspaceId, worktree);
+
+            return countOpen(listed(loopBook(all, scope, inLoop(graph, taskId))), of);
           })
         ),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,

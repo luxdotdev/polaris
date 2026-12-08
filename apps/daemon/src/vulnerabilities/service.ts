@@ -74,16 +74,19 @@ export class Vulnerabilities extends Context.Service<
     readonly agent: (sessionId: SessionId) => Effect.Effect<AgentCaller, NotFound>;
     readonly book: (
       workspaceId: WorkspaceId,
-      worktreeId?: WorktreeId,
-      sessionId?: SessionId
+      worktreeId?: WorktreeId
     ) => Effect.Effect<VulnerabilityBook, NotFound>;
+    readonly agentBook: (
+      workspaceId: WorkspaceId,
+      sessionId: SessionId
+    ) => Effect.Effect<VulnerabilityBook, NotFound | VulnerabilityRefused>;
     /**
      * The session's checkout book, without in-flight sibling contributions to a paired review.
      */
     readonly seenBy: (
       sessionId: SessionId,
       workspaceId: WorkspaceId
-    ) => Effect.Effect<VulnerabilityBook, NotFound | ServiceError>;
+    ) => Effect.Effect<VulnerabilityBook, Failure>;
     /** The list, then the records each later change touched. */
     readonly watch: (
       workspaceId: WorkspaceId,

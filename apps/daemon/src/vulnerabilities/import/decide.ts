@@ -25,7 +25,7 @@ import { Effect } from "effect";
 import {
   foldVulnerabilityEvent,
   originField,
-  worktreeField,
+  checkoutFields,
   listed,
   resolveVulnerability,
   type VulnerabilityBook,
@@ -273,7 +273,7 @@ export const decideImport = (
       sweep: new Sweep({
         id: sweepId,
         workspaceId: d.workspaceId,
-        ...worktreeField(d.worktreeId),
+        ...checkoutFields(d),
         sessionId: VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null,
         // A scanner is no Harness, whoever imports its report.
         harness: null,

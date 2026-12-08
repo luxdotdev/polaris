@@ -13,7 +13,6 @@ import {
 import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
-import { worktreeIdFor } from "../../engine/decider.ts";
 import { unavailableSessions } from "../../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
 import { idempotency } from "../../mcp/tools/idempotency.ts";
@@ -41,7 +40,7 @@ const one = draft(SR1, "w1", ONE);
 const two = draft(SR2, "w2", TWO);
 
 const worker = (id: SessionId, cwd: string, harness: string) =>
-  fixtureSession(id, WS, harness, null, { cwd, worktreeId: worktreeIdFor(cwd) });
+  fixtureSession(id, WS, harness, null, { cwd, worktreeId: null });
 
 const run = <A, E>(program: Effect.Effect<A, E, EventStore | Vulnerabilities>) =>
   Effect.runPromise(program.pipe(Effect.provide(layerAt(":memory:"))));
@@ -51,7 +50,7 @@ const commit = (events: ReadonlyArray<DomainEvent>) =>
     store.commit({ commandId: null, decide: () => Effect.succeed(events) })
   );
 
-const seed = (events: ReadonlyArray<DomainEvent>, firstCheckout = one.worktree) =>
+const seed = (events: ReadonlyArray<DomainEvent>, sharedCheckout?: string) =>
   commit([
     DomainEvent.cases.WorkspaceRegistered.make({
       workspace: new Workspace({
@@ -67,8 +66,12 @@ const seed = (events: ReadonlyArray<DomainEvent>, firstCheckout = one.worktree) 
     DomainEvent.cases.SessionCreated.make({
       session: fixtureSession(LEAD, WS, "codex", null, { cwd: "/code", worktreeId: null }),
     }),
-    DomainEvent.cases.SessionCreated.make({ session: worker(ONE, firstCheckout, "codex") }),
-    DomainEvent.cases.SessionCreated.make({ session: worker(TWO, two.worktree, "claude") }),
+    DomainEvent.cases.SessionCreated.make({
+      session: worker(ONE, sharedCheckout ?? one.worktree, "codex"),
+    }),
+    DomainEvent.cases.SessionCreated.make({
+      session: worker(TWO, sharedCheckout ?? two.worktree, "claude"),
+    }),
     ...events,
   ]);
 
@@ -449,7 +452,7 @@ const storedRecord = EventStore.use((store) =>
 const writeAfterSiblingSweep = (input: (typeof openOnlyUpdates)[number]["input"], held: boolean) =>
   run(
     Effect.gen(function* () {
-      yield* seed([], two.worktree);
+      yield* seed([], "/code");
       yield* start(TWO);
       yield* record(TWO, "Pre-review finding");
       yield* fix(TWO, v(1));

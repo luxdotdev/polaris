@@ -98,6 +98,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
 
           return yield* vulnerabilities.importReport({
             workspaceId: payload.workspaceId,
+            worktreeId: payload.worktreeId,
             caller,
             commandId: payload.commandId,
             path: payload.path,

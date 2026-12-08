@@ -161,7 +161,8 @@ export class ConstellationWorktrees extends Context.Service<
       leadPath: string,
       candidates: ReadonlyArray<CleanupCandidate>,
       occupancy: Effect.Effect<Occupancy>,
-      mergedRef?: string
+      mergedRef?: string,
+      onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;
   }
 >()("polaris/constellation/Worktrees") {
@@ -266,14 +267,14 @@ export class ConstellationWorktrees extends Context.Service<
               return yield* mergeClaim(graph, attempt, checkout, mergedHead, trailers);
             })
           ),
-        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD") =>
+        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD", onRemoved) =>
           serial.withPermits(1)(
             Effect.gen(function* () {
               const removed: Array<CleanupResult> = [];
 
               for (const candidate of candidates)
                 removed.push(
-                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef).pipe(
+                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef, onRemoved).pipe(
                     Effect.catchTag("ConstellationTransferError", (error) =>
                       Effect.succeed(kept(candidate, `The cleanup check failed: ${error.message}`))
                     )
@@ -344,7 +345,8 @@ const cleanOne = Effect.fnUntraced(function* (
   leadPath: string,
   candidate: CleanupCandidate,
   occupancy: Effect.Effect<Occupancy>,
-  mergedRef: string
+  mergedRef: string,
+  onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
 ) {
   const before = yield* occupancy;
   const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
@@ -379,6 +381,8 @@ const cleanOne = Effect.fnUntraced(function* (
       aliases: [candidate.prepared.worktree, candidate.attempt.worktree],
     })
   ).pipe(
+    Effect.tap(() => onRemoved?.(candidate) ?? Effect.void),
+    Effect.uninterruptible,
     Effect.as<CleanupResult>({
       taskId: candidate.attempt.taskId,
       worktree: candidate.prepared.worktree,

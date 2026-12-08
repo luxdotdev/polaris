@@ -27,6 +27,11 @@ export const withoutConstellationsOf = (
   workspaceId: WorkspaceId
 ) => without(constellations, (record) => record.graph.workspaceId === workspaceId);
 
+const purgeGenerations = (model: ReadModel, workspaceId: WorkspaceId): ReadModel =>
+  model.worktreeGenerations?.has(workspaceId) === true
+    ? { ...model, worktreeGenerations: withoutKey(model.worktreeGenerations, workspaceId) }
+    : model;
+
 /** The model with `workspaceId` and everything in it gone. Review Checkouts end through their own lifecycle. */
 export const purgeWorkspace = (model: ReadModel, workspaceId: WorkspaceId): ReadModel => {
   const workspaces = new Map(model.workspaces);
@@ -41,7 +46,11 @@ export const purgeWorkspace = (model: ReadModel, workspaceId: WorkspaceId): Read
     constellations: withoutConstellationsOf(model.constellations, workspaceId),
   };
 
-  return model.vulnerabilities?.has(workspaceId) === true
-    ? { ...purged, vulnerabilities: withoutKey(model.vulnerabilities, workspaceId) }
-    : purged;
+  if (model.vulnerabilities?.has(workspaceId) === true)
+    return purgeGenerations(
+      { ...purged, vulnerabilities: withoutKey(model.vulnerabilities, workspaceId) },
+      workspaceId
+    );
+
+  return purgeGenerations(purged, workspaceId);
 };

@@ -1059,7 +1059,9 @@ without revealing the confirming Sweep. The status model's `finish` keeps each S
 `noLongerFound` even when another Sweep already made the record Fixed; a second observation does
 not replace the original confirmation. `blocksLoop` counts only Open, non-pre-existing records at
 or above the threshold; `reportedAtExit` includes Open pre-existing records and Lows. The spec
-receives the checkout, Round and label as facts; it does not model Git or infer legacy provenance.
+receives the checkout generation, Round and label as facts; it does not model Git or infer legacy
+provenance. `vulnerabilities/checkout.test.ts` checks the generation boundary against the real
+SQLite store, including after restart.
 The runtime maps these in `vulnerabilities/scope.ts`, `vulnerabilities/preExisting.ts`,
 `constellation/sweeps/visibility.ts` and `seenBook.ts`, and `constellation/loop/check.ts`.
 `sweeps/worktreeRounds.test.ts` exercises published fixes, both Sweep observations, and continuous
