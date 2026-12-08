@@ -10,7 +10,7 @@ import {
   type RequestId,
   type ReviseLessonInput,
 } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import type {
   CreateLessonInput,
   LessonMutation,
@@ -85,6 +85,12 @@ const scopeWorkspace = Match.type<LessonScope>().pipe(
   })
 );
 
+const requiresAgentApproval = ({ scope, protection }: Lesson) =>
+  Predicate.isTagged(scope, "Host") || protection === "user-protected";
+
+const retainsGuards = (actor: MemoryActor, lesson: Lesson) =>
+  actor.kind === "user" || requiresAgentApproval(lesson);
+
 const applied = <A extends MemoryMutationReceipt>(
   db: Database,
   request: Request | null,
@@ -120,7 +126,7 @@ const approval = (
             scopeWorkspace(change.before.scope),
             change.before.id,
             change.before,
-            change.after
+            change.before.protection === "user-protected" ? change.after : undefined
           )
         : 0,
   });
@@ -185,7 +191,7 @@ const applyRevision = (
 
   if (revised === null) throw memoryError("conflict");
 
-  rememberGuard(db, workspaceId, before.id, before);
+  if (retainsGuards(actor, before)) rememberGuard(db, workspaceId, before.id, before);
 
   if (revised.protection === "user-protected") rememberGuard(db, workspaceId, revised.id, revised);
 
@@ -228,7 +234,7 @@ export const revise = (
   if (previous !== null) return replayRevision(db, actor, previous);
   const before = existingVersion(db, actor, input);
 
-  if (actor.kind === "agent" && before.protection === "user-protected") {
+  if (actor.kind === "agent" && requiresAgentApproval(before)) {
     checkRevisionSlot(store, before.revision);
 
     return approval(store, request, actor, { kind: "revise", before, after }, fingerprint);
@@ -241,9 +247,11 @@ export const revise = (
   );
 };
 
-const applyForget = (db: Database, before: Lesson): ForgottenLesson => {
+const applyForget = (db: Database, actor: MemoryActor, before: Lesson): ForgottenLesson => {
   if (!removeLesson(db, before)) throw memoryError("conflict");
-  rememberGuard(db, scopeWorkspace(before.scope), before.id, before);
+
+  if (retainsGuards(actor, before))
+    rememberGuard(db, scopeWorkspace(before.scope), before.id, before);
 
   return { id: before.id, revision: LessonRevision.make(before.revision + 1) };
 };
@@ -267,11 +275,11 @@ export const forget = (
   if (previous !== null) return { kind: "applied", value: previous };
   const before = existingVersion(db, actor, input);
 
-  if (actor.kind === "agent" && before.protection === "user-protected") {
+  if (actor.kind === "agent" && requiresAgentApproval(before)) {
     return approval(store, request, actor, { kind: "forget", before }, fingerprint);
   }
 
-  const result = applied(db, request, applyForget(db, before));
+  const result = applied(db, request, applyForget(db, actor, before));
 
   // Owner forget spends the deleted lesson's reserved charges, even in an oversized legacy store.
   if (actor.kind === "agent") checkRetainedBudget(store);
@@ -299,9 +307,9 @@ const applyChange = (
     expectedRevision: change.before.revision,
   });
 
-  if (before.protection !== "user-protected") throw memoryError("conflict");
+  if (!requiresAgentApproval(before)) throw memoryError("conflict");
 
-  if (change.kind === "forget") return applyForget(db, before);
+  if (change.kind === "forget") return applyForget(db, actor, before);
   checkGuard(db, actor, change.after, before.id);
 
   return applyRevision(store, actor, before, change.after, now);

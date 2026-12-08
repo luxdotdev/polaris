@@ -14,12 +14,14 @@ import { join } from "node:path";
 import {
   type ForgetLessonInput,
   type ReviseLessonInput,
+  type Lesson,
   LessonAuthor,
   LessonId,
   LessonRevision,
   LessonScope,
   RequestId,
   SessionId,
+  SharedMemoryError,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -28,11 +30,13 @@ import {
   type CreateLessonInput,
   type LessonMutation,
   type MemoryActor,
+  type MemoryApprovalChange,
   type MemoryAgent,
   type MemoryWriteGuard,
   SharedMemory,
 } from "../service.ts";
 import { lessonStoreDirectory, lessonStorePath } from "./database.ts";
+import { rememberGuard } from "./guards.ts";
 import { sharedMemoryLayer } from "./index.ts";
 
 const session = (key: string, workspace: string, turn = "first"): MemoryAgent => {
@@ -375,7 +379,7 @@ test("forget removes active fields and terms, with durable minimum guards and no
         const created = applied(yield* store.create(billing, lesson));
 
         const renamed = applied(
-          yield* store.revise(billing, {
+          yield* store.revise(user, {
             ...ref(created),
             title: "Invoice checklist",
             body: "Run the new smoke first.",
@@ -464,7 +468,17 @@ test("Host create requires an exact one-off draft and retains the original Agent
         expect((yield* store.search(hostReader, {})).lessons.map((hit) => hit.id)).toEqual([
           result.id,
         ]);
-        yield* store.forget(user, ref(result));
+
+        const corrected = applied(
+          yield* store.revise(user, { ...ref(result), title, body: "Use the owner checklist." })
+        );
+
+        expect(corrected).toMatchObject({
+          body: "Use the owner checklist.",
+          protection: "user-protected",
+          scope: LessonScope.cases.Host.make({}),
+        });
+        expect(applied(yield* store.forget(user, ref(corrected))).id).toBe(result.id);
 
         return { draft, receipt: refReceipt(result) };
       })
@@ -494,12 +508,31 @@ const refReceipt = ({ id, revision }: { id: LessonId; revision: LessonRevision }
 test("request IDs are operation- and caller-bound; durable retries never return superseded lesson text", () =>
   fixture(async (root) => {
     const requestId = RequestId.make("retry");
+    const legacy = { title: "Earlier checklist", body: "Record the staging version." };
+    const replacement = { title: "New checklist", body: "Follow the revised process." };
+
+    const first = await run(
+      root,
+      Effect.gen(function* () {
+        const store = trusted(yield* SharedMemory);
+
+        return applied(yield* store.create(billing, { ...lesson, requestId }));
+      })
+    );
+
+    const db = new Database(lessonStorePath(root));
+
+    try {
+      // Seed dormant guard history from an earlier store version.
+      rememberGuard(db, billing.context.workspaceId, first.id, legacy);
+    } finally {
+      db.close();
+    }
 
     const saved = await run(
       root,
       Effect.gen(function* () {
         const store = trusted(yield* SharedMemory);
-        const first = applied(yield* store.create(billing, { ...lesson, requestId }));
         const other = applied(yield* store.create(release, { ...lesson, requestId }));
         expect(other.id).not.toBe(first.id);
         expect(
@@ -510,8 +543,7 @@ test("request IDs are operation- and caller-bound; durable retries never return 
         const revised = applied(
           yield* store.revise(billing, {
             ...ref(first),
-            title,
-            body: "Follow the revised process.",
+            ...replacement,
             requestId,
           })
         );
@@ -533,8 +565,7 @@ test("request IDs are operation- and caller-bound; durable retries never return 
         expect(
           yield* store.revise(billing, {
             ...ref(saved.first),
-            title,
-            body: "Follow the revised process.",
+            ...replacement,
             requestId,
           })
         ).toEqual({ kind: "replayed", value: refReceipt(saved.revised) });
@@ -542,6 +573,14 @@ test("request IDs are operation- and caller-bound; durable retries never return 
           saved.forgotten
         );
         expect((yield* store.search(billing, {})).lessons).toEqual([]);
+
+        const peer = session("billing-reviewer", "billing");
+        expect((yield* Effect.flip(store.create(peer, legacy))).reason).toBe("protected");
+
+        for (const content of [lesson, replacement]) {
+          const fresh = applied(yield* store.create(peer, content));
+          expect(fresh.id).not.toBe(first.id);
+        }
       })
     );
   }));
@@ -594,8 +633,38 @@ test.skipIf(process.platform === "win32")(
     })
 );
 
+const revokedOwner: MemoryWriteGuard = (write) =>
+  write(() => {
+    throw new SharedMemoryError({
+      reason: "ineligible",
+      message: "Test owner revoked",
+      fix: "Check user access.",
+    });
+  });
+
+const checkHostApproval = Effect.fnUntraced(function* (
+  store: SharedMemory["Service"],
+  actor: MemoryAgent,
+  saved: Lesson,
+  change: MemoryApprovalChange,
+  requestId: RequestId
+) {
+  if (change.kind === "create") throw new Error("Expected a change to a saved Host lesson");
+  expect(change.before).toEqual(saved);
+
+  const changed = { ...change, before: { ...change.before, title: "Different saved title" } };
+  const conflict = yield* Effect.flip(store.applyApproved(actor, changed, requestId, testGuard));
+  expect(conflict.reason).toBe("conflict");
+
+  const refused = yield* Effect.flip(store.applyApproved(actor, change, requestId, revokedOwner));
+  expect(refused.reason).toBe("ineligible");
+  expect(yield* store.read(actor, { id: saved.id })).toEqual(saved);
+});
+
 test.each([
   "Host create",
+  "ordinary Host revise",
+  "ordinary Host forget",
   "protected revise",
   "protected forget with an internal correlation ID",
 ] as const)("reopen retires an unresolved %s Approval", (operation) =>
@@ -606,58 +675,104 @@ test.each([
         : "explicit-request"
     );
 
+    const hostMutation =
+      operation === "ordinary Host revise" || operation === "ordinary Host forget";
+
+    const actor = hostMutation ? release : billing;
+
     const saved = await run(
       root,
       Effect.gen(function* () {
         const store = trusted(yield* SharedMemory);
+
+        if (hostMutation) {
+          const seedId = RequestId.make("host-seed");
+
+          const seed = approvedChange(
+            yield* store.create(billing, { ...lesson, scope: "host", requestId: seedId })
+          );
+
+          const receipt = yield* store.applyApproved(billing, seed, seedId);
+          const host = yield* store.read(release, { id: receipt.id });
+          expect(host.protection).toBe("ordinary");
+
+          return host;
+        }
+
         const initial = applied(yield* store.create(billing, lesson));
 
         return applied(yield* store.revise(user, { ...ref(initial), ...lesson }));
       })
     );
 
-    const request = (requestId: RequestId, actor = billing) =>
+    const request = (requestId: RequestId, caller = actor) =>
       Effect.gen(function* () {
         const store = trusted(yield* SharedMemory);
 
         switch (operation) {
           case "Host create":
-            return yield* store.create(actor, {
+            return yield* store.create(caller, {
               title: "Host guidance",
               body: "Check shared outputs.",
               scope: "host",
               requestId,
             });
+          case "ordinary Host revise":
           case "protected revise":
-            return yield* store.revise(actor, {
+            return yield* store.revise(caller, {
               ...ref(saved),
               title,
               body: "Different guidance.",
               requestId,
             });
+          case "ordinary Host forget":
           case "protected forget with an internal correlation ID":
-            return yield* store.forget(actor, { ...ref(saved), requestId });
+            return yield* store.forget(caller, { ...ref(saved), requestId });
         }
       });
 
     const draft = approvedChange<unknown>(await run(root, request(requestId)));
     const freshId = RequestId.make("fresh-request");
-    const freshTurn = session("billing-agent", "billing", "next-turn");
+    const freshTurn = session(actor.context.sessionId, actor.context.workspaceId, "next-turn");
 
     const completed = await run(
       root,
       Effect.gen(function* () {
-        const store = trusted(yield* SharedMemory);
+        const rawStore = yield* SharedMemory;
+        const store = trusted(rawStore);
         expect((yield* Effect.flip(request(requestId))).reason).toBe("conflict");
-        expect((yield* Effect.flip(store.applyApproved(billing, draft, requestId))).reason).toBe(
+        expect((yield* Effect.flip(store.applyApproved(actor, draft, requestId))).reason).toBe(
           "conflict"
         );
-        expect(yield* store.read(billing, { id: saved.id })).toEqual(saved);
-        expect((yield* store.search(hostReader, {})).lessons).toEqual([]);
+        expect(yield* store.read(actor, { id: saved.id })).toEqual(saved);
+        expect((yield* store.search(hostReader, {})).lessons.map(({ id }) => id)).toEqual(
+          hostMutation ? [saved.id] : []
+        );
 
         expect((yield* Effect.flip(request(freshId))).reason).toBe("conflict");
         const fresh = approvedChange<unknown>(yield* request(freshId, freshTurn));
+
+        if (hostMutation) {
+          yield* checkHostApproval(rawStore, freshTurn, saved, fresh, freshId);
+        }
+
         const result = yield* store.applyApproved(freshTurn, fresh, freshId);
+
+        if (operation === "ordinary Host revise") {
+          expect(yield* store.read(billing, { id: saved.id })).toMatchObject({
+            revision: 2,
+            title,
+            body: "Different guidance.",
+            scope: saved.scope,
+            sourceTurn: saved.sourceTurn,
+          });
+        }
+
+        if (operation === "ordinary Host forget") {
+          expect((yield* Effect.flip(store.read(billing, { id: saved.id }))).reason).toBe(
+            "not-found"
+          );
+        }
 
         return { draft: fresh, receipt: refReceipt(result) };
       })
@@ -667,14 +782,11 @@ test.each([
       root,
       Effect.gen(function* () {
         const store = trusted(yield* SharedMemory);
-        expect(yield* store.applyApproved(billing, completed.draft, freshId)).toEqual(
+        expect(yield* store.applyApproved(actor, completed.draft, freshId)).toEqual(
           completed.receipt
         );
         expect(yield* request(freshId)).toEqual({
-          kind:
-            operation === "protected forget with an internal correlation ID"
-              ? "applied"
-              : "replayed",
+          kind: completed.draft.kind === "forget" ? "applied" : "replayed",
           value: completed.receipt,
         });
       })

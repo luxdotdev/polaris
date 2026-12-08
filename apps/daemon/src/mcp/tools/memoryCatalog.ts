@@ -59,14 +59,14 @@ export const memoryCatalog = {
   remember: {
     name: "remember",
     description:
-      "Save a durable correction, preference, decision or verified discovery from this turn. To revise, use the lesson's id and the revision you reviewed. Host-wide creation and protected edits wait up to 50 seconds for owner approval of the exact change. Reuse requestId on a retry.",
+      "Save a durable correction, preference, decision or verified discovery from this turn. To revise, use the lesson's id and the revision you reviewed. Creating or revising a Host lesson, or revising a user-protected Workspace lesson, waits up to 50 seconds for owner approval of the exact change. Reuse requestId on a retry.",
     input: RememberInput,
     annotations: { openWorldHint: false },
   },
   forget: {
     name: "forget",
     description:
-      "Remove a lesson from future recall and startup briefs using the revision you reviewed. Protected removal waits up to 50 seconds for owner approval. This does not erase earlier turns. Reuse requestId on a retry.",
+      "Remove a lesson from future recall and startup briefs using the revision you reviewed. Removing a Host lesson or a user-protected Workspace lesson waits up to 50 seconds for owner approval of the exact change. This does not erase earlier turns. Reuse requestId on a retry.",
     input: ForgetLessonInput,
     annotations: { openWorldHint: false, destructiveHint: true },
   },

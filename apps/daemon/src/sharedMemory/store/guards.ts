@@ -16,7 +16,7 @@ export const newGuardCount = (
   workspaceId: WorkspaceId | null,
   id: LessonId,
   before: LessonContent,
-  after: LessonContent
+  after?: LessonContent
 ) => {
   const exists = db.query(`
     SELECT 1 FROM guards WHERE scope_token = ? AND fingerprint = ?
@@ -24,7 +24,7 @@ export const newGuardCount = (
   `);
 
   const scope = scopeToken(workspaceId);
-  const hashes = new Set([...fingerprints(before), ...fingerprints(after)]);
+  const hashes = new Set([...fingerprints(before), ...(after ? fingerprints(after) : [])]);
 
   return Array.from(hashes).filter((hash) => exists.get(scope, hash, id) === null).length;
 };

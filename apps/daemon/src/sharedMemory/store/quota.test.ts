@@ -118,21 +118,21 @@ test("forget frees an active slot without reusing the ID or losing its receipt",
 
 test("a history refusal rolls back the revision, index and receipt; owner forget still works", () =>
   fixture((root) =>
-    run(root, { guards: 4, requests: 3 }, (store) =>
+    run(root, { guards: 6, requests: 3 }, (store) =>
       Effect.gen(function* () {
         const saved = applied(yield* store.create(agent, first, guard));
 
         const corrected = applied(
           yield* store.revise(
-            agent,
+            owner,
             { ...ref(saved), ...second, requestId: RequestId.make("notes") },
             guard
           )
         );
 
         const input = { ...ref(corrected), ...third, requestId: RequestId.make("version-notes") };
-        expect((yield* Effect.flip(store.revise(agent, input, guard))).reason).toBe("capacity");
-        expect((yield* Effect.flip(store.revise(agent, input, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.revise(owner, input, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.revise(owner, input, guard))).reason).toBe("capacity");
         expect(yield* store.read(agent, { id: saved.id })).toEqual(corrected);
         expect((yield* store.search(agent, { query: "version" })).lessons).toEqual([]);
         expect(
@@ -170,6 +170,33 @@ test("a protected revision opens an Approval only if its new guard hashes fit", 
           revision: revised.revision,
           protection: "user-protected",
           body: second.body,
+        });
+      })
+    )
+  ));
+
+test("an ordinary Host revision reserves only the superseded lesson's new guard hashes", () =>
+  fixture((root) =>
+    run(root, { guards: 4 }, (store) =>
+      Effect.gen(function* () {
+        const createId = RequestId.make("host-checklist");
+
+        const created = pending(
+          yield* store.create(agent, { ...first, scope: "host", requestId: createId }, guard)
+        );
+
+        const saved = yield* store.applyApproved(agent, created, createId, guard);
+        const requestId = RequestId.make("host-revision");
+
+        const revised = pending(
+          yield* store.revise(agent, { ...ref(saved), ...second, requestId }, guard)
+        );
+
+        yield* store.applyApproved(agent, revised, requestId, guard);
+        expect(yield* store.read(agent, { id: saved.id })).toMatchObject({
+          ...second,
+          revision: 2,
+          protection: "ordinary",
         });
       })
     )
