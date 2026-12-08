@@ -58,3 +58,22 @@ test("recall by ID reports the same scope and returns the full saved body verbat
   expect(text).toContain("L-7 · revision 3 · Workspace (ws-relay) · Handoff checklist\n");
   expect(text?.split("\n\n").slice(1).join("\n\n")).toBe(body);
 });
+
+test("recall displays a multiline title on one line before the Source Turn", () => {
+  const lesson = Lesson.make({ ...workspaceLesson, title: "Handoff\r\n  checklist\u2028notes" });
+
+  const summaryLines = [
+    "L-7 · revision 3 · Workspace (ws-relay) · Handoff checklist notes",
+    "Source Turn: source-session / source-turn",
+  ];
+
+  const search = recalledLessons({ lessons: [lesson], truncated: false });
+  const read = recalledLesson(lesson);
+
+  expect(search.content[0]?.text?.split("\n")).toEqual(["1 saved lesson:", ...summaryLines]);
+  expect(read.content[0]?.text?.split("\n").slice(0, 4)).toEqual([
+    "Saved lesson:",
+    ...summaryLines,
+    "",
+  ]);
+});
