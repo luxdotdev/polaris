@@ -342,3 +342,15 @@ test("an accepted Interrupted Turn is not continued", async () => {
     })
   );
 });
+
+/**
+ * Finding 7 (open, ENG-1266). The Engine can record ordinary
+ * `TurnItemCompleted` events after a confirmed Stop (`InterruptRequested`,
+ * `TurnEnded(interrupted)`, `SessionStateChanged(idle)`) while the Harness
+ * stays live. `packages/spec/scripts/replay.ts` maps those records to `HItem`,
+ * which `harnessReports` in `packages/spec/polaris.qnt` allows only while the
+ * Turn is working, so Quint rejects the replay with `QNT513`. Confirmed as a
+ * pre-existing baseline discrepancy on `origin/main` (`3f675f1f`, `db0a0b94`)
+ * and during ENG-1278 verification (`d88fdcd7`, 31/32 traces conformed).
+ */
+test.todo("trace replay handles late Harness items after a confirmed Stop (ENG-1266)");
