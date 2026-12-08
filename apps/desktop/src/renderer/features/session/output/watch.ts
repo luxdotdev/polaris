@@ -170,13 +170,18 @@ export const filesTick = (hostKey: string, root: string) =>
   ticks.getState()[watchKey(hostKey, root)] ?? 0;
 
 /** The live connection's epoch: a new one means feeds must reopen. */
-const useEpoch = (hostKey: string) =>
+const useEpoch = (hostKey: string, root: string | null) =>
   useApp((s) => {
+    if (root === null) return null;
     const status = s.hosts.find((h) => h.key === hostKey)?.status;
 
-    return status?.state === "connected" && status.capabilities.includes("files.watch")
-      ? status.epoch
-      : null;
+    if (status?.state !== "connected" || !status.capabilities.includes("files.watch")) return null;
+
+    for (const workspace of s.hostModels[hostKey]?.workspaces.values() ?? []) {
+      if (workspace.missing && workspace.path === root) return null;
+    }
+
+    return status.epoch;
   });
 
 const useGitWatch = (hostKey: string) =>
@@ -187,7 +192,7 @@ const useGitWatch = (hostKey: string) =>
 
 /** Bumps when files or git's state under `root` change; 0 while there's nothing to watch. */
 export const useFilesTick = (hostKey: string, root: string | null): number => {
-  const epoch = useEpoch(hostKey);
+  const epoch = useEpoch(hostKey, root);
   const git = useGitWatch(hostKey);
   const key = root === null ? "" : watchKey(hostKey, root);
 
