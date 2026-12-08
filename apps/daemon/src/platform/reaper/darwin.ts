@@ -3,10 +3,15 @@ export { ownDarwinResponsibility } from "./darwinOwnership.ts";
 import { ownedProcesses } from "./darwinOwnership.ts";
 import { OwnedProcessTree, stopPosixTree, type Child } from "./tree.ts";
 
-export const trackDarwinProcess = (child: Child, owner: bigint) => {
-  const tree = new OwnedProcessTree(child.pid);
+const darwin = {
+  tree: (pid: number) => new OwnedProcessTree(pid),
+  ownedProcesses,
+};
 
-  const stop = async () => {
+export const trackDarwinProcess = (child: Child, owner: bigint, platform = darwin) => {
+  const tree = platform.tree(child.pid);
+
+  const stop = async (): Promise<boolean> => {
     let scanSucceeded = false;
 
     const scan = () => {
@@ -14,7 +19,7 @@ export const trackDarwinProcess = (child: Child, owner: bigint) => {
       tree.refreshGroups();
 
       try {
-        tree.remember(ownedProcesses(owner));
+        tree.remember(platform.ownedProcesses(owner));
         scanSucceeded = true;
       } catch {
         scanSucceeded = false;

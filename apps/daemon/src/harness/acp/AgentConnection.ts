@@ -130,7 +130,8 @@ const stderrTail = (stream: ReadableStream<Uint8Array>) => {
  * offer form elicitation, so the agent can ask the user questions.
  */
 export const spawnAgent = (
-  options: SpawnOptions
+  options: SpawnOptions,
+  spawnProcess = spawnAgentProcess
 ): Effect.Effect<AgentConnection, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
     const fail = (message: string, cause?: unknown) =>
@@ -158,11 +159,22 @@ export const spawnAgent = (
 
     const retire = (agent: Process) => (retirement ??= agent.retire?.());
 
+    const finish = (reason: string | null) => {
+      if (Deferred.isDoneUnsafe(closed)) return;
+
+      for (const deferred of pending.values())
+        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
+      pending.clear();
+      Deferred.doneUnsafe(closed, Effect.succeed(reason));
+    };
+
     const awaitExit = (agent: Process) =>
       Effect.promise(async () => {
-        await agent.child.exited;
+        const confirmed = await retirement;
 
-        return await retire(agent);
+        if (confirmed !== false) await agent.child.exited;
+
+        return confirmed ?? (await retire(agent));
       }).pipe(
         Effect.flatMap((confirmed) =>
           confirmed === false ? Effect.fail(fail(unconfirmed)) : Effect.void
@@ -173,7 +185,9 @@ export const spawnAgent = (
       Effect.sync(() => {
         if (stopping) return;
         stopping = true;
-        void retire(agent);
+        void retire(agent)?.then((confirmed) => {
+          if (confirmed === false) finish(unconfirmed);
+        });
         void agent.child.stdin.end();
 
         if (agent.retire === undefined && agent.child.exitCode === null) stopChild(agent.child);
@@ -190,7 +204,7 @@ export const spawnAgent = (
 
     const agent = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => spawnAgentProcess(options.argv, options.dedicated === true),
+        try: () => spawnProcess(options.argv, options.dedicated === true),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release
@@ -243,6 +257,7 @@ export const spawnAgent = (
     };
 
     const onLine = (raw: string) => {
+      if (Deferred.isDoneUnsafe(closed)) return;
       trace("in", raw);
       const message = decodeMessage(raw);
 
@@ -293,10 +308,7 @@ export const spawnAgent = (
             ? null
             : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
 
-      for (const deferred of pending.values())
-        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
-      pending.clear();
-      Deferred.doneUnsafe(closed, Effect.succeed(reason));
+      finish(reason);
     })();
 
     const rawRequest = <M extends P.RequestMethod>(method: M, params: P.ClientParams[M]) =>
