@@ -1,4 +1,9 @@
-import { harnessEntry, type AgentSession, type Task } from "@polaris/protocol";
+import {
+  harnessEntry,
+  planLimitResetPassed,
+  type AgentSession,
+  type Task,
+} from "@polaris/protocol";
 import { Clock, Effect, Option } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
@@ -46,7 +51,8 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
     if (
       existing?.state === "limited" &&
       existing.harness === pair.harness &&
-      existing.model === pair.model
+      existing.model === pair.model &&
+      !planLimitResetPassed(existing.limitResetsAt, now)
     )
       return [
         finding(

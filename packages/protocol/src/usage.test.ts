@@ -7,6 +7,7 @@ import {
   codexBarEnabled,
   PlanLimit,
   planLimitKindForWindow,
+  planLimitWindowAbsent,
   TokenCounts,
   UsageBucket,
   usageShare,
@@ -108,6 +109,25 @@ test("normalizes shared window kinds and passes other kinds through", () => {
   expect(planLimitKindForWindow(10_080, "secondary")).toBe("weekly");
   expect(planLimitKindForWindow(1_440, "daily")).toBe("daily");
   expect(planLimitKindForWindow(null, "monthly")).toBe("monthly");
+});
+
+test("Ultra removes five-hour windows only for its own provider and account", () => {
+  const max = PlanLimit.make({ ...legacy, provider: "claude", account: "a", source: "harness" });
+  const ultra = PlanLimit.make({ ...max, kind: "weekly", windowMinutes: 10_080, plan: "ultra" });
+  const otherAccount = PlanLimit.make({ ...max, account: null });
+  const otherProvider = PlanLimit.make({ ...max, provider: "antigravity", harness: "antigravity" });
+  const windows = [ultra, otherAccount, otherProvider, max];
+
+  expect(windows.filter(planLimitWindowAbsent(windows))).toEqual([max]);
+  expect(windows.filter(planLimitWindowAbsent(windows.toReversed()))).toEqual([max]);
+});
+
+test("an Ultra-labelled placeholder never counts, even after a switch back to Max", () => {
+  const max = PlanLimit.make({ ...legacy, provider: "claude", account: null, source: "harness" });
+  const ultra = PlanLimit.make({ ...max, plan: "ultra", observedAt: "2026-12-07T11:00:00Z" });
+  const windows = [ultra, max];
+
+  expect(windows.filter(planLimitWindowAbsent(windows))).toEqual([ultra]);
 });
 
 test("an older Usage report does not claim CodexBar was found", () => {

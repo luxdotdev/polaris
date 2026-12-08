@@ -1,4 +1,9 @@
-import { scopeCovers, sessionProviders, type PlanLimit } from "@polaris/protocol";
+import {
+  planLimitWindowAbsent,
+  scopeCovers,
+  sessionProviders,
+  type PlanLimit,
+} from "@polaris/protocol";
 
 interface Seat {
   readonly harness: string;
@@ -13,11 +18,13 @@ export const reachedWindows = (
   connectedProviders: ReadonlyArray<string> | null = null
 ) => {
   const providers = sessionProviders({ ...seat, connectedProviders });
+  const absent = planLimitWindowAbsent(limits);
 
   return limits.filter(
     (limit) =>
       limit.account === null &&
       (providers === null ? limit.harness === seat.harness : providers.includes(limit.provider)) &&
+      !absent(limit) &&
       (limit.status === "reached" || limit.usedPercent === 100) &&
       (limit.scope === null || scopeCovers(limit.scope, seat.model)) &&
       (limit.resetsAt === null || Date.parse(limit.resetsAt) > now)

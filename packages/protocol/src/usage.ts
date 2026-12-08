@@ -187,6 +187,32 @@ export type PlanLimit = typeof PlanLimit.Type;
 export const planLimitKey = (limit: Pick<PlanLimit, "provider" | "account" | "kind" | "scope">) =>
   JSON.stringify([limit.provider, limit.account, limit.kind, limit.scope]);
 
+/** A known reset at or before `now`; a missing reset is not evidence of capacity. */
+export const planLimitResetPassed = (reset: string | null | undefined, now: number) =>
+  reset != null && Date.parse(reset) <= now;
+
+type WindowReading = Pick<PlanLimit, "provider" | "account" | "kind" | "plan" | "observedAt">;
+
+/** Claude Ultra has no five-hour window. Use the newest named plan for each account (ADR 0130). */
+export const planLimitWindowAbsent = (limits: ReadonlyArray<WindowReading>) => {
+  const latest = new Map<string | null, { at: number; ultra: boolean }>();
+
+  for (const limit of limits) {
+    if (limit.provider !== "claude" || limit.plan === null) continue;
+    const at = Date.parse(limit.observedAt);
+    const ultra = limit.plan === "ultra";
+    const previous = latest.get(limit.account);
+
+    if (previous === undefined || at > previous.at || (at === previous.at && ultra))
+      latest.set(limit.account, { at, ultra });
+  }
+
+  return (limit: WindowReading) =>
+    limit.provider === "claude" &&
+    limit.kind === "five-hour" &&
+    (limit.plan === "ultra" || latest.get(limit.account)?.ultra === true);
+};
+
 /**
  * What `usage.watch` sends. Live only, not persisted or sequenced: Usage is a
  * rebuildable index over the Harness logs, never events in the store.
