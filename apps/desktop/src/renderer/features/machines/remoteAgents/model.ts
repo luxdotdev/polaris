@@ -192,5 +192,5 @@ export const agentCaption = (agent: RemoteAgentView, now: number): string => {
 export const revokeNote = (agent: RemoteAgentView, view: RemoteAgentsView): string | null => {
   if (!view.accountHere) return `Sign in as ${view.account?.login ?? "its account"} to revoke`;
 
-  return agent.agentId === null ? "Revoked · access ends when its token expires" : null;
+  return agent.agentId === null ? "Revoked · can't renew its access" : null;
 };

@@ -67,7 +67,13 @@ export interface ConsentView {
   readonly redirectUri: string | null;
   readonly login: string;
   readonly gateways: readonly string[];
+  /** Whether the authorization asked for `offline_access`, the only way it gets a refresh token. */
+  readonly renews: boolean;
 }
+
+/** True when a space-separated OAuth `scope` asks for `offline_access`. */
+export const asksOffline = (scope: string | null) =>
+  (scope ?? "").split(" ").includes("offline_access");
 
 const TOKEN_MINUTES = ACCESS_TOKEN_TTL_S / 60;
 
@@ -104,9 +110,14 @@ const gatewayReads = (gateways: readonly string[]) =>
     ? "<p>Its calls and their results pass through the Polaris gateway, which can read them.</p>"
     : `<p>Its calls and their results pass through the Polaris gateway, so ${listed(gateways)} can read them.</p>`;
 
+const tokenLife = (renews: boolean) =>
+  renews
+    ? `<p>Its access token lasts ${TOKEN_MINUTES} minutes, and the agent can renew it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: it can't renew its access after that, and ${TOKEN_LINGERS}</p>`
+    : `<p>Its access token lasts ${TOKEN_MINUTES} minutes; after that the agent asks you to connect it again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: ${TOKEN_LINGERS}</p>`;
+
 /** The consent page's body: the client by its own name beside its real host, the gateway and the token's life. */
 export const consentBody = (view: ConsentView) =>
-  `${view.logo === null ? "" : `<img src="${escape(view.logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(view.name)} to Polaris?</h1><p>From <strong>${escape(view.host)}</strong>. The name is the agent's own; check the address.</p><p>Signed in as @${escape(view.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on.</p>${gatewayReads(view.gateways)}<p>Its access token lasts ${TOKEN_MINUTES} minutes, and the agent can renew it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: it can't renew its access after that, and ${TOKEN_LINGERS}</p>${returnsTo(view.redirectUri)}<form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Cancel</button></form>`;
+  `${view.logo === null ? "" : `<img src="${escape(view.logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(view.name)} to Polaris?</h1><p>From <strong>${escape(view.host)}</strong>. The name is the agent's own; check the address.</p><p>Signed in as @${escape(view.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on.</p>${gatewayReads(view.gateways)}${tokenLife(view.renews)}${returnsTo(view.redirectUri)}<form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Cancel</button></form>`;
 
 /** The client as the consent page shows it, or undefined when it isn't registered. */
 const clientOf = async (db: Database, clientId: string) => {
@@ -154,6 +165,7 @@ const consentPage = async (
       redirectUri: query.get("redirect_uri"),
       login: session.user.login,
       gateways: gatewaysOf(query.getAll("resource"), config.mcpResources),
+      renews: asksOffline(query.get("scope")),
     })
   );
 };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agentsBody, consentBody, gatewaysOf, type ConsentView } from "./pages.ts";
+import { agentsBody, asksOffline, consentBody, gatewaysOf, type ConsentView } from "./pages.ts";
 
 const view: ConsentView = {
   name: "Example agent",
@@ -8,6 +8,7 @@ const view: ConsentView = {
   redirectUri: "https://callback.example.dev/oauth/done?state=1",
   login: "sample-user",
   gateways: ["gateway.example.dev"],
+  renews: true,
 };
 
 const HOSTILE = `<script>alert(1)</script>"'&`;
@@ -34,6 +35,26 @@ describe("the consent page", () => {
     expect(page).not.toContain("stops within");
     expect(page).not.toContain("the agent renews it");
     expect(page).not.toContain("loses it when");
+  });
+
+  test("without offline access, says the agent asks again when its token expires and offers no renewal", () => {
+    const page = consentBody({ ...view, renews: false });
+
+    expect(page).toContain(
+      'Its access token lasts 15 minutes; after that the agent asks you to connect it again. Disconnect it any time on <a href="/remote-agents">Remote agents</a>: the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running.'
+    );
+    expect(page).not.toContain("renew");
+  });
+
+  test.each([
+    ["openid offline_access", true],
+    ["offline_access", true],
+    ["openid profile", false],
+    ["openid offline_accessx", false],
+    ["", false],
+    [null, false],
+  ])("scope %p renews: %p", (scope, renews) => {
+    expect(asksOffline(scope)).toBe(renews);
   });
 
   test.each([
@@ -89,6 +110,7 @@ describe("the consent page", () => {
       redirectUri: null,
       login: HOSTILE,
       gateways: [HOSTILE, `${HOSTILE}2`],
+      renews: true,
     });
 
     expect(page).not.toContain("<script");

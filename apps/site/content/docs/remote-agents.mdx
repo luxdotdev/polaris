@@ -87,7 +87,7 @@ Executor Cloud signs in without more setup. A local or self-hosted Executor can 
 
 The page where you connect an agent shows the name the agent gives itself, the address it is really served from, your GitHub login and the gateway. Check the address: the name is the agent's own. The page asks once for each agent, and again after you revoke it.
 
-An agent's access token lasts 15 minutes, and the agent can renew it with its refresh token without asking you again, until you revoke it. An agent left unused for 30 days signs in again. Each agent you connect is a separate remote agent: Claude and Executor each see only the sessions they started as their own, and each can send turns only to those.
+An agent's access token lasts 15 minutes, and an agent that asked for offline access can renew it with its refresh token without asking you again, until you revoke it. An agent left unused for 30 days signs in again. Each agent you connect is a separate remote agent: Claude and Executor each see only the sessions they started as their own, and each can send turns only to those.
 
 ## Revoke an agent or turn remote agents off
 
@@ -100,7 +100,7 @@ To cut off one agent:
   <Step>Choose <Ui>Revoke</Ui>, then <Ui>Revoke Claude</Ui> (or the name of that agent) to confirm.</Step>
 </Steps>
 
-The agent can't renew its access after that. The access token it already holds keeps working on every host until it expires, plus a short allowance for clock differences; until then the row says <Ui>Revoked · access ends when its token expires</Ui>. Its agent sessions keep running and stay yours. To revoke an agent, the Desktop App must be signed in to the Polaris account that turned remote agents on. You can also revoke agents in a browser, at `https://auth.polaris.lux.dev/remote-agents`, with <Ui>Disconnect</Ui>. Signing out of Polaris everywhere revokes every agent in the same way.
+The agent can't renew its access after that. The access token it already holds keeps working on every host until it expires, plus a short allowance for clock differences. The row then says <Ui>Revoked · can't renew its access</Ui>. Its agent sessions keep running and stay yours. To revoke an agent, the Desktop App must be signed in to the Polaris account that turned remote agents on. You can also revoke agents in a browser, at `https://auth.polaris.lux.dev/remote-agents`, with <Ui>Disconnect</Ui>. Signing out of Polaris everywhere revokes every agent in the same way.
 
 To cut off every remote agent on a host at once, turn off <Ui>Remote agents</Ui> on that host. The host stops admitting remote agents at once, even if the gateway is down; your other hosts are not affected. Agent sessions that remote agents started keep running.
 
