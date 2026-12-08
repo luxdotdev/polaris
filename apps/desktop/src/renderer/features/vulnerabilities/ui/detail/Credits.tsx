@@ -4,7 +4,7 @@
  */
 import type { Sweep, Vulnerability } from "@polaris/protocol";
 import { SeverityBadge } from "@polaris/ui";
-import { disagreement, foundByHeading, sweepLabel } from "../../model/copy.ts";
+import { disagreement, foundBy, sweepLabel } from "../../model/copy.ts";
 import { Kicker, Runner } from "../bits.tsx";
 
 export const Credits = ({
@@ -24,7 +24,18 @@ export const Credits = ({
       aria-label="Found by"
       data-testid="vulnerability-credits"
     >
-      <Kicker>{foundByHeading(v.credits, sweeps)}</Kicker>
+      <Kicker
+        trailing={
+          <span
+            className="text-caption text-text-subtle tabular shrink-0"
+            data-testid="vulnerability-found-by"
+          >
+            {foundBy(v.credits, sweeps)}
+          </span>
+        }
+      >
+        Found by
+      </Kicker>
       <ul className="flex flex-col">
         {v.credits.map((credit) => {
           const sweep = sweeps.find((s) => s.id === credit.sweepId);

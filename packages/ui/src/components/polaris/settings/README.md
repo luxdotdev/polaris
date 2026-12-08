@@ -27,7 +27,7 @@ Spacing comes only from the density tokens (`gap`, `panel`, `section`), so every
 
 **`SettingsCard`** is HS-D's instrument card. It takes `title`, an optional `aside` (a summary string or one control), an optional `status` (the footer's sentence-case caption; mono caps are for 1–3 word labels only), and an optional `action` (one `SettingsButton`). Its children are one or two wells.
 
-**`SettingsWell`** is an inset well. Its rows get hairline dividers; pass `rows={false}` when the well holds free content such as instruments.
+**`SettingsWell`** is an inset well. Its rows get hairline dividers; pass `rows={false}` when the well holds free content such as instruments. It is flat inside a bordered card; pass `outlined` for a well that stands alone (on a shadow-only card or a bare panel), which keeps a hairline perimeter.
 
 ```tsx
 <SettingsCard title="While sessions run" aside="4 of 5 on"

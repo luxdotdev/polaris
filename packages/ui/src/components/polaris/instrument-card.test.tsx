@@ -98,10 +98,26 @@ describe.each([
     expect(status.className).not.toMatch(CAPS);
   });
 
+  test("the footer status keeps tabular figures for counts and times", () => {
+    render(card());
+
+    expect(screen.getByText("Pinned sessions are kept").className).toMatch(/(^|\s)tabular(\s|$)/);
+  });
+
   test("its wells are tonal insets with no hairline of their own", () => {
     render(card());
 
     expect(slot(well)?.className).toContain("bg-well");
     expect(slot(well)?.className).not.toMatch(HAIRLINE);
   });
+});
+
+test("a standalone SettingsWell, outside a bordered card, keeps its hairline", () => {
+  render(
+    <SettingsWell outlined>
+      <p>Accessibility</p>
+    </SettingsWell>
+  );
+
+  expect(slot("settings-well")?.className).toMatch(HAIRLINE);
 });

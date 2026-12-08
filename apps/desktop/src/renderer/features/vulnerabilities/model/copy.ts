@@ -67,11 +67,8 @@ export const rowStatus = (v: Vulnerability): string => {
   return creditsLabel(v.credits);
 };
 
-/** "Found by both", "Found by one sweep", "Found by 3 sweeps", with how many models. */
-export const foundByHeading = (
-  credits: ReadonlyArray<SweepCredit>,
-  sweeps: ReadonlyArray<Sweep>
-) => {
+/** Who found it, under a "Found by" label: "One sweep", "Both sweeps · 2 models", "3 sweeps · 1 model". */
+export const foundBy = (credits: ReadonlyArray<SweepCredit>, sweeps: ReadonlyArray<Sweep>) => {
   const runners = new Set(
     credits.flatMap((c) => {
       const sweep = sweeps.find((s) => s.id === c.sweepId);
@@ -80,12 +77,10 @@ export const foundByHeading = (
     })
   );
 
-  if (credits.length <= 1) return "Found by one sweep";
+  if (credits.length <= 1) return "One sweep";
   const models = `${runners.size} ${runners.size === 1 ? "model" : "models"}`;
 
-  return credits.length === 2
-    ? `Found by both · 2 sweeps, ${models}`
-    : `Found by ${credits.length} sweeps · ${models}`;
+  return credits.length === 2 ? `Both sweeps · ${models}` : `${credits.length} sweeps · ${models}`;
 };
 
 const lower = (severity: Severity) => SEVERITY_LABELS[severity];

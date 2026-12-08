@@ -63,8 +63,8 @@ const Confirm = ({
       data-testid="computer-use-allow-app"
       data-refused={warning !== null}
       className={cn(
-        "bg-well flex flex-col gap-3 rounded-[12px] border px-4 py-3.5",
-        warning === null ? "border-hairline" : "border-severity-high/40"
+        "bg-well flex flex-col gap-3 rounded-[12px] px-4 py-3.5",
+        warning !== null && "border-severity-high/40 border"
       )}
     >
       <div className="flex items-center gap-3">
@@ -105,7 +105,10 @@ const Typing = ({
   const problem = appIdProblem(host.platform, draft);
 
   return (
-    <div className="bg-well border-hairline flex flex-col gap-2 rounded-[12px] border px-4 py-3.5">
+    <div
+      data-testid="computer-use-allow-typing"
+      className="bg-well flex flex-col gap-2 rounded-[12px] px-4 py-3.5"
+    >
       <div className="flex items-center gap-2">
         <Input
           autoFocus
