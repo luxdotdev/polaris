@@ -7,6 +7,7 @@ import {
   VulnerabilityLocation,
   type VulnerabilityDraft,
   Workspace,
+  Worktree,
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate } from "effect";
@@ -124,6 +125,7 @@ const count = Effect.gen(function* () {
 
 const repo = async (use: (root: string, outside: string, base: string) => Promise<void>) => {
   const root = await makeRepo({
+    "README.md": "Original notes\n",
     "values.ts": CODE,
     "consumer.ts": "export const enabled = false;\n",
   });
@@ -268,6 +270,56 @@ test(
 );
 
 test(
+  "an edited call through an existing import affects the cited export, not the next export",
+  () =>
+    repo(async (root) => {
+      write(
+        root,
+        "sink.ts",
+        "export const amount = (n: number) => n;\nexport const other = () => 0;\n"
+      );
+
+      const caller =
+        "import { amount as read } from './sink';\nexport const result = read(\n  1\n);\n";
+
+      write(root, "consumer.ts", caller);
+      const base = await commitAll(root, "Set up shared functions");
+      write(root, "consumer.ts", caller.replace("  1", "  2"));
+      const reached = [location("sink.ts", 1)];
+      const untouched = [location("sink.ts", 2)];
+
+      const classify = await Effect.runPromise(
+        unchangedCode(root, base, [...reached, ...untouched])
+      );
+
+      expect([classify?.(reached), classify?.(untouched)]).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "an edit elsewhere in the cited file does not relabel the adjacent line",
+  () =>
+    repo(async (root, _outside, base) => {
+      write(root, "values.ts", CODE.replace("value5 = 4", "value5 = 55"));
+      const edited = [location("values.ts", 5)];
+      const adjacent = [location("values.ts", 4)];
+      const whole = [VulnerabilityLocation.cases.Code.make({ path: "values.ts", lines: null })];
+
+      const classify = await Effect.runPromise(
+        unchangedCode(root, base, [...edited, ...adjacent, ...whole])
+      );
+
+      expect([classify?.(edited), classify?.(adjacent), classify?.(whole)]).toEqual([
+        false,
+        true,
+        false,
+      ]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
   "V-76: a Loop created after the reviewed commit counts its findings without a known change base",
   () =>
     repo(async (root, outside) => {
@@ -316,41 +368,54 @@ test(
 );
 
 test(
-  "the Loop verifies attribution against its accepted change's base, not the sweep checkout's first head",
+  "the same changed Worktree keeps one untouched finding labelled while the changed finding counts",
   () =>
     repo(async (root, outside, changeBase) => {
       write(root, "consumer.ts", "export const enabled = true;\n");
       const head = await commitAll(root, "Enable the new behavior");
+      const cwd = join(outside, "worker");
+      await gitText(root, ["worktree", "add", "--detach", cwd]);
+      write(cwd, "README.md", "Unrelated work in progress\n");
+      const id = worktreeIdFor(cwd);
       const { events, firstDispatch } = loopedReview(2, { head });
-      const running = placed(events.slice(0, firstDispatch), root, head, changeBase);
+      const running = placed(events.slice(0, firstDispatch), cwd, head, changeBase);
 
       await run(
         Effect.gen(function* () {
-          yield* registered(root, outside, root);
-          yield* commit(running);
+          yield* registered(root, outside, cwd);
+          yield* commit([
+            DomainEvent.cases.WorktreeDetected.make({
+              worktree: new Worktree({
+                id,
+                workspaceId: WS,
+                path: cwd,
+                branch: null,
+                head,
+                createdBySessionId: null,
+                isMain: false,
+              }),
+            }),
+            ...running,
+          ]);
           yield* start(TWO);
-          const changed = yield* found(TWO, "values.ts", 5);
-          expect(changed.vulnerabilities.get(v(1))?.preExisting).not.toBe(true);
-          expect((yield* count)?.count).toBe(1);
-        })
-      );
+          yield* found(TWO, "values.ts", 5);
+          const after = yield* found(TWO, "consumer.ts", 1);
 
-      write(root, "consumer.ts", "export const enabled = false;\n");
-      await commitAll(root, "Restore the original behavior");
-      await run(
-        Effect.gen(function* () {
-          yield* registered(root, outside, root);
-          yield* commit(running);
-          yield* start(TWO);
-          const identical = yield* found(TWO, "values.ts", 5);
-          expect(identical.vulnerabilities.get(v(1))?.preExisting).toBe(true);
+          expect([...after.vulnerabilities].map(([id, v]) => [id, v.preExisting === true])).toEqual(
+            [
+              [v(1), true],
+              [v(2), false],
+            ]
+          );
           expect(yield* count).toMatchObject({
-            count: 0,
+            count: 1,
             remaining: [{ id: v(1), severity: "high", preExisting: true }],
           });
 
-          yield* Effect.sync(() => write(root, "consumer.ts", "export const enabled = true;\n"));
-          expect((yield* count)?.count).toBe(1);
+          yield* Effect.sync(() =>
+            write(cwd, "values.ts", CODE.replace("value5 = 4", "value5 = 55"))
+          );
+          expect((yield* count)?.count).toBe(2);
         })
       );
     }),
@@ -361,12 +426,14 @@ test(
   "V-79: a tracked path with an index visibility flag cannot establish attribution",
   () =>
     repo(async (root, _outside, base) => {
-      const finding = [location("values.ts", 5)];
+      const flagged = [location("consumer.ts", 1)];
+      const other = [location("values.ts", 5)];
       await gitText(root, ["update-index", "--assume-unchanged", "consumer.ts"]);
       write(root, "consumer.ts", "export const enabled = true;\n");
-      const classify = await Effect.runPromise(unchangedCode(root, base, finding));
+      const classify = await Effect.runPromise(unchangedCode(root, base, [...flagged, ...other]));
 
-      expect(classify?.(finding)).not.toBe(true);
+      expect(classify?.(flagged)).not.toBe(true);
+      expect(classify?.(other)).toBe(true);
     }),
   HEAVY_GIT_MS
 );

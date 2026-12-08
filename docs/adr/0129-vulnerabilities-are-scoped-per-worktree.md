@@ -26,13 +26,17 @@ Sweep was dispatched on. If dependencies do not establish one base, the label is
 non-Loop worker may use its own recorded Attempt base. Outside a Constellation the Daemon has no
 trusted review base and does not use the Worktree's reflog.
 
-An unchanged cited line cannot rule out a new caller or dependency. The checkout must match the
-base tree with no staged, unstaged, untracked or ignored changes, and every Code location must be
-in a tracked regular file and, when lines are given, inside the file. Missing history, unsafe index
-flags, symlinks, submodules, unreadable state and Route locations withhold the label. A later Sweep or import that finds
-the record without establishing attribution clears the label, whether it matched by id or
-fingerprint. A repeat never promotes an unlabelled record, and an explicit merge keeps the label
-only when both records have it. Older payloads can omit it.
+Attribution is per Vulnerability, not per checkout. A Code location must be in a tracked regular
+file, with a valid range inside the current file when lines are given. A file without a cited range
+must be unchanged; with a range, edits elsewhere in the file do not disqualify it. An index flag
+that can hide an edit, or an unreadable source, disqualifies the affected location, not unrelated
+ones. A changed direct reference through a relative JS/TS named import also counts for the cited
+export it reaches. This bounded static check does not infer dynamic dispatch, package aliases, or
+arbitrary transitive reach; Sweeps can cite those changed entry points directly. Route locations
+without verifiable code withhold the label. A later Sweep or import finding the record without
+establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
+promotes an unlabelled record, and an explicit merge keeps the label only when both records have
+it. Older payloads can omit it.
 
 Paired Sweeps share one review's history, and workers under a Loop can re-check the Loop's library
 of records across Rounds. This is an exception to checkout scope, not a Workspace-wide merge.

@@ -1,5 +1,5 @@
 import type { Constellation, TaskId, Vulnerability, WorktreeId } from "@polaris/protocol";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import type { ReadModel } from "../store/model.ts";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
@@ -53,20 +53,24 @@ export const loopAttribution = Effect.fnUntraced(function* (
 
   const locations = [...candidates.keys()].flatMap((v) => v.locations);
 
-  const checks = yield* Effect.forEach(
+  const verified = new Map<
+    WorktreeId | undefined,
+    (locations: Vulnerability["locations"]) => boolean
+  >();
+
+  yield* Effect.forEach(
     new Set([...candidates.values()].flat()),
     (id) => {
       const cwd = checkoutPath(model, graph, id);
 
-      const check =
-        cwd === undefined ? Effect.succeed(undefined) : unchangedCode(cwd, base, locations);
+      if (cwd === undefined) return Effect.void;
 
-      return Effect.map(check, (classify) => [id, classify] as const);
+      return Effect.map(unchangedCode(cwd, base, locations), (classify) => {
+        if (classify !== undefined) verified.set(id, classify);
+      });
     },
-    { concurrency: 2 }
-  ).pipe(Effect.timeoutOption("4 seconds"), Effect.map(Option.getOrElse(() => [])));
-
-  const verified = new Map(checks);
+    { concurrency: 2, discard: true }
+  ).pipe(Effect.timeoutOption("4 seconds"));
 
   return records.map((v) => ({
     id: v.id,

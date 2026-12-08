@@ -1045,8 +1045,8 @@ not replace the original confirmation. `afterFind` clears an existing label when
 observation cannot establish attribution. `unpairedInLoop` admits a Loop worker's Sweep started in
 its Attempt's Worktree after the Attempt began, even after it ended. `blocksLoop` counts Open
 records at or above the threshold unless their label is verified for this Loop; `reportedAtExit`
-includes Open verified pre-existing records and Lows. The spec receives verification as a fact:
-it does not model Git or resolve the accepted change's recorded base.
+includes Open verified pre-existing records and Lows. The spec receives per-finding verification as a fact:
+it does not model Git ranges, static reach, or resolution of the accepted change's recorded base.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `constellation/sweeps/visibility.ts` and
 `seenBook.ts`, and `constellation/loop/check.ts`. `vulnerabilities/label.slow.test.ts` exercises
