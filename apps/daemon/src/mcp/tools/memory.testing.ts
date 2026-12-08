@@ -48,6 +48,7 @@ import { McpBinding } from "../binding.ts";
 import { mcpHttp } from "../http.ts";
 import { fakeCommands } from "../testing.ts";
 import { McpTokens } from "../tokens.ts";
+import { attachMemoryFromContext } from "./memory.ts";
 
 export const SESSION = SessionId.make("memory-http-test");
 
@@ -342,7 +343,18 @@ export const memoryFixture = (
 
     const memory = yield* Effect.provide(SharedMemory, services);
 
-    return { origin, binding, tokens, dispatch, commands, memory, session: record.session };
+    const rebuildMemoryCatalog = attachMemoryFromContext(commands).pipe(Effect.provide(services));
+
+    return {
+      origin,
+      binding,
+      tokens,
+      dispatch,
+      commands,
+      memory,
+      rebuildMemoryCatalog,
+      session: record.session,
+    };
   });
 
   const run = async <A, E>(

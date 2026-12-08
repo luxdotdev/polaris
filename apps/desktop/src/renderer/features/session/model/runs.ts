@@ -12,7 +12,10 @@ import type { LiveWellView } from "./liveWell.ts";
 import { nativeJoinsRuns, nativePhrases, nativeVerb } from "./nativeTools/index.ts";
 import { type Source, sourceOf } from "./sources/index.ts";
 import type { SubagentCard } from "./subagents.ts";
-import { toolSearchCount } from "./toolCalls/index.ts";
+import { polarisTool, toolSearchCount } from "./toolCalls/index.ts";
+import { memorySummary } from "./toolCalls/sharedMemory.ts";
+
+export { polarisTool } from "./toolCalls/index.ts";
 
 export type RunKind =
   | "skill"
@@ -44,6 +47,8 @@ type ToolItem = Extract<ItemView, { kind: "tool" }>;
 const toolRunKind = (item: ToolItem): RunKind | null => {
   // Polaris's own tools have purpose-built rows; a Visualization is never folded away.
   if (item.view !== null || item.polaris || item.visualization !== null) return null;
+
+  if (item.memory !== undefined) return null;
 
   // Computer use folds into its own Tool Run, per app (`computerUse/`).
   if (item.desktop !== null) return null;
@@ -171,6 +176,8 @@ export type Entry =
   | { readonly kind: "item"; readonly item: ItemView }
   | {
       readonly kind: "run";
+      /** Shared Memory runs stay separate from ordinary Tool Runs and the live well. */
+      readonly memory?: true;
       /** The first call's id: stable while later calls join. */
       readonly id: string;
       readonly items: ReadonlyArray<ItemView>;
@@ -218,7 +225,7 @@ export const groupItems = (items: ReadonlyArray<ItemView>): ReadonlyArray<Entry>
   const taken = new Set(sources.map((s) => s.item));
   const at = items.indexOf(first.item);
   const position = new Map(items.map((item, n) => [item, n]));
-  const entries = foldDesktop(groupFlow(items.filter((item) => !taken.has(item))));
+  const entries = foldDesktop(groupFlow(items, taken));
 
   const after = entries.findIndex((entry) => {
     const lead = firstItem(entry);
@@ -250,10 +257,28 @@ const firstItem = (entry: Entry): ItemView | undefined => {
   }
 };
 
-const groupFlow = (items: ReadonlyArray<ItemView>): ReadonlyArray<Entry> => {
+const groupFlow = (
+  items: ReadonlyArray<ItemView>,
+  sources?: ReadonlySet<ItemView>
+): ReadonlyArray<Entry> => {
   const entries: Array<Entry> = [];
   let pending: Array<ItemView> = [];
   let held: Array<ItemView> = [];
+  let memory: Array<{ item: ToolItem; outcome: NonNullable<ToolItem["memory"]> }> = [];
+
+  const flushMemory = () => {
+    const first = memory[0];
+
+    if (first === undefined) return;
+    entries.push({
+      kind: "run",
+      memory: true,
+      id: first.item.id,
+      items: memory.map(({ item }) => item),
+      summary: memorySummary(memory.map(({ outcome }) => outcome)),
+    });
+    memory = [];
+  };
 
   const emit = (list: ReadonlyArray<ItemView>) => {
     for (const item of list) entries.push({ kind: "item", item });
@@ -272,6 +297,16 @@ const groupFlow = (items: ReadonlyArray<ItemView>): ReadonlyArray<Entry> => {
   };
 
   for (const item of items) {
+    if (item.kind === "tool" && item.memory != null) {
+      if (pending.length > 0) flush();
+      memory.push({ item, outcome: item.memory });
+      continue;
+    }
+
+    flushMemory();
+
+    if (sources?.has(item) === true) continue;
+
     if (runKind(item) !== null) {
       pending.push(...held, item);
       held = [];
@@ -283,6 +318,7 @@ const groupFlow = (items: ReadonlyArray<ItemView>): ReadonlyArray<Entry> => {
   }
 
   flush();
+  flushMemory();
 
   return entries;
 };
@@ -300,11 +336,6 @@ const VERBS = new Map<string, readonly [running: string, done: string]>([
   ["view_image", ["Viewing an image", "Viewed an image"]],
   ["image_generation", ["Generating an image", "Generated an image"]],
 ]);
-
-const POLARIS_TOOL = /^(?:mcp__polaris(?:_\d+)?__|polaris(?:_\d+)?\.)(.+)$/;
-
-/** A Constellation tool's own name: Claude's `mcp__polaris__claim`, Codex's `polaris.claim`. */
-export const polarisTool = (name: string): string | null => POLARIS_TOOL.exec(name)?.[1] ?? null;
 
 /** The Constellation tools (`apps/daemon/src/mcp/tools`), as verbs. */
 const POLARIS_VERBS = new Map<string, readonly [running: string, done: string]>([

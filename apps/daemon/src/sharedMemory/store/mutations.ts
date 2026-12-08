@@ -272,7 +272,8 @@ export const forget = (
 
   const previous = replay(db, request);
 
-  if (previous !== null) return { kind: "applied", value: previous };
+  if (previous !== null)
+    return { kind: actor.kind === "agent" ? "replayed" : "applied", value: previous };
   const before = existingVersion(db, actor, input);
 
   if (actor.kind === "agent" && requiresAgentApproval(before)) {

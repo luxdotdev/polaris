@@ -23,6 +23,7 @@ import {
   mutationReceipt,
   recalledLesson,
   recalledLessons,
+  withMemoryOutcome,
 } from "./memoryFormat.ts";
 import { sessionTool } from "./session.ts";
 import {
@@ -252,6 +253,8 @@ const memoryTools = (
         if (!authorized(model) || owner?.() === false) throw authorityError();
       });
 
+    let applied = false;
+
     const change: Effect.Effect<McpToolResult> = Effect.gen(function* () {
       const mutation = yield* run(actor, input, key, guardFor()).pipe(
         Effect.mapError(memoryRefusal)
@@ -262,12 +265,20 @@ const memoryTools = (
           ? mutation.value
           : yield* approvedMutation(ports, check, actor, mutation.change, key, guardFor);
 
+      applied = mutation.kind !== "replayed";
+
       return mutationReceipt(tool, memoryMutationReceipt(receipt));
     }).pipe(
       Effect.catchTag("ConstellationRejected", (error) => Effect.succeed(errorResult(error)))
     );
 
-    return yield* ports.ids.once(call.id, change, (result) => result.isError !== true);
+    const result = yield* ports.ids.once(call.id, change, (result) => result.isError !== true);
+
+    // Joined or cached calls get the receipt, not a second completed change.
+    if (!applied) return result;
+    const operation = tool === "forget" ? "forget" : input.id === undefined ? "write" : "update";
+
+    return withMemoryOutcome(result, { operation, count: 1 });
   });
 
   const { recall, remember: rememberTool, forget } = memoryCatalog;

@@ -2,7 +2,14 @@
  * Turn items as the conversation shows them: one shape for a completed
  * `TurnItem` and for an item still streaming (its `ItemProgress` and deltas).
  */
-import type { Attachment, FilePatch, ReplyStats, ToolKind, TurnItem } from "@polaris/protocol";
+import type {
+  Attachment,
+  FilePatch,
+  ReplyStats,
+  SharedMemoryToolOutcome,
+  ToolKind,
+  TurnItem,
+} from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { countNewlines, type LiveItem } from "../../../store/sessionModel.ts";
 import { type DesktopCall, desktopCallOf } from "./computerUse/index.ts";
@@ -13,18 +20,19 @@ import {
   type VisualizationView,
   visualizationView,
 } from "./polarisTools/index.ts";
-import { polarisTool } from "./runs.ts";
 import {
   isPlumbing,
   kindOf,
   type McpName,
   mcpName,
+  polarisTool,
   mcpSubject,
   skillName,
   type ToolResult,
   toolResult,
   toolSearchSubject,
 } from "./toolCalls/index.ts";
+import { memoryOutcomeOf } from "./toolCalls/sharedMemory.ts";
 
 export type ItemStatus = "running" | "completed" | "failed" | "declined";
 
@@ -111,6 +119,8 @@ export type ItemView =
       readonly toolKind: ToolKind | null;
       /** The MCP server and tool, in words; null for any other tool. */
       readonly mcp: McpName | null;
+      /** Undefined for other tools; null for a Shared Memory call without a confirmed outcome. */
+      readonly memory: SharedMemoryToolOutcome | null | undefined;
       /** A computer use call (`polaris_desktop`): its tool, app and window; null for any other. */
       readonly desktop: DesktopCall | null;
       /** A Claude Code tool the registry phrases (`nativeTools`); null for any other. */
@@ -277,6 +287,7 @@ const toolView = (i: ToolCallItem, live: boolean): ItemView => {
     visualization: visualizationView(i),
     toolKind: kindOf(i.kind, mcp),
     mcp,
+    memory: memoryOutcomeOf(i, live),
     desktop: desktopCallOf(i),
     native,
     skill: i.kind === "skill" ? skillName(i.input) : null,

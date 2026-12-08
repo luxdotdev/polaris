@@ -3,12 +3,19 @@ import {
   type Lesson,
   type LessonSearchResult,
   type LessonSummary,
+  SHARED_MEMORY_OUTCOME_META,
   type SharedMemoryError,
+  type SharedMemoryToolOutcome,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { MemoryApprovalChange, MemoryMutationReceipt } from "../../sharedMemory/service.ts";
 import { text } from "./session.ts";
-import { rejection } from "./shared.ts";
+import { rejection, type McpToolResult } from "./shared.ts";
+
+export const withMemoryOutcome = (result: McpToolResult, outcome: SharedMemoryToolOutcome) => ({
+  ...result,
+  _meta: { ...result._meta, [SHARED_MEMORY_OUTCOME_META]: outcome },
+});
 
 const scope = (lesson: LessonSummary) =>
   LessonScope.match(lesson.scope, {
@@ -35,18 +42,45 @@ const bounded = (lines: ReadonlyArray<string>) => {
 };
 
 export const recalledLesson = (lesson: Lesson) =>
-  bounded(["Saved lesson:", summary(lesson), "", lesson.body]);
+  withMemoryOutcome(bounded(["Saved lesson:", summary(lesson), "", lesson.body]), {
+    operation: "recall",
+    count: 1,
+  });
 
-export const recalledLessons = ({ lessons, truncated }: LessonSearchResult) =>
-  bounded([
-    lessons.length === 0
-      ? "No saved lessons matched."
-      : `${lessons.length} saved ${lessons.length === 1 ? "lesson" : "lessons"}:`,
-    ...lessons.map(summary),
-    ...(truncated
-      ? ["More matches were left out. Narrow query or use recall with a lesson id."]
-      : []),
-  ]);
+const MORE_MATCHES = "More matches were left out. Narrow query or use recall with a lesson id.";
+
+const searchHeading = (count: number) => {
+  if (count === 0) return "No saved lessons matched.";
+
+  return `${count} saved ${count === 1 ? "lesson" : "lessons"}:`;
+};
+
+/** Keep whole, readable summaries so the count matches what the agent can use. */
+export const recalledLessons = ({ lessons, truncated }: LessonSearchResult) => {
+  const shown: Array<string> = [];
+  let length = searchHeading(lessons.length).length;
+
+  for (const lesson of lessons) {
+    const line = summary(lesson);
+    const reserved = truncated || shown.length + 1 < lessons.length ? MORE_MATCHES.length + 1 : 0;
+    const next = length + line.length + 1;
+
+    if (next + reserved > RECALL_CAP) break;
+    shown.push(line);
+    length = next;
+  }
+
+  const count = shown.length;
+  const more = truncated || count < lessons.length;
+
+  const heading =
+    count === 0 && more ? "No saved lessons fit in this result." : searchHeading(count);
+
+  return withMemoryOutcome(text([heading, ...shown, ...(more ? [MORE_MATCHES] : [])]), {
+    operation: "recall",
+    count,
+  });
+};
 
 export const mutationReceipt = (
   tool: "remember" | "forget",
