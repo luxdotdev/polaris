@@ -106,6 +106,26 @@ test("block binds the worker and validates nonempty reasons and Task ids", async
   });
 });
 
+test("preloading does not add Lead tools to a session-only or Navigator binding", () => {
+  const { commands } = fakeCommands();
+
+  const sessionOnly = McpBinding.cases.Plain.make({
+    sessionId: navigatorBinding.sessionId,
+    constellationId: navigatorBinding.constellationId,
+    workspaceId: navigatorBinding.workspaceId,
+    sessionToolsOnly: true,
+  });
+
+  for (const binding of [sessionOnly, navigatorBinding]) {
+    const names = constellationTools(binding, commands, undefined, { preloadLead: true }).map(
+      (tool) => tool.name
+    );
+
+    expect(names).not.toContain("plan");
+    expect(names).not.toContain("dispatch");
+  }
+});
+
 test("Lead dispatch resolves Host, model and worker names; review requires revision", async () => {
   const fake = fakeCommands();
   const tools = constellationTools(leadBinding, fake.commands);
