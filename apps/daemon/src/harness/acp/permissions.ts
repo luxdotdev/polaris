@@ -115,3 +115,15 @@ export const permissionResponse = (
       );
     },
   });
+
+/** The answer the Harness receives, including a rejected option picked by name. */
+export const permissionDeclined = (
+  options: ReadonlyArray<P.PermissionOption>,
+  { outcome }: P.PermissionResponse
+) =>
+  outcome.outcome === "cancelled" ||
+  options.some(
+    (option) =>
+      option.optionId === outcome.optionId &&
+      (option.kind === "reject_once" || option.kind === "reject_always")
+  );
