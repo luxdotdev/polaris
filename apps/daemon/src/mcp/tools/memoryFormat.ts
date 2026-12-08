@@ -16,8 +16,11 @@ const scope = (lesson: LessonSummary) =>
     Workspace: ({ workspaceId }) => `Workspace (${workspaceId})`,
   });
 
-const summary = (lesson: LessonSummary) =>
-  `${lesson.id} · revision ${lesson.revision} · ${scope(lesson)} · ${lesson.title}\nSource Turn: ${lesson.sourceTurn.sessionId} / ${lesson.sourceTurn.turnId}`;
+const summary = (lesson: LessonSummary) => {
+  const title = lesson.title.trim().replace(/\s+/gu, " ");
+
+  return `${lesson.id} · revision ${lesson.revision} · ${scope(lesson)} · ${title}\nSource Turn: ${lesson.sourceTurn.sessionId} / ${lesson.sourceTurn.turnId}`;
+};
 
 const RECALL_CAP = 16_000;
 

@@ -592,7 +592,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
         fences !== undefined &&
         (fences.size > 0 || next.constellations !== batch.next.constellations)
       ) {
-        const refusal = yield* memoryPrivacy.validate(next, fences, batch.fences);
+        const refusal = yield* memoryPrivacy.validate(batch.next, next, fences, batch.fences);
 
         if (refusal !== null) {
           batch.writes.length = writeStart;
