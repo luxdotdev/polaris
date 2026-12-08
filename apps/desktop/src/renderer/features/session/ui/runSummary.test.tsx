@@ -60,8 +60,8 @@ test("the PR title and number link to the PR, and a click there leaves the run f
     shell("t", "bun test", "ok"),
     shell(
       "g",
-      `git commit -m "Add invoice export" && gh pr create --title "Add invoice export" --fill`,
-      "[invoice-export 1a2b3c4] Add invoice export\nhttps://github.com/acme/billing-api/pull/123\n"
+      `git commit -m "Add invoice export" && gh pr create -R acme/billing-api --title "Add invoice export" --fill`,
+      "[invoice-export 1a2b3c4] Add invoice export\n\nCreating pull request for invoice-export into main in acme/billing-api\n\nhttps://github.com/acme/billing-api/pull/123\n"
     ),
   ]);
 
@@ -75,6 +75,9 @@ test("the PR title and number link to the PR, and a click there leaves the run f
 
   expect(link.textContent).toBe("Add invoice export #123");
   expect(link.querySelector("svg")).not.toBeNull();
+  // The number sits outside the title's truncation; the tooltip names the PR in full.
+  expect(getByTestId("pr-number").textContent).toBe(" #123");
+  expect(link.getAttribute("title")).toBe("Add invoice export #123 · acme/billing-api");
   fireEvent.click(link);
   expect(requests).toEqual([
     ["shell.openExternal", { url: "https://github.com/acme/billing-api/pull/123" }],

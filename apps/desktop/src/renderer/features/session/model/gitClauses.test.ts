@@ -35,7 +35,7 @@ const COMMIT_PUSH = shell(
 
 const PR = shell(
   "g2",
-  `gh pr create --title "Add invoice export" --fill`,
+  `gh pr create --repo acme/billing-api --title "Add invoice export" --fill`,
   "https://github.com/acme/billing-api/pull/123\n"
 );
 

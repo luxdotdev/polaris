@@ -7,11 +7,11 @@
 import { cn } from "@polaris/ui";
 import type { MouseEvent, ReactNode } from "react";
 import { polaris } from "../../bridge.ts";
-import { prLabel, type RunSummary, type SummaryPart } from "../model/gitClauses.ts";
+import { prTooltip, type RunSummary, type SummaryPart } from "../model/gitClauses.ts";
 
-/** The link is a block of inline text, so its words sit on the sentence's baseline. */
+/** The title truncates and the number never does; both sit on the sentence's baseline. */
 const LINK =
-  "text-text-strong decoration-text-faint hover:decoration-text-subtle focus-visible:outline-starlight pointer-events-auto relative z-10 ml-[0.28em] max-w-[60%] min-w-10 shrink-0 truncate rounded-[2px] underline underline-offset-2 focus-visible:outline-2";
+  "text-text-strong decoration-text-faint hover:decoration-text-subtle focus-visible:outline-starlight pointer-events-auto relative z-10 ml-[0.28em] flex max-w-[60%] min-w-10 shrink-0 items-baseline rounded-[2px] underline underline-offset-2 focus-visible:outline-2";
 
 /** Words give way first; the link keeps up to 60% of the line, so a long sentence keeps it in reach. */
 const WORDS = "min-w-0 overflow-hidden text-ellipsis whitespace-pre";
@@ -43,9 +43,14 @@ const PrLink = ({ pr }: { readonly pr: Extract<SummaryPart, { kind: "pr" }> }) =
   };
 
   return (
-    <a href={pr.url} title={pr.url} onClick={open} className={LINK} data-testid="pr-link">
-      <GitHubMark className={MARK} />
-      {prLabel(pr)}
+    <a href={pr.url} title={prTooltip(pr)} onClick={open} className={LINK} data-testid="pr-link">
+      <span className="min-w-0 truncate">
+        <GitHubMark className={MARK} />
+        {pr.title ?? "PR"}
+      </span>
+      <span className="shrink-0 whitespace-pre" data-testid="pr-number">
+        {` #${pr.number}`}
+      </span>
     </a>
   );
 };

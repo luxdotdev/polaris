@@ -132,3 +132,12 @@ export const summaryText = (summary: RunSummary): string =>
 /** "Add invoice export #123"; "PR #123" when the title isn't known. */
 export const prLabel = (pr: Extract<SummaryPart, { kind: "pr" }>): string =>
   `${pr.title ?? "PR"} #${pr.number}`;
+
+/** The link's tooltip: "Add invoice export #123 · acme/billing-api". */
+export const prTooltip = (pr: Extract<SummaryPart, { kind: "pr" }>): string => {
+  const [, owner, name] = /^https:\/\/[^/]+\/([^/]+)\/([^/]+)\//.exec(pr.url) ?? [];
+
+  return owner === undefined || name === undefined
+    ? prLabel(pr)
+    : `${prLabel(pr)} · ${owner}/${name}`;
+};

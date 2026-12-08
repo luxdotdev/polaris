@@ -58,7 +58,7 @@ branch 'invoice-export' set up to track 'origin/invoice-export'.`
   ),
   shell(
     `${prefix}p`,
-    `gh pr create --title "Add invoice export" --body-file /tmp/pr.md`,
+    `gh pr create --repo acme/billing-api --title "Add invoice export" --body-file /tmp/pr.md`,
     "\nCreating pull request for invoice-export into main in acme/billing-api\n\nhttps://github.com/acme/billing-api/pull/123\n"
   ),
 ];
@@ -86,6 +86,9 @@ const SECTIONS: ReadonlyArray<readonly [string, ReadonlyArray<ItemView>]> = [
         `git push -u origin invoice-export-with-rounding-and-currency-totals && gh pr create --title "Export invoices as CSV with rounded totals per currency and a summary row" --fill`,
         `To github.com:acme/billing-api.git
  * [new branch]      invoice-export-with-rounding-and-currency-totals -> invoice-export-with-rounding-and-currency-totals
+
+Creating pull request for invoice-export-with-rounding-and-currency-totals into main in acme/billing-api
+
 https://github.com/acme/billing-api/pull/4821
 `
       ),
