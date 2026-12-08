@@ -397,22 +397,25 @@ test("a receipt after release spends only its prepared prefix, never the final W
   const next = E.TurnEnded.make({ turn: turn("new", worker, null, time) });
   const releaseBatch = batch([completed, release("completed", true)]);
   const accepted = batch([settled(["old"])]);
-  const final = batch(watch("final", ["new"], true, time, true));
+
+  const pendingFinal = [
+    ...navigated,
+    liveNavigator,
+    ended,
+    batch([prepared(["old"])]),
+    batch([handover, next]),
+    releaseBatch,
+    accepted,
+  ];
+
+  const final = (ids: ReadonlyArray<string>) => batch(watch("final", ids, true, time, true));
 
   await expectVerdicts([
+    ["the final Watch covers the newer Lead end", trace([...pendingFinal, final(["new"])]), true],
     [
-      "prepared prefix survives handover and terminal release",
-      trace([
-        ...navigated,
-        liveNavigator,
-        ended,
-        batch([prepared(["old"])]),
-        batch([handover, next]),
-        releaseBatch,
-        accepted,
-        final,
-      ]),
-      true,
+      "the accepted steer did not cover the newer Lead end",
+      trace([...pendingFinal, final([])]),
+      false,
     ],
     [
       "a receipt cannot invent a preparation",

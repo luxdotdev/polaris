@@ -569,6 +569,7 @@ const outstandingNavigators = (graph: ReadonlyArray<EventEnvelope>) => {
       else pending.delete(event.constellationId);
     } else if (
       DomainEvent.guards.NavigatorWatched(event) &&
+      !event.steered &&
       pending.get(event.constellationId) === "final"
     )
       pending.delete(event.constellationId);
