@@ -82,6 +82,7 @@ stateDiagram-v2
     working --> working: turn.deliver (waitForTurn effect; no events)
     working --> working: turn.send (shared session: TurnQueued, no state change)
     working --> working: turn.interrupt (InterruptRequested, once; no state change)
+    working --> working: Constellation Review Stop (retires Attempt, preserves Turn provenance)
     working --> working: permissionMode.set (tighter argv mode also records InterruptRequested)
     working --> working: turn.interruptExpired (closing wouldn't stop it: InterruptUnconfirmed)
     working --> working: harness.turnEnded (completed, a Turn queued: it starts; runQueuedTurn effect)

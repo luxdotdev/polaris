@@ -36,13 +36,13 @@ const currentLocalWorker = (model: ReadModel, sessionId: SessionId, attemptId: A
   return false;
 };
 
-/** Persist the seat, rather than inferring it again once the assignment may be gone. */
+/** A quota hold inherits its Turn’s original Attempt, even after admission closes. */
 export const resetSeatAtLimit = (
   model: ReadModel,
   sessionId: SessionId,
-  admission: ResetAdmission | null
+  attemptId: AttemptId | undefined
 ): string | null =>
-  admission === null ? coordinatorSeat(model, sessionId) : workerSeat(admission.attemptId);
+  attemptId === undefined ? coordinatorSeat(model, sessionId) : workerSeat(attemptId);
 
 const eligibleSeat = (model: ReadModel, sessionId: SessionId, admission: ResetAdmission | null) => {
   if (admission === null) return coordinatorSeat(model, sessionId) ?? SESSION;

@@ -43,7 +43,7 @@ import { BackgroundTaskKind, TurnTrigger } from "./turnTrigger.ts";
 export * from "./turnTrigger.ts";
 
 import { FilePatch } from "./filePatch.ts";
-import { ConstellationId } from "./constellation/domain.ts";
+import { AttemptId, ConstellationId } from "./constellation/domain.ts";
 import { FeedbackBatch, PullRequestRef, ReviewSubject } from "./review.ts";
 
 import { Compaction, ContextUsage } from "./contextUsage.ts";
@@ -342,6 +342,8 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   effort: addedNullable(ReasoningEffort),
   serviceTier: optionalNullable(ServiceTier),
   status: TurnStatus,
+  /** The owning Attempt at this Turn’s start, even if its admission has since retired. */
+  workerAttemptId: Schema.optionalKey(AttemptId),
   /** Set when the Turn was sent from Review feedback (`SendFeedback`); `prompt` is its rendering. */
   feedback: optionalNullable(FeedbackBatch),
   /** The Comments the Turn carried (`SendFeedback.commentIds`, capability `session.comments`). */

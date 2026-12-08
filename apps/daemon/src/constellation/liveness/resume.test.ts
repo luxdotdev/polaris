@@ -5,6 +5,7 @@ import {
   CommandId,
   DomainEvent,
   PlanOperation,
+  ReviewAction,
   SessionId,
   TaskId,
   TurnId,
@@ -409,6 +410,60 @@ test.each([pair, gate])("a retired $attempt.id cannot use the Session's reset po
       yield* waitUntil(() => f.armed() && f.held() === 0);
       yield* settle(attempt);
       yield* waitUntil(() => !hasWorkerAdmission(store, id));
+      yield* f.clock.adjust(RESET_MS);
+      yield* Effect.sleep(25);
+      yield* assertNotResumed(f, id, turnId);
+    })
+  )
+);
+
+const reviewStop = Effect.fnUntraced(function* (attempt: Attempt) {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) => {
+      const graph = model.constellations.get(CID)!;
+      const revision = graph.graph.attempts.find((a) => a.id === attempt.id)!.revision;
+
+      const decision = decideConstellation(
+        graph,
+        C.Review.make({
+          constellationId: CID,
+          attemptId: attempt.id,
+          revision,
+          action: ReviewAction.cases.Stop.make({ reason: "Stop before quota report" }),
+        }),
+        ctx()
+      );
+
+      expect(decision.rejection).toBeNull();
+
+      return Effect.succeed(decision.events);
+    },
+  });
+});
+
+test.each([
+  { seat: pair, via: "settlement", stop: settle },
+  { seat: pair, via: "Review Stop", stop: reviewStop },
+  { seat: gate, via: "Review Stop", stop: reviewStop },
+])("a quota report after $via cannot resume $seat.attempt.id", ({ seat, stop }) =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f, seat);
+      const { attempt } = seat;
+      const id = attempt.sessionId;
+      const store = yield* EventStore;
+
+      if (seat === pair)
+        yield* ownerCommand(
+          Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+        );
+      const turnId = yield* openTurn(f, id, attempt);
+      yield* stop(attempt);
+      yield* waitUntil(() => !hasWorkerAdmission(store, id));
+      yield* f.holdLimit(id, turnId);
+      yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
       yield* f.clock.adjust(RESET_MS);
       yield* Effect.sleep(25);
       yield* assertNotResumed(f, id, turnId);

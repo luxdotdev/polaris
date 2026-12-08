@@ -259,6 +259,7 @@ export const registerWorkerAdmission = <E>(
     if (registered === undefined) {
       registered = new Map();
       admissions.set(store, registered);
+      store.setTurnAttemptSource?.((id) => resetAdmissionOf(store, id)?.attemptId ?? null);
     }
 
     registered.set(sessionId, admission);

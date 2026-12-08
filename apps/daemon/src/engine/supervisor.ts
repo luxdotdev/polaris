@@ -54,11 +54,7 @@ import {
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
 import { resetSeatAtLimit } from "../constellation/liveness/resume.ts";
-import {
-  resetAdmissionOf,
-  withNativeWorkerAdmission,
-  withWorkerAdmission,
-} from "../resources/workerAdmission.ts";
+import { withNativeWorkerAdmission, withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
@@ -508,7 +504,6 @@ const make = (
 
   const onTurnEnded = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>
     Effect.gen(function* () {
-      const priorAdmission = resetAdmissionOf(store, sessionId);
       rt.dropProgress(sessionId, event.turnId);
       patchBudgets.end(`${sessionId}:${event.turnId}`);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
@@ -519,7 +514,7 @@ const make = (
       const errorRecorded =
         event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
 
-      const ended = yield* rt.signalWith(sessionId, (_, model) => ({
+      const ended = yield* rt.signalWith(sessionId, (record, model) => ({
         type: "harness.turnEnded",
         turnId: event.turnId,
         status: event.status,
@@ -533,7 +528,7 @@ const make = (
                 resetSeat: resetSeatAtLimit(
                   model,
                   sessionId,
-                  priorAdmission ?? resetAdmissionOf(store, sessionId)
+                  record?.turns.find((turn) => turn.id === event.turnId)?.workerAttemptId
                 ),
               },
         barred,

@@ -299,7 +299,12 @@ const recordTurn =
             })
           : null;
 
-      const kept = patchTurn(turn, {
+      const withAttempt =
+        known?.workerAttemptId !== undefined && turn.workerAttemptId === undefined
+          ? patchTurn(turn, { workerAttemptId: known.workerAttemptId })
+          : turn;
+
+      const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,
         replyPreview: known?.replyPreview ?? turn.replyPreview,
         checkpointAfterCommit: checkpointCommit(turn, known),

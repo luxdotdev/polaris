@@ -57,6 +57,7 @@ import { MigrationsLayer } from "./migrations.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
+import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import {
   decodeEventRow,
@@ -133,6 +134,8 @@ export class EventStore extends Context.Service<
   {
     readonly model: Effect.Effect<ReadModel>;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
+    /** The admission binding to include in a new Turn’s committed start. */
+    readonly setTurnAttemptSource?: (source: TurnAttemptSource) => void;
     readonly hasQueuedInputNow?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInput: (sessionId: SessionId) => Effect.Effect<boolean>;
     readonly markQueuedInput: (sessionId: SessionId) => Effect.Effect<void>;
@@ -234,7 +237,15 @@ export class EventStore extends Context.Service<
       const { subscriberCapacity } = yield* StoreConfig;
       const hub = new LiveHub(subscriberCapacity);
       const startupIndex = new StartupGraphIndex(loaded);
-      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex });
+      let turnAttempt: TurnAttemptSource = () => null;
+
+      const commit = yield* groupCommit({
+        sql,
+        modelRef,
+        hub,
+        startupIndex,
+        attemptOf: (id) => turnAttempt(id),
+      });
 
       const readEvents = (options: {
         readonly after: number;
@@ -390,6 +401,9 @@ export class EventStore extends Context.Service<
       return EventStore.of({
         model: Ref.get(modelRef),
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
+        setTurnAttemptSource: (source) => {
+          turnAttempt = source;
+        },
         hasQueuedInputNow: (sessionId) => startupIndex.queuedTurns.has(sessionId),
         hasQueuedInput: (sessionId) => Effect.sync(() => startupIndex.queuedTurns.has(sessionId)),
         markQueuedInput: (sessionId) =>
@@ -471,6 +485,7 @@ interface CommitTarget {
   readonly modelRef: Ref.Ref<ReadModel>;
   readonly hub: LiveHub;
   readonly startupIndex: StartupGraphIndex;
+  readonly attemptOf: TurnAttemptSource;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
@@ -486,7 +501,7 @@ interface Batch {
 const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
 
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
-const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
+const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
     /** A drain is scheduled or running; later commits queue for it. */
@@ -551,7 +566,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
           sequence: Sequence.make(batch.next.sequence + 1),
           occurredAt: batch.now,
           commandId,
-          event,
+          event: bindTurnAttempt(batch.next, event, attemptOf),
         });
 
         const after = project(batch.next, envelope);

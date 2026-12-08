@@ -80,10 +80,15 @@ export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
     endedAt: turn.endedAt,
   };
 
-  return new Turn(
+  const next =
     turn.commentIds === undefined
       ? { ...fields, ...patch }
-      : { ...fields, commentIds: turn.commentIds, ...patch }
+      : { ...fields, commentIds: turn.commentIds, ...patch };
+
+  return new Turn(
+    turn.workerAttemptId === undefined || patch.workerAttemptId !== undefined
+      ? next
+      : { ...next, workerAttemptId: turn.workerAttemptId }
   );
 };
 
