@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { closeSync, ftruncateSync, openSync, rmSync, writeSync } from "node:fs";
+import { dlopen, FFIType } from "bun:ffi";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -10,9 +10,6 @@ import { fileURLToPath } from "node:url";
 export const LEASES = ["bench", "smoke", "heavy"] as const;
 
 export type LeaseName = (typeof LEASES)[number];
-
-/** How long a lock directory may sit without its owner's pid before it counts as abandoned. */
-const UNOWNED_GRACE_MS = 10_000;
 
 const exitOf = (child: ReturnType<typeof spawn>) =>
   new Promise<number>((resolve) => {
@@ -39,73 +36,75 @@ const underDaemon = (name: LeaseName, argv: ReadonlyArray<string>) => {
   return exitOf(child);
 };
 
-export const lockPath = (name: LeaseName, root = "/tmp") => join(root, `polaris-${name}-lock`);
+export const lockPath = (name: LeaseName, root = "/tmp") => join(root, `polaris-${name}.lock`);
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
+const LOCK_EX = 2;
 
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-};
+const LOCK_NB = 4;
 
-/** A lock whose owner died, or that never got an owner, is removed so the next taker gets it. */
-const clearAbandoned = async (path: string) => {
-  const pid = Number(await readFile(join(path, "pid"), "utf8").catch(() => ""));
+const libc = () =>
+  dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+    flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  });
 
-  if (pid > 0) {
-    if (alive(pid)) return;
-  } else {
-    const age = await stat(path).then(
-      (s) => Date.now() - s.mtimeMs,
-      () => 0
-    );
-
-    if (age < UNOWNED_GRACE_MS) return;
-  }
-
-  // Renamed aside first, so two takers never both remove a lock one of them just took.
-  const aside = `${path}.stale-${process.pid}-${Date.now()}`;
-
-  try {
-    await rename(path, aside);
-  } catch {
-    return;
-  }
-
-  await rm(aside, { recursive: true, force: true });
-};
-
-/**
- * Takes the local lock outside Polaris: a directory holding its owner's pid. Resolves a release
- * function; a lock left by a dead owner is taken over.
- */
-export const takeLocalLock = async (path: string, pollMs = 500): Promise<() => void> => {
-  let waiting = false;
-
+/** Windows has no flock here: an exclusively created file, which a killed holder leaves behind. */
+const takeWindowsLock = async (path: string, pollMs: number): Promise<LocalLock> => {
   while (true) {
     try {
-      await mkdir(path);
-      await writeFile(join(path, "pid"), String(process.pid));
-      break;
+      const fd = openSync(path, "wx");
+      let held = true;
+
+      return {
+        fd,
+        release: () => {
+          if (!held) return;
+          held = false;
+          closeSync(fd);
+          rmSync(path, { force: true });
+        },
+      };
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
-      await clearAbandoned(path);
-
-      if (!waiting) console.error(`waiting on ${path}`);
-      waiting = true;
       await setTimeout(pollMs);
     }
   }
+};
 
+/** A held local lock: its open file, which a child inherits to hold the lock with it. */
+export interface LocalLock {
+  readonly fd: number;
+  readonly release: () => void;
+}
+
+/**
+ * Takes the local lock outside Polaris: an exclusive `flock` on `path`. The kernel drops it when
+ * every process holding the file's descriptor has exited, so a dead holder never leaves it behind.
+ */
+export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLock> => {
+  if (process.platform === "win32") return takeWindowsLock(path, pollMs);
+
+  const library = libc();
+  const fd = openSync(path, "a");
+  let waiting = false;
+
+  while (library.symbols.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+    if (!waiting) console.error(`waiting on ${path}`);
+    waiting = true;
+    await setTimeout(pollMs);
+  }
+
+  library.close();
+  ftruncateSync(fd);
+  writeSync(fd, `${process.pid}\n`);
   let held = true;
 
-  return () => {
-    if (!held) return;
-    held = false;
-    rmSync(path, { recursive: true, force: true });
+  return {
+    fd,
+    release: () => {
+      if (!held) return;
+      held = false;
+      closeSync(fd);
+    },
   };
 };
 
@@ -116,7 +115,7 @@ export const takeScriptLease = async (name: LeaseName): Promise<void> => {
   if (process.env.POLARIS_HOST_SOCKET !== undefined)
     process.exit(await underDaemon(name, [process.execPath, ...process.argv.slice(1)]));
 
-  const release = await takeLocalLock(lockPath(name));
+  const { release } = await takeLocalLock(lockPath(name));
   process.once("exit", release);
   process.once("SIGINT", () => {
     release();
@@ -145,13 +144,12 @@ export const runWithLease = async (args: ReadonlyArray<string>): Promise<number>
 
   if (process.env.POLARIS_HOST_SOCKET !== undefined) return underDaemon(lease, command);
 
-  const release = await takeLocalLock(
-    lockPath(lease, process.env.POLARIS_LEASE_LOCK_DIR ?? "/tmp")
-  );
+  const lock = await takeLocalLock(lockPath(lease, process.env.POLARIS_LEASE_LOCK_DIR ?? "/tmp"));
 
   try {
+    // fd 3 shares the locked file: the lock lasts while this wrapper or the command lives.
     const child = spawn(command[0]!, command.slice(1), {
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "inherit", lock.fd],
       env: { ...process.env, POLARIS_LEASE_HELD: lease },
     });
 
@@ -160,7 +158,7 @@ export const runWithLease = async (args: ReadonlyArray<string>): Promise<number>
 
     return await exitOf(child);
   } finally {
-    release();
+    lock.release();
   }
 };
 

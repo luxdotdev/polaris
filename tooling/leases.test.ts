@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,13 +9,21 @@ const dirs: string[] = [];
 
 const children: Bun.Subprocess[] = [];
 
+const pids: number[] = [];
+
 afterEach(() => {
   for (const child of children.splice(0)) child.kill("SIGKILL");
+
+  for (const pid of pids.splice(0)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
 
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Outside Polaris: no Host socket, and the lock directory in a fresh temp dir. */
+/** Outside Polaris: no Host socket, and the lock in a fresh temp dir. */
 const local = () => {
   const dir = mkdtempSync(join(tmpdir(), "lease-"));
   dirs.push(dir);
@@ -39,41 +47,85 @@ const local = () => {
     return child;
   };
 
-  return { lock: join(dir, "polaris-heavy-lock"), run };
+  /** A command that records its pid, then runs until `<name>.stop` exists. */
+  const holding = (name: string) =>
+    run(
+      "heavy",
+      "--",
+      "sh",
+      "-c",
+      `echo $$ > "${dir}/${name}.pid"; while [ ! -f "${dir}/${name}.stop" ]; do sleep 0.02; done`
+    );
+
+  const commandPid = (name: string) => {
+    const pid = Number(readFileSync(join(dir, `${name}.pid`), "utf8"));
+    pids.push(pid);
+
+    return pid;
+  };
+
+  return { dir, run, holding, commandPid };
 };
 
 const until = async (predicate: () => boolean) => {
-  for (let n = 0; n < 200 && !predicate(); n++) await Bun.sleep(10);
+  for (let n = 0; n < 300 && !predicate(); n++) await Bun.sleep(10);
   expect(predicate()).toBe(true);
 };
 
-test("the command runs holding the lock and its exit code comes back; the lock is gone after", async () => {
-  const { lock, run } = local();
-  const child = run("heavy", "--", "sh", "-c", `test -f "${lock}/pid" && exit 7`);
-  expect(await child.exited).toBe(7);
-  expect(existsSync(lock)).toBe(false);
-});
+/** Polls `predicate` for `ms`, failing as soon as it turns true. */
+const staysFalse = async (predicate: () => boolean, ms: number) => {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10))
+    expect(predicate()).toBe(false);
+};
 
-test("a lock left by a killed holder is taken over; a live holder's is not", async () => {
-  const { lock, run } = local();
-  const holder = run("heavy", "--", "sleep", "30");
-  await until(() => existsSync(join(lock, "pid")));
-  expect(Number(readFileSync(join(lock, "pid"), "utf8"))).toBe(holder.pid);
-
-  const waiter = run("heavy", "--", "true");
-  const reader = waiter.stderr.getReader();
+const saysWaiting = async (child: Bun.Subprocess<"ignore", "ignore", "pipe">) => {
+  const reader = child.stderr.getReader();
   const said = new TextDecoder().decode((await reader.read()).value);
   reader.releaseLock();
   expect(said).toContain("waiting on");
-  expect(waiter.exitCode).toBeNull();
-  expect(Number(readFileSync(join(lock, "pid"), "utf8"))).toBe(holder.pid);
+};
 
+test("the command's exit code comes back and the next run gets the lock", async () => {
+  const { run } = local();
+  expect(await run("heavy", "--", "sh", "-c", "exit 7").exited).toBe(7);
+  expect(await run("heavy", "--", "true").exited).toBe(0);
+});
+
+test("a killed wrapper's command keeps the lock until it exits", async () => {
+  const { dir, run, holding, commandPid } = local();
+  const holder = holding("first");
+  await until(() => existsSync(join(dir, "first.pid")));
+  commandPid("first");
   holder.kill("SIGKILL");
   await holder.exited;
-  expect(existsSync(lock)).toBe(true);
+
+  const waiter = run("heavy", "--", "touch", join(dir, "second.ran"));
+  await saysWaiting(waiter);
+  await staysFalse(() => existsSync(join(dir, "second.ran")), 1500);
+
+  writeFileSync(join(dir, "first.stop"), "");
   expect(await waiter.exited).toBe(0);
-  expect(existsSync(lock)).toBe(false);
+  expect(existsSync(join(dir, "second.ran"))).toBe(true);
 });
+
+test("when the holder and its command are killed, contenders take the lock one at a time", async () => {
+  const { dir, run, holding, commandPid } = local();
+  const holder = holding("first");
+  await until(() => existsSync(join(dir, "first.pid")));
+  const firstPid = commandPid("first");
+
+  // Each fails if another is inside: mkdir is the overlap check.
+  const inside = join(dir, "inside");
+
+  const contenders = Array.from({ length: 6 }, () =>
+    run("heavy", "--", "sh", "-c", `mkdir "${inside}" || exit 9; sleep 0.1; rmdir "${inside}"`)
+  );
+
+  await Promise.all(contenders.map(saysWaiting));
+  process.kill(firstPid, "SIGKILL");
+  holder.kill("SIGKILL");
+  expect(await Promise.all(contenders.map((child) => child.exited))).toEqual([0, 0, 0, 0, 0, 0]);
+}, 15_000);
 
 test("an unknown lease or a missing command is a usage error", async () => {
   const { run } = local();

@@ -154,7 +154,7 @@ Wrap a heavy local run (a full suite, a build, a simulator) in the `heavy` lease
 bun run lease heavy -- bun run --cwd apps/daemon test
 ```
 
-Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held for your agent session and released when the command exits or its process dies; Settings → Hosts can change its capacity. Outside Polaris it falls back to the directory lock `/tmp/polaris-heavy-lock`, which records its owner's pid; a lock whose owner died is taken over. `bench` and `smoke` work the same way and the bench and smoke scripts take theirs themselves.
+Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held for your agent session and released when the command exits or its process dies; Settings → Hosts can change its capacity. Outside Polaris it falls back to an exclusive `flock` on `/tmp/polaris-heavy.lock`. The command inherits the locked file, so the lock lasts while the wrapper or the command runs and the kernel drops it when both are gone; a killed holder never leaves it behind. `bench` and `smoke` work the same way and the bench and smoke scripts take theirs themselves.
 
 ### Quarantine
 
