@@ -157,8 +157,6 @@ export const spawnAgent = (
     let retirement: Promise<boolean | void> | undefined;
     const unconfirmed = `${options.harness} tool process exit could not be confirmed`;
 
-    const retire = (agent: Process) => (retirement ??= agent.retire?.());
-
     const finish = (reason: string | null) => {
       if (Deferred.isDoneUnsafe(closed)) return;
 
@@ -167,6 +165,13 @@ export const spawnAgent = (
       pending.clear();
       Deferred.doneUnsafe(closed, Effect.succeed(reason));
     };
+
+    const retire = (agent: Process) =>
+      (retirement ??= agent.retire?.().then((confirmed) => {
+        if (confirmed === false) finish(unconfirmed);
+
+        return confirmed;
+      }));
 
     const awaitExit = (agent: Process) =>
       Effect.promise(async () => {
@@ -185,9 +190,7 @@ export const spawnAgent = (
       Effect.sync(() => {
         if (stopping) return;
         stopping = true;
-        void retire(agent)?.then((confirmed) => {
-          if (confirmed === false) finish(unconfirmed);
-        });
+        void retire(agent);
         void agent.child.stdin.end();
 
         if (agent.retire === undefined && agent.child.exitCode === null) stopChild(agent.child);
@@ -299,14 +302,11 @@ export const spawnAgent = (
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
 
-      const confirmed = await retire(agent);
+      if ((await retire(agent)) === false) return;
 
-      const reason =
-        confirmed === false
-          ? unconfirmed
-          : stopping
-            ? null
-            : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
+      const reason = stopping
+        ? null
+        : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
 
       finish(reason);
     })();
