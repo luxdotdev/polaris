@@ -35,8 +35,10 @@ export interface PairingVisibility {
   readonly sides: ReadonlyArray<PairedSide>;
   /** The running review Task whose other pairs made this Sweep; null when the caller may see it. */
   readonly hidingSweep: (sweep: Sweep) => TaskId | null;
-  /** Whether a paired fix belongs to a sibling's withheld Round. */
-  readonly hidesFixBy: (pairing: SweepPairing) => boolean;
+  /** Whether a paired contribution belongs to a sibling's withheld Round. */
+  readonly hidesContributionBy: (pairing: SweepPairing) => boolean;
+  /** Legacy writes only name the session: hold them unless the earlier Round is known. */
+  readonly hidesLegacyContribution: (sessionId: SessionId, at: string) => boolean;
   /** A Sweep of this review from a Round whose results have already been shared. */
   readonly publishedSweep: (sweep: Sweep) => boolean;
   /** Another pair's worker Task of a review Task the caller is a pair of. */
@@ -59,7 +61,8 @@ export interface PairingVisibility {
 export const SEES_EVERYTHING: PairingVisibility = {
   sides: [],
   hidingSweep: () => null,
-  hidesFixBy: () => false,
+  hidesContributionBy: () => false,
+  hidesLegacyContribution: () => false,
   publishedSweep: () => false,
   hidesTask: () => false,
   hidesAgreement: () => false,
@@ -172,14 +175,13 @@ export const pairingVisibility = (
 
       return side === undefined || publishedSweep(sweep) ? null : side.review;
     },
-    hidesFixBy: (pairing) => {
+    hidesContributionBy: (pairing) => {
       const side = sibling(pairing);
 
-      return (
-        side !== undefined &&
-        (pairing.round === undefined || side.round === null || pairing.round >= side.round)
-      );
+      return side !== undefined && !isPublishedRound(pairing.round, side.round);
     },
+    hidesLegacyContribution: (sessionId, at) =>
+      legacyContributionHeld(records, sides, sessionId, at),
     hidesTask: (constellationId, taskId) =>
       sides.some((side) => side.constellationId === constellationId && side.siblings.has(taskId)),
     hidesAgreement: (constellationId, review) => sideOf(constellationId, review) !== undefined,
@@ -189,6 +191,34 @@ export const pairingVisibility = (
       (counted && workspaces.has(graph.workspaceId)),
   };
 };
+
+const isPublishedRound = (written: number | null | undefined, current: number | null) =>
+  written != null && current !== null && written < current;
+
+const legacyContributionHeld = (
+  records: ConstellationRecords,
+  sides: ReadonlyArray<PairedSide>,
+  sessionId: SessionId,
+  at: string
+): boolean =>
+  sides.some((side) => {
+    const siblings =
+      records
+        .get(side.constellationId)
+        ?.graph.attempts.filter(
+          (attempt) => attempt.sessionId === sessionId && side.siblings.has(attempt.taskId)
+        ) ?? [];
+
+    const covering = siblings.filter(
+      (attempt) => attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt)
+    );
+
+    return (
+      siblings.length > 0 &&
+      (covering.length === 0 ||
+        covering.some((attempt) => !isPublishedRound(attempt.round, side.round)))
+    );
+  });
 
 const previousRound = (
   record: ConstellationRecord | undefined,
@@ -208,7 +238,7 @@ const previousRound = (
         (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
     )?.round;
 
-  return recorded != null && recorded < round;
+  return isPublishedRound(recorded, round);
 };
 
 /** A refusal's two lines, in whichever error the surface answers with. */

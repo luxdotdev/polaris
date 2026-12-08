@@ -119,6 +119,7 @@ posixTest("Windows bug: polaris lease gates its command through /bin/sh and fd 3
       expect((await snapshot()).resources.map((r) => [r.name, r.capacity])).toEqual([
         ["bench", 1],
         ["smoke", 1],
+        ["heavy", 1],
       ]);
 
       const bench = Bun.spawn(

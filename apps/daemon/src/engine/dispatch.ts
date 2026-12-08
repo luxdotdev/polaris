@@ -316,7 +316,7 @@ const make = Effect.gen(function* () {
         commandId,
         readTurnAssignment: reset ? command.sessionId : undefined,
         recordRejection: !reset,
-        decide: (model, assigned) => {
+        decide: (model, _staged, assigned) => {
           before = model;
 
           if (

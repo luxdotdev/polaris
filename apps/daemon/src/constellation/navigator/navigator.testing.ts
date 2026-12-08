@@ -134,19 +134,17 @@ export const withStore = async <A>(
     ran: Array<Turn>,
     dir: string
   ) => Promise<A>,
-  harnesses: Layer.Layer<Availability | HarnessRegistry> = Layer.empty
+  harnesses?: Layer.Layer<Availability | HarnessRegistry>
 ) => {
   const dir = newTempDir("navigator-start-");
   const ran: Array<Turn> = [];
 
   try {
+    const store = layer(join(dir, "s.sqlite"), ran);
+    const services = harnesses === undefined ? store : store.pipe(Layer.provide(harnesses));
+
     return await body(
-      (effect) =>
-        Effect.runPromise(
-          effect.pipe(
-            Effect.provide(layer(join(dir, "s.sqlite"), ran).pipe(Layer.provide(harnesses)))
-          )
-        ),
+      (effect) => Effect.runPromise(effect.pipe(Effect.provide(services))),
       ran,
       dir
     );

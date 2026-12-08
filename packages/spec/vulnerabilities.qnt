@@ -60,12 +60,37 @@ module vulnerabilities_model {
   type ScopedRecord = { id: int, checkout: Checkout, review: int, side: int, round: int,
                         open: bool, severity: int, preExisting: bool }
 
+  pure def heldBy(author: int, authorSide: int, written: int,
+                  review: int, side: int, round: int, phase: str): bool =
+    phase != "settled" and review > 0 and author == review and authorSide != side and written >= round
+
   pure def visibleIn(r: ScopedRecord, checkout: Checkout, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
     val related = paired and (phase != "betweenRounds" or r.round < round)
-    val hidden = phase != "settled" and paired and r.side != side and r.round >= round
-    and { r.checkout == checkout or related, not(hidden) }
+    and { r.checkout == checkout or related, not(heldBy(r.review, r.side, r.round, review, side, round, phase)) }
   }
+
+  /** Replay one shared record's visible contributions in event order. */
+  type Contribution = { review: int, side: int, round: int, field: str, value: int }
+  type Contents = { suggestion: int, additions: Set[(str, int)] }
+
+  pure def readContents(writes: List[Contribution], review: int, side: int, round: int, phase: str): Contents =
+    writes.foldl({ suggestion: 0, additions: Set() }, (seen, write) =>
+      if (heldBy(write.review, write.side, write.round, review, side, round, phase)) seen
+      else if (write.field == "suggestion") { ...seen, suggestion: write.value }
+      else { ...seen, additions: seen.additions.union(Set((write.field, write.value))) })
+
+  /** Decide against the caller's Open record, then apply the intent in each replay independently. */
+  pure def openWrite(visibleOpen: bool, storedOpen: bool): { accepted: bool, applied: bool } =
+    { accepted: visibleOpen, applied: visibleOpen and storedOpen }
+
+  /** Either post-write list can exceed the cap, but the refusal does not distinguish them. */
+  pure def pairedBudget(visible: int, stored: int, cap: int): str =
+    if (visible > cap or stored > cap) "too-large" else "accepted"
+
+  /** Only an original report can be matched without being shown. */
+  pure def matchesDraft(visible: Contents, fingerprint: int, hiddenFirstReport: Set[int]): bool =
+    visible.additions.contains(("fingerprint", fingerprint)) or hiddenFirstReport.contains(fingerprint)
 
   /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
@@ -452,6 +477,65 @@ module vulnerabilities {
     not(visibleIn({ ...previous, round: 2 }, sibling, 1, 2, 2, "betweenRounds")),
     not(visibleIn(previous, sibling, 0, 2, 2, "betweenRounds")),
   })
+
+  run sharedRecordContributionsPublishTogetherTest = {
+    val published = { review: 1, side: 1, round: 1, field: "suggestion", value: 1 }
+    val current = { ...published, round: 2, value: 2 }
+    val own = { ...current, side: 2, field: "proof", value: 3 }
+    val writes = [published, current, { ...current, field: "location" }, { ...current, field: "fingerprint" },
+                  { ...current, field: "proof" }, { ...current, field: "commit" }, own]
+    val shared = Set(("location", 2), ("fingerprint", 2), ("proof", 2), ("commit", 2))
+    init.expect(and {
+      readContents(writes, 1, 2, 2, "dispatched") == { suggestion: 1, additions: Set(("proof", 3)) },
+      readContents(writes, 1, 1, 2, "dispatched") == { suggestion: 2, additions: shared },
+      readContents(writes, 1, 2, 2, "settled") == { suggestion: 2, additions: shared.union(Set(("proof", 3))) },
+      readContents(writes, 1, 2, 3, "betweenRounds") == readContents(writes, 1, 2, 2, "settled"),
+    })
+  }
+
+  run projectedWriteValidationTest = {
+    val refound = not(heldBy(1, 1, 2, 1, 2, 2, "dispatched"))
+    val published = not(heldBy(1, 1, 2, 1, 2, 2, "settled"))
+    init.expect(and {
+      openWrite(refound, true) == { accepted: false, applied: false },
+      openWrite(published, true) == { accepted: true, applied: true },
+    })
+  }
+
+  run aHeldConfirmationDoesNotRejectAnOpenWriteTest = {
+    val authorOpen = not(showsFixed(false, false))
+    val ordinary = openWrite(authorOpen, true)
+    val held = openWrite(authorOpen, false)
+    val settledOpen = not(showsFixed(true, false))
+    init.expect(and {
+      held.accepted == ordinary.accepted,
+      held.accepted and ordinary.applied,
+      not(held.applied),
+      openWrite(authorOpen, authorOpen).applied,
+      not(openWrite(authorOpen, settledOpen).applied),
+    })
+  }
+
+  run pairedBudgetChecksTheProjectedLimitEvenWhenStoredFitsTest = init.expect(and {
+    pairedBudget(99, 99, 100) == pairedBudget(99, 96, 100),
+    pairedBudget(99, 96, 100) == "accepted",
+    pairedBudget(100, 100, 100) == pairedBudget(100, 97, 100),
+    pairedBudget(100, 97, 100) == "accepted",
+    pairedBudget(101, 101, 100) == pairedBudget(101, 98, 100),
+    pairedBudget(101, 98, 100) == "too-large",
+    pairedBudget(100, 101, 100) == pairedBudget(101, 98, 100),
+  })
+
+  run dedupUsesVisibleFingerprintsAndNotHiddenRefindsTest = {
+    val refind = { review: 1, side: 1, round: 2, field: "fingerprint", value: 5 }
+    val disputed = readContents([refind], 1, 2, 2, "dispatched")
+    val published = readContents([refind], 1, 2, 2, "settled")
+    init.expect(and {
+      not(matchesDraft(disputed, 5, Set(4))),
+      matchesDraft(disputed, 4, Set(4)),
+      matchesDraft(published, 5, Set()),
+    })
+  }
 
   run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
     showsFixed(false, true),

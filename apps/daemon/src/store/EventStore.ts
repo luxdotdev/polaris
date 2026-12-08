@@ -33,6 +33,8 @@ import {
   type TurnItem,
   type VulnerabilityRefused,
   type Worktree,
+  type WorkspaceId,
+  VULNERABILITY_EVENT_TAGS,
 } from "@polaris/protocol";
 import {
   Cause,
@@ -128,10 +130,12 @@ export interface CommitOptions<E extends Rejection> {
   readonly commandId: CommandId | null;
   /** When requested, decide and any fresh Turn it starts share one assignment read. */
   readonly readTurnAssignment?: SessionId | undefined;
+  /** Under the commit lock, staged events are already folded into model but not yet in SQL. */
   readonly decide: (
     model: ReadModel,
+    staged?: ReadonlyArray<EventEnvelope>,
     assigned?: AttemptId | null
-  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
+  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E | ServiceError>;
 }
 
 export class EventStore extends Context.Service<
@@ -187,6 +191,11 @@ export class EventStore extends Context.Service<
       readonly sessionId: SessionId | null;
       readonly eventTypes?: ReadonlyArray<DomainEvent["_tag"]>;
     }) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
+    /** Internal record history, not part of the Host event stream. */
+    readonly readVulnerabilityEvents: (
+      workspaceId: WorkspaceId,
+      upTo: number
+    ) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
     /**
      * A session's Turns from SQL, ordered by index: those with `index < beforeIndex`
      * (all when null), at most the last `limit` of them (all when null).
@@ -435,6 +444,18 @@ export class EventStore extends Context.Service<
         inFlight: (sessionId) => Effect.sync(() => hub.inFlight(sessionId)),
         subscriberCount: Effect.sync(() => hub.size),
         readEvents,
+        readVulnerabilityEvents: (workspaceId, upTo) =>
+          sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events
+            WHERE event_type IN ${sql.in(VULNERABILITY_EVENT_TAGS.filter((tag) => tag !== "SweepStarted" && tag !== "SweepFinished"))}
+              AND COALESCE(json_extract(payload, '$.workspaceId'), json_extract(payload, '$.vulnerability.workspaceId')) = ${workspaceId}
+              AND sequence <= ${upTo} AND sequence > (
+                SELECT COALESCE(MAX(sequence), 0) FROM events WHERE event_type = 'WorkspaceRemoved'
+                  AND sequence <= ${upTo} AND json_extract(payload, '$.workspaceId') = ${workspaceId}
+              )
+            ORDER BY sequence`.pipe(
+            Effect.map((rows) => rows.map(decodeEventRow)),
+            Effect.mapError(storeError("read Vulnerability history"))
+          ),
         readConstellationEvents: (options) =>
           sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events WHERE constellation_id = ${options.constellationId} AND sequence > ${options.after} AND sequence <= ${options.upTo} ORDER BY sequence`.pipe(
             Effect.map((rows) => rows.map(decodeEventRow)),
@@ -553,11 +574,15 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
     const rejected = (
       batch: Batch,
       commandId: CommandId | null,
-      cause: Cause.Cause<Rejection>
+      cause: Cause.Cause<Rejection | ServiceError>
     ): Outcome => {
       const rejection = Cause.findErrorOption(cause);
 
-      if (commandId !== null && Option.isSome(rejection)) {
+      if (
+        commandId !== null &&
+        Option.isSome(rejection) &&
+        !Predicate.isTagged(rejection.value, "ServiceError")
+      ) {
         writeReceipt(batch, commandId, { sequence: null, rejection: rejection.value });
       }
 
@@ -632,7 +657,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
         const assigned =
           session === undefined ? undefined : currentAssignment(batch, session, batch.next);
 
-        const decided = yield* Effect.exit(options.decide(batch.next, assigned));
+        const decided = yield* Effect.exit(options.decide(batch.next, batch.published, assigned));
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)

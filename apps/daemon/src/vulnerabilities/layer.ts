@@ -14,7 +14,7 @@ import {
   type WorktreeId,
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Result, Stream } from "effect";
-import { pairedSweeps, pairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
+import { pairedSweeps, pairingVisibility } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -26,6 +26,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
+import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
   checkoutBook,
@@ -150,14 +151,19 @@ export const VulnerabilitiesLive = Layer.effect(
       return scopedBook(model, workspaceId, selected?.id, null);
     });
 
-    const agentBook = Effect.fnUntraced(function* (workspaceId: WorkspaceId, sessionId: SessionId) {
-      const model = yield* store.model;
-
+    const agentBookAt = Effect.fnUntraced(function* (
+      model: ReadModel,
+      workspaceId: WorkspaceId,
+      sessionId: SessionId
+    ) {
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
       const id = yield* sessionCheckout(model, workspaceId, sessionId);
 
       return scopedBook(model, workspaceId, id, sessionId);
     });
+
+    const agentBook = (workspaceId: WorkspaceId, sessionId: SessionId) =>
+      Effect.flatMap(store.model, (model) => agentBookAt(model, workspaceId, sessionId));
 
     const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
       const { workspaceId } = request;
@@ -189,11 +195,29 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
-        decide: (model) =>
-          Effect.flatMap(target(model), ({ checkout, all, scoped }) =>
-            decide(
+        decide: (model, staged) =>
+          Effect.gen(function* () {
+            const { checkout, all, scoped } = yield* target(model);
+            const paired = pairedSweeps(model.constellations, sessionId);
+
+            const projection =
+              paired.visibility.sides.length === 0 ||
+              VulnerabilityCommand.$is("StartSweep")(request.command)
+                ? undefined
+                : yield* pairBook(
+                    store,
+                    paired.visibility,
+                    scoped,
+                    all.sweeps,
+                    workspaceId,
+                    model.sequence,
+                    staged
+                  );
+
+            return yield* decide(
               {
                 book: scoped,
+                projection,
                 workspaceId,
                 ...checkout,
                 numbers: {
@@ -203,11 +227,11 @@ export const VulnerabilitiesLive = Layer.effect(
                 preExisting,
                 caller: request.caller,
                 at,
-                paired: pairedSweeps(model.constellations, sessionId),
+                paired,
               },
               request.command
-            )
-          ),
+            );
+          }),
       });
 
       const current = yield* CommitResult.$match(result, {
@@ -239,10 +263,25 @@ export const VulnerabilitiesLive = Layer.effect(
       };
     });
 
-    const seenBy = (sessionId: SessionId, shown: VulnerabilityBook) =>
-      Effect.map(store.model, (model) =>
-        seenBook(pairingVisibility(model.constellations, sessionId), shown)
+    const seenBy = Effect.fnUntraced(function* (sessionId: SessionId, workspaceId: WorkspaceId) {
+      const model = yield* store.model;
+
+      const shown = yield* agentBookAt(model, workspaceId, sessionId);
+      const visibility = pairingVisibility(model.constellations, sessionId);
+
+      if (visibility.sides.length === 0) return shown;
+
+      const visible = yield* pairBook(
+        store,
+        visibility,
+        shown,
+        bookIn(model, workspaceId).sweeps,
+        workspaceId,
+        model.sequence
       );
+
+      return visible.book;
+    });
 
     const watch = (workspaceId: WorkspaceId, worktreeId?: WorktreeId) =>
       Stream.unwrap(
