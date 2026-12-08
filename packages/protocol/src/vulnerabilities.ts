@@ -509,7 +509,7 @@ export const vulnerabilityEventFields = {
     ...onVulnerability,
     /** The session that added them; null when the Daemon linked a Risk Finding itself. */
     sessionId: Schema.NullOr(SessionId),
-    /** The updating Attempt's pair and Round, even when it has not started a Sweep. */
+    /** The writing session's pair and current Round, even outside its Attempt. */
     pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
     evidence: Schema.NullOr(VulnerabilityEvidence),
     suggestedFix: Schema.NullOr(Schema.String),
@@ -539,6 +539,7 @@ export const vulnerabilityEventFields = {
     reopens: Schema.Boolean,
     /** The session that merged them, or null when the user did. */
     sessionId: Schema.NullOr(SessionId),
+    pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
   },
 };
 

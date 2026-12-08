@@ -64,6 +64,14 @@ module vulnerabilities_model {
                   review: int, side: int, round: int, phase: str): bool =
     phase != "settled" and review > 0 and author == review and authorSide != side and written >= round
 
+  /** Pair membership and the open Round stamp a write, not the author's Attempt. */
+  pure def writeRound(member: bool, current: int, phase: str): int =
+    if (member and phase != "settled") current else 0
+
+  /** Follow a merge only after its write becomes visible; Sweep references use the same ids. */
+  pure def mergeTarget(id: int, from: int, into: int, held: bool): int =
+    if (held or id != from) id else into
+
   pure def visibleIn(r: ScopedRecord, checkout: Checkout, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
     val related = paired and (phase != "betweenRounds" or r.round < round)
@@ -504,6 +512,26 @@ module vulnerabilities {
       readContents(writes, 1, 1, 2, "dispatched") == { suggestion: 2, additions: shared },
       readContents(writes, 1, 2, 2, "settled") == { suggestion: 2, additions: shared.union(Set(("proof", 3))) },
       readContents(writes, 1, 2, 3, "betweenRounds") == readContents(writes, 1, 2, 2, "settled"),
+    })
+  }
+
+  run acceptedPairsWriteInTheOpenRoundTest = {
+    val written = writeRound(true, 2, "dispatched")
+    init.expect(and {
+      heldBy(1, 1, written, 1, 2, 2, "dispatched"),
+      not(heldBy(1, 1, written, 1, 1, 2, "dispatched")),
+      not(heldBy(1, 1, written, 1, 2, 3, "betweenRounds")),
+      writeRound(false, 2, "dispatched") == 0,
+      writeRound(true, 2, "settled") == 0,
+    })
+  }
+
+  run aHeldMergeDoesNotChangeTheObservationTargetTest = {
+    val written = writeRound(true, 2, "dispatched")
+    init.expect(and {
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 2, 2, "dispatched")) == 2,
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 1, 2, "dispatched")) == 1,
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 2, 2, "settled")) == 1,
     })
   }
 

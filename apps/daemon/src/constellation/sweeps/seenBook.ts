@@ -40,9 +40,6 @@ const hiddenSweeps = (
   return hidden;
 };
 
-const creditedOnlyBy = (v: Vulnerability, hidden: ReadonlyMap<SweepId, TaskId>) =>
-  v.credits.length > 0 && v.credits.every((credit) => hidden.has(credit.sweepId));
-
 const HELD_TITLE = "Text held until ";
 
 export const textHeld = (v: Pick<Vulnerability, "title">): boolean =>
@@ -72,6 +69,7 @@ interface Projection {
   readonly hidden: ReadonlyMap<SweepId, TaskId>;
   readonly published: ReadonlySet<SweepId>;
   readonly ids: ReadonlySet<VulnerabilityId>;
+  readonly sweeps: ReadonlySet<SweepId>;
 }
 
 const hidesWrite = (
@@ -106,8 +104,8 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
   const apply = (visible: VulnerabilityEvent) => foldVulnerabilityEvent(book, visible, occurredAt);
 
   return Match.valueTags(event, {
-    SweepStarted: () => book,
-    SweepFinished: () => book,
+    SweepStarted: (e) => (view.sweeps.has(e.sweep.id) ? apply(e) : book),
+    SweepFinished: apply,
     VulnerabilityRecorded: ({ vulnerability: v }) => {
       if (!view.ids.has(v.id)) return book;
       const first = v.credits[0];
@@ -120,7 +118,7 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
       );
     },
     VulnerabilityFound: (e) => {
-      const visible = book.vulnerabilities.get(e.vulnerabilityId);
+      const visible = resolveVulnerability(book, e.vulnerabilityId);
 
       if (visible === undefined || view.hidden.has(e.sweepId)) return book;
       const reopens = reopensFixed(visible, e.sweepId);
@@ -134,7 +132,7 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
     VulnerabilityDismissalProposed: (e) =>
       hidesWrite(view, e.pairing, e.proposal.sessionId, occurredAt) ? book : apply(e),
     VulnerabilityFixed: (e) => {
-      const record = book.vulnerabilities.get(e.vulnerabilityId);
+      const record = resolveVulnerability(book, e.vulnerabilityId);
 
       return view.hidden.has(e.sweepId) && !hasPublishedCredit(record, view.published)
         ? book
@@ -142,7 +140,8 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
     },
     VulnerabilityDismissed: apply,
     VulnerabilityReopened: apply,
-    VulnerabilitiesMerged: apply,
+    VulnerabilitiesMerged: (e) =>
+      hidesWrite(view, e.pairing, e.sessionId, occurredAt) ? book : apply(e),
   });
 };
 
@@ -178,16 +177,18 @@ export const seenBook = (
       )
     ),
     ids: recordIds(book),
+    sweeps: new Set([...book.sweeps.keys()].filter((id) => !hidden.has(id))),
   };
 
   const projected = events.reduce((next, e) => readEvent(view, next, e), emptyBook);
   const vulnerabilities = new Map<VulnerabilityId, Vulnerability>();
 
   for (const [id, v] of projected.vulnerabilities) {
-    if (!book.vulnerabilities.has(id) || (textHeld(v) && v.credits.length === 0)) continue;
-    const standing = resolveVulnerability(book, id);
+    const stored = book.vulnerabilities.get(id);
+    const inScope = v.credits.some((credit) => view.sweeps.has(credit.sweepId));
+    const withoutCredits = v.credits.length === 0 && stored?.credits.length === 0 && !textHeld(v);
 
-    if (standing !== undefined && !creditedOnlyBy(standing, hidden))
+    if (inScope || withoutCredits)
       vulnerabilities.set(
         id,
         v.fixedBy !== null && hidden.has(v.fixedBy) ? patchVulnerability(v, { fixedBy: null }) : v
@@ -197,8 +198,7 @@ export const seenBook = (
   const shown = new Set(vulnerabilities.keys());
   const sweeps = new Map<SweepId, Sweep>();
 
-  for (const [id, sweep] of book.sweeps)
-    if (!hidden.has(id)) sweeps.set(id, seenSweep(sweep, shown));
+  for (const [id, sweep] of projected.sweeps) sweeps.set(id, seenSweep(sweep, shown));
 
   return { vulnerabilities, sweeps };
 };

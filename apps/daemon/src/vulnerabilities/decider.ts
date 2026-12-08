@@ -100,6 +100,13 @@ const samePair = (a: SweepPairing | null | undefined, b: SweepPairing | null) =>
       a.worker === b.worker &&
       a.round === b.round;
 
+const abandonedPair = (d: Deciding) =>
+  refuse(
+    "E-SWEEP-ABANDONED",
+    `This session no longer works ${d.paired.pairing?.worker ?? "the pair"}`,
+    "Use the session currently assigned to the pair."
+  );
+
 /** The session's running Sweep, unless it was started for a pair the session no longer works. */
 const sweepOf = (d: Deciding, agent: Agent) => {
   const sweep = runningSweep(d.book, agent.sessionId);
@@ -111,8 +118,10 @@ const sweepOf = (d: Deciding, agent: Agent) => {
       "Call sweep_start with the part of the workspace you are checking, then record."
     );
 
+  if (d.paired.superseded) return abandonedPair(d);
+
   return samePair(sweep.pairing, d.paired.pairing)
-    ? Effect.succeed(sweep)
+    ? Effect.succeed(d.projection?.book.sweeps.get(sweep.id) ?? sweep)
     : refuse(
         "E-SWEEP-ABANDONED",
         sweep.pairing == null
@@ -143,11 +152,9 @@ const existing = (d: Deciding, id: VulnerabilityId) => {
 const writeConflict = () => Effect.fail(writeUnavailable());
 
 const current = (d: Deciding, v: Vulnerability) => {
-  const stored = d.book.vulnerabilities.get(v.id);
+  const stored = resolveVulnerability(d.book, v.id);
 
-  return stored === undefined || stored.mergedInto !== null
-    ? writeConflict()
-    : Effect.succeed(stored);
+  return stored === undefined ? writeConflict() : Effect.succeed(stored);
 };
 
 /** The running review Tasks whose paired Sweeps found `v`. */
@@ -214,6 +221,8 @@ const closed = (d: Deciding, sweep: Sweep) =>
 const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "run a Sweep");
+
+    if (d.paired.superseded) return yield* abandonedPair(d);
     const running = runningSweep(d.book, agent.sessionId);
 
     if (running !== undefined && samePair(running.pairing, d.paired.pairing))
@@ -271,6 +280,15 @@ const noLongerFound = (d: Deciding, sweep: Sweep, ids: ReadonlyArray<Vulnerabili
 const confirms = (v: Vulnerability | undefined, sweep: Sweep) =>
   v?.status === "open" && checkFix(v, sweep) === "verified";
 
+const confirmsStored = (book: VulnerabilityBook, id: VulnerabilityId, sweep: Sweep) => {
+  const record = resolveVulnerability(book, id);
+  const storedSweep = book.sweeps.get(sweep.id) ?? sweep;
+
+  return (
+    record !== undefined && !storedSweep.found.includes(record.id) && confirms(record, storedSweep)
+  );
+};
+
 const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "finish a Sweep");
@@ -286,7 +304,7 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
       }),
       // Fixed only here: a later Sweep, independent of every standing fix (`checkFix`).
       ...missing
-        .filter((v) => confirms(v, sweep) && confirms(d.book.vulnerabilities.get(v.id), sweep))
+        .filter((v) => confirms(v, sweep) && confirmsStored(d.book, v.id, sweep))
         .map((v) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id })),
     ];
   });
@@ -320,7 +338,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       return [
         events.VulnerabilityFound.make({
           workspaceId: d.workspaceId,
-          vulnerabilityId: stored.id,
+          vulnerabilityId: target.id,
           sweepId: sweep.id,
           // The log reopens the authoritative record; the caller's replay has its own standing.
           reopens: reopensFixed(stored, sweep.id),
@@ -575,18 +593,6 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
     if (from === undefined) return yield* unknown(command.from);
 
     const reopens = yield* admitsMerge(d, from, into, sessionId !== null);
-    const storedFrom = yield* current(d, from);
-    const storedInto = yield* current(d, into);
-
-    if (storedFrom !== from || storedInto !== into) {
-      const storedReopens = yield* Effect.catchTag(
-        admitsMerge(d, storedFrom, storedInto, sessionId !== null),
-        "VulnerabilityRefused",
-        writeConflict
-      );
-
-      if (storedReopens !== reopens) return yield* writeConflict();
-    }
 
     return [
       events.VulnerabilitiesMerged.make({
@@ -595,6 +601,7 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
         into: into.id,
         reopens,
         sessionId,
+        pairing: d.paired.pairing,
       }),
     ];
   });

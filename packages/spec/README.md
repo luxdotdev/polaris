@@ -1050,9 +1050,13 @@ reading published history after acceptance and between Round advancement and dis
 `heldBy` also governs `readContents`: replay only visible
 contributions in log order, retaining the last visible suggestion and accumulating visible locations,
 proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from its Sweep;
-`VulnerabilityUpdated` and `VulnerabilityDismissalProposed` carry the deciding Attempt's pairing.
-`seenBook.ts` applies this rule to the log before the normal fold combines fields. The model does
-not represent attachment or location caps, or legacy Attempt inference; the runtime applies caps
+`VulnerabilityUpdated`, `VulnerabilityDismissalProposed` and `VulnerabilitiesMerged` carry the
+open Round's pairing, even after the author's Attempt is accepted (`writeRound`). `mergeTarget`
+keeps a record id distinct until its merge is visible. The runtime also replays Sweep references
+and resolves later observations through each view's own aliases (`seenBook.ts` and the store fold).
+`worktreeRounds.test.ts` covers both live and accepted authors and publication of both the merge
+and later observations. The model does not simulate competing merge intents, attachment or location
+caps, or legacy Attempt inference; the runtime applies caps
 only after filtering the inputs to the fold. `openWrite` models admission of fix and dismissal
 intents against the caller's record, then guarded application in each replay. The authoritative
 fold keeps a held confirmation; the author sees the intent only until that confirmation publishes.
