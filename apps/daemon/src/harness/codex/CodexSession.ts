@@ -65,7 +65,7 @@ import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
-import { withStartupMemory } from "./startupMemory.ts";
+import { memoryForCodexServer, withStartupMemory } from "./startupMemory.ts";
 import {
   besideUserServers,
   insideProfile,
@@ -170,16 +170,18 @@ export const openSession = (
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
     const conn: RpcConnection = yield* config.appServer.connect;
     const daybreak = daybreakSession(options.model);
-    const memory = startupMemory(options);
+    const startup = startupMemory(options);
 
     const initialized = yield* conn.request("initialize", {
       clientInfo: { name: "polaris", title: "Polaris", version: config.clientVersion },
       capabilities: {
-        experimentalApi: daybreak.optedIn || memory.enabled,
+        experimentalApi: daybreak.optedIn || startup.enabled,
         requestAttestation: false,
       },
     } satisfies P.ClientParams["initialize"]);
 
+    const userAgent = decodeInitialize(initialized)?.userAgent ?? "";
+    const memory = memoryForCodexServer(startup, userAgent);
     yield* conn.notify("initialized");
 
     yield* daybreak.check(conn);
@@ -200,7 +202,7 @@ export const openSession = (
       readOnly: options.readOnly,
       inspector,
       sandbox: policy.sandbox,
-      userAgent: decodeInitialize(initialized)?.userAgent ?? "",
+      userAgent,
       cwd: options.cwd,
       readConfig: conn.request("config/read", { cwd: options.cwd, includeLayers: false }),
       appServerState: config.appServer.stateFile,

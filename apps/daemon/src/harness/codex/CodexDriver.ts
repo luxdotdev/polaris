@@ -14,6 +14,7 @@ import { CodexLimitTracker } from "../limits/codex.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import { acquireAppServer } from "./AppServer.ts";
 import { openSession } from "./CodexSession.ts";
+import { supportsCodexStartupMemory } from "./startupMemory.ts";
 import { listCodexCommands } from "./commands.ts";
 import { codexAccountKey, listCodexModelAccess, listCodexModels } from "./models.ts";
 import { codexNotInstalled } from "./RpcConnection.ts";
@@ -114,9 +115,8 @@ export const makeCodexDriver = (
         inspector: true,
       },
       probe,
-      canAttachSharedMemory: Effect.map(
-        probe,
-        ({ version }) => version !== null && Bun.semver.satisfies(version, ">=0.154.0")
+      canAttachSharedMemory: Effect.map(probe, ({ version }) =>
+        supportsCodexStartupMemory(version)
       ),
       listModels: Effect.suspend(() =>
         listCodexModels({ codexPath: codexPath(), socketPath, clientVersion })

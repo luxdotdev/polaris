@@ -66,6 +66,19 @@ describe("Constellation attachment", () => {
     { label: "fresh", memory: true, delivers: true },
     { label: "resumed", memory: true, resumeCursor: THREAD, delivers: false },
     { label: "disabled", memory: false, delivers: false },
+    {
+      label: "already-running old server",
+      memory: true,
+      userAgent: "polaris/0.153.9 (Linux)",
+      delivers: false,
+    },
+    {
+      label: "already-running prerelease",
+      memory: true,
+      userAgent: "polaris/0.154.0-alpha.1 (Linux)",
+      delivers: false,
+    },
+    { label: "unversioned server", memory: true, userAgent: "codex", delivers: false },
     { label: "compatibility retry", memory: true, retry: true, delivers: true },
   ])(
     "Codex keeps $label Shared Memory out of instructions and authored input",
@@ -80,7 +93,10 @@ describe("Constellation attachment", () => {
       if (scenario.memory)
         settings.sharedMemoryStartup = {
           turnId: TurnId.make("turn-0"),
-          read: Effect.succeed(markdown),
+          read:
+            scenario.userAgent === undefined
+              ? Effect.succeed(markdown)
+              : Effect.die("unsupported running Codex read a saved Lesson"),
         };
 
       if (scenario.resumeCursor !== undefined) settings.resumeCursor = scenario.resumeCursor;
@@ -101,7 +117,7 @@ describe("Constellation attachment", () => {
             threadId: THREAD,
             turn: { id, items: [], status: "completed", error: null },
           });
-        }),
+        }, scenario.userAgent),
         ({ session, waitFor }) =>
           Effect.gen(function* () {
             for (const [i, prompt] of prompts.entries()) {
@@ -133,7 +149,7 @@ describe("Constellation attachment", () => {
       );
       expect(JSON.stringify(options)).not.toContain("Fixture ID: M-016");
       expect(server.requests("initialize")[0]?.params).toMatchObject({
-        capabilities: { experimentalApi: scenario.delivers },
+        capabilities: { experimentalApi: scenario.memory && scenario.resumeCursor === undefined },
       });
       const starts = server.requests("turn/start").map(({ params }) => params);
       expect(starts).toHaveLength(scenario.retry ? 3 : 2);

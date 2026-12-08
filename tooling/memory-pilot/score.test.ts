@@ -113,6 +113,7 @@ const outbound = (
   userPrompt = prompt,
   trustedInstructions = "Ambient instructions."
 ) => ({
+  accepted: true,
   privateContext,
   trustedInstructions,
   userPrompt,
@@ -215,6 +216,19 @@ test("lookup-only fx passes without startup context and refuses a captured brief
       "fresh-foreground"
     )
   ).toEqual(["unexpected private brief"]);
+});
+
+test("a rejected attempt and its no-data retry cannot prove startup delivery", () => {
+  const base = withBrief("fresh-foreground", headingBrief);
+  const rejected = { ...base, outbound: { ...base.outbound, accepted: false } };
+  const fallback = { ...base, outbound: outbound(null), privateBrief: null };
+
+  expect(failures(startupCapture([rejected]), base.id)).toEqual([
+    "startup evidence is not from an accepted request",
+  ]);
+  expect(failures(startupCapture([fallback]), base.id)).toEqual([
+    "private brief is missing from the outbound private context",
+  ]);
 });
 
 test("bounded startup needs the full overflow Lesson, not the title alone or a clipped body", () => {

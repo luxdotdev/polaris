@@ -31,6 +31,7 @@ const Recall = Schema.Struct({
 const Startup = Schema.Struct({
   id: Schema.String,
   outbound: Schema.Struct({
+    accepted: Schema.Boolean,
     privateContext: Schema.NullOr(Schema.String),
     trustedInstructions: Schema.NullOr(Schema.String),
     userPrompt: Schema.String,
@@ -234,6 +235,8 @@ function checkStartup(
 
   const failures = excluded([...observed], fixture.allowed);
   const trusted = outbound.trustedInstructions ?? "";
+
+  if (!outbound.accepted) failures.push("startup evidence is not from an accepted request");
 
   if (
     present(trusted).length > 0 ||
