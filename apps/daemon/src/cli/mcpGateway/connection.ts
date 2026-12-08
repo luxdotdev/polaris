@@ -12,6 +12,7 @@ import {
   type JsonObject,
   parseJson,
   refusal,
+  type RpcId,
   stringOf,
   UNREACHABLE,
 } from "../mcpWire.ts";
@@ -24,8 +25,12 @@ export interface Connection {
   readonly close: () => void;
 }
 
-/** Starts a connection; `onExit` runs when a stdio server stops by itself. */
-export type Connect = (spec: BackendSpec, onExit: (reason: string) => void) => Connection;
+/** Starts a connection; stdio reports server exits and catalog changes. */
+export type Connect = (
+  spec: BackendSpec,
+  onExit: (reason: string) => void,
+  onToolsChanged: () => void
+) => Connection;
 
 export class CallError extends Error {}
 
@@ -103,14 +108,14 @@ interface Pending {
 }
 
 /** Answers a request the server sends: the gateway offers no client capabilities. */
-const refuseRequest = (write: (message: JsonObject) => void, message: JsonObject) => {
-  const id = idOf(message.id);
+const refuseRequest = (write: (message: JsonObject) => void, id: RpcId) =>
+  write({ id, error: { code: -32601, message: "The Polaris gateway doesn't handle this" } });
 
-  if (id !== null)
-    write({ id, error: { code: -32601, message: "The Polaris gateway doesn't handle this" } });
-};
-
-const stdioConnection = (spec: StdioBackend, onExit: (reason: string) => void): Connection => {
+const stdioConnection = (
+  spec: StdioBackend,
+  onExit: (reason: string) => void,
+  onToolsChanged: () => void
+): Connection => {
   const child = Bun.spawn([spec.command, ...spec.args], {
     env: childEnv({ ...process.env, ...spec.env }),
     stdin: "pipe",
@@ -133,7 +138,18 @@ const stdioConnection = (spec: StdioBackend, onExit: (reason: string) => void): 
 
     if (!isObject(message)) return;
 
-    if (stringOf(message.method) !== null) return refuseRequest(write, message);
+    const method = stringOf(message.method);
+
+    if (method !== null) {
+      const id = idOf(message.id);
+
+      if (id !== null) return refuseRequest(write, id);
+
+      if (method === "notifications/tools/list_changed") onToolsChanged();
+
+      return;
+    }
+
     const id = numberOf(message.id);
     const waiter = id === null ? undefined : pending.get(id);
 
@@ -192,5 +208,5 @@ const stdioConnection = (spec: StdioBackend, onExit: (reason: string) => void): 
 };
 
 /** A spawn that fails (a missing binary) throws here; the backend reports it as its reason. */
-export const connect: Connect = (spec, onExit) =>
-  "url" in spec ? httpConnection(spec) : stdioConnection(spec, onExit);
+export const connect: Connect = (spec, onExit, onToolsChanged) =>
+  "url" in spec ? httpConnection(spec) : stdioConnection(spec, onExit, onToolsChanged);

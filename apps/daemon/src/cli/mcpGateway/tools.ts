@@ -81,20 +81,11 @@ const toolError = (body: string): JsonObject => ({ content: [text(body)], isErro
 
 const messageOf = (error: Error) => error.message;
 
-/** Each backend's tools, or the reason it has none. */
-type Catalogue = ReadonlyArray<
-  | { readonly backend: Backend; readonly tools: ReadonlyArray<ToolInfo> }
-  | { readonly backend: Backend; readonly reason: string }
->;
-
-const catalogue = (backends: ReadonlyArray<Backend>): Promise<Catalogue> =>
-  Promise.all(
-    backends.map((backend) =>
-      backend.tools().then(
-        (tools) => ({ backend, tools }),
-        (error: Error) => ({ backend, reason: messageOf(error) })
-      )
-    )
+/** A backend's tools, or the reason it has none. */
+const catalogue = (backend: Backend, matches: (tool: ToolInfo) => boolean) =>
+  backend.tools(matches).then(
+    (tools) => ({ backend, tools }),
+    (error: Error) => ({ backend, reason: messageOf(error) })
   );
 
 const SUMMARY_LENGTH = 140;
@@ -114,6 +105,22 @@ const score = (terms: ReadonlyArray<string>, name: string, description: string) 
       total + (name.toLowerCase().includes(term) ? 3 : 0) + (haystack.includes(term) ? 1 : 0),
     0
   );
+};
+
+const searchMatch = (
+  terms: ReadonlyArray<string>,
+  server: string
+): ((tool: ToolInfo) => boolean) => {
+  const [term] = terms;
+
+  if (term === undefined) return () => true;
+
+  // A description mentioning a tool isn't a cached hit for its name.
+  if (terms.length === 1 && /^[\w.-]+$/.test(term))
+    return (tool) =>
+      tool.name.toLowerCase() === term || `${server}.${tool.name}`.toLowerCase() === term;
+
+  return (tool) => score(terms, `${server}.${tool.name}`, tool.description) > 0;
 };
 
 interface SearchInput {
@@ -160,7 +167,10 @@ const search = async (backends: ReadonlyArray<Backend>, args: JsonObject) => {
     return toolError(
       `No server ${input.server}; servers: ${backends.map((b) => b.name).join(", ")}`
     );
-  const found = await catalogue(scoped);
+
+  const found = await Promise.all(
+    scoped.map((backend) => catalogue(backend, searchMatch(input.terms, backend.name)))
+  );
 
   const hits = found
     .flatMap((entry) => ("tools" in entry ? entry.tools.map((t) => ({ entry, t })) : []))
@@ -208,11 +218,11 @@ const resolve = async (backends: ReadonlyArray<Backend>, name: string): Promise<
     return {
       error: `${name} names no server; use server.tool, e.g. polaris.status (search lists them)`,
     };
-  const [entry] = await catalogue([backend]);
+  const matches = (tool: ToolInfo) => tool.name === target.tool;
+  const entry = await catalogue(backend, matches);
 
-  if (entry === undefined || "reason" in entry)
-    return { error: `${backend.name} is unavailable: ${entry?.reason ?? "unknown"}` };
-  const tool = entry.tools.find((t) => t.name === target.tool);
+  if ("reason" in entry) return { error: `${backend.name} is unavailable: ${entry.reason}` };
+  const tool = entry.tools.find(matches);
 
   return tool === undefined
     ? { error: `${backend.name} has no tool ${target.tool}; search for it` }
