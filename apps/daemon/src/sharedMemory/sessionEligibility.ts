@@ -1,6 +1,5 @@
 import { SHARED_MEMORY_ENABLED_KEY, SharedMemoryError, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
-import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
 import { hostSettings, hostSettingsPath, subscribeSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn, type ReadModel } from "../store/model.ts";
@@ -38,7 +37,8 @@ const ineligible = () =>
 const contextFor = Effect.fnUntraced(function* (
   model: ReadModel,
   sessionId: SessionId,
-  isPrivate: boolean
+  isPrivate: boolean,
+  hostRecordsHeld: typeof import("../constellation/sweeps/visibility.ts").hostRecordsHeld
 ) {
   const record = model.sessions.get(sessionId);
 
@@ -102,9 +102,14 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
 
       const admission = Effect.fnUntraced(function* (sessionId: SessionId) {
         if (!(yield* enabled)) return yield* disabled();
+
+        const { hostRecordsHeld } = yield* Effect.promise(
+          () => import("../constellation/sweeps/visibility.ts")
+        );
+
         const isPrivate = yield* privacy.isPrivate(sessionId);
         const model = yield* store.model;
-        const context = yield* contextFor(model, sessionId, isPrivate);
+        const context = yield* contextFor(model, sessionId, isPrivate, hostRecordsHeld);
 
         return { model, context };
       });
