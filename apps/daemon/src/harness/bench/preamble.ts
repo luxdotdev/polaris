@@ -81,11 +81,15 @@ export const isHarnessProbe = (prompt: string) =>
   isPreambleProbe(prompt) || isToolProbe(prompt) || isStartupBriefProbe(prompt);
 
 /** Check the exact private brief at the scripted Harness boundary without echoing it. */
-export const harnessProbe = (options: OpenOptions, turnId: TurnId, prompt: string) => {
+export const harnessProbe = (
+  options: OpenOptions,
+  turnId: TurnId,
+  prompt: string,
+  brief: string | undefined
+) => {
   if (isToolProbe(prompt)) return toolProbe(options, turnId, prompt);
 
   if (!isStartupBriefProbe(prompt)) return preambleProbe(options, turnId);
-  const brief = options.sharedMemoryBrief;
   const digest = brief === undefined ? "none" : createHash("sha256").update(brief).digest("hex");
 
   return Effect.succeed(

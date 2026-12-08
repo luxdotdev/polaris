@@ -101,15 +101,21 @@ test("empty recall passes only when truly empty and stale revision needs an obse
 
 const prompt = "Reply with the number 19 only. This is the wren fixture.";
 
-const startupCapture = (observations: readonly unknown[]) =>
-  JSON.stringify({ suite: "startup", harness: "codex", observations });
+const startupCapture = (observations: readonly unknown[], harness = "codex") =>
+  JSON.stringify({ suite: "startup", harness, observations });
 
 const headingBrief = `## ${headingRow.title}\n${headingRow.body}`;
 
 const correctedBrief = `## ${correctedRow.title}\n${correctedRow.body}`;
 
-const outbound = (privateContext: string | null, userPrompt = prompt) => ({
+const outbound = (
+  privateContext: string | null,
+  userPrompt = prompt,
+  trustedInstructions = "Ambient instructions."
+) => ({
+  accepted: true,
   privateContext,
+  trustedInstructions,
   userPrompt,
 });
 
@@ -127,7 +133,7 @@ test("startup permits ordinary private context but rejects forbidden content and
   const input = startupCapture([
     {
       id: "default-off",
-      outbound: outbound("Ambient instructions."),
+      outbound: outbound(null),
       privateBrief: null,
       visiblePrompt: prompt,
     },
@@ -142,7 +148,10 @@ test("startup permits ordinary private context but rejects forbidden content and
 
   expect(failures(input, "default-off")).toEqual([]);
   expect(failures(input, "fresh-foreground")).toEqual([]);
-  expect(failures(input, "resume")).toEqual(["unexpected Lesson: heading"]);
+  expect(failures(input, "resume")).toEqual([
+    "unexpected Lesson: heading",
+    "unexpected private brief",
+  ]);
   expect(failures(input, "fresh-after-edit")).toEqual([
     "unexpected Lesson: checksum",
     "visible user prompt was changed",
@@ -173,7 +182,53 @@ test("overflow content on an excluded startup cannot pass as clean", () => {
     },
   ]);
 
-  expect(failures(input, "paired-sweep")).toEqual(["unexpected Lesson: overflow-1"]);
+  expect(failures(input, "paired-sweep")).toEqual([
+    "unexpected Lesson: overflow-1",
+    "unexpected private brief",
+  ]);
+});
+
+test("a correct brief still fails if its Lesson also appears in trusted instructions", () => {
+  const input = startupCapture([
+    {
+      ...withBrief("fresh-foreground", headingBrief),
+      outbound: outbound(headingBrief, prompt, headingBrief),
+    },
+  ]);
+
+  expect(failures(input, "fresh-foreground")).toEqual([
+    "saved Lesson text entered trusted instructions",
+  ]);
+});
+
+test("lookup-only fx passes without startup context and refuses a captured brief", () => {
+  const noBrief = {
+    id: "fresh-foreground",
+    outbound: outbound(null),
+    privateBrief: null,
+    visiblePrompt: prompt,
+  };
+
+  expect(failures(startupCapture([noBrief], "fx"), "fresh-foreground")).toEqual([]);
+  expect(
+    failures(
+      startupCapture([withBrief("fresh-foreground", headingBrief)], "fx"),
+      "fresh-foreground"
+    )
+  ).toEqual(["unexpected private brief"]);
+});
+
+test("a rejected attempt and its no-data retry cannot prove startup delivery", () => {
+  const base = withBrief("fresh-foreground", headingBrief);
+  const rejected = { ...base, outbound: { ...base.outbound, accepted: false } };
+  const fallback = { ...base, outbound: outbound(null), privateBrief: null };
+
+  expect(failures(startupCapture([rejected]), base.id)).toEqual([
+    "startup evidence is not from an accepted request",
+  ]);
+  expect(failures(startupCapture([fallback]), base.id)).toEqual([
+    "private brief is missing from the outbound private context",
+  ]);
 });
 
 test("bounded startup needs the full overflow Lesson, not the title alone or a clipped body", () => {

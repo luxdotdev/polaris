@@ -14,6 +14,7 @@ import { CodexLimitTracker } from "../limits/codex.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import { acquireAppServer } from "./AppServer.ts";
 import { openSession } from "./CodexSession.ts";
+import { supportsCodexStartupMemory } from "./startupMemory.ts";
 import { listCodexCommands } from "./commands.ts";
 import { codexAccountKey, listCodexModelAccess, listCodexModels } from "./models.ts";
 import { codexNotInstalled } from "./RpcConnection.ts";
@@ -87,6 +88,7 @@ export const makeCodexDriver = (
 
     const socketPath = options.socketPath ?? join(polarisHome(), "codex.sock");
     const clientVersion = options.clientVersion ?? "0.0.0";
+    const probe = Effect.suspend(() => probeCodex(codexPath()));
 
     const appServer = yield* acquireAppServer({
       codexPath: null,
@@ -112,7 +114,10 @@ export const makeCodexDriver = (
         constellations: true,
         inspector: true,
       },
-      probe: Effect.suspend(() => probeCodex(codexPath())),
+      probe,
+      canAttachSharedMemory: Effect.map(probe, ({ version }) =>
+        supportsCodexStartupMemory(version)
+      ),
       listModels: Effect.suspend(() =>
         listCodexModels({ codexPath: codexPath(), socketPath, clientVersion })
       ),

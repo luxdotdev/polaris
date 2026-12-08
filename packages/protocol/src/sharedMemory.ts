@@ -166,6 +166,7 @@ export class SharedMemoryError extends Schema.TaggedError<SharedMemoryError>()(
       "not-found",
       "conflict",
       "protected",
+      "capacity",
       "storage",
     ]),
     message: Schema.String,

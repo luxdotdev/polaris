@@ -74,10 +74,10 @@ folded Spans or omitted sections; structuredContent retains the displayed data. 
 Local bindings list `recall`, `remember` and `forget` only while the Host has opted in and the
 Agent Session is eligible. HTTP and in-process tool calls reauthenticate live (including after an
 Approval). The Daemon supplies scope and the source Turn. Recall returns one lesson or bounded
-summaries and fences nonempty exposure before sending it. An ordinary Workspace create needs no
-Approval. Host-wide creation and protected changes wait up to 50 seconds for an exact enrolled
-owner decision. Protected snapshots stay out of tool results and pushes. Retry an identical
-mutation with the same `requestId`; a decided or abandoned request does not ask again. See
-[Shared Memory](../../sharedMemory/README.md).
+summaries and fences nonempty exposure before sending it. Ordinary Workspace mutations need no
+Approval. All Host mutations and changes to user-protected Workspace lessons wait up to 50 seconds
+for an enrolled owner to decide the exact change. Approval snapshots stay out of tool results and
+pushes. Retry an identical mutation with the same `requestId`; a decided or abandoned request does
+not ask again. See [Shared Memory](../../sharedMemory/README.md).
 
 Session history, Origins and `read_worker` respect the [private Shared Memory boundary](../../sharedMemory/README.md#cross-session-agent-tools). A private Agent Session receiving protected Turn content cannot be shared afterward. Metadata-only and empty results do not create this restriction.

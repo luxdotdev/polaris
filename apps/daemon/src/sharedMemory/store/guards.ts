@@ -11,6 +11,24 @@ const titleKey = (title: string) => normalize(title.replace(/\p{P}+/gu, " ")) ||
 const fingerprints = ({ title, body }: LessonContent) =>
   [digest(["title", titleKey(title)]), digest(["body", normalize(body)])] as const;
 
+export const newGuardCount = (
+  db: Database,
+  workspaceId: WorkspaceId | null,
+  id: LessonId,
+  before: LessonContent,
+  after?: LessonContent
+) => {
+  const exists = db.query(`
+    SELECT 1 FROM guards WHERE scope_token = ? AND fingerprint = ?
+    AND lesson_seq = CAST(substr(?, 3) AS INTEGER)
+  `);
+
+  const scope = scopeToken(workspaceId);
+  const hashes = new Set([...fingerprints(before), ...(after ? fingerprints(after) : [])]);
+
+  return Array.from(hashes).filter((hash) => exists.get(scope, hash, id) === null).length;
+};
+
 export const rememberGuard = (
   db: Database,
   workspaceId: WorkspaceId | null,

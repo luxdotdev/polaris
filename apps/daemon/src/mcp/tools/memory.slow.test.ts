@@ -419,6 +419,37 @@ test("a failed fence or a declined Approval retires the call without releasing s
   );
 });
 
+test("one unresolved lesson Approval occupies the source turn through denial", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const call = (requestId: string) =>
+        Effect.promise(() =>
+          client.callTool({ name: "remember", arguments: { ...host, requestId } })
+        );
+
+      const first = yield* call("initial-review").pipe(Effect.forkScoped);
+      const approval = yield* pendingRequest;
+      const overlapping = yield* call("overlapping-review").pipe(Effect.timeout("2 seconds"));
+      expect(overlapping.isError).toBe(true);
+      expect(JSON.stringify(overlapping)).toContain("E-MEMORY-STALE");
+      yield* f.ask(approval.id, "owner", "Leave unchanged");
+      expect((yield* Fiber.join(first)).isError).toBe(true);
+      const afterDenial = yield* call("another-review").pipe(Effect.timeout("2 seconds"));
+      expect(afterDenial.isError).toBe(true);
+      expect(JSON.stringify(afterDenial)).toContain("E-MEMORY-STALE");
+      expect(yield* server.memory.brief({ kind: "user", view: { workspaceId: null } })).toEqual({
+        markdown: "",
+      });
+    })
+  );
+});
+
 test("a waiting, exactly approved Host draft survives an unrelated committed update", async () => {
   const f = fixture(false, true);
   f.enable(true);

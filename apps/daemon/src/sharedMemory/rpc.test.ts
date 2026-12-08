@@ -171,6 +171,46 @@ test("a pending or revoked Desktop App cannot read or change memory on its open 
     )
   ));
 
+test("owner RPC decodes capacity but can still forget and replay at the limit", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { owner, memory } = yield* setup((root) =>
+          sharedMemoryLayer(root, { guards: 2, requests: 2 })
+        );
+
+        yield* settingsWrite(owner);
+        const sessionId = SessionId.make("lesson-session");
+        const workspaceId = WorkspaceId.make("lesson-workspace");
+
+        const agent: MemoryAgent = {
+          kind: "agent",
+          context: { sessionId, workspaceId, sourceTurn: { sessionId, turnId: TurnId.make("t1") } },
+        };
+
+        const saved = yield* memory.create(
+          agent,
+          { title: "Draft", body: "Retain the checklist.", requestId: RequestId.make("draft") },
+          (write) => write(() => {})
+        );
+
+        if (saved.kind !== "applied") return yield* Effect.die("fixture lesson did not apply");
+        const { id, revision: expectedRevision } = saved.value;
+        const edit = { id, expectedRevision, title: "Reviewed", body: "Use the new checklist." };
+        expect(yield* Effect.flip(owner["memory.revise"](edit))).toMatchObject({
+          reason: "capacity",
+        });
+        expect(yield* owner["memory.read"]({ workspaceId, id })).toEqual(saved.value);
+        const forget = { id, expectedRevision, requestId: RequestId.make("forget-draft") };
+        const receipt = yield* owner["memory.forget"](forget);
+        expect(yield* owner["memory.forget"](forget)).toEqual(receipt);
+        expect(yield* Effect.flip(owner["memory.read"]({ workspaceId, id }))).toMatchObject({
+          reason: "not-found",
+        });
+      })
+    )
+  ));
+
 test("owner edits and forgets use the same revision and provenance rules as agent recall", () =>
   Effect.runPromise(
     Effect.scoped(

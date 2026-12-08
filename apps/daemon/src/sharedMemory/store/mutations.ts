@@ -10,7 +10,7 @@ import {
   type RequestId,
   type ReviseLessonInput,
 } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import type {
   CreateLessonInput,
   LessonMutation,
@@ -20,8 +20,9 @@ import type {
   MemoryMutationReceipt,
 } from "../service.ts";
 import { memoryError } from "./errors.ts";
-import { isGuarded, rememberGuard } from "./guards.ts";
+import { isGuarded, newGuardCount, rememberGuard } from "./guards.ts";
 import { insertLesson, readLesson, removeLesson, reviseLesson } from "./lessons.ts";
+import { checkRetainedBudget, checkRevisionSlot, type MutationStore } from "./quota.ts";
 import {
   completeApproval,
   mutationRequest,
@@ -84,6 +85,12 @@ const scopeWorkspace = Match.type<LessonScope>().pipe(
   })
 );
 
+const requiresAgentApproval = ({ scope, protection }: Lesson) =>
+  Predicate.isTagged(scope, "Host") || protection === "user-protected";
+
+const retainsGuards = (actor: MemoryActor, lesson: Lesson) =>
+  actor.kind === "user" || requiresAgentApproval(lesson);
+
 const applied = <A extends MemoryMutationReceipt>(
   db: Database,
   request: Request | null,
@@ -94,14 +101,35 @@ const applied = <A extends MemoryMutationReceipt>(
   return { kind: "applied", value };
 };
 
+const withinBudget = <A>(store: MutationStore, apply: () => A): A => {
+  const result = apply();
+  checkRetainedBudget(store);
+
+  return result;
+};
+
 const approval = (
-  db: Database,
+  store: MutationStore,
   request: Request | null,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
   fingerprint: ApprovalFingerprint
 ): LessonMutation<never> => {
+  const { db } = store;
   reserveApproval(db, request, actor, change, fingerprint);
+  checkRetainedBudget(store, {
+    lessons: Number(change.kind === "create"),
+    guards:
+      change.kind === "revise"
+        ? newGuardCount(
+            db,
+            scopeWorkspace(change.before.scope),
+            change.before.id,
+            change.before,
+            change.before.protection === "user-protected" ? change.after : undefined
+          )
+        : 0,
+  });
 
   return { kind: "approval-required", change };
 };
@@ -109,12 +137,13 @@ const approval = (
 const contentOf = ({ title, body }: LessonContent): LessonContent => ({ title, body });
 
 export const create = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryAgent,
   input: CreateLessonInput,
   fingerprint: ApprovalFingerprint,
   now: string
 ): LessonMutation<Lesson> => {
+  const { db } = store;
   const sourceTurn = sourceFor(actor);
   const scope = input.scope ?? "workspace";
   const content = contentOf(input);
@@ -132,33 +161,37 @@ export const create = (
 
   if (scope === "host")
     return approval(
-      db,
+      store,
       request,
       actor,
       { kind: "create", scope, after: content, sourceTurn },
       fingerprint
     );
 
-  return applied(
-    db,
-    request,
-    insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now })
+  return withinBudget(store, () =>
+    applied(
+      db,
+      request,
+      insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now })
+    )
   );
 };
 
 const applyRevision = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryActor,
   before: Lesson,
   after: LessonContent,
   now: string
 ): Lesson => {
+  checkRevisionSlot(store, before.revision);
+  const { db } = store;
   const workspaceId = scopeWorkspace(before.scope);
   const revised = reviseLesson(db, before, workspaceId, after, actor, now);
 
   if (revised === null) throw memoryError("conflict");
 
-  rememberGuard(db, workspaceId, before.id, before);
+  if (retainsGuards(actor, before)) rememberGuard(db, workspaceId, before.id, before);
 
   if (revised.protection === "user-protected") rememberGuard(db, workspaceId, revised.id, revised);
 
@@ -179,12 +212,13 @@ const replayRevision = (
 };
 
 export const revise = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryActor,
   input: ReviseLessonInput,
   fingerprint: ApprovalFingerprint,
   now: string
 ): LessonMutation<Lesson> => {
+  const { db } = store;
   authorizesWrite(actor);
   const after = contentOf(input);
 
@@ -200,28 +234,35 @@ export const revise = (
   if (previous !== null) return replayRevision(db, actor, previous);
   const before = existingVersion(db, actor, input);
 
-  if (actor.kind === "agent" && before.protection === "user-protected") {
-    return approval(db, request, actor, { kind: "revise", before, after }, fingerprint);
+  if (actor.kind === "agent" && requiresAgentApproval(before)) {
+    checkRevisionSlot(store, before.revision);
+
+    return approval(store, request, actor, { kind: "revise", before, after }, fingerprint);
   }
 
   checkGuard(db, actor, after);
 
-  return applied(db, request, applyRevision(db, actor, before, after, now));
+  return withinBudget(store, () =>
+    applied(db, request, applyRevision(store, actor, before, after, now))
+  );
 };
 
-const applyForget = (db: Database, before: Lesson): ForgottenLesson => {
+const applyForget = (db: Database, actor: MemoryActor, before: Lesson): ForgottenLesson => {
   if (!removeLesson(db, before)) throw memoryError("conflict");
-  rememberGuard(db, scopeWorkspace(before.scope), before.id, before);
+
+  if (retainsGuards(actor, before))
+    rememberGuard(db, scopeWorkspace(before.scope), before.id, before);
 
   return { id: before.id, revision: LessonRevision.make(before.revision + 1) };
 };
 
 export const forget = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryActor,
   input: ForgetLessonInput,
   fingerprint: ApprovalFingerprint
 ): LessonMutation<ForgottenLesson> => {
+  const { db } = store;
   authorizesWrite(actor);
 
   const request = mutationRequest(actor, "forget", input.requestId, [
@@ -234,19 +275,26 @@ export const forget = (
   if (previous !== null) return { kind: "applied", value: previous };
   const before = existingVersion(db, actor, input);
 
-  if (actor.kind === "agent" && before.protection === "user-protected") {
-    return approval(db, request, actor, { kind: "forget", before }, fingerprint);
+  if (actor.kind === "agent" && requiresAgentApproval(before)) {
+    return approval(store, request, actor, { kind: "forget", before }, fingerprint);
   }
 
-  return applied(db, request, applyForget(db, before));
+  const result = applied(db, request, applyForget(db, actor, before));
+
+  // Owner forget spends the deleted lesson's reserved charges, even in an oversized legacy store.
+  if (actor.kind === "agent") checkRetainedBudget(store);
+
+  return result;
 };
 
 const applyChange = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
   now: string
 ): Lesson | ForgottenLesson => {
+  const { db } = store;
+
   if (change.kind === "create") {
     const sourceTurn = approvedSource(actor, change.sourceTurn);
     checkGuard(db, actor, change.after);
@@ -259,29 +307,32 @@ const applyChange = (
     expectedRevision: change.before.revision,
   });
 
-  if (before.protection !== "user-protected") throw memoryError("conflict");
+  if (!requiresAgentApproval(before)) throw memoryError("conflict");
 
-  if (change.kind === "forget") return applyForget(db, before);
+  if (change.kind === "forget") return applyForget(db, actor, before);
   checkGuard(db, actor, change.after, before.id);
 
-  return applyRevision(db, actor, before, change.after, now);
+  return applyRevision(store, actor, before, change.after, now);
 };
 
 export const applyApproved = (
-  db: Database,
+  store: MutationStore,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
   requestId: RequestId,
   fingerprint: ApprovalFingerprint,
   now: string
 ): Lesson | ForgottenLesson => {
+  const { db } = store;
   sourceFor(actor);
   const reserved = reservedApproval(db, actor, change, requestId, fingerprint);
 
   if (reserved.kind === "replayed") return reserved.receipt;
-  const result = applyChange(db, actor, change, now);
 
-  completeApproval(db, reserved, result);
+  return withinBudget(store, () => {
+    const result = applyChange(store, actor, change, now);
+    completeApproval(db, reserved, result);
 
-  return result;
+    return result;
+  });
 };

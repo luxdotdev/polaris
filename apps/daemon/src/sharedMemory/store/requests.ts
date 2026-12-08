@@ -117,12 +117,23 @@ export const reserveApproval = (
   change: MemoryApprovalChange,
   fingerprint: ApprovalFingerprint
 ) => {
-  if (request === null) throw memoryError("conflict");
-  db.query("INSERT INTO requests(key, input, pending) VALUES (?, ?, ?)").run(
-    request.key,
-    request.input,
-    fingerprint(actor, changeDigest(change))
-  );
+  const turn = actor.context.sourceTurn;
+
+  if (request === null || turn === null) throw memoryError("conflict");
+
+  const result = db
+    .query(`
+      INSERT INTO requests(key, input, pending, approval_turn) VALUES (?, ?, ?, ?)
+      ON CONFLICT(approval_turn) WHERE approval_turn IS NOT NULL DO NOTHING
+    `)
+    .run(
+      request.key,
+      request.input,
+      fingerprint(actor, changeDigest(change)),
+      digest([turn.sessionId, turn.turnId])
+    );
+
+  if (result.changes !== 1) throw memoryError("conflict");
 };
 
 export const saveReceipt = (
@@ -180,9 +191,10 @@ export const completeApproval = (
 ) => {
   // Replace the live-only fingerprint with the stable digest for receipt replay after restart.
   const result = db
-    .query(
-      "UPDATE requests SET pending = ?, lesson_id = ?, revision = ? WHERE key = ? AND lesson_id IS NULL"
-    )
+    .query(`
+      UPDATE requests SET pending = ?, lesson_id = ?, revision = ?, approval_turn = NULL
+      WHERE key = ? AND lesson_id IS NULL
+    `)
     .run(reservation.snapshot, receipt.id, receipt.revision, reservation.key);
 
   if (result.changes !== 1) throw memoryError("conflict");
