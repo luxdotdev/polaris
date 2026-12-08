@@ -116,7 +116,7 @@ const BANDS: ReadonlyArray<readonly [string, ReadonlyArray<TaskStar>]> = [
 const STAR: Record<TaskStar, string> = {
   done: "bg-text-strong",
   review: "bg-needs-you",
-  working: "bg-text-strong animate-pulse",
+  working: "bg-text-subtle",
   waiting: "border border-text-faint",
 };
 
