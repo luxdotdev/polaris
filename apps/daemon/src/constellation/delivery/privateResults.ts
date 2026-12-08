@@ -32,7 +32,7 @@ export const peerInputText = Effect.fnUntraced(function* (
     : input.text;
 });
 
-const notificationState = (
+export const notificationState = (
   record: ConstellationRecord,
   item: ConstellationNotification["item"]
 ) => {
