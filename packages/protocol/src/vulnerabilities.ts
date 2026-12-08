@@ -191,6 +191,8 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   id: VulnerabilityId,
   workspaceId: WorkspaceId,
   title: Schema.String,
+  /** The recorded code was already present at the Worktree's base. Only true labels the record. */
+  preExisting: Schema.optionalKey(Schema.Boolean),
   /** The highest Severity any credited Sweep gave it (`highestSeverity`). */
   severity: Severity,
   locations: Schema.Array(VulnerabilityLocation),
