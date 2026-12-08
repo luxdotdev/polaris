@@ -42,7 +42,11 @@ export const withRemoteWorkerCommands = Effect.fnUntraced(function* (
 
   const mapError = (error: import("@polaris/protocol").ConstellationTransferError) =>
     refusal(undefined, [
-      finding(error.code, error.message, "Reconnect the Desktop App to relay the worker outbox."),
+      finding(
+        error.code,
+        error.message,
+        error.fix ?? "Reconnect the Desktop App to relay the worker outbox."
+      ),
     ]);
 
   // Reads and notes on a worker Host are not routed to the owning Host yet (ENG-1029).
