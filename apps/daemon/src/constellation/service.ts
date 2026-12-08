@@ -37,6 +37,7 @@ import { emptyResources } from "../resources/model.ts";
 import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
+import { statusRetries } from "./statusRetries.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
 import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
@@ -272,6 +273,9 @@ const make = Effect.gen(function* () {
       sessions: model.sessions,
       now: Date.now(),
       liveness: observed,
+      providerRetries: yield* statusRetries(store, model, record, hostId, view).pipe(
+        Effect.orElseSucceed(() => new Map())
+      ),
       agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
         (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
       ),

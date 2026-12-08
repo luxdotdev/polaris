@@ -17,6 +17,7 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `bridgeFiles.ts` | The private file behind each bridge or gateway entry, and the entry itself (`polaris mcp-bridge <file>`, `polaris mcp-gateway <file>`). The relay is `../../cli/mcpBridge.ts`, the gateway `../../cli/mcpGateway/`. |
 | `mcpServers.ts` | A session's `mcpServers`: one entry per server, or one gateway entry for a Harness with `toolGateway`. |
 | `prompt.ts` | A Turn's prompt as content blocks: text, images inline when the agent takes them, other attachments as links. |
+| `fxPromptRetry.ts`, `fxProviderJournal.ts` | Recover an fx `ModelError` only when this prompt appended a bare `provider_error` model call. |
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
 | `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
@@ -24,6 +25,11 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
+
+When fx reports `ModelError` after a bare provider error, the Daemon reads only the bounded,
+read-only journal tail appended by that prompt. It continues the same ACP session after 15 s and
+then 60 s, with the original request for reference, and records each retry on the same Turn. An
+Interrupt or Stop cancels the backoff; a declined permission prevents further retries.
 
 fx sends a background command's original command and exit code on the final `shell interact`
 update. The launch does not identify the shell process on ACP, and each update exposes only a
