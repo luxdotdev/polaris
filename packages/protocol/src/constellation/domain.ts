@@ -190,12 +190,12 @@ export const LoopReading = Schema.TaggedUnion({
 export type LoopReading = typeof LoopReading.Type;
 
 /**
- * What a reading is of: the Round's accepted Attempts and the checkout head when it was taken.
- * A reading of anything else is stale and never decides the Loop.
+ * What a reading is of: the Round's accepted Attempts and its check's commit, when known.
+ * A reading of a stale Round never decides the Loop.
  */
 export const LoopBasis = Schema.Struct({
   attempts: Schema.Array(AttemptId),
-  /** The Loop's checkout head a command ran at; null where no checkout is read. */
+  /** A Command's checkout head or a Count's accepted review commit; null when neither applies. */
   head: Schema.NullOr(Schema.String),
 });
 

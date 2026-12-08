@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { decideConstellationJournal, type ConstellationJournalInput } from "../journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
 
@@ -23,9 +24,11 @@ export const journalContext = (record: ConstellationRecord, now: string): Conste
   defaults: ConstellationSettings.make({}),
 });
 
+/** A failed snapshot guard emits nothing; it runs against the serialized batch's model. */
 export const commitJournal = Effect.fn("Constellation.commitJournal")(function* (
   id: ConstellationId,
-  input: ConstellationJournalInput
+  input: ConstellationJournalInput,
+  current?: (model: ReadModel) => boolean
 ) {
   const store = yield* EventStore;
   const hostId = yield* ConstellationOwner;
@@ -35,7 +38,7 @@ export const commitJournal = Effect.fn("Constellation.commitJournal")(function* 
     decide: (model) => {
       const record = model.constellations.get(id);
 
-      if (record === undefined) return Effect.succeed([]);
+      if (record === undefined || current?.(model) === false) return Effect.succeed([]);
 
       const decision = decideConstellationJournal(record, input, {
         ...journalContext(record, new Date().toISOString()),

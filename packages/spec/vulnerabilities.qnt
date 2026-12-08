@@ -58,7 +58,7 @@ module vulnerabilities_model {
   /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
   type Checkout = { path: int, generation: int }
   type ScopedRecord = { id: int, checkout: Checkout, review: int, side: int, round: int,
-                        open: bool, severity: int, preExisting: bool }
+                        open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool }
 
   pure def heldBy(author: int, authorSide: int, written: int,
                   review: int, side: int, round: int, phase: str): bool =
@@ -96,11 +96,25 @@ module vulnerabilities_model {
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
     confirmationVisible or publishedRecord
 
+  pure def verifiedLabel(r: ScopedRecord): bool =
+    r.preExisting and r.labelVerified and r.observationsVerified
+
+  pure def afterFind(r: ScopedRecord, observationAtBase: bool, checked: bool): ScopedRecord =
+    { ...r, preExisting: r.preExisting and (not(checked) or observationAtBase),
+      observationsVerified: r.observationsVerified and checked and observationAtBase }
+
+  pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
+    readingRevision == journalRevision
+
+  pure def unpairedInLoop(attempt: { worker: int, checkout: Checkout, started: int, ended: int },
+                          sweep: { worker: int, checkout: Checkout, started: int }): bool =
+    sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
+
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
-    r.open and r.severity >= threshold and not(r.preExisting)
+    r.open and r.severity >= threshold and not(verifiedLabel(r))
 
   pure def reportedAtExit(r: ScopedRecord): bool =
-    r.open and (r.severity == 1 or r.preExisting)
+    r.open and (r.severity == 1 or verifiedLabel(r))
 
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
@@ -449,7 +463,7 @@ module vulnerabilities {
   pure val sibling = { path: 2, generation: 0 }
 
   pure val previous = { id: 1, checkout: initial, review: 1, side: 1, round: 1,
-                        open: true, severity: 2, preExisting: true }
+                        open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true }
 
   run replacementAtTheSamePathDoesNotInheritAnOldBookTest = init.expect(and {
     visibleIn(previous, initial, 0, 0, 0, "settled"),
@@ -553,12 +567,34 @@ module vulnerabilities {
       view.confirmed.size() == 1 and safety,
     })
 
-  run openedBeforeTheChangeReportedButNotCountedTest = init.expect(and {
+  run onlyVerifiedAttributionIsReportedWithoutCountingTest = init.expect(and {
     not(blocksLoop(previous, 2)),
     reportedAtExit(previous),
-    blocksLoop({ ...previous, preExisting: false }, 2),
+    blocksLoop({ ...previous, labelVerified: false }, 2),
+    blocksLoop(afterFind(previous, false, true), 2),
+    not(blocksLoop(afterFind(previous, true, true), 2)),
+    blocksLoop(afterFind(afterFind(previous, false, true), true, true), 2),
     reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
     not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {
+    afterFind(previous, false, false).preExisting,
+    blocksLoop(afterFind(previous, false, false), 2),
+    blocksLoop(afterFind(afterFind(previous, false, false), true, true), 2),
+  })
+
+  run countMustStillReadTheJournalBookTest = init.expect(and {
+    currentVulnerabilityCount(2, 2),
+    not(currentVulnerabilityCount(2, 3)),
+    currentVulnerabilityCount(3, 3),
+  })
+
+  run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
+    unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 4 }),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: initial, started: 4 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 0 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: { ...sibling, generation: 1 }, started: 4 })),
   })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded

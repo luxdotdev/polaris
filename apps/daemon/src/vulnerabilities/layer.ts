@@ -13,7 +13,8 @@ import {
   type WorkspaceId,
   type WorktreeId,
 } from "@polaris/protocol";
-import { Clock, Effect, Layer, Result, Stream } from "effect";
+import { Clock, Effect, Layer, Option, Result, Stream } from "effect";
+import { enclosingLoop } from "../constellation/loop/model.ts";
 import { pairedSweeps, pairingVisibility } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
@@ -24,6 +25,7 @@ import {
   type VulnerabilityBook,
   workspaceOf,
 } from "../store/vulnerabilities.ts";
+import { loopBaseline } from "./baseline.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
 import { pairBook } from "./pairBook.ts";
@@ -33,7 +35,7 @@ import {
   checkoutOf,
   relatedSweeps,
   sessionCheckout,
-  workerContext,
+  checkoutWorker,
 } from "./scope.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
 import {
@@ -85,41 +87,36 @@ const classification = (
   sessionId: SessionId | null
 ) =>
   Effect.gen(function* () {
-    const { command } = request;
-    const recording = VulnerabilityCommand.$is("Record")(command);
+    const { command, workspaceId } = request;
 
-    const locations = recording
+    const locations = VulnerabilityCommand.$is("Record")(command)
       ? command.draft.locations
       : VulnerabilityCommand.$is("Import")(command)
         ? command.report.records.flatMap((record) => record.draft.locations)
         : [];
 
-    if (locations.length === 0) return undefined;
+    if (
+      locations.length === 0 ||
+      sessionId === null ||
+      model.workspaces.get(workspaceId)?.isGitRepo !== true
+    )
+      return undefined;
+    yield* sessionCheckout(model, workspaceId, sessionId);
+    const context = checkoutWorker(model, workspaceId, sessionId);
 
-    const workspace = model.workspaces.get(request.workspaceId);
+    if (context === undefined) return undefined;
+    const { graph, attempt } = context;
+    const loop = enclosingLoop(graph.tasks, attempt.taskId);
+    const review = loop === undefined ? undefined : loopBaseline(graph, loop.id);
 
-    if (workspace?.isGitRepo !== true) return undefined;
+    if (loop !== undefined && review === undefined) return undefined;
 
-    const id =
-      sessionId === null
-        ? request.worktreeId
-        : yield* sessionCheckout(model, request.workspaceId, sessionId);
-
-    const context =
-      sessionId === null ? undefined : workerContext(model, request.workspaceId, sessionId);
-
-    if (id === undefined && context === undefined) return undefined;
-
-    const cwd =
-      sessionId === null
-        ? id === undefined
-          ? undefined
-          : model.worktrees.get(id)?.path
-        : model.sessions.get(sessionId)?.session.cwd;
-
-    if (cwd === undefined) return undefined;
-
-    return yield* unchangedCode(cwd, context?.graph.attempts[0]?.base, locations, recording);
+    return yield* unchangedCode(
+      attempt.worktree,
+      review?.base ?? attempt.base,
+      locations,
+      review?.head
+    ).pipe(Effect.timeoutOption("4 seconds"), Effect.map(Option.getOrUndefined));
   });
 
 const changed = <K, V>(before: ReadonlyMap<K, V>, after: ReadonlyMap<K, V>): ReadonlyArray<V> =>

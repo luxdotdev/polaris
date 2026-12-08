@@ -36,6 +36,38 @@ const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: 
 export const inLoop = (graph: Constellation, loop: TaskId) =>
   belongsTo(graph, new Set(descendants(graph.tasks, loop).map((task) => task.id)));
 
+/** A worker's unpaired Sweep can count after its Attempt ends, without publishing it to siblings. */
+export const countsInLoop = (model: ReadModel, graph: Constellation, loop: TaskId) => {
+  const tasks = new Set(descendants(graph.tasks, loop).map((task) => task.id));
+  const paired = belongsTo(graph, tasks);
+  const { workspaceId } = graph;
+  const root = model.workspaces.get(workspaceId)?.path;
+
+  const workers = graph.attempts
+    .filter((attempt) => tasks.has(attempt.taskId))
+    .map((attempt) => {
+      const path = attempt.worktree;
+
+      const worktree =
+        path === root
+          ? undefined
+          : (worktreeContaining(model, workspaceId, path)?.id ?? worktreeIdFor(path));
+
+      return { attempt, scope: checkoutOf(model, workspaceId, worktree) };
+    });
+
+  return (sweep: Sweep) => {
+    if (sweep.pairing != null) return paired(sweep);
+
+    return workers.some(
+      ({ attempt, scope }) =>
+        attempt.sessionId === sweep.sessionId &&
+        attempt.startedAt <= sweep.startedAt &&
+        sameCheckout(sweep, scope)
+    );
+  };
+};
+
 export const workerContext = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
   for (const { graph } of model.constellations.values()) {
     if (graph.workspaceId !== workspaceId) continue;
@@ -45,6 +77,32 @@ export const workerContext = (model: ReadModel, workspaceId: WorkspaceId, sessio
   }
 
   return undefined;
+};
+
+/** Label and file Sweeps by the Attempt's checkout, even when the Attempt has ended. */
+export const checkoutWorker = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId
+) => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session?.workspaceId !== workspaceId) return undefined;
+  const active = workerContext(model, workspaceId, sessionId);
+  const cwd = worktreeContaining(model, workspaceId, session.cwd)?.path ?? session.cwd;
+
+  if (active?.attempt.worktree === cwd) return active;
+
+  return [...model.constellations.values()]
+    .filter(({ graph }) => graph.workspaceId === workspaceId)
+    .flatMap(({ graph }) => {
+      const attempt = graph.attempts.findLast(
+        (a) => a.sessionId === sessionId && a.worktree === cwd
+      );
+
+      return attempt === undefined ? [] : [{ graph, attempt }];
+    })
+    .sort((a, b) => b.attempt.startedAt.localeCompare(a.attempt.startedAt))[0];
 };
 
 const activeSweeps = (context: ReturnType<typeof workerContext>) => {
@@ -134,29 +192,6 @@ const worktreeContaining = (model: ReadModel, workspaceId: WorkspaceId, cwd: str
   return closest;
 };
 
-const acceptedPlacement = (
-  model: ReadModel,
-  workspaceId: WorkspaceId,
-  sessionId: SessionId,
-  cwd: string
-) => {
-  for (const { graph } of model.constellations.values()) {
-    if (graph.workspaceId !== workspaceId) continue;
-
-    if (
-      graph.attempts.some(
-        (attempt) =>
-          attempt.state === "accepted" &&
-          attempt.sessionId === sessionId &&
-          attempt.worktree === cwd
-      )
-    )
-      return cwd;
-  }
-
-  return undefined;
-};
-
 /** The Workspace directory has no Worktree id in the Vulnerability book. */
 const sessionWorktree = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
   const session = model.sessions.get(sessionId)?.session;
@@ -175,9 +210,7 @@ const sessionWorktree = (model: ReadModel, workspaceId: WorkspaceId, sessionId: 
 
   if (id !== null) return id;
 
-  const path =
-    workerContext(model, workspaceId, sessionId)?.attempt.worktree ??
-    acceptedPlacement(model, workspaceId, sessionId, session.cwd);
+  const path = checkoutWorker(model, workspaceId, sessionId)?.attempt.worktree;
 
   return path === undefined ? undefined : worktreeIdFor(path);
 };

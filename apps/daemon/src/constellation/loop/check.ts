@@ -30,6 +30,8 @@ export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
 const UNASKED: ReadonlySet<PermissionMode> = new Set(["auto", "full-access"]);
 
 export interface CountReading {
+  /** The accepted review's Claim head, not the live checkout's HEAD. */
+  readonly head: string | null;
   readonly count: number;
   readonly breakdown: ReadonlyArray<{ readonly severity: Severity; readonly count: number }>;
   readonly remaining: ReadonlyArray<{
@@ -50,7 +52,8 @@ export const countOpen = (
     readonly status: string;
     readonly preExisting?: boolean | undefined;
   }>,
-  of: CountSource
+  of: CountSource,
+  head: string | null = null
 ): CountReading => {
   const standing = vulnerabilities.filter((v) => v.status === "open");
 
@@ -66,6 +69,7 @@ export const countOpen = (
   );
 
   return {
+    head,
     count: open.length,
     remaining: remaining.slice(0, VIEW_MAX_ENTRIES),
     remainingTotal: remaining.length,
@@ -242,17 +246,25 @@ export const readCount = Effect.fnUntraced(function* (
 ) {
   const counted = yield* (yield* LoopChecks).count(graph, of, taskId);
 
-  return counted === null
-    ? LoopReading.cases.Count.make({
+  if (counted === null)
+    return {
+      head: null,
+      reading: LoopReading.cases.Count.make({
         count: null,
         breakdown: [],
         summary: "this host has no vulnerability store",
-      })
-    : LoopReading.cases.Count.make({
-        ...counted,
-        breakdown: [...counted.breakdown],
-        summary: null,
-      });
+      }),
+    };
+  const { head, ...result } = counted;
+
+  return {
+    head,
+    reading: LoopReading.cases.Count.make({
+      ...result,
+      breakdown: [...result.breakdown],
+      summary: null,
+    }),
+  };
 });
 
 /** The reading for `loop`'s condition, with no fold behind it; null for `Checks`. */
@@ -262,6 +274,7 @@ export const readLoop = (graph: Constellation, loop: Loop, lead: LeadSession | u
       checkCommand(graph, command, lead, unhooked(lead)).pipe(
         Effect.map((check) => (check.kind === "read" ? check.reading : null))
       ),
-    Count: ({ of }): Effect.Effect<LoopReading | null> => readCount(graph, of, loop.taskId),
+    Count: ({ of }): Effect.Effect<LoopReading | null> =>
+      readCount(graph, of, loop.taskId).pipe(Effect.map(({ reading }) => reading)),
     Checks: (): Effect.Effect<LoopReading | null> => Effect.succeed(null),
   });

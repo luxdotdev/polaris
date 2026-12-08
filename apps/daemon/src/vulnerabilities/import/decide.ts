@@ -71,7 +71,8 @@ const newRecord = (
   d: Deciding,
   offset: number,
   sweep: Sweep,
-  record: ImportedRecord
+  record: ImportedRecord,
+  observationVerified: boolean
 ): Vulnerability =>
   new Vulnerability({
     id: VulnerabilityId.make(
@@ -79,7 +80,7 @@ const newRecord = (
     ),
     workspaceId: d.workspaceId,
     ...record.draft,
-    ...originField(d.preExisting?.(record.draft.locations) || undefined),
+    ...originField(observationVerified || undefined),
     status: "open",
     dismissal: null,
     proposedDismissal: null,
@@ -184,16 +185,18 @@ const byOwn = (v: Vulnerability, record: ImportedRecord) =>
 
 const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: ImportedRecord) => {
   const target = listed(decided.visible).find((v) => finds(v, record));
+  const observationVerified = d.preExisting?.(record.draft.locations) === true;
 
   if (target === undefined) {
     const vulnerability = newRecord(
       d,
       decided.book.vulnerabilities.size - d.book.vulnerabilities.size,
       sweep,
-      record
+      record,
+      observationVerified
     );
 
-    decided.add(events.VulnerabilityRecorded.make({ vulnerability }));
+    decided.add(events.VulnerabilityRecorded.make({ vulnerability, observationVerified }));
     suppress(d, decided, sweep, vulnerability.id, record);
 
     return;
@@ -210,6 +213,8 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
     vulnerabilityId: target.id,
     sweepId: sweep.id,
     reopens,
+    clearsPreExisting: !observationVerified,
+    observationVerified,
     severity: own ? record.draft.severity : target.severity,
     locations: record.draft.locations,
     evidence: own ? record.draft.evidence : null,
