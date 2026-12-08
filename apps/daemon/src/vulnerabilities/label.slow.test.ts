@@ -405,6 +405,53 @@ test.each([
   HEAVY_GIT_MS
 );
 
+test.each(["(require)('./provider')", "module.require('./provider')", "'./provider'"])(
+  "V-76: relative string candidate %s reaches only its target file",
+  (expression) =>
+    repo(async (root, outside) => {
+      write(root, "provider.ts", "export const value = 42;\n");
+      const base = await commitAll(root, "Add an existing provider");
+      write(root, "consumer.ts", `export const result = ${expression};\n`);
+      const head = await commitAll(root, "Add a relative string candidate");
+
+      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: a relative template prefix is uncertain even outside a recognized loader",
+  () =>
+    repo(async (root, outside, base) => {
+      write(root, "consumer.ts", "export const candidate = `./${'values'}`;\n");
+      const head = await commitAll(root, "Add a relative template candidate");
+
+      await expectReachCount(root, outside, base, head, "README.md", "values.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
+test.each(["--skip-worktree", "--assume-unchanged"])(
+  "V-76: a caller hidden by %s reaches its unchanged target without hiding unrelated files",
+  (flag) =>
+    repo(async (root, outside) => {
+      write(root, "provider.ts", "export const value = 42;\n");
+      const base = await commitAll(root, "Add an existing provider");
+      write(root, "README.md", "Updated notes\n");
+      const head = await commitAll(root, "Update the reviewed notes");
+      await gitText(root, ["update-index", flag, "--", "consumer.ts"]);
+      write(
+        root,
+        "consumer.ts",
+        "import { value } from './provider';\nexport const result = value;\n"
+      );
+      expect(await gitText(root, ["diff", "--name-only", base, "--", "consumer.ts"])).toBe("");
+
+      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
 test.each([
   ["js", "ts"],
   ["js", "tsx"],

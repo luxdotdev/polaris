@@ -36,15 +36,16 @@ non-Loop worker may use its own recorded Attempt base. Outside a Constellation t
 trusted review base and does not use the Worktree's reflog.
 
 Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
-file that is unchanged, with a range inside that file when lines are given. An index flag that
-can hide an edit or an unreadable cited file withholds attribution for that location.
-A changed JS/TS file reaches the whole module of any direct relative import, re-export,
-import-equals, `require()` call or literal `import()` call, whether or not the import or a use
-changed. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
-Competing targets all count. If the scan cannot bound the targets, including on unreadable
-callers or exhausted scan budgets, JS/TS reach is unverified. Independently verified files can
-still earn the label. The check does not resolve package aliases or follow arbitrary transitive
-reach. Sweeps can cite those changed entry points directly. Route locations
+file that is unchanged, with a range inside that file when lines are given. The Daemon treats
+assume-unchanged and skip-worktree paths as changed. For dependency reach it reads flagged JS/TS
+files from the checkout with the same byte budget as other changed sources.
+Every relative string literal in a changed JS/TS file is a candidate dependency, regardless of
+loader or use. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
+A resolved literal reaches its target file, not other files; competing targets all count. A relative
+template prefix or an unbounded target leaves JS/TS reach unverified, as do unreadable sources or
+exhausted scan budgets. Independently verified locations can still earn the label. The check does
+not resolve package aliases or follow arbitrary transitive reach. Sweeps can cite those changed
+entry points directly. Route locations
 without verifiable code withhold the label. A later Sweep or import finding the record without
 establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
 promotes an unlabelled record, and an explicit merge keeps the label only when both records have

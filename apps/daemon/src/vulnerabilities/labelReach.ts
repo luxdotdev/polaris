@@ -1,8 +1,8 @@
 import type { SgNode } from "@ast-grep/napi";
 import { posix } from "node:path";
-import { isIdentifier, kindOf } from "../exposure/routes/ast.ts";
+import { named } from "../exposure/routes/ast.ts";
 import {
-  argsOf,
+  decodeLiteral,
   SOURCE_EXTENSIONS,
   isSource,
   parse,
@@ -58,28 +58,20 @@ const resolveImport = (
     : { kind: "uncertain", candidates };
 };
 
-const MODULE_SYNTAX = [
-  "import_statement",
-  "export_statement",
-  "import_require_clause",
-  "call_expression",
-];
+const uncertainTemplate = (node: SgNode) => {
+  const parts = named(node);
+  const substitution = parts.findIndex((part) => part.kind() === "template_substitution");
 
-const specifiersOf = (node: SgNode): ReadonlyArray<string | undefined> => {
-  if (kindOf(node) === "call_expression") {
-    const callee = node.field("function");
+  const prefix = (substitution < 0 ? parts : parts.slice(0, substitution))
+    .map((part) => part.text())
+    .join("");
 
-    return kindOf(callee) === "import" || isIdentifier(callee, "require")
-      ? [stringValue(argsOf(node)[0])]
-      : [];
-  }
+  const decoded = decodeLiteral(prefix);
 
-  const source = node.field("source");
-
-  return source === null ? [] : [stringValue(source)];
+  return decoded === undefined || relative(decoded);
 };
 
-/** Modules directly reached by the file; undefined means the targets cannot be bounded. */
+/** Candidate modules from relative literals, or undefined when reach cannot be bounded. */
 export const referencedModules = (
   api: Awaited<ReturnType<typeof loadAstGrep>>,
   path: string,
@@ -89,11 +81,12 @@ export const referencedModules = (
   const root = parse(api, { path, text });
 
   if (root.find({ rule: { kind: "ERROR" } }) !== null) return undefined;
-  const modules = new Set<string>();
-  const references = root.findAll({ rule: { any: MODULE_SYNTAX.map((kind) => ({ kind })) } });
 
-  for (const specifier of references.flatMap(specifiersOf)) {
-    const resolution = resolveImport(path, specifier, paths);
+  if (root.findAll({ rule: { kind: "template_string" } }).some(uncertainTemplate)) return undefined;
+  const modules = new Set<string>();
+
+  for (const literal of root.findAll({ rule: { kind: "string" } })) {
+    const resolution = resolveImport(path, stringValue(literal), paths);
 
     if (resolution.kind === "outside") continue;
 

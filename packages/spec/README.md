@@ -1069,7 +1069,7 @@ label has observation proof and is verified for this Loop; `reportedAtExit` incl
 Open pre-existing records and Lows. `currentVulnerabilityCount` guards the reading against a
 book change in the serialized decision, including an earlier write in its own EventStore batch.
 It refuses a stale reading so the runner reads the new book. The spec receives per-finding
-verification as a fact: it does not model Git comparisons, relative import resolution, file-level
+verification as a fact: it does not model Git comparisons or index flags, literal-based file-level
 reach, or discovery of the accepted change's recorded base.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,

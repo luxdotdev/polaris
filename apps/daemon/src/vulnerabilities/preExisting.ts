@@ -2,6 +2,7 @@
 import { isAbsolute } from "node:path";
 import { VulnerabilityLocation, type Vulnerability } from "@polaris/protocol";
 import { Effect, Option } from "effect";
+import { read as readCheckoutFile } from "../data/read.ts";
 import { git, gitTextEffect } from "../git/git.ts";
 import { editedSource, linesOf } from "./labelDiff.ts";
 import { referencedModules, sourcePath } from "./labelReach.ts";
@@ -40,6 +41,13 @@ const readEdit = (cwd: string, base: string, path: string) =>
     REACH_FILE_LIMIT
   ).pipe(Effect.map((patch) => (patch === null ? undefined : editedSource(patch))));
 
+const readFlagged = (cwd: string, path: string) =>
+  Effect.promise(async () => {
+    const text = await readCheckoutFile(cwd, path, REACH_FILE_LIMIT);
+
+    return text === "" || text.includes("\0") ? undefined : text;
+  });
+
 const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   const [history, tree, index, diff, untracked] = yield* Effect.all(
     [
@@ -62,14 +70,21 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
       .map((row) => row.replace(BLOB, ""))
   );
 
-  // Lowercase and skip-worktree entries can hide edits in that file, not in other findings.
+  // Git diff can omit assume-unchanged (lowercase tags) and skip-worktree (S).
   const indexRows = index.split("\0").filter(Boolean);
 
   const visible = new Set(
     indexRows.filter((row) => row.startsWith("H ")).map((row) => row.slice(2))
   );
 
-  const changed = new Set(diff.split("\0").filter(codePath));
+  const flagged = new Set(
+    indexRows
+      .filter((row) => /^[a-zS] /.test(row))
+      .map((row) => row.slice(2))
+      .filter(codePath)
+  );
+
+  const changed = new Set([...flagged, ...diff.split("\0").filter(codePath)]);
 
   const indexed = new Set(indexRows.map((row) => row.slice(2)));
 
@@ -77,6 +92,7 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
     tracked,
     visible,
     changed,
+    flagged,
     indexed,
     untrackedSource: untracked.split("\0").some(sourcePath),
   };
@@ -135,7 +151,14 @@ const changedReach = Effect.fnUntraced(function* (
 
   const edits = yield* Effect.forEach(
     callers,
-    (path) => Effect.map(readEdit(cwd, base, path), (text) => ({ path, text })),
+    (path) =>
+      Effect.map(
+        diff.flagged.has(path) ? readFlagged(cwd, path) : readEdit(cwd, base, path),
+        (text) => ({
+          path,
+          text,
+        })
+      ),
     { concurrency: 4 }
   );
 
