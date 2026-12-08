@@ -77,6 +77,44 @@ test("an explicit base fast-forwards a reused clean worktree and refuses a dirty
   }
 }, 15_000);
 
+test("an explicit base cannot overwrite ignored files in a reused worktree", async () => {
+  const root = await makeRepo({ ".gitignore": "local.conf\n" });
+
+  try {
+    await run(
+      Effect.gen(function* () {
+        const trees = yield* ConstellationWorktrees;
+        const review = yield* trees.prepare(request(root, "review"));
+        const oldHead = yield* Effect.promise(() => head(review.worktree));
+        write(review.worktree, "local.conf", "keep the local file\n");
+        write(root, ".gitignore", "");
+        write(root, "local.conf", "newly tracked\n");
+        const base = yield* Effect.promise(() => commitAll(root, "Track local.conf"));
+
+        const refused = yield* Effect.flip(
+          trees.prepare(
+            request(root, "review:2", A, {
+              worktree: review.worktree,
+              branch: review.branch,
+              base,
+            })
+          )
+        );
+
+        expect(refused.code).toBe("E-WORKTREE-BASE");
+        expect(refused.fix).toContain("new worktree path and a new branch");
+        expect(yield* Effect.promise(() => head(review.worktree))).toBe(oldHead);
+        expect(readFileSync(join(review.worktree, "local.conf"), "utf8")).toBe(
+          "keep the local file\n"
+        );
+      })
+    );
+  } finally {
+    removeTempDir(`${root}.worktrees`);
+    removeTempDir(root);
+  }
+}, 15_000);
+
 test("an exact-base review cannot borrow another Task's worktree and can read that head in its own", async () => {
   const root = await makeRepo({ "README.md": "base\n" });
 

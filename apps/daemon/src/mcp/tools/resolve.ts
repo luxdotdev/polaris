@@ -116,7 +116,9 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
           : {
               attempt: found,
               graphRevision: current.revision,
-              first: !attempts.some((item) => item.id !== id && item.taskId === found.taskId),
+              predecessorClaim: attempts.some(
+                (item) => item.id !== id && item.taskId === found.taskId && item.claim != null
+              ),
             };
       })
     );

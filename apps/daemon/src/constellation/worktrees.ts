@@ -8,7 +8,7 @@ import {
   WorktreeRequest,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Schema, Semaphore } from "effect";
-import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
+import { gitText, HOOKS_OFF, resolveCommit, runGitRaw } from "../git/git.ts";
 import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
 import { mergedInto } from "../git/constellationBundles.ts";
@@ -181,16 +181,23 @@ const alignToBase = async ({ repoPath, worktree, base, managed, branch }: Prepar
     status.entries.length === 0 &&
     (await mergedInto(worktree, status.head, base))
   ) {
-    await gitText(worktree, [...HOOKS_OFF, "merge", "--ff-only", "--no-edit", base]);
+    const result = await runGitRaw(worktree, [
+      ...HOOKS_OFF,
+      "merge",
+      "--ff-only",
+      "--no-edit",
+      "--no-overwrite-ignore",
+      base,
+    ]);
 
-    if (cleanAtBase(await gitStatus(worktree), branch, base)) return;
+    if (result.code === 0 && cleanAtBase(await gitStatus(worktree), branch, base)) return;
   }
 
   throw new ConstellationTransferError({
     code: "E-WORKTREE-BASE",
     message: `The worktree at ${worktree} cannot move safely to the requested base ${base}`,
     retryable: false,
-    fix: `Retry with a new worktree path and a new branch at ${base}, or check that the existing worktree is clean and align its branch yourself. Polaris did not reset it.`,
+    fix: `Retry with a new worktree path and a new branch at ${base}, or preserve any local files (including ignored files) before aligning the existing branch yourself. Polaris did not reset it.`,
   });
 };
 

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   CheckReceipt,
+  Claim,
   ConstellationFinding,
   ConstellationRejected,
   ConstellationResult,
@@ -261,32 +262,49 @@ test("plan names README and test files shared by parallel Tasks, not ordered Tas
   expect(text).not.toContain("src/parser.ts");
 });
 
-test("review refreshes a stale Attempt revision when the Claim head hasn't changed", async () => {
+const progressAfterClaim = (record: ConstellationRecord) => {
+  const attempt = record.graph.attempts[0]!;
+
+  const decision = decideConstellation(
+    record,
+    C.WorkerProgress.make({ constellationId: CID, attemptId: attempt.id, note: "Still available" }),
+    ctx({ binding: { kind: "session", sessionId: attempt.sessionId } })
+  );
+
+  if (decision.rejection !== null) throw decision.rejection;
+
+  return foldDecision(record, decision.events);
+};
+
+test("review refreshes a stale Attempt revision from the same Claim", async () => {
   const record = claimed();
   const attempt = record.graph.attempts[0]!;
-  const { commands, current } = graphCommands(record);
+  const updated = progressAfterClaim(record);
+  const { commands, current, sent } = graphCommands(updated);
 
   const { result, text } = await call(commands, "review", {
     task: "A",
-    revision: attempt.revision - 1,
+    revision: attempt.revision,
     action: Review.Accept.make({}),
   });
 
   expect(result.isError).not.toBe(true);
   expect(text).toStartWith("Accepted A at head;");
+  expect(sent[0]).toMatchObject({ revision: updated.graph.attempts[0]?.revision });
   expect(current().graph.attempts[0]?.mergedHead).toBe(attempt.claim?.head);
 });
 
 test("a Claim replaced after review reads it is not accepted at the refreshed revision", async () => {
   const record = claimed();
   const attempt = record.graph.attempts[0]!;
-  const before = graphCommands(record);
-  const after = graphCommands(claimed(record, report("polaris/A", "replacement")));
+  const updated = progressAfterClaim(record);
+  const before = graphCommands(updated);
+  const after = graphCommands(claimed(updated, report("polaris/A", "replacement")));
   const commands = { ...before.commands, command: after.commands.command };
 
   const { result, text } = await call(commands, "review", {
     task: "A",
-    revision: attempt.revision - 1,
+    revision: attempt.revision,
     action: Review.Accept.make({}),
   });
 
@@ -296,6 +314,64 @@ test("a Claim replaced after review reads it is not accepted at the refreshed re
     state: "review",
     claim: { head: "replacement" },
   });
+});
+
+test("a stale review cannot follow a replaced Claim back to its original SHA", async () => {
+  const original = claimed();
+  const seen = original.graph.attempts[0]!.revision;
+  const current = claimed(claimed(original, report("polaris/A", "temporary")));
+  const { commands } = graphCommands(current);
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: seen,
+    action: Review.Accept.make({ mergedHead: "head" }),
+  });
+
+  expect(result.isError).toBe(true);
+  expect(text).toContain("E-REVISION");
+});
+
+test("a short Task id and a reused local revision cannot review a replacement Attempt", async () => {
+  const original = claimed();
+  const seen = original.graph.attempts[0]!.revision;
+  const before = graphCommands(original);
+
+  const sentBack = await call(before.commands, "review", {
+    task: "A",
+    revision: original.graph.revision,
+    action: Review.SendBack.make({ reason: "Review again." }),
+  });
+
+  expect(sentBack.result.isError).not.toBe(true);
+
+  const retry = claimed(
+    before.current(),
+    Claim.make(
+      Struct.assign(report(), {
+        decisions: ["head stands: the earlier finding was incorrect."],
+      })
+    )
+  );
+
+  expect(retry.graph.attempts.at(-1)?.claimRevision).toBe(seen);
+
+  const { commands, current } = graphCommands(retry);
+  const action = Review.Accept.make({ mergedHead: "head" });
+  const stale = await call(commands, "review", { task: "A", revision: seen, action });
+
+  expect(stale.result.isError).toBe(true);
+  expect(stale.text).toContain("E-REVISION");
+  expect(current().graph.attempts.at(-1)?.state).toBe("review");
+
+  const fresh = await call(commands, "review", {
+    task: "A",
+    revision: retry.graph.revision,
+    action,
+  });
+
+  expect(fresh.result.isError).not.toBe(true);
+  expect(current().graph.attempts.at(-1)?.state).toBe("accepted");
 });
 
 test("a proposal is accepted without a reason", async () => {
@@ -336,7 +412,7 @@ const replacedUpTo = () => {
 };
 
 test("a default Accept is refused when its revision may predate a replacement Claim (ENG-1235)", async () => {
-  const { record, seen, head } = replacedUpTo();
+  const { record, seen } = replacedUpTo();
   expect(record.graph.attempts[0]!.revision).toBe(seen);
   const { commands, sent } = graphCommands(record);
 
@@ -348,7 +424,7 @@ test("a default Accept is refused when its revision may predate a replacement Cl
 
   expect(result.isError).toBe(true);
   expect(text).toContain("E-REVISION");
-  expect(text).toContain(`Fix: Pass mergedHead ${head} to accept this Claim`);
+  expect(text).toContain("Fix: Read the current Claim with status");
   expect(sent).toHaveLength(0);
 });
 

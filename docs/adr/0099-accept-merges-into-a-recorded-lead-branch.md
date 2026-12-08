@@ -51,14 +51,15 @@ detached. Git normally checks a branch out in one worktree only, so the integrat
 separate from the branch the Lead's session is on. Neither that branch nor its working copy
 moves when Polaris accepts work. The Lead can publish or merge the integration branch later.
 
-Accepts and Gates use this worktree, and new workers base their branches on its ref. The location
+Accepts and Gates use this worktree, and new workers base their branches on its ref. Gates run
+the configured worktree setup there before their first Turn, deferring it if the Lead is mid-Turn. The location
 and ref are reserved for integration, not worker placement. Already-started graphs and explicit
 retargets keep their earlier behavior. A branch-only retarget back to the default branch finds the
 same integration worktree. A missing git checkout or an unborn HEAD provisions no target.
 
 A Dispatch or SendBack that names a base asks for that exact commit. It will not borrow another
 Task's tracked worktree. Polaris fast-forwards an existing clean, managed worker checkout, but
-refuses a dirty or divergent checkout rather than resetting it. The refusal names how to start in a
+refuses a dirty or divergent checkout, or a move that would overwrite an ignored file. The refusal names how to start in a
 separate worktree and branch. This lets a review Task launch at a Claim's head without sharing the
 author's worktree. Formal Inspections have their own detached checkouts (ADR 0119).
 

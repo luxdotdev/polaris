@@ -1,6 +1,5 @@
 import {
   AnswerAction,
-  type Attempt,
   ConstellationCommand,
   MessageTarget,
   ReviewAction,
@@ -17,7 +16,7 @@ import { rejection, type toolFactory, type BoundTool, type StartTarget } from ".
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 import { flatReceiptOf } from "./claimInput.ts";
-import { defaultAcceptRefusal } from "../../constellation/defaultAccept.ts";
+import { reviewRevision, type ReviewSnapshot } from "./reviewRevision.ts";
 import {
   answered,
   dispatched,
@@ -78,10 +77,6 @@ const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
 
-type ReviewSnapshot = NonNullable<
-  Effect.Success<ReturnType<ReturnType<typeof resolvers>["attemptRecord"]>>
->;
-
 const missingAttempt = (id: string) =>
   rejection(
     "E-REFERENCE",
@@ -89,49 +84,18 @@ const missingAttempt = (id: string) =>
     "Use a short Task id from status."
   );
 
-/** Only refresh an older revision when it cannot refer to a different Claim. */
-const reviewRevision = (
-  snapshot: ReviewSnapshot | undefined,
-  revision: number,
-  action: typeof FriendlyReview.Type
-) => {
-  const attempt = snapshot?.attempt;
+const claimedHead = ({ attempt }: ReviewSnapshot) => {
+  const head = attempt.claim?.head;
 
-  if (attempt?.state !== "review" || revision >= attempt.revision) return revision;
-
-  if (snapshot?.first && (attempt.previousClaimHead ?? null) === null) return attempt.revision;
-
-  if (
-    Predicate.isTagged(action, "Accept") &&
-    action.mergedHead !== undefined &&
-    action.mergedHead === attempt.claim?.head
-  )
-    return attempt.revision;
-
-  return revision;
-};
-
-/**
- * The head an Accept that names none merges: the Claim's own, when `revision` shows the Lead
- * reviewed that Claim (`defaultAcceptRefusal`).
- */
-const claimedHead = (
-  { attempt, graphRevision }: { readonly attempt: Attempt; readonly graphRevision: number },
-  revision: number
-) => {
-  if (attempt.claim === null || attempt.claim === undefined)
-    return Effect.fail(
-      rejection(
-        "E-REVIEW",
-        `Attempt ${attempt.id} has no Claim to review`,
-        "Wait for a Claim or stop the Attempt."
+  return head === undefined
+    ? Effect.fail(
+        rejection(
+          "E-REVIEW",
+          `Attempt ${attempt.id} has no Claim to review`,
+          "Wait for a Claim or stop the Attempt."
+        )
       )
-    );
-  const refused = defaultAcceptRefusal(attempt, revision, graphRevision);
-
-  return refused === null
-    ? Effect.succeed(attempt.claim.head)
-    : Effect.fail(rejection("E-REVISION", refused.message, refused.fix));
+    : Effect.succeed(head);
 };
 
 /** The retarget's answer in words: where Accepts merge now. */
@@ -245,7 +209,7 @@ export const leadTools = (
   ),
   define(
     "review",
-    "Accept a Claim (Polaris merges into its integration worktree by default; the Claim's receipts already count), send it back with a reason (to the same worker unless you name one), stop it, or hand it to the user. Use the Attempt revision from status or the Constellation Revision line from after the Claim. Polaris refreshes a stale Attempt revision for an unchanged Claim. If a replacement Claim is ambiguous, read it before retrying. Only the user grants approval.",
+    "Accept a Claim (Polaris merges into its integration worktree by default; the Claim's receipts already count), send it back with a reason (to the same worker unless you name one), stop it, or hand it to the user. Use the Revision line from status after reading the Claim, or the Attempt revision if it identifies the same Claim. If a revision could refer to a different Claim, read the current Claim and use its Revision line. Only the user grants approval.",
     Schema.Struct({
       task: Schema.NonEmptyString,
       revision: C.Review.fields.revision,
@@ -254,7 +218,7 @@ export const leadTools = (
     Effect.fnUntraced(function* (input) {
       const attemptId = yield* resolve.attempt(input.task);
       const snapshot = yield* resolve.attemptRecord(attemptId);
-      const revision = reviewRevision(snapshot, input.revision, input.action);
+      const revision = yield* reviewRevision(snapshot, input.task, input.revision);
 
       const current = () =>
         snapshot === undefined ? Effect.fail(missingAttempt(attemptId)) : Effect.succeed(snapshot);
@@ -265,7 +229,7 @@ export const leadTools = (
           ConstellationRejected
         > {
           return R.Accept.make({
-            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* current(), input.revision)),
+            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* current())),
             receipts: (value.receipts ?? []).map((receipt) =>
               "_tag" in receipt ? receipt : flatReceiptOf(receipt)
             ),
