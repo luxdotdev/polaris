@@ -8,17 +8,22 @@ import { EventJson } from "../store/eventJson.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  Actor,
   ApprovalDecision,
   AgentSession,
+  Attachment,
+  AttachmentId,
   DomainEvent,
   NotFound,
   PairingId,
   Command,
+  QueuedTurn,
   RequestId,
   SessionId,
   SessionPlacement,
   ShareTarget,
   Starter,
+  TurnId,
 } from "@polaris/protocol";
 import { Effect, Fiber, Result, Schema, Struct, Predicate } from "effect";
 import { EventStore } from "../store/EventStore.ts";
@@ -28,10 +33,12 @@ import {
   cid,
   engineLayer,
   fakeRepo,
+  type FakeHarnessSession,
   makeFakeDriver,
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 const root = SessionId.make("starter");
@@ -97,15 +104,15 @@ const setup = Effect.gen(function* () {
   return { engine, store, start, allow };
 });
 
-const run = (program: Effect.Effect<void, unknown, Engine | EventStore>) =>
+const run = (
+  program: Effect.Effect<void, unknown, Engine | EventStore>,
+  driver = makeFakeDriver("codex"),
+  fakes = makeFakes()
+) =>
   Effect.runPromise(
     program.pipe(
       Effect.provide(
-        engineLayer({
-          filename: join(tempDir(), "state.sqlite"),
-          fakes: makeFakes(),
-          drivers: [makeFakeDriver("codex")],
-        })
+        engineLayer({ filename: join(tempDir(), "state.sqlite"), fakes, drivers: [driver] })
       )
     )
   );
@@ -314,6 +321,197 @@ test.each(["private", "previously shared", "restricted Starter"] as const)(
       })
     )
 );
+
+const attachment = new Attachment({
+  id: AttachmentId.make("att-outline"),
+  name: "outline.png",
+  mimeType: "image/png",
+  size: 10,
+  hostPath: "/staging/outline.png",
+  width: 4,
+  height: 3,
+});
+
+const original = "Review the outline";
+
+const replacement = "Review the updated outline";
+
+const queuedId = TurnId.make("queued-outline");
+
+const controlKinds = ["Steer", "Attachment-only Steer", "EditQueuedTurn"] as const;
+
+type ControlKind = (typeof controlKinds)[number];
+
+const prepareControl = Effect.fnUntraced(function* (kind: ControlKind, sessionId: SessionId) {
+  if (kind !== "EditQueuedTurn")
+    return Command.cases.Steer.make({
+      sessionId,
+      text: kind === "Steer" ? replacement : "",
+      attachments: kind === "Steer" ? [] : [attachment.id],
+    });
+
+  // Seed the queue at the EventStore boundary to test its edit independently of enqueue admission.
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.TurnQueued.make({
+          turn: new QueuedTurn({
+            id: queuedId,
+            sessionId,
+            prompt: original,
+            attachments: [],
+            actor: Actor.cases.Client.make({}),
+            queuedAt: "2026-01-01T00:00:00.000Z",
+          }),
+        }),
+      ]),
+  });
+
+  return Command.cases.EditQueuedTurn.make({ sessionId, turnId: queuedId, prompt: replacement });
+});
+
+const promptControlCase = (
+  kind: ControlKind,
+  program: (
+    fixture: Effect.Success<typeof setup> & {
+      readonly command: Effect.Success<ReturnType<typeof prepareControl>>;
+      readonly harness: FakeHarnessSession;
+    }
+  ) => Effect.Effect<void, unknown, EventStore>
+) => {
+  const fakes = makeFakes();
+  fakes.attachments.set(attachment.id, attachment);
+  const driver = makeFakeDriver("codex", { steer: true });
+
+  return run(
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const recipient = SessionId.make("control-recipient");
+      yield* fixture.start(recipient);
+      yield* waitUntil(() => driver.latest(recipient) !== undefined, 2000);
+      const command = yield* prepareControl(kind, recipient);
+
+      return yield* program({ ...fixture, command, harness: driver.latest(recipient)! });
+    }),
+    driver,
+    fakes
+  );
+};
+
+const orderedControls = controlKinds.flatMap((kind) =>
+  (["delivery first", "Share first"] as const).map((order) => [kind, order] as const)
+);
+
+test.each(orderedControls)("%s orders recipient admission with publication: %s", (kind, order) =>
+  promptControlCase(kind, ({ engine, store, command, allow, harness }) =>
+    Effect.gen(function* () {
+      const recipient = command.sessionId;
+      const target = ShareTarget.cases.Session.make({ sessionId: recipient });
+      const { expose, publish } = privacyRecords(store);
+      yield* expose(root);
+      const commandId = cid();
+      const request = { commandId, command, agentSessionId: root, deviceLabel: "Test" };
+      const pending = yield* Effect.forkChild(Effect.result(engine.dispatch(request)));
+      yield* waitFor((model) => model.sessions.get(root)?.pending.size === 1);
+      expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+
+      if (order === "Share first") expect(yield* publish(target, "revoked")).toBe(true);
+      yield* allow(root, false);
+      const outcome = yield* Fiber.join(pending);
+
+      if (order === "Share first") {
+        expect(Result.isFailure(outcome) && outcome.failure).toBeInstanceOf(NotFound);
+        expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+        expect(store.memoryPrivacy.exposed(recipient)).toBe(false);
+        expect((yield* store.model).sessions.get(recipient)?.queue?.[0]?.prompt).toBe(
+          Predicate.isTagged(command, "EditQueuedTurn") ? original : undefined
+        );
+        expect(harness.steers).toEqual([]);
+        yield* engine.dispatch({ commandId: cid(), command, deviceLabel: "Owner" });
+      } else {
+        const ack = Result.getOrThrow(outcome);
+        expect(yield* store.hasCommandReceipt(commandId)).toBe(true);
+        expect(store.memoryPrivacy.exposed(recipient)).toBe(true);
+        expect(yield* publish(target)).toBe(false);
+        expect(yield* engine.dispatch({ ...request, agentAuthorized: true })).toEqual(ack);
+      }
+
+      if (Predicate.isTagged(command, "EditQueuedTurn")) {
+        expect((yield* store.model).sessions.get(recipient)?.queue?.[0]?.prompt).toBe(replacement);
+      } else {
+        yield* waitUntil(() => harness.steers.length > 0, 2000);
+        expect(harness.steers).toEqual([command.text]);
+        expect(harness.steerAttachments).toEqual([kind === "Steer" ? [] : [attachment]]);
+      }
+    })
+  )
+);
+
+test.each([...controlKinds])("ordinary local %s preserves Share eligibility", (kind) =>
+  promptControlCase(kind, ({ engine, store, command, allow }) =>
+    Effect.gen(function* () {
+      const { publish } = privacyRecords(store);
+      const target = ShareTarget.cases.Session.make({ sessionId: command.sessionId });
+
+      const pending = yield* Effect.forkChild(
+        engine.dispatch({
+          commandId: cid(),
+          command,
+          agentSessionId: root,
+          deviceLabel: "Test",
+        })
+      );
+
+      yield* allow(root, false);
+      yield* Fiber.join(pending);
+      expect(yield* publish(target)).toBe(true);
+    })
+  )
+);
+
+test("same-session queue edits keep their Grant and an unchanged cross-session edit does not deliver content", () =>
+  promptControlCase("EditQueuedTurn", ({ engine, store, command, allow }) =>
+    Effect.gen(function* () {
+      const ownEdit = yield* prepareControl("EditQueuedTurn", root);
+      const { expose, publish } = privacyRecords(store);
+      yield* expose(root);
+
+      const own = yield* Effect.forkChild(
+        engine.dispatch({
+          commandId: cid(),
+          command: ownEdit,
+          agentSessionId: root,
+          deviceLabel: "Test",
+        })
+      );
+
+      yield* allow(root, true);
+      yield* Fiber.join(own);
+      expect((yield* store.model).sessions.get(root)?.queue?.[0]?.prompt).toBe(replacement);
+
+      const target = ShareTarget.cases.Session.make({ sessionId: command.sessionId });
+      expect(yield* publish(target)).toBe(true);
+
+      const noop = yield* Effect.forkChild(
+        engine.dispatch({
+          commandId: cid(),
+          agentSessionId: root,
+          deviceLabel: "Test",
+          command: Command.cases.EditQueuedTurn.make({
+            sessionId: command.sessionId,
+            turnId: queuedId,
+            prompt: original,
+          }),
+        })
+      );
+
+      yield* allow(root, false);
+      expect((yield* Fiber.join(noop)).sequence).toBeNull();
+      expect(store.memoryPrivacy.exposed(command.sessionId)).toBe(false);
+    })
+  ));
 
 test("a protected start checks the prospective child before publishing it or its first Turn", () =>
   run(

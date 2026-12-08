@@ -2009,7 +2009,7 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
-    resultStates: Set[int], resultText: Set[int], descriptionAuthor: int, declineAuthor: int,
+    resultStates: Set[int], resultText: Set[int], controlReceipts: Set[int], descriptionAuthor: int, declineAuthor: int,
     enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
@@ -2023,7 +2023,7 @@ module shared_memory_privacy {
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
-    resultStates: Set(), resultText: Set(), descriptionAuthor: -1, declineAuthor: -1,
+    resultStates: Set(), resultText: Set(), controlReceipts: Set(), descriptionAuthor: -1, declineAuthor: -1,
     childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
   }
 
@@ -2083,16 +2083,26 @@ module shared_memory_privacy {
     hasText and source != recipient and s.fenced.contains(source) and
       (recipient == 3 or crossSessionRefused(source, recipient))
 
-  // A control refuses without a Turn; projected deliveries retain safe assignment/review state.
-  action ingress(source: int, recipient: int, hasText: bool, project: bool): bool = {
-    val denied = deniedIngress(source, recipient, hasText)
-    val copiesPrivate = hasText and s.fenced.contains(source) and not(denied)
-    if (denied and not(project)) s' = { ...s, refused: true }
-    else s' = { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
+  def delivered(source: int, recipient: int, hasText: bool): State = {
+    val copiesPrivate = hasText and s.fenced.contains(source) and not(deniedIngress(source, recipient, hasText))
+    { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
       resultText: if (copiesPrivate) s.resultText.union(Set(recipient)) else s.resultText,
       fenced: if (copiesPrivate) s.fenced.union(Set(recipient)) else s.fenced }
   }
-  action deliverResult(source: int, recipient: int, hasText: bool): bool = ingress(source, recipient, hasText, true)
+
+  // Local Start, Send, Steer and queue edits share the writer. A no-op edit writes only a receipt.
+  action dispatchControl(source: int, recipient: int, id: int, changes: bool, hasContent: bool): bool = {
+    if (source >= 0 and crossSessionRefused(recipient, source)) s' = { ...s, refused: true }
+    else if (s.controlReceipts.contains(id)) s' = { ...s, refused: false }
+    else if (changes and deniedIngress(source, recipient, hasContent)) s' = { ...s, refused: true }
+    else {
+      val deliveredState = if (changes) delivered(source, recipient, hasContent) else { ...s, refused: false }
+      s' = { ...deliveredState, controlReceipts: s.controlReceipts.union(Set(id)) }
+    }
+  }
+
+  // Projected deliveries retain safe assignment/review state even if their text cannot travel.
+  action deliverResult(source: int, recipient: int, hasText: bool): bool = s' = delivered(source, recipient, hasText)
   action describe(source: int): bool = s' = { ...s, descriptionAuthor: source }
   action deliverDescription(recipient: int): bool = deliverResult(s.descriptionAuthor, recipient, true)
   action decline(author: int): bool = s' = { ...s, declineAuthor: author }
@@ -2156,12 +2166,23 @@ module shared_memory_privacy {
   run questionOnlyWatchCanFenceNavigatorTest = init.then(startChild).then(expose(0, true))
     .then(deliverResult(0, 1, true)).then(restart).then(share(Set(1)))
     .expect(s.refused and s.resultText.contains(1) and safety)
-  run controlWithPromptFencesBeforePublishTest = init.then(startChild).then(expose(0, true))
-    .then(ingress(0, 1, true, false)).then(restart).then(share(Set(1)))
-    .expect(s.refused and s.resultText == Set(1) and safety)
-  run historicalShareRefusesControlWithoutTurnTest = init.then(expose(0, true))
-    .then(share(Set(2))).then(revoke(2)).then(ingress(0, 2, true, false))
-    .expect(s.refused and s.resultStates == Set() and safety)
+  run steerWithContentFencesBeforeReceiptAndShareTest = init.then(startChild).then(expose(0, true))
+    .then(dispatchControl(0, 1, 0, true, true)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.resultText == Set(1) and s.controlReceipts == Set(0) and safety)
+  run historicalShareRefusesQueueEditWithoutReceiptTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(revoke(2)).then(dispatchControl(0, 2, 0, true, true))
+    .expect(s.refused and s.resultStates == Set() and s.controlReceipts == Set() and safety)
+  run unchangedQueueEditAndOwnerEditDoNotTransferFenceTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(dispatchControl(0, 2, 0, false, true))
+    .expect(not(s.refused) and s.resultStates == Set() and s.controlReceipts == Set(0) and safety)
+    .then(dispatchControl(-1, 2, 1, true, true))
+    .expect(not(s.refused) and s.resultText == Set() and s.resultStates == Set(2) and safety)
+  run retryDoesNotRedeliverAfterSourceExposureTest = init.then(dispatchControl(0, 2, 0, true, true))
+    .then(expose(0, true)).then(share(Set(2))).then(dispatchControl(0, 2, 0, true, true))
+    .expect(not(s.refused) and s.resultText == Set() and s.controlReceipts == Set(0) and safety)
+  run receiptCannotBypassTargetFenceTest = init.then(dispatchControl(0, 2, 0, true, true))
+    .then(expose(2, true)).then(share(Set(0))).then(dispatchControl(0, 2, 0, true, true))
+    .expect(s.refused and s.controlReceipts == Set(0) and safety)
   run externalProjectionKeepsAssignmentIdsTest = init.then(describe(0)).then(expose(0, true))
     .then(deliverDescription(3)).expect(not(s.refused) and s.resultStates == Set(3) and s.resultText == Set() and safety)
   run delayedDescriptionUsesOriginalAuthorTest = init.then(describe(0)).then(expose(0, true))

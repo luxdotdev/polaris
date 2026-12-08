@@ -23,7 +23,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Fiber, Layer, Option, Predicate } from "effect";
+import { Clock, Context, Effect, Fiber, Layer, Match, Option, Predicate } from "effect";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
@@ -96,21 +96,33 @@ const TURN_COMMANDS = [
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
 
-const controlDelivery = (caller: SessionId | null | undefined, command: Command) => {
+type PromptControl = Extract<
+  Command,
+  { readonly sessionId: SessionId } & ({ readonly prompt: string } | { readonly text: string })
+>;
+
+const carriesPrompt = (command: PromptControl, edited: () => boolean) =>
+  Match.valueTags(command, {
+    StartSession: (c) => c.prompt.length > 0 || c.attachments.length > 0,
+    SendTurn: (c) => c.prompt.length > 0 || c.attachments.length > 0,
+    Steer: (c) => c.text.length > 0 || (c.attachments?.length ?? 0) > 0,
+    EditQueuedTurn: edited,
+  });
+
+const controlDelivery = (
+  caller: SessionId | null | undefined,
+  command: Command,
+  edited: () => boolean
+) => {
   if (
     caller == null ||
-    !Command.isAnyOf(["StartSession", "SendTurn"])(command) ||
+    !("sessionId" in command && ("prompt" in command || "text" in command)) ||
     caller === command.sessionId
   )
     return undefined;
 
   return (protect: ProtectTransfer) =>
-    admitAttributedText(
-      [caller],
-      command.sessionId,
-      protect,
-      command.prompt.length > 0 || (command.attachments?.length ?? 0) > 0
-    ).pipe(
+    admitAttributedText([caller], command.sessionId, protect, carriesPrompt(command, edited)).pipe(
       Effect.flatMap((admitted) =>
         admitted
           ? Effect.void
@@ -346,12 +358,14 @@ const make = Effect.gen(function* () {
         Predicate.isTagged(command, "StartSession"));
 
     let before: ReadModel | null = null;
+    let editedQueue = false;
+    const admitDelivery = controlDelivery(caller, command, () => editedQueue);
 
     const result = yield* store
       .commit({
         commandId,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
-        admitDelivery: controlDelivery(caller, command),
+        admitDelivery,
         decide: (model) => {
           before = model;
 
@@ -382,7 +396,18 @@ const make = Effect.gen(function* () {
             return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
           }
 
-          return decide(model, command, ctx);
+          const decision = decide(model, command, ctx);
+
+          if (admitDelivery === undefined || !Predicate.isTagged(command, "EditQueuedTurn"))
+            return decision;
+
+          return decision.pipe(
+            Effect.map((events) => {
+              editedQueue = events.some(DomainEvent.guards.QueuedTurnEdited);
+
+              return events;
+            })
+          );
         },
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
