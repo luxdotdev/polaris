@@ -477,7 +477,10 @@ export const mcpHttp = (
                 message.value,
                 commands,
                 started,
-                { visualize: url.searchParams.get("visuals") !== "off" },
+                {
+                  visualize: url.searchParams.get("visuals") !== "off",
+                  preloadLead: url.searchParams.get("preload") === "lead",
+                },
                 AbortSignal.any([request.signal, controller.signal])
               ),
             id

@@ -5,9 +5,18 @@ import type { ConstellationAttachment } from "../constellation/attachment.ts";
 /** Above Codex's 60 s default, so a Secret Request can wait its full hour (ADR 0089). */
 export const POLARIS_TOOL_TIMEOUT_SECONDS = SECRET_REQUEST_MAX_TIMEOUT_MS / 1000 + 60;
 
+/** Codex keeps the first catalog for this stateless HTTP server. */
+const polarisUrl = (attachment: ConstellationAttachment) => {
+  if (attachment.role !== "Plain") return attachment.url;
+  const url = new URL(attachment.url);
+  url.searchParams.set("preload", "lead");
+
+  return url.href;
+};
+
 /** One server's config; `visualize` and `verdict` run unasked under every policy, plan included. */
 const polarisServer = (attachment: ConstellationAttachment) => {
-  const server = { url: attachment.url, tool_timeout_sec: POLARIS_TOOL_TIMEOUT_SECONDS };
+  const server = { url: polarisUrl(attachment), tool_timeout_sec: POLARIS_TOOL_TIMEOUT_SECONDS };
   const unasked = attachment.tools.filter((t) => t.name === "visualize" || t.name === "verdict");
 
   return unasked.length === 0
