@@ -2009,28 +2009,30 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
-    enabled: bool, childExists: bool, childContextContainsLesson: bool, refused: bool
+    enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
-  def safety = s.fenced.intersect(s.shared) == Set()
-    and s.fenced.intersect(s.published) == Set()
+  def lineage(id: int): Set[int] = if (id == 1 and s.childHasAncestor) Set(0, 1) else Set(id)
+  def protected = if (s.fenced.contains(1)) s.fenced.union(lineage(1)) else s.fenced
+  def safety = protected.intersect(s.shared) == Set()
+    and protected.intersect(s.published) == Set()
     and s.opened.subseteq(s.fenced)
     and (not(s.childContextContainsLesson) or s.fenced.contains(1))
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
-    childExists: false, childContextContainsLesson: false, refused: false
+    childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
   }
 
   action expose(id: int, nonempty: bool): bool =
-    if (not(s.enabled) or s.previouslyShared.contains(id) or (id == 1 and not(s.childExists)))
+    if (not(s.enabled) or s.previouslyShared.intersect(lineage(id)) != Set() or (id == 1 and not(s.childExists)))
       s' = { ...s, refused: true }
     else if (not(nonempty)) s' = { ...s, refused: false }
     else s' = { ...s, fenced: s.fenced.union(Set(id)), opened: s.opened.union(Set(id)), refused: false }
 
   // `targets` is the effective session coverage at commit, including graph expansion.
   action share(targets: Set[int]): bool =
-    if (s.fenced.intersect(targets) != Set() or (targets.contains(1) and not(s.childExists)))
+    if (protected.intersect(targets) != Set() or (targets.contains(1) and not(s.childExists)))
       s' = { ...s, refused: true }
     else s' = { ...s, shared: s.shared.union(targets), published: s.published.union(targets),
       previouslyShared: s.previouslyShared.union(targets), refused: false }
@@ -2038,7 +2040,7 @@ module shared_memory_privacy {
   // An expired publication can be revived by the Host clock; membership expands the publication itself.
   action expire = s' = { ...s, shared: Set() }
   action expand(id: int): bool =
-    if (s.fenced.contains(id)) s' = { ...s, refused: true }
+    if (protected.contains(id)) s' = { ...s, refused: true }
     else s' = { ...s, published: s.published.union(Set(id)),
       previouslyShared: s.previouslyShared.union(Set(id)), refused: false }
   action rollbackClock = s' = { ...s, shared: s.published }
@@ -2046,11 +2048,15 @@ module shared_memory_privacy {
     published: s.published.exclude(Set(id)) }
   action fork = all {
     not(s.childExists),
-    s' = { ...s, childExists: true, childContextContainsLesson: s.fenced.contains(0),
+    s' = { ...s, childExists: true, childHasAncestor: true, childContextContainsLesson: s.fenced.contains(0),
       fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
   }
+  action startChild = all {
+    not(s.childExists),
+    s' = { ...s, childExists: true, childHasAncestor: true, refused: false }
+  }
   action transfer =
-    if (s.fenced.contains(0) and s.previouslyShared.contains(1))
+    if (s.fenced.contains(0) and s.previouslyShared.intersect(lineage(1)) != Set())
       s' = { ...s, refused: true }
     else s' = { ...s, childExists: true, refused: false,
       childContextContainsLesson: s.childContextContainsLesson or s.fenced.contains(0),
@@ -2081,6 +2087,16 @@ module shared_memory_privacy {
     .then(share(Set(1))).expect(not(s.refused) and s.fenced == Set(0) and safety)
   run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
     .expect(not(s.refused) and not(s.childContextContainsLesson) and safety)
+  run historicalStarterPrecludesExposureTest = init.then(share(Set(0))).then(revoke(0))
+    .then(startChild).then(expose(1, true)).expect(s.refused and s.fenced == Set() and safety)
+  run shareOfParentPrecludesExposureTest = init.then(fork).then(share(Set(0))).then(expose(1, true))
+    .expect(s.refused and s.fenced == Set() and safety)
+  run descendantExposureBlocksStarterShareTest = init.then(startChild).then(expose(1, true))
+    .then(restart).then(share(Set(0))).expect(s.refused and s.fenced == Set(1) and safety)
+    .then(share(Set(2))).expect(not(s.refused) and safety)
+  run descendantExposureBlocksExpansionAfterExpiryTest = init.then(share(Set(2))).then(expire)
+    .then(fork).then(expose(1, true)).then(expand(0)).then(rollbackClock)
+    .expect(s.refused and s.shared == Set(2) and s.fenced == Set(1) and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.
