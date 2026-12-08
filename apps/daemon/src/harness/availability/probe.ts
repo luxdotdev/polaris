@@ -221,14 +221,32 @@ const failureDetail = (command: string, run: RunResult, noAnswer: string) => {
   return `\`${command}\` ${noAnswer}`;
 };
 
-/** `2.1.283 (Claude Code)`, `codex-cli 0.158.0`, `GitHub Copilot CLI 1.0.89.` → the version. */
-export const parseVersion = (text: string): string | null =>
-  text.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]*\w)?)/)?.[1] ?? null;
+const VERSION_NUMBER = "(?:0|[1-9][0-9]{0,3})";
 
-/** A date version with a build hash, as Cursor CLI's `2026.12.01-2cce722`. */
-const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-[0-9a-f]{6,})?$/;
+const RELEASE = `${VERSION_NUMBER}(?:\\.${VERSION_NUMBER}){2}`;
 
-/** Semver, except that a dated version's build hash is ignored rather than read as a prerelease. */
+const PLAIN_RELEASE = new RegExp(`^(${RELEASE})$`);
+
+const VERSION_FORMATS: Record<KnownHarnessKind, RegExp> = {
+  claude: new RegExp(`^(${RELEASE})(?: \\(Claude Code\\))?$`),
+  codex: new RegExp(`^(?:codex-cli )?(${RELEASE}(?:-(?:alpha|beta|rc)\\.${VERSION_NUMBER})?)$`),
+  opencode: new RegExp(`^(?:opencode v?)?(${RELEASE})$`),
+  copilot: new RegExp(`^(?:GitHub Copilot CLI )?(${RELEASE})\\.?$`),
+  cursor: /^(\d{4}\.\d{1,2}\.\d{1,2})(?:-[0-9a-f]{7})?$/,
+  fx: PLAIN_RELEASE,
+  antigravity: PLAIN_RELEASE,
+};
+
+/** Accept only known CLI formats; never return arbitrary suffixes or a Cursor build hash. */
+export const parseVersion = (text: string, kind: KnownHarnessKind): string | null => {
+  const version = kind === "copilot" ? text.split(/\r?\n/, 1)[0] : text;
+
+  return VERSION_FORMATS[kind].exec(version?.trim() ?? "")?.[1] ?? null;
+};
+
+const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})$/;
+
+/** Date versions compare numerically even when the month or day has a leading zero. */
 const comparable = (version: string): string => {
   const dated = DATED.exec(version);
 
@@ -239,18 +257,9 @@ const comparable = (version: string): string => {
 export const compareVersions = (a: string, b: string): -1 | 0 | 1 =>
   Bun.semver.order(comparable(a), comparable(b));
 
-const FX_AGY_VERSION = /^(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}$/;
-
-const releaseVersion = (text: string): string | null => {
-  const token = text.trim();
-
-  return FX_AGY_VERSION.test(token) ? token : null;
-};
-
 const readVersion = (run: RunResult, entry: HarnessEntry<KnownHarnessKind>) => {
   if (run.exitCode !== 0) return null;
-  const parse = entry.kind === "fx" || entry.kind === "antigravity" ? releaseVersion : parseVersion;
-  const version = parse(run.stdout);
+  const version = parseVersion(run.stdout, entry.kind);
 
   if (version === null) return null;
 

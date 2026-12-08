@@ -4,17 +4,51 @@ import { OwnedProcessTree, stopPosixTree, type Child } from "./tree.ts";
 
 const FORK_CHECK_MS = 250;
 
-export const trackDarwinProcess = (child: Child, owner: string) => {
-  const tree = new OwnedProcessTree(child.pid);
-  const observer = watchForks();
-  observer?.watch(child.pid);
+const darwin = {
+  tree: (pid: number) => new OwnedProcessTree(pid),
+  watchForks,
+  ownedProcesses,
+};
+
+export const trackDarwinProcess = (
+  child: Child,
+  owner: string,
+  confirmToolForks = false,
+  platform = darwin
+) => {
+  const tree = platform.tree(child.pid);
+  const observer = platform.watchForks();
+  let complete = observer?.watch(child.pid) === true;
+  let pendingRootForks = 0;
   let retiring = false;
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  const watch = (pid: number) => {
+    if (observer?.watch(pid) !== true) complete = false;
+  };
+
+  const update = (force = false) => {
+    const events = observer?.poll();
+
+    if (events === undefined && observer !== undefined && !force) {
+      tree.refreshGroups();
+
+      return;
+    }
+
+    const forks = events?.forks;
+    tree.capture((pid, parent) => {
+      forks?.delete(parent);
+      watch(pid);
+    });
+
+    if (forks?.delete(child.pid)) pendingRootForks++;
+
+    if (events?.complete === false || (forks !== undefined && forks.size > 0)) complete = false;
+  };
+
   const capture = () => {
-    if (retiring) return;
-    observer?.changed();
-    tree.capture(observer?.watch);
+    if (!retiring) update(true);
   };
 
   const endTracking = () => {
@@ -25,27 +59,35 @@ export const trackDarwinProcess = (child: Child, owner: string) => {
   const watchActivity = () => {
     if (retiring) return endTracking;
     capture();
-    timer ??= setInterval(() => {
-      if (observer?.changed() !== false) tree.capture(observer?.watch);
-    }, FORK_CHECK_MS).unref();
+    timer ??= setInterval(update, FORK_CHECK_MS).unref();
 
     return endTracking;
   };
 
   const scan = () => {
+    update(true);
+
     try {
-      tree.remember(ownedProcesses(owner));
+      const recovered = tree.remember(platform.ownedProcesses(owner), watch);
+
+      if (pendingRootForks === 1 && recovered === 1) pendingRootForks = 0;
+      tree.refreshGroups();
     } catch {
-      // If the OS denies the marker scan, still retire the group and tracked identities.
+      complete = false;
     }
   };
 
-  const stop = () => {
+  const stop = async () => {
     retiring = true;
     endTracking();
-    observer?.close();
 
-    return stopPosixTree(child, tree, scan);
+    try {
+      const stopped = await stopPosixTree(child, tree, scan);
+
+      return stopped && (!confirmToolForks || (complete && pendingRootForks === 0));
+    } finally {
+      observer?.close();
+    }
   };
 
   let retirement: ReturnType<typeof stop> | undefined;
