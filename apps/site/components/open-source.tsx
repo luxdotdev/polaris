@@ -10,7 +10,7 @@ const promises = [
     body: "The license covers the Desktop App and the daemon, so you can fork either one.",
   },
   {
-    title: "No sign-in",
+    title: "No sign-in to start",
     body: "Polaris opens as soon as it is installed. You sign in only to share a session with a teammate.",
   },
   {
@@ -43,7 +43,7 @@ export function OpenSource() {
             <li
               key={promise.title}
               // "No sign-in" is a desktop-only line in S3.
-              className={`flex flex-col gap-1 lg:gap-2 ${promise.title === "No sign-in" ? "hidden lg:flex" : ""}`}
+              className={`flex flex-col gap-1 lg:gap-2 ${promise.title === "No sign-in to start" ? "hidden lg:flex" : ""}`}
             >
               <h3 className="text-text-strong text-[17px] leading-[22px] font-medium lg:text-[18px] lg:leading-6">
                 {promise.title}
