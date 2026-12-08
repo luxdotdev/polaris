@@ -19,6 +19,7 @@ import {
   cappedProse,
   EVIDENCE_LABEL,
   oneLine,
+  preExistingLabel,
   rowLine,
   runnerSegment,
   viewOf,
@@ -205,6 +206,7 @@ export const record = (item: ToolCallItem): Built => {
       v === undefined ? null : mono(v.id),
       [
         ...(severity === undefined ? [] : [badge(severity)]),
+        ...(v === undefined ? [] : preExistingLabel(v)),
         { text: title === undefined ? `· ${evidence}` : `· ${evidence} · ${oneLine(title)}` },
       ],
       view === null ? null : STANDING[view.standing]
@@ -293,7 +295,7 @@ export const update = (item: ToolCallItem): Built => {
   const reason = dismissal?.reason;
 
   return {
-    head: updateHead(input, v === null ? [] : [badge(v.severity)]),
+    head: updateHead(input, v === null ? [] : [badge(v.severity), ...preExistingLabel(v)]),
     well: well({
       rows: fact(
         "Commits",
@@ -365,6 +367,7 @@ export const sweepFinish = (item: ToolCallItem): Built => {
       lines: outcomes.shown.map((outcome) => ({
         id: outcome.id,
         severity: null,
+        preExisting: false,
         title: OUTCOME[outcome.outcome],
         note:
           outcome.reason === null
@@ -402,7 +405,9 @@ const readOne = (id: string, item: ToolCallItem): Built => {
     head: head(
       ["Reading", "Read", "read"],
       mono(v?.id ?? id),
-      v === undefined ? [] : [badge(v.severity), { text: `· ${oneLine(v.title)}` }]
+      v === undefined
+        ? []
+        : [badge(v.severity), ...preExistingLabel(v), { text: `· ${oneLine(v.title)}` }]
     ),
     well:
       view === null || v === undefined

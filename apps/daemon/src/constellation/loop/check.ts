@@ -12,6 +12,9 @@ import {
   type PermissionMode,
   SEVERITY_RANK,
   type Severity,
+  type TaskId,
+  type VulnerabilityId,
+  VIEW_MAX_ENTRIES,
 } from "@polaris/protocol";
 import { Context, Effect, Exit } from "effect";
 import { type LoopProcessHost, startLoopCommand } from "./process.ts";
@@ -29,21 +32,43 @@ const UNASKED: ReadonlySet<PermissionMode> = new Set(["auto", "full-access"]);
 export interface CountReading {
   readonly count: number;
   readonly breakdown: ReadonlyArray<{ readonly severity: Severity; readonly count: number }>;
+  readonly remaining: ReadonlyArray<{
+    id: VulnerabilityId;
+    severity: Severity;
+    preExisting: boolean;
+  }>;
+  readonly remainingTotal: number;
 }
 
 const SEVERITIES: ReadonlyArray<Severity> = ["critical", "high", "medium", "low"];
 
 /** Open Vulnerabilities at or above the source's Severity, with how many at each. */
 export const countOpen = (
-  vulnerabilities: ReadonlyArray<{ readonly severity: Severity; readonly status: string }>,
+  vulnerabilities: ReadonlyArray<{
+    readonly id?: VulnerabilityId;
+    readonly severity: Severity;
+    readonly status: string;
+    readonly preExisting?: boolean | undefined;
+  }>,
   of: CountSource
 ): CountReading => {
-  const open = vulnerabilities.filter(
-    (v) => v.status === "open" && SEVERITY_RANK[v.severity] <= SEVERITY_RANK[of.severity]
+  const standing = vulnerabilities.filter((v) => v.status === "open");
+
+  const counted = (v: (typeof standing)[number]) =>
+    v.preExisting !== true && SEVERITY_RANK[v.severity] <= SEVERITY_RANK[of.severity];
+
+  const open = standing.filter(counted);
+
+  const remaining = standing.flatMap((v) =>
+    v.id !== undefined && (v.preExisting === true || v.severity === "low")
+      ? [{ id: v.id, severity: v.severity, preExisting: v.preExisting === true }]
+      : []
   );
 
   return {
     count: open.length,
+    remaining: remaining.slice(0, VIEW_MAX_ENTRIES),
+    remainingTotal: remaining.length,
     breakdown: SEVERITIES.flatMap((severity) =>
       SEVERITY_RANK[severity] <= SEVERITY_RANK[of.severity]
         ? [{ severity, count: open.filter((v) => v.severity === severity).length }]
@@ -58,7 +83,11 @@ export interface LoopCheckService {
   /** The checkout's head commit, or null when it has none to read. */
   readonly head: (path: string) => Effect.Effect<string | null>;
   /** The count, or null when this Daemon has no source for it. */
-  readonly count: (graph: Constellation, of: CountSource) => Effect.Effect<CountReading | null>;
+  readonly count: (
+    graph: Constellation,
+    of: CountSource,
+    taskId: TaskId
+  ) => Effect.Effect<CountReading | null>;
   readonly timeoutMs: number;
   /** How a restart reads this Host's processes and boot; this Host's own when absent. */
   readonly processes?: LoopProcessHost;
@@ -206,8 +235,12 @@ export const checkCommand = Effect.fnUntraced(function* <E, R>(
   );
 });
 
-export const readCount = Effect.fnUntraced(function* (graph: Constellation, of: CountSource) {
-  const counted = yield* (yield* LoopChecks).count(graph, of);
+export const readCount = Effect.fnUntraced(function* (
+  graph: Constellation,
+  of: CountSource,
+  taskId: TaskId
+) {
+  const counted = yield* (yield* LoopChecks).count(graph, of, taskId);
 
   return counted === null
     ? LoopReading.cases.Count.make({
@@ -229,6 +262,6 @@ export const readLoop = (graph: Constellation, loop: Loop, lead: LeadSession | u
       checkCommand(graph, command, lead, unhooked(lead)).pipe(
         Effect.map((check) => (check.kind === "read" ? check.reading : null))
       ),
-    Count: ({ of }): Effect.Effect<LoopReading | null> => readCount(graph, of),
+    Count: ({ of }): Effect.Effect<LoopReading | null> => readCount(graph, of, loop.taskId),
     Checks: (): Effect.Effect<LoopReading | null> => Effect.succeed(null),
   });

@@ -18,6 +18,8 @@ export interface Segment {
   readonly session?: string;
   /** Workspace ids: shown as "‹names› set" where the row's Host knows every one, else `text`. */
   readonly workspaces?: ReadonlyArray<string>;
+  /** A record's label, drawn as its chip with `text` as its words. */
+  readonly label?: "pre-existing";
 }
 
 /** A Vulnerability a well lists: id, Severity badge (none when the reply didn't say), title. */
@@ -25,6 +27,8 @@ export interface VulnerabilityLine {
   readonly id: string;
   readonly severity: Severity | null;
   readonly title: string;
+  /** The record's code was already in the checkout's baseline: a "pre-existing" chip. */
+  readonly preExisting: boolean;
   readonly note: ReadonlyArray<Segment>;
 }
 

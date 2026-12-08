@@ -84,13 +84,13 @@ const START =
   'Start a Sweep: your security pass over one part of this workspace. Call it before looking for flaws; scope names the part ("the auth routes", "apps/api"). It answers the Sweep\'s id and the Open Vulnerabilities already recorded here, so you re-check the ones in your scope instead of recording them twice. One Sweep runs per session; end it with sweep_finish. Pass importPath instead of scope to import a scanner\'s report as a finished Sweep: a SARIF 2.1.0 file (Semgrep, CodeQL, any emitter), a Codex Security findings.json, or a Codex Security scan directory (~/.codex/state/plugins/codex-security/scans/<repo>/<scan>), in this workspace, your working directory or the Codex Security scans, relative to your working directory. Results already recorded are credited, not duplicated; importing the same report again changes nothing; suppressions become dismissal proposals for the user; an imported Sweep never makes a Vulnerability Fixed.';
 
 const RECORD =
-  "Record a security flaw you found in your running Sweep (sweep_start first). Give a title, severity (critical: anyone, without signing in, takes control; high; medium; low: a hardening gap), locations, a description, the attack scenario (who does what and gets what), and proof when you have it: with proof it is Proved, without it is Reasoned. Polaris matches it against the workspace's records: a flaw already recorded answers its existing id and credits your Sweep, keeping your severity beside the others. Pass known when you know the id. To add to a recorded one, pass its id instead of a new record, with any of proof, suggestedFix, commits, or fix when you fixed it in this session: a fix never makes it Fixed, which takes a later Sweep on a different harness or model that no longer finds it. With id, proposeDismissal asks the user to dismiss it (false-positive, wont-fix, used-in-tests, mitigated) with a note saying why; only the user dismisses. { id, duplicateOf } merges it into the Vulnerability it repeats.";
+  "Record a security flaw you found in your running Sweep (sweep_start first). Give a title, severity (critical: anyone, without signing in, takes control; high; medium; low: a hardening gap), locations, a description, the attack scenario (who does what and gets what), and proof when you have it: with proof it is Proved, without it is Reasoned. Polaris matches it against this checkout's records and related paired Sweeps: a flaw already recorded answers its existing id and credits your Sweep, keeping your severity beside the others. Pass known when you know the id. To add to a recorded one, pass its id instead of a new record, with any of proof, suggestedFix, commits, or fix when you fixed it in this session: a fix never makes it Fixed, which takes a later Sweep on a different harness or model that no longer finds it. With id, proposeDismissal asks the user to dismiss it (false-positive, wont-fix, used-in-tests, mitigated) with a note saying why; only the user dismisses. { id, duplicateOf } merges it into the Vulnerability it repeats.";
 
 const FINISH =
-  "End your running Sweep. clean lists what you checked and found nothing in, notChecked what in scope you did not get to: both are kept, so the next Sweep knows where to look. noLongerFinds names earlier Open Vulnerabilities in your scope you looked for and no longer find; each becomes Fixed only when a fix was recorded before your Sweep started and by a different harness or model than yours, and the answer says which.";
+  "End your running Sweep. clean lists what you checked and found nothing in, notChecked what in scope you did not get to: both are kept, so the next Sweep knows where to look. noLongerFinds names Vulnerabilities you re-checked and no longer find, including ones already Fixed. An Open Vulnerability becomes Fixed only when a fix was recorded before your Sweep started, on a different harness or model; the answer says which.";
 
 const QUERY =
-  "Read this workspace's Vulnerabilities, ranked by severity, then Proved before Reasoned. status is open (default), fixed, dismissed or all; path keeps those with a location containing it; id opens one in full (description, attack scenario, evidence, fixes, who found it); sweep opens one Sweep's coverage. Read it before fixing a flaw, and before a Sweep to see what is known.";
+  "Read this checkout's Vulnerabilities, including earlier rounds of related paired Sweeps. Unchanged code may be labelled pre-existing. Records are ranked by severity, then Proved before Reasoned. status is open (default), fixed, dismissed or all; path keeps those with a location containing it; id opens one in full (description, attack scenario, evidence, fixes, who found it); sweep opens one Sweep's coverage. Read it before fixing a flaw, and before a Sweep to see what is known.";
 
 const DEFAULT_LIMIT = 30;
 
@@ -103,7 +103,7 @@ const failed = (error: Failure): ConstellationRejected =>
       rejection(
         "E-NOT-FOUND",
         `No ${e.what} "${e.id}" on this Host`,
-        "Call vulnerabilities to see what is recorded in this workspace."
+        "Call vulnerabilities to see what is recorded in this checkout."
       )
     ),
     Match.tag("ServiceError", () =>
@@ -239,9 +239,9 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
         const said = text([
           `Sweep ${sweep.id} started on ${sweep.scope} (${runner(sweep)}).`,
           ...(open.length === 0
-            ? ["No Open Vulnerabilities are recorded in this workspace."]
+            ? ["No Open Vulnerabilities are recorded in this checkout."]
             : [
-                `Open Vulnerabilities in this workspace (${open.length}); re-check the ones in your scope:`,
+                `Open Vulnerabilities in this checkout (${open.length}); re-check the ones in your scope:`,
                 ...listing(open, DEFAULT_LIMIT),
               ]),
           "Next: Record each flaw with vulnerability_record (known for one listed here), then call sweep_finish with what you checked and which of these you no longer find.",
@@ -360,7 +360,7 @@ const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
     ? Effect.fail(
         rejection(
           "E-UNKNOWN",
-          `${id} is not a Vulnerability of this workspace`,
+          `${id} is not a Vulnerability of this checkout`,
           "Call vulnerabilities to list the ones recorded here."
         )
       )
@@ -557,11 +557,11 @@ const overview = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
 
   const said = text([
     found.length === 0
-      ? `No ${status === "all" ? "" : `${status} `}Vulnerabilities match in this workspace.`
+      ? `No ${status === "all" ? "" : `${status} `}Vulnerabilities match in this checkout.`
       : `${found.length} ${status === "all" ? "" : `${status} `}Vulnerabilities, highest severity first:`,
     ...listing(found, input.limit ?? DEFAULT_LIMIT),
     ...(sweeps.length === 0
-      ? ["No Sweep has run in this workspace."]
+      ? ["No Sweep has run in this checkout."]
       : [`Sweeps, newest first (${book.sweeps.size}):`, ...sweeps.map(sweepLine)]),
     'Next: Open one with vulnerabilities { id: "V-1" }, or a Sweep with { sweep: "S-1" }.',
   ]);
@@ -602,7 +602,7 @@ const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
         return sweep === undefined
           ? yield* rejection(
               "E-UNKNOWN",
-              `${input.sweep} is not a Sweep of this workspace`,
+              `${input.sweep} is not a Sweep of this checkout`,
               "Call vulnerabilities to list the Sweeps that ran here."
             )
           : withView(

@@ -24,6 +24,8 @@ import {
 import { Effect } from "effect";
 import {
   foldVulnerabilityEvent,
+  originField,
+  worktreeField,
   listed,
   resolveVulnerability,
   type VulnerabilityBook,
@@ -60,14 +62,17 @@ class Decided {
 
 const newRecord = (
   d: Deciding,
-  book: VulnerabilityBook,
+  offset: number,
   sweep: Sweep,
   record: ImportedRecord
 ): Vulnerability =>
   new Vulnerability({
-    id: VulnerabilityId.make(`V-${book.vulnerabilities.size + 1}`),
+    id: VulnerabilityId.make(
+      `V-${(d.numbers?.vulnerability ?? d.book.vulnerabilities.size + 1) + offset}`
+    ),
     workspaceId: d.workspaceId,
     ...record.draft,
+    ...originField(d.preExisting?.(record.draft.locations) || undefined),
     status: "open",
     dismissal: null,
     proposedDismissal: null,
@@ -166,7 +171,13 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
   const target = listed(decided.book).find((v) => finds(v, record));
 
   if (target === undefined) {
-    const vulnerability = newRecord(d, decided.book, sweep, record);
+    const vulnerability = newRecord(
+      d,
+      decided.book.vulnerabilities.size - d.book.vulnerabilities.size,
+      sweep,
+      record
+    );
+
     decided.add(events.VulnerabilityRecorded.make({ vulnerability }));
     suppress(d, decided, sweep, vulnerability.id, record);
 
@@ -228,18 +239,20 @@ export const decideImport = (
 
   if (importedAs(d.book, report.source.digest) !== undefined) return Effect.succeed([]);
   const decided = new Decided(d.book, d.at);
-  const sweepId = SweepId.make(`S-${d.book.sweeps.size + 1}`);
+  const sweepId = SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`);
 
   decided.add(
     events.SweepStarted.make({
       sweep: new Sweep({
         id: sweepId,
         workspaceId: d.workspaceId,
+        ...worktreeField(d.worktreeId),
         sessionId: VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null,
         // A scanner is no Harness, whoever imports its report.
         harness: null,
         model: null,
         source: report.source,
+        pairing: d.paired.pairing,
         scope: report.scope,
         coverage: null,
         found: [],

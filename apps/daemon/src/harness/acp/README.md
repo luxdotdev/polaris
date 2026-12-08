@@ -17,12 +17,36 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `bridgeFiles.ts` | The private file behind each bridge or gateway entry, and the entry itself (`polaris mcp-bridge <file>`, `polaris mcp-gateway <file>`). The relay is `../../cli/mcpBridge.ts`, the gateway `../../cli/mcpGateway/`. |
 | `mcpServers.ts` | A session's `mcpServers`: one entry per server, or one gateway entry for a Harness with `toolGateway`. |
 | `prompt.ts` | A Turn's prompt as content blocks: text, images inline when the agent takes them, other attachments as links. |
+| `fxPromptRetry.ts`, `fxProviderJournal.ts` | Recover an fx `ModelError` only when this prompt appended a bare `provider_error` model call. |
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
+| `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
+
+When fx reports `ModelError` after a bare provider error, the Daemon reads only the bounded,
+read-only journal tail appended by that prompt. It continues the same ACP session after 15 s and
+then 60 s, with the original request for reference, and records each retry on the same Turn. An
+Interrupt or Stop cancels the backoff; a declined permission prevents further retries. A Worker
+retry also requires its original Attempt and MCP binding to remain live. Review Stop or binding
+revocation cancels the wait without sending a new prompt.
+
+fx sends a background command's original command and exit code on the final `shell interact`
+update. The launch does not identify the shell process on ACP, and each update exposes only a
+slice of the output. The final update's `command_result.output_file` identifies the run's full
+replay in the active fx session's blob directory. The Daemon reads that bounded, content-addressed
+file, checks its frame lengths and byte counts, and records the combined output on the completion
+item. A missing, truncated, malformed, or larger-than-1-MiB replay makes the run unverifiable;
+lookup by command will not fall back to an older run. Launch and unfinished waits do not count
+as completions. See ADR 0011 for the replay's path and content checks. fx's ACP history replay
+omits `command_result`, so the Daemon cannot backfill earlier items.
+
+`fx-interleaved-receipts.json` contains redacted live frames and the original replay blobs for two
+interleaved processes, each with launch, wait and completion output. `fx-command-receipts.jsonl`
+includes another live capture; the C, S1R-1 and A46 cases reconstruct the ACP envelope and
+portable excerpts from their original output recorded in `~/.fx/sessions`.
 
 ## Process model
 

@@ -9,6 +9,7 @@ import { type ReactNode, useMemo } from "react";
 import { locationLabel, rowStatus, runnerLabel } from "../model/copy.ts";
 import { type Facets, hiddenByStatus } from "../model/facets.ts";
 import { Age, Kicker } from "./bits.tsx";
+import { PreExistingLabel } from "./PreExistingLabel.tsx";
 import { VirtualRows } from "./VirtualRows.tsx";
 
 const Row = ({
@@ -42,7 +43,10 @@ const Row = ({
         <SeverityBadge severity={v.severity} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-body text-text-strong truncate">{v.title}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="text-body text-text-strong truncate">{v.title}</span>
+          {v.preExisting === true ? <PreExistingLabel /> : null}
+        </span>
         <span className="text-caption text-text-subtle flex min-w-0 items-center gap-1.5">
           {first === undefined ? null : (
             <span className="text-code-inline min-w-0 shrink truncate font-mono">

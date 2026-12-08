@@ -144,10 +144,11 @@ const attemptLines = (
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
   host?: HostSlots
 ): ReadonlyArray<string> => {
+  const retries = host?.providerRetries?.get(attempt.id);
   const lines: Array<string> = [];
 
   lines.push(
-    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${attempt.branch}${projection.stale ? " · host offline" : ""}`
+    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${attempt.branch}${projection.stale ? " · host offline" : ""}${retries === undefined ? "" : ` · retried ${retries}× after provider error`}`
   );
 
   lines.push(...reviewLines(record, attempt, sessions?.get(attempt.sessionId), host));
