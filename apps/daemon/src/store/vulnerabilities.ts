@@ -82,11 +82,18 @@ export const byFingerprint = (
 
 type VulnerabilityPatch = Partial<typeof Vulnerability.Type>;
 
-const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
+export const originField = (preExisting: Vulnerability["preExisting"]) =>
+  preExisting === undefined ? {} : { preExisting };
+
+export const worktreeField = (worktreeId: Sweep["worktreeId"]) =>
+  worktreeId === undefined ? {} : { worktreeId };
+
+export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
   new Vulnerability({
     id: v.id,
     workspaceId: v.workspaceId,
     title: v.title,
+    ...originField(v.preExisting),
     severity: v.severity,
     locations: v.locations,
     description: v.description,
@@ -109,11 +116,12 @@ const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulner
     ...patch,
   });
 
-const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
+export const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
   new Sweep({
     id: sweep.id,
     workspaceId: sweep.workspaceId,
     sessionId: sweep.sessionId,
+    ...worktreeField(sweep.worktreeId),
     harness: sweep.harness,
     model: sweep.model,
     source: sweep.source,
@@ -299,6 +307,7 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
 
   const joined = patchVulnerability(into, {
     credits,
+    ...originField(into.preExisting === true ? from.preExisting === true : into.preExisting),
     severity: severityOf(credits, into.severity),
     locations: joinLocations(into.locations, from.locations),
     evidence: joinEvidence(into.evidence, from.evidence),

@@ -19,6 +19,7 @@ import {
   TurnId,
   VulnerabilityId,
   WorkspaceId,
+  WorktreeId,
 } from "./ids.ts";
 import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
@@ -271,6 +272,8 @@ export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
   taskId: TaskId,
   /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
   worker: TaskId,
+  /** Absent for standalone reviews and Sweeps logged before Rounds were stamped. */
+  round: Schema.optionalKey(Schema.Int),
   /** The Harness and Model the review Task named for this pair. */
   harness: HarnessKind,
   model: ModelId,
@@ -287,6 +290,8 @@ export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
 export class Sweep extends Schema.Class<Sweep>("Sweep")({
   id: SweepId,
   workspaceId: WorkspaceId,
+  /** Absent for the Workspace directory (including legacy Sweeps). */
+  worktreeId: Schema.optionalKey(WorktreeId),
   /** The agent session that swept or imported; null for the user's import. */
   sessionId: Schema.NullOr(SessionId),
   /**
@@ -562,7 +567,7 @@ const Errors = Schema.Union([NotFound, Unsupported]);
 
 const ChangeErrors = Schema.Union([VulnerabilityRefused, NotFound, Unsupported]);
 
-const InWorkspace = { workspaceId: WorkspaceId };
+const InWorkspace = { workspaceId: WorkspaceId, worktreeId: Schema.optionalKey(WorktreeId) };
 
 /** `commandId` makes a retried change apply once. */
 const Change = { commandId: CommandId, ...InWorkspace };

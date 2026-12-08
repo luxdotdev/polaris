@@ -11,7 +11,7 @@ import type {
   TaskId,
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { childTasks } from "../parents.ts";
+import { ancestors, childTasks } from "../parents.ts";
 import { accepted } from "../projections.ts";
 import { pairedOf, pairOf } from "./declare.ts";
 import { pairWorkers } from "./dispatch.ts";
@@ -25,6 +25,7 @@ export interface PairedSide {
   readonly review: TaskId;
   /** The caller's own worker Tasks under it. */
   readonly own: ReadonlySet<TaskId>;
+  readonly round: number | null;
   /** Every other pair's worker Task, canceled ones included. */
   readonly siblings: ReadonlySet<TaskId>;
 }
@@ -33,7 +34,7 @@ export interface PairingVisibility {
   /** The running review Tasks the caller is a pair of; none when it sees everything. */
   readonly sides: ReadonlyArray<PairedSide>;
   /** The running review Task whose other pairs made this Sweep; null when the caller may see it. */
-  readonly hidingSweep: (sweep: Pick<Sweep, "pairing">) => TaskId | null;
+  readonly hidingSweep: (sweep: Sweep) => TaskId | null;
   /** Another pair's worker Task of a review Task the caller is a pair of. */
   readonly hidesTask: (constellationId: ConstellationId, taskId: TaskId) => boolean;
   /** A review Task the caller is a pair of: what its pairs agree on is not the caller's to read. */
@@ -97,6 +98,8 @@ const sidesIn = (record: ConstellationRecord, session: SessionId): ReadonlyArray
     constellationId: graph.id,
     review,
     own: mine,
+    round:
+      graph.loops.find((loop) => ancestors(graph.tasks, review).has(loop.taskId))?.round ?? null,
     siblings: new Set(
       childTasks(graph.tasks, review).flatMap((child) =>
         pairOf(child) !== null && !mine.has(child.id) ? [child.id] : []
@@ -140,12 +143,18 @@ export const pairingVisibility = (
 
   return {
     sides,
-    hidingSweep: ({ pairing }) => {
+    hidingSweep: (sweep) => {
+      const { pairing } = sweep;
+
       if (pairing == null) return null;
 
       const side = sideOf(pairing.constellationId, pairing.taskId);
 
-      return side === undefined || side.own.has(pairing.worker) ? null : side.review;
+      return side === undefined ||
+        side.own.has(pairing.worker) ||
+        previousRound(records.get(side.constellationId), sweep, side.round)
+        ? null
+        : side.review;
     },
     hidesTask: (constellationId, taskId) =>
       sides.some((side) => side.constellationId === constellationId && side.siblings.has(taskId)),
@@ -155,6 +164,27 @@ export const pairingVisibility = (
       sides.some((side) => side.constellationId === graph.id) ||
       (counted && workspaces.has(graph.workspaceId)),
   };
+};
+
+const previousRound = (
+  record: ConstellationRecord | undefined,
+  sweep: Sweep,
+  round: number | null
+) => {
+  if (round === null || sweep.pairing == null) return false;
+  const { worker } = sweep.pairing;
+
+  const recorded =
+    sweep.pairing.round ??
+    record?.graph.attempts.findLast(
+      (attempt) =>
+        attempt.taskId === worker &&
+        attempt.sessionId === sweep.sessionId &&
+        attempt.startedAt <= sweep.startedAt &&
+        (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
+    )?.round;
+
+  return recorded != null && recorded < round;
 };
 
 /** A refusal's two lines, in whichever error the surface answers with. */
@@ -191,7 +221,7 @@ export interface PairedSweeps {
   readonly pairing: SweepPairing | null;
   readonly visibility: PairingVisibility;
   /** A Sweep that is one side of a review Task still running. */
-  readonly running: (sweep: Pick<Sweep, "pairing">) => boolean;
+  readonly running: (sweep: Sweep) => boolean;
 }
 
 /** No Constellation: nothing is paired, nothing is hidden. */
@@ -207,6 +237,15 @@ export const pairedSweeps = (
 ): PairedSweeps => ({
   pairing: caller === null ? null : sweepPairingOf(records, caller),
   visibility: pairingVisibility(records, caller),
-  running: ({ pairing }) =>
-    pairing != null && reviewRunning(records.get(pairing.constellationId), pairing.taskId),
+  running: (sweep) =>
+    sweep.pairing != null && sweepReviewRunning(records.get(sweep.pairing.constellationId), sweep),
 });
+
+const sweepReviewRunning = (record: ConstellationRecord | undefined, sweep: Sweep) => {
+  if (sweep.pairing == null || record === undefined || !reviewRunning(record, sweep.pairing.taskId))
+    return false;
+  const lineage = ancestors(record.graph.tasks, sweep.pairing.taskId);
+  const round = record.graph.loops.find((loop) => lineage.has(loop.taskId))?.round ?? null;
+
+  return !previousRound(record, sweep, round);
+};

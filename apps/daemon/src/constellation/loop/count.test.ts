@@ -9,26 +9,31 @@ import {
   SessionId,
   Workspace,
   WorkspaceId,
+  WorktreeId,
 } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { patchVulnerability } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { draft, USER, v } from "../../vulnerabilities/decider.testing.ts";
 import { fingerprintsOf } from "../../vulnerabilities/fingerprint.ts";
-import { as, fix, start } from "../../vulnerabilities/service.testing.ts";
+import { as, fix, fixtureSession, start } from "../../vulnerabilities/service.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { session, wait } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { loopChecksLayer } from "./host.ts";
 import { firstRound, L } from "./loop.testing.ts";
+import { loopStatusLines } from "./format.ts";
 import { loopOf } from "./model.ts";
 import { LoopRunner, loopRunnerLayer } from "./runner.ts";
 
 const AWAY = WorkspaceId.make("ws-away");
 
 const OUTSIDER = SessionId.make("outsider");
+
+const OTHER_TREE = SessionId.make("other-worktree");
 
 const AT = "2026-12-04T10:00:00.000Z";
 
@@ -89,6 +94,12 @@ const seed = Effect.gen(function* () {
         DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(AWAY) }),
         DomainEvent.cases.SessionCreated.make({ session: session(LEAD) }),
         DomainEvent.cases.SessionCreated.make({ session: outsider }),
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(OTHER_TREE, WS, "codex", null, {
+            cwd: `/code/${WS}.worktrees/other`,
+            worktreeId: WorktreeId.make("other"),
+          }),
+        }),
         ...firstRound(noHigh).events,
       ]),
   });
@@ -125,13 +136,14 @@ const checked = Effect.gen(function* () {
   return yield* loop;
 });
 
-test("a count Loop reads its Workspace's open Vulnerabilities at or above the Severity", async () => {
+test("a count Loop reads its checkout’s open Vulnerabilities at or above the Severity", async () => {
   const after = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* seed;
         yield* start(LEAD);
         yield* start(OUTSIDER);
+        yield* start(OTHER_TREE);
         yield* record(LEAD, "injection", "critical");
         yield* record(LEAD, "traversal", "high");
         yield* record(LEAD, "verbose-errors", "medium");
@@ -139,6 +151,7 @@ test("a count Loop reads its Workspace's open Vulnerabilities at or above the Se
         yield* fix(LEAD, v(2));
         // Another Workspace's Vulnerability is not this Loop's to count.
         yield* record(OUTSIDER, "elsewhere", "critical");
+        yield* record(OTHER_TREE, "unrelated checkout", "critical");
 
         return yield* checked;
       }).pipe(Effect.provide(world))
@@ -159,7 +172,7 @@ test("a count Loop reads its Workspace's open Vulnerabilities at or above the Se
   expect(after).toMatchObject({ status: "running", round: 2 });
 });
 
-test("a count Loop exits once no open Vulnerability at or above the Severity is left", async () => {
+test("a count Loop exits and reports pre-existing Vulnerabilities alongside open Lows", async () => {
   const after = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -179,6 +192,28 @@ test("a count Loop exits once no open Vulnerability at or above the Severity is 
           }),
         });
 
+        const store = yield* EventStore;
+
+        yield* store.commit({
+          commandId: null,
+          decide: (model) => {
+            const first = model.vulnerabilities?.get(WS)?.vulnerabilities.get(v(1));
+
+            if (first === undefined) return Effect.die("Missing seeded Vulnerability");
+
+            return Effect.succeed([
+              DomainEvent.cases.VulnerabilityRecorded.make({
+                vulnerability: patchVulnerability(first, {
+                  id: v(3),
+                  preExisting: true,
+                  status: "open",
+                  dismissal: null,
+                }),
+              }),
+            ]);
+          },
+        });
+
         return yield* checked;
       }).pipe(Effect.provide(world))
     )
@@ -186,6 +221,9 @@ test("a count Loop exits once no open Vulnerability at or above the Severity is 
 
   expect(after.rounds[0]).toMatchObject({ reading: { count: 0 }, met: true });
   expect(after.status).toBe("exited");
+  expect(loopStatusLines(after).join("\n")).toContain(
+    "Still open: V-2 (Low), V-3 (High, pre-existing)."
+  );
 });
 
 test("a Workspace with no Vulnerability recorded counts none, and the Loop exits", async () => {

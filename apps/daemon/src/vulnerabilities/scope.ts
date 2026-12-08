@@ -1,0 +1,138 @@
+/** Checkout books and the shared history of a paired review or Loop (ADR 0129). */
+import type {
+  Constellation,
+  SessionId,
+  Sweep,
+  TaskId,
+  WorkspaceId,
+  WorktreeId,
+} from "@polaris/protocol";
+import { enclosingLoop, descendants } from "../constellation/loop/model.ts";
+import { activeAttempt } from "../constellation/projections.ts";
+import { pairOf } from "../constellation/sweeps/declare.ts";
+import { worktreeIdFor } from "../engine/decider.ts";
+import type { ReadModel } from "../store/model.ts";
+import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
+
+const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
+  if (sweep.pairing != null)
+    return sweep.pairing.constellationId === graph.id && tasks.has(sweep.pairing.worker);
+
+  return graph.attempts.some(
+    (attempt) =>
+      tasks.has(attempt.taskId) &&
+      attempt.sessionId === sweep.sessionId &&
+      attempt.startedAt <= sweep.startedAt &&
+      (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
+  );
+};
+
+export const inLoop = (graph: Constellation, loop: TaskId) =>
+  belongsTo(graph, new Set(descendants(graph.tasks, loop).map((task) => task.id)));
+
+export const workerContext = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
+  for (const { graph } of model.constellations.values()) {
+    if (graph.workspaceId !== workspaceId) continue;
+    const attempt = graph.attempts.find((a) => a.sessionId === sessionId && activeAttempt(a));
+
+    if (attempt !== undefined) return { graph, attempt };
+  }
+
+  return undefined;
+};
+
+export const relatedSweeps = (context: ReturnType<typeof workerContext>) => {
+  if (context === undefined) return undefined;
+  const { graph, attempt } = context;
+  const loop = enclosingLoop(graph.tasks, attempt.taskId);
+
+  if (loop !== undefined) return inLoop(graph, loop.id);
+  const pair = pairOf(graph.tasks.find((task) => task.id === attempt.taskId));
+
+  if (pair === null) return undefined;
+
+  return (sweep: Sweep) =>
+    sweep.pairing?.constellationId === graph.id && sweep.pairing.taskId === pair.of;
+};
+
+/** The Workspace directory has no Worktree id in the Vulnerability book. */
+export const sessionWorktree = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId
+) => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session?.workspaceId !== workspaceId) return undefined;
+  const workspace = model.workspaces.get(workspaceId);
+
+  if (session.cwd === workspace?.path) return undefined;
+
+  const worker = workerContext(model, workspaceId, sessionId);
+
+  return (
+    session.worktreeId ??
+    (worker === undefined ? undefined : worktreeIdFor(worker.attempt.worktree))
+  );
+};
+
+/** The lead branch can live in its own Worktree, not the Lead's session directory. */
+export const leadWorktree = (model: ReadModel, graph: Constellation) => {
+  const { workspaceId, leadSessionId, leadBranch, leadCheckout } = graph;
+
+  const holder =
+    leadBranch === undefined
+      ? undefined
+      : [...model.worktrees.values()].find(
+          (worktree) => worktree.workspaceId === workspaceId && worktree.branch === leadBranch
+        );
+
+  const path = holder?.path ?? leadCheckout;
+
+  if (path === undefined) return sessionWorktree(model, workspaceId, leadSessionId);
+
+  if (path === model.workspaces.get(workspaceId)?.path) return undefined;
+
+  return holder?.id ?? worktreeIdFor(path);
+};
+
+const selectSweeps = (
+  book: VulnerabilityBook,
+  include: (sweep: Sweep) => boolean,
+  root: boolean
+) => {
+  const sweeps = new Map([...book.sweeps].filter(([, sweep]) => include(sweep)));
+
+  const vulnerabilities = new Map(
+    [...book.vulnerabilities].filter(
+      ([, v]) =>
+        (v.credits.length === 0 && root) || v.credits.some((credit) => sweeps.has(credit.sweepId))
+    )
+  );
+
+  return { sweeps, vulnerabilities };
+};
+
+/** Keep global V-/S- ids, but never match or mutate records outside this checkout and its review. */
+export const checkoutBook = (
+  book: VulnerabilityBook,
+  worktreeId: WorktreeId | undefined,
+  related?: (sweep: Sweep) => boolean
+): VulnerabilityBook =>
+  selectSweeps(
+    book,
+    (sweep) => sweep.worktreeId === worktreeId || related?.(sweep) === true,
+    worktreeId === undefined
+  );
+
+/** Other paired reviews do not count, including legacy Sweeps filed under the Workspace root. */
+export const loopBook = (
+  book: VulnerabilityBook,
+  worktreeId: WorktreeId | undefined,
+  related: (sweep: Sweep) => boolean
+) =>
+  selectSweeps(
+    book,
+    (sweep) => related(sweep) || (sweep.pairing == null && sweep.worktreeId === worktreeId),
+    worktreeId === undefined
+  );

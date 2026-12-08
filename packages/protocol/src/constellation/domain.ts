@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import { HarnessKind } from "../harnesses.ts";
-import { HostId, SessionId, Timestamp, TurnId, WorkspaceId } from "../ids.ts";
+import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
   ModelId,
   optionalArray,
@@ -176,6 +176,11 @@ export const LoopReading = Schema.TaggedUnion({
   Count: {
     count: Schema.NullOr(Revision),
     breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
+    /** Open Lows and open pre-existing records, for the exit report. */
+    remaining: optionalArray(
+      Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
+    ),
+    remainingTotal: Schema.optionalKey(Revision),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */

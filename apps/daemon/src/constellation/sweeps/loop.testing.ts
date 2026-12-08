@@ -44,7 +44,7 @@ const tasks = [
  * Loop L over the review Task SR. Round 1: both pairs accepted, SR-2's Claim with a failed
  * check, so L read it and began Round 2, where ONE works SR-1 again and TWO SR-2.
  */
-export const loopedReview = () => {
+export const loopedReview = (through = 2) => {
   const events: Array<DomainEvent> = [];
   let record: ConstellationRecord | undefined;
 
@@ -64,8 +64,8 @@ export const loopedReview = () => {
       ctx({ attempts: [one, two] })
     );
 
-  const one = draft(SR1, "w1", ONE);
-  const two = draft(SR2, "w2", TWO);
+  let one = draft(SR1, "w1", ONE);
+  let two = draft(SR2, "w2", TWO);
 
   step(
     C.Plan.make({
@@ -79,20 +79,21 @@ export const loopedReview = () => {
       operations: tasks.map((task) => PlanOperation.cases.Add.make({ task })),
     })
   );
-  dispatch(one, two);
+  let current = dispatch(one, two);
+  const firstDispatch = events.length;
 
-  for (const attempt of [one, two]) {
-    const failed = CheckReceipt.cases.Reported.make({ label: FAILED, text: FAILED, exitCode: 1 });
-    const claimed = step(...claimOf(attempt, attempt === two ? [failed] : []));
+  for (let round = 2; round <= through; round++) {
+    for (const attempt of [one, two]) {
+      const failed = CheckReceipt.cases.Reported.make({ label: FAILED, text: FAILED, exitCode: 1 });
+      const claimed = step(...claimOf(attempt, attempt === two ? [failed] : []));
 
-    step(...acceptOf(attempt, claimed.graph.attempts.find((a) => a.id === attempt.id)!.revision));
+      step(...acceptOf(attempt, claimed.graph.attempts.find((a) => a.id === attempt.id)!.revision));
+    }
+
+    one = draft(SR1, `w${round * 2 - 1}`, ONE, AttemptCause.cases.Followup.make({ ref: one.id }));
+    two = draft(SR2, `w${round * 2}`, TWO, AttemptCause.cases.Followup.make({ ref: two.id }));
+    current = dispatch(one, two);
   }
 
-  return {
-    record: dispatch(
-      draft(SR1, "w3", ONE, AttemptCause.cases.Followup.make({ ref: one.id })),
-      draft(SR2, "w4", TWO, AttemptCause.cases.Followup.make({ ref: two.id }))
-    ),
-    events,
-  };
+  return { record: current, events, firstDispatch };
 };

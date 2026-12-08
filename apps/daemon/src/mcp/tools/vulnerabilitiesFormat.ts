@@ -38,7 +38,10 @@ export const where = (location: VulnerabilityLocation) =>
     Route: ({ service, route }) => (route === null ? service : `${service} ${route}`),
   });
 
-type Shown = Pick<Vulnerability, "id" | "severity" | "evidence" | "status" | "locations" | "title">;
+type Shown = Pick<
+  Vulnerability,
+  "id" | "severity" | "evidence" | "status" | "locations" | "title" | "preExisting"
+>;
 
 const evidenceName = (v: Pick<Vulnerability, "evidence">) =>
   Predicate.isTagged(v.evidence, "Proved") ? "Proved" : "Reasoned";
@@ -50,6 +53,7 @@ export const oneLine = (v: Shown) =>
     capital(v.severity),
     evidenceName(v),
     capital(v.status),
+    ...(v.preExisting === true ? ["pre-existing"] : []),
     v.locations[0] === undefined ? "no location" : where(v.locations[0]),
     v.title,
   ].join(" · ");

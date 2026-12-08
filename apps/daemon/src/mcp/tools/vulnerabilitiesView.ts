@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { McpToolResult } from "./shared.ts";
-import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import { originField, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
 import { link, runner, stillOpen, where } from "./vulnerabilitiesFormat.ts";
 
 /** Text cut to the view's bound, ending "…" when cut. */
@@ -55,6 +55,7 @@ export const rowView = (v: Vulnerability) => ({
   severity: v.severity,
   evidence: Predicate.isTagged(v.evidence, "Proved") ? ("proved" as const) : ("reasoned" as const),
   status: v.status,
+  ...originField(v.preExisting),
   where: v.locations[0] === undefined ? null : clipped(where(v.locations[0])),
 });
 

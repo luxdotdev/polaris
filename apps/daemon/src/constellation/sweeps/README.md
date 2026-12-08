@@ -2,6 +2,8 @@
 
 One Constellation review Task, several workers sweeping independently, each on its own Harness and Model, none seeing another's work until all are accepted, so what they found can be compared (ENG-1088, ENG-1102, ADR 0123; CONTEXT.md: Sweep, paired Sweeps). `index.ts` is the interface.
 
+A Loop's later Rounds can read and confirm earlier Rounds' Vulnerabilities without seeing a sibling's current work (ADR 0129).
+
 ## What happens
 
 - **Plan** (`declare.ts`). A Task declared with `sweep: Paired { scope, pairs }` is the review Task. In the same commit the decider declares one worker Task per pair under it, `<id>-1`, `<id>-2`, …: `sweep: Pair { of, scope, harness, model, effort }`, the pair as `suggested`, the review Task's area, criteria and group, and a brief that names the scope, the Sweep tools, working alone, staying out of the other pairs' worktrees, branches and refs, publishing nothing until the review settles, claiming with no commits, and then the review Task's own brief. A pair may name its own `scope` to partition the work. Only the Daemon declares a `Pair` Task.

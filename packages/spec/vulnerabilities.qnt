@@ -55,6 +55,22 @@ module vulnerabilities_model {
   pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, SCANNER)
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
+  /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
+  type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
+                        open: bool, severity: int, preExisting: bool }
+
+  pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int): bool = {
+    val paired = review > 0 and r.review == review
+    val hidden = paired and r.side != side and r.round >= round
+    and { r.checkout == checkout or paired, not(hidden) }
+  }
+
+  pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
+    r.open and r.severity >= threshold and not(r.preExisting)
+
+  pure def reportedAtExit(r: ScopedRecord): bool =
+    r.open and (r.severity == 1 or r.preExisting)
+
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
 
@@ -395,6 +411,25 @@ module vulnerabilities {
     .then(publish(fixedBy(OPUS)))
     .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
+
+  pure val previous = { id: 1, checkout: 1, review: 1, side: 1, round: 1,
+                        open: true, severity: 2, preExisting: true }
+
+  run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
+    visibleIn(previous, 2, 1, 2, 2),
+    visibleIn(previous, 2, 1, 2, 3),
+    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2)),
+    not(visibleIn({ ...previous, round: 3 }, 2, 1, 2, 3)),
+    not(visibleIn(previous, 2, 2, 2, 2)),
+  })
+
+  run openedBeforeTheChangeReportedButNotCountedTest = init.expect(and {
+    not(blocksLoop(previous, 2)),
+    reportedAtExit(previous),
+    blocksLoop({ ...previous, preExisting: false }, 2),
+    reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
+    not(reportedAtExit({ ...previous, open: false })),
+  })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded
     .then(publish(fixedBy(OPUS))).expect(status(1) == "open")

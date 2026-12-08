@@ -2,6 +2,9 @@
 
 A Workspace's Vulnerabilities and Sweeps on this Host (ADR 0123, ENG-1085; CONTEXT.md: Vulnerability, Open/Fixed/Dismissed, Proved, Reasoned, Sweep). The wire types and the `checkFix` rule are in `packages/protocol/src/vulnerabilities.ts`; the status rules are modelled in `packages/spec/vulnerabilities.qnt`.
 
+Checkout scope, the pre-existing label and cross-Round visibility supersede the Workspace-wide
+view described in ADR 0123. See [ADR 0129](../../../../docs/adr/0129-vulnerabilities-are-scoped-per-worktree.md).
+
 ## Layout
 
 - `commands.ts`: what the decider is asked (`VulnerabilityCommand`) and by whom (`VulnerabilityCaller`: `User`, `Agent` with its Harness and Model, `Daemon`). The entry point names the caller; it is never input.

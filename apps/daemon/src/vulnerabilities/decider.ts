@@ -20,11 +20,14 @@ import {
   VulnerabilityLink,
   VulnerabilityRefused,
   type WorkspaceId,
+  type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { hidesVulnerability, type PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
+  originField,
+  worktreeField,
   resolveVulnerability,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
@@ -36,6 +39,9 @@ import { overBudget } from "./listSize.ts";
 export interface Deciding {
   readonly book: VulnerabilityBook;
   readonly workspaceId: WorkspaceId;
+  readonly worktreeId?: WorktreeId | undefined;
+  readonly numbers?: { readonly sweep: number; readonly vulnerability: number };
+  readonly preExisting?: ((locations: Vulnerability["locations"]) => boolean) | undefined;
   readonly caller: VulnerabilityCaller;
   readonly at: string;
   /** The caller's place in paired Sweeps, from the graphs the same lock holds (ENG-1102). */
@@ -86,7 +92,10 @@ export const runningSweep = (book: VulnerabilityBook, sessionId: Agent["sessionI
 const samePair = (a: SweepPairing | null | undefined, b: SweepPairing | null) =>
   a == null || b === null
     ? (a ?? null) === b
-    : a.constellationId === b.constellationId && a.taskId === b.taskId && a.worker === b.worker;
+    : a.constellationId === b.constellationId &&
+      a.taskId === b.taskId &&
+      a.worker === b.worker &&
+      a.round === b.round;
 
 /** The session's running Sweep, unless it was started for a pair the session no longer works. */
 const sweepOf = (d: Deciding, agent: Agent) => {
@@ -113,7 +122,7 @@ const sweepOf = (d: Deciding, agent: Agent) => {
 const unknown = (id: VulnerabilityId) =>
   refuse(
     "E-UNKNOWN",
-    `${id} is not a Vulnerability of this workspace`,
+    `${id} is not visible in this checkout`,
     "Call vulnerabilities to list the ones recorded here."
   );
 
@@ -203,8 +212,9 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       );
 
     const sweep = new Sweep({
-      id: SweepId.make(`S-${d.book.sweeps.size + 1}`),
+      id: SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`),
       workspaceId: d.workspaceId,
+      ...worktreeField(d.worktreeId),
       sessionId: agent.sessionId,
       harness: agent.harness,
       model: agent.model,
@@ -291,9 +301,10 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       ];
 
     const vulnerability = new Vulnerability({
-      id: VulnerabilityId.make(`V-${d.book.vulnerabilities.size + 1}`),
+      id: VulnerabilityId.make(`V-${d.numbers?.vulnerability ?? d.book.vulnerabilities.size + 1}`),
       workspaceId: d.workspaceId,
       title: draft.title,
+      ...originField(d.preExisting?.(draft.locations) || undefined),
       severity: draft.severity,
       locations: draft.locations,
       description: draft.description,
@@ -362,7 +373,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
                   model: agent.model,
                   commit: command.fix.commit,
                   note: command.fix.note,
-                  afterSweep: d.book.sweeps.size,
+                  afterSweep: d.numbers === undefined ? d.book.sweeps.size : d.numbers.sweep - 1,
                   at: d.at,
                 }),
         })

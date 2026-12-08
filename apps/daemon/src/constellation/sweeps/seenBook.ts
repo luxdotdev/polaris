@@ -2,15 +2,20 @@
 import {
   highestSeverity,
   type SessionId,
-  Sweep,
+  type Sweep,
   type SweepId,
   type TaskId,
-  Vulnerability,
+  type Vulnerability,
   VulnerabilityEvidence,
   type VulnerabilityId,
   VulnerabilityLink,
 } from "@polaris/protocol";
-import { resolveVulnerability, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import {
+  patchSweep,
+  patchVulnerability,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../../store/vulnerabilities.ts";
 import type { PairingVisibility } from "./visibility.ts";
 
 /** The sibling pairs' Sweeps in the book, each with the review Task that hides it. */
@@ -90,55 +95,35 @@ const seenVulnerability = (
   // A sibling's Sweep no longer finding it is that pair's result: the caller re-checks it as Open.
   const fixedBySibling = v.fixedBy !== null && hidden.has(v.fixedBy);
 
-  return new Vulnerability({
-    id: v.id,
-    workspaceId: v.workspaceId,
+  return patchVulnerability(v, {
     title: text.title,
     severity: highestSeverity(credits) ?? v.severity,
-    locations: v.locations,
     description: text.description,
     attackScenario: text.attackScenario,
     suggestedFix: text.suggestedFix,
     evidence: text.evidence,
     cwe: text.cwe,
     status: fixedBySibling ? "open" : v.status,
-    dismissal: v.dismissal,
     proposedDismissal:
       v.proposedDismissal !== null && siblings.has(v.proposedDismissal.sessionId)
         ? null
         : v.proposedDismissal,
-    fingerprints: v.fingerprints,
     credits,
     fixes: v.fixes.filter((fix) => !siblings.has(fix.sessionId)),
     fixedBy: fixedBySibling ? null : v.fixedBy,
     links: v.links.filter(
       (link) => !VulnerabilityLink.guards.Session(link) || !siblings.has(link.sessionId)
     ),
-    mergedInto: v.mergedInto,
-    merged: v.merged,
-    recordedAt: v.recordedAt,
-    updatedAt: v.updatedAt,
   });
 };
 
 const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => {
   const kept = (ids: ReadonlyArray<VulnerabilityId>) => ids.filter((id) => shown.has(id));
 
-  return new Sweep({
-    id: sweep.id,
-    workspaceId: sweep.workspaceId,
-    sessionId: sweep.sessionId,
-    harness: sweep.harness,
-    model: sweep.model,
-    source: sweep.source,
-    scope: sweep.scope,
-    coverage: sweep.coverage,
+  return patchSweep(sweep, {
     found: kept(sweep.found),
     noLongerFound: kept(sweep.noLongerFound),
     fixed: kept(sweep.fixed),
-    startedAt: sweep.startedAt,
-    endedAt: sweep.endedAt,
-    pairing: sweep.pairing,
   });
 };
 
