@@ -67,6 +67,7 @@ export class ReplayGroup {
   lead: string | null = null;
   navigator: string | null = null;
   navigatorTurn: string | null = null;
+  lastWatch: { readonly id: number; readonly sessionId: string } | null = null;
   finalWatch: { readonly id: string; readonly sessionId: string } | null = null;
   isGraph = false;
   started = false;
@@ -182,6 +183,8 @@ export const mapWatchTurn = (
   const key = `{ id: ${g.turns.id(turn.id)}, navigator: ${g.sessions.id(turn.sessionId)}, final: ${final}, turns: ${watchTurns(g, trigger.leadTurnIds)}, since: ${trigger.sinceRevision}, prompt: ${g.watchPrompts.id(turn.prompt)} }`;
 
   if (started) {
+    g.lastWatch = { id: g.turns.id(turn.id), sessionId: turn.sessionId };
+
     if (final) g.finalWatch = { id: turn.id, sessionId: turn.sessionId };
 
     const clean =

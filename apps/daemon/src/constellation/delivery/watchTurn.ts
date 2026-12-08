@@ -18,6 +18,7 @@ import { ConstellationOwner } from "../runtime.ts";
 import { statusSince } from "../status.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
+import { launchWatch } from "./watchRecovery.ts";
 import { newTurn, startedTurn } from "./turns.ts";
 import { watchPending, watchPrompt, watchRoute, watchWindow } from "./watch.ts";
 import {
@@ -143,7 +144,6 @@ interface RecoveryReceiptField {
 
 const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot: WatchSnapshot) {
   const store = yield* EventStore;
-  const effects = yield* ConstellationSessionEffects;
   const { record, pending, matches, since, final, canSteer, recovery, now, said } = snapshot;
   const id = record.graph.id;
   const { turnIds: leadTurnIds } = pending;
@@ -210,9 +210,7 @@ const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot
   });
 
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return null;
-  const turn = startedTurn(result.envelopes.map((e) => e.event));
-
-  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
+  yield* launchWatch(result, false);
 
   return {
     revision: record.graph.revision + 1,

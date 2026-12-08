@@ -104,7 +104,10 @@ from one coalesced wake when it returns.
   a restart marker. This prefers an identifiable duplicate of a decision or message to losing it.
   The same-process Lead handover race cannot duplicate either kind of delivery.
 - `TurnStarted` and `NavigatorWatched` commit together, before the Harness launches. Every
-  eligible Watch interrupted by a Daemon restart or upgrade continues automatically with the
-  same Turn ID and a stable restart marker around its original prompt. Another cut before
-  launch leaves the same Turn recoverable again; no new watch receipt is needed. An explicit
-  Stop, pending approval or forced Harness restart does not trigger automatic continuation.
+  eligible Watch interrupted by a Daemon restart or upgrade stays queued as an interrupted Turn.
+  Startup subscribes to delivery events but never waits for a Harness to open: opening it needs
+  the same Constellation services that startup is building. After the Daemon is listening, the
+  normal delivery pass rechecks the queued Turn ID, commits Continue and launches that same Turn
+  with a stable restart marker around its original prompt. A cut on either side of Continue
+  leaves the same Turn recoverable; no new watch receipt is needed. An explicit Stop, pending
+  approval or forced Harness restart does not trigger automatic continuation.

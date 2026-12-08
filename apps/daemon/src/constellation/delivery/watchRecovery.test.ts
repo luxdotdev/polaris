@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { CommandId, DomainEvent, MessageTarget, watchTriggered } from "@polaris/protocol";
-import { Clock, Effect, Exit } from "effect";
+import { Clock, Deferred, Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
 import { C, CID, HOST } from "../../engine/constellation.testing.ts";
 import { recoverSession } from "../../engine/recovery.constellation.ts";
@@ -77,7 +77,7 @@ const startDelivery = Effect.gen(function* () {
 });
 
 test.each([false, true])(
-  "a Watch committed before its Harness launch retries on the same Turn after two SQLite reopens (marked: %s)",
+  "a Watch committed before its Harness launch retries on the same Turn across restarts on either side of readiness (marked: %s)",
   async (marked) => {
     const dir = newTempDir("watch-launch-cut-");
     const file = join(dir, "state.sqlite");
@@ -114,6 +114,20 @@ test.each([false, true])(
           expect(first.turns.filter((t) => t.sessionId === NAV)).toEqual([]);
 
           return turn;
+        })
+      );
+
+      const notListening = world(file, { listening: Effect.never });
+      await notListening.run(
+        Effect.gen(function* () {
+          yield* recover;
+          yield* (yield* ConstellationDelivery).start();
+          expect(yield* lastWatch).toMatchObject({
+            id: original.id,
+            status: "interrupted",
+            finalWatchInterrupted: true,
+          });
+          expect(notListening.turns).toHaveLength(0);
         })
       );
 
@@ -169,3 +183,28 @@ test.each([false, true])(
     }
   }
 );
+
+test("a user Continue before delivery drains does not launch the queued Watch again", async () => {
+  const listening = Deferred.makeUnsafe<void>();
+  const w = world(":memory:", { listening: Deferred.await(listening) });
+  await w.run(
+    Effect.gen(function* () {
+      yield* setupWake(false);
+      yield* delivery;
+      const original = yield* lastWatch;
+      yield* recover;
+      const observer = yield* ConstellationDelivery;
+      yield* observer.start();
+      yield* signal(NAV, { type: "turn.continue" });
+      yield* finish(NAV, "completed", yield* clock);
+      yield* send(NAV, "A new user Turn");
+      yield* Deferred.succeed(listening, undefined);
+      yield* observer.flush();
+      expect(w.turns.filter((turn) => turn.sessionId === NAV).map((turn) => turn.id)).toEqual([
+        original.id,
+      ]);
+      const current = lastTurn((yield* (yield* EventStore).model).sessions.get(NAV)!);
+      expect(current).toMatchObject({ prompt: "A new user Turn", status: "working" });
+    })
+  );
+});

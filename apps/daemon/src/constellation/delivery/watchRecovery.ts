@@ -1,8 +1,8 @@
-import { watchTriggered, type SessionId } from "@polaris/protocol";
+import { watchTriggered, type HostId, type SessionId, type TurnId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
-import { EventStore } from "../../store/EventStore.ts";
-import { lastTurn, type SessionRecord } from "../../store/model.ts";
+import { EventStore, type CommitResult } from "../../store/EventStore.ts";
+import { lastTurn, type ReadModel, type SessionRecord } from "../../store/model.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
@@ -16,48 +16,61 @@ const interruptedWatch = (record: SessionRecord) => {
     turn.interruptRequestedAt == null &&
     record.pending.size === 0 &&
     watchTriggered(turn.trigger)
-    ? turn.trigger
+    ? { constellationId: turn.trigger.constellationId, sessionId: turn.sessionId, turnId: turn.id }
     : null;
 };
 
-const recoverWatch = Effect.fnUntraced(function* (id: SessionId) {
-  const store = yield* EventStore;
-  const effects = yield* ConstellationSessionEffects;
-  const owner = yield* ConstellationOwner;
+/** Startup only indexes the durable interruption markers, including released Navigators. */
+export const queuedWatchRecoveries = (model: ReadModel, owner: HostId) => {
+  const queued = [];
 
-  const commit = yield* store.commit({
-    commandId: null,
-    decide: (model) => {
-      const record = model.sessions.get(id);
-      const watch = record === undefined ? null : interruptedWatch(record);
+  for (const record of model.sessions.values()) {
+    const watch = interruptedWatch(record);
 
-      return Effect.succeed(
-        record !== undefined &&
-          watch !== null &&
-          model.constellations.get(watch.constellationId)?.graph.hostId === owner
-          ? decideSession(record, { type: "turn.continue" }).events
-          : []
-      );
-    },
-  });
-
-  if (!Predicate.isTagged(commit, "Committed")) return;
-  const resumed = startedTurn(commit.envelopes.map((e) => e.event));
-
-  if (resumed !== undefined)
-    yield* effects.runTurn(
-      resumed,
-      `Navigator Watch Turn ${resumed.id}: redelivered after a Daemon restart; ignore any work already done, and finish anything still outstanding.\n\n${resumed.prompt}`
-    );
-});
-
-/** Startup resumes Watch Turns cut by the Daemon, not user-stopped Turns. */
-export const recoverWatches = Effect.fnUntraced(function* () {
-  const store = yield* EventStore;
-
-  for (const record of (yield* store.model).sessions.values()) {
-    if (interruptedWatch(record) === null) continue;
-    const id = record.session.id;
-    yield* serialInput(id, recoverWatch(id));
+    if (watch !== null && model.constellations.get(watch.constellationId)?.graph.hostId === owner)
+      queued.push(watch);
   }
+
+  return Map.groupBy(queued, (watch) => watch.constellationId);
+};
+
+/** Only the writer of TurnStarted launches it, whether this is a new window or a Continue. */
+export const launchWatch = Effect.fnUntraced(function* (commit: CommitResult, restart: boolean) {
+  if (!Predicate.isTagged(commit, "Committed")) return;
+  const turn = startedTurn(commit.envelopes.map((e) => e.event));
+
+  if (turn === undefined) return;
+
+  const prompt = restart
+    ? `Navigator Watch Turn ${turn.id}: redelivered after a Daemon restart; ignore any work already done, and finish anything still outstanding.\n\n${turn.prompt}`
+    : turn.prompt;
+
+  yield* (yield* ConstellationSessionEffects).runTurn(turn, prompt);
 });
+
+export const resumeQueuedWatch = (sessionId: SessionId, turnId: TurnId) =>
+  serialInput(
+    sessionId,
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const owner = yield* ConstellationOwner;
+
+      const commit = yield* store.commit({
+        commandId: null,
+        decide: (model) => {
+          const record = model.sessions.get(sessionId);
+          const watch = record === undefined ? null : interruptedWatch(record);
+
+          return Effect.succeed(
+            record !== undefined &&
+              watch?.turnId === turnId &&
+              model.constellations.get(watch.constellationId)?.graph.hostId === owner
+              ? decideSession(record, { type: "turn.continue" }).events
+              : []
+          );
+        },
+      });
+
+      yield* launchWatch(commit, true);
+    })
+  );

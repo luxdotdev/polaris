@@ -16,6 +16,11 @@ test.each([
   ],
   ["non-consecutive lettered choices", "A) Keep SQLite\nC) Move to Postgres", true],
   ["non-consecutive numbered choices", "1. Keep SQLite\n3. Move to Postgres", true],
+  ["comma-separated letters", "A) Keep SQLite, B) Move to Postgres, C) Defer", true],
+  ["inline numbers", "Either 1) keep SQLite or 2) move to Postgres.", true],
+  ["inline numbers without a conjunction", "Options: (1) keep SQLite (2) move to Postgres", true],
+  ["comma-separated numeric choices", "Options: 1. Keep SQLite, 3. Move to Postgres", true],
+  ["repeated inline numbers", "1) Keep SQLite or 1) Move to Postgres", false],
   ["repeated inline labels", "A) Keep SQLite or A) Move to Postgres", false],
   ["repeated list labels", "A) Keep SQLite\nA) Move to Postgres", false],
   [

@@ -160,6 +160,18 @@ const attachFirstTurn = (
     if (group.navigator === turn.sessionId && host === group.owner) group.navigatorTurn = turn.id;
     const first = [...mapFirstTurn(group, turn, host), ...mapLeadTurnStart(group, turn, host)];
 
+    const watch = group.lastWatch;
+
+    if (
+      watch?.sessionId === turn.sessionId &&
+      host === group.owner &&
+      (!watchTriggered(turn.trigger) ||
+        groups.get(`graph:${turn.trigger.constellationId}`) !== group)
+    ) {
+      first.push(group.event(host, `WatchTurnSuperseded(${watch.id})`));
+      group.lastWatch = null;
+    }
+
     if (first.length === 0) continue;
     const items = mapped.get(group) ?? [];
     items.push(...first);

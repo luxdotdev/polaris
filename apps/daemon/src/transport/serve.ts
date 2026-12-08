@@ -90,6 +90,7 @@ import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
 import { daemonLogger, outputRotation } from "../service/outputLog.ts";
 import { startServer } from "./server.ts";
+import { DaemonListening } from "./listening.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
 import {
   BrowserHosting,
@@ -502,8 +503,12 @@ export const serveProgram = Effect.scoped(
 
     if (!bench) process.env.PATH = userPath({ env: process.env });
 
+    const listening = yield* Deferred.make<void>();
+
     const server = yield* startServer({
-      handlers: daemonHandlers,
+      handlers: daemonHandlers.pipe(
+        Layer.provide(Layer.succeed(DaemonListening)(Deferred.await(listening)))
+      ),
       authorizeActor: authorizeSessionActor,
       capabilities: daemonCapabilities,
       gateway: { port: yield* configuredGatewayPort(paths().config) },
@@ -520,6 +525,7 @@ export const serveProgram = Effect.scoped(
     reportStartupModules();
 
     yield* Effect.logInfo(`polaris Daemon listening on ${server.socketPath}`);
+    yield* Deferred.succeed(listening, undefined);
 
     if (server.gateway !== null)
       yield* Effect.logInfo(`the gateway listens on ${server.gateway.url}`);

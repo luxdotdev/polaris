@@ -76,6 +76,7 @@ module constellations {
     | WatchSteerSettled(SteerReceipt)
     | WatchTurnStarted({ key: WatchKey, commanded: bool, clean: bool })
     | WatchTurnEnded({ key: WatchKey, state: str })
+    | WatchTurnSuperseded(int)
     | FinalWatchNotified(int)
     | QuestionEscalated(int)
     | QuestionAnswered({ id: int, by: str })
@@ -273,6 +274,7 @@ module constellations {
     | WatchTurnEnded(p) => if (v.watchExecutions.keys().contains(p.key.id)) {
         ...v, watchExecutions: v.watchExecutions.set(p.key.id, { ...v.watchExecutions.get(p.key.id), state: p.state }),
       } else v
+    | WatchTurnSuperseded(id) => if (v.lastWatch == id) { ...v, lastWatch: -1 } else v
     | FinalWatchNotified(id) => if (v.watchExecutions.keys().contains(id)) {
         ...v, watchExecutions: v.watchExecutions.set(id, { ...v.watchExecutions.get(id), notified: true }),
       } else v
@@ -720,7 +722,10 @@ module constellations {
   var log: List[Event]
   // The Navigator's Session State is the Session machine's: `away` is Dormant, Failed or Limited.
   // `missed` remembers the Lead Turns that ended meanwhile, for `witnessCatchUp` only.
-  type NavigatorRuntime = { away: bool, missed: Set[int], dispatch: int, sent: List[int] }
+  type NavigatorRuntime = {
+    away: bool, missed: Set[int], dispatch: int, sent: List[int],
+    ready: bool, launch: int, launched: List[int],
+  }
   var nav: NavigatorRuntime
   var offline: Set[int]
   var appConnected: bool
@@ -733,7 +738,7 @@ module constellations {
 
   action init = all { log' = [], offline' = Set(), appConnected' = true,
     ownerAvailable' = true, outbox' = Map(), interruptions' = Map(),
-    nav' = { away: false, missed: Set(), dispatch: -1, sent: [] } }
+    nav' = { away: false, missed: Set(), dispatch: -1, sent: [], ready: true, launch: -1, launched: [] } }
   action commitWithNav(host: str, events: List[EventKind], nextNav: NavigatorRuntime): bool = all {
     log' = if (host == OWNER and ownerAvailable) events.foldl(log, (acc, e) => acc.append({ host: host, kind: e })) else log,
     offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
@@ -925,7 +930,7 @@ module constellations {
     recover(a)
   }
   action restart = all { log' = log, offline' = offline, appConnected' = appConnected,
-    ownerAvailable' = true, outbox' = outbox, interruptions' = interruptions, nav' = { ...nav, dispatch: -1 } }
+    ownerAvailable' = true, outbox' = outbox, interruptions' = interruptions, nav' = { ...nav, dispatch: -1, ready: false, launch: -1 } }
   action availability(app: bool, owner: bool, stale: Set[int]): bool = all {
     log' = log, offline' = stale, appConnected' = app, ownerAvailable' = owner,
     outbox' = outbox, interruptions' = interruptions, nav' = nav,
@@ -970,13 +975,22 @@ module constellations {
     nav' = { ...nav, away: away }, log' = log, offline' = offline, appConnected' = appConnected,
     ownerAvailable' = ownerAvailable, outbox' = outbox, interruptions' = interruptions,
   }
+  // A working Watch left by a crash must first be marked interrupted by Session recovery.
+  action daemonReady = commitWithNav(OWNER, [], { ...nav, ready: nav.ready or watchState(view) != "working" })
+  // Both fresh and continued Watch Turns hand the committed ID to the same Harness submission path.
+  action commitWatchStart(id: int, events: List[EventKind]): bool =
+    if (nav.ready and ownerAvailable and nav.launch < 0 and events.length() > 0)
+      commitWithNav(OWNER, events, { ...nav, launch: id }) else commit(OWNER, [])
   // No Turn starts on a Navigator that is away: the window stays open until it returns.
-  action watchAt(at: int): bool = commit(OWNER, watchEvents(view, not(nav.away), at, log.length()))
+  action watchAt(at: int): bool = commitWatchStart(log.length(), watchEvents(view, not(nav.away), at, log.length()))
+  action launchWatch = commitWithNav(OWNER, [],
+    if (nav.ready and ownerAvailable and nav.launch >= 0 and nav.launch == view.lastWatch and watchState(view) == "working")
+      { ...nav, launched: nav.launched.append(nav.launch), launch: -1 } else nav)
   action watch = watchAt(0)
   action messageNavigator = commit(OWNER, if (view.navigator >= 0 and constellationOpen(view.state)) [NavigatorMessaged] else [])
   action watchCeiling = watchAt(DIGEST_CEILING)
   action prepareWatchSteer(id: int, turn: int, at: int): bool =
-    if (ownerAvailable and not(nav.away) and view.navigator >= 0 and view.steer.key.id < 0
+    if (nav.ready and ownerAvailable and not(nav.away) and view.navigator >= 0 and view.steer.key.id < 0
       and retryId(view) < 0 and id >= 0 and watchDue(view, at) and not(steerIdUsed(id)))
       commitWithNav(OWNER, [WatchSteerPrepared({
         key: { id: id, navigator: view.navigator, turn: turn, turns: view.unwatched },
@@ -993,16 +1007,23 @@ module constellations {
       [WatchSteerSettled({ key: view.steer.key, outcome: outcome })] else [],
     if (ownerAvailable and Set("accepted", "refused").contains(outcome) and has(nav.sent, nav.dispatch))
       { ...nav, dispatch: -1 } else nav)
-  action endWatch(state: str): bool = commit(OWNER,
-    if (watchState(view) == "working" and Set("completed", "failed", "interrupted", "stopped").contains(state))
-      [WatchTurnEnded({ key: view.watchExecutions.get(view.lastWatch).key, state: state })] else [])
-  action continueWatch(id: int): bool = commit(OWNER,
+  val watchLaunched = nav.ready and nav.launch < 0 and nav.launched.length() > 0
+    and nav.launched[nav.launched.length() - 1] == view.lastWatch
+  action endWatch(state: str): bool =
+    if (ownerAvailable and watchState(view) == "working"
+      and (state == "completed" and watchLaunched or Set("failed", "interrupted", "stopped").contains(state)))
+      commitWithNav(OWNER, [WatchTurnEnded({ key: view.watchExecutions.get(view.lastWatch).key, state: state })], { ...nav, launch: -1 })
+    else commit(OWNER, [])
+  // daemon.recover records the eligible interruption. It neither reopens the Turn nor launches a Harness.
+  action prepareWatchRecovery = if (not(nav.ready)) endWatch("interrupted") else commit(OWNER, [])
+  action continueWatch(id: int): bool = commitWatchStart(id,
     if (view.lastWatch == id and watchState(view) == "interrupted")
       [WatchTurnStarted({ key: view.watchExecutions.get(id).key, commanded: false, clean: true })] else [])
   action recoverWatch = continueWatch(view.lastWatch)
+  action supersedeWatch = commit(OWNER, if (watchState(view) == "interrupted") [WatchTurnSuperseded(view.lastWatch)] else [])
   // The deterministic notify command ID is derived from the Turn ID, not the execution of the Turn.
   action notifyFinalWatch = commit(OWNER,
-    if (watchState(view) == "working" and view.watchExecutions.get(view.lastWatch).key.final
+    if (watchLaunched and watchState(view) == "working" and view.watchExecutions.get(view.lastWatch).key.final
       and not(view.watchExecutions.get(view.lastWatch).notified)) [FinalWatchNotified(view.lastWatch)] else [])
   action askUser(a: int, id: int): bool = commit(OWNER,
     if (view.attempts.indices().contains(a) and active(view.attempts[a]) and not(view.notes.keys().contains(id)))
@@ -1011,6 +1032,12 @@ module constellations {
   action answer(id: int, caller: int): bool = commit(OWNER,
     if (answerer(view, caller) == "navigator" and nav.away) [] else answerEvents(view, id, caller))
   action escalate(id: int, caller: int): bool = commit(OWNER, if (nav.away) [] else escalateEvents(view, id, caller))
+
+  // Sample the startup and delivery phases without adding unrelated choices to the broad graph step.
+  action watchStartupStep = if (nav.ready) restart
+    else if (watchState(view) == "working") prepareWatchRecovery else daemonReady
+  action watchDeliveryStep = if (watchState(view) == "interrupted") recoverWatch
+    else if (nav.launch >= 0) launchWatch else watch
 
   action step = {
     nondet t = TASKS.oneOf()
@@ -1030,12 +1057,12 @@ module constellations {
       accept(a, claimRev, 42), approve(a, rev), reject(a, rev), startFirstTurn(a), stop(a, rev), harnessFail(a),
       ask(a, id), deliver, deliverSteered, audit, auditSlot(a), harnessFailAs(a, "capacity"), handover(s), requestHandover(id), cancelHandover, finishHandover(id, s), setState("running"), setState("paused"),
       all { TASKS.forall(task => accepted(view, task)), setState("completed") },
-      setState("archived"), interrupt(a), recoverPending, restart, nudge(a), silentEnd(a), leaseExpire(a),
+      setState("archived"), interrupt(a), recoverPending, watchStartupStep, nudge(a), silentEnd(a), leaseExpire(a),
       availability(false, true, Set(s)), availability(true, false, Set()), availability(true, true, Set()),
       holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
       note(t, s), note(t, USER),
-      attachNavigator(s), leadTurnEnd(id), watch, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      attachNavigator(s), leadTurnEnd(id), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, s), answer(id, USER), escalate(id, s),
@@ -1172,11 +1199,11 @@ module constellations {
     any {
       plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
       attachNavigator(s), start(t, s, latest(view, t)),
-      leadTurnEnd(id), watch, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      leadTurnEnd(id), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, view.navigator), answer(id, USER), escalate(id, view.navigator),
-      restart, endWatch("interrupted"), recoverWatch, endWatch("completed"), endWatch("stopped"),
+      watchStartupStep, supersedeWatch, recoverWatch, endWatch("completed"), endWatch("stopped"),
       // Completion releases authority, so it waits for some of the Navigator's work to happen.
       all { view.watches > 0 or view.answers.keys().size() > 0, setState("completed") },
     }
@@ -1568,6 +1595,7 @@ module constellations {
             and Set("completed", "failed", "interrupted", "stopped").contains(p.state)
         }
       }
+    | WatchTurnSuperseded(id) => foldEvents(log.slice(0, i)).lastWatch == id
     | FinalWatchNotified(id) => {
         val before = foldEvents(log.slice(0, i))
         before.watchExecutions.keys().contains(id) and {
@@ -1599,7 +1627,7 @@ module constellations {
   }
   // Liveness needs the owner and a Navigator that stays attached and returns, and the watch to run fairly.
   temporal everyLeadTurnEventuallyWatched =
-    (always(ownerAvailable and not(nav.away) and view.navigator >= 0) and watch.weakFair(log))
+    (always(ownerAvailable and nav.ready and not(nav.away) and view.navigator >= 0) and watch.weakFair(log))
     implies (IDS.forall(id => (view.unwatched.contains(id) leadsTo view.watched.contains(id))
       and (view.routed.contains(id) leadsTo not(view.routed.contains(id)))))
 

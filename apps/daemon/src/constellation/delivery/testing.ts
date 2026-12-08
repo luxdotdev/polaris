@@ -20,6 +20,7 @@ import { TestClock } from "effect/testing";
 import { A, AT, C, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
 import { registerWorkerAdmission } from "../../resources/workerAdmission.ts";
+import { DaemonListening } from "../../transport/listening.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationOwner } from "../runtime.ts";
@@ -209,6 +210,7 @@ const inspectionRunner = inspectionRunnerLayer.pipe(
 export const world = (
   file = ":memory:",
   options: {
+    readonly listening?: Effect.Effect<void>;
     readonly canSteer?: boolean;
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
@@ -295,6 +297,7 @@ export const world = (
       )
     ),
     Layer.provideMerge(configured),
+    Layer.provide(Layer.succeed(DaemonListening)(options.listening ?? Effect.void)),
     Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
     Layer.provide(
       options.branches === undefined

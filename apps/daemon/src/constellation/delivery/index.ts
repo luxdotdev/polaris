@@ -30,7 +30,8 @@ import { nextDigest, type DigestSchedule } from "./schedule.ts";
 import { commitJournal } from "./journal.ts";
 import { deliverDigest, deliverLocalInput, nudgeSilentWorker } from "./local.ts";
 import { watchWindow } from "./watch.ts";
-import { recoverWatches } from "./watchRecovery.ts";
+import { DaemonListening } from "../../transport/listening.ts";
+import { queuedWatchRecoveries, resumeQueuedWatch } from "./watchRecovery.ts";
 import { deliverWatch, type WatchMark } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
@@ -88,6 +89,8 @@ const make = Effect.gen(function* () {
   const expired = new Set<string>();
   const handovers = new Map<ConstellationId, Job>();
   const inputs = new Set<string>();
+  const listening = yield* DaemonListening;
+  let recoveries: ReturnType<typeof queuedWatchRecoveries> = new Map();
   let running = false;
   let sequence = 0;
 
@@ -290,6 +293,15 @@ const make = Effect.gen(function* () {
   const refresh = Effect.fnUntraced(function* (
     id: ConstellationId
   ): Effect.fn.Return<void, ServiceFailure, never> {
+    yield* listening;
+    const queuedWatches = recoveries.get(id);
+
+    if (queuedWatches !== undefined) {
+      for (const watch of queuedWatches)
+        yield* resumeQueuedWatch(watch.sessionId, watch.turnId).pipe(Effect.provide(dependencies));
+      recoveries.delete(id);
+    }
+
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
 
@@ -472,7 +484,8 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("ConstellationDelivery.start")(function* () {
     if (running) return;
     running = true;
-    const ready = yield* Deferred.make<void>();
+    const subscribed = yield* Deferred.make<void>();
+    recoveries = queuedWatchRecoveries(yield* store.model, owner);
 
     const observe = Effect.scoped(
       Effect.gen(function* () {
@@ -489,13 +502,15 @@ const make = Effect.gen(function* () {
         });
 
         const cut = (yield* store.model).sequence;
-        const suffix = yield* store.readEvents({ after: sequence, upTo: cut, sessionId: null });
+        yield* Deferred.succeed(subscribed, undefined);
+        yield* listening;
 
         // Restart re-derives work from the snapshot; old TurnEnded events must not re-trigger nudges.
-        if (sequence !== 0) for (const e of suffix) yield* committed(e.event);
-        else {
-          yield* recoverWatches().pipe(Effect.provide(dependencies));
+        if (sequence !== 0) {
+          const suffix = yield* store.readEvents({ after: sequence, upTo: cut, sessionId: null });
 
+          for (const e of suffix) yield* committed(e.event);
+        } else {
           for (const record of (yield* store.model).constellations.values())
             for (const turnId of record.watch?.pending.keys() ?? [])
               yield* inspectLead(record, turnId);
@@ -503,7 +518,6 @@ const make = Effect.gen(function* () {
 
         sequence = cut;
         yield* flush();
-        yield* Deferred.succeed(ready, undefined);
         yield* feed.pipe(
           Stream.runForEach(
             Effect.fnUntraced(function* (i) {
@@ -524,7 +538,7 @@ const make = Effect.gen(function* () {
     );
 
     yield* observe.pipe(Effect.forever, Effect.forkIn(scope));
-    yield* Deferred.await(ready);
+    yield* Deferred.await(subscribed);
   });
 
   return {

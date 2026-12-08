@@ -33,14 +33,13 @@ import { session, signal } from "../constellation/delivery/testing.ts";
 import { ConstellationSessionEffects } from "../constellation/delivery/inputs.ts";
 import { deliverLocalInput } from "../constellation/delivery/local.ts";
 import { pendingInputs } from "../constellation/delivery/messages.ts";
-import { recoverWatches } from "../constellation/delivery/watchRecovery.ts";
+import { stageWatchRestart } from "./constellation.watchRecovery.testing.ts";
 import { newTurn } from "../constellation/delivery/turns.ts";
 import { deliverWatch, type WatchMark } from "../constellation/delivery/watchTurn.ts";
 import { navigatorLeadId } from "../constellation/navigator/index.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../constellation/runtime.ts";
 import { Constellations } from "../constellation/service.ts";
 import { A, AT, B, C, CID, HOST, WS, draft, task } from "../engine/constellation.testing.ts";
-import { recoverSession } from "../engine/recovery.constellation.ts";
 import { type CommitOptions, EventStore, type Rejection } from "../store/EventStore.ts";
 import {
   emptyReference,
@@ -616,21 +615,21 @@ const leadReply = Effect.fnUntraced(function* (
 });
 
 const finishInterruptedWatch = Effect.fnUntraced(function* (sim: Sim) {
-  const store = yield* EventStore;
   const turn = sim.w.ran.at(-1)!;
   const final = finalWatchTriggered(turn.trigger);
   const count = sim.w.ran.length;
 
-  for (const _ of [0, 1]) {
-    yield* TestClock.adjust(1);
-    const at = new Date(yield* Clock.currentTimeMillis).toISOString();
-    yield* recoverSession({ store }, NAV, "restart", at);
+  for (const restart of [0, 1]) {
+    const deliver = yield* stageWatchRestart(turn);
     sim.presence = "needs-you";
     yield* settle(sim);
-    yield* recoverWatches();
+    expect(sim.w.ran.length).toBe(count + restart);
+
+    yield* deliver;
     sim.presence = "working";
     yield* settle(sim);
-    yield* recoverWatches();
+
+    yield* deliver;
   }
 
   expect(sim.w.ran.slice(count).map(({ id }) => id)).toEqual([turn.id, turn.id]);

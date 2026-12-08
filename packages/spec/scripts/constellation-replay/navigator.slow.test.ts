@@ -558,6 +558,21 @@ test("standalone and steer-recovery Watch Turns replay repeated interruption at 
   ]);
 
   await expectVerdicts([
+    [
+      "an interruption alone queues the original Watch Turn",
+      trace([...delivered, interrupted()]),
+      true,
+    ],
+    [
+      "the user can replace the interrupted Watch",
+      trace([...delivered, interrupted(), liveNavigator]),
+      true,
+    ],
+    [
+      "a newer ordinary Turn on the Navigator supersedes the queued continuation",
+      trace([...delivered, interrupted(), liveNavigator, start()]),
+      false,
+    ],
     ["routine Watch Turn resumes twice", trace([...delivered, ...ranTwice]), true],
     ["steer-recovery Watch Turn resumes twice", trace([...recoveredSteer, ...ranTwice]), true],
     [

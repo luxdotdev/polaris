@@ -40,24 +40,31 @@ const addressesUser = (line: string) =>
 const LABEL =
   /^(?:[-*+]\s+)?(?:(option)\s+)?(?:\(([a-z]|\d+)\)|([a-z]|\d+)(?:[.):]|(?=\s*[-–—])))(?:\s*[-–—]\s+|\s+)(.+)$/i;
 
-const INLINE_LABEL = /(?<!\S)(?:(or)\s+)?([a-z])\)(?=\s+\S)/gi;
+const INLINE_LABEL =
+  /(?:(,\s*(?:or\s+)?|\bor\s+)|(?<!\S))(?:\(([a-z]|\d+)\)|([a-z]|\d+)[.)])(?=\s+\S)/gi;
+
+const optionLabel = (raw: string) => {
+  const lettered = /^[a-z]$/i.test(raw);
+
+  return { lettered, label: lettered ? raw.toLowerCase().charCodeAt(0) : Number(raw) };
+};
 
 const inlineChoice = (line: string) => {
-  let previousLabel = "";
+  let previous: ReturnType<typeof optionLabel> | undefined;
   let previousEnd = 0;
 
   for (const match of line.matchAll(INLINE_LABEL)) {
-    const [, separator, letter] = match;
-    const label = letter?.toLowerCase() ?? "";
+    const [, separator, paren, bare] = match;
+    const entry = optionLabel(paren ?? bare ?? "");
 
     if (
-      separator !== undefined &&
-      previousLabel !== "" &&
-      label !== previousLabel &&
+      (separator !== undefined || !entry.lettered) &&
+      previous?.lettered === entry.lettered &&
+      previous.label !== entry.label &&
       line.slice(previousEnd, match.index).trim() !== ""
     )
       return true;
-    previousLabel = label;
+    previous = entry;
     previousEnd = match.index + match[0].length;
   }
 
@@ -92,15 +99,13 @@ const option = (line: string, context: string) => {
 
   if (match === null) return null;
   const [, explicit, paren, bare, body = ""] = match;
-  const label = (paren ?? bare ?? "").toLowerCase();
-  const lettered = /^[a-z]$/.test(label);
+  const label = optionLabel(paren ?? bare ?? "");
 
   return {
     body,
-    label: lettered ? label.charCodeAt(0) : Number(label),
-    lettered,
+    ...label,
     choice:
-      lettered ||
+      label.lettered ||
       explicit !== undefined ||
       CHOICE_CONTEXT.test(context) ||
       (!STATUS_CONTEXT.test(context) && !STATUS_ITEM.test(body)),

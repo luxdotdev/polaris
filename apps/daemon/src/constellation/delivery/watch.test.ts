@@ -455,6 +455,7 @@ test("a final wake with no routine Turns survives restarting before delivery", a
         yield* TestClock.setTime(restartAt);
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
+        yield* wait(() => Effect.succeed(watchTurns(restarted).length === 1));
         expect(watchTurns(restarted).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [] }]);
         expect(watchTurns(restarted)[0]!.prompt).toContain("the Constellation ended");
         yield* finish(NAV, "completed", yield* clock);
