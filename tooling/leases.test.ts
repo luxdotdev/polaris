@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -133,4 +133,13 @@ test("an unknown lease or a missing command is a usage error", async () => {
   expect(await unknown.exited).toBe(2);
   expect(await new Response(unknown.stderr).text()).toContain("bench|smoke|heavy");
   expect(await run("heavy", "--").exited).toBe(2);
+});
+
+test("a symlink at the lock path is refused, never followed", async () => {
+  const { dir, run } = local();
+  const victim = join(dir, "victim");
+  writeFileSync(victim, "keep");
+  symlinkSync(victim, join(dir, "polaris-heavy.lock"));
+  expect(await run("heavy", "--", "true").exited).not.toBe(0);
+  expect(readFileSync(victim, "utf8")).toBe("keep");
 });

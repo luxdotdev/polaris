@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { closeSync, ftruncateSync, openSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, rmSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { constants } from "node:os";
+import { constants as os } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ export type LeaseName = (typeof LEASES)[number];
 const exitOf = (child: ReturnType<typeof spawn>) =>
   new Promise<number>((resolve) => {
     child.on("exit", (code, signal) =>
-      resolve(code ?? (signal === null ? 1 : 128 + constants.signals[signal]))
+      resolve(code ?? (signal === null ? 1 : 128 + os.signals[signal]))
     );
     child.on("error", () => resolve(127));
   });
@@ -70,6 +70,20 @@ const takeWindowsLock = async (path: string, pollMs: number): Promise<LocalLock>
   }
 };
 
+/** Never follows a symlink planted in the shared /tmp, and refuses a file another user made. */
+const openOwnLockFile = (path: string) => {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  const facts = fstatSync(fd);
+
+  if (!facts.isFile() || facts.uid !== process.getuid?.()) {
+    closeSync(fd);
+
+    throw new Error(`${path} is not a lock file of this user's; remove it and run again`);
+  }
+
+  return fd;
+};
+
 /** A held local lock: its open file, which a child inherits to hold the lock with it. */
 export interface LocalLock {
   readonly fd: number;
@@ -84,7 +98,7 @@ export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLo
   if (process.platform === "win32") return takeWindowsLock(path, pollMs);
 
   const library = libc();
-  const fd = openSync(path, "a");
+  const fd = openOwnLockFile(path);
   let waiting = false;
 
   while (library.symbols.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
@@ -94,8 +108,6 @@ export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLo
   }
 
   library.close();
-  ftruncateSync(fd);
-  writeSync(fd, `${process.pid}\n`);
   let held = true;
 
   return {
