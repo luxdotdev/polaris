@@ -124,7 +124,7 @@ const Actions = ({ row, verdicts }: { readonly row: TaskRow; readonly verdicts: 
           minimumFontScale={0.8}
           style={styles.acceptLabel}
         >
-          Accept
+          Accept…
         </Text>
       </Pressable>
     </View>
@@ -179,7 +179,7 @@ export const ClaimPane = ({ pane, row, verdicts, onChoose, width }: ClaimPanePro
   if (pane === null || row === null)
     return (
       <View style={[styles.pane, styles.empty]}>
-        <Text style={styles.emptyText}>Tap a star, and its task shows here.</Text>
+        <Text style={styles.emptyText}>Select a task to view its claim.</Text>
       </View>
     );
 

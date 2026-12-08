@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { acceptLabel } from "./copy.ts";
+import { acceptLabel, acceptStatus, actionBarBanner } from "./copy.ts";
 import { acceptState, isDimmed, listedFindings, tally } from "./model.ts";
 import { finding, summary } from "./review.testing.ts";
 
@@ -48,9 +48,11 @@ describe("Accept", () => {
     expect(acceptLabel(state, 3)).toBe("Accept turn 3");
   });
 
-  test("at accessibility sizes Accept drops the turn number; other states keep their words", () => {
+  test("at accessibility sizes Accept drops the turn number; waiting states keep the short label", () => {
     expect(acceptLabel({ kind: "paused", critical: 6 }, 9999, false)).toBe("Accept");
-    expect(acceptLabel({ kind: "working" }, 9999, false)).toBe("Turn 9999 is still working");
+    expect(acceptLabel({ kind: "working" }, 9999, false)).toBe("Accept");
+    expect(acceptLabel({ kind: "working" }, 3)).toBe("Accept turn 3");
+    expect(acceptStatus({ kind: "working" })).toBe("Turn still working");
   });
 
   test("goes ahead once the only Critical is dismissed, even though it stays listed", () => {
@@ -79,7 +81,8 @@ describe("Accept", () => {
     });
 
     expect([loading.kind, running.kind]).toEqual(["checking", "checking"]);
-    expect(acceptLabel(loading, 3)).toBe("Accept waits for the risk summary");
+    expect(acceptLabel(loading, 3)).toBe("Accept turn 3");
+    expect(acceptStatus(loading)).toBe("Reading risk summary…");
     expect(critical.kind).toBe("checking");
   });
 
@@ -96,7 +99,28 @@ describe("Accept", () => {
 
     expect(unloaded).toEqual({ kind: "unchecked", reason: "The host isn't connected" });
     expect(failed).toEqual({ kind: "unchecked", reason: "The rules layer crashed" });
-    expect(acceptLabel(unloaded, 3)).toBe("Accept needs a risk summary");
+    expect(acceptLabel(unloaded, 3)).toBe("Accept turn 3");
+    expect(acceptStatus(unloaded)).toBe("No risk summary");
+  });
+
+  test("the action bar surfaces Accept's disabled status above the pill, below any error notice", () => {
+    expect(actionBarBanner(null, { kind: "checking" })).toEqual({
+      text: "Reading risk summary…",
+      tone: "status",
+    });
+    expect(actionBarBanner(null, { kind: "unchecked", reason: "offline" })).toEqual({
+      text: "No risk summary",
+      tone: "status",
+    });
+    expect(actionBarBanner(null, { kind: "working" })).toEqual({
+      text: "Turn still working",
+      tone: "status",
+    });
+    expect(actionBarBanner(null, { kind: "ready" })).toBeNull();
+    expect(actionBarBanner("Couldn't send", { kind: "working" })).toEqual({
+      text: "Couldn't send",
+      tone: "error",
+    });
   });
 
   test("goes ahead once the risk summary has finished with no open Critical", () => {

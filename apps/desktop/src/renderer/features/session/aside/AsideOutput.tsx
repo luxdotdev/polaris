@@ -39,7 +39,7 @@ const EntryFoot = ({ entry, onBringIn }: Omit<EntryProps, "sessionHarness">) => 
     case "failed":
       return (
         <span className="text-caption text-failed-text" data-testid="aside-failed">
-          Couldn't answer · {entry.error ?? "the runner failed"}
+          Couldn't answer · {entry.error ?? "the harness failed"}
         </span>
       );
     case "stopped":

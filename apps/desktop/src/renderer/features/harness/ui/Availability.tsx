@@ -123,7 +123,7 @@ export const AvailabilityList = ({ hostKey }: { readonly hostKey: string }) => {
       </ul>
       <div className="flex items-center gap-2">
         <p className="text-caption text-text-subtle flex-1">
-          Polaris drives the harnesses you already have; it never installs one.
+          Install or sign in to a harness on this host, then check again.
         </p>
         <Button variant="ghost" size="sm" onClick={refresh} data-testid="availability-refresh">
           Check again
@@ -242,7 +242,7 @@ export const NotReadyPanel = ({
           No harness is ready on {host?.label ?? hostKey}
         </p>
         <p className="text-caption text-text-subtle">
-          Polaris drives the harnesses you already have. Set one up, then check again.
+          Install and sign in to a harness, then check again.
         </p>
       </div>
       <ul className="flex flex-col">

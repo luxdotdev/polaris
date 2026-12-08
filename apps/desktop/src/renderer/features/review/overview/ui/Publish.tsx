@@ -51,10 +51,7 @@ export const PublishButton = ({
     else setError(done.message);
   };
 
-  const replaces =
-    current.trim() === ""
-      ? "The description is empty now, so nothing is replaced."
-      : "It replaces the current description.";
+  const replaces = current.trim() !== "";
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -70,17 +67,15 @@ export const PublishButton = ({
       >
         <PopoverTitle>Publish the walkthrough as the description?</PopoverTitle>
         <PopoverDescription>
-          It becomes the body of #{pull.number} on GitHub, as {viewer}. {replaces} It doesn’t update
-          itself later; publish again after new commits.
+          {replaces
+            ? `Replaces the description of #${pull.number} on GitHub as ${viewer}.`
+            : `Sets the description of #${pull.number} on GitHub as ${viewer}.`}
         </PopoverDescription>
         <pre className="bg-surface-sunken rounded-control text-code-inline text-text-default max-h-28 overflow-hidden px-3 py-2 font-mono whitespace-pre-wrap">
           {body.split("\n").slice(0, 6).join("\n")}
         </pre>
         {error !== null && <p className="text-caption text-failed-text">{error}</p>}
-        <div className="flex items-center gap-2">
-          <span className="text-caption text-text-subtle flex-1">
-            Finding links become file links
-          </span>
+        <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
             Cancel
           </Button>

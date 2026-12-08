@@ -60,7 +60,7 @@ describe("Allow an app…", () => {
     act(() => void fireEvent.click(page.getByText("Allow an app…")));
     const warning = await waitFor(() => page.getByRole("alert"));
 
-    expect(warning.textContent).toContain("Polaris never lets agents use Terminal by default");
+    expect(warning.textContent).toContain("Terminal is blocked by default");
     expect(added).toEqual([]);
 
     act(() => void fireEvent.click(page.getByText("Always allow Terminal anyway")));

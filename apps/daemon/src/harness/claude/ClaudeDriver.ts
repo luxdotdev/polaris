@@ -90,13 +90,13 @@ import { readConfinement } from "../confinement.ts";
 import { readOnlyEnv, readOnlyOptions } from "./readOnly.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { claudeToolServers } from "./toolServers.ts";
-import { claudeStartLog } from "./startLog.ts";
+import { claudeStartLog, startQuery } from "./startLog.ts";
 import { logStart } from "../startLog.ts";
 import { type ClaudeSandbox, describeSandboxFailure, probeClaudeSandbox } from "./sandbox.ts";
 import { shortHostName } from "../../service/hostName.ts";
 import { which } from "../../service/userPath.ts";
 import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
-import { claudeExecutable, startQuery } from "./executable.ts";
+import { claudeExecutable } from "./executable.ts";
 import { trackClaudeProcess } from "./processIdentity.ts";
 import { claudeNotInstalled } from "./notInstalled.ts";
 
@@ -403,7 +403,8 @@ const openSession = Effect.fnUntraced(function* (
   const q = yield* startQuery(
     driver.query,
     { prompt: inbox, options: sdkOptions },
-    options.sessionId
+    options.sessionId,
+    startLog
   );
 
   const limits = driver.limits ? claudePlanLimitReader(driver.limits, q) : null;

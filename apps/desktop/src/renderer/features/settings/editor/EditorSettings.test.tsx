@@ -234,7 +234,7 @@ describe("languages", () => {
 
     await page().findByText("TypeScript and JavaScript");
     expect(
-      page().getByText("Ready · uses each project's TypeScript once you trust it")
+      page().getByText("Ready · uses each workspace's TypeScript once you trust it")
     ).toBeTruthy();
     expect(page().getByText("Highlighting and preview · no language server needed")).toBeTruthy();
   });
@@ -381,7 +381,7 @@ describe("commit messages", () => {
     renderCard(withLog);
 
     await waitFor(() => expect(preview()).toContain("feat(ui): the Settings kit"));
-    expect(preview()).toContain("Like your last commit");
+    expect(preview()).toContain("Last commit");
     expect(preview()).toContain("Cards and wells.");
     expect(bridge.sent("git.log")).toEqual([{ ...repo, limit: 1 }]);
   });
@@ -403,7 +403,7 @@ describe("commit messages", () => {
 
     await waitFor(() => expect(bridge.sent("git.log").length).toBe(1));
     await act(async () => {});
-    expect(preview()).toContain("A draft looks like");
+    expect(preview()).toContain("Example");
     expect(preview()).toContain("a cancel reaches queued requests");
   });
 
@@ -413,6 +413,6 @@ describe("commit messages", () => {
 
     await act(async () => {});
     expect(bridge.sent("git.log")).toEqual([]);
-    expect(preview()).toContain("A draft looks like");
+    expect(preview()).toContain("Example");
   });
 });

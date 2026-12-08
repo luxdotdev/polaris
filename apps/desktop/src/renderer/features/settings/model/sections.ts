@@ -23,8 +23,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "account",
         title: "Polaris accounts",
-        blurb:
-          "The accounts you share sessions through. Each lives on an account server and signs in with GitHub.",
+        blurb: "Accounts for sharing sessions and constellations.",
         keywords: [
           "account",
           "sharing",
@@ -38,7 +37,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "appearance",
         title: "Appearance",
-        blurb: `How Polaris looks on ${clientCopy().machine}. These settings stay on ${clientCopy().machine}; hosts don't share them.`,
+        blurb: `Theme, density, and fonts on ${clientCopy().machine}.`,
         keywords: [
           "theme",
           "dark",
@@ -76,14 +75,13 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "keyboard",
         title: "Keyboard",
-        blurb: "Customize shortcuts on this client. Changes apply immediately.",
+        blurb: `Keyboard shortcuts on ${clientCopy().machine}.`,
         keywords: ["shortcuts", "keybindings", "rebind", "keys"],
       },
       {
         id: "sessions",
         title: "Sessions",
-        blurb:
-          "How new agent sessions start and what happens around them. Worktree setup is saved on its Host.",
+        blurb: "How new agent sessions start and what happens while they run.",
         keywords: [
           "worktree",
           "setup",
@@ -112,7 +110,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "editor",
         title: "Editor",
-        blurb: `How files edit and save in Edit mode. These settings stay on ${clientCopy().machine}.`,
+        blurb: `Editing, tab completion, and language tooling on ${clientCopy().machine}.`,
         keywords: [
           "vim",
           "autosave",
@@ -155,8 +153,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "harnesses",
         title: "Harnesses",
-        blurb:
-          "The agent programs Polaris drives on each host. Each harness keeps its own sign-in; Polaris never reads your keys or tokens.",
+        blurb: "The agent programs Polaris drives on each host. Each keeps its own sign-in.",
         keywords: ["claude", "codex", "opencode", "sign in", "model", "effort", "permissions"],
       },
       {
@@ -169,8 +166,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "constellations",
         title: "Constellations",
-        blurb:
-          "What a lead's workers start on when it doesn't say. The lead's own choice for a task comes first; you can still change a worker afterwards.",
+        blurb: "Default harness and model for constellation workers.",
         keywords: [
           "constellation",
           "lead",
@@ -187,8 +183,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "usage",
         title: "Usage",
-        blurb:
-          "Tokens from every harness on every host, read from each harness's own logs. Cost is an estimate unless the harness reports it.",
+        blurb: "Tokens and estimated cost across hosts and harnesses.",
         keywords: ["tokens", "cost", "plan limits", "rate limit"],
       },
     ],
@@ -212,8 +207,7 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "extensions",
         title: "Extensions",
-        blurb:
-          "Apps and devices that act on a host for you, like Raycast or your glasses. Each pairing allows only what you grant, and you can revoke it at any time.",
+        blurb: "Apps and devices paired with your hosts, such as Raycast or smart glasses.",
         keywords: [
           "pair",
           "pairing",
@@ -229,15 +223,13 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "devices",
         title: "Devices",
-        blurb:
-          "Your phone, linked once, reaches every host below through the Polaris Relay. The relay carries only encrypted traffic; unlinking a device cuts it off at once.",
+        blurb: "Linked devices that reach your hosts through the Polaris Relay.",
         keywords: ["phone", "mobile", "link", "qr", "relay", "remote", "unlink", "iphone"],
       },
       {
         id: "voice",
         title: "Voice",
-        blurb:
-          "Extensions that listen, such as smart glasses, send audio to a host, which transcribes it with Deepgram using that host's own key. Keys stay on their hosts and are never shown again.",
+        blurb: "Deepgram speech transcription keys for hosts used by listening extensions.",
         keywords: ["deepgram", "speech", "transcription", "dictation", "microphone", "key"],
       },
     ],
@@ -248,14 +240,13 @@ const GROUPS: ReadonlyArray<GroupSource> = [
       {
         id: "reviewer",
         title: "Reviewer",
-        blurb:
-          "The agent that writes its part of every risk summary. It reads the review checkout on the host that holds it, and never edits anything.",
+        blurb: "The harness and model that write the agent part of each risk summary.",
         keywords: ["review", "risk summary", "model", "effort", "codex", "claude", "override"],
       },
       {
         id: "github",
         title: "GitHub accounts",
-        blurb: `Accounts ${clientCopy().machine} uses to list pull requests and send reviews. Tokens stay ${clientCopy().tokenStore}; hosts fetch code with their own git credentials.`,
+        blurb: `GitHub accounts ${clientCopy().machine} uses for pull requests and reviews.`,
         keywords: ["github", "account", "owner", "organization", "sign in", "sso", "access"],
       },
     ],

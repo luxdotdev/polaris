@@ -1,5 +1,4 @@
 /** SR-02's Editing card: Vim, autosave, format on save, inline diagnostics and blame, a switch each. */
-import { clientCopy } from "../../../../shared/clientCopy.ts";
 import * as P from "@polaris/protocol";
 import { SettingsCard, SettingsToggleRow, SettingsWell } from "@polaris/ui";
 import { currentKeyPlatform, shortcutLabel } from "../../../../shared/chord.ts";
@@ -54,11 +53,7 @@ export const Preferences = ({
     <SettingsCard
       title="Editing"
       aside={`${on} of 5 on`}
-      status={
-        failed
-          ? "Couldn't read or save these preferences · try again"
-          : `Unsaved edits stay on ${clientCopy().machine} either way`
-      }
+      status={failed ? "Couldn't read or save these preferences · try again" : undefined}
     >
       <SettingsWell>
         <SettingsToggleRow
@@ -69,13 +64,13 @@ export const Preferences = ({
         />
         <SettingsToggleRow
           title="Autosave after a short pause"
-          caption="Never overwrites a newer version on disk"
+          caption="Saves automatically after you stop typing"
           checked={keys.autosave}
           onCheckedChange={keys.onAutosave}
         />
         <SettingsToggleRow
           title="Format on save"
-          caption="Each language's formatter, with the project's config"
+          caption="Each language's formatter, with the workspace's config"
           disabled={record === null}
           checked={formatOnSave}
           onCheckedChange={(next) => onChange(withKey("formatOnSave", next))}

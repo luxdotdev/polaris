@@ -1,6 +1,6 @@
 /**
  * The needs you inbox (Paper MX-H): the oldest request in the hero well, the rest in wells under
- * "Also waiting on you", each answered in place as on Home, and every Host's state in the footer.
+ * "Up next", each answered in place as on Home, and every Host's state in the footer.
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
@@ -84,7 +84,7 @@ const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number 
       <HeroWell>
         <Card key={first.key} item={first} now={now} />
       </HeroWell>
-      {rest.length === 0 ? null : <SheetKicker parts={["Also waiting on you", rest.length]} />}
+      {rest.length === 0 ? null : <SheetKicker parts={["Up next", rest.length]} />}
       {rest.map((item) => (
         <Well key={item.key}>
           <Card item={item} now={now} />

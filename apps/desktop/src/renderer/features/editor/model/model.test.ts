@@ -264,7 +264,7 @@ describe("the strip above the code", () => {
 
   test("an old Daemon says so, and nothing shows when all is well", () => {
     expect(bannerFor(view({ readOnly: true }), "Raspberry Pi 4")?.text).toBe(
-      "The daemon on Raspberry Pi 4 can't save files yet"
+      "Polaris on Raspberry Pi 4 can't save files yet"
     );
     expect(bannerFor(view({}), "Mac Studio")).toBeNull();
   });

@@ -32,9 +32,9 @@ const titles = (query: Parameters<typeof sessionSections>[1]) =>
 
 const browsing = { host: null, pinned: new Set<string>(), searching: false };
 
-test("sessions sort into Needs You, Working and Idle, newest first, without archived ones", () => {
+test("sessions sort into Needs you, Working and Idle, newest first, without archived ones", () => {
   expect(titles(browsing)).toEqual([
-    ["Needs You", ["blocked", "asking"]],
+    ["Needs you", ["blocked", "asking"]],
     ["Working", ["busy", "booting"]],
     ["Idle", ["pi-idle", "done", "resting"]],
   ]);

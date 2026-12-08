@@ -28,7 +28,7 @@ export const KIND_WANTS: Record<ApprovalRequest["kind"], string> = {
   question: "has a question",
   secret: "is asking for a secret",
   app: "wants to use an app",
-  "headed-input": "wants headed input",
+  "headed-input": "needs keyboard or mouse input",
   "computer-use": "wants computer use",
 };
 
@@ -78,11 +78,13 @@ const alsoText = (item: AlsoWaiting): string => {
   const title = titleOf(item.entry.session.title);
 
   if (item.kind === "failed")
-    return `${title} failed: ${item.entry.session.lastError ?? "the turn errored"}`;
+    return item.entry.session.lastError
+      ? `${title} failed: ${item.entry.session.lastError}`
+      : `${title} failed`;
 
   return item.kind === "in-terminal"
     ? `${title} is in your terminal`
-    : `${title} was interrupted when the daemon stopped`;
+    : `${title} was interrupted when Polaris stopped`;
 };
 
 export const alsoCopy = (item: AlsoWaiting, now: number): RowCopy => ({

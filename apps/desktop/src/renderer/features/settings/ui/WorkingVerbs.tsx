@@ -74,7 +74,7 @@ export const WorkingVerbs = () => {
     <SettingsCard
       title="Working verbs"
       aside={`${verbs.length} of ${MAX_VERBS}`}
-      status="Claude Code's spinnerVerbs come first"
+      status="Overridden by Claude Code's own verb list"
       action={
         app === null ? undefined : (
           <SettingsButton variant="quiet" onClick={() => setSessionPrefs({ spinnerVerbs: null })}>
@@ -89,7 +89,7 @@ export const WorkingVerbs = () => {
           <span className="text-body text-text-default min-w-0 flex-1 truncate">
             {verbs[0] ?? ""}
           </span>
-          <Kicker>As the strip shows it</Kicker>
+          <Kicker>Preview</Kicker>
         </div>
         <div className="px-panel flex flex-col gap-3 py-[calc(var(--spacing-gap)+4px)]">
           <ul

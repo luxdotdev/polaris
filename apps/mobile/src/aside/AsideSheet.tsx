@@ -180,8 +180,7 @@ export const AsideSheet = (props: AsideSheetProps) => {
       {earlierShown ? <Earlier props={props} /> : null}
       {entries.length === 0 ? (
         <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.empty}>
-          Ask about this session without interrupting its turn. Answers stay here until you bring
-          one into the session.
+          Ask without interrupting the current turn. Bring an answer in when you need it.
         </Text>
       ) : (
         entries.map((entry) => (

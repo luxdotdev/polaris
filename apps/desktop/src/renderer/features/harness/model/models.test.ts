@@ -49,9 +49,7 @@ describe("Model picker", () => {
 
     expect(opus === undefined ? null : choose(opus)).toEqual({ model: "opus", effort: "medium" });
     expect(choose(odd).effort).toBe("quick");
-    expect(opus === undefined ? null : effortNote("Claude Code", opus)).toBe(
-      "Claude Code doesn't say Opus 5's default effort; Polaris sends medium."
-    );
+    expect(opus === undefined ? null : effortNote("Claude Code", opus)).toBe("Defaults to medium.");
     expect(effortNote("Codex", model("gpt"))).toBeNull();
   });
 

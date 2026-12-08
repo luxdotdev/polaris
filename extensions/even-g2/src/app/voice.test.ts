@@ -120,7 +120,7 @@ test("a stalled transcription stops the microphone and reports overflow", async 
 
   for (let i = 0; i < 21; i++) recording.push(new Uint8Array(3200));
   await tick();
-  expect(failures.map(String)).toEqual(["Error: Audio couldn't keep up. Retry your reply."]);
+  expect(failures.map(String)).toEqual(["Error: Audio dropped. Try speaking again."]);
   expect(glasses.microphoneOn()).toBe(false);
 });
 

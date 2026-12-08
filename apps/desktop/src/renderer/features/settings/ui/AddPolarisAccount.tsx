@@ -140,7 +140,6 @@ export const AddPolarisAccount = ({
       title="Add account"
       aside="Account server"
       data-testid="add-polaris-account"
-      status="GitHub accounts stay in Review"
       action={
         <span className="flex items-center gap-2">
           <Button variant="ghost" size="xs" onClick={cancel}>

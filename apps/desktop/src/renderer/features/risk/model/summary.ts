@@ -225,7 +225,7 @@ export const reviewerLine = (summary: Summary, names: CostNames | null): string 
     case "off":
       return "Rules only: the reviewer didn’t run on this change";
     case "waiting":
-      return "The reviewer is waiting: Run reviewer to review this change";
+      return "Reviewer paused for large change";
     case "running":
       return "The reviewer is reading the change…";
     case "failed":

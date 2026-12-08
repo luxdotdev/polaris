@@ -46,8 +46,8 @@ const STATUS_TITLES: Readonly<Record<VulnerabilityStatus, string>> = {
 
 const STATUS_NOTES: Readonly<Record<VulnerabilityStatus, string>> = {
   open: "ranked by severity, then evidence",
-  fixed: "each confirmed by a later sweep on another harness or model than its fix",
-  dismissed: "only you dismiss, and you can reopen any",
+  fixed: "confirmed by a later sweep",
+  dismissed: "reopen any at any time",
 };
 
 /** The panel header: its title, then the count and how the list reads. */

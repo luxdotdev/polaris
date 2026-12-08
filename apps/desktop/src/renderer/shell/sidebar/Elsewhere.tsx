@@ -53,7 +53,7 @@ export const Elsewhere = ({ hostKey, workspaceId }: ElsewhereProps) => {
   return (
     <div className="flex flex-col px-2 pt-4">
       <SectionHeader>
-        {workspaceId === null ? "Needs you on other machines" : "Needs you elsewhere"}
+        {workspaceId === null ? "Needs you on other hosts" : "Needs you elsewhere"}
       </SectionHeader>
       {waiting.map((w) => (
         <CompactSessionRow

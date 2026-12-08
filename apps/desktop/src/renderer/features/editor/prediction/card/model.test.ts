@@ -81,7 +81,7 @@ test("Serving names the model, machine, placement reason, endpoint, latency and 
   });
   expect(fact(view, "Context")).toMatchObject({
     value: "~1.2k tokens",
-    note: "2 language-server pieces",
+    note: "2 symbols from language server",
   });
   expect(view.memory).toContain("9.4 GB");
 });
@@ -170,7 +170,7 @@ test("Models list Recommended first; ones Polaris can't prompt are disabled with
     ["qwen3-coder-30b-a3b", false],
   ]);
   expect(view.models?.[0]?.note).toBe("Mellum2");
-  expect(view.models?.[3]?.note).toBe("can't prompt yet");
+  expect(view.models?.[3]?.note).toBe("unsupported format");
 
   // Chosen with a prompt format in Settings, it is promptable after all.
   const chosen = { ...DEFAULT_PREDICTION_PREFERENCES, model: "qwen3-coder-30b-a3b" };

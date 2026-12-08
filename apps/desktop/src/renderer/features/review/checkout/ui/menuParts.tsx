@@ -14,10 +14,10 @@ export const Section = ({
   </div>
 );
 
-export const Heading = ({ title, fact }: { readonly title: string; readonly fact: string }) => (
+export const Heading = ({ title, fact }: { readonly title: string; readonly fact?: string }) => (
   <div className="flex flex-col gap-0.5">
     <p className="text-body text-text-strong font-medium">{title}</p>
-    <p className="text-caption text-text-subtle">{fact}</p>
+    {fact === undefined ? null : <p className="text-caption text-text-subtle">{fact}</p>}
   </div>
 );
 

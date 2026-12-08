@@ -17,8 +17,7 @@ export const NoSweepsYet = ({ at }: { readonly at: VulnerabilitiesAt }) => {
             No sweeps of {name ?? "this workspace"} yet
           </h2>
           <p className="text-body text-text-subtle">
-            A sweep is one agent’s security pass over part of this workspace. It records each
-            vulnerability with its evidence, and says what it checked and what it didn’t.
+            Run a sweep to check part of this workspace for vulnerabilities and record coverage.
           </p>
         </div>
         <div className="rounded-card border-hairline bg-surface-raised border p-4">
@@ -30,8 +29,7 @@ export const NoSweepsYet = ({ at }: { readonly at: VulnerabilitiesAt }) => {
           />
         </div>
         <p className="text-caption text-text-subtle">
-          The sweep starts an agent session in this workspace. Agents in any session can record a
-          vulnerability here too.
+          Starts an agent session in this workspace. Any session can record vulnerabilities here.
         </p>
       </section>
     </div>

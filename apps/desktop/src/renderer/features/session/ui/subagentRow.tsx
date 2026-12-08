@@ -3,7 +3,7 @@
  * popover and the conversation's "Waiting on" hover: the moon (working while it works), agent
  * type, task, status and elapsed time. Each row opens the Subagent in Output's Subagent tab.
  */
-import { Celestial, type Harness, subagentMoon } from "@polaris/ui";
+import { Celestial, type Harness, Kicker, subagentMoon } from "@polaris/ui";
 import { useElapsed } from "../hooks.ts";
 import { formatElapsed } from "../model/format.ts";
 import type { RosterRow } from "../model/subagents.ts";
@@ -96,9 +96,7 @@ export const SubagentRows = ({ rows, harness, onOpen }: SubagentRowsProps) => (
   </ul>
 );
 
-/** The mono kicker over a roster list: "SUBAGENTS · 2 RUNNING · 1 DONE". */
+/** The mono kicker over a roster list: "SUBAGENTS · 2 WORKING · 1 FINISHED". */
 export const RosterKicker = ({ parts }: { readonly parts: ReadonlyArray<string> }) => (
-  <p className="text-micro text-text-subtle px-3 pt-2 pb-1.5 font-mono tracking-[0.1em] uppercase">
-    {parts.join(" · ")}
-  </p>
+  <Kicker parts={parts} className="block px-3 pt-2 pb-1.5" />
 );

@@ -73,7 +73,7 @@ export const bannerFor = (buffer: BufferView, hostLabel: string): Banner | null 
   if (buffer.readOnly) {
     return {
       kind: "read-only",
-      text: `The daemon on ${hostLabel} can't save files yet`,
+      text: `Polaris on ${hostLabel} can't save files yet`,
       actions: actions("update-daemon"),
     };
   }

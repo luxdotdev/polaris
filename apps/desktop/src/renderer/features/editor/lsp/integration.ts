@@ -192,7 +192,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
           language: entry.language,
           manual: entry.manual,
           status: "unavailable",
-          fact: "Language tooling is unavailable on this Host.",
+          fact: "Language tooling is unavailable on this host.",
           providers: [],
           panel: null,
           rows: [],
@@ -356,7 +356,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
 
     languagePatch(key, {
       status: "loading",
-      fact: "Checking language tooling on this Host…",
+      fact: "Checking language tooling on this host…",
       rows: [],
       busy: false,
     });
@@ -374,7 +374,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
           fact:
             reason === "awaiting-trust"
               ? "Language tooling needs trust. Open Settings → Languages and select this checkout."
-              : "Language tooling is unavailable. Check Settings → Languages for this Host.",
+              : "Language tooling is unavailable. Check Settings → Languages for this host.",
           providers: [],
         });
 

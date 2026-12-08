@@ -29,8 +29,7 @@ export interface QueuedTurnsProps {
 
 const ROW = "pr-gap flex h-[38px] shrink-0 items-center gap-2 pl-[18px]";
 
-const KICKER =
-  "text-text-subtle w-[54px] shrink-0 font-mono text-[11px] font-medium tracking-[0.08em]";
+const KICKER = "text-caption text-text-subtle w-[54px] shrink-0";
 
 const Editing = ({
   queued,
@@ -97,7 +96,7 @@ const QueuedRow = ({
   return (
     <li className={ROW} data-testid="queued-turn">
       <span className={KICKER} aria-hidden={!first}>
-        {first ? "QUEUED" : ""}
+        {first ? "Queued" : ""}
       </span>
       <ActorAvatar actor={queued.actor} size={16} viewer={props.names} />
       <span

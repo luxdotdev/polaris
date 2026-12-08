@@ -162,7 +162,7 @@ const Empty = ({
       <EmptyState
         icon={<PixelKeyIcon size={24} />}
         title="Polaris can’t keep a GitHub sign-in here"
-        fact="This computer has no keychain Polaris can use, so it won’t store a token"
+        fact="No system keychain available to save your GitHub sign-in."
       />
     );
   }
@@ -173,7 +173,7 @@ const Empty = ({
         data-testid="pulls-signed-out"
         icon={<PixelForkIcon size={24} />}
         title="Sign in to GitHub to see pull requests"
-        fact="Pull requests for every workspace on every host, matched by git remote"
+        fact="Open pull requests across your workspaces."
         action={
           <Button variant="secondary" onClick={onAddAccount}>
             Add GitHub account
@@ -188,7 +188,7 @@ const Empty = ({
       data-testid="pulls-empty"
       icon={<PixelCheckIcon size={24} />}
       title="No open pull requests"
-      fact="None requests your review, none are yours, and none are open in your workspaces’ repos"
+      fact="Nothing waiting for review across your workspaces."
     />
   );
 };

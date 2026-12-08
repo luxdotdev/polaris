@@ -140,7 +140,7 @@ export const DismissMenu = ({
         <div className="flex flex-col gap-0.5 px-2.5 pt-2 pb-1.5">
           <h2 className="text-body text-text-strong font-medium">Why dismiss it?</h2>
           <p className="text-caption text-text-subtle">
-            Only you can dismiss. It stays under Dismissed, and you can reopen it.
+            Moves to Dismissed; you can reopen it anytime.
           </p>
         </div>
         <div role="radiogroup" aria-label="Reason" className="flex flex-col gap-0.5">

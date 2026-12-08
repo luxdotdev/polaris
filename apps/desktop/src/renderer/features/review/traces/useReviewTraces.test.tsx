@@ -214,7 +214,7 @@ describe("the Route timings body", () => {
     const route = view.getByTestId("traces-route");
 
     expect(route.textContent).toContain("no baseline");
-    expect(view.getByTestId("traces-routes-footnote").textContent).toContain("at least 3 runs");
+    expect(view.getByTestId("traces-routes-footnote").textContent).toContain("3+ runs per side");
     fireEvent.click(route);
     expect(opened).toEqual(["GET /customers/:id"]);
   });

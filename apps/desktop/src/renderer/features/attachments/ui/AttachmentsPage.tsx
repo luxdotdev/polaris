@@ -251,7 +251,7 @@ const HostCard = ({ host }: { readonly host: HostView }) => {
     return (
       <LineCard
         host={host}
-        line={`The daemon on ${host.label} is too old to manage attachments`}
+        line={`Polaris on ${host.label} is too old to manage attachments`}
         action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
       />
     );

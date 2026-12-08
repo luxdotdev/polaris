@@ -80,7 +80,7 @@ const NewSessionsCard = () => {
       <SettingsWell>
         <SettingsToggleRow
           title="Start on a new worktree"
-          caption="Otherwise in the workspace folder"
+          caption="Otherwise in the workspace"
           checked={prefs.newWorktree}
           onCheckedChange={(on) => setSessionPrefs({ newWorktree: on })}
         />
@@ -123,10 +123,11 @@ const WhileSessionsRunCard = () => {
           onCheckedChange={(on) => setSessionPrefs({ advancedView: on })}
         />
       </SettingsWell>
-      <SettingsWell aria-label="Notify me">
-        <Kicker className="px-panel pt-[calc(var(--spacing-gap)+2px)]">
-          Notify me · unless Polaris is showing that session
-        </Kicker>
+      <SettingsWell aria-label="Notifications">
+        <div className="px-panel flex items-baseline justify-between gap-2 pt-[calc(var(--spacing-gap)+2px)]">
+          <Kicker>Notifications</Kicker>
+          <span className="text-caption text-text-subtle">Muted while viewing that session</span>
+        </div>
         <SettingsToggleRow
           title="When a session needs you"
           caption="The star still counts"
@@ -165,7 +166,7 @@ export const SessionsPage = () => {
     <SettingsPage
       title={info.title}
       blurb="How new agent sessions start, and what happens while they run."
-      scope="This Mac · archive and setup per host"
+      scope={`${clientCopy().localHost} · archive and setup per host`}
       scopeIcon={<ScreenGlyph />}
     >
       <SettingsGrid>

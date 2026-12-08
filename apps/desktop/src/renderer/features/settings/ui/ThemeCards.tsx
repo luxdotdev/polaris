@@ -131,12 +131,12 @@ const DARK_CARDS: ReadonlyArray<DarkCard> = [
   {
     value: "moonlit",
     name: "Moonlit",
-    caption: "Today's dark, softer charcoal. Stars over the hills.",
+    caption: "Charcoal dark.",
   },
   {
     value: "midnight",
     name: "Midnight",
-    caption: "Pure black for OLED. Galaxies in a new-moon sky.",
+    caption: "Pure black for OLED.",
   },
 ];
 
@@ -207,9 +207,7 @@ export const LightCard = ({ theme }: { readonly theme: ThemeSource }) => (
     <Preview sky="light" scale="quarter" className="h-[92px] w-[166px] shrink-0 rounded-[10px]" />
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="text-label text-text-strong">Light</span>
-      <span className="text-caption text-text-subtle">
-        What System uses by day, or always with Appearance set to Light. Dawn hills along the foot.
-      </span>
+      <span className="text-caption text-text-subtle">Light theme for daytime.</span>
     </span>
     <Kicker className="shrink-0">{LIGHT_STATUS[theme]}</Kicker>
   </button>

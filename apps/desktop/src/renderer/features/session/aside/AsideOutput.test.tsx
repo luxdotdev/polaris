@@ -197,7 +197,7 @@ describe("Output's Aside tab", () => {
 
     expect([accepted, screen.getByTestId("aside-refusal").textContent, bridge.methods()]).toEqual([
       false,
-      "The daemon on studio can't answer asides · update it",
+      "Polaris on studio can't answer asides · upgrade it",
       [],
     ]);
   });

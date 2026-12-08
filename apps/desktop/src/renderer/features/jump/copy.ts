@@ -7,5 +7,5 @@ export const jumpCopy = (mode: string) =>
       }
     : {
         placeholder: "Jump to a session or workspace",
-        label: "Jump to a session, workspace, worktree or machine",
+        label: "Jump to a session, workspace, worktree or host",
       };

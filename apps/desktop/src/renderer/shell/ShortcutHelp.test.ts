@@ -9,7 +9,7 @@ describe("the shortcut overlay", () => {
     const rows = keysOf("windows");
 
     expect(rows.filter((r) => /[⌘⌥⇧⌃↵]/.test(r))).toEqual([]);
-    expect(rows).toContain("Workspace or machine 1–10: Ctrl+1…Ctrl+0");
+    expect(rows).toContain("Workspace or host 1–10: Ctrl+1…Ctrl+0");
     expect(rows).toContain("Next session: Ctrl+Page Down Ctrl+Tab");
     expect(rows).toContain("Edit: Alt+3");
     expect(rows).toContain("Show or hide output: Ctrl+Shift+B");
@@ -20,7 +20,7 @@ describe("the shortcut overlay", () => {
   test("macOS keeps its glyphs", () => {
     const rows = keysOf("mac");
 
-    expect(rows).toContain("Workspace or machine 1–10: ⌃1…⌃0 ⌥1…⌥0");
+    expect(rows).toContain("Workspace or host 1–10: ⌃1…⌃0 ⌥1…⌥0");
     expect(rows).toContain("Next session: ⌥⌘↓ ⌃⇥");
     expect(rows).toContain("Queue a follow-up for after the turn: ⌘↵");
   });

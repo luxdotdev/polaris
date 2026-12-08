@@ -271,7 +271,7 @@ export const startingMode = (input: {
 
   return {
     mode,
-    note: `${input.harnessName} ${CANT[input.wanted]}, so this session starts on ${permissionOption(mode).label}.`,
+    note: `${input.harnessName} ${CANT[input.wanted]}, so this session starts on ${permissionOption(mode).label.toLowerCase()}.`,
   };
 };
 
@@ -371,5 +371,5 @@ export const startCommand = (choices: StartChoices): Command =>
 export const failureText = (failure: NonNullable<unknown> | null | undefined): string => {
   if (failure instanceof Error) return failure.message;
 
-  return Predicate.isString(failure) ? failure : "something went wrong";
+  return Predicate.isString(failure) ? failure : "Couldn't start the session";
 };

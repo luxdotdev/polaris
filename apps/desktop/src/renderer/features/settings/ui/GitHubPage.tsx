@@ -180,16 +180,13 @@ const AccountsCard = ({ view }: { readonly view: GitHubAccountsView }) => {
 const ScopeNote = ({ host }: { readonly host: string | undefined }) => (
   <div className="text-caption text-text-subtle px-gap flex flex-col gap-1.5 leading-[18px] text-pretty">
     <p>
-      GitHub asks you to grant <code className="font-mono">repo</code>, full read and write access
-      to every repository the account can reach (GitHub has no read-only scope for private
-      repositories), and <code className="font-mono">read:org</code>. Polaris uses it to list pull
-      requests, send your reviews and open pull requests you accept; hosts push code with their own
-      git credentials.
+      Requests <code className="font-mono">repo</code> and{" "}
+      <code className="font-mono">read:org</code> to list pull requests, send reviews, and open pull
+      requests. Hosts push with their own git credentials.
     </p>
     <p>
-      Already signed in to {host ?? "github.com"} as another account? Open the link in a private
-      window, or switch accounts on {host ?? "GitHub"} first. Next you choose which owners use the
-      new account.
+      To add a different account on {host ?? "github.com"}, open the link in a private window or
+      switch accounts first.
     </p>
   </div>
 );

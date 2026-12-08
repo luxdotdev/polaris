@@ -69,7 +69,7 @@ const Running = ({ id, session }: { readonly id: number; readonly session: CardS
 
   return (
     <FooterRow>
-      <span className="text-caption text-text-subtle shrink-0">Thinking…</span>
+      <span className="text-caption text-text-subtle shrink-0">Working…</span>
       <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{text}</span>
       <Button onClick={() => stopCard(id)} tone="secondary" testId="inline-stop">
         Stop <Hint>esc</Hint>
@@ -175,7 +175,7 @@ const Footer = (props: CardProps & { readonly session: CardSession }) => {
     case "failed":
       return <Notice {...props} text={phase.message} retry />;
     case "stale":
-      return <Notice {...props} text="The file changed while it thought" retry />;
+      return <Notice {...props} text="The file changed before the edit finished" retry />;
   }
 };
 
@@ -190,7 +190,7 @@ const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
   return (
     <FooterRow>
       <span className="text-caption text-text-subtle min-w-0 flex-1" data-testid="inline-notice">
-        {name} can't edit inline. Open the selection and your prompt as an agent session instead.
+        {name} doesn't support inline edits.
       </span>
       <Button
         onClick={() => props.onOpenAsSession(props.session)}
