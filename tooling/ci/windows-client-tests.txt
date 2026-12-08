@@ -16,3 +16,4 @@ packages/client/src/languages/access.test.ts
 packages/client/src/languages/context.test.ts
 packages/client/src/install/windows
 packages/client/src/windowsPipe
+tooling/leases.test.ts

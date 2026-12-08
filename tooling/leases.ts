@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, openSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
 import { constants as os } from "node:os";
 import { join } from "node:path";
@@ -47,38 +47,38 @@ const libc = () =>
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   });
 
-/** Windows has no flock here: an exclusively created file, which a killed holder leaves behind. */
-const takeWindowsLock = async (path: string, pollMs: number): Promise<LocalLock> => {
-  while (true) {
-    try {
-      const fd = openSync(path, "wx");
-      let held = true;
+/** The local lock can't be taken here; its message says why and what to do instead. */
+export class LocalLeaseRefused extends Error {}
 
-      return {
-        fd,
-        release: () => {
-          if (!held) return;
-          held = false;
-          closeSync(fd);
-          rmSync(path, { force: true });
-        },
-      };
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
-      await setTimeout(pollMs);
-    }
-  }
-};
+const WINDOWS_REFUSAL =
+  "Windows has no local lease yet: a lock there would outlive a killed holder. Run the command without `bun run lease`, or run it under Polaris.";
 
-/** Never follows a symlink planted in the shared /tmp, and refuses a file another user made. */
+const OPEN_LOCK =
+  constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/**
+ * Opens the lock file without blocking (a FIFO there) or following a symlink, and refuses
+ * anything but a regular file of this user's.
+ */
 const openOwnLockFile = (path: string) => {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  const refused = new LocalLeaseRefused(
+    `${path} is not a lock file of this user's; remove it and run again`
+  );
+
+  let fd: number;
+
+  try {
+    fd = openSync(path, OPEN_LOCK, 0o600);
+  } catch {
+    throw refused;
+  }
+
   const facts = fstatSync(fd);
 
   if (!facts.isFile() || facts.uid !== process.getuid?.()) {
     closeSync(fd);
 
-    throw new Error(`${path} is not a lock file of this user's; remove it and run again`);
+    throw refused;
   }
 
   return fd;
@@ -95,7 +95,7 @@ export interface LocalLock {
  * every process holding the file's descriptor has exited, so a dead holder never leaves it behind.
  */
 export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLock> => {
-  if (process.platform === "win32") return takeWindowsLock(path, pollMs);
+  if (process.platform === "win32") throw new LocalLeaseRefused(WINDOWS_REFUSAL);
 
   const library = libc();
   const fd = openOwnLockFile(path);
@@ -156,7 +156,16 @@ export const runWithLease = async (args: ReadonlyArray<string>): Promise<number>
 
   if (process.env.POLARIS_HOST_SOCKET !== undefined) return underDaemon(lease, command);
 
-  const lock = await takeLocalLock(lockPath(lease, process.env.POLARIS_LEASE_LOCK_DIR ?? "/tmp"));
+  let lock: LocalLock;
+
+  try {
+    lock = await takeLocalLock(lockPath(lease, process.env.POLARIS_LEASE_LOCK_DIR ?? "/tmp"));
+  } catch (error) {
+    if (!(error instanceof LocalLeaseRefused)) throw error;
+    console.error(`bun run lease: ${error.message}`);
+
+    return 1;
+  }
 
   try {
     // fd 3 shares the locked file: the lock lasts while this wrapper or the command lives.
