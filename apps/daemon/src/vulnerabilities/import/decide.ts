@@ -193,6 +193,7 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
       sweepId: sweep.id,
       // A Fixed one found by this later Sweep is Open again, as for any Sweep.
       reopens: reopensFixed(target, sweep.id),
+      clearsPreExisting: d.preExisting?.(record.draft.locations) !== true,
       severity: own ? record.draft.severity : target.severity,
       locations: record.draft.locations,
       evidence: own ? record.draft.evidence : null,

@@ -488,6 +488,8 @@ export const vulnerabilityEventFields = {
     sweepId: SweepId,
     /** It was Fixed and is Open again: the Sweep started after the one that made it Fixed. */
     reopens: Schema.Boolean,
+    /** This observation could not establish that the Vulnerability was pre-existing. */
+    clearsPreExisting: Schema.optionalKey(Schema.Boolean),
     severity: Severity,
     locations: Schema.Array(VulnerabilityLocation),
     /** Null keeps the evidence; Proved replaces Reasoned and adds its attachments to Proved. */

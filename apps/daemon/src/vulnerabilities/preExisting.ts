@@ -1,4 +1,4 @@
-/** Compare code at a Sweep's locations against the checkout's baseline (ADR 0129). */
+/** Check whether a Sweep can establish attribution to the review base (ADR 0129). */
 import { isAbsolute } from "node:path";
 import { VulnerabilityLocation, type Vulnerability } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -12,10 +12,6 @@ const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
 const BLOB = /^100(?:644|755) blob [0-9a-f]+\t/;
 
-const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
-
-const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm;
-
 const codePath = (path: string) =>
   !isAbsolute(path) &&
   !path.includes("\\") &&
@@ -23,97 +19,100 @@ const codePath = (path: string) =>
   path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
 const readGit = (cwd: string, args: ReadonlyArray<string>) =>
-  gitTextEffect(cwd, args, LIMITS).pipe(Effect.orElseSucceed(() => null));
+  gitTextEffect(cwd, ["--no-replace-objects", ...args], LIMITS).pipe(
+    Effect.orElseSucceed(() => null)
+  );
 
-/** Deletions touching the reported range (or its edge) count as changes too. */
-const editsOf = (patch: string | null) => {
-  if (patch === null || /^(?:old mode|new mode|deleted file mode|new file mode) /m.test(patch))
-    return [];
+const treeDiff = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"];
 
-  return [...patch.matchAll(HUNK)].map((hunk) => {
-    const start = Number(hunk[1]);
-    const size = Number(hunk[2] ?? 1);
+/** A changed caller may make an unchanged location relevant. Inspect the whole checkout. */
+const atBase = Effect.fnUntraced(function* (cwd: string, base: string) {
+  if ((yield* readGit(cwd, [...treeDiff, base, "HEAD", "--"])) === null) return false;
 
-    return size === 0 ? { start, end: start + 1 } : { start, end: start + size - 1 };
-  });
-};
-
-/** Unknown baselines or locations never earn the label, including when a bounded read fails. */
-export const unchangedCode = Effect.fnUntraced(function* (
-  cwd: string,
-  baseline: string | undefined,
-  locations: Locations,
-  inspectLines: boolean
-) {
-  const code = locations.filter(VulnerabilityLocation.guards.Code);
-
-  if (code.length === 0) return undefined;
-
-  const base =
-    baseline ?? (yield* readGit(cwd, ["reflog", "--format=%H", "HEAD"]))?.split("\n").at(-1);
-
-  if (base === undefined || !COMMIT.test(base)) return undefined;
-
-  if ((yield* readGit(cwd, ["merge-base", "--is-ancestor", base, "HEAD"])) === null)
-    return undefined;
-
-  const [recorded, diff] = yield* Effect.all(
+  const [history, index] = yield* Effect.all(
     [
-      readGit(cwd, ["ls-tree", "-rz", base]),
-      readGit(cwd, [...DIFF, "--name-only", "-z", base, "--"]),
+      readGit(cwd, ["merge-base", "--is-ancestor", base, "HEAD"]),
+      readGit(cwd, ["ls-files", "-v", "-z"]),
     ],
     { concurrency: 2 }
   );
 
-  if (diff === null || recorded === null) return undefined;
+  if (history === null || index === null) return false;
 
-  const tracked = new Set(
-    recorded
-      .split("\0")
-      .filter((row) => BLOB.test(row))
-      .map((row) => row.replace(BLOB, ""))
+  // Lowercase and skip-worktree entries can hide local changes from Git's status.
+  if (!index.split("\0").every((row) => row === "" || row.startsWith("H "))) return false;
+
+  return (
+    (yield* readGit(cwd, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=normal",
+      "--ignored=matching",
+      "--ignore-submodules=none",
+    ])) === ""
   );
+});
 
-  const changed = new Set(diff.split("\0"));
+const lastLine = (blob: string) => {
+  if (blob === "" || blob.includes("\0")) return 0;
+  let lines = 1;
 
-  const paths = new Set(
-    code.flatMap(({ path, lines }) =>
-      inspectLines && lines !== null && codePath(path) && tracked.has(path) && changed.has(path)
-        ? [path]
-        : []
-    )
-  );
+  for (let i = blob.indexOf("\n"); i >= 0; i = blob.indexOf("\n", i + 1)) lines += 1;
 
-  const edits = new Map(
+  return lines;
+};
+
+/** Unknown or dirty checkouts and unverified locations never earn the label. */
+export const unchangedCode = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string | undefined,
+  locations: Locations
+) {
+  if (base === undefined || !COMMIT.test(base)) return undefined;
+
+  const code = locations.filter(VulnerabilityLocation.guards.Code);
+  const paths = new Set(code.map(({ path }) => path).filter(codePath));
+
+  if (paths.size === 0 || !(yield* atBase(cwd, base))) return undefined;
+  const tree = yield* readGit(cwd, ["ls-tree", "-rz", base]);
+
+  if (tree === null) return undefined;
+
+  const entries = tree.split("\0").filter((row) => row !== "");
+
+  // A symlink or submodule may refer to content Git did not verify here.
+  if (!entries.every((row) => BLOB.test(row))) return undefined;
+  const tracked = new Set(entries.map((row) => row.replace(BLOB, "")));
+
+  const lineCounts = new Map(
     yield* Effect.forEach(
-      paths,
+      new Set(
+        code.flatMap(({ path, lines }) =>
+          lines != null && paths.has(path) && tracked.has(path) ? [path] : []
+        )
+      ),
       (path) =>
-        readGit(cwd, [...DIFF, "--unified=0", base, "--", `:(top,literal)${path}`]).pipe(
-          Effect.map((patch) => [path, editsOf(patch)] as const)
+        readGit(cwd, ["show", `${base}:${path}`]).pipe(
+          Effect.map((blob) => [path, blob === null ? 0 : lastLine(blob)] as const)
         ),
       { concurrency: 2 }
     )
   );
 
-  return (locations: Locations) => {
-    const code = locations.filter(VulnerabilityLocation.guards.Code);
+  return (locations: Locations) =>
+    locations.length > 0 &&
+    locations.every((location) => {
+      if (!VulnerabilityLocation.guards.Code(location)) return false;
+      const { path, lines } = location;
 
-    return (
-      code.length > 0 &&
-      code.every(({ path, lines }) => {
-        if (!codePath(path) || !tracked.has(path)) return false;
-
-        if (!changed.has(path)) return true;
-
-        if (lines === null || lines.end < lines.start) return false;
-        const hunks = edits.get(path);
-
-        return (
-          hunks !== undefined &&
-          hunks.length > 0 &&
-          hunks.every((hunk) => hunk.end < lines.start || lines.end < hunk.start)
-        );
-      })
-    );
-  };
+      return (
+        paths.has(path) &&
+        tracked.has(path) &&
+        (lines === null ||
+          (lines.start >= 1 &&
+            lines.end >= lines.start &&
+            lines.end <= (lineCounts.get(path) ?? 0)))
+      );
+    });
 });

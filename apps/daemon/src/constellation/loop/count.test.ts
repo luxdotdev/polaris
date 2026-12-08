@@ -25,7 +25,6 @@ import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { loopChecksLayer } from "./host.ts";
 import { firstRound, L } from "./loop.testing.ts";
-import { loopStatusLines } from "./format.ts";
 import { loopOf } from "./model.ts";
 import { LoopRunner, loopRunnerLayer } from "./runner.ts";
 
@@ -172,7 +171,7 @@ test("a count Loop reads its checkout’s open Vulnerabilities at or above the S
   expect(after).toMatchObject({ status: "running", round: 2 });
 });
 
-test("a count Loop exits and reports pre-existing Vulnerabilities alongside open Lows", async () => {
+test("a label with no verified review base cannot make a count Loop exit", async () => {
   const after = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -219,11 +218,11 @@ test("a count Loop exits and reports pre-existing Vulnerabilities alongside open
     )
   );
 
-  expect(after.rounds[0]).toMatchObject({ reading: { count: 0 }, met: true });
-  expect(after.status).toBe("exited");
-  expect(loopStatusLines(after).join("\n")).toContain(
-    "Still open: V-2 (Low), V-3 (High, pre-existing)."
-  );
+  expect(after.rounds[0]).toMatchObject({
+    reading: { count: 1, remaining: [{ id: v(2), severity: "low" }] },
+    met: false,
+  });
+  expect(after).toMatchObject({ status: "running", round: 2 });
 });
 
 test("a Workspace with no Vulnerability recorded counts none, and the Loop exits", async () => {

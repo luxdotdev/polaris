@@ -57,7 +57,7 @@ module vulnerabilities_model {
   pure val SEVERITIES = Set(1, 2)
   /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
   type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
-                        open: bool, severity: int, preExisting: bool }
+                        open: bool, severity: int, preExisting: bool, labelVerified: bool }
 
   pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
@@ -70,11 +70,20 @@ module vulnerabilities_model {
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
     confirmationVisible or publishedRecord
 
+  pure def verifiedLabel(r: ScopedRecord): bool = r.preExisting and r.labelVerified
+
+  pure def afterFind(r: ScopedRecord, observationAtBase: bool): ScopedRecord =
+    { ...r, preExisting: r.preExisting and observationAtBase }
+
+  pure def unpairedInLoop(attempt: { worker: int, checkout: int, started: int, ended: int },
+                          sweep: { worker: int, checkout: int, started: int }): bool =
+    sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
+
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
-    r.open and r.severity >= threshold and not(r.preExisting)
+    r.open and r.severity >= threshold and not(verifiedLabel(r))
 
   pure def reportedAtExit(r: ScopedRecord): bool =
-    r.open and (r.severity == 1 or r.preExisting)
+    r.open and (r.severity == 1 or verifiedLabel(r))
 
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
@@ -420,7 +429,7 @@ module vulnerabilities {
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
 
   pure val previous = { id: 1, checkout: 1, review: 1, side: 1, round: 1,
-                        open: true, severity: 2, preExisting: true }
+                        open: true, severity: 2, preExisting: true, labelVerified: true }
 
   run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
     visibleIn(previous, 2, 1, 2, 2, "dispatched"),
@@ -460,12 +469,21 @@ module vulnerabilities {
       view.confirmed.size() == 1 and safety,
     })
 
-  run openedBeforeTheChangeReportedButNotCountedTest = init.expect(and {
+  run onlyVerifiedAttributionIsReportedWithoutCountingTest = init.expect(and {
     not(blocksLoop(previous, 2)),
     reportedAtExit(previous),
-    blocksLoop({ ...previous, preExisting: false }, 2),
+    blocksLoop({ ...previous, labelVerified: false }, 2),
+    blocksLoop(afterFind(previous, false), 2),
+    not(blocksLoop(afterFind(previous, true), 2)),
+    blocksLoop(afterFind(afterFind(previous, false), true), 2),
     reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
     not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
+    unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 2, started: 4 }),
+    not(unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 3, started: 4 })),
+    not(unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 2, started: 0 })),
   })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded

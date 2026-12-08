@@ -257,6 +257,9 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
       return {
         credits,
         severity: severityOf(credits, v.severity),
+        ...originField(
+          v.preExisting === true && e.clearsPreExisting === true ? false : v.preExisting
+        ),
         locations: joinLocations(v.locations, e.locations),
         evidence: joinEvidence(v.evidence, e.evidence),
         fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),

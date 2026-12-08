@@ -20,15 +20,19 @@ selects the checkout book before ranking, deduplicating, reading or mutating it.
 Worktree by id; omitting it selects the Workspace directory. Agent tools infer the checkout from the
 Agent Session and do not accept it as input.
 
-`preExisting: true` labels a record whose reported code was already there. At the first record, the
-Daemon compares the Sweep's checkout (including staged and unstaged changes) with the first
-Attempt's base in its Constellation, or the Worktree's first recorded HEAD outside a Constellation.
-Using the first base means a later Round does not relabel code introduced earlier in the same
-Constellation. For a file location, the file must be a tracked regular file, unchanged at the
-recorded lines (or unchanged as a whole when no lines are known). Imports use whole-file comparison.
-Without enough evidence, including a route-only record or missing Git history, the Daemon does
-not label it. The label is attribution, not status or Severity; an explicit merge only keeps it
-when both records are labelled. Older payloads can omit it.
+`preExisting: true` labels a record only when the Daemon can establish attribution to the review
+base. A Loop uses the accepted change dependency's recorded Attempt base, not the first commit a
+Sweep was dispatched on. If dependencies do not establish one base, the label is withheld. A
+non-Loop worker may use its own recorded Attempt base. Outside a Constellation the Daemon has no
+trusted review base and does not use the Worktree's reflog.
+
+An unchanged cited line cannot rule out a new caller or dependency. The checkout must match the
+base tree with no staged, unstaged, untracked or ignored changes, and every Code location must be
+in a tracked regular file and, when lines are given, inside the file. Missing history, unsafe index
+flags, symlinks, submodules, unreadable state and Route locations withhold the label. A later Sweep or import that finds
+the record without establishing attribution clears the label, whether it matched by id or
+fingerprint. A repeat never promotes an unlabelled record, and an explicit merge keeps the label
+only when both records have it. Older payloads can omit it.
 
 Paired Sweeps share one review's history, and workers under a Loop can re-check the Loop's library
 of records across Rounds. This is an exception to checkout scope, not a Workspace-wide merge.
@@ -49,9 +53,12 @@ no longer finds the Vulnerability, but it does not replace the original confirma
 status tools keep the independent-review rules of ADR 0123.
 
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
-reviews). It counts only Open Vulnerabilities at or above the chosen Severity without the label.
-The exit report still lists Open Lows and Open pre-existing Vulnerabilities, with a total if the
-list is cut. Labelled records remain Open and can be fixed, dismissed or confirmed as before.
+reviews). An unpaired Sweep from a worker still counts in its Attempt's Worktree after that
+Attempt ends, without publishing the Sweep to sibling pairs. The Loop counts Open Vulnerabilities
+at or above its chosen Severity unless it can verify the label on the Lead's and the credited
+Sweeps' checkouts against this Loop's baseline. A legacy label, another base or uncertainty
+cannot make it exit. The exit report still lists Open Lows and verified Open pre-existing
+Vulnerabilities, with a total if the list is cut. The label never changes status or Severity.
 
 ## Considered options
 

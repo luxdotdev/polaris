@@ -293,6 +293,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
           sweepId: sweep.id,
           // Fixed reopens only here, and only for a Sweep started after the one that fixed it.
           reopens: reopensFixed(target, sweep.id),
+          clearsPreExisting: d.preExisting?.(draft.locations) !== true,
           severity: draft.severity,
           locations: draft.locations,
           evidence: draft.evidence,
