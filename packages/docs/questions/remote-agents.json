@@ -24,7 +24,7 @@
     ]
   },
   "turn-remote-agents-on-for-a-host": {
-    "hash": "812d1674d7848f9b",
+    "hash": "cbf3ea4d1d4b221a",
     "questions": [
       "enable remote agents on a host",
       "sign in to polaris cloud",
@@ -83,13 +83,13 @@
     ]
   },
   "revoke-an-agent-or-turn-remote-agents-off": {
-    "hash": "9fee318b2451e144",
+    "hash": "499f52ad3c65288a",
     "questions": [
       "remove claude's access to my host",
       "revoked agent still working",
       "how long until revoke takes effect",
       "disconnect remote agents in the browser",
-      "E-HOST-OFFLINE error",
+      "block cloud agents when the gateway is down",
       "cut off all cloud agents at once",
       "what happens to sessions a revoked agent started"
     ]

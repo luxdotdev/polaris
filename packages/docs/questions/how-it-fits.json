@@ -1,6 +1,6 @@
 {
   "": {
-    "hash": "a1246a72d32d5791",
+    "hash": "bf850831db1e4ffa",
     "questions": [
       "do agents keep running when i close my laptop",
       "what happens if i lose wifi mid task",
@@ -34,19 +34,19 @@
     ]
   },
   "why-no-message-is-lost-or-repeated": {
-    "hash": "56ae09ece34d1ee6",
+    "hash": "f5f09443edddb40c",
     "questions": [
       "will i miss messages if my connection drops",
       "phone and laptop show the same conversation",
       "app reconnected what did i miss",
       "can a prompt get sent twice",
       "messages out of order between devices",
-      "how polaris syncs a conversation across apps",
+      "older messages missing after reopening the app",
       "what happens to my prompt after i hit send"
     ]
   },
   "what-keeps-running-when-you-close-the-app-or-the-laptop": {
-    "hash": "6eb9ff96c026a869",
+    "hash": "a68b832b5ca93b9c",
     "questions": [
       "agent stopped when i closed the lid",
       "does quitting the app stop my agents",

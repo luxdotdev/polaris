@@ -111,7 +111,7 @@ const steps: readonly Step[] = [
   {
     name: "Catch up",
     title: "The app catches up",
-    text: "The Desktop App reconnects and gets the three items it missed, then follows the session live again. Nothing is missed, and nothing shows twice. If you quit the app instead, it shows the whole session when it opens again.",
+    text: "The Desktop App reconnects and gets the three items it missed, then follows the session live again. Nothing is missed, and nothing shows twice. If you quit the app instead, it opens the session at its latest turns.",
     hop: "replay",
     logged: 7,
     marked: [5, 6, 7],

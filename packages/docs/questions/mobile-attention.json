@@ -1,11 +1,11 @@
 {
   "": {
-    "hash": "7f4c3213081432e6",
+    "hash": "4a9f056e3438a2fc",
     "questions": [
       "approve an agent from my iphone lock screen",
-      "answer agents without opening the app",
+      "approve without opening the app",
       "phone notifications for agent approvals",
-      "face id to approve a command",
+      "face id or passcode to approve a command",
       "polaris widgets on iphone",
       "what does needs you mean on mobile"
     ]
