@@ -11,7 +11,7 @@ import {
   type LogRecorder,
   makeLogRecorder,
 } from "@polaris/client/selfTraces/logs";
-import { Cause, Exit, Option, Predicate, Schema, Tracer } from "effect";
+import { Cause, Exit, Option, Predicate, Pull, Schema, Tracer } from "effect";
 import { VERSION } from "../../service/platform.ts";
 
 export const DAEMON_SERVICE = "polaris-daemon";
@@ -50,11 +50,14 @@ const attributesOf = (entries: Iterable<readonly [string, unknown]>): TraceAttri
   );
 
 const statusOf = (exit: Exit.Exit<unknown, unknown>) => {
-  if (Exit.isSuccess(exit)) return { status: "ok" as const, statusMessage: "" };
+  const completed = Exit.isSuccess(exit) ? exit : Pull.doneExitFromCause(exit.cause);
 
-  if (Cause.hasInterruptsOnly(exit.cause)) return { status: "unset" as const, statusMessage: "" };
+  if (Exit.isSuccess(completed)) return { status: "ok" as const, statusMessage: "" };
 
-  return { status: "error" as const, statusMessage: Cause.pretty(exit.cause).slice(0, 1024) };
+  if (Cause.hasInterruptsOnly(completed.cause))
+    return { status: "unset" as const, statusMessage: "" };
+
+  return { status: "error" as const, statusMessage: Cause.pretty(completed.cause).slice(0, 1024) };
 };
 
 export const selfSpanOf = (span: Tracer.NativeSpan): SelfSpan | null => {

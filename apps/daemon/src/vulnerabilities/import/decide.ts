@@ -33,7 +33,7 @@ import {
 } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
-import { budgetRefusal } from "../listSize.ts";
+import { writeBudget } from "../listSize.ts";
 import type { ImportedRecord, ImportedReport } from "./report.ts";
 
 const events = DomainEvent.cases;
@@ -51,12 +51,19 @@ class Decided {
 
   constructor(
     public book: VulnerabilityBook,
+    public visible: VulnerabilityBook,
     readonly at: string
   ) {}
 
-  add(event: VulnerabilityEvent) {
+  add(event: VulnerabilityEvent, visible = event) {
     this.events.push(event);
-    this.book = foldVulnerabilityEvent(this.book, event, this.at);
+    const next = foldVulnerabilityEvent(this.book, event, this.at);
+
+    this.visible =
+      this.visible === this.book && visible === event
+        ? next
+        : foldVulnerabilityEvent(this.visible, visible, this.at);
+    this.book = next;
   }
 }
 
@@ -99,10 +106,17 @@ const suppress = (
   id: VulnerabilityId,
   record: ImportedRecord
 ) => {
-  const target = resolveVulnerability(decided.book, id);
+  const target = resolveVulnerability(decided.visible, id);
+  const stored = resolveVulnerability(decided.book, id);
   const suppression = record.suppression;
 
-  if (suppression === null || target?.status !== "open" || sweep.source === null) return;
+  if (
+    suppression === null ||
+    target?.status !== "open" ||
+    stored?.status !== "open" ||
+    sweep.source === null
+  )
+    return;
   const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
   const tool = sweep.source.tool;
 
@@ -127,6 +141,7 @@ const suppress = (
     decided.add(
       events.VulnerabilityDismissalProposed.make({
         ...on,
+        pairing: d.paired.pairing,
         proposal: new DismissalProposal({
           reason: suppression.reason,
           note: `${tool} suppression: ${suppression.justification ?? "no justification given"}`,
@@ -169,7 +184,7 @@ const byOwn = (v: Vulnerability, record: ImportedRecord) =>
   record.fingerprints.some((f) => f.startsWith("sarif:") && v.fingerprints.includes(f));
 
 const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: ImportedRecord) => {
-  const target = listed(decided.book).find((v) => finds(v, record));
+  const target = listed(decided.visible).find((v) => finds(v, record));
   const observationVerified = d.preExisting?.(record.draft.locations) === true;
 
   if (target === undefined) {
@@ -187,22 +202,32 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
     return;
   }
 
+  const stored = resolveVulnerability(decided.book, target.id);
+
+  if (stored === undefined || stored.id !== target.id) return;
   const own = byOwn(target, record);
+  const reopens = reopensFixed(stored, sweep.id);
+
+  const event = events.VulnerabilityFound.make({
+    workspaceId: d.workspaceId,
+    vulnerabilityId: target.id,
+    sweepId: sweep.id,
+    reopens,
+    clearsPreExisting: !observationVerified,
+    observationVerified,
+    severity: own ? record.draft.severity : target.severity,
+    locations: record.draft.locations,
+    evidence: own ? record.draft.evidence : null,
+    fingerprints: own ? record.fingerprints : [],
+  });
+
+  const visibleReopens = reopensFixed(target, sweep.id);
 
   decided.add(
-    events.VulnerabilityFound.make({
-      workspaceId: d.workspaceId,
-      vulnerabilityId: target.id,
-      sweepId: sweep.id,
-      // A Fixed one found by this later Sweep is Open again, as for any Sweep.
-      reopens: reopensFixed(target, sweep.id),
-      clearsPreExisting: !observationVerified,
-      observationVerified,
-      severity: own ? record.draft.severity : target.severity,
-      locations: record.draft.locations,
-      evidence: own ? record.draft.evidence : null,
-      fingerprints: own ? record.fingerprints : [],
-    })
+    event,
+    visibleReopens === reopens
+      ? event
+      : events.VulnerabilityFound.make({ ...event, reopens: visibleReopens })
   );
 
   if (own) suppress(d, decided, sweep, target.id, record);
@@ -242,8 +267,10 @@ export const decideImport = (
       })
     );
 
-  if (importedAs(d.book, report.source.digest) !== undefined) return Effect.succeed([]);
-  const decided = new Decided(d.book, d.at);
+  const visible = d.projection?.book ?? d.book;
+
+  if (importedAs(visible, report.source.digest) !== undefined) return Effect.succeed([]);
+  const decided = new Decided(d.book, visible, d.at);
   const sweepId = SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`);
 
   decided.add(
@@ -278,7 +305,7 @@ export const decideImport = (
   }
 
   const sweep = sweepNow();
-  const gone = sweep === undefined ? [] : missing(decided.book, sweep, report);
+  const gone = sweep === undefined ? [] : missing(decided.visible, sweep, report);
   const on = { workspaceId: d.workspaceId, sweepId };
 
   decided.add(
@@ -295,7 +322,11 @@ export const decideImport = (
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
   // A feed's snapshot carries the whole list in one frame.
-  const refused = budgetRefusal(decided.book, "E-IMPORT");
+  const refused = writeBudget(
+    () => decided.book,
+    "E-IMPORT",
+    d.projection === undefined ? undefined : () => decided.visible
+  );
 
   return refused === null ? Effect.succeed(decided.events) : Effect.fail(refused);
 };

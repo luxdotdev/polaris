@@ -17,6 +17,8 @@ import { Effect, Layer, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { noteFileRead } from "../memory/fileReads.ts";
 import { BlobChannel, ServiceError } from "../services.ts";
+import { EventStore } from "../store/EventStore.ts";
+import { noteWorkspaceWatchFailure } from "../workspaces/presence.ts";
 import { EditorFilesRpcsLive } from "./EditorFilesRpcs.ts";
 import { FileSearch } from "./FileSearch.ts";
 import {
@@ -124,14 +126,23 @@ export const handleWatchFiles = ({ root }: { readonly root: string }) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const search = yield* FileSearch;
+      const store = yield* EventStore;
 
-      return search.watch(root);
+      return search
+        .watch(root)
+        .pipe(
+          Stream.tapError((error) =>
+            error.code === "ENOENT" || error.code === "ENOTDIR"
+              ? noteWorkspaceWatchFailure(store, resolveHostPath(root))
+              : Effect.void
+          )
+        );
     })
   );
 
 /**
- * Requires `FileSearch` (build with `FileSearchLive()`), and `BlobChannel` per
- * request for large reads.
+ * Requires `FileSearch`, `EventStore` to record Workspace presence, and
+ * `BlobChannel` per request for large reads.
  */
 export const FilesRpcsLive = Layer.merge(
   EditorFilesRpcsLive,

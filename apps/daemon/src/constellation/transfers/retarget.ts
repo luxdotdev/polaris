@@ -7,7 +7,13 @@ import { type Constellation, ConstellationTransferError, type TaskId } from "@po
 import { resolveCommit } from "../../git/git.ts";
 import { mergedInto } from "../../git/constellationBundles.ts";
 import { listWorktrees, samePath } from "../../git/WorktreeTracker.ts";
-import { foreignCheckout, leadPathOf, leadWorktreePath } from "../leadCheckout.ts";
+import {
+  foreignCheckout,
+  integrationBranch,
+  integrationWorktreePath,
+  leadPathOf,
+  leadWorktreePath,
+} from "../leadCheckout.ts";
 
 export interface LeadTarget {
   readonly branch: string;
@@ -150,12 +156,17 @@ export const leadTarget = async (
 
   const target = checkout?.path ?? leadPathOf(graph, repo) ?? repo;
   const holder = worktrees.find((w) => w.branch === branch);
+  const integration = branch === integrationBranch(graph.id);
 
-  // Accept merges where the branch is checked out only when that is the lead's own or Polaris's.
+  const owned = integration
+    ? integrationWorktreePath(worktrees[0]?.path ?? repo, graph.id)
+    : leadWorktreePath(target, graph.id);
+
+  // The default integration branch never follows another checkout, even the Lead's own.
   if (
     holder !== undefined &&
-    !samePath(holder.path, target) &&
-    !samePath(holder.path, leadWorktreePath(target, graph.id))
+    !samePath(holder.path, owned) &&
+    (integration || !samePath(holder.path, target))
   )
     return refused(
       "E-LEAD-BRANCH-BUSY",

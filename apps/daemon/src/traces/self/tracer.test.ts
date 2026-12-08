@@ -1,7 +1,7 @@
 /** An idle Host with Developer Mode on leaves the trace store's worker asleep (ENG-721). */
 import { expect, test } from "bun:test";
 import type { SelfSpan } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Cause, Effect, Layer, Stream } from "effect";
 import { TraceStore } from "../store.ts";
 import { withTraceFixture } from "../testing.ts";
 import { selfTraceExportFor } from "./export.ts";
@@ -48,6 +48,40 @@ test("hello, auth and lease renewals, with their children, never wake the trace 
       )
     );
   }));
+
+test("a completed stream is OK, but a failing finalizer is an error", async () => {
+  const tracer = new SelfTracer({ warn: () => {}, error: () => {} });
+  const spans: SelfSpan[] = [];
+  tracer.setSink((batch) => void spans.push(...batch));
+
+  const values = await Effect.runPromise(
+    Effect.gen(function* () {
+      const pull = yield* Stream.toPull(Stream.make(1));
+      const values = yield* pull;
+      yield* pull.pipe(Effect.withSpan("finite.watch"), Effect.exit);
+
+      return values;
+    }).pipe(Effect.scoped, Effect.withTracer(tracer))
+  );
+
+  await Effect.runPromiseExit(
+    Effect.failCause(
+      Cause.combine(Cause.fail(Cause.Done()), Cause.die(new Error("close failed")))
+    ).pipe(Effect.withSpan("broken.watch"), Effect.withTracer(tracer))
+  );
+  tracer.setSink(null);
+
+  expect(values).toEqual([1]);
+  expect(spans.find((span) => span.name === "finite.watch")).toMatchObject({
+    status: "ok",
+    statusMessage: "",
+  });
+  const broken = spans.find((span) => span.name === "broken.watch");
+
+  expect(broken?.status).toBe("error");
+  expect(broken?.statusMessage).toContain("close failed");
+  expect(broken?.statusMessage).not.toContain("Cause/Done");
+});
 
 test("Self-Spans wait in memory until a batch fills", () => {
   const tracer = new SelfTracer({ warn: () => {}, error: () => {} });

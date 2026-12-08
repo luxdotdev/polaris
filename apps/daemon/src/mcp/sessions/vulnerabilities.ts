@@ -23,9 +23,7 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
   book: Effect.fnUntraced(function* (sessionId: SessionId) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
-    const book = yield* vulnerabilities.agentBook(workspaceId, sessionId);
-
-    return { caller, book: yield* vulnerabilities.seenBy(sessionId, book) };
+    return { caller, book: yield* vulnerabilities.seenBy(sessionId, workspaceId) };
   }),
   /** One command from the calling session; answers its checkout book after it. */
   run: Effect.fnUntraced(function* (
@@ -35,9 +33,9 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
   ) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
-    const book = yield* vulnerabilities.command({ workspaceId, caller, commandId, command });
+    yield* vulnerabilities.command({ workspaceId, caller, commandId, command });
 
-    return yield* vulnerabilities.seenBy(sessionId, book);
+    return yield* vulnerabilities.seenBy(sessionId, workspaceId);
   }),
   /**
    * Import a report from the session's Workspace, its working directory or the Codex Security

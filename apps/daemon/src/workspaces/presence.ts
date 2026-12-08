@@ -1,19 +1,19 @@
 /**
- * Whether each Workspace's directory is still there (ENG-1152). Background work
- * (checkpoint pruning, the Origins backfill) checks before it runs git, records
- * a change as `WorkspaceUpdated` so Clients see `missing`, and skips the missing ones.
+ * Whether each registered Workspace's directory is still there (ENG-1152, ENG-1301).
+ * Background work skips missing Workspaces; Clients see changes as `WorkspaceUpdated`.
  */
 import { DomainEvent, Workspace, type WorkspaceId } from "@polaris/protocol";
 import { stat } from "node:fs/promises";
 import { Effect } from "effect";
+import { isWithin } from "../files/fs.ts";
 import type { EventStore } from "../store/EventStore.ts";
 
-/** Gone only on ENOENT or a non-directory at `path`; EACCES, ENOTDIR and other errors count as there. */
+/** Missing when the directory is absent or a path component is not a directory, not on permission errors. */
 export const isDirectoryMissing = (path: string): Effect.Effect<boolean> =>
   Effect.promise(() =>
     stat(path).then(
       (stats) => !stats.isDirectory(),
-      (error: NodeJS.ErrnoException) => error.code === "ENOENT"
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR"
     )
   );
 
@@ -68,4 +68,16 @@ export const refreshWorkspacePresence = (
       .pipe(Effect.catchCause((cause) => Effect.logWarning("recording missing Workspaces", cause)));
 
     return new Set(observed.flatMap(({ id, missing }) => (missing ? [id] : [])));
+  });
+
+/** A failed files watch can observe a missing Workspace before the next sweep. */
+export const noteWorkspaceWatchFailure = (store: EventStore["Service"], path: string) =>
+  Effect.gen(function* () {
+    const model = yield* store.model;
+
+    const containing = [...model.workspaces.values()].filter(
+      (workspace) => !workspace.missing && isWithin(workspace.path, path)
+    );
+
+    if (containing.length > 0) yield* refreshWorkspacePresence(store, containing);
   });

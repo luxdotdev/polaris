@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Attempt,
@@ -10,6 +11,7 @@ import {
   ReviewAction,
   WorkerPlacement,
   Workspace,
+  WorktreeRequest,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Predicate, Struct } from "effect";
 import { gitText } from "../../git/git.ts";
@@ -92,7 +94,7 @@ const layers = (root: string, runtimeBase: ConstellationRuntimeService = fallbac
 };
 
 /** A started Constellation whose one Task runs as `attempt` in `repo`. */
-const started = (repo: string, attempt: Attempt) =>
+const started = (repo: string, attempt: Attempt, integrate = false) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     yield* store.commit({
@@ -113,15 +115,15 @@ const started = (repo: string, attempt: Attempt) =>
           DomainEvent.cases.SessionCreated.make({ session: fixtureSession(repo) }),
         ]),
     });
-    yield* decided(
-      "plan",
-      C.Plan.make({
-        constellationId: CID,
-        start: { name: "accept", workspaceId: WS, leadSessionId: LEAD },
-        operations: [PlanOperation.cases.Add.make({ task: task() })],
-      }),
-      ctx()
-    );
+
+    const plan = C.Plan.make({
+      constellationId: CID,
+      start: { name: "accept", workspaceId: WS, leadSessionId: LEAD },
+      operations: [PlanOperation.cases.Add.make({ task: task() })],
+    });
+
+    if (integrate) yield* (yield* Constellations).command({ kind: "user" }, id("plan"), plan);
+    else yield* decided("plan", plan, ctx());
     yield* decided(
       "dispatch",
       C.Dispatch.make({
@@ -136,6 +138,83 @@ const started = (repo: string, attempt: Attempt) =>
       ctx({ attempts: [attempt] })
     );
   });
+
+test("a new plan merges Accepts in its integration worktree without touching the Lead's checkout", async () => {
+  const root = newTempDir("integration-", { short: true });
+  const repo = await makeRepo({ "README.md": "base\n" });
+  const tree = `${repo}.worktrees/A`;
+  const integration = join(`${repo}.worktrees`, CID, "integration");
+
+  try {
+    await gitText(repo, ["worktree", "add", "-q", "-b", "polaris/A", tree]);
+    const attempt = Attempt.make(Struct.assign(draft(), { worktree: tree, branch: "polaris/A" }));
+    const base = await gitText(repo, ["rev-parse", "HEAD"]);
+    write(repo, "README.md", "the user's uncommitted edit\n");
+    write(tree, "README.md", "the worker's committed edit\n");
+    const head = await commitAll(tree, "worker");
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const graphs = yield* Constellations;
+        yield* started(repo, attempt, true);
+        expect(yield* Effect.promise(() => gitText(integration, ["rev-parse", "HEAD"]))).toBe(base);
+        const trees = yield* ConstellationWorktrees;
+
+        const placement = yield* Effect.flip(
+          trees.prepare(
+            WorktreeRequest.make({
+              key: "integration-as-worker",
+              constellationId: CID,
+              task: task(),
+              repoPath: repo,
+              leadPath: repo,
+              branchPrefix: "polaris",
+              base: null,
+              worktree: integration,
+              branch: null,
+            })
+          )
+        );
+
+        expect(placement.message).toBe("That worktree is reserved for Constellation integration");
+        yield* decided(
+          "claim",
+          C.WorkerClaim.make({
+            constellationId: CID,
+            attemptId: attempt.id,
+            claim: report(attempt.branch, head),
+          }),
+          ctx({
+            binding: { kind: "session", sessionId: attempt.sessionId },
+            claimProbe: { dirtyPaths: [], branch: attempt.branch, head },
+          })
+        );
+        const { constellation } = yield* graphs.status({ kind: "user" }, CID, true);
+
+        const result = yield* graphs.command(
+          { kind: "user" },
+          id("accept"),
+          C.Review.make({
+            constellationId: CID,
+            attemptId: attempt.id,
+            revision: constellation!.attempts[0]!.revision,
+            action: ReviewAction.cases.Accept.make({ mergedHead: head, receipts: [] }),
+          })
+        );
+
+        expect(result.constellation?.attempts[0]?.mergedHead).toBe(head);
+        expect(yield* Effect.promise(() => gitText(integration, ["rev-parse", "HEAD"]))).toBe(head);
+      }).pipe(Effect.provide(layers(root)))
+    );
+    expect(await gitText(repo, ["branch", "--show-current"])).toBe("main");
+    expect(await gitText(repo, ["rev-parse", "HEAD"])).toBe(base);
+    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("the user's uncommitted edit\n");
+  } finally {
+    removeTempDir(root);
+    removeTempDir(`${repo}.worktrees`);
+    removeTempDir(repo);
+  }
+}, 15_000);
 
 test("the user's Accept merges the claimed head it saw into the Lead's branch, never an older one", async () => {
   const root = newTempDir("c1am-", { short: true });

@@ -63,6 +63,29 @@ of its author covers the fix. Unknown provenance does not release a sibling's in
 An accepted pair's Agent Session in the same Worktree keeps access to that published history,
 including after a new Round starts and before its workers are dispatched.
 
+A contribution to a shared record follows the same rule as a new record. A re-find names its
+Sweep; an update or dismissal proposal stamps the deciding Attempt's pair and Round even before
+its Sweep starts. Legacy writes use the fix's stamp or the covering Attempt, and a sibling's
+write with unknown provenance stays held. The paired view replays the Workspace's record events
+from the same store snapshot, skipping hidden inputs before the fold combines them. This keeps a
+published suggestion when a sibling replaces it, and a sibling's proof and locations do not take
+space in another pair's view. The ordinary Client view still uses the folded rows.
+
+Commands use that same paired view under the commit lock, including prior events staged in a
+group commit. Fixes and dismissal proposals are accepted against the caller's Open record and
+recorded as intents. Each replay applies the intent only if the record was Open at that point in
+its history. A held confirmation therefore cannot reject the write or hide it from its author, but
+keeps the authoritative record Fixed and discards the superseded intent when the confirmation
+becomes visible. Other fields in the same update still apply. Fingerprints from held re-finds
+cannot redirect matches. A pair can still independently match an entirely held record's first
+report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
+cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.
+
+The paired command checks the projected list against the snapshot byte budget before checking the
+stored list. Neither is an upper bound on the other: a held Sweep can grow the stored list, while
+an Open-only fix can grow just the projected list. Either overflow returns the same refusal,
+without saying which list exceeded the budget or how large it was.
+
 For a record published in an earlier Round of the review, confirmation updates the shared Fixed
 status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
 no longer finds the Vulnerability, but it does not replace the original confirmation. History and

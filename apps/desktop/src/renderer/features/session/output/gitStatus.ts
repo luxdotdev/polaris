@@ -1,6 +1,8 @@
 /** The rail's git facts for a session's cwd: `git.status`, again on each burst of file changes. */
 import { useEffect, useState } from "react";
+import { useApp, useConnection } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
+import { workspacePathMissing } from "../workspacePresence.ts";
 
 export type GitFacts =
   | { readonly kind: "loading" }
@@ -16,15 +18,18 @@ export type GitFacts =
 export const useGitFacts = (hostKey: string, cwd: string | null, tick: number): GitFacts => {
   const [facts, setFacts] = useState<{ key: string; value: GitFacts } | null>(null);
   const key = `${hostKey}\u0000${cwd ?? ""}`;
+  const app = useConnection().store;
+  const missing = useApp((s) => cwd !== null && workspacePathMissing(s, hostKey, cwd));
 
   useEffect(() => {
-    if (cwd === null) return undefined;
+    if (cwd === null || missing || workspacePathMissing(app.getState(), hostKey, cwd))
+      return undefined;
     let live = true;
 
     void polaris()
       .request("git.status", { hostKey, cwd })
       .then((result) => {
-        if (!live) return;
+        if (!live || workspacePathMissing(app.getState(), hostKey, cwd)) return;
 
         const value: GitFacts = result.ok
           ? {
@@ -42,7 +47,7 @@ export const useGitFacts = (hostKey: string, cwd: string | null, tick: number): 
     return () => {
       live = false;
     };
-  }, [hostKey, cwd, key, tick]);
+  }, [app, hostKey, cwd, key, tick, missing]);
 
   return facts?.key === key ? facts.value : { kind: "loading" };
 };

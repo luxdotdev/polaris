@@ -6,6 +6,7 @@ import {
   type RemotePlacementRequest,
   WorktreeRequest,
   ConstellationTransferError,
+  type UserAccessRequired,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import type { LiveSession } from "../HostConnection.ts";
@@ -96,6 +97,19 @@ export const prepareRemotePlacement = Effect.fnUntraced(function* (
     blobId,
   });
 
+  const reportRefusal = (
+    error:
+      | ConstellationTransferError
+      | UserAccessRequired
+      | import("effect/rpc").RpcClientError.RpcClientError
+  ) =>
+    Predicate.isTagged(error, "ConstellationTransferError") && !error.retryable
+      ? owner.client["constellation.placement.resolve"]({
+          id: request.id,
+          response: RemotePlacementResponse.cases.Failed.make({ error }),
+        })
+      : Effect.void;
+
   const prepared = yield* worker.client["constellation.worktree.prepare"]({
     request: WorktreeRequest.make({
       key: request.id,
@@ -105,20 +119,14 @@ export const prepareRemotePlacement = Effect.fnUntraced(function* (
       leadPath: null,
       branchPrefix: request.graph.settings.branchPrefix ?? "polaris",
       base: request.baseHead,
+      exactBase: request.worker.base === null ? undefined : true,
       worktree: request.worker.worktree,
       branch: request.worker.branch,
     }),
-  });
+  }).pipe(Effect.tapError(reportRefusal));
 
   const attempt = yield* worker.client["constellation.worker.prepare"]({ request, prepared }).pipe(
-    Effect.tapError((error) =>
-      Predicate.isTagged(error, "ConstellationTransferError") && !error.retryable
-        ? owner.client["constellation.placement.resolve"]({
-            id: request.id,
-            response: RemotePlacementResponse.cases.Failed.make({ error }),
-          })
-        : Effect.void
-    )
+    Effect.tapError(reportRefusal)
   );
 
   yield* owner.client["constellation.placement.resolve"]({

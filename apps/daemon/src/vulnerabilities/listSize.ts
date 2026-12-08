@@ -127,26 +127,38 @@ const after = (book: VulnerabilityBook, events: ReadonlyArray<DomainEvent>, at: 
     book
   );
 
-/** The refusal when `book`'s list passes the budget; `code` says whose command it refuses. */
-export const budgetRefusal = (
-  book: VulnerabilityBook,
-  code: string
-): VulnerabilityRefused | null => {
-  const size = measureList(book);
-
-  if (size.within) return null;
+const limitRefusal = (code: string, counted?: number) => {
+  const detail = counted === undefined ? "" : ` (counted past ${(counted / MiB).toFixed(1)} MiB)`;
 
   return new VulnerabilityRefused({
     code,
-    message: `This would make the Workspace's Vulnerabilities more than ${LIST_BUDGET_BYTES / MiB} MiB as Clients receive them (counted past ${(size.bytes / MiB).toFixed(1)} MiB); they stay under ${LIST_BUDGET_BYTES / MiB} MiB`,
+    message: `This would make the Workspace's Vulnerabilities more than ${LIST_BUDGET_BYTES / MiB} MiB as Clients receive them${detail}; they stay under ${LIST_BUDGET_BYTES / MiB} MiB`,
     fix: "Nothing was recorded. Record or import fewer results with shorter texts, or merge duplicates first.",
   });
 };
 
-/** The refusal of `events` when the list after them would pass the budget. */
+/** Check the visible budget first; a paired refusal never identifies which book exceeded it (ADR 0129). */
+export const writeBudget = (
+  stored: () => VulnerabilityBook,
+  code: string,
+  visible?: () => VulnerabilityBook
+): VulnerabilityRefused | null => {
+  if (visible !== undefined && !measureList(visible()).within) return limitRefusal(code);
+  const size = measureList(stored());
+
+  return size.within ? null : limitRefusal(code, visible === undefined ? size.bytes : undefined);
+};
+
+/** The refusal of `events` when either list after them would pass the budget. */
 export const overBudget = (
   book: VulnerabilityBook,
   events: ReadonlyArray<DomainEvent>,
   at: string,
-  code: string
-) => budgetRefusal(after(book, events, at), code);
+  code: string,
+  visible?: VulnerabilityBook
+) =>
+  writeBudget(
+    () => after(book, events, at),
+    code,
+    visible === undefined ? undefined : () => after(visible, events, at)
+  );
