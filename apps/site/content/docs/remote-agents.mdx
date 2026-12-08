@@ -1,6 +1,4 @@
-You are in Claude on your phone, away from your desk. You ask it to fix a failing test in the `polaris` workspace on your Mac Studio. Claude hands the work to an agent session on the Mac Studio, follows it, and tells you when it is done. When that session wants to run a command that needs your approval, you answer it in Polaris, as you would any other.
-
-Claude here is a remote agent: an agent that runs outside all of your hosts, such as Claude on the web or an agent in Executor. Use a remote agent when the agent you talk to cannot reach your machines, but the work should run on them, in your workspaces, with your harnesses.
+A remote agent is an agent that runs outside all of your hosts, such as Claude on the web or an agent in Executor. It can hand work to an agent session on one of your hosts, follow it, and tell you when it is done. When that session needs your approval, you answer it in Polaris, as you would any other. Use a remote agent when the agent you talk to cannot reach your machines, but the work should run on them, in your workspaces, with your harnesses.
 
 A remote agent reaches your hosts through the Polaris Gateway, a service at `https://mcp.polaris.lux.dev/mcp` that Polaris Cloud runs. The gateway passes each call through the Polaris Relay to the daemon on your host, and the daemon decides whether to allow it. The gateway can read what passes through it; the relay still reads nothing.
 
@@ -14,7 +12,7 @@ A remote agent sees three tools:
 | `delegate` | Starts an agent session in a workspace on one of those hosts, by default on a new worktree, or sends a new turn to an agent session that the same agent started, and returns at once. |
 | `session` | Reads an agent session's state, the end of its transcript and what it changed (each file's added and removed lines, then the diff), and waits up to 45 seconds for it to stop working. It only reads, so an agent doesn't ask you to confirm each call. When a long diff is cut, the agent reads one file's changes by naming the file. |
 
-A remote agent can read the state and the latest turns of any agent session on the host, not only the ones it started. It can send turns only to the agent sessions that it started itself.
+A remote agent can read the state and the latest turns of every agent session on the host. It can send turns only to the agent sessions that it started itself.
 
 A remote agent can never answer an approval. When an agent session it started needs you, the agent tells you to answer in the Desktop App or on your phone. It cannot reach files, settings, secrets, terminals or git on the host, and it cannot change the permission mode of a session.
 
@@ -33,7 +31,7 @@ Remote agents are off on every host until you turn them on. You need a Desktop A
   <Step>Turn on <Ui>Remote agents</Ui>. The line under it says <Ui>On · connecting…</Ui>, then <Ui>On · 0 agents</Ui>.</Step>
 </Steps>
 
-Turning remote agents on pins your Polaris account on the host: the host admits only agents that you signed in to, with that account. It also registers the host with the gateway under the host's name, which is the name agents pass to `delegate` and `session`.
+Once remote agents are on, the host admits only agents that you signed in with the same Polaris account. Agents refer to the host by its name in `hosts`, `delegate` and `session`.
 
 <Callout kind="caution" title="Polaris Cloud reads remote agent traffic">
 The Polaris Gateway reads what a remote agent sends to your hosts and what it receives back, such as prompts, replies and the latest turns of a session, while each call is in flight. It stores and logs only metadata: which agent called which tool on which host, when, how long it took and how it ended. It never stores or logs prompts, replies, transcripts, or the names of your hosts, workspaces or sessions. The Polaris Relay still reads nothing. To keep this traffic off Polaris Cloud, leave remote agents off, or [run your own gateway](#run-your-own-gateway).
@@ -104,7 +102,7 @@ To cut off one agent:
 
 The agent is cut off on every host within 15 minutes, when its last access token lapses. Until then the row says <Ui>Revoked · cut off within 15 minutes</Ui>. Its agent sessions keep running and stay yours. To revoke an agent, the Desktop App must be signed in to the Polaris account that turned remote agents on. You can also revoke agents in a browser, at `https://auth.polaris.lux.dev/remote-agents`, with <Ui>Disconnect</Ui>. Signing out of Polaris everywhere revokes every agent in the same way.
 
-To cut off every remote agent on a host at once, turn off <Ui>Remote agents</Ui> on that host. The host forgets the gateway and your pinned account before anything else, so the next call fails with `E-HOST-OFFLINE`, even if the gateway is down. Agent sessions that remote agents started keep running.
+To cut off every remote agent on a host at once, turn off <Ui>Remote agents</Ui> on that host. The next call from any agent fails with `E-HOST-OFFLINE` at once, even if the gateway is down. Agent sessions that remote agents started keep running.
 
 ## When a host is offline
 
