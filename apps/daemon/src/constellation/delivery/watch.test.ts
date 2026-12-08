@@ -545,9 +545,34 @@ test("a Lead digest Turn carries the ConstellationDigest trigger", async () => {
   );
 });
 
+const RECIPIENT = SessionId.make("replacement-navigator");
+
+const replaceNavigator = Effect.gen(function* () {
+  const store = yield* EventStore;
+  const { graph } = yield* record;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionCreated.make({ session: session(RECIPIENT) }),
+        DomainEvent.cases.NavigatorReleased.make({
+          constellationId: CID,
+          revision: graph.revision + 1,
+          sessionId: NAV,
+          reason: "completed",
+        }),
+        DomainEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: graph.revision + 2,
+          sessionId: RECIPIENT,
+        }),
+      ]),
+  });
+});
+
 const directNavigatorShare = new Share({
   id: ShareId.make("nav-share"),
-  target: ShareTarget.cases.Session.make({ sessionId: NAV }),
+  target: ShareTarget.cases.Session.make({ sessionId: RECIPIENT }),
   issuer: "https://example.com",
   person: new SharePerson({
     id: PersonId.make("nav-guest"),
@@ -576,14 +601,15 @@ test.each([
     await w.run(
       Effect.gen(function* () {
         yield* navigated;
+        yield* replaceNavigator;
         const store = yield* EventStore;
         const { memoryPrivacy } = store;
         memoryPrivacy.bindShares(Effect.succeed(shared ? [directNavigatorShare] : []));
         yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(LEAD));
 
         if (route === "steer") {
-          yield* send(NAV, "Working already");
-          yield* signal(NAV, { type: "harness.opened" });
+          yield* send(RECIPIENT, "Working already");
+          yield* signal(RECIPIENT, { type: "harness.opened" });
         }
 
         const ended = yield* leadEnds(reply);
@@ -592,7 +618,11 @@ test.each([
           deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST))
         );
 
-        const delivered = route === "steer" ? w.steers[0] : watchTurns(w)[0]?.prompt;
+        const delivered =
+          route === "steer"
+            ? w.steers[0]
+            : w.turns.find((turn) => turn.sessionId === RECIPIENT && watchTriggered(turn.trigger))
+                ?.prompt;
 
         if (shared) {
           expect(Exit.isFailure(outcome)).toBe(true);
@@ -606,7 +636,7 @@ test.each([
           );
         }
 
-        expect(memoryPrivacy.exposed(NAV)).toBe(!shared);
+        expect(memoryPrivacy.exposed(RECIPIENT)).toBe(!shared);
       })
     );
   }
