@@ -7,19 +7,22 @@ import {
   PlanOperation,
   ReviewAction,
   SessionId,
+  TaskDefinition,
+  TaskId,
   ToolCallReference,
   TurnId,
   TurnItem,
   WorkerPlacement,
   type ConstellationCommand,
 } from "@polaris/protocol";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Schema, Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
 import {
   A,
   B,
   C,
   CID,
+  G,
   HOST,
   LEAD,
   claimed,
@@ -234,6 +237,65 @@ test("plan names each Task it changed with the revision Edit needs next", async 
   });
 
   expect(text).toStartWith("Added B (rev 0). Edited A (rev 1).");
+});
+
+test("plan names README and test files shared by parallel Tasks, not ordered Tasks", async () => {
+  const files = ["docs/README.md", "src/parser.test.ts", "src/parser.ts"];
+
+  const withArea = (draft: TaskDefinition) =>
+    TaskDefinition.make(Struct.assign(draft, { area: files }));
+
+  const { commands } = graphCommands(planned([withArea(task(A))]));
+  const middle = TaskId.make("Middle");
+
+  const { result, text } = await call(commands, "plan", {
+    operations: [withArea(task(B)), task(middle, [B]), withArea(task(G, [middle]))].map((draft) =>
+      Schema.encodeSync(PlanOperation)(PlanOperation.cases.Add.make({ task: draft }))
+    ),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(text).toContain("A and B both list docs/README.md, src/parser.test.ts");
+  expect(text).toContain("A and G both list docs/README.md, src/parser.test.ts");
+  expect(text).not.toContain("B and G both list");
+  expect(text).not.toContain("src/parser.ts");
+});
+
+test("review refreshes a stale Attempt revision when the Claim head hasn't changed", async () => {
+  const record = claimed();
+  const attempt = record.graph.attempts[0]!;
+  const { commands, current } = graphCommands(record);
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: attempt.revision - 1,
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).not.toBe(true);
+  expect(text).toStartWith("Accepted A at head;");
+  expect(current().graph.attempts[0]?.mergedHead).toBe(attempt.claim?.head);
+});
+
+test("a Claim replaced after review reads it is not accepted at the refreshed revision", async () => {
+  const record = claimed();
+  const attempt = record.graph.attempts[0]!;
+  const before = graphCommands(record);
+  const after = graphCommands(claimed(record, report("polaris/A", "replacement")));
+  const commands = { ...before.commands, command: after.commands.command };
+
+  const { result, text } = await call(commands, "review", {
+    task: "A",
+    revision: attempt.revision - 1,
+    action: Review.Accept.make({}),
+  });
+
+  expect(result.isError).toBe(true);
+  expect(text).toContain("E-REVISION");
+  expect(after.current().graph.attempts[0]).toMatchObject({
+    state: "review",
+    claim: { head: "replacement" },
+  });
 });
 
 test("a proposal is accepted without a reason", async () => {

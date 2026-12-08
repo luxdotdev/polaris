@@ -146,6 +146,7 @@ const prepareRemote = Effect.fnUntraced(function* (
 const prepareLocal = Effect.fnUntraced(function* <R>(
   input: PlacementInput,
   base: string,
+  explicitBase: boolean,
   hooks: WorkerPreparationHooks<R>
 ) {
   const placement = input.placement;
@@ -169,6 +170,7 @@ const prepareLocal = Effect.fnUntraced(function* <R>(
         leadPath: input.leadPath,
         branchPrefix: input.graph.settings.branchPrefix ?? "polaris",
         base,
+        exactBase: explicitBase ? true : undefined,
         worktree:
           path ??
           (Predicate.isTagged(placement, "New") ? placement.worktree : null) ??
@@ -219,7 +221,7 @@ const prepareOne = Effect.fnUntraced(function* <R>(
   if (baseHead === null) return yield* fail(input, "E-BASE", "The requested base is unavailable");
 
   return yield* worker === null
-    ? prepareLocal(input, baseHead, hooks)
+    ? prepareLocal(input, baseHead, base !== null, hooks)
     : prepareRemote(input, worker, baseHead);
 });
 
