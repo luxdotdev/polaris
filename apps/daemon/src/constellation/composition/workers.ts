@@ -189,8 +189,9 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
       launch(graph, attempt, task, guard, quota, setupAtBoundary),
       (result) => result === "quota",
       (onQuota) =>
-        waitForDeliveryReady(store, attempt.sessionId, quota, onQuota).pipe(
-          Effect.tap((ready) => (ready ? Effect.void : checkFailedReadiness(attempt)))
+        waitForDeliveryReady(attempt.sessionId, true, quota, onQuota).pipe(
+          Effect.tap((ready) => (ready ? Effect.void : checkFailedReadiness(attempt))),
+          Effect.provideService(EventStore, store)
         )
     );
 

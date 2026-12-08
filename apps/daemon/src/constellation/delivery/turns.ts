@@ -82,7 +82,8 @@ export const waitForBoundary = Effect.fn("Constellation.waitForBoundary")(functi
 
 const deliveryReadiness = Effect.fnUntraced(function* (
   record: SessionRecord | undefined,
-  quota: StartupQuota
+  pendingStartup: boolean,
+  quota?: StartupQuota
 ) {
   const session = record?.session;
 
@@ -90,22 +91,24 @@ const deliveryReadiness = Effect.fnUntraced(function* (
     record === undefined ||
     session === undefined ||
     session.state === "archived" ||
-    session.state === "failed"
+    (pendingStartup && session.state === "failed")
   )
     return { state: "gone" } as const;
 
-  const blocker = yield* quota.blocker(session);
+  const blocker = yield* quota?.blocker(session) ?? Effect.succeed(null);
 
   if (blocker !== null) return { state: "quota", retryAt: blocker.retryAt } as const;
   const turn = newTurn(session, "", new Date().toISOString());
+  const heldStartup = pendingStartup && quota !== undefined && session.state === "limited";
 
   const interruptedStartup =
+    pendingStartup &&
     session.state === "needs-you" &&
     record.turns.at(-1)?.status === "interrupted" &&
     record.pending.size === 0;
 
   const takesStartup =
-    (session.state === "limited" || interruptedStartup) &&
+    (heldStartup || interruptedStartup) &&
     decideSession(record, { type: "turn.send", turn }).rejection === null;
 
   return takesStartup || takesDelivery(record, turn)
@@ -115,19 +118,25 @@ const deliveryReadiness = Effect.fnUntraced(function* (
 
 /** Existing Sessions retain approvals and terminal ownership until their machine accepts a Turn. */
 export const waitForDeliveryReady = Effect.fn("Constellation.waitForDeliveryReady")(function* (
-  store: EventStore["Service"],
   sessionId: SessionId,
-  quota: StartupQuota,
-  onQuota: Effect.Effect<void>
+  pendingStartup: boolean = false,
+  quota?: StartupQuota,
+  onQuota: Effect.Effect<void> = Effect.void
 ) {
+  const store = yield* EventStore;
+
   while (true) {
     const result = yield* Effect.scoped(
       Effect.gen(function* () {
         const feed = yield* store.subscribe({ sessionId });
-        const quotaChanged = yield* quota.watch;
+        const quotaChanged = quota === undefined ? undefined : yield* quota.watch;
         const model = yield* store.model;
 
-        const readiness = yield* deliveryReadiness(model.sessions.get(sessionId), quota);
+        const readiness = yield* deliveryReadiness(
+          model.sessions.get(sessionId),
+          pendingStartup,
+          quota
+        );
 
         if (readiness.state === "gone" || readiness.state === "ready") return readiness.state;
         const changed = feed.pipe(Stream.take(1), Stream.runDrain);
@@ -135,7 +144,7 @@ export const waitForDeliveryReady = Effect.fn("Constellation.waitForDeliveryRead
         const retryAt = readiness.state === "quota" ? readiness.retryAt : null;
 
         if (readiness.state === "quota") yield* onQuota;
-        yield* quotaChanged(changed, retryAt);
+        yield* quotaChanged?.(changed, retryAt) ?? changed;
 
         return "wait";
       })
