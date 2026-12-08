@@ -144,13 +144,15 @@
     ]
   },
   "sweep-for-vulnerabilities": {
-    "hash": "60598f6936397b3e",
+    "hash": "706501f5b297c4aa",
     "questions": [
-      "can my agent check the API for security holes?",
-      "how do I import Semgrep results into Polaris?",
-      "why is a security flaw still open after the agent fixed it?",
-      "can an agent dismiss a false positive?",
-      "will repeated security checks create duplicate reports?"
+      "ask my agent to do a security scan of my code",
+      "can the agent find security holes in my api folder",
+      "import semgrep results into polaris",
+      "load a sarif report",
+      "why is a fixed security issue still showing as open",
+      "how do i dismiss a security issue the agent found",
+      "agent security audit what did it check"
     ]
   },
   "check-what-anyone-can-reach": {

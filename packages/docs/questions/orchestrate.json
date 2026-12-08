@@ -118,13 +118,14 @@
     ]
   },
   "what-happens-when-you-close-the-window": {
-    "hash": "f885e829d1f50cde",
+    "hash": "fdb9309d5571b98c",
     "questions": [
-      "do agents stop when i quit the app",
-      "closing the window doesn't quit",
-      "star icon in menu bar",
-      "how do i fully quit polaris",
-      "agents keep running after closing app"
+      "closing the window doesn't quit polaris",
+      "how do i fully quit the app",
+      "star icon in the menu bar",
+      "do agents stop when i quit polaris",
+      "menu bar number what does it mean",
+      "app still running after closing"
     ]
   }
 }

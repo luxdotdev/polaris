@@ -1,12 +1,13 @@
 {
   "": {
-    "hash": "96c32e46d9b9a418",
+    "hash": "72d4bf2cdf197c09",
     "questions": [
-      "is my server online",
-      "what does the status next to my remote machine mean",
-      "do agents stop when my laptop loses connection",
-      "app catching up after laptop wakes",
-      "remote box shows dimmed"
+      "what does reconnecting mean on my server",
+      "host shows offline what does that mean",
+      "do my agents stop if the app can't connect",
+      "server greyed out after laptop wakes up",
+      "difference between offline and needs attention",
+      "is my remote machine connected"
     ]
   },
   "the-four-connection-states": {
@@ -31,15 +32,16 @@
     ]
   },
   "needs-attention-problems-that-only-you-can-fix": {
-    "hash": "c2ed60eebba04d63",
+    "hash": "1fdcea0d1948dd76",
     "questions": [
-      "permission denied publickey on remote server",
-      "ssh host key changed warning",
+      "permission denied publickey when adding server",
+      "host key changed warning what do i do",
+      "ssh key not accepted polaris",
       "daemon not running on remote machine",
       "protocol mismatch error after update",
-      "polaris won't ask for my ssh password",
-      "accept new ssh host key",
-      "red error card on my server"
+      "why doesn't polaris retry my ssh connection",
+      "polaris asks for password or 2fa on server",
+      "is it safe to remove the old key from known_hosts"
     ]
   },
   "offline-the-host-was-unreachable-for-10-minutes": {

@@ -39,13 +39,15 @@
     ]
   },
   "code-says-vs-probe-says": {
-    "hash": "3577bcf2f07f0e74",
+    "hash": "42df47b53e3f067e",
     "questions": [
-      "why does a route look public even though it calls requireAuth?",
-      "does reading a session prove a handler requires login?",
-      "which matters more the auth code or the live response?",
-      "does a session cookie mean a route is protected?",
-      "is every mismatch between code and probe a security bug?"
+      "route marked signed in but anyone can access it",
+      "why doesn't polaris trust my requireAuth guard",
+      "my endpoint is public even though code checks auth",
+      "does a session cookie prove a route is protected",
+      "which unprotected routes should i look at first",
+      "is every mismatched route a security bug",
+      "next.js middleware auth detection"
     ]
   },
   "what-a-probe-sends": {

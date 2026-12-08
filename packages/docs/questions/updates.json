@@ -10,14 +10,15 @@
     ]
   },
   "update-the-desktop-app": {
-    "hash": "9dcce01db4720b40",
+    "hash": "dea9f6f531a35fb3",
     "questions": [
-      "how to install a new version of polaris",
-      "where is restart to update",
-      "check for updates manually",
-      "will updating kill my running agents",
-      "quit and update",
-      "no notification for new version, how do i know"
+      "how to update polaris",
+      "restart to update where",
+      "check for updates",
+      "no notification for new version",
+      "will updating stop my agents",
+      "update later when i quit",
+      "update didn't install after closing the window"
     ]
   },
   "choose-an-update-channel": {
