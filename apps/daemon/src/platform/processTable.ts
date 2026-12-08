@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { libcPath } from "./index.ts";
+import { libcPathOf } from "./detect.ts";
 
 export interface ProcessIdentity {
   readonly parentPid: number;
@@ -41,7 +41,7 @@ export const linuxProcessIdentity = (stat: string): ProcessIdentity => {
 };
 
 const open = () =>
-  dlopen(libcPath(), {
+  dlopen(libcPathOf({ os: "darwin", arch: process.arch, libc: "none" }), {
     proc_pidinfo: {
       args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
       returns: FFIType.i32,

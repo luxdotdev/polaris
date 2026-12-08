@@ -18,7 +18,6 @@ export const runOwnedCommand = <A>(run: (signal: AbortSignal) => Promise<A>, fai
 export const collectUntilRetired = async <A>(
   owned: {
     readonly retire: () => Promise<boolean | void>;
-    readonly watchActivity?: () => () => void;
   },
   options: { readonly signal: AbortSignal; readonly timeoutMs: number },
   collect: () => Promise<A>,
@@ -33,7 +32,6 @@ export const collectUntilRetired = async <A>(
   let confirmed: boolean | void;
 
   try {
-    owned.watchActivity?.();
     result = signal.aborted
       ? stopped("was interrupted")
       : await Promise.race([pendingStop.promise, collect()]);

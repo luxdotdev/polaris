@@ -262,6 +262,40 @@ test.each(["resume", "load"] as const)(
   }
 );
 
+test.skipIf(process.platform !== "darwin")(
+  "a completed tool process does not block a dedicated mode restart",
+  async () => {
+    const agent = await start({
+      initialize: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
+      },
+      prompts: [{ steps: [{ runTrue: true }] }],
+    });
+
+    const open = await agent.open({ permissionMode: "full-access" });
+    await run(open.session.sendTurn(turn(1)));
+    expect(await open.waitFor("TurnEnded")).toMatchObject({ status: "completed" });
+
+    await run(open.session.setPermissionMode("supervised"));
+    await run(open.session.sendTurn(turn(2)));
+
+    const restarted = () =>
+      open.events.find(
+        (event) =>
+          HarnessEvent.$is("Exited")(event) ||
+          (HarnessEvent.$is("TurnEnded")(event) && event.turnId === turn(2).turnId)
+      );
+
+    await run(waitUntil(() => restarted() !== undefined));
+    expect(restarted()).toMatchObject({ status: "completed" });
+    expect(agent.processes().map(({ argv }) => argv.slice(-2))).toEqual([
+      ["--mode", "full-access"],
+      ["--mode", "supervised"],
+    ]);
+  }
+);
+
 test("a crash only fails the session on that process", async () => {
   const agent = await start({});
   const first = await agent.open();
