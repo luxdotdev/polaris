@@ -114,7 +114,7 @@ const commandItem = (
       ? (source.fxOutput?.(native.result) ?? null)
       : null;
 
-  return TurnItem.cases.CommandExecution.make({
+  const item = {
     id: fields.toolCallId,
     command:
       result?.command ?? P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
@@ -123,7 +123,11 @@ const commandItem = (
     backgroundTaskId: native?.backgroundTaskId ?? null,
     exitCode: fx ? (native === null ? null : fxExitCode(native, replay)) : P.exitCode(fields),
     status,
-  });
+  };
+
+  return TurnItem.cases.CommandExecution.make(
+    fx ? { ...item, processFinished: native !== null } : item
+  );
 };
 
 /** A tool call as the `TurnItem` it reads best as. */

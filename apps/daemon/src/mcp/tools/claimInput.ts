@@ -6,6 +6,8 @@ import {
   ToolCallReference,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema } from "effect";
+import { foreignReceipt, receiptBelongsTo } from "../../constellation/claimDraft.ts";
+import { refusal } from "../../constellation/decision.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError } from "../inputIssues.ts";
 import { type ConstellationCommands, rejection } from "./shared.ts";
@@ -26,7 +28,7 @@ export const VerifiedReceipt = Schema.Struct({
 const CommandReceipt = Schema.Struct({
   label: Label,
   command: Schema.NonEmptyString.annotate({
-    description: "The command exactly as you ran it in this session.",
+    description: "The command exactly as you ran it in this Agent Session and Attempt worktree.",
   }),
 });
 
@@ -99,25 +101,32 @@ export const flatReceiptOf = (
       })
     : R.Reported.make(receipt);
 
-const receiptOf = (
-  receipt: FlatReceipt,
-  ctx: ClaimContext
-): Effect.Effect<CheckReceipt, ConstellationRejected> => {
-  if ("hostId" in receipt || "text" in receipt) return Effect.succeed(flatReceiptOf(receipt));
+const receiptOf = Effect.fnUntraced(function* (receipt: FlatReceipt, ctx: ClaimContext) {
+  if ("text" in receipt) return flatReceiptOf(receipt);
+  const attempt = yield* ctx.attempt;
+
+  if (ctx.caller.sessionId !== attempt.sessionId)
+    return yield* refusal(undefined, [foreignReceipt()]);
+
+  if ("hostId" in receipt) {
+    if (!receiptBelongsTo(receipt, attempt)) return yield* refusal(undefined, [foreignReceipt()]);
+
+    return flatReceiptOf(receipt);
+  }
 
   if (ctx.draft === undefined)
-    return Effect.fail(
-      noDraft("a receipt's command item", "Report it as { label, text, command, exitCode }.")
+    return yield* noDraft(
+      "a receipt's command item",
+      "Report it as { label, text, command, exitCode }."
     );
 
-  return Effect.map(
-    ctx.draft.receipt(
-      ctx.caller,
-      "itemId" in receipt ? { itemId: receipt.itemId } : { command: receipt.command }
-    ),
-    (item) => R.Verified.make({ label: receipt.label, item })
-  );
-};
+  const match = "itemId" in receipt ? { itemId: receipt.itemId } : { command: receipt.command };
+  const item = yield* ctx.draft.receipt(ctx.caller, match, attempt);
+
+  if (!receiptBelongsTo(item, attempt)) return yield* refusal(undefined, [foreignReceipt()]);
+
+  return R.Verified.make({ label: receipt.label, item });
+});
 
 /** The branch and commits, from the Attempt where the input leaves them out. */
 const branchAndCommits = (input: ClaimInput, ctx: ClaimContext) => {
@@ -138,8 +147,9 @@ const branchAndCommits = (input: ClaimInput, ctx: ClaimContext) => {
 };
 
 /** The Claim the worker meant: its branch, commits and receipts' items filled in. */
-export const claimOf = (input: ClaimInput, ctx: ClaimContext) =>
+export const claimOf = (input: ClaimInput, context: ClaimContext) =>
   Effect.gen(function* () {
+    const ctx = { ...context, attempt: yield* Effect.cached(context.attempt) };
     const { branch, commits } = yield* branchAndCommits(input, ctx);
 
     return new Claim({
