@@ -1,16 +1,23 @@
 /** A Workspace's Vulnerabilities as a pair's worker may see them while its review Task runs (ENG-1102). */
 import {
   highestSeverity,
+  recordNumber,
   type SessionId,
-  Sweep,
+  type Sweep,
   type SweepId,
   type TaskId,
-  Vulnerability,
+  type Vulnerability,
   VulnerabilityEvidence,
+  type VulnerabilityFix,
   type VulnerabilityId,
   VulnerabilityLink,
 } from "@polaris/protocol";
-import { resolveVulnerability, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import {
+  patchSweep,
+  patchVulnerability,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../../store/vulnerabilities.ts";
 import type { PairingVisibility } from "./visibility.ts";
 
 /** The sibling pairs' Sweeps in the book, each with the review Task that hides it. */
@@ -78,67 +85,94 @@ const textOf = (v: Vulnerability, writtenBy: TaskId | undefined): Text =>
         evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
       };
 
+interface PublishedHistory {
+  readonly hidden: ReadonlyMap<SweepId, TaskId>;
+  readonly published: ReadonlySet<SweepId>;
+  readonly siblings: ReadonlySet<SessionId>;
+  readonly hidesFix: (fix: VulnerabilityFix) => boolean;
+}
+
+const historyOf = (visibility: PairingVisibility, book: VulnerabilityBook): PublishedHistory => {
+  const hidden = hiddenSweeps(visibility, book);
+  const published = new Set<SweepId>();
+  const publishedBy = new Map<SessionId, Array<Sweep>>();
+  const siblings = new Set<SessionId>();
+
+  for (const sweep of book.sweeps.values()) {
+    if (visibility.publishedSweep(sweep)) {
+      published.add(sweep.id);
+
+      if (sweep.sessionId !== null) {
+        const prior = publishedBy.get(sweep.sessionId) ?? [];
+
+        prior.push(sweep);
+        publishedBy.set(sweep.sessionId, prior);
+      }
+    }
+
+    if (hidden.has(sweep.id) && sweep.sessionId !== null) siblings.add(sweep.sessionId);
+  }
+
+  const wasPublished = (fix: VulnerabilityFix) =>
+    publishedBy
+      .get(fix.sessionId)
+      ?.some(
+        (sweep) =>
+          sweep.endedAt !== null &&
+          sweep.startedAt <= fix.at &&
+          fix.at <= sweep.endedAt &&
+          recordNumber(sweep.id) <= fix.afterSweep
+      ) === true;
+
+  return {
+    hidden,
+    published,
+    siblings,
+    hidesFix: (fix) =>
+      fix.pairing != null
+        ? visibility.hidesFixBy(fix.pairing)
+        : siblings.has(fix.sessionId) && !wasPublished(fix),
+  };
+};
+
 /** A record the caller may see, without what only its sibling pairs added to it. */
-const seenVulnerability = (
-  v: Vulnerability,
-  hidden: ReadonlyMap<SweepId, TaskId>,
-  siblings: ReadonlySet<SessionId>
-): Vulnerability => {
+const seenVulnerability = (v: Vulnerability, history: PublishedHistory): Vulnerability => {
+  const { hidden, published, siblings } = history;
   const credits = v.credits.filter((credit) => !hidden.has(credit.sweepId));
   const first = v.credits[0];
   const text = textOf(v, first === undefined ? undefined : hidden.get(first.sweepId));
-  // A sibling's Sweep no longer finding it is that pair's result: the caller re-checks it as Open.
   const fixedBySibling = v.fixedBy !== null && hidden.has(v.fixedBy);
+  const shared = credits.some((credit) => published.has(credit.sweepId));
 
-  return new Vulnerability({
-    id: v.id,
-    workspaceId: v.workspaceId,
+  return patchVulnerability(v, {
     title: text.title,
     severity: highestSeverity(credits) ?? v.severity,
-    locations: v.locations,
     description: text.description,
     attackScenario: text.attackScenario,
     suggestedFix: text.suggestedFix,
     evidence: text.evidence,
     cwe: text.cwe,
-    status: fixedBySibling ? "open" : v.status,
-    dismissal: v.dismissal,
+    status: fixedBySibling && !shared ? "open" : v.status,
     proposedDismissal:
       v.proposedDismissal !== null && siblings.has(v.proposedDismissal.sessionId)
         ? null
         : v.proposedDismissal,
-    fingerprints: v.fingerprints,
     credits,
-    fixes: v.fixes.filter((fix) => !siblings.has(fix.sessionId)),
+    fixes: v.fixes.filter((fix) => !history.hidesFix(fix)),
     fixedBy: fixedBySibling ? null : v.fixedBy,
     links: v.links.filter(
       (link) => !VulnerabilityLink.guards.Session(link) || !siblings.has(link.sessionId)
     ),
-    mergedInto: v.mergedInto,
-    merged: v.merged,
-    recordedAt: v.recordedAt,
-    updatedAt: v.updatedAt,
   });
 };
 
 const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => {
   const kept = (ids: ReadonlyArray<VulnerabilityId>) => ids.filter((id) => shown.has(id));
 
-  return new Sweep({
-    id: sweep.id,
-    workspaceId: sweep.workspaceId,
-    sessionId: sweep.sessionId,
-    harness: sweep.harness,
-    model: sweep.model,
-    source: sweep.source,
-    scope: sweep.scope,
-    coverage: sweep.coverage,
+  return patchSweep(sweep, {
     found: kept(sweep.found),
     noLongerFound: kept(sweep.noLongerFound),
     fixed: kept(sweep.fixed),
-    startedAt: sweep.startedAt,
-    endedAt: sweep.endedAt,
-    pairing: sweep.pairing,
   });
 };
 
@@ -150,17 +184,9 @@ export const seenBook = (
   visibility: PairingVisibility,
   book: VulnerabilityBook
 ): VulnerabilityBook => {
-  const hidden = hiddenSweeps(visibility, book);
-
-  if (hidden.size === 0) return book;
-
-  const siblings = new Set(
-    [...hidden.keys()].flatMap((id) => {
-      const session = book.sweeps.get(id)?.sessionId;
-
-      return session == null ? [] : [session];
-    })
-  );
+  if (visibility.sides.length === 0) return book;
+  const history = historyOf(visibility, book);
+  const { hidden } = history;
 
   const vulnerabilities = new Map<VulnerabilityId, Vulnerability>();
 
@@ -168,8 +194,7 @@ export const seenBook = (
     // A merged-away record follows the one it was merged into.
     const standing = resolveVulnerability(book, id) ?? v;
 
-    if (!creditedOnlyBy(standing, hidden))
-      vulnerabilities.set(id, seenVulnerability(v, hidden, siblings));
+    if (!creditedOnlyBy(standing, hidden)) vulnerabilities.set(id, seenVulnerability(v, history));
   }
 
   const shown = new Set(vulnerabilities.keys());

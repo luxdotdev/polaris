@@ -2,7 +2,8 @@
 import { Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { listed } from "../../store/vulnerabilities.ts";
+import { emptyBook, listed } from "../../store/vulnerabilities.ts";
+import { loopBook, inLoop, leadWorktree } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
@@ -22,13 +23,13 @@ export const loopChecksLayer = Layer.effect(
         Effect.tryPromise(() => gitText(path, ["rev-parse", "HEAD"])).pipe(
           Effect.orElseSucceed(() => null)
         ),
-      // The Workspace's book in the read model (ADR 0123); a Workspace with none has no open one.
-      count: (graph, of) =>
+      count: (graph, of, taskId) =>
         store.model.pipe(
           Effect.map((model) => {
-            const book = model.vulnerabilities?.get(graph.workspaceId);
+            const all = model.vulnerabilities?.get(graph.workspaceId) ?? emptyBook;
+            const worktree = leadWorktree(model, graph);
 
-            return countOpen(book === undefined ? [] : listed(book), of);
+            return countOpen(listed(loopBook(all, worktree, inLoop(graph, taskId))), of);
           })
         ),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,

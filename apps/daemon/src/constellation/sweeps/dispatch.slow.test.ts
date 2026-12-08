@@ -25,7 +25,7 @@ import {
   Workspace,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Effect, Layer, type Schema, Stream } from "effect";
+import { Effect, Layer, type Schema } from "effect";
 import { Engine, EngineConfig } from "../../engine/Engine.ts";
 import { C, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { decideSession } from "../../engine/session.ts";
@@ -365,42 +365,25 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(forged.isError).toBe(true);
           expect((yield* vulnerabilities.book(WS)).sweeps.size).toBe(1);
 
-          // The first pair sweeps, records, re-finds the earlier record and asks the Lead.
+          // The first pair sweeps and asks the Lead. The Lead's checkout record does not come along.
           yield* tool(codex, "sweep_start", { scope: "apps/api" });
           yield* tool(codex, "vulnerability_record", { ...SQLI, severity: "high" });
-          yield* tool(codex, "vulnerability_record", {
-            title: REDIRECT.title,
-            locations: [{ path: "apps/api/login.ts" }],
-            description: REDIRECT.description,
-            attackScenario: REDIRECT.attackScenario,
-            severity: "critical",
-            known: "V-1",
-          });
           yield* tool(codex, "ask", { text: QUESTION });
 
-          // The second pair starts after: it is shown the earlier record, and nothing of the first's.
           const started = yield* tool(claude, "sweep_start", { scope: "apps/api" });
 
           expect(started).toContain("Sweep S-3 started on apps/api");
-          expect(started).toContain("Open Vulnerabilities in this workspace (1)");
-          expect(started).toContain("V-1 · Medium · Reasoned · Open");
+          expect(started).toContain("No Open Vulnerabilities are recorded in this checkout.");
           expect(started).not.toContain("SQL injection");
-          expect(started).not.toContain("Critical");
 
           const listed = yield* tool(claude, "vulnerabilities", { status: "all" });
 
-          expect(listed).toContain("1 Vulnerabilities");
           expect(listed).not.toContain("SQL injection");
-          expect(listed).toContain("Sweeps, newest first (2):");
+          expect(listed).toContain("Sweeps, newest first (1):");
           expect(listed).not.toContain("S-2");
           expect(listed).not.toContain("daybreak-blue");
 
-          const earlier = yield* tool(claude, "vulnerabilities", { id: "V-1" });
-
-          expect(earlier).toContain("Found by: S-1 (Medium)");
-          expect(earlier).not.toContain("S-2");
-
-          for (const hidden of [{ id: "V-2" }, { sweep: "S-2" }])
+          for (const hidden of [{ id: "V-1" }, { id: "V-2" }, { sweep: "S-2" }])
             expect(yield* refused(claude, "vulnerabilities", hidden)).toContain("E-UNKNOWN");
 
           expect(
@@ -425,7 +408,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(same).toContain(SQLI.title);
           expect(same).not.toContain("Already recorded");
           expect(same).not.toContain("S-2");
-          expect((yield* vulnerabilities.book(WS)).vulnerabilities.size).toBe(2);
+          expect((yield* vulnerabilities.book(WS)).vulnerabilities.size).toBe(1);
 
           const shared = yield* tool(claude, "vulnerabilities", { id: "V-2" });
 
@@ -469,24 +452,17 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(midway.summary).toContain(QUESTION);
           expect(midway.summary).toContain("Agreement · 0 of 2 pairs finished · not final");
           expect(midway.summary).toContain("Found by both (1): V-2");
-          expect(midway.summary).toContain(
-            "Found by fewer so far, a pair still sweeping (2): V-1, V-3"
-          );
+          expect(midway.summary).toContain("Found by fewer so far, a pair still sweeping (1): V-3");
 
           for (const driver of [codex, claude])
             yield* tool(driver, "sweep_finish", { clean: ["apps/api/health.ts"], notChecked: [] });
 
-          const [first] = Array.from(
-            yield* vulnerabilities.watch(WS).pipe(Stream.take(1), Stream.runCollect)
-          );
-
-          if (first?._tag !== "Snapshot") throw new Error("expected the feed's Snapshot");
+          const book = yield* vulnerabilities.book(WS, undefined, attempts[1]!.sessionId);
 
           const sides = (sessionId: SessionId) =>
-            first.list.sweeps.find((sweep) => sweep.sessionId === sessionId)?.pairing;
+            [...book.sweeps.values()].find((sweep) => sweep.sessionId === sessionId)?.pairing;
 
-          // The Lead's own Sweep is no side of the comparison.
-          expect(sides(LEAD)).toBeNull();
+          expect(sides(LEAD)).toBeUndefined();
           expect(sides(attempts[0]!.sessionId)).toMatchObject({
             constellationId: CID,
             taskId: "SR",
@@ -498,8 +474,8 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(sides(attempts[1]!.sessionId)).toMatchObject({ worker: "SR-2", ...CLAUDE });
 
           const [agreement, ...others] = sweepAgreements(
-            first.list.vulnerabilities,
-            first.list.sweeps
+            [...book.vulnerabilities.values()],
+            [...book.sweeps.values()]
           );
 
           expect(others).toEqual([]);
@@ -507,7 +483,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             taskId: "SR",
             settled: true,
             foundByAll: 1,
-            foundBySome: 2,
+            foundBySome: 1,
             foundPending: 0,
             severityDisagreements: 1,
           });
@@ -516,7 +492,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
 
           expect(settled.summary).toContain("Agreement · 2 of 2 pairs finished\n");
           expect(settled.summary).toContain("Found by both (1): V-2");
-          expect(settled.summary).toContain("Found by one (2): V-1, V-3");
+          expect(settled.summary).toContain("Found by one (1): V-3");
           expect(settled.summary).toContain(
             "Severity disagreements (1): V-2 (codex daybreak-blue: high, claude claude-mythos-5-2: critical)"
           );

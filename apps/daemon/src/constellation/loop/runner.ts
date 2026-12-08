@@ -151,7 +151,7 @@ const make = Effect.gen(function* () {
     return yield* commit(id, {
       taskId,
       round: at.loop.round,
-      reading: yield* readCount(at.graph, of),
+      reading: yield* readCount(at.graph, of, taskId),
       basis: { attempts: roundBasis(at.graph, at.loop), head: null },
       runId: null,
     });
