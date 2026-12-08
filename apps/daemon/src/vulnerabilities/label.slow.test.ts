@@ -298,6 +298,40 @@ test(
 );
 
 test(
+  "V-76: changing only a multiline import source counts the newly reached export",
+  () =>
+    repo(async (root, outside) => {
+      const caller =
+        "import {\n  value5 as read\n} from './values';\nexport const result = read();\n";
+
+      write(root, "values.ts", CODE.replace("value5 = 4", "value5 = () => 4"));
+      write(root, "alternate.ts", "export const value5 = () => 100;\n");
+      write(root, "consumer.ts", caller);
+      const base = await commitAll(root, "Set up alternate value sources");
+      write(root, "consumer.ts", caller.replace("'./values'", "'./alternate'"));
+      const head = await commitAll(root, "Switch the source of the existing binding");
+      const { events, firstDispatch } = loopedReview(2, { head });
+
+      await run(
+        Effect.gen(function* () {
+          yield* registered(root, outside, root);
+          yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
+          yield* start(TWO);
+          yield* found(TWO, "values.ts", 5);
+          const result = yield* found(TWO, "alternate.ts", 1);
+
+          expect({
+            oldSourceLabelled: result.vulnerabilities.get(v(1))?.preExisting === true,
+            newSourceLabelled: result.vulnerabilities.get(v(2))?.preExisting === true,
+            count: (yield* count)?.count,
+          }).toEqual({ oldSourceLabelled: true, newSourceLabelled: false, count: 1 });
+        })
+      );
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
   "V-76: reaching an export list alias counts that declaration, not the adjacent export",
   () =>
     repo(async (root) => {

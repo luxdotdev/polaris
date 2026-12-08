@@ -53,17 +53,25 @@ const usedOnEdits = (root: SgNode, edits: ReadonlyArray<Span>) =>
       .map((node) => node.text())
   );
 
-const importedNames = (statement: SgNode, used: ReadonlySet<string>, edits: ReadonlyArray<Span>) =>
-  statement.findAll({ rule: { kind: "import_specifier" } }).flatMap((specifier) => {
+const importedNames = (
+  statement: SgNode,
+  used: ReadonlySet<string>,
+  edits: ReadonlyArray<Span>
+) => {
+  const source = statement.field("source");
+  const sourceTouched = source !== null && edits.some((edit) => overlaps(edit, nodeSpan(source)));
+
+  return statement.findAll({ rule: { kind: "import_specifier" } }).flatMap((specifier) => {
     if (hasKeyword(specifier, "type")) return [];
     const imported = specifier.field("name")?.text();
     const local = specifier.field("alias")?.text() ?? imported;
-    const touched = edits.some((edit) => overlaps(edit, nodeSpan(specifier)));
+    const touched = sourceTouched || edits.some((edit) => overlaps(edit, nodeSpan(specifier)));
 
     return imported !== undefined && local !== undefined && (used.has(local) || touched)
       ? [{ imported, local }]
       : [];
   });
+};
 
 type Reference = { readonly path: string; readonly name: string | null };
 
