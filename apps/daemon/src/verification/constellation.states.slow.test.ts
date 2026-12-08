@@ -39,22 +39,6 @@ import {
   referenceState,
 } from "./constellation.reference.testing.ts";
 
-const check = new ToolCallReference({
-  hostId: HOST,
-  sessionId: LEAD,
-  turnId: TurnId.make("check"),
-  itemId: "check",
-});
-
-const checked = TurnItem.cases.CommandExecution.make({
-  id: "check",
-  command: "bun test",
-  cwd: "/tmp",
-  output: "passed",
-  exitCode: 0,
-  status: "completed",
-});
-
 for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<EvidenceTier>) {
   test(`unstarted Tasks become ready after accepted ${tier} evidence; restart preserves the model`, () => {
     const reference = emptyReference();
@@ -100,6 +84,22 @@ for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<
       }),
       ctx({ attempts: [attempt] })
     );
+
+    const check = new ToolCallReference({
+      hostId: attempt.hostId,
+      sessionId: attempt.sessionId,
+      turnId: TurnId.make("check"),
+      itemId: "check",
+    });
+
+    const checked = TurnItem.cases.CommandExecution.make({
+      id: check.itemId,
+      command: "bun test",
+      cwd: attempt.worktree,
+      output: "passed",
+      exitCode: 0,
+      status: "completed",
+    });
 
     const receipts = Match.value(tier).pipe(
       Match.when("verified", () => [
