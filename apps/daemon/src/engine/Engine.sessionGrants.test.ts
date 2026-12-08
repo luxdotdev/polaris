@@ -14,10 +14,12 @@ import {
   RequestId,
   SessionId,
   SessionPlacement,
+  ShareTarget,
   Starter,
 } from "@polaris/protocol";
 import { Effect, Fiber, Result, Schema, Struct, Predicate } from "effect";
 import { EventStore } from "../store/EventStore.ts";
+import { privacyRecords } from "../sharedMemory/crossSession.testing.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -163,6 +165,87 @@ test("nested starts count against every Starter and another session's Turn alway
       yield* allow(root, false);
       yield* Fiber.join(sending);
       expect((yield* store.model).sessions.get(root)?.session.grant).not.toContain("turn");
+    })
+  ));
+
+test("a Share published while session_control waits for approval blocks the commit, not owner control", () =>
+  run(
+    Effect.gen(function* () {
+      const { engine, store, start, allow } = yield* setup;
+      const target = SessionId.make("private-target");
+      yield* start(target);
+      yield* waitFor((m) => m.sessions.get(target)?.session.state === "working");
+      const { expose, publish } = privacyRecords(store);
+      yield* expose(target);
+      const commandId = cid();
+      const control = sessionControl(store, engine);
+
+      const stopping = yield* Effect.forkChild(
+        Effect.result(control(root, { verb: "stop", sessionId: target }, commandId))
+      );
+
+      yield* waitFor(
+        (model) => model.sessions.get(root)?.pending.size === 1,
+        2000,
+        "the control Grant"
+      );
+      expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: root }))).toBe(true);
+      yield* allow(root, false);
+
+      const refused = yield* Fiber.join(stopping);
+      expect(Result.isFailure(refused)).toBe(true);
+      expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+      expect((yield* store.model).sessions.get(target)?.session.state).toBe("working");
+
+      const send = yield* Effect.result(
+        control(root, { verb: "send", sessionId: target, prompt: "Review the outline" })
+      );
+
+      expect(Result.isFailure(send)).toBe(true);
+      expect((yield* store.model).sessions.get(root)?.pending.size).toBe(0);
+
+      yield* engine.dispatch({
+        commandId: cid(),
+        deviceLabel: "Owner",
+        command: Command.cases.Interrupt.make({ sessionId: target }),
+      });
+      expect(
+        (yield* store.model).sessions.get(target)?.turns[0]?.interruptRequestedAt
+      ).not.toBeNull();
+    })
+  ));
+
+test("a receipt cannot replay a session action after the target and caller change privacy", () =>
+  run(
+    Effect.gen(function* () {
+      const { engine, store, start } = yield* setup;
+      const target = SessionId.make("receipt-target");
+      yield* start(target);
+      yield* waitFor((m) => m.sessions.get(target)?.session.state === "working");
+      const commandId = cid();
+
+      const send = engine.dispatch({
+        commandId,
+        command: Command.cases.Interrupt.make({ sessionId: target }),
+        agentSessionId: root,
+        agentAuthorized: true,
+        deviceLabel: "Session tools",
+      });
+
+      yield* send;
+      expect(yield* store.hasCommandReceipt(commandId)).toBe(true);
+
+      const { expose, publish } = privacyRecords(store);
+      yield* expose(target);
+      expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: root }))).toBe(true);
+      const engineRetry = yield* Effect.result(send);
+
+      const mcpRetry = yield* Effect.result(
+        sessionControl(store, engine)(root, { verb: "stop", sessionId: target }, commandId)
+      );
+
+      expect(Result.isFailure(engineRetry)).toBe(true);
+      expect(Result.isFailure(mcpRetry)).toBe(true);
     })
   ));
 

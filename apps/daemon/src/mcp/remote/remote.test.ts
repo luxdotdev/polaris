@@ -30,6 +30,8 @@ import {
   waitFor,
 } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
+import { sessionTools, HistoryOutcome } from "../sessions/index.ts";
 import { safeSessionDefaults } from "../sessions/control.ts";
 import { idempotency } from "../tools/idempotency.ts";
 import { remoteCall, remoteSummary } from "./index.ts";
@@ -114,6 +116,52 @@ const run = <A>(
 };
 
 const delegated = { workspace: "polaris", prompt: "Fix the login redirect", worktree: false };
+
+test("a Remote Agent and the local session it started cannot inspect a fenced owner session", () =>
+  run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const delegatedSession = yield* call("delegate", delegated);
+      const engine = yield* Engine;
+      const workspaceId = [...(yield* ports.store.model).workspaces.keys()][0]!;
+      const target = SessionId.make("session_private-room");
+      yield* engine.dispatch({
+        commandId: cid(),
+        deviceLabel: "Owner",
+        command: Command.cases.StartSession.make({
+          sessionId: target,
+          workspaceId,
+          harness: "codex",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt: "Prepare the outline",
+          attachments: [],
+        }),
+      });
+      const { expose } = privacyRecords(ports.store);
+      yield* expose(target);
+      const remote = yield* call("session", { session: target });
+      const summary = yield* remoteSummary(ports, callerWith());
+      const model = yield* ports.store.model;
+
+      const local = [...model.sessions.values()].find(({ session }) =>
+        Starter.guards.RemoteAgent(session.starter)
+      )!;
+
+      const history = yield* sessionTools(ports.store).readHistory(local.session.id, {
+        session: target,
+        since: null,
+        turns: 1,
+      });
+
+      expect(remote.isError).toBe(true);
+      expect(summary.sessions.map((session) => session.name)).toEqual([
+        delegatedSession.session?.name ?? "",
+      ]);
+      expect(HistoryOutcome.$is("NotFound")(history)).toBe(true);
+    })
+  ));
 
 test("a Remote Agent delegates a session, reads its transcript, and is its Starter", async () => {
   await run(({ call }) =>

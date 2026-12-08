@@ -1,5 +1,5 @@
 import type { SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { TranscriptOptions } from "./index.ts";
 import { transcriptText } from "./transcript.ts";
@@ -27,10 +27,17 @@ export const readTranscript = Effect.fnUntraced(function* (
     upTo: model.sequence,
   });
 
-  return transcriptText(
-    `${session.title} · ${session.harness} · ${session.state}`,
-    turns
-      .filter((turn) => options.since === null || turn.index >= options.since - 1)
-      .map((turn) => ({ turn, items: items.get(turn.id) ?? [] }))
+  const entries = turns.flatMap((turn) =>
+    options.since === null || turn.index >= options.since - 1
+      ? [{ turn, items: items.get(turn.id) ?? [] }]
+      : []
   );
+
+  return {
+    text: transcriptText(`${session.title} · ${session.harness} · ${session.state}`, entries),
+    hasContent: entries.some(
+      ({ turn, items }) =>
+        turn.prompt.trim() !== "" || items.some((item) => !Predicate.isTagged(item, "Reasoning"))
+    ),
+  };
 });

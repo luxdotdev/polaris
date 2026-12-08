@@ -37,6 +37,8 @@ import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
+import { admitSessionControl } from "../sharedMemory/crossSession.ts";
+import { sessionActionGrant } from "./sessionGrantPolicy.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
@@ -307,12 +309,23 @@ const make = Effect.gen(function* () {
     ctx: DecideContext,
     argvSession: SessionId | null
   ) {
-    const { commandId, command } = input;
+    const { commandId, command, agentSessionId } = input;
+    const target = sessionOfCommand(command);
+
+    const caller = Predicate.isTagged(ctx.actor, "RemoteAgent") ? null : agentSessionId;
+
+    const guarded =
+      caller !== undefined &&
+      target !== null &&
+      caller !== target &&
+      sessionActionGrant({ rpc: "dispatch", command }) === "turn";
+
     let before: ReadModel | null = null;
 
     const result = yield* store
       .commit({
         commandId,
+        authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
         decide: (model) => {
           before = model;
 

@@ -1,10 +1,20 @@
 import { expect, test } from "bun:test";
-import { AgentSession, DomainEvent, SessionId, TurnItem, WorkspaceId } from "@polaris/protocol";
+import {
+  AgentSession,
+  CommandId,
+  DomainEvent,
+  SessionId,
+  ShareTarget,
+  TurnItem,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { Effect } from "effect";
 import { finish, send } from "../../constellation/delivery/testing.ts";
 import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
-import { AT, LEAD } from "../../engine/constellation.testing.ts";
+import { AT, CID, LEAD, planned } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
+import { admitSessionControl } from "../../sharedMemory/crossSession.ts";
 import { HistoryOutcome, sessionTools } from "./index.ts";
 
 const SELF = SessionId.make("self-4a1b9c");
@@ -444,3 +454,196 @@ test("the Lead reads every pair's session while they sweep", async () => {
 
   expect(text).toContain("The tenant id comes from the query string.");
 });
+
+const direct = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sessionId });
+
+const readOne = { turns: 1, since: null };
+
+test.each(["live", "expired", "revoked"] as const)(
+  "%s Share coverage withholds fenced sessions from MCP history and transcript results",
+  (status) =>
+    run(
+      Effect.gen(function* () {
+        const tools = yield* world;
+        const store = yield* EventStore;
+        const { publish, expose } = privacyRecords(store);
+        yield* expose(NEIGHBOUR);
+        expect(yield* publish(direct(SELF), status)).toBe(true);
+        const turnId = (yield* store.model).sessions.get(NEIGHBOUR)!.turns[0]!.id;
+
+        for (const reference of [NEIGHBOUR, "neighbour-77", "Groceries"]) {
+          const outcome = yield* tools.readHistory(SELF, { ...readOne, session: reference });
+          expect(HistoryOutcome.$is("NotFound")(outcome)).toBe(true);
+        }
+
+        const byTurn = yield* tools.readHistory(SELF, { ...readOne, session: null, turn: turnId });
+        expect(HistoryOutcome.$is("NotFound")(byTurn)).toBe(true);
+        expect(yield* tools.transcript(SELF, NEIGHBOUR, readOne)).toBeNull();
+
+        const listed = textOf(
+          yield* tools.listSessions(SELF, { scope: "host", query: null, limit: 20 })
+        );
+
+        expect(listed).toContain(ELSEWHERE);
+        expect(listed).not.toContain(NEIGHBOUR);
+
+        const found = textOf(
+          yield* tools.searchHistory(SELF, {
+            scope: "host",
+            session: null,
+            query: "Uber Eats",
+            limit: 20,
+          })
+        );
+
+        expect(found).toContain("Uber eats receipts are deductible?");
+        expect(found).not.toContain("Ordered through Uber Eats too.");
+      })
+    )
+);
+
+test("metadata and empty pages do not inherit a fence, but a delivered transcript does", () =>
+  run(
+    Effect.gen(function* () {
+      const tools = yield* world;
+      const store = yield* EventStore;
+      const { publish, expose } = privacyRecords(store);
+      yield* expose(NEIGHBOUR);
+
+      const listed = textOf(
+        yield* tools.listSessions(SELF, { scope: "host", query: null, limit: 20 })
+      );
+
+      expect(listed).toContain(NEIGHBOUR);
+
+      const empty = textOf(
+        yield* tools.readHistory(SELF, { ...readOne, session: NEIGHBOUR, since: 20 })
+      );
+
+      expect(empty).toContain("No Turns yet.");
+      expect(store.memoryPrivacy.exposed(SELF)).toBe(false);
+
+      const delivered = yield* tools.transcript(SELF, NEIGHBOUR, readOne);
+
+      expect(delivered).toContain("Ordered through Uber Eats too.");
+      expect(yield* publish(direct(SELF))).toBe(false);
+      expect(yield* publish(direct(ELSEWHERE))).toBe(true);
+    })
+  ));
+
+test.each(["share", "exposure"] as const)(
+  "%s committed during transcript assembly is rechecked before delivery",
+  (boundary) =>
+    run(
+      Effect.gen(function* () {
+        yield* world;
+        const store = yield* EventStore;
+        const { publish, expose } = privacyRecords(store);
+
+        if (boundary === "share") yield* expose(NEIGHBOUR);
+        else expect(yield* publish(direct(SELF))).toBe(true);
+
+        const tools = sessionTools({
+          ...store,
+          readTurnItems: (options) =>
+            store
+              .readTurnItems(options)
+              .pipe(
+                Effect.tap(() =>
+                  boundary === "share"
+                    ? publish(direct(SELF))
+                    : expose(NEIGHBOUR).pipe(Effect.orDie)
+                )
+              ),
+        });
+
+        expect(yield* tools.transcript(SELF, NEIGHBOUR, readOne)).toBeNull();
+        expect(store.memoryPrivacy.exposed(SELF)).toBe(false);
+      })
+    )
+);
+
+test("a former Lead retains historical Share coverage after leaving the graph", () =>
+  run(
+    Effect.gen(function* () {
+      const tools = yield* world;
+      const store = yield* EventStore;
+      yield* create(LEAD, "Lead", HOME);
+      const { publish, expose } = privacyRecords(store);
+      yield* expose(NEIGHBOUR);
+
+      const events = [
+        DomainEvent.cases.ConstellationStarted.make({
+          constellationId: CID,
+          revision: 0,
+          constellation: planned().graph,
+        }),
+        DomainEvent.cases.LeadChanged.make({
+          constellationId: CID,
+          revision: 1,
+          from: LEAD,
+          to: ELSEWHERE,
+          summary: "Handover",
+        }),
+      ];
+
+      yield* store.commit({ commandId: null, decide: () => Effect.succeed(events) });
+      expect(
+        yield* publish(ShareTarget.cases.Constellation.make({ constellationId: CID }), "revoked")
+      ).toBe(true);
+      expect(yield* tools.transcript(LEAD, NEIGHBOUR, readOne)).toBeNull();
+    })
+  ));
+
+test("queued control admission observes preceding committed Share membership", () =>
+  run(
+    Effect.gen(function* () {
+      yield* world;
+      const store = yield* EventStore;
+      yield* create(LEAD, "Lead", HOME);
+      const { publish, expose } = privacyRecords(store);
+      yield* expose(NEIGHBOUR);
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.ConstellationStarted.make({
+              constellationId: CID,
+              revision: 0,
+              constellation: planned().graph,
+            }),
+          ]),
+      });
+      expect(yield* publish(ShareTarget.cases.Constellation.make({ constellationId: CID }))).toBe(
+        true
+      );
+      const commandId = CommandId.make("queued-control");
+
+      const membership = store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.LeadChanged.make({
+              constellationId: CID,
+              revision: 1,
+              from: LEAD,
+              to: ELSEWHERE,
+              summary: "Handover",
+            }),
+          ]),
+      });
+
+      const control = store.commit({
+        commandId,
+        authorize: admitSessionControl(store, ELSEWHERE, NEIGHBOUR),
+        decide: () => Effect.succeed([]),
+      });
+
+      const [, refused] = yield* Effect.all([membership, Effect.flip(control)], {
+        concurrency: "unbounded",
+      });
+
+      expect(refused).toMatchObject({ id: NEIGHBOUR });
+      expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+    })
+  ));

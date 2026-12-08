@@ -1,5 +1,5 @@
 /**
- * `session` (apps/gateway/README.md): reads any Agent Session of this Host, its state, what it
+ * `session` (apps/gateway/README.md): reads a visible Agent Session of this Host, its state, what it
  * changed and the tail of its transcript; with `file`, one changed file's diff; with `wait`,
  * holds until it stops working, woken by its own commits. It never acts.
  */
@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Stream } from "effect";
 import type { ReadModel } from "../../store/model.ts";
+import { readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 import { type TranscriptTurn, transcriptText } from "../sessions/transcript.ts";
 import {
   changesDiff,
@@ -51,8 +52,15 @@ const PREFIX_MIN = 6;
 const working = (state: AgentSession["state"]) => state === "starting" || state === "working";
 
 /** The sessions `name` names: its id, a unique prefix of 6+ of its name, or its exact title. */
-export const sessionsNamed = (model: ReadModel, name: string): ReadonlyArray<AgentSession> => {
-  const sessions = [...model.sessions.values()].map((record) => record.session);
+export const sessionsNamed = (
+  model: ReadModel,
+  name: string,
+  hides: RemotePorts["store"]["memoryPrivacy"]["exposed"]
+): ReadonlyArray<AgentSession> => {
+  const sessions = [...model.sessions.values()].flatMap(({ session }) =>
+    hides(session.id) ? [] : [session]
+  );
+
   const exact = sessions.filter((session) => session.id === name);
 
   if (exact.length > 0) return exact;
@@ -255,43 +263,34 @@ const fileResult = (
   );
 };
 
-export const sessionTool = Effect.fn("remote.session")(function* (
+const unavailableSession = (label: string, host: string) =>
+  fail(
+    "E-SESSION-UNKNOWN",
+    `No session matches "${label}" on ${host}`,
+    "Pass a name hosts lists; a prefix needs 6 or more characters."
+  );
+
+const render = Effect.fnUntraced(function* (
   ports: RemotePorts,
   caller: RemoteCaller,
-  input: SessionToolInput
+  input: SessionToolInput,
+  found: AgentSession
 ) {
-  const host = caller.config.hostName;
   const model = yield* ports.store.model;
-  const named = sessionsNamed(model, input.session);
-
-  if (named.length === 0)
-    return fail(
-      "E-SESSION-UNKNOWN",
-      `No session matches "${input.session}" on ${host}`,
-      "Pass a name hosts lists; a prefix needs 6 or more characters."
-    );
-
-  if (named.length > 1)
-    return fail(
-      "E-AMBIGUOUS",
-      `"${input.session}" matches ${named.length} sessions: ${named.map((s) => `${sessionName(s)} on ${host}`).join(", ")}`,
-      "Pass the full name, and host."
-    );
-  const found = named[0]!;
-  const label = `${sessionName(found)} on ${host}`;
-
-  const workspaceOf = (session: AgentSession) =>
-    model.workspaces.get(session.workspaceId)?.name ?? "";
-
+  const now = model.sessions.get(found.id);
+  const label = `${sessionName(found)} on ${caller.config.hostName}`;
   const wait = input.wait ?? 0;
-
-  if (wait > 0) yield* waitFor(ports, found, wait);
-  const now = (yield* ports.store.model).sessions.get(found.id);
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const canSend = maySend(caller, session);
   const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now(), canSend);
-  const ref = sessionRef(session, workspaceOf(session), caller.agent);
+
+  const ref = sessionRef(
+    session,
+    model.workspaces.get(session.workspaceId)?.name ?? "",
+    caller.agent
+  );
+
   const changes = yield* sessionChanges(ports, session);
   const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;
 
@@ -303,4 +302,38 @@ export const sessionTool = Effect.fn("remote.session")(function* (
     );
 
   return fileResult(session, changes, input.file, room, lines, ref);
+});
+
+export const sessionTool = Effect.fn("remote.session")(function* (
+  ports: RemotePorts,
+  caller: RemoteCaller,
+  input: SessionToolInput
+) {
+  const host = caller.config.hostName;
+
+  const named = sessionsNamed(
+    yield* ports.store.model,
+    input.session,
+    ports.store.memoryPrivacy.exposed
+  );
+
+  const [found] = named;
+
+  if (found === undefined) return unavailableSession(input.session, host);
+
+  if (named.length > 1)
+    return fail(
+      "E-AMBIGUOUS",
+      `"${input.session}" matches ${named.length} sessions: ${named.map((s) => `${sessionName(s)} on ${host}`).join(", ")}`,
+      "Pass the full name, and host."
+    );
+  const wait = input.wait ?? 0;
+
+  if (wait > 0) yield* waitFor(ports, found, wait);
+
+  return yield* readWithSessionPrivacy(ports.store, null, ({ hides }) =>
+    hides(found.id)
+      ? Effect.succeed(unavailableSession(input.session, host))
+      : render(ports, caller, input, found)
+  );
 });

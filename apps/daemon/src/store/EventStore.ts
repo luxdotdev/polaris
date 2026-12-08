@@ -121,6 +121,8 @@ export type Rejection =
   | VulnerabilityRefused;
 
 export interface CommitOptions<E extends Rejection> {
+  /** Runs under the writer lock against committed privacy state, before even receipt replay. */
+  readonly authorize?: Effect.Effect<void, E> | undefined;
   /** Internal queued inputs retry a busy Session; successful receipts still deduplicate by commandId. */
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
@@ -614,7 +616,13 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
     /** Decide one command against the batch's model so far. */
     const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
       Effect.gen(function* () {
-        const { commandId } = options;
+        const { commandId, authorize } = options;
+
+        if (authorize !== undefined) {
+          const admitted = yield* Effect.exit(authorize);
+
+          if (Exit.isFailure(admitted)) return Exit.failCause(admitted.cause);
+        }
 
         if (commandId !== null) {
           const receipt = yield* findReceipt(batch, commandId);
@@ -700,6 +708,23 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
         }
       }).pipe(Effect.uninterruptible);
 
+    const writeTaken = Effect.fnUntraced(function* (taken: ReadonlyArray<Pending>) {
+      let begin = 0;
+
+      // Privacy admission reads committed projections and membership history, not staged events.
+      for (let i = 0; i < taken.length; i++) {
+        const pending = taken[i]!;
+
+        if (pending.options.authorize === undefined) continue;
+
+        if (begin < i) yield* writeBatch(taken.slice(begin, i));
+        yield* writeBatch([pending]);
+        begin = i + 1;
+      }
+
+      if (begin < taken.length) yield* writeBatch(begin === 0 ? taken : taken.slice(begin));
+    });
+
     /** Schedules the drain; the caller has just seen that none is scheduled or running. */
     const schedule = (): void => {
       writing = true;
@@ -712,7 +737,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
       while (queued.length > 0) {
         const taken = queued;
         queued = [];
-        yield* writeBatch(taken);
+        yield* writeTaken(taken);
       }
     }).pipe(
       Effect.ensuring(

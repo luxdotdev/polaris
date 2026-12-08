@@ -2057,6 +2057,18 @@ module shared_memory_privacy {
       fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
   action handover = transfer
   action watch(hasLeadTurns: bool): bool = if (hasLeadTurns) transfer else s' = s
+  def crossSessionRefused(source: int, recipient: int): bool =
+    source != recipient and s.fenced.contains(source) and s.previouslyShared.contains(recipient)
+
+  action readSession(source: int, recipient: int, content: bool): bool =
+    if (crossSessionRefused(source, recipient)) s' = { ...s, refused: true }
+    else if (content and s.fenced.contains(source))
+      s' = { ...s, refused: false, fenced: s.fenced.union(Set(recipient)), opened: s.opened.union(Set(recipient)) }
+    else s' = { ...s, refused: false }
+
+  action controlSession(source: int, recipient: int): bool =
+    s' = { ...s, refused: crossSessionRefused(source, recipient) }
+
   action disable = s' = { ...s, enabled: false }
   action restart = s' = { ...s, opened: Set() }
 
@@ -2081,6 +2093,13 @@ module shared_memory_privacy {
     .then(share(Set(1))).expect(not(s.refused) and s.fenced == Set(0) and safety)
   run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
     .expect(not(s.refused) and not(s.childContextContainsLesson) and safety)
+  run shareFirstWithholdsFencedReadAndControlTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(revoke(2)).then(readSession(0, 2, true))
+    .expect(s.refused and s.fenced == Set(0)).then(controlSession(0, 2)).expect(s.refused and safety)
+  run fencedReadFirstPreventsShareTest = init.then(expose(0, true)).then(readSession(0, 2, true))
+    .expect(not(s.refused) and s.fenced == Set(0, 2)).then(share(Set(2))).expect(s.refused and safety)
+  run metadataAndControlDoNotTransferFenceTest = init.then(expose(0, true)).then(readSession(0, 2, false))
+    .then(controlSession(0, 2)).then(share(Set(2))).expect(not(s.refused) and s.fenced == Set(0) and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.

@@ -19,7 +19,10 @@ const record = dispatched();
 /** A Lead whose status shows one working Attempt, `a1` in session `worker`. */
 const world = (sessions: Partial<SessionTools>) => {
   const fake = fakeCommands();
-  const reads: Array<{ sessionId: string; turns: number; since: number | null }> = [];
+
+  const reads: Array<{ caller: string; sessionId: string; turns: number; since: number | null }> =
+    [];
+
   const waits: Array<WaitOptions> = [];
   const notes: Array<{ title: string; body: string; id: string }> = [];
 
@@ -40,9 +43,9 @@ const world = (sessions: Partial<SessionTools>) => {
 
   attachSessionTools(commands, {
     requestSecret: unavailableSessions.requestSecret,
-    transcript: (sessionId, options) =>
+    transcript: (caller, sessionId, options) =>
       Effect.sync(() => {
-        reads.push({ sessionId, ...options });
+        reads.push({ caller, sessionId, ...options });
 
         return "# worker\n## Turn 1 · working";
       }),
@@ -98,7 +101,9 @@ test("read_worker resolves the Task to its Attempt's session and pages with sinc
   expect(result.isError).toBeUndefined();
   expect(result.content[0]?.text).toContain("Task A · Attempt a1");
   expect(result.content[0]?.text).toContain("## Turn 1 · working");
-  expect(reads).toEqual([{ sessionId: SessionId.make("worker"), turns: 3, since: 2 }]);
+  expect(reads).toEqual([
+    { caller: leadBinding.sessionId, sessionId: SessionId.make("worker"), turns: 3, since: 2 },
+  ]);
   expect((await call(tools, "read_worker", { task: "A", turns: 11 })).isError).toBe(true);
 });
 

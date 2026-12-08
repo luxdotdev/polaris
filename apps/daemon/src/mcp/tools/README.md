@@ -79,3 +79,5 @@ Approval. Host-wide creation and protected changes wait up to 50 seconds for an 
 owner decision. Protected snapshots stay out of tool results and pushes. Retry an identical
 mutation with the same `requestId`; a decided or abandoned request does not ask again. See
 [Shared Memory](../../sharedMemory/README.md).
+
+Session history, Origins and `read_worker` respect the [private Shared Memory boundary](../../sharedMemory/README.md#cross-session-agent-tools). A private Agent Session receiving protected Turn content cannot be shared afterward. Metadata-only and empty results do not create this restriction.

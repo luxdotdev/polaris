@@ -1,14 +1,10 @@
-import {
-  SHARED_MEMORY_ENABLED_KEY,
-  SharedMemoryError,
-  Starter,
-  type SessionId,
-} from "@polaris/protocol";
+import { SHARED_MEMORY_ENABLED_KEY, SharedMemoryError, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
 import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
 import { hostSettings, hostSettingsPath, subscribeSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn, type ReadModel } from "../store/model.ts";
+import { hasTrustedStarter } from "./trustedStarter.ts";
 import {
   canUseSharedMemory,
   SharedMemoryEligibility,
@@ -38,34 +34,6 @@ const ineligible = () =>
     message: "This agent session is not eligible for Shared Memory",
     fix: "Use a private agent session on this host.",
   });
-
-const hasTrustedStarter = (model: ReadModel, sessionId: SessionId) => {
-  const pending = [sessionId];
-  const seen = new Set<SessionId>();
-
-  while (pending.length > 0) {
-    const current = pending.pop()!;
-
-    if (seen.has(current)) continue;
-    seen.add(current);
-    const session = model.sessions.get(current)?.session;
-
-    if (session === undefined || session.worker?.role === "inspector") return false;
-
-    if (session.worker != null && !model.constellations.has(session.worker.constellationId))
-      return false;
-
-    const starter = session.starter;
-
-    if (Starter.isAnyOf(["RemoteAgent", "Extension"])(starter)) return false;
-
-    if (Starter.isAnyOf(["AgentSession"])(starter)) pending.push(starter.sessionId);
-
-    if (session.parentSessionId !== null) pending.push(session.parentSessionId);
-  }
-
-  return true;
-};
 
 const contextFor = Effect.fnUntraced(function* (
   model: ReadModel,

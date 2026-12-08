@@ -15,6 +15,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Struct } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
+import { admitSessionControl } from "../../sharedMemory/crossSession.ts";
 import { type CheckoutProbe, gitCheckout } from "./checkout.ts";
 import { type PreparedStart, prepareStart, type StartEngine } from "./start.ts";
 
@@ -139,6 +140,9 @@ export const sessionControl =
     commandId: CommandId = CommandId.make(crypto.randomUUID())
   ) =>
     Effect.gen(function* () {
+      if (input.verb !== "start" && input.sessionId !== caller)
+        yield* store.memoryPrivacy.serialize(admitSessionControl(store, caller, input.sessionId));
+
       const done = yield* store
         .hasCommandReceipt(commandId)
         .pipe(Effect.orElseSucceed(() => false));
