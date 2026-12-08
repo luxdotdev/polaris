@@ -4,7 +4,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationPreparation, ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
-import { currentBranch, verifiedLeadPath } from "../leadCheckout.ts";
+import { startIntegration, verifiedLeadPath } from "../leadCheckout.ts";
 import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
 import { finding, refusal } from "../decision.ts";
@@ -125,20 +125,32 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
   } satisfies ConstellationRuntimeService;
 });
 
-/** The Lead checkout's branch, recorded as the graph's lead branch; none when it can't be read. */
+/** Prepare the Plan's integration target before its first event records the branch. */
 const startBranch = Effect.fnUntraced(function* (
   model: import("../../store/model.ts").ReadModel,
-  leadSessionId: import("@polaris/protocol").SessionId
+  command: Extract<import("@polaris/protocol").ConstellationCommand, { _tag: "Plan" }>
 ) {
-  const cwd = model.sessions.get(leadSessionId)?.session.cwd;
+  const start = command.start;
+
+  const cwd =
+    start === undefined ? undefined : model.sessions.get(start.leadSessionId)?.session.cwd;
 
   if (cwd === undefined) return undefined;
 
-  const branch = yield* gitOperation(() => currentBranch(cwd)).pipe(
-    Effect.catchTag("ConstellationTransferError", () => Effect.succeed(null))
+  const refuse = (e: ConstellationTransferError) =>
+    refusal(undefined, [
+      finding(
+        e.code,
+        e.message,
+        e.fix ?? "Check that Polaris can create an integration worktree, then start again."
+      ),
+    ]);
+
+  const branch = yield* gitOperation(() => startIntegration(cwd, command.constellationId)).pipe(
+    Effect.mapError(refuse)
   );
 
-  return branch ?? undefined;
+  return branch instanceof ConstellationTransferError ? yield* refuse(branch) : branch;
 });
 
 /** What a start or a retarget reads from git about the lead target; null for other commands. */
@@ -150,7 +162,7 @@ const leadTargeted = Effect.fnUntraced(function* (
   binding: import("../../engine/constellation.inputs.ts").ConstellationBinding
 ) {
   if (Predicate.isTagged(command, "Plan") && command.start !== undefined && record === undefined)
-    return { ...prepared, leadBranch: yield* startBranch(model, command.start.leadSessionId) };
+    return { ...prepared, leadBranch: yield* startBranch(model, command) };
 
   if (record !== undefined && Predicate.isTagged(command, "Retarget"))
     return { ...prepared, leadTarget: yield* retargeted(record, model, command, binding) };

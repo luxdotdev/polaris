@@ -197,7 +197,7 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
             current = yield* status();
             yield* call(lead.tools, "review", {
               task: worker.attempt.taskId,
-              revision: latest(current, worker.attempt.taskId).revision,
+              revision: current.revision,
               action: ReviewAction.cases.Accept.make({
                 mergedHead: worker.claim.head.slice(0, 7),
                 receipts: [],
