@@ -3,6 +3,7 @@ import { hostSessionDefaultsAt } from "../mcp/sessions/defaults.ts";
 import { sessionControlTool } from "../mcp/tools/history.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
 import { sessionControl } from "../mcp/sessions/control.ts";
+import { patchSession } from "../store/patch.ts";
 import { EventJson } from "../store/eventJson.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
@@ -10,6 +11,8 @@ import {
   ApprovalDecision,
   AgentSession,
   DomainEvent,
+  NotFound,
+  PairingId,
   Command,
   RequestId,
   SessionId,
@@ -249,6 +252,111 @@ test("a receipt cannot replay a session action after the target and caller chang
     })
   ));
 
+const idleRecipient = Effect.fnUntraced(function* (id: SessionId, starter: Starter) {
+  const store = yield* EventStore;
+  const own = (yield* store.model).sessions.get(root)!.session;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionCreated.make({
+          starter,
+          session: patchSession(own, { id, starter, state: "idle", turnCount: 0 }),
+        }),
+      ]),
+  });
+});
+
+test.each(["private", "previously shared", "restricted Starter"] as const)(
+  "attributed send commits only to a private recipient: %s",
+  (kind) =>
+    run(
+      Effect.gen(function* () {
+        const { engine, store, allow } = yield* setup;
+        const recipient = SessionId.make("recipient");
+        const target = ShareTarget.cases.Session.make({ sessionId: recipient });
+        yield* idleRecipient(
+          recipient,
+          kind === "restricted Starter"
+            ? Starter.cases.Extension.make({ pairingId: PairingId.make("external") })
+            : Starter.cases.User.make({})
+        );
+        const { expose, publish } = privacyRecords(store);
+        yield* expose(root);
+        const control = sessionControl(store, engine);
+        const id = cid();
+        const prompt = "Review the outline";
+        const send = control(root, { verb: "send", sessionId: recipient, prompt }, id);
+        const pending = yield* Effect.forkChild(Effect.result(send));
+        yield* waitFor((model) => model.sessions.get(root)?.pending.size === 1);
+
+        if (kind === "previously shared") expect(yield* publish(target, "revoked")).toBe(true);
+        yield* allow(root, false);
+        const result = yield* Fiber.join(pending);
+
+        const turns = yield* store.readTurns({
+          sessionId: recipient,
+          beforeIndex: null,
+          limit: null,
+        });
+
+        if (kind === "private") {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(turns.map((turn) => turn.prompt)).toEqual([prompt]);
+          expect(yield* publish(target)).toBe(false);
+          expect(yield* send).toContain("already accepted");
+        } else {
+          expect(Result.isFailure(result) && result.failure).toBeInstanceOf(NotFound);
+          expect(turns).toHaveLength(0);
+          expect(store.memoryPrivacy.exposed(recipient)).toBe(false);
+          expect(yield* store.hasCommandReceipt(id)).toBe(false);
+        }
+      })
+    )
+);
+
+test("a protected start checks the prospective child before publishing it or its first Turn", () =>
+  run(
+    Effect.gen(function* () {
+      const { store, engine, allow } = yield* setup;
+      const { expose, publish } = privacyRecords(store);
+      yield* expose(root);
+      const control = sessionControl(store, engine);
+      const child = SessionId.make("private-child");
+      const id = cid();
+
+      const start = control(
+        root,
+        { verb: "start", sessionId: child, prompt: "Review the outline" },
+        id
+      );
+
+      const pending = yield* Effect.forkChild(start);
+      yield* allow(root, true);
+      yield* Fiber.join(pending);
+      expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: child }))).toBe(false);
+      expect(yield* start).toContain("already started");
+      const shared = SessionId.make("shared-child");
+      expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: shared }))).toBe(true);
+      const denied = cid();
+
+      const result = yield* Effect.result(
+        control(root, { verb: "start", sessionId: shared, prompt: "Review the outline" }, denied)
+      );
+
+      expect(Result.isFailure(result) && result.failure).toBeInstanceOf(NotFound);
+      expect((yield* store.model).sessions.has(shared)).toBe(false);
+      expect(yield* store.hasCommandReceipt(denied)).toBe(false);
+      expect(
+        yield* store.readEvents({
+          sessionId: shared,
+          after: 0,
+          upTo: (yield* store.model).sequence,
+        })
+      ).toHaveLength(0);
+    })
+  ));
+
 test("session authority cannot approve its own request", () =>
   run(
     Effect.gen(function* () {
@@ -385,11 +493,12 @@ test("abandoning a Grant Approval withdraws it without starting the session", ()
     })
   ));
 
-test("session and Workspace Grants, Starter and both limits survive reopening the store", async () => {
+test("session and Workspace Grants, Starter, inherited privacy and both limits survive reopening the store", async () => {
   const filename = join(tempDir(), "grants.sqlite");
   await Effect.runPromise(
     Effect.gen(function* () {
-      const { start, allow, engine } = yield* setup;
+      const { start, allow, engine, store } = yield* setup;
+      yield* privacyRecords(store).expose(root);
       const pending = yield* Effect.forkChild(start(SessionId.make("persisted-child"), root));
       yield* allow(root, true);
       yield* Fiber.join(pending);

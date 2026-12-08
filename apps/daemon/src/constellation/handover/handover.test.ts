@@ -20,6 +20,7 @@ import {
 import { Effect, Predicate, Struct } from "effect";
 import { TestClock } from "effect/testing";
 import {
+  A,
   B,
   C,
   CID,
@@ -44,6 +45,7 @@ import {
   STANDALONE,
   finish,
   send,
+  session,
   signal,
   wait,
 } from "../delivery/testing.ts";
@@ -212,8 +214,39 @@ test.each([
 
         if (fenceLead) yield* privacy.serialize(privacy.recordExposure(LEAD));
         yield* seedWorkerText();
+        const target = MessageTarget.cases.Worker.make({ attemptId: draft().id });
+
+        for (const kind of ["lead", "user"] as const) {
+          yield* graphs.command(
+            kind === "lead" ? { kind: "session", sessionId: LEAD } : { kind: "user" },
+            cid(),
+            C.Message.make({ constellationId: CID, target, text: `${kind} handover note` })
+          );
+        }
+
+        yield* graphs.command(
+          { kind: "session", sessionId: LEAD },
+          cid(),
+          C.Plan.make({
+            constellationId: CID,
+            operations: [
+              PlanOperation.cases.Add.make({
+                task: new TaskDefinition({
+                  id: G,
+                  kind: "task",
+                  title: "Handover task description",
+                  brief: "Check the plan",
+                  deps: [A],
+                }),
+              }),
+            ],
+          })
+        );
         const incoming = yield* runHeader();
         const prompt = w.prompts[1]!;
+        expect(prompt).toContain("user handover note");
+        expect(prompt.includes("lead handover note")).toBe(!fenceLead);
+        expect(prompt.includes("Handover task description")).toBe(!fenceLead);
         expect(prompt).toContain("Claim head");
         expect(prompt).toContain("Question q1 · A · to lead · blocking");
         expect(prompt).toContain('"from":"a1","to":"a1"');
@@ -228,6 +261,58 @@ test.each([
         expect(owner.constellation?.attempts[0]?.claim?.receipts[0]).toMatchObject({
           text: workerTextFixture.receipt,
         });
+      })
+    );
+  }
+);
+
+test.each([false, true])(
+  "Handover attributes the queued verdict to the Inspector (fenced: %s)",
+  async (fenced) => {
+    const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup(undefined, "codex", [
+          new TaskDefinition({ id: A, title: A, brief: "Build A", kind: "task", inspect: {} }),
+        ]);
+        const store = yield* EventStore;
+        const graphs = yield* Constellations;
+        const fields = { constellationId: CID, attemptId: draft().id };
+        yield* graphs.command(
+          { kind: "session", sessionId: WORKER },
+          cid(),
+          C.WorkerClaim.make({ ...fields, claim: report() })
+        );
+
+        const inspection = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!
+          .inspection!;
+
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionCreated.make({ session: session(inspection.sessionId) }),
+            ]),
+        });
+        yield* graphs.command(
+          { kind: "session", sessionId: inspection.sessionId },
+          cid(),
+          C.Inspect.make({
+            ...fields,
+            inspectionId: inspection.id,
+            verdict: "approve",
+            reason: "Sample verdict description",
+          })
+        );
+        const privacy = store.memoryPrivacy;
+        privacy.bindShares(Effect.succeed([]));
+
+        if (fenced) yield* privacy.serialize(privacy.recordExposure(inspection.sessionId));
+        yield* runHeader();
+        const prompt = w.prompts[1]!;
+        expect(prompt).toContain("A: review.");
+        expect(prompt).toContain("Claim head");
+        expect(prompt.includes("Sample verdict description")).toBe(!fenced);
       })
     );
   }

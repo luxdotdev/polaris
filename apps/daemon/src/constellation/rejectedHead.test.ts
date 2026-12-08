@@ -1,13 +1,24 @@
 import { expect, test } from "bun:test";
 import { Claim, ReviewAction, SessionId, WorkerPlacement } from "@polaris/protocol";
 import { Struct } from "effect";
+import { projectRejection } from "./statusPrivacy.ts";
 import { decideConstellation } from "../engine/constellation.ts";
-import { A, C, CID, apply, claimed, ctx, draft, report } from "../engine/constellation.testing.ts";
+import {
+  A,
+  C,
+  CID,
+  LEAD,
+  apply,
+  claimed,
+  ctx,
+  draft,
+  report,
+} from "../engine/constellation.testing.ts";
 
 const retry = draft(A, "a2", SessionId.make("worker-2"));
 
 /** The first Attempt's Claim at `head` is sent back and a linked retry starts on another Session. */
-const sentBack = () => {
+const sentBack = (binding = ctx().binding) => {
   const record = claimed();
   const attempt = record.graph.attempts[0]!;
 
@@ -22,12 +33,11 @@ const sentBack = () => {
         worker: WorkerPlacement.cases.Existing.make({ sessionId: retry.sessionId }),
       }),
     }),
-    ctx({ attempts: [retry] })
+    ctx({ binding, attempts: [retry] })
   );
 };
 
-const claimRetry = (claim: Claim) => {
-  const record = sentBack();
+const claimRetry = (claim: Claim, record = sentBack()) => {
   const attempt = record.graph.attempts.at(-1)!;
 
   return decideConstellation(
@@ -59,3 +69,25 @@ test("a retry cannot re-claim the sent-back head unless a decision names it", ()
   const fixed = claimRetry(report(retry.branch, "fixed-head"));
   expect(fixed.rejection).toBeNull();
 });
+
+test.each([true, false])(
+  "the retry finding repeats only projected feedback (Lead visible: %p)",
+  (visible) => {
+    const record = sentBack({ kind: "session", sessionId: LEAD });
+    const claim = report(retry.branch, "head");
+    const error = claimRetry(claim, record).rejection!;
+    const command = C.WorkerClaim.make({ constellationId: CID, attemptId: retry.id, claim });
+
+    const projected = projectRejection(
+      error,
+      (source) => source !== LEAD || visible,
+      record,
+      command
+    );
+
+    const message = projected.findings.find((f) => f.code === "E-CLAIM-REJECTED-HEAD")?.message;
+
+    expect(message).toContain("was sent back on Attempt a1");
+    expect(message?.includes("Cleanup is missing.")).toBe(visible);
+  }
+);

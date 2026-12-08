@@ -120,6 +120,7 @@ const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) =
 
 export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
   refuseNavigatorGraph(d, command);
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
   const candidate = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
   const changed = new Set<TaskId>();
   const added = new Set<TaskId>();
@@ -245,6 +246,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
             ConstellationEvent.cases.TaskDeclared.make({
               ...d.fields(),
               task: declarations.get(declared.id) ?? declared,
+              by,
             })
           );
       },
@@ -253,7 +255,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
         const task = declarations.get(taskId);
 
         if (task === undefined) return;
-        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), task }));
+        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), task, by }));
         const worker = latestAttempt(d.record.graph, taskId);
 
         if (worker?.state === "working" && old?.brief !== task.brief) {
@@ -265,6 +267,8 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
               target: MessageTarget.cases.Worker.make({ attemptId: worker.id }),
               authority: "conversation",
               text: task.brief,
+              by,
+              actor: d.actor(),
               questionId: null,
             })
           );

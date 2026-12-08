@@ -86,8 +86,16 @@ export const constellationEventFields = {
     leadCheckout: optionalNullable(Schema.NonEmptyString),
     unmerged: Schema.Array(TaskId),
   },
-  TaskDeclared: { ...graph, task: Schema.suspend(() => Task) },
-  TaskEdited: { ...graph, task: Schema.suspend(() => Task) },
+  TaskDeclared: {
+    ...graph,
+    task: Schema.suspend(() => Task),
+    by: Schema.optionalKey(Schema.Literals(["user", "lead"])),
+  },
+  TaskEdited: {
+    ...graph,
+    task: Schema.suspend(() => Task),
+    by: Schema.optionalKey(Schema.Literals(["user", "lead"])),
+  },
   TaskCanceled: task,
   TaskProposed: {
     ...graph,

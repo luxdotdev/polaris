@@ -18,7 +18,9 @@ import { ConstellationOwner, type ConstellationRuntimeService } from "../runtime
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
 import { journalContext } from "../delivery/journal.ts";
 import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
-import { handoverHeader, handoverWorkerText } from "./header.ts";
+import { renderLocalText } from "../delivery/renderText.ts";
+import { withholdTransfer } from "../delivery/privateResults.ts";
+import { handoverHeader } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
 
 /** Under a Navigator the new Lead is the Navigator's, as the first one was (ADR 0124). */
@@ -198,14 +200,11 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
 
           if (fresh === undefined || archive.rejection !== null) return [];
 
-          const allow = yield* handoverWorkerText(graph, to, protect);
-
-          const turn = newTurn(
-            fresh.session,
-            handoverHeader(graph, to, summary, model.sessions, allow),
-            at,
-            `${requestId}:header`
+          const header = yield* renderLocalText(to, protect ?? withholdTransfer, (allow) =>
+            handoverHeader(graph, to, summary, model.sessions, allow)
           );
+
+          const turn = newTurn(fresh.session, header, at, `${requestId}:header`);
 
           const start = decideSession(fresh, { type: "turn.send", turn }).events;
 

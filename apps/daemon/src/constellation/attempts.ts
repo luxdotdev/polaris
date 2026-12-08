@@ -664,7 +664,11 @@ const claimQuestions = (
 };
 
 /** An earlier sent-back Attempt on the same Task whose Claim had this head. */
-export const rejectedHead = (graph: Constellation, attempt: Attempt, head: string) =>
+export const rejectedHead = (
+  graph: Pick<Constellation, "attempts">,
+  attempt: Attempt,
+  head: string
+) =>
   graph.attempts.find(
     (a) =>
       a.taskId === attempt.taskId &&
@@ -672,6 +676,9 @@ export const rejectedHead = (graph: Constellation, attempt: Attempt, head: strin
       a.state === "rejected" &&
       a.claim?.head === head
   );
+
+export const rejectedHeadMessage = (head: string, rejected: Attempt) =>
+  `Head ${head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${rejected.rejectionReason.split("\n")[0]}`}`;
 
 /** A disposition is a decision that names the head; the worker says why it stands unchanged. */
 export const claimDisposes = (claim: Claim) =>
@@ -710,7 +717,7 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
   if (rejected !== undefined && !claimDisposes(command.claim))
     d.reject(
       "E-CLAIM-REJECTED-HEAD",
-      `Head ${command.claim.head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${rejected.rejectionReason.split("\n")[0]}`}`,
+      rejectedHeadMessage(command.claim.head, rejected),
       "Commit the fix and claim the new head, or add a decision naming this head and why it stands."
     );
 

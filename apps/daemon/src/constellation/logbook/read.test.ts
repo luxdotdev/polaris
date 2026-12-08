@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
   CommandId,
+  Claim,
   type ConstellationCommand,
   type ConstellationStreamItem,
   ConstellationSettings,
@@ -10,11 +11,12 @@ import {
   ReviewAction,
   Sequence,
   SessionId,
+  ShareTarget,
   TaskId,
   WorkerPlacement,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Predicate, Result, Stream } from "effect";
+import { Effect, Fiber, Layer, Predicate, Result, Stream, Struct } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import {
   A,
@@ -29,6 +31,7 @@ import {
   report,
   task,
 } from "../../engine/constellation.testing.ts";
+import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
 import { Constellations } from "../service.ts";
@@ -196,6 +199,109 @@ describe("reading a Logbook from the store", () => {
         });
 
         expect(again.entries).toEqual([]);
+      })
+    ));
+
+  test.each([false, true])(
+    "bound status, refusals and Logbooks retain operator provenance (shared reader: %p)",
+    (shared) =>
+      run(
+        Effect.gen(function* () {
+          const { store, graphs, send } = yield* working;
+          const privacy = privacyRecords(store);
+          yield* privacy.expose(LEAD);
+
+          if (shared)
+            expect(
+              yield* privacy.publish(ShareTarget.cases.Session.make({ sessionId: workerId }))
+            ).toBe(true);
+
+          const scope = { constellationId: CID, taskId: A };
+          const before = yield* store.subscriberCount;
+
+          const feed = yield* graphs.logbook
+            .subscribe(worker, scope)
+            .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+
+          while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+
+          const description = {
+            title: "Routine title",
+            brief: "Routine brief",
+            criteria: ["Routine criterion"],
+            area: ["routine/area"],
+          };
+
+          yield* send(
+            { kind: "session", sessionId: LEAD },
+            C.Plan.make({
+              constellationId: CID,
+              operations: [
+                PlanOperation.cases.Edit.make({ taskId: A, revision: 0, task: description }),
+              ],
+            })
+          );
+          const pages = yield* Fiber.join(feed);
+          const owner = yield* graphs.logbook.read(user, scope);
+          const bound = yield* graphs.logbook.read(worker, scope);
+          const status = yield* graphs.status(worker, CID, true);
+          const changes = yield* graphs.status(worker, CID, false, { since: 0 });
+
+          const refused = yield* graphs
+            .status(worker, CID, true, { task: TaskId.make("not-listed") })
+            .pipe(Effect.flip);
+
+          expect(pages.map(kinds)).toEqual([["Brief", "Progress"], ["Brief"], ["Message"]]);
+          expect(kinds(bound)).toEqual(kinds(owner));
+          expect(bound.entries[0]?.text).toBe("Build A");
+          expect(owner.entries.at(-1)?.text).toBe(description.brief);
+          expect(status.constellation?.tasks[0]?.id).toBe(A);
+          expect(refused.graph?.tasks[0]?.id).toBe(A);
+          const projected = JSON.stringify([pages, bound, status, changes, refused.graph]);
+
+          for (const text of [
+            description.title,
+            description.brief,
+            ...description.criteria,
+            ...description.area,
+          ])
+            expect(projected.includes(text)).toBe(!shared);
+          expect(store.memoryPrivacy.exposed(workerId)).toBe(!shared);
+          expect((yield* graphs.status(user, CID, true)).constellation?.tasks[0]).toMatchObject(
+            description
+          );
+        })
+      )
+  );
+
+  test("bound Claim projections retain commit ids without copying a commit description", () =>
+    run(
+      Effect.gen(function* () {
+        const { store, graphs, send } = yield* working;
+        const privacy = privacyRecords(store);
+        yield* privacy.expose(workerId);
+        expect(yield* privacy.publish(ShareTarget.cases.Session.make({ sessionId: LEAD }))).toBe(
+          true
+        );
+        const id = "b".repeat(40);
+
+        const claim = new Claim(
+          Struct.assign(report(), {
+            commits: ["head", id, "Routine commit description"],
+            summary: "",
+          })
+        );
+
+        yield* send(
+          worker,
+          C.WorkerClaim.make({ constellationId: CID, attemptId: draft().id, claim })
+        );
+        const lead = { kind: "session", sessionId: LEAD } as const;
+        const page = yield* graphs.logbook.read(lead, { constellationId: CID, taskId: A });
+        const status = yield* graphs.status(lead, CID, true);
+        const row = page.entries.find((entry) => Predicate.isTagged(entry, "Claim"));
+        expect(row?.claim.commits).toEqual(["head", id]);
+        expect(status.constellation?.attempts[0]?.claim?.commits).toEqual(["head", id]);
       })
     ));
 

@@ -2009,7 +2009,7 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
-    resultStates: Set[int], resultText: Set[int],
+    resultStates: Set[int], resultText: Set[int], descriptionAuthor: int,
     enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
@@ -2023,7 +2023,7 @@ module shared_memory_privacy {
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
-    resultStates: Set(), resultText: Set(),
+    resultStates: Set(), resultText: Set(), descriptionAuthor: -1,
     childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
   }
 
@@ -2078,13 +2078,23 @@ module shared_memory_privacy {
   action controlSession(source: int, recipient: int): bool =
     s' = { ...s, refused: crossSessionRefused(source, recipient) }
 
-  // Lead and Navigator receive graph state even when private Worker text cannot travel.
-  action deliverResult(source: int, recipient: int, hasText: bool): bool = {
-    val copiesPrivate = s.fenced.contains(source) and hasText and not(crossSessionRefused(source, recipient))
-    s' = { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
+  // 3 stands for a restricted recipient (external Starter lineage or Inspector). Only a nonempty attributed copy can carry a fence.
+  def deniedIngress(source: int, recipient: int, hasText: bool): bool =
+    hasText and source != recipient and s.fenced.contains(source) and
+      (recipient == 3 or crossSessionRefused(source, recipient))
+
+  // A control refuses without a Turn; projected deliveries retain safe assignment/review state.
+  action ingress(source: int, recipient: int, hasText: bool, project: bool): bool = {
+    val denied = deniedIngress(source, recipient, hasText)
+    val copiesPrivate = hasText and s.fenced.contains(source) and not(denied)
+    if (denied and not(project)) s' = { ...s, refused: true }
+    else s' = { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
       resultText: if (copiesPrivate) s.resultText.union(Set(recipient)) else s.resultText,
       fenced: if (copiesPrivate) s.fenced.union(Set(recipient)) else s.fenced }
   }
+  action deliverResult(source: int, recipient: int, hasText: bool): bool = ingress(source, recipient, hasText, true)
+  action describe(source: int): bool = s' = { ...s, descriptionAuthor: source }
+  action deliverDescription(recipient: int): bool = deliverResult(s.descriptionAuthor, recipient, true)
 
   action disable = s' = { ...s, enabled: false }
   action restart = s' = { ...s, opened: Set() }
@@ -2135,6 +2145,18 @@ module shared_memory_privacy {
   run questionOnlyWatchCanFenceNavigatorTest = init.then(startChild).then(expose(0, true))
     .then(deliverResult(0, 1, true)).then(restart).then(share(Set(1)))
     .expect(s.refused and s.resultText.contains(1) and safety)
+  run controlWithPromptFencesBeforePublishTest = init.then(startChild).then(expose(0, true))
+    .then(ingress(0, 1, true, false)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.resultText == Set(1) and safety)
+  run historicalShareRefusesControlWithoutTurnTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(revoke(2)).then(ingress(0, 2, true, false))
+    .expect(s.refused and s.resultStates == Set() and safety)
+  run externalProjectionKeepsAssignmentIdsTest = init.then(describe(0)).then(expose(0, true))
+    .then(deliverDescription(3)).expect(not(s.refused) and s.resultStates == Set(3) and s.resultText == Set() and safety)
+  run delayedDescriptionUsesOriginalAuthorTest = init.then(describe(0)).then(expose(0, true))
+    .then(disable).then(deliverDescription(2)).then(deliverResult(2, 1, true))
+    .expect(s.resultText == Set(1, 2) and s.fenced == Set(0, 1, 2) and safety)
+    .then(deliverResult(2, 3, true)).expect(s.resultStates.contains(3) and not(s.resultText.contains(3)) and safety)
   run contentFreeResultStillAllowsShareTest = init.then(expose(0, true)).then(deliverResult(0, 2, false))
     .then(share(Set(2))).expect(not(s.refused) and s.resultStates.contains(2) and s.resultText == Set() and safety)
 }

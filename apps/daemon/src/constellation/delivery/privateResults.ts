@@ -1,12 +1,7 @@
-import type {
-  AttemptId,
-  ConstellationEvent,
-  ConstellationNotification,
-  EventEnvelope,
-  SessionId,
-} from "@polaris/protocol";
-import { Effect, Match, Predicate } from "effect";
-import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
+import type { Attempt, AttemptId, ConstellationNotification, SessionId } from "@polaris/protocol";
+import { Effect, Match } from "effect";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import { admitAttributedText } from "../../store/attributedText.ts";
 import type { PendingInput } from "./messages.ts";
 import type { ProtectTransfer } from "../../store/EventStore.ts";
 import { notificationLine } from "./format.ts";
@@ -19,17 +14,29 @@ export const withholdTransfer: ProtectTransfer = () => Effect.succeed(false);
 export const attemptSession = (record: ConstellationRecord, id: AttemptId) =>
   record.graph.attempts.find((attempt) => attempt.id === id)?.sessionId;
 
-export const peerInputText = Effect.fnUntraced(function* (
+export const localInputText = Effect.fnUntraced(function* (
   record: ConstellationRecord,
   input: PendingInput,
   protect: ProtectTransfer
 ) {
+  const operator = record.messages.get(input.id);
   const peer = record.peers.get(input.id);
-  const source = peer === undefined ? undefined : attemptSession(record, peer.from);
 
-  return source !== undefined && !(yield* protect(source, input.sessionId))
-    ? PRIVATE_RESULT_WITHHELD
-    : input.text;
+  if (operator === undefined && peer === undefined) return input.text;
+  const peerAuthor = peer === undefined ? undefined : attemptSession(record, peer.from);
+
+  const sources =
+    operator === undefined
+      ? peerAuthor === undefined
+        ? undefined
+        : [peerAuthor]
+      : record.operatorSources.get(input.id);
+
+  const body = operator?.text ?? peer?.text ?? "";
+
+  return (yield* admitAttributedText(sources, input.sessionId, protect, body.trim() !== ""))
+    ? input.text
+    : PRIVATE_RESULT_WITHHELD;
 });
 
 export const notificationState = (
@@ -55,6 +62,58 @@ export const notificationState = (
   );
 };
 
+const settledSources = (
+  record: ConstellationRecord,
+  attempt: Attempt,
+  state: Extract<ConstellationNotification["item"], { _tag: "Settled" }>["state"]
+) => {
+  if (state === "review" || state === "accepted") {
+    const inspection = attempt.inspection;
+
+    return inspection?.reason?.trim() || inspection?.mergeRefusal?.trim()
+      ? [inspection.sessionId]
+      : [];
+  }
+
+  const reason = state === "rejected" ? attempt.rejectionReason : attempt.settleReason;
+
+  return reason?.trim() ? record.outcomeSources.get(attempt.id) : [];
+};
+
+/** Attribute the prose format.ts selected, not the notification's addressee. */
+export const notificationSources = (
+  record: ConstellationRecord,
+  notification: ConstellationNotification
+): ReadonlyArray<SessionId> | undefined => {
+  const attempt = (id: AttemptId) => record.graph.attempts.find((a) => a.id === id);
+
+  const fromWorker = (id: AttemptId, hasText: boolean) => {
+    if (!hasText) return [];
+    const author = attempt(id);
+
+    return author === undefined ? undefined : [author.sessionId];
+  };
+
+  return Match.value(notification.item).pipe(
+    Match.tag("QuestionAnswered", (i) =>
+      i.text.trim() === "" ? [] : record.operatorSources.get(notification.id)
+    ),
+    Match.tag("OperatorMessage", (i) =>
+      i.text.trim() === "" ? [] : record.operatorSources.get(i.messageId)
+    ),
+    Match.tag("Question", (i) => fromWorker(i.attemptId, i.question.text.trim() !== "")),
+    Match.tag("Blocked", (i) => fromWorker(i.attemptId, i.reason.trim() !== "")),
+    Match.tag("Proposal", (i) => fromWorker(i.attemptId, record.proposals.has(i.proposalId))),
+    Match.tag("Settled", (i) => {
+      const author = attempt(i.attemptId);
+
+      return author === undefined ? undefined : settledSources(record, author, i.state);
+    }),
+    Match.tag("Approved", "Stopped", "Loop", () => []),
+    Match.exhaustive
+  );
+};
+
 export const digestLines = Effect.fnUntraced(function* (
   record: ConstellationRecord,
   protect: ProtectTransfer
@@ -66,17 +125,16 @@ export const digestLines = Effect.fnUntraced(function* (
       const { item } = notification;
       const line = notificationLine(record, notification);
 
-      const source =
-        "attemptId" in item && !Predicate.isTagged(item, "Stopped")
-          ? attemptSession(record, item.attemptId)
-          : undefined;
-
       const state = notificationState(record, item);
 
       if (
-        source === undefined ||
         line === state ||
-        (yield* protect(source, record.graph.leadSessionId))
+        (yield* admitAttributedText(
+          notificationSources(record, notification),
+          record.graph.leadSessionId,
+          protect,
+          true
+        ))
       )
         return line;
       withheld = true;
@@ -86,52 +144,4 @@ export const digestLines = Effect.fnUntraced(function* (
   );
 
   return withheld ? [...lines, PRIVATE_RESULT_WITHHELD] : lines;
-});
-
-// Only events whose rendered Watch line can include Worker-authored text need a source.
-const eventAuthor = Match.type<ConstellationEvent>().pipe(
-  Match.tag(
-    "AttemptProgressed",
-    "AttemptClaimed",
-    "AttemptBlocked",
-    "AttemptSettled",
-    (e) => e.attemptId
-  ),
-  Match.tag("PeerMessage", (e) => e.from),
-  Match.tag("TaskProposed", (e) => e.by),
-  Match.tag("LogbookNoted", (e) => (e.author === "worker" ? e.attemptId : null)),
-  Match.orElse(() => null)
-);
-
-export const watchResults = Effect.fnUntraced(function* (
-  record: ConstellationRecord,
-  events: ReadonlyArray<EventEnvelope>,
-  since: number,
-  navigator: SessionId,
-  protect: ProtectTransfer
-) {
-  const canCopy = (attemptId: AttemptId) => {
-    const source = attemptSession(record, attemptId);
-
-    return source === undefined ? Effect.succeed(true) : protect(source, navigator);
-  };
-
-  const visible = yield* Effect.filter(events, (envelope) => {
-    const event = graphEvent(envelope.event);
-    const author = event === null || event.revision <= since ? null : eventAuthor(event);
-
-    return author === null ? Effect.succeed(true) : canCopy(author);
-  });
-
-  const questions = record.graph.openQuestions.filter(({ question }) => question.to === "user");
-
-  const withheld = yield* Effect.filter(questions, ({ attemptId }) =>
-    Effect.map(canCopy(attemptId), (allowed) => !allowed)
-  );
-
-  return {
-    visible,
-    withheldQuestions: new Set(withheld),
-    withheld: visible.length < events.length || withheld.length !== 0,
-  };
 });

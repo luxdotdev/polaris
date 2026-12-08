@@ -3,12 +3,16 @@ import {
   type AttemptId,
   Claim,
   Constellation,
+  type ConstellationCommand,
+  ConstellationFinding,
   ConstellationGraphSlice,
   ConstellationNotification,
   ConstellationProposal,
   ConstellationQuestion,
   ConstellationRejected,
   ConstellationResult,
+  Inspection,
+  Task,
   NotificationItem,
   OpenQuestion,
   type SessionId,
@@ -18,11 +22,15 @@ import {
   WorkerLiveness,
   WorkerWaiting,
 } from "@polaris/protocol";
-import { Effect, Match, Struct } from "effect";
+import { Effect, Match, Predicate, Struct } from "effect";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { readWithSessionPrivacy } from "../sharedMemory/crossSession.ts";
+import type { ConstellationRecord } from "../store/constellation.ts";
+import type { TextSources } from "./taskSources.ts";
 import type { EventStore } from "../store/EventStore.ts";
-import { attemptData, graphData } from "./data.ts";
+import { rejectedHead, rejectedHeadMessage } from "./attempts.ts";
+import { claimCommitIds, hasClaimText } from "./claimText.ts";
+import { attemptData, declaredTaskData, graphData } from "./data.ts";
 
 export const PRIVATE_WORKER_TEXT = "Private Worker text withheld.";
 
@@ -40,6 +48,76 @@ export const workerText = (
   source: SessionId | undefined,
   text: string
 ) => (allowsWorkerText(allow, source, text !== "") ? text : PRIVATE_WORKER_TEXT);
+
+export const allowsSources = (
+  allow: WorkerText | undefined,
+  sources: TextSources,
+  hasText: boolean
+) =>
+  allow === undefined ||
+  !hasText ||
+  (sources === undefined ? allow(undefined, true) : sources.every((id) => allow(id, true)));
+
+export const sourcedText = (allow: WorkerText | undefined, sources: TextSources, text: string) =>
+  allowsSources(allow, sources, text !== "") ? text : PRIVATE_WORKER_TEXT;
+
+const projectTaskText = (
+  allow: WorkerText,
+  record: ConstellationRecord | undefined,
+  task: Task
+) => {
+  const sources = record?.taskSources.get(task.id);
+  const text = (value: string) => sourcedText(allow, sources?.get(value), value);
+
+  return new Task({
+    ...declaredTaskData(task),
+    revision: task.revision,
+    canceled: task.canceled,
+    title: text(task.title),
+    brief: text(task.brief),
+    criteria: task.criteria.map(text),
+    area: task.area.map(text),
+  });
+};
+
+export const inspectionReason = (inspection: Inspection, allow?: WorkerText) =>
+  inspection.reason === null || inspection.state === "superseded"
+    ? inspection.reason
+    : workerText(allow, inspection.sessionId, inspection.reason);
+
+const projectInspection = (inspection: Attempt["inspection"], allow: WorkerText) => {
+  if (inspection == null) return inspection;
+  const reason = inspectionReason(inspection, allow);
+
+  const mergeRefusal =
+    inspection.mergeRefusal == null
+      ? inspection.mergeRefusal
+      : workerText(allow, inspection.sessionId, inspection.mergeRefusal);
+
+  return reason === inspection.reason && mergeRefusal === inspection.mergeRefusal
+    ? inspection
+    : new Inspection({
+        ...Struct.omit(inspection, ["reason", "mergeRefusal"]),
+        reason,
+        mergeRefusal,
+      });
+};
+
+export const handUpReason = (
+  record: ConstellationRecord | undefined,
+  attempt: Attempt,
+  allow?: WorkerText
+) =>
+  attempt.handedUpReason === null
+    ? null
+    : workerText(allow, record?.handUpAuthors.get(attempt.id), attempt.handedUpReason);
+
+export const outcomeReason = (
+  record: ConstellationRecord | undefined,
+  attempt: Attempt,
+  reason: string | null,
+  allow?: WorkerText
+) => (reason === null ? null : sourcedText(allow, record?.outcomeSources.get(attempt.id), reason));
 
 export const withWorkerText = <A, E>(
   store: EventStore["Service"],
@@ -67,20 +145,11 @@ export const withWorkerText = <A, E>(
   );
 };
 
-export const hasClaimText = (claim: Claim) =>
-  claim.summary !== "" ||
-  claim.receipts.length > 0 ||
-  claim.notDone.length > 0 ||
-  claim.followups.length > 0 ||
-  claim.questions.length > 0 ||
-  claim.outsideArea.length > 0 ||
-  claim.decisions.length > 0;
-
 export const claimMetadata = (claim: Claim) =>
   new Claim({
     branch: claim.branch,
     head: claim.head,
-    commits: claim.commits,
+    commits: claimCommitIds(claim),
     receipts: [],
     notDone: [],
     followups: [],
@@ -90,7 +159,11 @@ export const claimMetadata = (claim: Claim) =>
     summary: PRIVATE_WORKER_TEXT,
   });
 
-const projectAttempt = (allow: WorkerText, attempt: Attempt) => {
+const projectAttempt = (
+  allow: WorkerText,
+  attempt: Attempt,
+  record: ConstellationRecord | undefined
+) => {
   const { sessionId, claim, receipts, failedChecks, blockedReason } = attempt;
 
   const hasText =
@@ -99,14 +172,31 @@ const projectAttempt = (allow: WorkerText, attempt: Attempt) => {
     failedChecks.length > 0 ||
     blockedReason != null;
 
-  if (allow(sessionId, hasText)) return attempt;
+  const reason = outcomeReason(record, attempt, attempt.rejectionReason, allow);
+  const settled = outcomeReason(record, attempt, attempt.settleReason, allow);
+  const handedUpReason = handUpReason(record, attempt, allow);
+  const inspection = projectInspection(attempt.inspection, allow);
+  const visible = allow(sessionId, hasText);
+
+  if (
+    visible &&
+    reason === attempt.rejectionReason &&
+    settled === attempt.settleReason &&
+    handedUpReason === attempt.handedUpReason &&
+    inspection === attempt.inspection
+  )
+    return attempt;
 
   return new Attempt({
     ...attemptData(attempt),
-    claim: claim == null ? claim : claimMetadata(claim),
-    receipts: [],
-    failedChecks: [],
-    blockedReason: blockedReason == null ? blockedReason : PRIVATE_WORKER_TEXT,
+    rejectionReason: reason,
+    settleReason: settled,
+    handedUpReason,
+    inspection,
+    claim: visible || claim == null ? claim : claimMetadata(claim),
+    receipts: visible ? receipts : [],
+    failedChecks: visible ? failedChecks : [],
+    blockedReason: visible || blockedReason == null ? blockedReason : PRIVATE_WORKER_TEXT,
   });
 };
 
@@ -125,7 +215,8 @@ const questionText = (
 const projectNotification = (
   notice: ConstellationNotification,
   allow: WorkerText,
-  source: (id: AttemptId) => SessionId | undefined
+  source: (id: AttemptId) => SessionId | undefined,
+  record: ConstellationRecord
 ) => {
   const item = Match.value(notice.item).pipe(
     Match.tag("Question", (item) =>
@@ -138,6 +229,18 @@ const projectNotification = (
       NotificationItem.cases.Blocked.make({
         ...item,
         reason: workerText(allow, source(item.attemptId), item.reason),
+      })
+    ),
+    Match.tag("OperatorMessage", (item) =>
+      NotificationItem.cases.OperatorMessage.make({
+        ...item,
+        text: sourcedText(allow, record.operatorSources.get(item.messageId), item.text),
+      })
+    ),
+    Match.tag("QuestionAnswered", (item) =>
+      NotificationItem.cases.QuestionAnswered.make({
+        ...item,
+        text: sourcedText(allow, record.operatorSources.get(notice.id), item.text),
       })
     ),
     Match.orElse((item) => item)
@@ -203,14 +306,14 @@ const projectLiveness = (
 
 export const projectStatus = (
   result: ConstellationResult,
-  original: Constellation,
+  original: ConstellationRecord,
   allow: WorkerText | undefined
 ) => {
   const graph = result.constellation;
 
   if (allow === undefined || graph === null) return result;
 
-  const source = (id: AttemptId) => attemptSource(original.attempts, id);
+  const source = (id: AttemptId) => attemptSource(original.graph.attempts, id);
 
   return new ConstellationResult({
     summary: result.summary,
@@ -220,7 +323,8 @@ export const projectStatus = (
     projections: result.projections.map((projection) => projectLiveness(projection, allow, source)),
     constellation: new Constellation({
       ...graphData(graph),
-      attempts: graph.attempts.map((attempt) => projectAttempt(allow, attempt)),
+      tasks: graph.tasks.map((task) => projectTaskText(allow, original, task)),
+      attempts: graph.attempts.map((attempt) => projectAttempt(allow, attempt, original)),
       openQuestions: graph.openQuestions.map(
         (open) =>
           new OpenQuestion({
@@ -231,7 +335,7 @@ export const projectStatus = (
           })
       ),
       pendingNotifications: graph.pendingNotifications.map((notice) =>
-        projectNotification(notice, allow, source)
+        projectNotification(notice, allow, source, original)
       ),
     }),
     proposals: result.proposals.map((proposal) =>
@@ -247,7 +351,35 @@ export const projectStatus = (
   });
 };
 
-export const projectRejection = (error: ConstellationRejected, allow: WorkerText | undefined) => {
+/** A retry finding repeats the earlier feedback; render it from the same projected Attempt. */
+const projectedFindings = (
+  error: ConstellationRejected,
+  attempts: ReadonlyArray<Attempt>,
+  command?: ConstellationCommand
+) => {
+  if (command === undefined || !Predicate.isTagged(command, "WorkerClaim")) return error.findings;
+  const attempt = attempts.find((a) => a.id === command.attemptId);
+  const head = command.claim.head;
+  const prior = attempt === undefined ? undefined : rejectedHead({ attempts }, attempt, head);
+
+  return error.findings.map((finding) =>
+    finding.code !== "E-CLAIM-REJECTED-HEAD"
+      ? finding
+      : new ConstellationFinding({
+          code: finding.code,
+          fix: finding.fix,
+          message:
+            prior === undefined ? `Head ${head} was sent back` : rejectedHeadMessage(head, prior),
+        })
+  );
+};
+
+export const projectRejection = (
+  error: ConstellationRejected,
+  allow: WorkerText | undefined,
+  record: ConstellationRecord | undefined,
+  command?: ConstellationCommand
+) => {
   const graph = error.graph;
 
   if (allow === undefined || graph === null) return error;
@@ -257,18 +389,21 @@ export const projectRejection = (error: ConstellationRejected, allow: WorkerText
     : allow;
 
   const source = (id: AttemptId) => attemptSource(graph.attempts, id);
+  const original = record?.graph.revision === graph.revision ? record : undefined;
+
+  const attempts = graph.attempts.map((attempt) => projectAttempt(access, attempt, original));
 
   return new ConstellationRejected({
-    findings: error.findings,
+    findings: projectedFindings(error, attempts, command),
     revision: error.revision,
     graph: new ConstellationGraphSlice({
       constellationId: graph.constellationId,
       revision: graph.revision,
-      tasks: graph.tasks,
+      tasks: graph.tasks.map((task) => projectTaskText(access, original, task)),
       projections: graph.projections.map((projection) =>
         projectLiveness(projection, access, source)
       ),
-      attempts: graph.attempts.map((attempt) => projectAttempt(access, attempt)),
+      attempts,
     }),
   });
 };

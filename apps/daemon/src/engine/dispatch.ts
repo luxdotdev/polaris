@@ -11,7 +11,7 @@ import {
   type CommandId,
   CommandRejected,
   DomainEvent,
-  type NotFound,
+  NotFound,
   type NotGranted,
   type Grant,
   type SessionId,
@@ -28,7 +28,8 @@ import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
 import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
-import { CommitResult } from "../store/EventStore.ts";
+import { admitAttributedText } from "../store/attributedText.ts";
+import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
@@ -94,6 +95,29 @@ const TURN_COMMANDS = [
 ] as const;
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
+
+const controlDelivery = (caller: SessionId | null | undefined, command: Command) => {
+  if (
+    caller == null ||
+    !Command.isAnyOf(["StartSession", "SendTurn"])(command) ||
+    caller === command.sessionId
+  )
+    return undefined;
+
+  return (protect: ProtectTransfer) =>
+    admitAttributedText(
+      [caller],
+      command.sessionId,
+      protect,
+      command.prompt.length > 0 || (command.attachments?.length ?? 0) > 0
+    ).pipe(
+      Effect.flatMap((admitted) =>
+        admitted
+          ? Effect.void
+          : Effect.fail(new NotFound({ what: "session", id: command.sessionId }))
+      )
+    );
+};
 
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
@@ -318,7 +342,8 @@ const make = Effect.gen(function* () {
       caller !== undefined &&
       target !== null &&
       caller !== target &&
-      sessionActionGrant({ rpc: "dispatch", command }) === "turn";
+      (sessionActionGrant({ rpc: "dispatch", command }) === "turn" ||
+        Predicate.isTagged(command, "StartSession"));
 
     let before: ReadModel | null = null;
 
@@ -326,6 +351,7 @@ const make = Effect.gen(function* () {
       .commit({
         commandId,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
+        admitDelivery: controlDelivery(caller, command),
         decide: (model) => {
           before = model;
 

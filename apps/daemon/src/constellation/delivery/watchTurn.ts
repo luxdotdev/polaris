@@ -15,7 +15,8 @@ import { statusSince } from "../status.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { journalContext } from "./journal.ts";
-import { PRIVATE_RESULT_WITHHELD, watchResults, withholdTransfer } from "./privateResults.ts";
+import { withholdTransfer } from "./privateResults.ts";
+import { renderLocalText } from "./renderText.ts";
 import { newTurn, startedTurn } from "./turns.ts";
 import { watchPending, watchPrompt, watchRoute } from "./watch.ts";
 
@@ -97,17 +98,17 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
         )
           return [];
 
-        const shown = yield* watchResults(graph, events, since, navigatorId, protect);
-        const status = statusSince(graph, shown.visible, since, current.sessions);
-
-        const prompt = (steered: boolean) =>
+        const prompt = yield* renderLocalText(navigatorId, protect, (allow) =>
           watchPrompt(graph, {
             leadTurns: turns.length,
             lastMessage: message,
-            status: shown.withheld ? `${status}\n${PRIVATE_RESULT_WITHHELD}` : status,
-            showQuestion: (question) => !shown.withheldQuestions.has(question),
-            steered,
-          });
+            status: statusSince(graph, events, since, current.sessions, undefined, {
+              workerText: allow,
+            }),
+            workerText: allow,
+            steered: route === "steer",
+          })
+        );
 
         const now = new Date().toISOString();
         const d = new GraphDecision(graph, journalContext(graph, now));
@@ -135,14 +136,14 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
           if (session.rejection !== null) return [];
           watched(working.id, true);
 
-          steerPrompt = prompt(true);
+          steerPrompt = prompt;
 
           return [...session.events, ...d.events];
         }
 
         const turn = newTurn(
           navigator.session,
-          prompt(false),
+          prompt,
           now,
           undefined,
           TurnTrigger.cases.WatchTurn.make({

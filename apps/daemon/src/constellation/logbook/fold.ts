@@ -392,7 +392,8 @@ export const foldLogbook = (
   observe?: (
     before: ConstellationRecord,
     envelope: LogbookEvent,
-    entries: ReadonlyArray<LogbookEntry>
+    entries: ReadonlyArray<LogbookEntry>,
+    after: ConstellationRecord
   ) => void
 ) => {
   let fold = emptyLogbook;
@@ -401,8 +402,10 @@ export const foldLogbook = (
   for (const envelope of envelopes) {
     const step = stepLogbook(fold, envelope);
 
-    if (observe !== undefined && fold.record !== undefined)
-      observe(fold.record, envelope, step.entries);
+    const after = step.fold.record;
+
+    if (observe !== undefined && after !== undefined)
+      observe(fold.record ?? after, envelope, step.entries, after);
     fold = step.fold;
     entries.push(...step.entries);
   }

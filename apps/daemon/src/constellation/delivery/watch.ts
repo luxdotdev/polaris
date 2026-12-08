@@ -1,5 +1,6 @@
 /** The Navigator's window (ADR 0124): which ended Lead Turns it has yet to be shown, and when. */
 import type { SessionId, Turn, TurnId } from "@polaris/protocol";
+import { attemptSource, workerText, type WorkerText } from "../statusPrivacy.ts";
 import { type ConstellationRecord, questionKey } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorExchange, userQuestionKey } from "../../store/navigatorWatch.ts";
@@ -144,16 +145,19 @@ export const watchPrompt = (
     readonly lastMessage: string;
     readonly status: string;
     readonly steered: boolean;
-    readonly showQuestion?: (
-      question: ConstellationRecord["graph"]["openQuestions"][number]
-    ) => boolean;
+    readonly workerText?: WorkerText;
   }
 ) => {
   const message = input.lastMessage.trim();
 
-  const questions = record.graph.openQuestions.filter(
-    (q) => q.question.to === "user" && (input.showQuestion?.(q) ?? true)
-  );
+  const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
+
+  const questionText = (q: (typeof questions)[number]) =>
+    workerText(
+      input.workerText,
+      attemptSource(record.graph.attempts, q.attemptId),
+      q.question.text.replace(/\s+/g, " ").trim()
+    );
 
   const task = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
@@ -186,7 +190,7 @@ export const watchPrompt = (
           "Questions waiting on the user:",
           ...questions.map(
             (q) =>
-              `${task(q.attemptId)} asks (questionId ${q.question.id.replace(/\s+/g, " ").trim()}${q.question.blocking ? ", blocking" : ""}${escalated(q) ? ", escalated: only the user answers" : ""}): ${q.question.text.replace(/\s+/g, " ").trim()}`
+              `${task(q.attemptId)} asks (questionId ${q.question.id.replace(/\s+/g, " ").trim()}${q.question.blocking ? ", blocking" : ""}${escalated(q) ? ", escalated: only the user answers" : ""}): ${questionText(q)}`
           ),
         ]),
     "",

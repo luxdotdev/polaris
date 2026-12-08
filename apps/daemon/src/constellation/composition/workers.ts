@@ -197,9 +197,15 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                     });
 
                   yield* checkLocalStartupMode(graph, record.session.harness, current);
-                  const owner = current.constellations.get(graph.id)?.graph;
-                  const local = graph.hostId === attempt.hostId ? (owner ?? graph) : undefined;
-                  const prompt = yield* renderPrompt(local, task, record.session, protect);
+                  const local = graph.hostId === attempt.hostId;
+                  const owner = local ? current.constellations.get(graph.id) : undefined;
+
+                  const { prompt, title } = yield* renderPrompt(
+                    owner,
+                    task,
+                    record.session,
+                    protect
+                  );
 
                   const decision = decideSession(record, {
                     type: "turn.send",
@@ -214,7 +220,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                   // A local startup must not commit a fence or protected text to the input queue.
                   if (
                     decision.rejection !== null ||
-                    (local !== undefined && startedTurn(decision.events) === undefined)
+                    (local && startedTurn(decision.events) === undefined)
                   )
                     return yield* new CommandRejected({
                       commandId: CommandId.make(`${attempt.id}:start`),
@@ -224,7 +230,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                   return [
                     DomainEvent.cases.SessionRenamed.make({
                       sessionId: attempt.sessionId,
-                      title: `${task.id} · ${task.title}`,
+                      title,
                     }),
                     ...decision.events,
                   ];

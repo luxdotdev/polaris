@@ -10,6 +10,7 @@ import {
   ConstellationQuestion,
   DomainEvent,
   PersonId,
+  PlanOperation,
   ReviewAction,
   SHARE_ROLE_GRANTS,
   SessionId,
@@ -17,6 +18,7 @@ import {
   ShareId,
   SharePerson,
   ShareTarget,
+  TaskDefinition,
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -371,6 +373,136 @@ test.each([false, true])(
         expect(prompt.includes(priorNote)).toBe(!clipped);
         expect(prompt).toContain(`    > ${clipped ? "Owner note 20" : reviewReason}`);
         expect((yield* EventStore).memoryPrivacy.exposed(STANDALONE)).toBe(!clipped);
+      })
+    );
+  }
+);
+
+const assignment = new TaskDefinition({
+  id: B,
+  kind: "task",
+  title: "Catalog notes",
+  brief: "Compare the two indexes",
+  criteria: ["Check ordering"],
+  area: ["catalog/index.ts"],
+});
+
+const declareAssignment = Effect.fnUntraced(function* (author: string) {
+  const graphs = yield* Constellations;
+
+  if (author !== "proposal") {
+    yield* graphs.command(
+      author === "lead" ? lead : user,
+      CommandId.make("add"),
+      C.Plan.make({
+        constellationId: CID,
+        operations: [PlanOperation.cases.Add.make({ task: assignment })],
+      })
+    );
+
+    return;
+  }
+
+  const first = (yield* graphNow).attempts[0]!;
+  yield* graphs.command(
+    worker,
+    CommandId.make("propose"),
+    C.WorkerPropose.make({ constellationId: CID, attemptId: first.id, task: assignment })
+  );
+  const record = (yield* (yield* EventStore).model).constellations.get(CID)!;
+  yield* graphs.command(
+    user,
+    CommandId.make("accept-proposal"),
+    C.Answer.make({
+      constellationId: CID,
+      action: AnswerAction.cases.Proposal.make({
+        proposalId: [...record.proposals.keys()][0]!,
+        accept: true,
+        reason: "",
+      }),
+    })
+  );
+});
+
+test.each([
+  { author: "lead", covered: true },
+  { author: "proposal", covered: true },
+  { author: "proposal", covered: false },
+  { author: "user", covered: true },
+])(
+  "$author Task description after a handover to a reused Worker (covered=$covered)",
+  async ({ author, covered }) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* send(STANDALONE, "Previous assignment");
+        yield* finish(STANDALONE);
+        const store = yield* EventStore;
+        yield* declareAssignment(author);
+        const before = yield* graphNow;
+        const attempt = draft(B, "b1", STANDALONE);
+        const nextLead = SessionId.make("new-lead");
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionCreated.make({ session: session(nextLead) }),
+              ConstellationEvent.cases.LeadChanged.make({
+                constellationId: CID,
+                revision: before.revision + 1,
+                from: LEAD,
+                to: nextLead,
+                summary: "",
+              }),
+            ]),
+        });
+        yield* (yield* Constellations).command(
+          { kind: "session", sessionId: nextLead },
+          CommandId.make("edit"),
+          C.Plan.make({
+            constellationId: CID,
+            operations: [
+              PlanOperation.cases.Edit.make({
+                taskId: B,
+                revision: 0,
+                task: { criteria: [...assignment.criteria, "Check pagination"] },
+              }),
+            ],
+          })
+        );
+        yield* store.commit({
+          commandId: null,
+          decide: (model) =>
+            Effect.succeed([
+              ConstellationEvent.cases.AttemptStarted.make({
+                constellationId: CID,
+                revision: model.constellations.get(CID)!.graph.revision + 1,
+                attempt,
+              }),
+            ]),
+        });
+        yield* privacySetup(
+          author === "proposal" ? WORKER : LEAD,
+          covered ? STANDALONE : undefined
+        );
+        yield* startAttempt(yield* graphNow, attempt);
+        const prompt = w.prompts[0]!;
+        const admitted = author === "user" || !covered;
+        const recipient = (yield* store.model).sessions.get(STANDALONE)!;
+
+        for (const text of [
+          assignment.title,
+          assignment.brief,
+          ...assignment.criteria,
+          ...assignment.area,
+        ])
+          expect(prompt.includes(text)).toBe(admitted);
+        expect(recipient.session.title.includes(assignment.title)).toBe(admitted);
+        expect(prompt).toContain("Check pagination");
+        expect(prompt).toContain(`Attempt: ${attempt.id}`);
+        expect(recipient.turns.at(-1)?.prompt).toBe(prompt);
+        expect(store.memoryPrivacy.exposed(STANDALONE)).toBe(!covered);
       })
     );
   }

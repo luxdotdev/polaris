@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  AnswerAction,
   AttemptId,
   CommandId,
   Constellation,
@@ -8,7 +9,9 @@ import {
   ConstellationId,
   ConstellationQuestion,
   DomainEvent,
+  MessageTarget,
   PersonId,
+  PlanOperation,
   ReviewAction,
   Share,
   ShareId,
@@ -401,3 +404,164 @@ test("a private Lead Turn starts behind a durable fence that survives reopening"
     })
   );
 });
+
+test.each([
+  { by: "lead", route: "turn", shared: false },
+  { by: "lead", route: "steer", shared: true },
+  { by: "navigator", route: "turn", shared: true },
+  { by: "navigator", route: "steer", shared: false },
+  { by: "user", route: "turn", shared: true },
+] as const)(
+  "$by operator text on a $route keeps its author (shared: $shared)",
+  async ({ by, route, shared }) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* attachNavigator();
+        const store = yield* EventStore;
+        const source = by === "navigator" ? STANDALONE : LEAD;
+        store.memoryPrivacy.bindShares(Effect.succeed([]));
+        yield* store.memoryPrivacy.serialize(store.memoryPrivacy.recordExposure(source));
+
+        if (shared) expect(yield* publishFixture(direct(WORKER))).toBe(true);
+
+        if (route === "steer") {
+          yield* store.commit({
+            commandId: CommandId.make(`${ATTEMPT}:start`),
+            decide: () => Effect.succeed([]),
+          });
+          yield* send(WORKER);
+          yield* signal(WORKER, { type: "harness.opened" });
+        }
+
+        const body = "Review the fixture's wording.";
+        // Events carry the original role; the Navigator can be released before this is drained.
+        yield* store.commit({
+          commandId: null,
+          decide: (model) => {
+            const revision = model.constellations.get(CID)!.graph.revision + 1;
+
+            const event = ConstellationEvent.cases.OperatorMessageSent.make({
+              constellationId: CID,
+              revision,
+              id: "review-note",
+              authority: "conversation",
+              target: MessageTarget.cases.Worker.make({ attemptId: ATTEMPT }),
+              text: body,
+              by,
+              questionId: null,
+            });
+
+            return Effect.succeed(
+              by === "navigator"
+                ? [
+                    event,
+                    ConstellationEvent.cases.NavigatorReleased.make({
+                      constellationId: CID,
+                      revision: revision + 1,
+                      sessionId: STANDALONE,
+                      reason: "completed",
+                    }),
+                  ]
+                : [event]
+            );
+          },
+        });
+        const input = pendingInputs((yield* store.model).constellations.get(CID)!)[0]!;
+        yield* deliverLocalInput(CID, input).pipe(Effect.provideService(ConstellationOwner, HOST));
+        const text = (route === "turn" ? w.prompts : w.steers)[0]!;
+        expect(text.includes(body)).toBe(by === "user" || !shared);
+        expect(store.memoryPrivacy.exposed(WORKER)).toBe(by !== "user" && !shared);
+        expect(pendingInputs((yield* store.model).constellations.get(CID)!)).toHaveLength(0);
+      })
+    );
+  }
+);
+
+test("an active Task's updated brief keeps the author of the copied description", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      const store = yield* EventStore;
+      const graphs = yield* Constellations;
+      const text = "Check the pagination in the fixture.";
+
+      const edit = (revision: number, patch: { title?: string; brief?: string }) =>
+        C.Plan.make({
+          constellationId: CID,
+          operations: [PlanOperation.cases.Edit.make({ taskId: A, revision, task: patch })],
+        });
+
+      const revision = (yield* store.model).constellations.get(CID)!.graph.tasks[0]!.revision;
+      yield* graphs.command(
+        { kind: "session", sessionId: LEAD },
+        commandId(),
+        edit(revision, { title: text })
+      );
+      yield* graphs.command(user, commandId(), edit(revision + 1, { brief: text }));
+      store.memoryPrivacy.bindShares(Effect.succeed([]));
+      yield* store.memoryPrivacy.serialize(store.memoryPrivacy.recordExposure(LEAD));
+      expect(yield* publishFixture(direct(WORKER))).toBe(true);
+      const input = pendingInputs((yield* store.model).constellations.get(CID)!)[0]!;
+      yield* deliverLocalInput(CID, input).pipe(Effect.provideService(ConstellationOwner, HOST));
+      expect(w.prompts).toHaveLength(1);
+      expect(w.prompts[0]).not.toContain(text);
+      expect(store.memoryPrivacy.exposed(WORKER)).toBe(false);
+      const page = yield* graphs.logbook.read(user, { constellationId: CID, taskId: A });
+      expect(page.entries.at(-1)?.text).toBe(text);
+    })
+  );
+});
+
+test.each([false, true])(
+  "a queued Navigator answer keeps its author in a Lead digest (shared: %s)",
+  async (shared) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* attachNavigator();
+        const store = yield* EventStore;
+        const graphs = yield* Constellations;
+        yield* graphs.command(
+          worker,
+          commandId(),
+          C.WorkerAsk.make({
+            constellationId: CID,
+            attemptId: ATTEMPT,
+            question: new ConstellationQuestion({
+              id: "q1",
+              text: "Which file?",
+              to: "user",
+              blocking: false,
+            }),
+          })
+        );
+        const text = "Use the example notes.";
+        yield* graphs.command(
+          { kind: "session", sessionId: STANDALONE },
+          commandId(),
+          C.Answer.make({
+            constellationId: CID,
+            action: AnswerAction.cases.Question.make({
+              attemptId: ATTEMPT,
+              questionId: "q1",
+              text,
+            }),
+          })
+        );
+        store.memoryPrivacy.bindShares(Effect.succeed([]));
+        yield* store.memoryPrivacy.serialize(store.memoryPrivacy.recordExposure(STANDALONE));
+
+        if (shared) expect(yield* publishFixture(direct(LEAD))).toBe(true);
+        expect(
+          yield* deliverDigest(CID).pipe(Effect.provideService(ConstellationOwner, HOST))
+        ).toBe(true);
+        expect(w.prompts[0]?.includes(text)).toBe(!shared);
+        expect(store.memoryPrivacy.exposed(LEAD)).toBe(!shared);
+      })
+    );
+  }
+);

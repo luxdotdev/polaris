@@ -35,7 +35,17 @@ import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { journalContext } from "./journal.ts";
 import { deliverWatch } from "./watchTurn.ts";
-import { finish, send, session, setup, signal, wait, world, WORKER } from "./testing.ts";
+import {
+  finish,
+  send,
+  session,
+  setup,
+  signal,
+  wait,
+  world,
+  WORKER,
+  STANDALONE,
+} from "./testing.ts";
 
 const NAV = SessionId.make("navigator");
 
@@ -455,7 +465,7 @@ test.each([
   }
 );
 
-test("a Worker's question to the user wakes the Navigator with no Lead Turn, and never the Lead", async () => {
+test.each(["user", "lead"] as const)("a question-only Watch replays a %s title", async (author) => {
   const w = world();
   await w.run(
     Effect.gen(function* () {
@@ -465,7 +475,7 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
       yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(LEAD));
       const graphs = yield* Constellations;
       yield* graphs.command(
-        { kind: "session", sessionId: LEAD },
+        author === "user" ? user : { kind: "session", sessionId: LEAD },
         commandId(),
         C.Plan.make({
           constellationId: CID,
@@ -504,7 +514,8 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
       // Blocking: no debounce.
       yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
       const turn = watchTurns(w)[1]!;
-      expect(memoryPrivacy.exposed(NAV)).toBe(false);
+      expect(turn.prompt).toContain("A declared · A.");
+      expect(memoryPrivacy.exposed(NAV)).toBe(author === "lead");
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
       expect(turn.prompt).toContain("Build · a question for the user");
       expect(turn.prompt).toContain(
@@ -515,6 +526,46 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
       yield* TestClock.adjust(60000);
       expect(watchTurns(w)).toHaveLength(2);
       expect(leadTurns(w)).toHaveLength(leadBefore);
+    })
+  );
+});
+
+test("Watch replays a Claim's head without fencing the Navigator for unrendered Worker details", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      const store = yield* EventStore;
+      yield* store.commit({
+        commandId: null,
+        decide: (model) =>
+          Effect.succeed([
+            DomainEvent.cases.NavigatorAttached.make({
+              constellationId: CID,
+              revision: model.constellations.get(CID)!.graph.revision + 1,
+              sessionId: STANDALONE,
+            }),
+          ]),
+      });
+      const privacy = store.memoryPrivacy;
+      privacy.bindShares(Effect.succeed([]));
+      yield* privacy.serialize(privacy.recordExposure(WORKER));
+      yield* (yield* Constellations).command(
+        { kind: "session", sessionId: WORKER },
+        commandId(),
+        C.WorkerClaim.make({
+          constellationId: CID,
+          attemptId: AttemptId.make("a1"),
+          claim: report(undefined, "head", "\nAdditional context"),
+        })
+      );
+      const lead = (yield* record).graph.leadSessionId;
+      yield* send(lead);
+      yield* finish(lead);
+      yield* deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST));
+      expect(w.prompts[0]).toContain("A: claimed head");
+      expect(w.prompts[0]).not.toContain("Additional context");
+      expect(privacy.exposed(STANDALONE)).toBe(false);
     })
   );
 });

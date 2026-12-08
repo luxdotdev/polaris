@@ -140,12 +140,14 @@ export const sessionControl =
     commandId: CommandId = CommandId.make(crypto.randomUUID())
   ) =>
     Effect.gen(function* () {
-      if (input.verb !== "start" && input.sessionId !== caller)
-        yield* store.memoryPrivacy.serialize(admitSessionControl(store, caller, input.sessionId));
+      const recipient = input.sessionId ?? startedSessionId(commandId);
+      const receipt = store.hasCommandReceipt(commandId).pipe(Effect.orElseSucceed(() => false));
 
-      const done = yield* store
-        .hasCommandReceipt(commandId)
-        .pipe(Effect.orElseSucceed(() => false));
+      const done = yield* recipient === caller
+        ? receipt
+        : store.memoryPrivacy.serialize(
+            admitSessionControl(store, caller, recipient).pipe(Effect.andThen(receipt))
+          );
 
       if (done) return alreadyDone(input, commandId);
       const model = yield* store.model;
@@ -177,7 +179,7 @@ export const sessionControl =
       if (input.verb === "start") {
         start = yield* prepareStart(store, engine, probe, defaults, caller, record.session, {
           ...input,
-          sessionId: input.sessionId ?? startedSessionId(commandId),
+          sessionId: recipient,
         });
         command = start.command;
       } else if (input.verb === "send")

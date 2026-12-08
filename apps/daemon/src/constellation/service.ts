@@ -294,7 +294,7 @@ const make = Effect.gen(function* () {
       since === undefined ? view : { ...view, workerText: undefined }
     );
 
-    const projected = projectStatus(result, full.graph, view.workerText);
+    const projected = projectStatus(result, full, view.workerText);
 
     const cleaned = yield* cleanupLines(id);
 
@@ -331,9 +331,10 @@ const make = Effect.gen(function* () {
     });
 
     return new ConstellationResult({
-      summary: [statusSince(record, shown, since, model.sessions, host, view), ...cleaned].join(
-        "\n"
-      ),
+      summary: [
+        statusSince(record, shown, since, model.sessions, host, view, full),
+        ...cleaned,
+      ].join("\n"),
       next: projected.next,
       revision: projected.revision,
       sequence: projected.sequence,
@@ -354,9 +355,12 @@ const make = Effect.gen(function* () {
       binding,
       (allow) =>
         readStatus(binding, id, json, { ...view, workerText: allow }).pipe(
-          Effect.match({
-            onFailure: (error) => Result.fail(projectRejection(error, allow)),
-            onSuccess: Result.succeed,
+          Effect.matchEffect({
+            onFailure: (error) =>
+              Effect.map(store.model, (model) =>
+                Result.fail(projectRejection(error, allow, model.constellations.get(id)))
+              ),
+            onSuccess: (value) => Effect.succeed(Result.succeed(value)),
           })
         ),
       view.metadataOnly === true ? "lookup" : "explicit"
@@ -412,7 +416,9 @@ const make = Effect.gen(function* () {
     resolveReference(...args).pipe(
       Effect.catchTag("ConstellationRejected", (error) =>
         withWorkerText(store, args[0], (allow) =>
-          Effect.sync(() => projectRejection(error, allow))
+          Effect.map(store.model, (model) =>
+            projectRejection(error, allow, model.constellations.get(args[1]))
+          )
         ).pipe(Effect.flatMap(Effect.fail))
       )
     );
@@ -681,7 +687,7 @@ const make = Effect.gen(function* () {
             graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
               workerText: allow,
             }),
-            record.graph,
+            record,
             allow
           )
         ),
@@ -735,7 +741,9 @@ const make = Effect.gen(function* () {
                     model.constellations.get(input.constellationId),
                     error
                   ),
-                  allow
+                  allow,
+                  model.constellations.get(input.constellationId),
+                  input
                 )
               )
             ).pipe(Effect.flatMap(Effect.fail))
