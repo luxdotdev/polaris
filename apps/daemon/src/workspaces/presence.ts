@@ -7,12 +7,12 @@ import { stat } from "node:fs/promises";
 import { Effect } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 
-/** Gone only on ENOENT or a non-directory at `path`; EACCES, ENOTDIR and other errors count as there. */
+/** Missing when the directory is absent or a path component is not a directory, not on permission errors. */
 export const isDirectoryMissing = (path: string): Effect.Effect<boolean> =>
   Effect.promise(() =>
     stat(path).then(
       (stats) => !stats.isDirectory(),
-      (error: NodeJS.ErrnoException) => error.code === "ENOENT"
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR"
     )
   );
 

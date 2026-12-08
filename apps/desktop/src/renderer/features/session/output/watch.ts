@@ -6,6 +6,7 @@
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { pathWithin } from "../../../../shared/hostPath.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 
@@ -178,7 +179,7 @@ const useEpoch = (hostKey: string, root: string | null) =>
     if (status?.state !== "connected" || !status.capabilities.includes("files.watch")) return null;
 
     for (const workspace of s.hostModels[hostKey]?.workspaces.values() ?? []) {
-      if (workspace.missing && workspace.path === root) return null;
+      if (workspace.missing && pathWithin(root, workspace.path) !== null) return null;
     }
 
     return status.epoch;
