@@ -4,7 +4,7 @@
  * and light, each in Calm, Balanced and Compact: Paper V1–V5, with V2's dismiss menu open on
  * Mitigated, and a link's missing record and stale Workspace. Needs a built app.
  *
- *   node scripts/vulnerabilitiesScreens.ts <out dir>
+ *   node scripts/vulnerabilitiesScreens.ts <out dir> [--scenes found,v1]
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,9 +40,20 @@ const READY = {
   v3: "sweep-detail",
   v4: "vulnerability-history",
   v5: "vulnerabilities-empty",
+  found: "sweep-detail",
   missing: "vulnerability-missing",
   stale: "vulnerabilities-link-problem",
 } as const;
+
+const ALL = ["v1", "v2", "v3", "v4", "v5", "found", "missing", "stale"] as const;
+
+/** `--scenes found,v1` shoots only those. */
+const only = process.argv.indexOf("--scenes");
+
+const SCENES =
+  only === -1
+    ? ALL
+    : ALL.filter((scene) => (process.argv[only + 1] ?? "").split(",").includes(scene));
 
 try {
   const page = await app.firstWindow();
@@ -55,7 +66,7 @@ try {
         `window.polaris.request("settings.setAppearance", { patch: { theme: "${theme}", density: "${density}" } })`
       );
 
-      for (const scene of ["v1", "v2", "v3", "v4", "v5", "missing", "stale"] as const) {
+      for (const scene of SCENES) {
         await page.evaluate(`location.hash = "#vulnerabilities/${scene}"; location.reload()`);
         await page.getByTestId(READY[scene]).waitFor({ timeout: 20_000 });
         await page.locator(`html[data-theme="${theme}"]`).waitFor();
