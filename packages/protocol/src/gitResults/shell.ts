@@ -9,13 +9,33 @@ export interface Word {
   readonly dynamic: boolean;
 }
 
-type Token = { readonly kind: "word"; readonly word: Word } | { readonly kind: "break" };
+/**
+ * How a command joins the one before it: `&&`, `||`, `|`, or anything else that runs it next
+ * regardless (`;`, a newline, `&`, a parenthesis).
+ */
+export type Joint = "and" | "or" | "pipe" | "next";
 
-const BREAK: Token = { kind: "break" };
+/** A simple command and how it joins the one before it. */
+export interface Statement {
+  readonly words: ReadonlyArray<Word>;
+  readonly joint: Joint;
+}
+
+type Token =
+  | { readonly kind: "word"; readonly word: Word }
+  | { readonly kind: "break"; readonly joint: Joint };
+
+const NEXT: Token = { kind: "break", joint: "next" };
 
 const BLANK = new Set([" ", "\t"]);
 
 const OPERATORS = new Set(["&", "|", ";", "(", ")"]);
+
+const JOINTS: ReadonlyMap<string, Joint> = new Map([
+  ["&&", "and"],
+  ["||", "or"],
+  ["|&", "pipe"],
+]);
 
 const DOUBLE_ESCAPES = new Set(["$", "`", '"', "\\", "\n"]);
 
@@ -87,7 +107,7 @@ class Scanner {
 
   private newline() {
     this.endWord();
-    this.tokens.push(BREAK);
+    this.tokens.push(NEXT);
     this.i += 1;
     this.skipHeredocs();
   }
@@ -187,8 +207,10 @@ class Scanner {
 
     if (c === ")") this.depth -= 1;
     this.endWord();
-    this.tokens.push(BREAK);
-    this.i += 1;
+    const pair = this.src.slice(this.i, this.i + 2);
+    const joint = JOINTS.get(pair) ?? (c === "|" ? "pipe" : "next");
+    this.tokens.push({ kind: "break", joint });
+    this.i += JOINTS.has(pair) ? 2 : 1;
   }
 
   /** `n>`, `>>`, `>&2`, `&>`: the file named after it is not an argument; `<<` starts a heredoc. */
@@ -274,16 +296,22 @@ const heredocEnd = (src: string, from: number, delimiter: string, strip: boolean
   return src.length;
 };
 
-/** The simple commands of `script`, in order, each as its words. */
-export const simpleCommands = (script: string): ReadonlyArray<ReadonlyArray<Word>> => {
+/** The simple commands of `script`, in order, each with how it joins the one before it. */
+export const statements = (script: string): ReadonlyArray<Statement> => {
   const scanner = new Scanner(script, 0, false);
   scanner.scan();
-  const commands: Array<Array<Word>> = [[]];
+  const found: Array<{ words: Array<Word>; joint: Joint }> = [{ words: [], joint: "next" }];
 
   for (const token of scanner.tokens) {
-    if (token.kind === "break") commands.push([]);
-    else commands.at(-1)?.push(token.word);
+    const last = found.at(-1);
+
+    if (token.kind === "word") last?.words.push(token.word);
+    else if (last?.words.length === 0) last.joint = weaker(last.joint, token.joint);
+    else found.push({ words: [], joint: token.joint });
   }
 
-  return commands.filter((words) => words.length > 0);
+  return found.filter((statement) => statement.words.length > 0);
 };
+
+/** Two breaks in a row (`a &&\n b`, `a; (b)`): the conditional one decides. */
+const weaker = (first: Joint, second: Joint): Joint => (second === "next" ? first : second);

@@ -226,6 +226,80 @@ const edges: ReadonlyArray<Case> = [
   },
 ];
 
+const RELEASE_NOTES = `## 1.2
+
+Invoices export as CSV. See the review:
+https://github.com/acme/billing-api/pull/98
+`;
+
+/** Output only shaped like a result: each would have read as one before steps were attributed. */
+const provenance: ReadonlyArray<Case> = [
+  {
+    name: "a rejected push stops the chain, so a PR URL in release notes isn't gh's",
+    command: "cat docs/releases/v1.2.md && git push && gh pr create --fill",
+    output: `${RELEASE_NOTES}${REJECTED}`,
+    results: [],
+  },
+  {
+    name: "a PR URL printed after gh failed isn't gh's",
+    command: "gh pr create --fill; cat notes.md",
+    output: `pull request create failed: GraphQL: No commits between main and invoice-export\n${RELEASE_NOTES}`,
+    results: [],
+  },
+  {
+    name: "a PR URL in a repository the push didn't go to isn't gh's",
+    command: "git push -u origin invoice-export && gh pr create --fill",
+    output: `${PUSH_NEW}\nhttps://github.com/other-org/website/pull/4\n`,
+    results: [pushed(["invoice-export"])],
+  },
+  {
+    name: "a PR URL in another repository than --repo isn't gh's",
+    command: "gh pr create -R acme/billing-api --fill",
+    output: "https://github.com/acme/website/pull/5\n",
+    results: [],
+  },
+  {
+    name: "a ref-like line in a commit message before a rejected push isn't a push",
+    command: "git log -1 --format=%B && git push",
+    output: `Ship the export\n\n * [new branch]      invoice-export -> invoice-export\n${REJECTED}`,
+    results: [],
+  },
+  {
+    name: "a ref-like line before a rejected push cut by tail isn't a push",
+    command: "git log -1 --format=%B; git push 2>&1 | tail -1",
+    output:
+      "Ship the export\n\n * [new branch]      invoice-export -> invoice-export\nerror: failed to push some refs to 'github.com:acme/billing-api.git'",
+    results: [],
+  },
+  {
+    name: "a quiet push doesn't take a later push's report, or lend it its remote",
+    command: "git push -q upstream release/2.4 && git push origin invoice-export",
+    output:
+      "To github.com:acme/billing-api.git\n   4262a06..007b659  invoice-export -> invoice-export",
+    results: [pushed(["invoice-export"])],
+  },
+  {
+    name: "steps read in the order they ran: a push, then a commit",
+    command: "git push && git commit -m 'Round totals'",
+    output: `To github.com:acme/billing-api.git\n   4262a06..007b659  invoice-export -> invoice-export\n${COMMIT}`,
+    results: [pushed(["invoice-export"]), committed("4fbfa4d")],
+  },
+  {
+    name: "GitHub Enterprise: the push and the PR on the same host",
+    command: "git push -u origin invoice-export && gh pr create --fill",
+    output: `To ghe.example.com:acme/billing-api.git\n * [new branch]      invoice-export -> invoice-export\nhttps://ghe.example.com/acme/billing-api/pull/7\n`,
+    results: [
+      pushed(["invoice-export"]),
+      {
+        kind: "opened",
+        title: null,
+        number: 7,
+        url: "https://ghe.example.com/acme/billing-api/pull/7",
+      },
+    ],
+  },
+];
+
 describe("gitResults", () => {
   for (const [harness, cases] of [
     ["claude", claude],
@@ -233,6 +307,7 @@ describe("gitResults", () => {
     ["fx", fx],
     ["antigravity", antigravity],
     ["edge", edges],
+    ["provenance", provenance],
   ] as const)
     test.each(cases.map((c) => [c.name, c] as const))(`${harness}: %s`, (_, c) => {
       expect(gitResults(c.command, c.output)).toEqual(c.results);

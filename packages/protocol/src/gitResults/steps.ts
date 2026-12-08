@@ -1,15 +1,28 @@
 /**
- * The git steps a shell command runs, in order: `git commit`, `git push` and `gh pr create`,
- * through `sh -c` wrappers (Codex's `/bin/zsh -lc '…'`), env assignments and `cd … &&` chains.
+ * The commands a shell command runs, in order and with how each joins the last, marking the git
+ * steps: `git commit`, `git push` and `gh pr create`, through `sh -c` wrappers (Codex's
+ * `/bin/zsh -lc '…'`), env assignments, runners' `--` and `cd … &&` chains.
  */
-import { simpleCommands, type Word } from "./shell.ts";
+import { type Joint, type Statement, statements, type Word } from "./shell.ts";
 
+/** `quiet`: run with `-q` (or `--porcelain`), so a success prints nothing to show. */
 export type GitStep =
-  | { readonly kind: "commit" }
+  | { readonly kind: "commit"; readonly quiet: boolean }
   /** `remote`: the remote named on the command line; null when none was. */
-  | { readonly kind: "push"; readonly remote: string | null }
-  /** `title`: from `--title`/`-t`; null when the command doesn't give it literally. */
-  | { readonly kind: "pr"; readonly title: string | null };
+  | { readonly kind: "push"; readonly remote: string | null; readonly quiet: boolean }
+  /**
+   * `title`: from `--title`/`-t`; null when the command doesn't give it literally.
+   * `repo`: from `--repo`/`-R`, as written.
+   */
+  | { readonly kind: "pr"; readonly title: string | null; readonly repo: string | null };
+
+/** One command of the script: its git step, if it is one, and how it joins the command before. */
+export interface Link {
+  readonly step: GitStep | null;
+  readonly joint: Joint;
+  /** False for commands that print nothing worth attributing (`cd`, `git add`, a quiet step). */
+  readonly prints: boolean;
+}
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
@@ -58,27 +71,27 @@ const afterDashes = (command: ReadonlyArray<Word>): ReadonlyArray<Word> | null =
  * A shell's `-c` script becomes its own commands, so `zsh -lc 'git push'` is a push; so does
  * what a runner runs after `--`.
  */
-const unwrapped = (
-  words: ReadonlyArray<Word>,
-  depth: number
-): ReadonlyArray<ReadonlyArray<Word>> => {
-  const command = unprefixed(words);
-  const program = basename(command[0]?.text ?? "");
+const unwrapped = (statement: Statement, depth: number): ReadonlyArray<Statement> => {
+  const words = unprefixed(statement.words);
+  const command = { words, joint: statement.joint };
+  const program = basename(words[0]?.text ?? "");
 
   if (depth >= MAX_DEPTH) return [command];
 
-  const inner = SHELLS.has(program) ? null : afterDashes(command);
+  const inner = SHELLS.has(program) ? null : afterDashes(words);
 
-  if (inner !== null) return unwrapped(inner, depth + 1);
+  if (inner !== null) return unwrapped({ words: inner, joint: statement.joint }, depth + 1);
 
   if (!SHELLS.has(program)) return [command];
 
-  const flag = command.findIndex((word, i) => i > 0 && SCRIPT_FLAG.test(word.text));
-  const script = flag === -1 ? undefined : command[flag + 1];
+  const flag = words.findIndex((word, i) => i > 0 && SCRIPT_FLAG.test(word.text));
+  const script = flag === -1 ? undefined : words[flag + 1];
 
   if (script === undefined) return [command];
 
-  return simpleCommands(script.text).flatMap((inner) => unwrapped(inner, depth + 1));
+  return statements(script.text).flatMap((inner, i) =>
+    unwrapped(i === 0 ? { ...inner, joint: statement.joint } : inner, depth + 1)
+  );
 };
 
 /** The arguments after git's global options: the subcommand first. */
@@ -112,17 +125,26 @@ const positionals = (
 const has = (args: ReadonlyArray<Word>, ...flags: ReadonlyArray<string>) =>
   args.some((word) => flags.includes(word.text));
 
+/** `-q`, `--quiet`, or `-q` among bundled short flags such as `-qam`. */
+const quiet = (args: ReadonlyArray<Word>) =>
+  args.some((word) => word.text === "--quiet" || /^-[a-pr-zA-Z]*q[a-zA-Z]*$/.test(word.text));
+
 const pushStep = (args: ReadonlyArray<Word>): GitStep | null => {
   if (has(args, "-n", "--dry-run")) return null;
   const remote = positionals(args, PUSH_VALUE_OPTIONS)[0];
 
-  return { kind: "push", remote: remote === undefined || remote.dynamic ? null : remote.text };
+  return {
+    kind: "push",
+    remote: remote === undefined || remote.dynamic ? null : remote.text,
+    quiet: quiet(args) || has(args, "--porcelain"),
+  };
 };
 
 const gitStep = (words: ReadonlyArray<Word>): GitStep | null => {
   const [subcommand, ...args] = gitArguments(words);
 
-  if (subcommand?.text === "commit") return has(args, "--dry-run") ? null : { kind: "commit" };
+  if (subcommand?.text === "commit")
+    return has(args, "--dry-run") ? null : { kind: "commit", quiet: quiet(args) };
 
   return subcommand?.text === "push" ? pushStep(args) : null;
 };
@@ -140,12 +162,25 @@ const titleOf = (args: ReadonlyArray<Word>): string | null => {
   return null;
 };
 
+/** `--repo X`, `--repo=X`, `-R X`; null for none, or one an expansion writes. */
+const repoOf = (args: ReadonlyArray<Word>): string | null => {
+  for (const [i, word] of args.entries()) {
+    if (word.text.startsWith("--repo=")) return word.dynamic ? null : word.text.slice(7);
+
+    const next = word.text === "--repo" || word.text === "-R" ? args[i + 1] : undefined;
+
+    if (next !== undefined) return next.dynamic ? null : next.text;
+  }
+
+  return null;
+};
+
 const ghStep = (words: ReadonlyArray<Word>): GitStep | null => {
   const [, group, action, ...args] = words;
 
   if (group?.text !== "pr" || action?.text !== "create" || has(args, "--dry-run")) return null;
 
-  return { kind: "pr", title: titleOf(args) };
+  return { kind: "pr", title: titleOf(args), repo: repoOf(args) };
 };
 
 const stepOf = (words: ReadonlyArray<Word>): GitStep | null => {
@@ -156,12 +191,51 @@ const stepOf = (words: ReadonlyArray<Word>): GitStep | null => {
   return program === "gh" ? ghStep(words) : null;
 };
 
-/** The git steps of `command`, in the order they run. */
-export const gitSteps = (command: string): ReadonlyArray<GitStep> =>
-  simpleCommands(command)
-    .flatMap((words) => unwrapped(words, 0))
-    .flatMap((words) => {
+/** Commands that print nothing a git step's result could be confused with. */
+const SILENT = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", "false", ":"]);
+
+const SILENT_GIT = new Set(["add", "config"]);
+
+/** git subcommands that print nothing when run with `-q`. */
+const QUIETENED_GIT = new Set(["switch", "checkout", "fetch", "pull"]);
+
+const printsOf = (words: ReadonlyArray<Word>, step: GitStep | null): boolean => {
+  const program = basename(words[0]?.text ?? "");
+
+  if (step !== null) return !("quiet" in step && step.quiet);
+
+  if (program === "git") {
+    const [subcommand, ...args] = gitArguments(words);
+    const name = subcommand?.text ?? "";
+
+    return !(SILENT_GIT.has(name) || (QUIETENED_GIT.has(name) && quiet(args)));
+  }
+
+  return !SILENT.has(program) && !["sleep", "mkdir", "touch", "wait"].includes(program);
+};
+
+/** `set -e`, `set -eu`, `set -o errexit`: a failure from here on ends the script. */
+const errexit = (words: ReadonlyArray<Word>) =>
+  words[0]?.text === "set" &&
+  words.some((word, i) => /^-[a-z]*e[a-z]*$/.test(word.text) || (i > 0 && word.text === "errexit"));
+
+/** The commands of `command`, in the order they run, each with its git step if it is one. */
+export const gitFlow = (command: string): ReadonlyArray<Link> => {
+  let stopOnFailure = false;
+
+  return statements(command)
+    .flatMap((statement) => unwrapped(statement, 0))
+    .map(({ words, joint }) => {
       const step = stepOf(words);
 
-      return step === null ? [] : [step];
+      const link: Link = {
+        step,
+        joint: stopOnFailure && joint === "next" ? "and" : joint,
+        prints: printsOf(words, step),
+      };
+
+      if (errexit(words)) stopOnFailure = true;
+
+      return link;
     });
+};
