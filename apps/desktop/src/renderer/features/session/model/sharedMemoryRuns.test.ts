@@ -250,7 +250,12 @@ test("fx keeps ordinary rows for unverified outcomes and conflicting identities"
     failed,
   ];
 
-  expect(groupItems(calls.map(completedItemView)).map(label)).toEqual(calls.map(({ id }) => id));
+  const views = calls.map(completedItemView);
+
+  expect(groupItems(views).map(label)).toEqual(calls.map(({ id }) => id));
+  expect(views.map((view) => (view.kind === "tool" ? [view.name, view.view] : null))).toEqual(
+    calls.map(({ name }) => [name, null])
+  );
 });
 
 test.each(["claude", "codex"] as const)(

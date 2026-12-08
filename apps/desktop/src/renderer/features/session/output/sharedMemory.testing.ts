@@ -47,6 +47,24 @@ export const memoryCall = (
     status,
   });
 
+/** A Memory call as fx's ACP recording keeps it: no MCP identity, the result in a JSON envelope. */
+export const fxMemoryCall = (
+  id: string,
+  tool: "recall" | "remember" | "forget",
+  result: typeof Schema.Json.Type,
+  input: ToolInput = {}
+) =>
+  I.ToolCall.make({
+    id,
+    name: `mcp_polaris_${tool}`,
+    title: tool,
+    kind: "other",
+    mcp: null,
+    input,
+    output: JSON.stringify({ server: "polaris", tool: `mcp_polaris_${tool}`, result }),
+    status: "completed",
+  });
+
 const read = (n: number) =>
   I.ToolCall.make({
     id: `sample-read-${n}`,

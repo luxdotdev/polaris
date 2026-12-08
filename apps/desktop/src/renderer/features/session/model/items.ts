@@ -32,7 +32,7 @@ import {
   toolResult,
   toolSearchSubject,
 } from "./toolCalls/index.ts";
-import { memoryOutcomeOf } from "./toolCalls/sharedMemory.ts";
+import { fxMemoryCall, memoryOutcomeOf } from "./toolCalls/sharedMemory.ts";
 
 export type ItemStatus = "running" | "completed" | "failed" | "declined";
 
@@ -269,7 +269,26 @@ const toolCallSummary = (item: ToolCallItem, max = SUMMARY_MAX) => {
   return toolSummary(item.input, max);
 };
 
-const toolView = (i: ToolCallItem, live: boolean): ItemView => {
+/** A Polaris tool's row; a confirmed fx Memory call reads as the call it carries, raw kept. */
+const polarisViewOf = (i: ToolCallItem, fx: ToolCallItem | null) => {
+  const view = polarisToolView(fx ?? i);
+
+  return view === null || fx === null
+    ? view
+    : {
+        ...view,
+        raw: {
+          ...view.raw,
+          name: i.name,
+          output: Predicate.isString(i.output) ? i.output : view.raw.output,
+        },
+      };
+};
+
+const toolView = (recorded: ToolCallItem, live: boolean): ItemView => {
+  const memory = memoryOutcomeOf(recorded, live);
+  const fx = memory == null ? null : fxMemoryCall(recorded);
+  const i = fx ?? recorded;
   const mcp = mcpName(i.mcp, i.name);
   const native = mcp === null ? nativeCall(i.name, i.input) : null;
   const subject = native === null ? null : nativeSummary(native);
@@ -283,18 +302,18 @@ const toolView = (i: ToolCallItem, live: boolean): ItemView => {
     full: subject ?? (mcp === null ? toolCallSummary(i, FULL_MAX) : toolSummary(i.input, FULL_MAX)),
     file: toolFile(i.input),
     polaris: polarisTool(i.name) !== null,
-    view: polarisToolView(i),
+    view: polarisViewOf(recorded, fx),
     visualization: visualizationView(i),
     toolKind: kindOf(i.kind, mcp),
     mcp,
-    memory: memoryOutcomeOf(i, live),
+    memory,
     desktop: desktopCallOf(i),
     native,
     skill: i.kind === "skill" ? skillName(i.input) : null,
     plumbing: isPlumbing(i.name),
-    result: i.status === "running" ? null : toolResult(i.output),
+    result: i.status === "running" ? null : toolResult(recorded.output),
     input: i.input,
-    output: i.output,
+    output: recorded.output,
     status: i.status,
   };
 };
