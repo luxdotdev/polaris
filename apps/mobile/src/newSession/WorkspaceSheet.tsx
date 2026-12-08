@@ -23,7 +23,7 @@ export const hostReadout = (host: SheetHost): string =>
     Match.orElse((state) => state)
   );
 
-const HostGroup = ({
+export const HostGroup = ({
   host,
   target,
   onPick,
@@ -40,7 +40,7 @@ const HostGroup = ({
   return (
     <View style={styles.group}>
       <View style={styles.kicker}>
-        <SectionHeader style={styles.hostName} numberOfLines={1}>
+        <SectionHeader style={styles.hostName} numberOfLines={1} ellipsizeMode="middle">
           {host.hostName}
         </SectionHeader>
         {off ? <StateDot state={host.state} /> : null}

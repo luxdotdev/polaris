@@ -11,10 +11,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Dither } from "../dither/index.ts";
 import { InstrumentSheet, SheetHeader, SheetKicker } from "../sheet/index.tsx";
-import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
+import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { hostsLine, type LinkOutcome, type LinkStep, type Linking, linking } from "./linking.ts";
 import { fittedSheetHeight } from "./model.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 import { Viewfinder } from "./Viewfinder.tsx";
 
 /** The pairing sheet's copy (MX-AH, MX-AJ): the Mac is the user's own. */
@@ -186,14 +187,13 @@ const StatusRow = ({
 /** MX-AM: the `LinkFailed` message in mono, in a well under a failed kicker. */
 const FailureWell = ({ message }: { readonly message: string }) => {
   const styles = useStyles();
+  const { colours } = useTheme();
 
   return (
     <View style={styles.failure} accessible accessibilityLiveRegion="assertive">
       <View style={styles.failureHead}>
         <View style={styles.failureDot} />
-        <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.failureKicker}>
-          COULDN'T LINK
-        </Text>
+        <SectionHeader color={colours.failedText}>Couldn't link</SectionHeader>
       </View>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.failureMessage}>
         {message}
@@ -511,14 +511,6 @@ const useStyles = themedStyles((colours) => ({
   },
   failureHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   failureDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colours.failed },
-  failureKicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: "500",
-    letterSpacing: 0.8,
-    color: colours.failedText,
-  },
   failureMessage: {
     fontFamily: mobileFont.mono,
     fontSize: 13,

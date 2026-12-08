@@ -4,7 +4,7 @@
  */
 import { mobileType } from "@polaris/ui/tokens";
 import type { ReactNode } from "react";
-import { type StyleProp, Text, type TextStyle } from "react-native";
+import { type StyleProp, Text, type TextProps, type TextStyle } from "react-native";
 import { useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
 
@@ -14,6 +14,8 @@ export interface SectionHeaderProps {
   readonly color?: string;
   readonly style?: StyleProp<TextStyle>;
   readonly numberOfLines?: number;
+  /** Where a truncated header loses text; "middle" keeps a long name's distinguishing tail. */
+  readonly ellipsizeMode?: TextProps["ellipsizeMode"];
   readonly accessibilityLabel?: string;
   /** How far Dynamic Type grows it; chrome by default. */
   readonly maxFontSizeMultiplier?: number;
@@ -24,6 +26,7 @@ export const SectionHeader = ({
   color,
   style,
   numberOfLines,
+  ellipsizeMode,
   accessibilityLabel,
   maxFontSizeMultiplier = CHROME_TEXT_SCALE,
 }: SectionHeaderProps) => {
@@ -34,6 +37,7 @@ export const SectionHeader = ({
       accessibilityRole="header"
       {...(accessibilityLabel === undefined ? {} : { accessibilityLabel })}
       {...(numberOfLines === undefined ? {} : { numberOfLines })}
+      {...(ellipsizeMode === undefined ? {} : { ellipsizeMode })}
       maxFontSizeMultiplier={maxFontSizeMultiplier}
       style={[mobileType.section, { color: color ?? colours.textSubtle }, style]}
     >

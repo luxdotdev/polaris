@@ -9,6 +9,7 @@ import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { StarChart, StarLegend, starCounts } from "../../starChart/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { themedStyles } from "../../theme/index.ts";
+import { SectionHeader } from "../../typography/SectionHeader.tsx";
 import { type ChartFit, chartFit } from "./fit.ts";
 import type { StarChartData } from "./stars.ts";
 
@@ -45,9 +46,9 @@ export const ChartPanel = ({
   return (
     <View style={styles.panel}>
       <View style={styles.top}>
-        <Text style={styles.kicker} maxFontSizeMultiplier={CHROME_TEXT_SCALE} numberOfLines={1}>
-          CONSTELLATION
-        </Text>
+        <SectionHeader style={styles.kicker} numberOfLines={1}>
+          Constellation
+        </SectionHeader>
         <Text style={styles.done} maxFontSizeMultiplier={CHROME_TEXT_SCALE} numberOfLines={1}>
           {done} of {chart.tasks.length} done
         </Text>
@@ -134,16 +135,7 @@ const useStyles = themedStyles((colours) => ({
   },
   // One line: the kicker gives way to the done count and the chip, which never truncate.
   top: { flexDirection: "row", alignItems: "center", gap: 8 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    flexShrink: 1,
-    minWidth: 0,
-    color: colours.textSubtle,
-  },
+  kicker: { flexShrink: 1, minWidth: 0 },
   done: {
     ...mobileType.footnote,
     fontSize: 13,
