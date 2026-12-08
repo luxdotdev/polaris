@@ -6,11 +6,10 @@
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { pathWithin } from "../../../../shared/hostPath.ts";
 import { useApp, useConnection } from "../../../shell/hooks.ts";
-import type { HostModel } from "../../../store/hostModel.ts";
 import type { AppState, AppStore } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
+import { workspacePathMissing } from "../workspacePresence.ts";
 
 /** A burst of writes (a formatter, a checkout) becomes one refetch. */
 export const SETTLE_MS = 250;
@@ -151,14 +150,6 @@ const watchEpoch = (state: AppState, hostKey: string) => {
     : null;
 };
 
-const workspaceMissing = (workspaces: HostModel["workspaces"] | undefined, root: string) => {
-  for (const workspace of workspaces?.values() ?? []) {
-    if (workspace.missing && pathWithin(root, workspace.path) !== null) return true;
-  }
-
-  return false;
-};
-
 const makeWatch = (app: AppStore, hostKey: string, root: string, epoch: number, git: boolean) => {
   const key = watchKey(hostKey, root);
   const workspaces = (state: AppState) => state.hostModels[hostKey]?.workspaces;
@@ -167,12 +158,10 @@ const makeWatch = (app: AppStore, hostKey: string, root: string, epoch: number, 
     users: 0,
     epoch,
     git,
-    missing: workspaceMissing(workspaces(app.getState()), root),
+    missing: workspacePathMissing(app.getState(), hostKey, root),
     offPresence: app.subscribe((state, previous) => {
-      const current = workspaces(state);
-
-      if (current === workspaces(previous)) return;
-      const missing = workspaceMissing(current, root);
+      if (workspaces(state) === workspaces(previous)) return;
+      const missing = workspacePathMissing(state, hostKey, root);
 
       if (watch.missing === missing) return;
       watch.missing = missing;
