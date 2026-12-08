@@ -27,8 +27,13 @@ const ASSIGN_SCHEMA = {
   required: ["task"],
 };
 
+interface DaemonOptions {
+  readonly statusDescription?: string;
+  readonly holdRefresh?: (request: Request, method: string) => Promise<void>;
+}
+
 /** A Daemon MCP endpoint: `together` answers once two are in flight, `slow` only when aborted. */
-const daemon = () => {
+const daemon = (options: DaemonOptions = {}) => {
   const cancelled: Array<Json> = [];
   const aborted: Array<string> = [];
   const waiting: Array<() => void> = [];
@@ -38,7 +43,11 @@ const daemon = () => {
   const dispatch = { name: "dispatch", description: DISPATCH_DESCRIPTION, inputSchema: {} };
 
   const tools = [
-    { name: "status", description: STATUS_DESCRIPTION, inputSchema: { type: "object" } },
+    {
+      name: "status",
+      description: options.statusDescription ?? STATUS_DESCRIPTION,
+      inputSchema: { type: "object" },
+    },
     { name: "together", description: "Answers alongside another.", inputSchema: {} },
     { name: "slow", description: "Never answers.", inputSchema: {} },
     { name: "assign", description: "Assigns a Task.", inputSchema: ASSIGN_SCHEMA },
@@ -88,7 +97,10 @@ const daemon = () => {
       const method = stringOf(message.method);
       const params = isObject(message.params) ? message.params : {};
 
-      if (method === "notifications/cancelled") cancelled.push(params.requestId ?? null);
+      if (method === "notifications/cancelled") {
+        cancelled.push(params.requestId ?? null);
+        await options.holdRefresh?.(request, method);
+      }
 
       if (message.id === undefined) return new Response(null, { status: 202 });
 
@@ -96,6 +108,8 @@ const daemon = () => {
 
       if (method === "tools/list") {
         lists++;
+
+        if (lists === 2) await options.holdRefresh?.(request, method);
         result = { tools: dispatchAdded ? [...tools, dispatch] : tools };
       }
 
@@ -135,11 +149,11 @@ const gatewayFile = (backends: ReadonlyArray<BackendSpec>) => {
 };
 
 /** A running gateway over `backends`; `ask` sends a request and waits for its answer. */
-const start = (backends: ReadonlyArray<BackendSpec>) => {
+const start = (backends: ReadonlyArray<BackendSpec>, startTimeoutMs = 5_000) => {
   const io = pipes();
 
   const exit = runMcpGateway([gatewayFile(backends)], io.io, {
-    backend: { startTimeoutMs: 5_000, retryAfterMs: 0 },
+    backend: { startTimeoutMs, retryAfterMs: 0 },
   });
 
   let next = 0;
@@ -242,6 +256,59 @@ test.each([...DISCOVERY_TOOLS])(
     expect(mcp.lists()).toBe(2);
   }
 );
+
+test("a server qualifier alone doesn't make a multiword search use an old listing", async () => {
+  const mcp = daemon({ statusDescription: "Shows Polaris's current Constellation." });
+  const gateway = start([{ name: "polaris", url: mcp.url }]);
+  await gateway.tool("search", { query: "" });
+  mcp.addDispatch();
+
+  const matched = textOf(await gateway.tool("search", { query: "polaris dispatch" }));
+
+  expect(matched.split("\n")[0]).toBe(`polaris.dispatch: ${DISPATCH_DESCRIPTION}`);
+  expect(mcp.lists()).toBe(2);
+
+  const qualified = textOf(await gateway.tool("search", { query: "polaris polaris.dispatch" }));
+  expect(qualified.split("\n")[0]).toBe(`polaris.dispatch: ${DISPATCH_DESCRIPTION}`);
+  expect(mcp.lists()).toBe(2);
+});
+
+test("a warm HTTP refresh times out even when its cancellation response stalls", async () => {
+  const disconnected = new Set<string>();
+  const bothDisconnected = Promise.withResolvers<void>();
+
+  const mcp = daemon({
+    holdRefresh: (request, method) =>
+      new Promise<void>((resolve) => {
+        const done = () => {
+          disconnected.add(method);
+
+          if (disconnected.size === 2) bothDisconnected.resolve();
+          resolve();
+        };
+
+        if (request.signal.aborted) done();
+        else request.signal.addEventListener("abort", done, { once: true });
+      }),
+  });
+
+  const gateway = start([{ name: "polaris", url: mcp.url }], 300);
+  expect(textOf(await gateway.tool("search", { query: "" }))).toContain("polaris.status");
+  const refresh = gateway.tool("describe", { tools: ["polaris.dispatch"] });
+
+  const deadline = new Promise<null>((resolve) => {
+    AbortSignal.timeout(1_500).addEventListener("abort", () => resolve(null), { once: true });
+  });
+
+  const outcome = await Promise.race([Promise.all([refresh, bothDisconnected.promise]), deadline]);
+
+  expect(textOf(outcome?.[0] ?? null)).toContain("polaris is unavailable: Cancelled");
+  expect(mcp.cancelled).toHaveLength(1);
+  mcp.addDispatch();
+  expect(textOf(await gateway.tool("describe", { tools: ["polaris.dispatch"] }))).toContain(
+    DISPATCH_DESCRIPTION
+  );
+});
 
 test("concurrent misses share one refresh before reporting tools that are still missing", async () => {
   const mcp = daemon();

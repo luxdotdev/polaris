@@ -45,6 +45,8 @@ const settle = (message: JsonObject): Json => {
 
 const cancelled = (requestId: number): JsonObject => ({ requestId, reason: "Cancelled" });
 
+const CANCEL_GRACE_MS = 250;
+
 const httpConnection = (spec: HttpBackend): Connection => {
   let next = 0;
 
@@ -71,6 +73,8 @@ const httpConnection = (spec: HttpBackend): Connection => {
 
     const body = await response.text().catch(() => "");
 
+    if (signal.aborted) throw aborted();
+
     if (!response.ok) throw new CallError(refusal(response.status));
     const message = parseJson(body);
 
@@ -83,9 +87,13 @@ const httpConnection = (spec: HttpBackend): Connection => {
     const id = ++next;
     const inner = new AbortController();
 
-    // Forwarded first, so a server that cancels by notification hears it; then the request ends.
+    // Give the server a short chance to process the notification before cutting off the request.
     const onAbort = () =>
-      void post({ method: "notifications/cancelled", params: cancelled(id) })
+      void post(
+        { method: "notifications/cancelled", params: cancelled(id) },
+        AbortSignal.timeout(CANCEL_GRACE_MS)
+      )
+        .then((response) => void response.body?.cancel().catch(() => {}))
         .catch(() => {})
         .finally(() => inner.abort());
 
@@ -93,7 +101,11 @@ const httpConnection = (spec: HttpBackend): Connection => {
     signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      return await send(id, method, params, inner.signal);
+      const result = await send(id, method, params, inner.signal);
+
+      if (signal?.aborted) throw aborted();
+
+      return result;
     } finally {
       signal?.removeEventListener("abort", onAbort);
     }

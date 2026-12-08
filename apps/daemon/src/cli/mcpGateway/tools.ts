@@ -120,7 +120,12 @@ const searchMatch = (
     return (tool) =>
       tool.name.toLowerCase() === term || `${server}.${tool.name}`.toLowerCase() === term;
 
-  return (tool) => score(terms, `${server}.${tool.name}`, tool.description) > 0;
+  const qualifier = server.toLowerCase();
+  const keywords = terms.filter((word) => word !== qualifier);
+
+  return (tool) =>
+    keywords.includes(`${qualifier}.${tool.name.toLowerCase()}`) ||
+    score(keywords, tool.name, tool.description) > 0;
 };
 
 interface SearchInput {
