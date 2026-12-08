@@ -153,7 +153,7 @@ export const workerLogbookTools = (
   readTool(
     binding,
     commands,
-    "Read a Task's Logbook: its Attempts, questions and answers, messages, Claims, reviews and notes. task is your own Task or one it depends on; since is a cursor from an earlier read, to get only what came after."
+    "Read a Task's Logbook: its Attempts, questions and answers, messages, Claims, reviews and notes. task is your own Task or one it depends on; since is a cursor from an earlier read, to get only what came after. Private Worker text may be withheld."
   ),
   define(
     "logbook_note",
@@ -177,7 +177,7 @@ export const leadLogbookTools = (
   readTool(
     binding,
     commands,
-    "Read a Task's Logbook (its Attempts, questions and answers, messages, Claims, reviews and notes), or every Task's without task. since is a cursor from an earlier read, to get only what came after."
+    "Read a Task's Logbook (its Attempts, questions and answers, messages, Claims, reviews and notes), or every Task's without task. since is a cursor from an earlier read, to get only what came after. Private Worker text may be withheld."
   ),
   define(
     "logbook_note",

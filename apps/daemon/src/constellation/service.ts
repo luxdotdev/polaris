@@ -13,7 +13,7 @@ import {
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Predicate } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
   ConstellationBinding,
@@ -37,10 +37,11 @@ import { emptyResources } from "../resources/model.ts";
 import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
+import { projectRejection, projectStatus, withWorkerText } from "./statusPrivacy.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
 import { selfDispatchNotes } from "./selfDispatch.ts";
 import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
-import { type LogbookScope, readLogbook, subscribeLogbook } from "./logbook/index.ts";
+import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
@@ -223,7 +224,7 @@ const make = Effect.gen(function* () {
     return results === null ? [] : [cleanupText(results)];
   });
 
-  const status = Effect.fn("Constellations.status")(function* (
+  const readStatus = Effect.fn("Constellations.status")(function* (
     binding: ConstellationBinding,
     id: ConstellationId,
     json: boolean,
@@ -290,22 +291,24 @@ const make = Effect.gen(function* () {
       ),
       model.sessions,
       host,
-      view
+      since === undefined ? view : { ...view, workerText: undefined }
     );
+
+    const projected = projectStatus(result, full.graph, view.workerText);
 
     const cleaned = yield* cleanupLines(id);
 
     if (since === undefined)
       return cleaned.length === 0
-        ? result
+        ? projected
         : new ConstellationResult({
-            summary: [result.summary, ...cleaned].join("\n"),
-            next: result.next,
-            revision: result.revision,
-            sequence: result.sequence,
-            constellation: result.constellation,
-            projections: result.projections,
-            proposals: result.proposals,
+            summary: [projected.summary, ...cleaned].join("\n"),
+            next: projected.next,
+            revision: projected.revision,
+            sequence: projected.sequence,
+            constellation: projected.constellation,
+            projections: projected.projections,
+            proposals: projected.proposals,
           });
 
     // A read of this graph's own stream; the Lead asks for it, no timer does.
@@ -331,16 +334,35 @@ const make = Effect.gen(function* () {
       summary: [statusSince(record, shown, since, model.sessions, host, view), ...cleaned].join(
         "\n"
       ),
-      next: result.next,
-      revision: result.revision,
-      sequence: result.sequence,
-      constellation: result.constellation,
-      projections: result.projections,
-      proposals: result.proposals,
+      next: projected.next,
+      revision: projected.revision,
+      sequence: projected.sequence,
+      constellation: projected.constellation,
+      projections: projected.projections,
+      proposals: projected.proposals,
     });
   });
 
-  const resolve = Effect.fn("Constellations.resolve")(function* (
+  const status = (
+    binding: ConstellationBinding,
+    id: ConstellationId,
+    json: boolean,
+    view: StatusView = {}
+  ) =>
+    withWorkerText(
+      store,
+      binding,
+      (allow) =>
+        readStatus(binding, id, json, { ...view, workerText: allow }).pipe(
+          Effect.match({
+            onFailure: (error) => Result.fail(projectRejection(error, allow)),
+            onSuccess: Result.succeed,
+          })
+        ),
+      view.metadataOnly === true ? "lookup" : "explicit"
+    ).pipe(Effect.flatMap(Effect.fromResult));
+
+  const resolveReference = Effect.fn("Constellations.resolve")(function* (
     binding: ConstellationBinding,
     id: ConstellationId,
     kind: "attempt" | "session" | "host" | "model",
@@ -385,6 +407,15 @@ const make = Effect.gen(function* () {
 
     return matches[0]!;
   });
+
+  const resolve = (...args: Parameters<typeof resolveReference>) =>
+    resolveReference(...args).pipe(
+      Effect.catchTag("ConstellationRejected", (error) =>
+        withWorkerText(store, args[0], (allow) =>
+          Effect.sync(() => projectRejection(error, allow))
+        ).pipe(Effect.flatMap(Effect.fail))
+      )
+    );
 
   /** A reference this Host can't read is left out; the decider refuses the receipt. */
   const checksOf = (model: ReadModel, receipts: ReadonlyArray<CheckReceipt>) =>
@@ -632,17 +663,29 @@ const make = Effect.gen(function* () {
 
     const visibility = visibilityOf(model, binding);
 
-    const result = graphResult(
-      seenRecord(visibility, record),
-      commit.sequence,
-      true,
-      seenProjections(
-        withheldTasks(visibility, record),
-        enrichProjections(record, yield* liveness.read(record), {
-          fetchedAttempts: yield* branches.read(record.graph),
-        })
-      ),
-      model.sessions
+    const visible = seenRecord(visibility, record);
+
+    const projections = seenProjections(
+      withheldTasks(visibility, record),
+      enrichProjections(record, yield* liveness.read(record), {
+        fetchedAttempts: yield* branches.read(record.graph),
+      })
+    );
+
+    const result = yield* withWorkerText(
+      store,
+      binding,
+      (allow) =>
+        Effect.sync(() =>
+          projectStatus(
+            graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
+              workerText: allow,
+            }),
+            record.graph,
+            allow
+          )
+        ),
+      "implicit"
     );
 
     const notes = [
@@ -684,15 +727,18 @@ const make = Effect.gen(function* () {
       : decided(binding, commandId, input).pipe(
           // A refusal's graph slice shows a sibling pair no more than status would.
           Effect.catchTag("ConstellationRejected", (error) =>
-            Effect.flatMap(store.model, (model) =>
-              Effect.fail(
-                seenRejection(
-                  visibilityOf(model, binding),
-                  model.constellations.get(input.constellationId),
-                  error
+            withWorkerText(store, binding, (allow) =>
+              Effect.map(store.model, (model) =>
+                projectRejection(
+                  seenRejection(
+                    visibilityOf(model, binding),
+                    model.constellations.get(input.constellationId),
+                    error
+                  ),
+                  allow
                 )
               )
-            )
+            ).pipe(Effect.flatMap(Effect.fail))
           )
         );
 
@@ -740,7 +786,7 @@ const make = Effect.gen(function* () {
     },
     logbook: {
       read: (binding: ConstellationBinding, scope: LogbookScope) =>
-        readLogbook(store, binding, scope),
+        readBoundLogbook(store, binding, scope),
       subscribe: (binding: ConstellationBinding, scope: LogbookScope) =>
         subscribeLogbook(store, binding, scope),
     },
