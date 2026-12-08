@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AgentSession,
+  Attempt,
   CheckReceipt,
   CommandId,
   type ConstellationRejected,
@@ -14,7 +16,7 @@ import {
   TurnItem,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema, Struct } from "effect";
 import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
@@ -24,10 +26,15 @@ import { newTranslator } from "../harness/acp/translate.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { weighReceipts } from "./attempts.ts";
-import { claimCommits, receiptItem } from "./claimDraft.ts";
+import { claimCommits, receiptItem, type ReceiptMatch, workerClaimChecks } from "./claimDraft.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 
 const WORKER = SessionId.make("worker");
+
+const TEST_CWD = tmpdir();
+
+const lookupReceipt = (store: EventStore["Service"], match: ReceiptMatch, worktree = TEST_CWD) =>
+  receiptItem(store, HOST, WORKER, match, worktree);
 
 const session = (harness: AgentSession["harness"]) =>
   new AgentSession({
@@ -69,7 +76,13 @@ const turn = (id: string, index: number) =>
     }),
   });
 
-const ran = (turnId: string, id: string, command: string, exitCode: number) =>
+const ran = (
+  turnId: string,
+  id: string,
+  command: string,
+  exitCode: number | null,
+  cwd = TEST_CWD
+) =>
   DomainEvent.cases.TurnItemCompleted.make({
     sessionId: WORKER,
     turnId: TurnId.make(turnId),
@@ -77,7 +90,7 @@ const ran = (turnId: string, id: string, command: string, exitCode: number) =>
     item: TurnItem.cases.CommandExecution.make({
       id,
       command,
-      cwd: "/tmp",
+      cwd,
       output: "",
       exitCode,
       status: exitCode === 0 ? "completed" : "failed",
@@ -135,7 +148,7 @@ const inStore = <A, E>(
 const codes = (error: ConstellationRejected) => error.findings.map((f) => f.code);
 
 test("a receipt by command names the newest passing run of it in the worker's own session", async () => {
-  const ref = await inStore((store) => receiptItem(store, HOST, WORKER, { command: " bun test " }));
+  const ref = await inStore((store) => lookupReceipt(store, { command: " bun test " }));
 
   expect(ref).toEqual(
     new ToolCallReference({
@@ -148,17 +161,17 @@ test("a receipt by command names the newest passing run of it in the worker's ow
 });
 
 test("a receipt by item id finds that item; an unknown or failing command is refused by name", async () => {
-  const byItem = await inStore((store) => receiptItem(store, HOST, WORKER, { itemId: "second" }));
+  const byItem = await inStore((store) => lookupReceipt(store, { itemId: "second" }));
   expect(byItem.turnId).toBe(TurnId.make("t2"));
 
   const unknown = await inStore((store) =>
-    Effect.flip(receiptItem(store, HOST, WORKER, { command: "bun run build" }))
+    Effect.flip(lookupReceipt(store, { command: "bun run build" }))
   );
 
   expect(codes(unknown)).toEqual(["E-RECEIPT-UNKNOWN"]);
 
   const failing = await inStore((store) =>
-    Effect.flip(receiptItem(store, HOST, WORKER, { command: "bun run lint" }))
+    Effect.flip(lookupReceipt(store, { command: "bun run lint" }))
   );
 
   expect(codes(failing)).toEqual(["E-RECEIPT-FAILED"]);
@@ -222,7 +235,7 @@ const replay = (
   const turnId = TurnId.make("fx-turn");
   const entries: Array<DomainEvent> = [turn(turnId, 0)];
 
-  const translator = newTranslator("/session-cwd", {
+  const translator = newTranslator(TEST_CWD, {
     harness,
     fxOutput: fxHome === undefined ? undefined : fxCommandReplay(fxHome, FX_SESSION),
     emit: (event) => {
@@ -242,7 +255,19 @@ const replay = (
 
   const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
 
-  for (const update of updates) translator.update(turnId, decodeUpdate(update));
+  const decodeResult = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+
+  for (const raw of updates) {
+    const update = decodeUpdate(raw);
+
+    if (update.sessionUpdate === "tool_call_update" && update.command_result !== undefined)
+      translator.update(turnId, {
+        ...update,
+        command_result: { ...decodeResult(update.command_result), cwd: TEST_CWD },
+      });
+    else translator.update(turnId, update);
+  }
+
   translator.endTurn(turnId);
 
   return entries;
@@ -265,8 +290,8 @@ const replayBlobs = (updates: ReadonlyArray<unknown>, blobs: typeof FxBlobs.Type
 };
 
 const readReceipt = Effect.fnUntraced(function* (store: EventStore["Service"], command: string) {
-  const ref = yield* receiptItem(store, HOST, WORKER, { command });
-  const byId = yield* receiptItem(store, HOST, WORKER, { itemId: ref.itemId });
+  const ref = yield* lookupReceipt(store, { command });
+  const byId = yield* lookupReceipt(store, { itemId: ref.itemId });
   expect(byId).toEqual(ref);
   const model = yield* store.model;
   const checks = yield* recordedChecks(store, HOST, model, [ref]);
@@ -316,7 +341,7 @@ test.each(["missing", "corrupt"])(
       Effect.fnUntraced(function* (store) {
         yield* readReceipt(store, second.command);
 
-        return yield* Effect.flip(receiptItem(store, HOST, WORKER, { command: first.command }));
+        return yield* Effect.flip(lookupReceipt(store, { command: first.command }));
       }),
       replayBlobs(interleaved.updates, blobs),
       "fx"
@@ -335,7 +360,7 @@ test.each(fxCases.filter(({ exitCode }) => exitCode === 0))(
       "fx"
     );
 
-    expect(item).toMatchObject({ id: itemId, command, cwd: "/fixture/repo", exitCode: 0 });
+    expect(item).toMatchObject({ id: itemId, command, cwd: TEST_CWD, exitCode: 0 });
     expect(TurnItem.guards.CommandExecution(item) ? item.output : null).toContain(output);
   }
 );
@@ -344,7 +369,7 @@ test.each(fxCases.filter(({ exitCode }) => exitCode !== 0))(
   "$name is refused as failed rather than unknown",
   async ({ command, exitCode, updates, blobs }) => {
     const refusal = await inStore(
-      (store) => Effect.flip(receiptItem(store, HOST, WORKER, { command })),
+      (store) => Effect.flip(lookupReceipt(store, { command })),
       replayBlobs(updates, blobs),
       "fx"
     );
@@ -388,14 +413,12 @@ test("an unavailable newest fx replay does not verify an earlier run of the same
 
   const result = await inStore(
     Effect.fnUntraced(function* (store) {
-      const older = yield* receiptItem(store, HOST, WORKER, { itemId: redirected.itemId });
+      const older = yield* lookupReceipt(store, { itemId: redirected.itemId });
       const newestId = `${redirected.itemId}-retry`;
 
-      const byCommand = yield* Effect.result(
-        receiptItem(store, HOST, WORKER, { command: redirected.command })
-      );
+      const byCommand = yield* Effect.result(lookupReceipt(store, { command: redirected.command }));
 
-      const newest = yield* Effect.flip(receiptItem(store, HOST, WORKER, { itemId: newestId }));
+      const newest = yield* Effect.flip(lookupReceipt(store, { itemId: newestId }));
 
       return { older, byCommand, newest };
     }),
@@ -415,7 +438,15 @@ test("an unavailable newest fx replay does not verify an earlier run of the same
 
 test("a newer unfinished fx run leaves the previous completed receipt available", async () => {
   const entries = replayBlobs(
-    [...redirected.updates, ...nextFxRun(redirected).slice(0, -1)],
+    [
+      ...redirected.updates,
+      ...nextFxRun(redirected).slice(0, -1),
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: `${redirected.itemId}-retry`,
+        status: "completed",
+      },
+    ],
     redirected.blobs
   );
 
@@ -429,12 +460,132 @@ test.each([
   ["the fx extension on another ACP Harness", "cursor", redirected.updates],
 ] as const)("a receipt still refuses %s", async (_name, harness, updates) => {
   const refusal = await inStore(
-    (store) => Effect.flip(receiptItem(store, HOST, WORKER, { command: redirected.command })),
+    (store) => Effect.flip(lookupReceipt(store, { command: redirected.command })),
     replay(updates, harness),
     harness
   );
 
   expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
+});
+
+const foreground = fxCases.find(({ name }) => name.includes("foreground"))!;
+
+test.each([
+  ["timed out", "completed", { timed_out: true, exit_code: null }],
+  ["was killed", "failed", { signal: "SIGKILL", exit_code: 137 }],
+  ["finished without an exit code", "completed", { exit_code: null }],
+] as const)(
+  "the newest foreground fx run that %s shadows an older pass",
+  async (_, status, end) => {
+    const decode = Schema.decodeUnknownSync(SessionUpdate);
+
+    const updates = foreground.updates.map((raw) => {
+      const update = decode(raw);
+
+      if (update.sessionUpdate === "tool_call") return { ...update, toolCallId: "newest" };
+
+      if (update.sessionUpdate === "tool_call_update") {
+        const result = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+          update.command_result
+        );
+
+        return { ...update, toolCallId: "newest", status, command_result: { ...result, ...end } };
+      }
+
+      return raw;
+    });
+
+    const lookup = await inStore(
+      (store) => Effect.result(lookupReceipt(store, { command: foreground.command })),
+      replay([...foreground.updates, ...updates]),
+      "fx"
+    );
+
+    expect(Result.match(lookup, { onFailure: codes, onSuccess: (ref) => [ref.itemId] })).toEqual([
+      "E-RECEIPT-UNKNOWN",
+    ]);
+  }
+);
+
+test("an ambiguous terminal fx item stored before completion markers still shadows a pass", async () => {
+  const lookup = await inStore(
+    (store) => Effect.result(lookupReceipt(store, { command: "bun test" })),
+    [
+      turn("t1", 0),
+      ran("t1", "pass", "bun test", 0),
+      turn("t2", 1),
+      ran("t2", "retry", "bun test", null),
+    ],
+    "fx"
+  );
+
+  expect(Result.match(lookup, { onFailure: codes, onSuccess: (ref) => [ref.itemId] })).toEqual([
+    "E-RECEIPT-UNKNOWN",
+  ]);
+});
+
+test("a Claim receipt checks the recorded cwd for both command lookup and explicit items", async () => {
+  const dir = newTempDir("claim-receipt-cwd-");
+
+  try {
+    const worktree = join(dir, "worker");
+    const adjacent = join(dir, "worker-other");
+    const child = join(worktree, "pkg");
+    const escape = join(worktree, "linked");
+    mkdirSync(child, { recursive: true });
+    mkdirSync(adjacent);
+    symlinkSync(adjacent, escape, "junction");
+    const attempt = Attempt.make(Struct.assign(claimed().graph.attempts[0]!, { worktree }));
+
+    const entries = [
+      turn("t1", 0),
+      ran("t1", "inside", "bun test", 0, child),
+      ran("t1", "adjacent", "bun test", 0, adjacent),
+      ran("t1", "linked", "bun test", 0, escape),
+      ran("t1", "external", "bun run lint", 0, adjacent),
+    ];
+
+    const result = await inStore(
+      Effect.fnUntraced(function* (store) {
+        const inside = yield* lookupReceipt(store, { command: "bun test" }, worktree);
+
+        const external = yield* Effect.flip(
+          lookupReceipt(store, { command: "bun run lint" }, worktree)
+        );
+
+        const byId = yield* Effect.flip(lookupReceipt(store, { itemId: "linked" }, worktree));
+
+        const explicit = yield* Effect.flip(
+          workerClaimChecks(store, attempt, [
+            CheckReceipt.cases.Verified.make({
+              label: "tests",
+              item: new ToolCallReference({
+                hostId: HOST,
+                sessionId: WORKER,
+                turnId: TurnId.make("t1"),
+                itemId: "adjacent",
+              }),
+            }),
+          ])
+        );
+
+        const checks = yield* workerClaimChecks(store, attempt, [
+          CheckReceipt.cases.Verified.make({ label: "tests", item: inside }),
+        ]);
+
+        return { inside, external, byId, explicit, checks };
+      }),
+      entries
+    );
+
+    expect(result.inside.itemId).toBe("inside");
+    expect(result.checks.map((check) => check.item.id)).toEqual(["inside"]);
+
+    for (const error of [result.external, result.byId, result.explicit])
+      expect(codes(error)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  } finally {
+    removeTempDir(dir);
+  }
 });
 
 test("a claim's commits are the ones on head its base lacks, oldest first", async () => {
