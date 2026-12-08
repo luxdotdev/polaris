@@ -28,7 +28,9 @@
     "quality": "bun tooling/quality/run.ts",
     "prepare": "bun tooling/hooks/install.ts",
     "licenses": "bun scripts/licenses.ts",
-    "licenses:check": "bun scripts/licenses.ts --check"
+    "licenses:check": "bun scripts/licenses.ts --check",
+    "lease": "bun tooling/leases.ts",
+    "worktree:setup": "bun run --cwd packages/docs build"
   },
   "devDependencies": {
     "@types/bun": "latest",
