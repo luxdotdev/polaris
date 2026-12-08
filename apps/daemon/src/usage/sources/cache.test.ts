@@ -104,8 +104,8 @@ test.skipIf(process.platform === "win32").each(["agy", "codexbar"] as const)(
         const root = yield* withSourcePath;
         const { dbPath, withCli } = fixture(root);
         const { clock, advance } = yield* manualPollClock;
-        const previous = source === "agy" ? agy("Gemini", 0.75) : [provider("old-provider", 25)];
-        const next = source === "agy" ? agy("Other Group", 0.5) : [provider("new-provider", 50)];
+        const previous = source === "agy" ? agy("Gemini", 0.75) : [provider("openrouter", 25)];
+        const next = source === "agy" ? agy("Gemini Models", 0.5) : [provider("kimi", 50)];
         reply(root, source, previous);
 
         const limits = yield* Effect.gen(function* () {
@@ -148,7 +148,7 @@ test.skipIf(process.platform === "win32").each(["agy", "codexbar"] as const)(
         expect(stored.limits).toEqual(expected);
         expect(stored.history).toEqual(expected);
         expect(stored.absences.map(({ provider }) => provider)).toEqual(
-          source === "agy" ? [] : ["new-provider"]
+          source === "agy" ? [] : ["kimi"]
         );
       })
     )

@@ -7,6 +7,7 @@ import {
 import { Array as Arr, Option, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 import { accountIdentity, Identity } from "./identity.ts";
+import { AGY_GROUPS, CODEXBAR_PROVIDERS, EXTRA_TITLES, EXTRA_WINDOWS, PLANS } from "./labels.ts";
 
 export const MAX_CODEXBAR_ACCOUNTS = 64;
 
@@ -94,7 +95,7 @@ export const agyLimits = (text: string, observedAt: string): ReadonlyArray<PlanL
   const byKey = new Map<string, PlanLimit>();
 
   for (const group of data.groups) {
-    const scope = label(group.name);
+    const scope = label(group.name, AGY_GROUPS);
 
     if (scope === null) continue;
 
@@ -210,10 +211,10 @@ const codexBarProvider = (
   if (usage == null || error != null) return [];
   const { account, label } = accountIdentity(provider, usage.identity ?? null, usage);
 
-  if (label(provider) === null) return [];
+  if (label(provider, CODEXBAR_PROVIDERS) === null) return [];
   const updated = iso(usage.updatedAt) ?? polledAt;
   const observedAt = Date.parse(updated) > Date.parse(polledAt) ? polledAt : updated;
-  const labelPlan = label(usage.loginMethod ?? "");
+  const labelPlan = label(usage.loginMethod, PLANS);
   const plan = provider === "claude" && labelPlan === "Claude Max 20x" ? "ultra" : labelPlan;
   const source = "codexbar";
 
@@ -221,11 +222,13 @@ const codexBarProvider = (
 
   const extra = extras.flatMap((parsed) => {
     if (Option.isNone(parsed)) return [];
-    const id = label(parsed.value.id);
+    const id = label(parsed.value.id, EXTRA_WINDOWS);
     // A title such as "Fable only" names the Model; the id is CodexBar's internal key.
-    const title = label(parsed.value.title?.replace(/\s+only$/i, "") ?? "");
+    const title = label(parsed.value.title, EXTRA_TITLES);
 
-    return id === null ? [] : rateWindow(parsed.value.window, id, title ?? id);
+    const scope = title?.replace(/ only$/, "") ?? id;
+
+    return scope === null ? [] : rateWindow(parsed.value.window, id ?? "extra", scope);
   });
 
   const rates = [
@@ -295,7 +298,10 @@ export const codexBarSnapshots = (text: string, polledAt: string) => {
     accounts: providers.flatMap((provider) => codexBarProvider(provider, polledAt)),
     unavailable: new Set(
       providers
-        .filter(({ usage, error }) => usage == null || error != null)
+        .filter(
+          ({ provider, usage, error }) =>
+            CODEXBAR_PROVIDERS.has(provider) && (usage == null || error != null)
+        )
         .map(({ provider }) => provider)
     ),
   };

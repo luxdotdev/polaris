@@ -48,7 +48,7 @@ test("CodexBar reports extra windows and providers without a Harness; skips plac
       observedAt: "2026-12-07T10:20:00.000Z",
     },
     { provider: "codex", kind: "weekly", scope: "sonnet", usedPercent: 100, status: "reached" },
-    { provider: "other-provider", harness: null, account: null, kind: "primary", resetsAt: null },
+    { provider: "openrouter", harness: null, account: null, kind: "primary", resetsAt: null },
   ]);
 });
 
@@ -92,18 +92,28 @@ test.each([
 
 test("oversized agy and CodexBar inventories do not produce partial readings", () => {
   const group = agyOutput.command.data.groups[0];
-  const groups = Array.from({ length: 33 }, (_, i) => ({ ...group, name: `group-${i}` }));
+
+  const groups = Array.from({ length: 33 }, (_, i) => ({
+    ...group,
+    name: i % 2 === 0 ? "Gemini Models" : "Claude Models",
+  }));
+
   const oversizedAgy = { ...agyOutput, command: { data: { groups } } };
   expect(
     agyLimits(
       JSON.stringify({ ...oversizedAgy, command: { data: { groups: groups.slice(0, 32) } } }),
       now
     )
-  ).toHaveLength(64);
+  ).toHaveLength(4);
   expect(agyLimits(JSON.stringify(oversizedAgy), now) ?? []).toHaveLength(0);
 
   const [base] = codexOutput();
-  const providers = Array.from({ length: 65 }, (_, i) => ({ ...base, provider: `provider-${i}` }));
+
+  const providers = Array.from({ length: 65 }, (_, i) => ({
+    ...base,
+    usage: { ...base?.usage, identity: { accountEmail: `account-${i}@example.test` } },
+  }));
+
   expect(codexBarLimits(JSON.stringify(providers.slice(0, 64)), now)).toHaveLength(128);
   expect(codexBarLimits(JSON.stringify(providers), now)).toHaveLength(0);
 
@@ -125,7 +135,7 @@ test("the account hash ignores identity case and whitespace but separates accoun
   ).toBe(first);
   expect(read(JSON.stringify(codexOutput("other@example.test")))).not.toBe(first);
   const [provider] = codexOutput();
-  const alternative = { ...provider, provider: "alternate-provider" };
+  const alternative = { ...provider, provider: "openrouter" };
   expect(read(JSON.stringify([alternative]))).not.toBe(first);
   const usage = { ...provider?.usage, loginMethod: `Pro · ${ORG}` };
   expect(codexBarLimits(JSON.stringify([{ ...provider, usage }]), now)[0]?.plan).toBeNull();
@@ -140,11 +150,50 @@ test("a CodexBar extra window is scoped by its title, so it names the Model", ()
         title: "Fable only",
         window: { usedPercent: 59, windowMinutes: 10_080, resetsAt: RESET },
       },
-      { id: "untitled", window: { usedPercent: 10, windowMinutes: 10_080, resetsAt: RESET } },
+      { id: "opus", window: { usedPercent: 10, windowMinutes: 10_080, resetsAt: RESET } },
     ],
   };
 
   const rows = codexBarLimits(JSON.stringify([{ provider: "claude", usage }]), now);
 
-  expect(rows.map((row) => row.scope)).toEqual([null, "Fable", "untitled"]);
+  expect(rows.map((row) => row.scope)).toEqual([null, "Fable", "opus"]);
+});
+
+test("installed sources retain recognized usage windows but not unclassified display labels", () => {
+  const [group] = agyOutput.command.data.groups;
+  const identity = { accountOrganization: "Pro" };
+  const unclassified = "Preview Workspace";
+
+  const agy = {
+    ...agyOutput,
+    command: { data: { groups: [group, { ...group, name: unclassified }] } },
+  };
+
+  expect(agyLimits(JSON.stringify(agy), now)?.map((row) => row.scope)).toEqual([
+    "Gemini Models",
+    "Gemini Models",
+  ]);
+
+  const usage = {
+    identity,
+    loginMethod: "Pro",
+    primary: { usedPercent: 15, windowMinutes: 300 },
+    extraRateWindows: [
+      { id: "preview-window", title: unclassified, window: { usedPercent: 50, windowMinutes: 60 } },
+      { id: "sonnet", title: unclassified, window: { usedPercent: 14, windowMinutes: 10_080 } },
+    ],
+  };
+
+  const rows = codexBarLimits(
+    JSON.stringify([
+      { provider: "claude", usage },
+      { provider: "preview-backend", usage },
+    ]),
+    now
+  );
+
+  expect(rows.map(({ provider, plan, kind, scope }) => ({ provider, plan, kind, scope }))).toEqual([
+    { provider: "claude", plan: null, kind: "five-hour", scope: null },
+    { provider: "claude", plan: null, kind: "weekly", scope: "sonnet" },
+  ]);
 });

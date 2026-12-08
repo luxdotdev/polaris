@@ -26,15 +26,17 @@ export const accountIdentity = (provider: string, inner: Identity | null, outer:
 
   return {
     account,
-    // Some CLIs repeat the identity in display fields, where it must not escape either.
-    label: (value: string) => {
-      const clean = normalize(value);
+    // Only public vocabulary reaches storage, and never a label that repeats an identity.
+    label: (value: string | null | undefined, allowed: ReadonlySet<string>) => {
+      if (value == null || value.length > 64 || /[@\p{C}]/u.test(value)) return null;
+      const trimmed = value.trim();
 
-      if (clean === null || value.length > 120 || /[@\p{C}]/u.test(value)) return null;
+      if (!allowed.has(trimmed)) return null;
+      const clean = normalize(trimmed);
 
-      if (aliases.some((alias) => alias !== null && clean.includes(alias))) return null;
-
-      return value.trim();
+      return clean !== null && !aliases.some((alias) => alias !== null && clean.includes(alias))
+        ? trimmed
+        : null;
     },
   };
 };

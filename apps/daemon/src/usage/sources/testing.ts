@@ -75,13 +75,13 @@ export const agyOutput = {
   },
 };
 
-export const codexOutput = (email = EMAIL, org = ORG) => [
+export const codexOutput = (email = EMAIL, org = ORG, loginMethod = "Pro") => [
   {
     provider: "codex",
     source: "oauth",
     usage: {
       identity: { accountEmail: email, accountOrganization: org, providerID: "codex" },
-      loginMethod: "Pro",
+      loginMethod,
       updatedAt: "2026-12-07T10:20:00Z",
       primary: { usedPercent: 30, windowMinutes: 300, resetsAt: RESET, resetDescription: email },
       secondary: { usedPercent: 0, windowMinutes: 10_080, isSyntheticPlaceholder: true },
@@ -97,12 +97,12 @@ export const codexOutput = (email = EMAIL, org = ORG) => [
     },
   },
   {
-    provider: "other-provider",
+    provider: "openrouter",
     source: "cli",
     usage: { primary: { usedPercent: 0, resetsAt: null } },
   },
   {
-    provider: "failed-provider",
+    provider: "kimi",
     error: { message: email },
     usage: { primary: { usedPercent: 100, resetsAt: RESET } },
   },
