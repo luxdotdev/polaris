@@ -51,7 +51,7 @@ const commit = (events: ReadonlyArray<DomainEvent>) =>
     store.commit({ commandId: null, decide: () => Effect.succeed(events) })
   );
 
-const seed = (events: ReadonlyArray<DomainEvent>) =>
+const seed = (events: ReadonlyArray<DomainEvent>, firstCheckout = one.worktree) =>
   commit([
     DomainEvent.cases.WorkspaceRegistered.make({
       workspace: new Workspace({
@@ -67,7 +67,7 @@ const seed = (events: ReadonlyArray<DomainEvent>) =>
     DomainEvent.cases.SessionCreated.make({
       session: fixtureSession(LEAD, WS, "codex", null, { cwd: "/code", worktreeId: null }),
     }),
-    DomainEvent.cases.SessionCreated.make({ session: worker(ONE, one.worktree, "codex") }),
+    DomainEvent.cases.SessionCreated.make({ session: worker(ONE, firstCheckout, "codex") }),
     DomainEvent.cases.SessionCreated.make({ session: worker(TWO, two.worktree, "claude") }),
     ...events,
   ]);
@@ -399,8 +399,17 @@ test("a sibling's re-find does not reopen the record in the other pair's view", 
     })
   ));
 
-test.each([
-  { kind: "fix", input: { id: "V-1", fix: { note: "Use the revised configuration" } } },
+const recordTool = (service: typeof Vulnerabilities.Service) =>
+  vulnerabilityTools(
+    { sessionId: TWO, ids: idempotency() },
+    { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+  ).find((tool) => tool.name === "vulnerability_record");
+
+const openOnlyUpdates = [
+  {
+    kind: "fix",
+    input: { id: "V-1", fix: { note: "Use the revised configuration", commit: "abc1234" } },
+  },
   {
     kind: "dismissal proposal",
     input: {
@@ -408,34 +417,102 @@ test.each([
       proposeDismissal: { reason: "false-positive", note: "Checked the configuration" },
     },
   },
-])("a $kind on the sibling's visible Fixed record is refused as Fixed", ({ input }) =>
+];
+
+test.each(openOnlyUpdates)(
+  "a $kind on the sibling's visible Fixed record is refused as Fixed",
+  ({ input }) =>
+    run(
+      Effect.gen(function* () {
+        yield* reopenedByOne;
+        const tool = recordTool(yield* Vulnerabilities);
+
+        if (tool === undefined) return yield* Effect.die("Missing vulnerability_record");
+        const result = yield* Effect.promise(() => tool.call(input));
+        const message = result.content.map((part) => part.text).join("\n");
+
+        expect(result.isError).toBe(true);
+        expect(message).toContain("E-NOT-OPEN: V-1 is Fixed");
+        expect(message).not.toContain("stays Open");
+        const current = (yield* reading(ONE)).book.vulnerabilities.get(v(1));
+
+        expect(current?.fixes).toHaveLength(1);
+        expect(current?.proposedDismissal).toBeNull();
+      })
+    )
+);
+
+const storedRecord = EventStore.use((store) =>
+  Effect.map(store.model, (model) => model.vulnerabilities?.get(WS)?.vulnerabilities.get(v(1)))
+);
+
+const writeAfterSiblingSweep = (input: (typeof openOnlyUpdates)[number]["input"], held: boolean) =>
   run(
     Effect.gen(function* () {
-      yield* reopenedByOne;
-      const service = yield* Vulnerabilities;
-
-      const tool = vulnerabilityTools(
-        { sessionId: TWO, ids: idempotency() },
-        {
-          ...unavailableSessions,
-          vulnerabilities: sessionVulnerabilityTools(service),
-        }
-      ).find((tool) => tool.name === "vulnerability_record");
+      yield* seed([], two.worktree);
+      yield* start(TWO);
+      yield* record(TWO, "Pre-review finding");
+      yield* fix(TWO, v(1));
+      yield* finish(TWO);
+      yield* commit(sweepingEvents());
+      yield* start(ONE);
+      yield* finish(ONE, held ? [v(1)] : []);
+      const before = yield* storedRecord;
+      const tool = recordTool(yield* Vulnerabilities);
 
       if (tool === undefined) return yield* Effect.die("Missing vulnerability_record");
+      expect(before?.status).toBe(held ? "fixed" : "open");
+      expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.status).toBe("open");
       const result = yield* Effect.promise(() => tool.call(input));
-      const message = result.content.map((part) => part.text).join("\n");
+      const own = (yield* reading(TWO)).book.vulnerabilities.get(v(1));
+      const after = yield* storedRecord;
 
-      expect(result.isError).toBe(true);
-      expect(message).toContain("E-NOT-OPEN: V-1 is Fixed");
-      expect(message).not.toContain("stays Open");
-      const current = (yield* reading(ONE)).book.vulnerabilities.get(v(1));
+      yield* accept(one);
+      yield* accept(two);
+      const settled = (yield* reading(TWO)).book.vulnerabilities.get(v(1));
 
-      expect(current?.fixes).toHaveLength(1);
-      expect(current?.proposedDismissal).toBeNull();
+      return { result, own, before, after, settled };
     })
-  )
+  );
+
+test.each(openOnlyUpdates)(
+  "a $kind yields the same result with a held confirmation",
+  async ({ input }) => {
+    const ordinary = await writeAfterSiblingSweep(input, false);
+    const held = await writeAfterSiblingSweep(input, true);
+
+    expect(ordinary.result.isError).not.toBe(true);
+    expect(held.result).toEqual(ordinary.result);
+    expect(held.own?.status).toBe("open");
+    expect(held.own?.fixes.map((fix) => fix.commit)).toEqual(
+      input.fix === undefined ? ["0a1b2c3d"] : ["0a1b2c3d", input.fix.commit]
+    );
+    expect(held.own?.proposedDismissal?.note ?? null).toBe(input.proposeDismissal?.note ?? null);
+    expect(held.after).toEqual(held.before);
+    expect(held.settled?.status).toBe("fixed");
+    expect(held.settled?.fixes).toHaveLength(1);
+    expect(held.settled?.proposedDismissal).toBeNull();
+  }
 );
+
+test("a held confirmation blocks the fix but not the other details of a mixed update", async () => {
+  const input = {
+    id: "V-1",
+    fix: { note: "Try another fix", commit: "abcd123" },
+    suggestedFix: "Keep this suggestion with the audit history",
+  };
+
+  const { result, own, after, settled } = await writeAfterSiblingSweep(input, true);
+
+  expect(result.isError).not.toBe(true);
+  expect(own?.fixes.at(-1)?.commit).toBe(input.fix.commit);
+  expect(after?.fixedBy).toEqual(SweepId.make("S-2"));
+  expect(after?.links).not.toContainEqual(
+    VulnerabilityLink.cases.Commit.make({ sha: input.fix.commit })
+  );
+  expect(settled?.suggestedFix).toBe(input.suggestedFix);
+  expect(settled?.fixes).toHaveLength(1);
+});
 
 test("a mutation sees a confirmation from the same group commit", () =>
   run(

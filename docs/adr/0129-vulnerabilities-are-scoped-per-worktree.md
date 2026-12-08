@@ -52,8 +52,11 @@ published suggestion when a sibling replaces it, and a sibling's proof and locat
 space in another pair's view. The ordinary Client view still uses the folded rows.
 
 Commands use that same paired view under the commit lock, including prior events staged in a
-group commit. An Open-only change refuses using the caller's status first; the authoritative
-write guard still applies but never returns held status details. Fingerprints from held re-finds
+group commit. Fixes and dismissal proposals are accepted against the caller's Open record and
+recorded as intents. Each replay applies the intent only if the record was Open at that point in
+its history. A held confirmation therefore cannot reject the write or hide it from its author, but
+keeps the authoritative record Fixed and discards the superseded intent when the confirmation
+becomes visible. Other fields in the same update still apply. Fingerprints from held re-finds
 cannot redirect matches. A pair can still independently match an entirely held record's first
 report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
 cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.

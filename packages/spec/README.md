@@ -1043,8 +1043,11 @@ proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from
 `VulnerabilityUpdated` and `VulnerabilityDismissalProposed` carry the deciding Attempt's pairing.
 `seenBook.ts` applies this rule to the log before the normal fold combines fields. The model does
 not represent attachment or location caps, or legacy Attempt inference; the runtime applies caps
-only after filtering the inputs to the fold. `openWrite` models caller-facing Open-only checks
-before the separate stored-state guard. `matchesDraft` models deduplication against the visible
+only after filtering the inputs to the fold. `openWrite` models admission of fix and dismissal
+intents against the caller's record, then guarded application in each replay. The authoritative
+fold keeps a held confirmation; the author sees the intent only until that confirmation publishes.
+`worktreeRounds.test.ts` compares the bound MCP result both with and without a held confirmation.
+`matchesDraft` models deduplication against the visible
 fingerprints, except for a blind match on an entirely held record's original report. The runtime
 uses the same projection inside `vulnerabilities/layer.ts`'s commit callback, including earlier
 staged events, rather than deciding against a projection from before the commit.

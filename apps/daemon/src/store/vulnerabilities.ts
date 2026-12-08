@@ -268,21 +268,40 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
     (sweep) => ({ found: withId(sweep.found, e.vulnerabilityId) })
   );
 
-const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: string) =>
-  changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
+const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: string) => {
+  const fix = book.vulnerabilities.get(e.vulnerabilityId)?.status === "open" ? e.fix : null;
+
+  if (
+    e.fix !== null &&
+    fix === null &&
+    e.evidence === null &&
+    e.suggestedFix === null &&
+    e.links.length === 0
+  )
+    return book;
+
+  return changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
     evidence: joinEvidence(v.evidence, e.evidence),
     suggestedFix: e.suggestedFix ?? v.suggestedFix,
-    fixes: e.fix === null ? v.fixes : [...v.fixes, e.fix],
+    fixes: fix === null ? v.fixes : [...v.fixes, fix],
     links: joinLinks(v.links, [
       ...(e.sessionId === null
         ? []
         : [VulnerabilityLink.cases.Session.make({ sessionId: e.sessionId })]),
-      ...(e.fix === null || e.fix.commit === null
-        ? []
-        : [VulnerabilityLink.cases.Commit.make({ sha: e.fix.commit })]),
+      ...(fix?.commit == null ? [] : [VulnerabilityLink.cases.Commit.make({ sha: fix.commit })]),
       ...e.links,
     ]),
   }));
+};
+
+const dismissalProposed = (
+  book: VulnerabilityBook,
+  e: Of<"VulnerabilityDismissalProposed">,
+  at: string
+) =>
+  book.vulnerabilities.get(e.vulnerabilityId)?.status === "open"
+    ? changeVulnerability(book, e.vulnerabilityId, at, () => ({ proposedDismissal: e.proposal }))
+    : book;
 
 const renamed = (
   ids: ReadonlyArray<VulnerabilityId>,
@@ -390,8 +409,7 @@ export const foldVulnerabilityEvent = (
     VulnerabilityRecorded: ({ vulnerability }) => recorded(book, vulnerability),
     VulnerabilityFound: (e) => found(book, e, at),
     VulnerabilityUpdated: (e) => updated(book, e, at),
-    VulnerabilityDismissalProposed: (e) =>
-      changeVulnerability(book, e.vulnerabilityId, at, () => ({ proposedDismissal: e.proposal })),
+    VulnerabilityDismissalProposed: (e) => dismissalProposed(book, e, at),
     VulnerabilityDismissed: (e) =>
       changeVulnerability(book, e.vulnerabilityId, at, () => ({
         status: "dismissed",

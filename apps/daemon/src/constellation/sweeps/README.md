@@ -50,11 +50,10 @@ Every surface asks the rule, and none filters on its own:
 ## Limits
 
 - The rule covers what the Daemon serves an agent, not the disk. Pairs' worktrees and branches are separate, but a worker with a shell can read a sibling's worktree or `git log` its branch. A pair records with the Sweep tools and commits nothing, so nothing of a Sweep is there unless a worker writes it against its brief, which tells it to stay out of both (ENG-1107).
-- On a record a worker may see (one from before the review, or one it found first), locations, proof, a suggested fix or a CWE a sibling added later are shown: an update is folded into the record without its author (ENG-1105). The text a sibling wrote first is held.
 - A stream opened before the hold lifts is not sent what was held when it does: a session-bound subscriber subscribes again. No Client subscribes with a session's binding today.
 - Record ids are per Workspace, so a worker can tell from the id it is given that others were recorded meanwhile, though not what or by whom.
 - A worker that claims without `sweep_finish` leaves its Sweep running: the agreement stays "not final" until a Sweep of that pair finishes (ENG-1104).
 - Editing the review Task's brief does not rewrite its workers' briefs; edit theirs, or message them.
-- Under a Loop (ADR 0122), a review Task runs again each Round, and it is running again from the moment the next Round starts: a pair is held from the Round before's readings until both pairs are accepted in the new Round. A review Task mapped as one Round's fix Task gives its workers' Tasks that Round (`plan.ts`).
+- Under a Loop (ADR 0122), a review Task runs again each Round. Earlier Rounds remain visible between advancement and dispatch. A review Task mapped as one Round's fix Task gives its workers' Tasks that Round (`plan.ts`).
 - A Loop's Round, cap and status are not held, so a worker can tell from them whether the last check held, though not what it read.
 - A worker's Claim has no commits; the Lead accepts each as any Claim.

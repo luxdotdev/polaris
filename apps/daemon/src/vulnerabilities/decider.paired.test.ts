@@ -123,20 +123,6 @@ describe("while a paired review runs, its records are the finding pair's and the
     expect(s.at(1).suggestedFix).toBe("Bind the search term as a parameter.");
   });
 
-  test("an authoritative Fixed record rejects another fix without disclosing its hidden confirmation", () => {
-    const s = new Scenario();
-
-    s.start(OPUS);
-    s.record(OPUS, draft("Parser configuration"));
-    s.finish(OPUS);
-    s.fix(OPUS, 1);
-    s.graphs = graphsOf(sweeping());
-    s.sweep(FIRST, [1]);
-    expect(s.fix(SECOND, 1)).toBe("E-WRITE-UNAVAILABLE");
-    expect(s.at(1).status).toBe("fixed");
-    expect(s.at(1).fixes).toHaveLength(1);
-  });
-
   test("no agent merges two pairs' different finds into one both found; the user does", () => {
     const s = paired();
 

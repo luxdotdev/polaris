@@ -375,16 +375,6 @@ const stillSweeping = (d: Deciding, v: Vulnerability, rule: string) => {
 const addsSomething = (c: Of<"Update">) =>
   c.evidence !== null || c.suggestedFix !== null || c.fix !== null || c.links.length > 0;
 
-const admitsUpdate = (d: Deciding, target: Vulnerability, command: Of<"Update">) =>
-  Effect.gen(function* () {
-    if (anotherPairsAlone(d, target))
-      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
-
-    if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
-
-    if (command.proposeDismissal !== null) yield* mustBeOpen(target, "proposing a dismissal");
-  });
-
 const update = (d: Deciding, command: Of<"Update">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "update a Vulnerability");
@@ -392,16 +382,18 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
     const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
     const decided: Array<DomainEvent> = [];
 
-    yield* admitsUpdate(d, target, command);
+    if (anotherPairsAlone(d, target))
+      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
+
+    if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
+
+    if (command.proposeDismissal !== null) yield* mustBeOpen(target, "proposing a dismissal");
+
     const stored = yield* current(d, target);
 
-    if (stored !== target)
-      yield* Effect.catchTag(
-        admitsUpdate(d, stored, command),
-        "VulnerabilityRefused",
-        writeConflict
-      );
+    if (stored !== target && anotherPairsAlone(d, stored)) return yield* writeConflict();
 
+    // Replay checks Open standing independently in the stored book and in each pair's view.
     if (addsSomething(command))
       decided.push(
         events.VulnerabilityUpdated.make({

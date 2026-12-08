@@ -79,8 +79,9 @@ module vulnerabilities_model {
       else if (write.field == "suggestion") { ...seen, suggestion: write.value }
       else { ...seen, additions: seen.additions.union(Set((write.field, write.value))) })
 
-  pure def openWrite(visibleOpen: bool, storedOpen: bool): str =
-    if (not(visibleOpen)) "not-open" else if (not(storedOpen)) "unavailable" else "allowed"
+  /** Decide against the caller's Open record, then apply the intent in each replay independently. */
+  pure def openWrite(visibleOpen: bool, storedOpen: bool): { accepted: bool, applied: bool } =
+    { accepted: visibleOpen, applied: visibleOpen and storedOpen }
 
   /** Only an original report can be matched without being shown. */
   pure def matchesDraft(visible: Contents, fingerprint: int, hiddenFirstReport: Set[int]): bool =
@@ -483,9 +484,22 @@ module vulnerabilities {
     val refound = not(heldBy(1, 1, 2, 1, 2, 2, "dispatched"))
     val published = not(heldBy(1, 1, 2, 1, 2, 2, "settled"))
     init.expect(and {
-      openWrite(refound, true) == "not-open",
-      openWrite(published, true) == "allowed",
-      openWrite(true, false) == "unavailable",
+      openWrite(refound, true) == { accepted: false, applied: false },
+      openWrite(published, true) == { accepted: true, applied: true },
+    })
+  }
+
+  run aHeldConfirmationDoesNotRejectAnOpenWriteTest = {
+    val authorOpen = not(showsFixed(false, false))
+    val ordinary = openWrite(authorOpen, true)
+    val held = openWrite(authorOpen, false)
+    val settledOpen = not(showsFixed(true, false))
+    init.expect(and {
+      held.accepted == ordinary.accepted,
+      held.accepted and ordinary.applied,
+      not(held.applied),
+      openWrite(authorOpen, authorOpen).applied,
+      not(openWrite(authorOpen, settledOpen).applied),
     })
   }
 
