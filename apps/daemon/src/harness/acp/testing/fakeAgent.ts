@@ -53,6 +53,8 @@ export const Scenario = Schema.Struct({
   resumeError: Schema.optional(Schema.Boolean),
   /** Start a TERM-resistant tool, optionally detached or deliberately orphaned. */
   spawnTool: Schema.optional(Schema.Literals(["grouped", "detached", "orphaned"])),
+  /** A `/bin/sh` script run as a tool child at startup; the agent serves once it exits. */
+  toolShell: Schema.optional(Schema.String),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
@@ -118,6 +120,10 @@ if (log && scenario.spawnTool) {
   const { startFakeTool } = await import("./fakeTool.ts");
   await startFakeTool(log, scenario.spawnTool);
 }
+
+if (scenario.toolShell !== undefined)
+  await Bun.spawn(["/bin/sh", "-c", scenario.toolShell], { stdin: "ignore", stdout: "ignore" })
+    .exited;
 
 /** The session the agent serves: its own, or the one a client resumed. */
 let sessionId =
