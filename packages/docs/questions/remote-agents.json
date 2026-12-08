@@ -72,26 +72,26 @@
     ]
   },
   "signing-in-and-tokens": {
-    "hash": "5ced80599aab9c41",
+    "hash": "6fe6673351e73227",
     "questions": [
-      "how long does claude stay connected",
-      "why does the connect page show a different address",
-      "agent asks me to sign in again after a month",
-      "token expiry for remote agents",
-      "can claude see sessions executor started",
-      "is the agent name on the consent page trustworthy"
+      "how long does claude stay connected to polaris",
+      "do i have to approve the agent again every time",
+      "agent asks me to log in again after a month",
+      "is the app asking for access really from claude",
+      "why does each agent only see its own sessions",
+      "how often does the agent's access expire"
     ]
   },
   "revoke-an-agent-or-turn-remote-agents-off": {
-    "hash": "499f52ad3c65288a",
+    "hash": "85fb0c317375082b",
     "questions": [
-      "remove claude's access to my host",
-      "revoked agent still working",
-      "how long until revoke takes effect",
-      "disconnect remote agents in the browser",
-      "block cloud agents when the gateway is down",
-      "cut off all cloud agents at once",
-      "what happens to sessions a revoked agent started"
+      "stop claude from reaching my machines",
+      "disconnect an ai agent i connected",
+      "revoked an agent but it still works for a few minutes",
+      "block all outside agents on one computer",
+      "what happens to sessions an agent started after i remove it",
+      "remove agent access from the browser",
+      "kill switch for remote agents if the gateway is down"
     ]
   },
   "when-a-host-is-offline": {

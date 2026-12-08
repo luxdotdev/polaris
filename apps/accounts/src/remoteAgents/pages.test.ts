@@ -29,10 +29,11 @@ describe("the consent page", () => {
     const page = consentBody(view);
 
     expect(page).toContain(
-      "it can't renew its access after that, and loses it when its current token expires. Agent sessions it started keep running."
+      "it can't renew its access after that, and the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running."
     );
     expect(page).not.toContain("stops within");
     expect(page).not.toContain("the agent renews it");
+    expect(page).not.toContain("loses it when");
   });
 
   test.each([
@@ -123,10 +124,28 @@ describe("the gateways a consent names", () => {
     ).toEqual(["a.example.dev", "b.example.dev"]);
   });
 
-  test("fall back to the first configured resource when none is requested", () => {
+  test("are every configured resource's host when none is requested, since the code isn't bound to one", () => {
     expect(
-      gatewaysOf([], ["https://default.example.dev/mcp", "https://second.example.dev/mcp"])
-    ).toEqual(["default.example.dev"]);
+      gatewaysOf(
+        [],
+        [
+          "https://default.example.dev/mcp",
+          "https://second.example.dev/mcp",
+          "https://default.example.dev/other",
+        ]
+      )
+    ).toEqual(["default.example.dev", "second.example.dev"]);
+  });
+
+  test("escape every configured host on the consent page when none is requested", () => {
+    const gateways = gatewaysOf(
+      [],
+      ["https://a&b.example.dev/mcp", "https://second.example.dev/mcp"]
+    );
+
+    expect(consentBody({ ...view, gateways })).toContain(
+      "so <strong>a&#38;b.example.dev</strong> and <strong>second.example.dev</strong> can read them."
+    );
   });
 });
 
@@ -146,7 +165,7 @@ describe("the remote agents page", () => {
     expect(page).toContain("Connected 2026-11-02 · last used never");
     expect(page).toContain('<button name="agent" value="consent-1">Disconnect</button>');
     expect(page).toContain(
-      "A disconnected agent can't renew its access, and loses it when its current access token expires. Agent sessions it started keep running."
+      "A disconnected agent can't renew its access, and the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running."
     );
   });
 
