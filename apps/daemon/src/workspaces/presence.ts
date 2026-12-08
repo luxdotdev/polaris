@@ -5,6 +5,7 @@
 import { DomainEvent, Workspace, type WorkspaceId } from "@polaris/protocol";
 import { stat } from "node:fs/promises";
 import { Effect } from "effect";
+import { isWithin } from "../files/fs.ts";
 import type { EventStore } from "../store/EventStore.ts";
 
 /** Missing when the directory is absent or a path component is not a directory, not on permission errors. */
@@ -74,11 +75,9 @@ export const noteWorkspaceWatchFailure = (store: EventStore["Service"], path: st
   Effect.gen(function* () {
     const model = yield* store.model;
 
-    for (const workspace of model.workspaces.values()) {
-      if (workspace.path === path && !workspace.missing) {
-        yield* refreshWorkspacePresence(store, [workspace]);
+    const containing = [...model.workspaces.values()].filter(
+      (workspace) => !workspace.missing && isWithin(workspace.path, path)
+    );
 
-        return;
-      }
-    }
+    if (containing.length > 0) yield* refreshWorkspacePresence(store, containing);
   });

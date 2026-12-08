@@ -41,15 +41,18 @@ describe("isDirectoryMissing", () => {
 });
 
 test.each([
-  ["a missing ancestor", false],
-  ["an ancestor replaced by a file", true],
+  ["a missing ancestor", false, false],
+  ["an ancestor replaced by a file", true, false],
+  ["a descendant-only watch after a rename", false, true],
 ] as const)(
   "files.watch marks a Workspace with %s missing until it returns",
-  async (_, blocked) => {
-    const parent = join(root, blocked ? "blocked" : "returned");
-    const away = `${parent}-away`;
+  async (_, blocked, descendant) => {
+    const parent = mkdtempSync(join(root, "case-"));
     const path = join(parent, "repo");
-    mkdirSync(path, { recursive: true });
+    const watched = descendant ? join(path, "packages", "app") : path;
+    const gone = descendant ? path : parent;
+    const away = `${gone}-away`;
+    mkdirSync(watched, { recursive: true });
 
     const workspace = new Workspace({
       id: WorkspaceId.make("watched"),
@@ -78,23 +81,29 @@ test.each([
           commandId: null,
           decide: () => Effect.succeed([DomainEvent.cases.WorkspaceRegistered.make({ workspace })]),
         });
-        renameSync(parent, away);
-
-        if (blocked) writeFileSync(parent, "not a directory");
         const client = yield* RpcTest.makeClient(FilesRpcs);
 
-        const error = yield* client["files.watch"]({ root: path }).pipe(
-          Stream.runDrain,
-          Effect.flip
-        );
+        const failure = client["files.watch"]({ root: watched }).pipe(Stream.runDrain, Effect.flip);
+
+        if (descendant) {
+          renameSync(watched, `${watched}-away`);
+          expect(yield* failure).toMatchObject({ code: "ENOENT" });
+          expect((yield* store.model).workspaces.get(workspace.id)?.missing).toBe(false);
+          renameSync(`${watched}-away`, watched);
+        }
+
+        renameSync(gone, away);
+
+        if (blocked) writeFileSync(gone, "not a directory");
+        const error = yield* failure;
 
         expect(error).toMatchObject({
           code: blocked && process.platform !== "win32" ? "ENOTDIR" : "ENOENT",
         });
         expect((yield* store.model).workspaces.get(workspace.id)?.missing).toBe(true);
 
-        if (blocked) rmSync(parent);
-        renameSync(away, parent);
+        if (blocked) rmSync(gone);
+        renameSync(away, gone);
         yield* refreshWorkspacePresence(store, (yield* store.model).workspaces.values());
         expect((yield* store.model).workspaces.get(workspace.id)?.missing).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(handlers))
