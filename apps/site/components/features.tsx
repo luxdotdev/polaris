@@ -41,11 +41,11 @@ const features: readonly Feature[] = [
     kicker: "Review",
     icon: "star",
     title: "Read the risky lines first.",
-    body: "A reviewer reads every change and ranks what it finds. Mark a finding as fine and the reviewer remembers it for this change, this repository or every repository.",
+    body: "A reviewer reads every change and ranks what it finds. Critical findings are never hidden.",
     facts: [
       "A risk summary for every turn and pull request",
       "Review in its own checkout, not your working tree",
-      "Critical findings are never hidden",
+      "Mark a finding as fine for one change, one repository or every repository",
     ],
     shot: {
       alt: "A review with ranked findings beside the diff they point at.",
@@ -60,14 +60,14 @@ const features: readonly Feature[] = [
     kicker: "Constellation",
     icon: "constellation",
     title: "Hand a large change to a lead agent.",
-    body: "The lead splits the work into tasks and starts an agent on each. The plan shows as a graph, and you can steer any agent in it.",
+    body: "The lead splits the work into tasks, starts an agent on each and holds every merge for review. You can steer any agent in the graph.",
     facts: [
-      "Claude Code, Codex and others in the same plan",
+      "Claude Code, Codex and others in one constellation",
       "Every task on its own worktree",
-      "Nothing merges without a review",
+      "A gate waits until the tasks before it are accepted",
     ],
     shot: {
-      alt: "A constellation: one plan split into tasks, each with its own agent, shown as a graph.",
+      alt: "A constellation: one large change split into tasks, each with its own agent, shown as a graph.",
       dark: constellation,
       desktop: { w: 197.01, x: -97.39, y: -14.84 },
       mobile: { w: 272.43, x: -134.59, y: -19.67 },
@@ -90,8 +90,8 @@ export function Features() {
             Step in only when an agent needs you.
           </h2>
           <p className={`${lead} lg:w-[480px]`}>
-            Agents can work for hours, several at once. Polaris tells you which one is waiting on
-            you and which of its changes to read first.
+            Agents can work for hours, several at once. Polaris tells you which one needs you and
+            which of its changes to read first.
           </p>
         </div>
       </div>

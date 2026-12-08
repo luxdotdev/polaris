@@ -6,9 +6,9 @@ lux.dev LLC makes and maintains Polaris. The source code for the Desktop App, th
 
 ## What Polaris is
 
-Polaris is free and open source, and it works without an account. You need an account only to share agent sessions with teammates.
+Polaris is free and open source, and it works without an account. You need a Polaris account only to share agent sessions with teammates or to turn on [remote agents](/docs/remote-agents).
 
-A daemon on each host runs the agent sessions and keeps them running when the app is closed. Your code, prompts and agent output stay on your hosts.
+A daemon on each host runs the agent sessions and keeps them running when the app is closed. By default, your code, prompts and agent output stay on your hosts. If you turn on remote agents, the Polaris Gateway reads their prompts and replies in transit; see [Remote agents](/docs/remote-agents).
 
 Polaris drives third-party harnesses; it is neither a harness nor a model. Each harness signs in to its own provider, and Polaris never holds those credentials.
 
