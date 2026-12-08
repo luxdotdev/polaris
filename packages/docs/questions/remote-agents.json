@@ -72,26 +72,29 @@
     ]
   },
   "signing-in-and-tokens": {
-    "hash": "6fe6673351e73227",
+    "hash": "47c8af3cfd6202c7",
     "questions": [
-      "how long does claude stay connected to polaris",
-      "do i have to approve the agent again every time",
-      "agent asks me to log in again after a month",
-      "is the app asking for access really from claude",
-      "why does each agent only see its own sessions",
-      "how often does the agent's access expire"
+      "how do i connect claude to polaris from the cloud",
+      "consent page shows a weird app name is it safe",
+      "how long does a cloud agent stay logged in",
+      "why does my cloud agent keep asking me to log in again",
+      "agent had to sign in again after a month",
+      "can claude see sessions executor started",
+      "does a connected agent get a refresh token",
+      "why can't my agent send messages to my other sessions"
     ]
   },
   "revoke-an-agent-or-turn-remote-agents-off": {
-    "hash": "85fb0c317375082b",
+    "hash": "d7e2da5a4a14d630",
     "questions": [
-      "stop claude from reaching my machines",
-      "disconnect an ai agent i connected",
-      "revoked an agent but it still works for a few minutes",
-      "block all outside agents on one computer",
-      "what happens to sessions an agent started after i remove it",
-      "remove agent access from the browser",
-      "kill switch for remote agents if the gateway is down"
+      "how do i stop claude from accessing my machine",
+      "remove a connected cloud agent",
+      "disconnect an agent from the browser without the desktop app",
+      "agent still works right after i revoked it",
+      "what happens to sessions the agent started after i cut it off",
+      "block all cloud agents on one computer",
+      "says revoked can't renew its access what does that mean",
+      "can't revoke agent button not working wrong account"
     ]
   },
   "when-a-host-is-offline": {
