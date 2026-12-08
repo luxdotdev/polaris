@@ -15,7 +15,10 @@ import { ServiceError } from "../../services.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { decideSession } from "../../engine/session.ts";
 import { withSessionInput, withSessionBoundary } from "../../engine/sessionBoundary.ts";
-import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
+import {
+  withWorkerAdmission,
+  withWorkerStartupAdmission,
+} from "../../resources/workerAdmission.ts";
 import { workerBrief } from "../../harness/constellation/index.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -186,10 +189,11 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
       return;
     }
 
-    const result = yield* withWorkerAdmission(
+    const result = yield* withWorkerStartupAdmission(
       store,
       attempt.sessionId,
-      launch(graph, attempt, task, guard, quota, setupAtBoundary)
+      launch(graph, attempt, task, guard, quota, setupAtBoundary),
+      (result) => result === "quota"
     );
 
     if (result !== "quota") return;

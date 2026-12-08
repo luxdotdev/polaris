@@ -1,0 +1,166 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { AgentSession, CommandId, DomainEvent, SessionId, TurnId } from "@polaris/protocol";
+import { Context, Effect, Exit, Latch, Layer, Result, Scope, Stream, Struct } from "effect";
+import { TestClock } from "effect/testing";
+import { CID, draft, planned } from "../../engine/constellation.testing.ts";
+import { HostResources } from "../../resources/index.ts";
+import { PlanLimitSink } from "../../services.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { UsageIndexLive } from "../../usage/UsageIndex.ts";
+import { readQuota, UsageIndex } from "../../usage/service.ts";
+import { UsageSessions } from "../../usage/sessions.ts";
+import { fixtureHost } from "../../usage/testing.ts";
+import { startAttempt } from "../composition/workers.ts";
+import { ConstellationSessionEffects } from "../delivery/inputs.ts";
+import { session, wait, world } from "../delivery/testing.ts";
+import { ConstellationRuntime } from "../runtime.ts";
+import { workingAttemptsLayer } from "../working.ts";
+import { checkPairQuotas } from "./quota.ts";
+import { NOW, paired, reachedUltraWeekly, ultraWeekly } from "./quota.testing.ts";
+
+test("a New worker yields its Host slot when a weekly limit arrives before the first Turn commits", async () => {
+  const host = fixtureHost();
+
+  try {
+    const record = planned([paired]);
+    const task = record.graph.tasks.find(({ id }) => id === "S1-1")!;
+    const attempt = draft(task.id);
+    const id = attempt.sessionId;
+    const command = CommandId.make(`${attempt.id}:start`);
+
+    const clean = AgentSession.make(
+      Struct.assign(session(id, "claude"), { state: "dormant" as const, model: "sonnet" })
+    );
+
+    let acquisitions = 0;
+    let weeklyReads = 0;
+    let injected = false;
+    const seenAfterCommit = Latch.makeUnsafe(false);
+    const w = world(join(host.root, "events.sqlite"));
+
+    const usage = UsageIndexLive({ dbPath: join(host.root, "usage.sqlite"), env: host.env }).pipe(
+      Layer.provide(
+        Layer.succeed(UsageSessions)({
+          current: Effect.succeed([]),
+          history: Effect.succeed([]),
+          activity: Stream.empty,
+        })
+      )
+    );
+
+    await w.run(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const store = yield* EventStore;
+        const runtime = yield* ConstellationRuntime;
+        const effects = yield* ConstellationSessionEffects;
+        const index = yield* UsageIndex;
+        const sink = yield* PlanLimitSink;
+
+        const resourceContext = yield* Layer.build(
+          HostResources.layer.pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+        );
+
+        const resources = Context.get(resourceContext, HostResources);
+        yield* resources.setWorkerCap(CommandId.make("one-worker"), 1);
+        yield* sink.report(ultraWeekly);
+        expect(Result.isSuccess(yield* Effect.result(checkPairQuotas(record, [{ task }])))).toBe(
+          true
+        );
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionCreated.make({ session: clean }),
+              DomainEvent.cases.ConstellationStarted.make({
+                constellationId: CID,
+                revision: record.graph.revision,
+                constellation: record.graph,
+              }),
+              DomainEvent.cases.AttemptStarted.make({
+                constellationId: CID,
+                revision: record.graph.revision + 1,
+                attempt,
+              }),
+            ]),
+        });
+        const graph = (yield* store.model).constellations.get(CID)!.graph;
+
+        const measuredIndex = UsageIndex.of({
+          ...index,
+          cachedQuota: readQuota(index).pipe(
+            Effect.tap(({ limits }) =>
+              Effect.sync(() => {
+                if (
+                  limits.some((row) => row.kind === "weekly" && row.status === "reached") &&
+                  ++weeklyReads === 2
+                )
+                  seenAfterCommit.openUnsafe();
+              })
+            )
+          ),
+        });
+
+        const startupContext =
+          yield* Effect.context<Effect.Services<ReturnType<typeof startAttempt>>>();
+
+        const start = startAttempt(graph, attempt).pipe(
+          Effect.provideService(UsageIndex, measuredIndex),
+          Effect.provideService(ConstellationSessionEffects, {
+            ...effects,
+            retire: () =>
+              Effect.suspend(() => {
+                if (injected) return Effect.void;
+                injected = true;
+
+                return sink.report(reachedUltraWeekly);
+              }),
+          }),
+          Effect.provide(startupContext),
+          Effect.orDie
+        );
+
+        const bundle = yield* Layer.build(
+          workingAttemptsLayer({
+            runtime,
+            acquireWorker: (sid) =>
+              resources.acquireWorker(sid).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    acquisitions++;
+                  })
+                ),
+                Effect.orDie
+              ),
+            startWorker: () => start,
+            resumeWorker: () => start,
+            failed: () => Effect.die("startup failed instead of waiting"),
+          }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+        );
+
+        yield* Context.get(bundle, ConstellationRuntime).resumeWorking();
+        yield* seenAfterCommit.await;
+        expect(yield* store.hasCommandReceipt(command)).toBe(false);
+        expect(w.turns).toHaveLength(0);
+        expect((yield* store.model).sessions.get(id)!.session.state).toBe("dormant");
+        expect(acquisitions).toBe(1);
+        expect((yield* store.model).hostResources?.leases.size).toBe(0);
+
+        const sibling = yield* Scope.fork(yield* Effect.scope);
+        yield* resources.acquireWorker(SessionId.make("sibling")).pipe(Scope.provide(sibling));
+        yield* sink.report(ultraWeekly);
+        yield* wait(() => Effect.map(store.model, (m) => m.hostResources?.waiting.size === 1));
+        expect(yield* store.hasCommandReceipt(command)).toBe(false);
+        expect(w.turns).toHaveLength(0);
+        yield* Scope.close(sibling, Exit.void);
+        yield* wait(() => Effect.succeed(w.turns.length === 1));
+        expect(acquisitions).toBe(2);
+        expect(yield* store.hasCommandReceipt(command)).toBe(true);
+        expect(w.turns.map(({ id }) => id)).toEqual([TurnId.make(command)]);
+      }).pipe(Effect.provide(usage))
+    );
+  } finally {
+    host.cleanup();
+  }
+});
