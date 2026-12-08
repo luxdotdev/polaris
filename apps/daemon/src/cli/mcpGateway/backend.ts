@@ -80,10 +80,15 @@ interface Listing {
   readonly revision: number;
 }
 
+interface PendingListing {
+  readonly revision: number;
+  readonly result: Promise<ReadonlyArray<ToolInfo>>;
+}
+
 interface ToolCache {
   revision: number;
   listing: Listing | null;
-  pending: Promise<ReadonlyArray<ToolInfo>> | null;
+  pending: PendingListing | null;
 }
 
 interface Ready {
@@ -93,7 +98,8 @@ interface Ready {
 
 const refresh = ({ conn, cache }: Ready, signal: AbortSignal) => {
   const revision = cache.revision;
-  cache.pending ??= listTools(conn, signal)
+
+  const result = listTools(conn, signal)
     .then((tools) => {
       cache.listing = { tools, revision };
 
@@ -103,7 +109,9 @@ const refresh = ({ conn, cache }: Ready, signal: AbortSignal) => {
       cache.pending = null;
     });
 
-  return cache.pending;
+  cache.pending = { revision, result };
+
+  return result;
 };
 
 export const lazyBackend = (
@@ -178,19 +186,26 @@ export const lazyBackend = (
   const tools: Backend["tools"] = async (matches) => {
     const previous = live?.cache.listing;
     const state = await get();
-    const { listing, revision, pending } = state.cache;
-
-    if (pending !== null) return pending;
+    const { cache } = state;
+    const { listing, revision, pending } = cache;
 
     // A list fetched during this lookup already counts as its refresh.
     if (
-      listing === null ||
-      listing.revision !== revision ||
-      (listing === previous && !listing.tools.some(matches))
+      listing !== null &&
+      listing.revision === revision &&
+      (listing !== previous || listing.tools.some(matches))
     )
-      return refresh(state, AbortSignal.timeout(options.startTimeoutMs));
+      return listing.tools;
 
-    return listing.tools;
+    if (pending !== null && pending.revision < revision) {
+      // Neither a result nor an error from the older listing answers this lookup.
+      await pending.result.catch(() => {});
+      const updated = cache.listing;
+
+      if (updated !== null && updated.revision >= revision) return updated.tools;
+    }
+
+    return cache.pending?.result ?? refresh(state, AbortSignal.timeout(options.startTimeoutMs));
   };
 
   return {
