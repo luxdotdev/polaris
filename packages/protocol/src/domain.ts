@@ -500,6 +500,8 @@ export const TurnItem = Schema.TaggedUnion({
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),
+    /** Whether the process ended, when the Harness distinguishes that from its tool call ending. */
+    processFinished: Schema.optionalKey(Schema.Boolean),
     /** Set when it moved to the background: the background task it keeps running as. */
     backgroundTaskId: optionalNullable(Schema.String),
     /** `user`: the user's shell command, which the Daemon ran (`RunShellCommand`); null for the Harness's. */

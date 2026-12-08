@@ -58,10 +58,11 @@ export interface ConstellationCommands {
   readonly defaults?: Effect.Effect<ConstellationSettings>;
   /** What a worker's `claim` may leave out; left out, the worker must give it. */
   readonly claimDraft?: {
-    /** The newest finished command item in the caller's own session that `match` names. */
+    /** The newest finished command item in the caller's own session and Attempt worktree. */
     readonly receipt: (
       binding: SessionBinding,
-      match: ReceiptMatch
+      match: ReceiptMatch,
+      attempt: import("@polaris/protocol").Attempt
     ) => Effect.Effect<ToolCallReference, ConstellationRejected>;
     /** The commits on `head` that `base` lacks, oldest first, in the worker's worktree. */
     readonly commits: (

@@ -13,6 +13,7 @@ import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finalOpen, refuseFinalWaiting } from "./final.ts";
+import { foreignReceipt, receiptBelongsTo } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
 import { enclosingLoop, loopOf } from "./loop/model.ts";
@@ -679,6 +680,13 @@ export const claimDisposes = (claim: Claim) =>
 
 export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, attempt: Attempt) => {
   validateClaimHead(d, command, attempt);
+
+  if (
+    command.claim.receipts.some(
+      (r) => CheckReceipt.guards.Verified(r) && !receiptBelongsTo(r.item, attempt)
+    )
+  )
+    d.findings.push(foreignReceipt());
 
   if (attempt.state !== "working" && attempt.state !== "review")
     d.reject(

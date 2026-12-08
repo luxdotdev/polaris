@@ -1,4 +1,5 @@
 import {
+  type Attempt,
   type Capability,
   type CommandId,
   ConstellationCommand,
@@ -161,7 +162,7 @@ const references = (command: ConstellationCommand): ReadonlyArray<CheckReceipt> 
   if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept"))
     return command.action.receipts;
 
-  return Predicate.isTagged(command, "WorkerClaim") ? command.claim.receipts : [];
+  return [];
 };
 
 const occupied = (model: ReadModel, id: ConstellationId) =>
@@ -780,9 +781,11 @@ const make = Effect.gen(function* () {
      */
     /** What a worker's claim may leave out: a receipt's item in its own session, its commits. */
     claimDraft: {
-      receipt: (binding: ConstellationBinding, match: ReceiptMatch) =>
-        binding.kind === "session"
-          ? receiptItem(store, hostId, binding.sessionId, match)
+      receipt: (binding: ConstellationBinding, match: ReceiptMatch, attempt: Attempt) =>
+        binding.kind === "session" &&
+        binding.sessionId === attempt.sessionId &&
+        hostId === attempt.hostId
+          ? receiptItem(store, hostId, binding.sessionId, match, attempt.worktree)
           : Effect.fail(
               refusal(undefined, [
                 finding("E-AUTHORITY", "Only a worker's session claims", "Claim as the worker."),

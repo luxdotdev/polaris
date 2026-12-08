@@ -7,6 +7,7 @@ import { ConstellationWorktrees, gitOperation, transferError } from "../worktree
 import { startIntegration, verifiedLeadPath } from "../leadCheckout.ts";
 import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
+import { workerClaimChecks } from "../claimDraft.ts";
 import { finding, refusal } from "../decision.ts";
 import { RelayFacts } from "./outbox.ts";
 import { TransferStorage, decodeReceipt } from "./storage.ts";
@@ -74,9 +75,10 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
         ]);
 
       if (Predicate.isTagged(command, "WorkerClaim")) {
-        if (attempt.hostId === hostId)
+        if (attempt.hostId === hostId) {
+          yield* workerClaimChecks(store, attempt, command.claim.receipts);
           probe = yield* worktrees.probeClaim(attempt).pipe(Effect.mapError(mapError));
-        else if (
+        } else if (
           relay !== null &&
           relay.entry.id === commandId &&
           relay.entry.attemptId === attempt.id &&

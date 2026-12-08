@@ -93,6 +93,113 @@ test("a repeated unannounced fx permission request still requires user approval 
   }
 });
 
+test("a supervised fx Worker asks Polaris before an inherited profile MCP call", async () => {
+  const toolCall = {
+    toolCallId: "profile-call",
+    name: "mcp_fixture_lookup",
+    title: "mcp_fixture_lookup",
+    kind: "other",
+  };
+
+  const fake = fakeBinary({
+    oneSessionPerConnection: true,
+    prompts: [
+      {
+        steps: [
+          {
+            update: {
+              sessionUpdate: "tool_call",
+              ...toolCall,
+              status: "pending",
+              _meta: { fx: { toolCall: { mcp: { server: "fixture", tool: "lookup" } } } },
+            },
+          },
+          {
+            permission: {
+              toolCall,
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  try {
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sessionId = SessionId.make("fx-profile-worker");
+
+          const driver = yield* makeAcpDriver({
+            harness: FX,
+            binaryPath: () => fake.binary,
+            bridgeDir: join(fake.dir, "bridge"),
+          });
+
+          const session = yield* driver.open({
+            sessionId,
+            cwd: fake.dir,
+            permissionMode: "supervised",
+            model: null,
+            effort: null,
+            resumeCursor: null,
+            constellation: {
+              sessionId,
+              url: "http://127.0.0.1:9/worker",
+              instructions: "",
+              tools: [],
+              role: "Worker",
+            },
+          });
+
+          yield* session.sendTurn({
+            turnId: TurnId.make("fx-profile-turn"),
+            prompt: "Look up a fixture",
+            attachments: [],
+            model: null,
+            effort: null,
+          });
+
+          return yield* session.events.pipe(
+            Stream.tap((event) =>
+              HarnessEvent.$is("ApprovalRequested")(event)
+                ? session.respond(
+                    event.requestId,
+                    ApprovalDecision.cases.Deny.make({ reason: null })
+                  )
+                : Effect.void
+            ),
+            Stream.takeUntil(HarnessEvent.$is("TurnEnded")),
+            Stream.runCollect
+          );
+        })
+      ).pipe(Effect.timeout("4 seconds"))
+    );
+
+    const received = fake.received();
+    expect(received.find((message) => message.method === "fake/spawn")?.params?.argv).toEqual([
+      "acp",
+      "--permission-mode",
+      "ask",
+    ]);
+    expect(received.find((message) => message.method === "session/new")?.params?._meta).toEqual({
+      fx: { profileMcpServers: true },
+    });
+    expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toMatchObject([
+      { kind: "tool", title: "mcp_fixture_lookup" },
+    ]);
+    expect(received.find((message) => message.id === 1000)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
+  } finally {
+    fake.remove();
+  }
+});
+
 test("fx startup reports the credential setup step on a credential storage refusal", async () => {
   const fake = fakeBinary({
     initializeError: { code: -32600, message: "Saved credential storage is unavailable." },

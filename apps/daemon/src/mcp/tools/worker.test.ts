@@ -5,7 +5,6 @@ import {
   Constellation,
   ConstellationQuestion,
   ConstellationResult,
-  HostId,
   OpenQuestion,
   QuestionDraft,
   SessionId,
@@ -22,7 +21,7 @@ import { constellationTools } from "./index.ts";
 
 /** The worker's own Attempt is B's `b1` in the mixed graph, under workerBinding's id. */
 const OWN = Attempt.make(
-  Struct.assign(draft(B, "b1"), {
+  Struct.assign(draft(B, "b1", workerBinding.sessionId), {
     id: workerBinding.attemptId,
     claim: null,
   })
@@ -82,7 +81,7 @@ const setup = (current: () => Constellation = graph) => {
           receiptsAsked.push(match);
 
           return new ToolCallReference({
-            hostId: HostId.make("host"),
+            hostId: OWN.hostId,
             sessionId: workerBinding.sessionId,
             turnId: TurnId.make("t9"),
             itemId: "cmd-9",
@@ -134,7 +133,7 @@ test("claim needs only head, receipts and summary: branch, commits and the lists
     CheckReceipt.cases.Verified.make({
       label: "tests",
       item: new ToolCallReference({
-        hostId: HostId.make("host"),
+        hostId: OWN.hostId,
         sessionId: workerBinding.sessionId,
         turnId: TurnId.make("t9"),
         itemId: "cmd-9",
@@ -153,7 +152,7 @@ test("claim needs only head, receipts and summary: branch, commits and the lists
   );
 });
 
-test("claim keeps a given branch and commits without reading the Attempt or git", async () => {
+test("claim keeps a given branch and commits without listing commits in git", async () => {
   const { tools, calls, commitsAsked } = setup();
 
   await call(tools, "claim", {
