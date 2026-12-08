@@ -204,7 +204,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           scope,
           resources.acquireWorker(attempt.sessionId),
           mayRelease,
-          () => resetAllowed && !abandoned
+          () => (resetAllowed && !abandoned ? "mirrored" : null)
         );
 
         working.set(attempt.id, {

@@ -16,7 +16,7 @@ import {
   Stream,
 } from "effect";
 import { resumeDue } from "../constellation/liveness/resume.ts";
-import { hasResetAdmission } from "../resources/workerAdmission.ts";
+import { resetAdmissionOf } from "../resources/workerAdmission.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { EngineConfig, EngineRuntime } from "./runtime.ts";
 
@@ -48,7 +48,7 @@ const make = Effect.gen(function* () {
 
   const dueOf = (sessionId: SessionId) =>
     Effect.map(rt.store.model, (model) =>
-      resumeDue(model, sessionId, hasResetAdmission(rt.store, sessionId))
+      resumeDue(model, sessionId, resetAdmissionOf(rt.store, sessionId))
     );
 
   /** The key is the command id too: a repeat (or a restart mid-dispatch) replays the receipt. */

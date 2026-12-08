@@ -1,4 +1,5 @@
 import type { SessionId } from "@polaris/protocol";
+import type { ResetAdmission } from "../../resources/workerAdmission.ts";
 import { lastTurn, type ReadModel } from "../../store/model.ts";
 import { limitHeld } from "./limitHeld.ts";
 
@@ -23,7 +24,7 @@ const currentLocalSeat = (model: ReadModel, sessionId: SessionId, admitted: bool
 };
 
 /** The Continue the folded Session is due, rechecked under the commit lock after admission. */
-export const resumeDue = (model: ReadModel, sessionId: SessionId, admitted: boolean) => {
+export const resumeDue = (model: ReadModel, sessionId: SessionId, admission: ResetAdmission) => {
   const record = model.sessions.get(sessionId);
 
   const at = record?.session.limitResetsAt;
@@ -35,10 +36,11 @@ export const resumeDue = (model: ReadModel, sessionId: SessionId, admitted: bool
 
   if (turn === undefined || turn.status !== "interrupted") return null;
 
-  const remote =
-    session.worker != null && !model.constellations.has(session.worker.constellationId) && admitted;
-
-  if (!session.resumeAtReset && !remote && !currentLocalSeat(model, sessionId, admitted))
+  if (
+    !session.resumeAtReset &&
+    admission !== "mirrored" &&
+    !currentLocalSeat(model, sessionId, admission === "local")
+  )
     return null;
 
   return {

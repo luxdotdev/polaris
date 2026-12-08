@@ -26,6 +26,7 @@ import {
 } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { registerWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { session } from "../delivery/testing.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { decideConstellationJournal } from "../journal.ts";
@@ -120,7 +121,7 @@ const begin = Effect.fnUntraced(function* (id: SessionId) {
   return turn.id;
 });
 
-const scenario = (seat: "lead" | "pair" | "stopped-pair") =>
+const scenario = (seat: "lead" | "pair" | "stopped-pair" | "mirrored-worker") =>
   Effect.scoped(
     Effect.gen(function* () {
       const clock = yield* TestClock.make();
@@ -173,7 +174,16 @@ const scenario = (seat: "lead" | "pair" | "stopped-pair") =>
         const store = yield* EventStore;
         yield* seed(id);
 
-        if (seat !== "lead") {
+        if (seat === "mirrored-worker") {
+          yield* registerWorkerAdmission(
+            store,
+            id,
+            yield* Scope.Scope,
+            acquire(),
+            Effect.succeed(false),
+            () => "mirrored"
+          );
+        } else if (seat !== "lead") {
           yield* assign;
 
           const layer = yield* Layer.build(
@@ -215,7 +225,7 @@ const scenario = (seat: "lead" | "pair" | "stopped-pair") =>
 
         let borrowed: Scope.Closeable | undefined;
 
-        if (seat !== "lead") {
+        if (seat === "pair" || seat === "stopped-pair") {
           // A different worker could use the slot. The pair keeps its Attempt and must rejoin FIFO.
           yield* waitUntil(() => held === 0);
           expect(limited.constellations.get(CID)?.graph.attempts[0]).toMatchObject({
@@ -262,12 +272,12 @@ const scenario = (seat: "lead" | "pair" | "stopped-pair") =>
         yield* waitUntil(() => driver.latest(id)?.turns.length === 2);
         expect(driver.latest(id)!.turns[1]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
 
-        if (seat === "pair") expect(held).toBe(1);
+        if (seat !== "lead") expect(held).toBe(1);
       }).pipe(Effect.provide(built));
     })
   );
 
-test.each(["lead", "pair", "stopped-pair"] as const)(
+test.each(["lead", "pair", "stopped-pair", "mirrored-worker"] as const)(
   "%s follows its usage reset and Host admission",
   (seat) => Effect.runPromise(scenario(seat))
 );

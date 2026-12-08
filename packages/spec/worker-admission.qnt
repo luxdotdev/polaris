@@ -6,6 +6,7 @@ module worker_admission {
     active: bool, replacement: bool, userPending: bool, userTurns: int,
     deferred: bool, inputGate: bool, steerAnswered: bool, acks: int, startup: bool, briefStarted: bool,
     failed: bool, refusals: int, abandoned: bool,
+    limited: bool, resetPending: bool, resumedFromLimit: bool,
   }
   var slots: Admission
   action init = slots' = {
@@ -15,6 +16,7 @@ module worker_admission {
     active: true, replacement: false, userPending: false, userTurns: 0,
     deferred: false, inputGate: false, steerAnswered: false, acks: 0, startup: false, briefStarted: false,
     failed: false, refusals: 0, abandoned: false,
+    limited: false, resetPending: false, resumedFromLimit: false,
   }
   action block = all {
     slots.active, not(slots.blocked) and slots.unblocks == 0,
@@ -45,6 +47,28 @@ module worker_admission {
     slots.active, slots.blocked, not(slots.foreground), not(slots.background), not(slots.reporting),
     not(slots.pending),
     slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
+  }
+  // The Session machine's usage stop interrupts the Turn, without ending the assignment.
+  action limit = all {
+    slots.active, slots.foreground,
+    slots' = { ...slots, foreground: false, reporting: false, limited: true },
+  }
+  action releaseLimited = all {
+    slots.active, slots.limited, not(slots.foreground), not(slots.background), not(slots.reporting),
+    not(slots.pending),
+    slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
+  }
+  // The reset time is an input from the clock, not a graph transition.
+  action resetDue = all {
+    slots.active, slots.registered, slots.limited, not(slots.blocked), not(slots.pending),
+    slots' = { ...slots, pending: true, resetPending: true,
+      queue: if (slots.holders.contains(0)) slots.queue else slots.queue.append(0) },
+  }
+  action applyReset = all {
+    slots.active, slots.registered, slots.limited, slots.resetPending, not(slots.blocked),
+    slots.inputGate, slots.holders.contains(0),
+    slots' = { ...slots, limited: false, foreground: true, resetPending: false, pending: false,
+      inputGate: false, resumedFromLimit: true },
   }
   action startupAbandoned = all {
     slots.active, slots.registered, slots.startup, not(slots.foreground), not(slots.failed),
@@ -86,13 +110,13 @@ module worker_admission {
     slots' = { ...slots, startup: true },
   }
   action startBrief = all {
-    slots.active, slots.registered, slots.startup, slots.holders.contains(0), not(slots.foreground),
+    slots.active, slots.registered, slots.startup, slots.holders.contains(0), not(slots.foreground), not(slots.limited),
     slots' = { ...slots, foreground: true, startup: false, briefStarted: true },
   }
   action applyUser = all {
     slots.active, slots.registered, slots.pending, slots.userPending,
     slots.inputGate, slots.holders.contains(0), not(slots.foreground), not(slots.startup),
-    slots' = { ...slots, foreground: true, pending: false, userPending: false,
+    slots' = { ...slots, foreground: true, limited: false, pending: false, userPending: false,
       userTurns: slots.userTurns + 1, inputGate: false, deferred: false },
   }
   action register = all {
@@ -102,7 +126,7 @@ module worker_admission {
   action startupFailed = all {
     slots.active, slots.registered, not(slots.failed),
     slots' = { ...slots, failed: true, registered: false, foreground: false,
-      background: false, reporting: false, pending: false, userPending: false,
+      background: false, reporting: false, pending: false, userPending: false, resetPending: false,
       inputGate: false, holders: slots.holders.exclude(Set(0)), queue: slots.queue.select(id => id != 0) },
   }
   action refuseFailedInput = all {
@@ -111,7 +135,7 @@ module worker_admission {
   action stop = all {
     slots.active,
     slots' = { ...slots, active: false, failed: false, registered: false, startup: false, foreground: false, background: false,
-      reporting: false, bindings: false, pending: false, userPending: false,
+      reporting: false, bindings: false, pending: false, userPending: false, resetPending: false,
       deferred: false, inputGate: false, holders: slots.holders.exclude(Set(0)),
       queue: slots.queue.select(id => id != 0) },
   }
@@ -119,26 +143,26 @@ module worker_admission {
     slots.active,
     slots' = { ...slots, active: false, failed: false, registered: false, startup: false, foreground: false, background: false,
       reporting: false, bindings: false, replacement: true, pending: false,
-      userPending: false, deferred: false, inputGate: false,
+      userPending: false, deferred: false, inputGate: false, resetPending: false,
       holders: slots.holders.exclude(Set(0)), queue: slots.queue.select(id => id != 0) },
   }
   action assignmentEnded = stop
   action ordinaryUserInput = all {
     not(slots.active), not(slots.failed), not(slots.foreground),
-    slots' = { ...slots, foreground: true, userTurns: slots.userTurns + 1 },
+    slots' = { ...slots, foreground: true, limited: false, userTurns: slots.userTurns + 1 },
   }
   action claimB = slots' = { ...slots, holders: slots.holders.exclude(Set(1)) }
   // Admission precedes the existing atomic unblock/Turn commit, which doubles as a remote receipt.
   action apply = all {
     slots.active, slots.registered, slots.inputGate, slots.pending, not(slots.userPending),
-    slots.blocked, slots.holders.contains(0), not(slots.foreground), not(slots.receipt),
+    slots.blocked, slots.holders.contains(0), not(slots.foreground), not(slots.receipt), not(slots.resetPending), not(slots.limited),
     slots' = { ...slots, blocked: false, foreground: true, pending: false,
       receipt: true, unblocks: slots.unblocks + 1, inputGate: false, acks: slots.acks + 1 },
   }
   action retry = slots' = { ...slots, acks: if (slots.receipt) slots.acks + 1 else slots.acks }
   // A Daemon restart stops native work and rebuilds blocked bindings without restoring an idle lease.
   action restart = all {
-    slots.active, slots.blocked, not(slots.receipt),
+    slots.active, slots.blocked or slots.limited, not(slots.receipt),
     slots' = { ...slots, foreground: false, background: false, reporting: false,
       registered: false, inputGate: false, holders: Set(), queue: if (slots.pending) [0] else [] },
   }
@@ -148,6 +172,7 @@ module worker_admission {
     retry, restart, register, userInput, acceptedDeferredUser, takeInputGate,
     steer, applyUser, stop, sendBack, pendingBrief, startBrief, startupFailed, refuseFailedInput,
     startupAbandoned, releaseAbandoned, assignmentEnded, ordinaryUserInput,
+    limit, releaseLimited, resetDue, applyReset,
   }
   val safety = all {
     slots.holders.size() <= 1,
@@ -159,6 +184,8 @@ module worker_admission {
     slots.queue.length() == slots.queue.foldl(Set(), (ids, id) => ids.union(Set(id))).size(),
     (slots.active and slots.receipt and slots.foreground) implies slots.holders.contains(0),
     slots.reporting implies slots.holders.contains(0),
+    slots.resetPending implies (slots.limited and slots.pending and not(slots.userPending)),
+    (slots.resumedFromLimit and slots.active and slots.foreground) implies slots.holders.contains(0),
     slots.failed implies (not(slots.registered) and not(slots.foreground) and not(slots.holders.contains(0))),
   }
   val witnessBlockedRelease = slots.blocked and slots.bStarted
@@ -167,6 +194,14 @@ module worker_admission {
 
 module worker_admission_test {
   import worker_admission.*
+  run limitReleasesAndResetReacquiresTest = init.then(limit).then(releaseLimited)
+    .then(grant).expect(slots.limited and slots.registered and slots.holders == Set(1) and safety)
+    .then(resetDue).expect(slots.queue == [0] and not(slots.foreground) and safety)
+    .then(claimB).then(grant).then(takeInputGate).then(applyReset)
+    .expect(slots.resumedFromLimit and slots.foreground and not(slots.limited) and slots.holders == Set(0) and safety)
+  run stopWhileResetIsQueuedTest = init.then(limit).then(releaseLimited).then(grant).then(resetDue)
+    .then(stop).then(claimB)
+    .expect(not(slots.pending) and slots.queue == [] and not(slots.resumedFromLimit) and safety)
   run failedAssignmentEndsRestoresSessionTest = init.then(startupFailed).then(refuseFailedInput)
     .then(assignmentEnded).then(grant).then(ordinaryUserInput)
     .expect(not(slots.active) and not(slots.failed) and slots.foreground and slots.userTurns == 1 and slots.holders == Set(1) and safety)

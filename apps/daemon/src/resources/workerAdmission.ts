@@ -5,15 +5,17 @@ import type { SessionRecord } from "../store/model.ts";
 
 type Store = EventStore["Service"];
 
+export type ResetAdmission = "local" | "mirrored" | null;
+
 interface Admission {
-  readonly canResumeAtReset: () => boolean;
+  readonly resetAdmission: () => ResetAdmission;
   readonly pin: Effect.Effect<void>;
   readonly enter: Effect.Effect<boolean>;
   readonly leave: Effect.Effect<void>;
 }
 
 const closedAdmission: Admission = {
-  canResumeAtReset: () => false,
+  resetAdmission: () => null,
   pin: Effect.void,
   enter: Effect.succeed(false),
   leave: Effect.void,
@@ -136,7 +138,7 @@ export const registerWorkerAdmission = <E>(
   parent: Scope.Scope,
   acquire: Effect.Effect<void, E, Scope.Scope>,
   mayRelease: Effect.Effect<boolean>,
-  canResumeAtReset: () => boolean = () => true
+  resetAdmission: () => ResetAdmission = () => "local"
 ) =>
   Effect.gen(function* () {
     const gate = yield* Semaphore.make(1);
@@ -202,7 +204,7 @@ export const registerWorkerAdmission = <E>(
     });
 
     const admission: Admission = {
-      canResumeAtReset,
+      resetAdmission,
       pin: Effect.sync(() => {
         pins++;
       }),
@@ -293,8 +295,8 @@ export const registerWorkerAdmission = <E>(
 export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.has(sessionId) === true;
 
-export const hasResetAdmission = (store: Store, sessionId: SessionId) =>
-  admissions.get(store)?.get(sessionId)?.canResumeAtReset() === true;
+export const resetAdmissionOf = (store: Store, sessionId: SessionId) =>
+  admissions.get(store)?.get(sessionId)?.resetAdmission() ?? null;
 
 /** Pin admission through the atomic delivery commit and its execution side effect. */
 export const withWorkerAdmission = <A, E, R>(

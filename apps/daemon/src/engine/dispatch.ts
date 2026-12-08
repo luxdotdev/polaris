@@ -36,7 +36,7 @@ import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
-import { hasResetAdmission, withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
@@ -319,8 +319,8 @@ const make = Effect.gen(function* () {
           if (
             input.resetResumeKey !== undefined &&
             Predicate.isTagged(command, "Continue") &&
-            resumeDue(model, command.sessionId, hasResetAdmission(store, command.sessionId))
-              ?.key !== input.resetResumeKey
+            resumeDue(model, command.sessionId, resetAdmissionOf(store, command.sessionId))?.key !==
+              input.resetResumeKey
           )
             return Effect.succeed([]);
 
