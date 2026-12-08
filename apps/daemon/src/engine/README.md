@@ -107,8 +107,8 @@ stateDiagram-v2
   in_terminal --> in_terminal: daemon.recover upgrade (withdraw Daemon-owned approvals)
   in_terminal --> starting: terminal.return
   live --> failed: harness.turnEnded (failed), harness.exited (error), session.fail
-  live --> limited: harness.turnEnded (failed at a usage limit; the Turn ends Interrupted)
-  limited --> starting: turn.send, turn.deliver, turn.continue (the user's, or Resume at reset's)
+  live --> limited: harness.turnEnded (usage limit; Turn Interrupted, quiescent worker slot freed)
+  limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot)
   limited --> working: harness.turnStarted (the live Harness ran again: the limit lifted)
   limited --> in_terminal: terminal.open
   limited --> archived: session.archive

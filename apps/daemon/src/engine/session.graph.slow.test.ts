@@ -444,6 +444,17 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     return refused;
   });
 
+test("a usage hold keeps its reset across restart and Continue clears it", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "limitTurn" },
+      { type: "restart" },
+      { type: "continue" },
+    ])
+  );
+});
+
 const suites: ReadonlyArray<ModelOptions> = [
   { harness: "claude", liveCoAttach: false, switchModel: true },
   { harness: "codex", liveCoAttach: true, switchModel: true },

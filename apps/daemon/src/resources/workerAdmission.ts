@@ -6,12 +6,14 @@ import type { SessionRecord } from "../store/model.ts";
 type Store = EventStore["Service"];
 
 interface Admission {
+  readonly canResumeAtReset: () => boolean;
   readonly pin: Effect.Effect<void>;
   readonly enter: Effect.Effect<boolean>;
   readonly leave: Effect.Effect<void>;
 }
 
 const closedAdmission: Admission = {
+  canResumeAtReset: () => false,
   pin: Effect.void,
   enter: Effect.succeed(false),
   leave: Effect.void,
@@ -133,7 +135,8 @@ export const registerWorkerAdmission = <E>(
   sessionId: SessionId,
   parent: Scope.Scope,
   acquire: Effect.Effect<void, E, Scope.Scope>,
-  mayRelease: Effect.Effect<boolean>
+  mayRelease: Effect.Effect<boolean>,
+  canResumeAtReset: () => boolean = () => true
 ) =>
   Effect.gen(function* () {
     const gate = yield* Semaphore.make(1);
@@ -199,6 +202,7 @@ export const registerWorkerAdmission = <E>(
     });
 
     const admission: Admission = {
+      canResumeAtReset,
       pin: Effect.sync(() => {
         pins++;
       }),
@@ -277,7 +281,7 @@ export const registerWorkerAdmission = <E>(
         if (
           Predicate.isTagged(event, "SessionStateChanged") &&
           event.sessionId === sessionId &&
-          ["dormant", "failed", "archived"].includes(event.state)
+          ["dormant", "failed", "archived", "limited"].includes(event.state)
         )
           reportsPending = false;
         yield* suspend;
@@ -288,6 +292,9 @@ export const registerWorkerAdmission = <E>(
 
 export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.has(sessionId) === true;
+
+export const hasResetAdmission = (store: Store, sessionId: SessionId) =>
+  admissions.get(store)?.get(sessionId)?.canResumeAtReset() === true;
 
 /** Pin admission through the atomic delivery commit and its execution side effect. */
 export const withWorkerAdmission = <A, E, R>(

@@ -33,7 +33,8 @@ import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { UsageIndex } from "../usage/service.ts";
-import { isWorker, usageLimitOf } from "./limits.ts";
+import { Availability } from "../harness/availability/Availability.ts";
+import { namesUsageLimit, usageLimitOf } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
 import { finalReply, forkPreamble } from "./fork.ts";
@@ -78,7 +79,10 @@ const make = (
   policy: Option.Option<ApprovalPolicy["Service"]>,
   attachments: ConstellationHarnessService,
   liveness: ConstellationLivenessService,
-  usage: Option.Option<UsageIndex["Service"]>,
+  limitSources: {
+    usage: Option.Option<UsageIndex["Service"]>;
+    availability: Option.Option<Availability["Service"]>;
+  },
   secrets: SecretRequests["Service"],
   shares: Option.Option<ShareBook["Service"]>,
   pairings: Option.Option<PairingBook["Service"]>
@@ -424,20 +428,35 @@ const make = (
       );
     });
 
-  /** A plain session's failed Turn at a usage limit; a worker's stays failed for the Lead. */
+  /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */
   const limitOf = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>
     Effect.gen(function* () {
-      if (event.status !== "failed") return null;
+      if (event.status !== "failed" || (event.limit === undefined && !namesUsageLimit(event.error)))
+        return null;
       const model = yield* store.model;
       const record = model.sessions.get(sessionId);
 
-      if (record === undefined || isWorker(model, sessionId)) return null;
+      if (record === undefined) return null;
+
+      if (event.limit?.resetsAt != null) return event.limit;
+      const { usage, availability } = limitSources;
+
+      const connectedProviders =
+        record.session.harness === "fx" && Option.isSome(availability)
+          ? ((yield* availability.value.get("cache-only")).harnesses.find(
+              (row) => row.harness === "fx"
+            )?.connectedProviders ?? null)
+          : null;
 
       return usageLimitOf({
         error: event.error,
         hint: event.limit,
         harness: record.session.harness,
-        limits: Option.isSome(usage) ? yield* usage.value.planLimits : [],
+        model: record.session.model,
+        connectedProviders,
+        limits: Option.isSome(usage)
+          ? yield* usage.value.cachedPlanLimits ?? usage.value.planLimits
+          : [],
         now: at,
       });
     });
@@ -731,7 +750,10 @@ export class Supervisor extends Context.Service<
         yield* Effect.serviceOption(ApprovalPolicy),
         yield* ConstellationHarness,
         yield* ConstellationLiveness,
-        yield* Effect.serviceOption(UsageIndex),
+        {
+          usage: yield* Effect.serviceOption(UsageIndex),
+          availability: yield* Effect.serviceOption(Availability),
+        },
         yield* SecretRequests,
         yield* Effect.serviceOption(ShareBook),
         yield* Effect.serviceOption(PairingBook)

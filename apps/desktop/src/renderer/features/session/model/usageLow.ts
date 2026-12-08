@@ -3,8 +3,10 @@
  * those covering the session's providers and Model, nearest its limit once 10% or less is left
  * or the Harness says it is near or at it.
  */
-import { type PlanLimit, planLimitKey } from "@polaris/protocol";
+import { type PlanLimit, planLimitKey, scopeCovers } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
+
+export { scopeCovers };
 
 type Limit = Plain<PlanLimit>;
 
@@ -43,70 +45,6 @@ export interface UsageLowInput {
   /** A window whose reset has passed is read as reset (harness/limits/README.md, Gaps). */
   readonly now: number;
 }
-
-/** Words a scope groups Models with, never part of a Model's name. */
-const FILLER = new Set(["model", "models", "the", "all", "family"]);
-
-/** Words a Model id may add to the name its scope uses ("gpt-5.3-codex-spark" is "GPT-5.3 Spark"). */
-const QUALIFIERS = new Set(["codex", "thinking", "think", "fast", "latest", "preview"]);
-
-/** A snapshot date (`20261001`): part of the id, never a version. */
-const SNAPSHOT = /^\d{8}$/;
-
-/** Lowercase words, letters and digits apart ("opus4" is "opus", "4"). */
-const tokens = (name: string) =>
-  name
-    .toLowerCase()
-    .split(/[^a-z0-9]+|(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/)
-    .filter((t) => t !== "" && !FILLER.has(t) && !SNAPSHOT.test(t));
-
-const numeric = (t: string | undefined) => t !== undefined && /^\d+$/.test(t);
-
-/** Where `want` ends inside `have` from `start`, skipping qualifiers between its words; -1 if not. */
-const endOfMatch = (want: ReadonlyArray<string>, have: ReadonlyArray<string>, start: number) => {
-  let k = start;
-
-  for (const w of want) {
-    while (have[k] !== w && k > start && QUALIFIERS.has(have[k] ?? "")) k++;
-
-    if (have[k] !== w) return -1;
-    k++;
-  }
-
-  return k;
-};
-
-/** One alternative inside the Model's words, never stopping inside a version. */
-const covers = (want: ReadonlyArray<string>, have: ReadonlyArray<string>) =>
-  want.length > 0 &&
-  have.some((_, i) => {
-    const end = endOfMatch(want, have, i);
-
-    return end !== -1 && !(numeric(want.at(-1)) && numeric(have[end]));
-  });
-
-/** An alias without a version ("opus") names its family: the scope's version doesn't count. */
-const unversioned = (want: ReadonlyArray<string>, have: ReadonlyArray<string>) =>
-  !have.some(numeric) &&
-  covers(
-    want.filter((t) => !numeric(t)),
-    have
-  );
-
-/**
- * "Opus" covers `claude-opus-5-5`, "Opus 5.5" the `opus` alias, "GPT-5.3 Spark"
- * `gpt-5.3-codex-spark`, "Claude and GPT models" both families; "GPT-5" never covers `gpt-5.5`.
- */
-export const scopeCovers = (scope: string, model: string | null): boolean => {
-  if (model === null) return false;
-  const have = tokens(model);
-
-  return scope.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).some((alternative) => {
-    const want = tokens(alternative);
-
-    return covers(want, have) || unversioned(want, have);
-  });
-};
 
 const leftOf = (limit: Limit) =>
   limit.usedPercent === null ? null : 100 - Math.min(100, Math.max(0, limit.usedPercent));

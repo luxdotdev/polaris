@@ -1,11 +1,22 @@
 /**
- * Resume at reset: a Limited session the user opted in for gets a Continue when its usage
+ * Resume at reset: a Limited Constellation seat or a session the user opted in for gets a Continue when its usage
  * limit resets. One sleeping fiber per such session and nothing otherwise, so an idle
  * Daemon stays idle; the schedule is derived from the log, so a restart re-arms it.
  */
 import { Command, CommandId, DomainEvent, type SessionId } from "@polaris/protocol";
-import { Clock, Context, Duration, Effect, Fiber, Layer, Predicate, Stream } from "effect";
-import { lastTurn, type SessionRecord } from "../store/model.ts";
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Predicate,
+  Semaphore,
+  Stream,
+} from "effect";
+import { resumeDue } from "../constellation/liveness/resume.ts";
+import { hasResetAdmission } from "../resources/workerAdmission.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { EngineConfig, EngineRuntime } from "./runtime.ts";
 
@@ -17,28 +28,8 @@ const DEFAULT_GRACE = Duration.seconds(30);
 
 interface Timer {
   readonly key: string;
-  readonly fiber: Fiber.Fiber<void>;
+  fiber?: Fiber.Fiber<void>;
 }
-
-/** The Continue this session is due, as a stable key, or null when none is. */
-export const resumeDue = (record: SessionRecord | undefined) => {
-  const session = record?.session;
-  const turn = record && lastTurn(record);
-
-  if (
-    session === undefined ||
-    turn === undefined ||
-    session.state !== "limited" ||
-    !session.resumeAtReset ||
-    session.limitResetsAt == null
-  )
-    return null;
-
-  return {
-    at: session.limitResetsAt,
-    key: `resume-at-reset:${session.id}:${turn.id}:${session.limitResetsAt}`,
-  };
-};
 
 /** The session whose schedule this event may move, or null. */
 const watched = (event: DomainEvent): SessionId | null =>
@@ -53,42 +44,59 @@ const make = Effect.gen(function* () {
   const config = yield* EngineConfig;
   const grace = Duration.toMillis(config.resumeAtResetGrace ?? DEFAULT_GRACE);
   const timers = new Map<SessionId, Timer>();
+  const gate = yield* Semaphore.make(1);
+
+  const dueOf = (sessionId: SessionId) =>
+    Effect.map(rt.store.model, (model) =>
+      resumeDue(model, sessionId, hasResetAdmission(rt.store, sessionId))
+    );
 
   /** The key is the command id too: a repeat (or a restart mid-dispatch) replays the receipt. */
-  const fire = (sessionId: SessionId, key: string) =>
+  const fire = (sessionId: SessionId, timer: Timer) =>
     Effect.gen(function* () {
+      if (timers.get(sessionId) !== timer) return;
       timers.delete(sessionId);
 
-      if (resumeDue((yield* rt.store.model).sessions.get(sessionId))?.key !== key) return;
+      const { key } = timer;
+
+      if ((yield* dueOf(sessionId))?.key !== key) return;
       yield* dispatch({
         commandId: CommandId.make(key),
         command: Command.cases.Continue.make({ sessionId }),
         deviceLabel: RESUME_DEVICE,
+        resetResumeKey: key,
       });
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("resume at reset failed", cause)));
 
   const sync = (sessionId: SessionId) =>
     Effect.gen(function* () {
-      const due = resumeDue((yield* rt.store.model).sessions.get(sessionId));
+      const due = yield* dueOf(sessionId);
       const timer = timers.get(sessionId);
 
       if (timer?.key === due?.key) return;
 
       if (timer !== undefined) {
         timers.delete(sessionId);
-        yield* Fiber.interrupt(timer.fiber);
+
+        if (timer.fiber !== undefined) yield* Fiber.interrupt(timer.fiber);
       }
 
       if (due === null) return;
       const wait = Math.max(0, Date.parse(due.at) + grace - (yield* Clock.currentTimeMillis));
 
-      const fiber = yield* Effect.sleep(Duration.millis(wait)).pipe(
-        Effect.andThen(fire(sessionId, due.key)),
+      const next: Timer = { key: due.key };
+      timers.set(sessionId, next);
+      next.fiber = yield* Effect.sleep(Duration.millis(wait)).pipe(
+        Effect.andThen(fire(sessionId, next)),
         Effect.forkIn(rt.engineScope)
       );
-
-      timers.set(sessionId, { key: due.key, fiber });
     });
+
+  const refresh = gate.withPermit(
+    Effect.gen(function* () {
+      for (const sessionId of (yield* rt.store.model).sessions.keys()) yield* sync(sessionId);
+    })
+  );
 
   const start = Effect.gen(function* () {
     yield* Effect.forkIn(
@@ -100,14 +108,14 @@ const make = Effect.gen(function* () {
           });
 
           // Subscribed first, so nothing committed between the scan and the feed is missed.
-          for (const sessionId of (yield* rt.store.model).sessions.keys()) yield* sync(sessionId);
+          yield* refresh;
 
           yield* Stream.runForEach(live, (item) => {
             const sessionId = Predicate.isTagged(item, "Event")
               ? watched(item.envelope.event)
               : null;
 
-            return sessionId === null ? Effect.void : sync(sessionId);
+            return sessionId === null ? Effect.void : gate.withPermit(sync(sessionId));
           });
         })
       ).pipe(Effect.forever),
@@ -115,7 +123,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return LimitResume.of({ start });
+  return LimitResume.of({ start, refresh });
 });
 
 export class LimitResume extends Context.Service<
@@ -123,6 +131,7 @@ export class LimitResume extends Context.Service<
   {
     /** Follow the log and keep one timer per Limited session that resumes at its reset. */
     readonly start: Effect.Effect<void>;
+    readonly refresh: Effect.Effect<void>;
   }
 >()("polaris/daemon/engine/LimitResume") {
   static readonly layer = Layer.effect(LimitResume, make);

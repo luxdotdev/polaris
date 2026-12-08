@@ -52,6 +52,8 @@ export const groups = {
       questionCoalescingMs: "Milliseconds to collect questions before notifying the lead.",
       navigator:
         "Experimental: the session that starts a constellation becomes its navigator and watches the lead; read when a constellation starts.",
+      navigatorLead:
+        "Harness, model and effort for a new lead under a navigator; null chooses a different seat when available.",
     },
   },
   attachments: {

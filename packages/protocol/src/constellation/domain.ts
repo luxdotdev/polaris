@@ -565,6 +565,8 @@ export class ConstellationSettings extends Schema.Class<ConstellationSettings>(
   questionCoalescingMs: Schema.optionalKey(Revision),
   /** Experimental: the session that starts the Constellation becomes its Navigator (ADR 0124). */
   navigator: Schema.optionalKey(Schema.Boolean),
+  /** Override the fresh Lead seat when an existing Session becomes the Navigator (ADR 0130). */
+  navigatorLead: Schema.optionalKey(Schema.NullOr(HarnessSelection)),
 }) {}
 
 export const NotificationItem = Schema.TaggedUnion({

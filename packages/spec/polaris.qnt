@@ -1017,7 +1017,7 @@ module polaris {
 
   /**
    * Only a command continues an interrupted Turn (a Client's, or Resume at reset's Continue,
-   * which the user opted into); a live Harness can start a fresh Turn while Idle.
+   * which an active Constellation seat gets by role, or the user opted into); a live Harness can start a fresh Turn while Idle.
    */
   val noAutoContinue: bool =
     log.indices().forall(i => match log[i].kind {

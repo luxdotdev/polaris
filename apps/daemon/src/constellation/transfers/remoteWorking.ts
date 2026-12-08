@@ -1,3 +1,4 @@
+import { limitHeld } from "../liveness/limitHeld.ts";
 import {
   CommandId,
   type DomainEvent,
@@ -97,6 +98,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         AttemptId,
         {
           scope: Scope.Closeable;
+          updateReset: (open: boolean) => void;
           suspend: Effect.Effect<void>;
           observe: (event: DomainEvent) => Effect.Effect<void>;
         }
@@ -156,6 +158,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         const existing = working.get(attempt.id);
 
         if (existing !== undefined) {
+          existing.updateReset(attempt.state === "working");
           yield* existing.suspend;
 
           return;
@@ -181,14 +184,17 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         );
 
         let abandoned = false;
+        let resetAllowed = attempt.state === "working";
 
         const mayRelease = Effect.gen(function* () {
           const current = yield* currentAssignment;
 
+          const session = (yield* store.model).sessions.get(attempt.sessionId);
+
           return (
             current !== undefined &&
-            (abandoned || assignmentAttempt(current).state === "blocked") &&
-            !workerBusy((yield* store.model).sessions.get(attempt.sessionId))
+            (limitHeld(session) || abandoned || assignmentAttempt(current).state === "blocked") &&
+            !workerBusy(session)
           );
         });
 
@@ -197,10 +203,18 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           attempt.sessionId,
           scope,
           resources.acquireWorker(attempt.sessionId),
-          mayRelease
+          mayRelease,
+          () => resetAllowed && !abandoned
         );
 
-        working.set(attempt.id, { scope, suspend: admission.suspend, observe: admission.observe });
+        working.set(attempt.id, {
+          scope,
+          updateReset: (open) => {
+            resetAllowed = open;
+          },
+          suspend: admission.suspend,
+          observe: admission.observe,
+        });
         yield* Effect.gen(function* () {
           if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
           const current = yield* currentAssignment;

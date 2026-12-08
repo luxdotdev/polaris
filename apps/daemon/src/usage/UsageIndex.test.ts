@@ -420,6 +420,19 @@ describe("UsageIndex", () => {
     expect(isPlanLimitChanged(first[0]) && first[0].limit.usedPercent).toBe(33);
   });
 
+  test("dispatch reads persisted Plan Limits before a Usage watch, without starting sources", async () => {
+    const { run } = setup([], {
+      planLimitSeed: Effect.die("cache reads must not seed from a Harness"),
+      refreshLimitSources: Effect.die("cache reads must not refresh sources"),
+    });
+
+    const reading = limit(100);
+    await run(() => Effect.flatMap(PlanLimitSink, (sink) => sink.report(reading)));
+
+    const cached = await run(() => Effect.flatMap(UsageIndex, (usage) => usage.cachedPlanLimits!));
+    expect(cached).toEqual([reading]);
+  });
+
   test("reports merge by account across sources and persist separate accounts", async () => {
     const { run } = setup();
 

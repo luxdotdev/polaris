@@ -21,6 +21,7 @@ import { workerMode } from "../permissionCeiling.ts";
 import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
+import { checkPairQuotas } from "../liveness/quota.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { leadRef, verifiedLeadPath } from "../leadCheckout.ts";
@@ -274,6 +275,15 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
   const wanted = requests(command, record);
 
   if (wanted.length === 0) return attempts;
+  yield* checkPairQuotas(
+    record,
+    wanted.map(({ taskId, worker }) => ({
+      task: graph.tasks.find((t) => t.id === taskId),
+      existing: Predicate.isTagged(worker, "Existing")
+        ? model.sessions.get(worker.sessionId)?.session
+        : undefined,
+    }))
+  );
   const leadPath = yield* verifiedCheckout(record, sessionCwd);
 
   for (const request of wanted) {

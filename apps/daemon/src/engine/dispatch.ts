@@ -36,7 +36,8 @@ import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
-import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { hasResetAdmission, withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
 export interface DispatchInput {
@@ -44,6 +45,8 @@ export interface DispatchInput {
   readonly command: Command;
   /** Label of the sending Client device, from its `hello`. */
   readonly deviceLabel: string;
+  /** The reset timer's folded Turn/window identity, checked after any slot wait. */
+  readonly resetResumeKey?: string;
   /** Who sent it (ENG-398); a token-less Client when left out. */
   readonly actor?: Actor;
   readonly extensionGrant?: Grant | null;
@@ -312,6 +315,14 @@ const make = Effect.gen(function* () {
         commandId,
         decide: (model) => {
           before = model;
+
+          if (
+            input.resetResumeKey !== undefined &&
+            Predicate.isTagged(command, "Continue") &&
+            resumeDue(model, command.sessionId, hasResetAdmission(store, command.sessionId))
+              ?.key !== input.resetResumeKey
+          )
+            return Effect.succeed([]);
 
           if (argvSession !== null) {
             const running =

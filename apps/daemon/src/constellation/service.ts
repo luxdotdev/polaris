@@ -23,7 +23,7 @@ import type {
 import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel } from "../store/model.ts";
-import { getDefaults, navigatorOnStart } from "./defaults.ts";
+import { getDefaults } from "./defaults.ts";
 import { resolveHeads } from "./heads.ts";
 import { IDLE_NEXT } from "./nextStep.ts";
 import { constellationRoleFinding, finding, refusal } from "./decision.ts";
@@ -74,6 +74,8 @@ import {
   runLeadBrief,
   withNavigatorRelease,
 } from "./navigator/index.ts";
+
+import { selectLeadSeat } from "./navigator/selection.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
   binding.kind === "user" ||
@@ -442,18 +444,22 @@ const make = Effect.gen(function* () {
         ? nothingPrepared
         : yield* runtime.prepare(binding, input, before, commandId);
 
-    const defaults =
-      Predicate.isTagged(input, "Plan") &&
-      input.start !== undefined &&
-      input.start.settings === undefined
-        ? yield* getDefaults
-        : ConstellationSettings.make({});
+    const start = Predicate.isTagged(input, "Plan") ? input.start : undefined;
+    const defaults = start === undefined ? ConstellationSettings.make({}) : yield* getDefaults;
+    const navigatorOn = start?.settings?.navigator ?? defaults.navigator ?? false;
 
-    // The start's own settings decide; left unsaid, the Host's toggle does (ADR 0124).
-    const navigatorOn =
-      Predicate.isTagged(input, "Plan") && input.start !== undefined
-        ? (input.start.settings?.navigator ?? (yield* navigatorOnStart))
-        : false;
+    const source =
+      start === undefined ? undefined : before.sessions.get(start.leadSessionId)?.session;
+
+    const navigatorLead =
+      navigatorOn &&
+      source !== undefined &&
+      source.workspaceId === start?.workspaceId &&
+      source.state !== "archived" &&
+      !before.constellations.has(input.constellationId) &&
+      (binding.kind === "user" || binding.sessionId === source.id)
+        ? yield* selectLeadSeat(source, start.settings?.navigatorLead, defaults.navigatorLead)
+        : null;
 
     const commit = yield* store
       .commit({
@@ -524,7 +530,7 @@ const make = Effect.gen(function* () {
 
             const decision =
               record === undefined && navigatorStarts(input, navigatorOn)
-                ? decideNavigatorStart(model, input, ctx)
+                ? decideNavigatorStart(model, input, ctx, navigatorLead)
                 : withNavigatorRelease(record, decideConstellation(record, input, ctx));
 
             if (decision.rejection !== null) return yield* decision.rejection;

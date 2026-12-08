@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   ConstellationSettings,
+  HarnessAvailability,
+  HarnessSelection,
+  HostHarnesses,
+  Model,
   ModelId,
   PlanOperation,
   SetConstellationStateAction,
   Starter,
 } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
-import { C, CID, WS, task } from "../../engine/constellation.testing.ts";
+import { Effect, Predicate, Stream } from "effect";
+import { AT, C, CID, WS, task } from "../../engine/constellation.testing.ts";
+import { Availability } from "../../harness/availability/Availability.ts";
+import { HarnessError } from "../../harness/HarnessDriver.ts";
+import { HarnessRegistry } from "../../services.ts";
+import { makeFakeDriver } from "../../engine/testing.ts";
 import { runningStartedBy } from "../../engine/sessionGrantPolicy.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDefaultsPath, setDefaults } from "../defaults.ts";
@@ -141,6 +149,93 @@ describe("plan start with a Navigator", () => {
       expect(ran).toHaveLength(1);
     });
   });
+
+  test.each([
+    { available: true, override: false, harness: "codex", model: null },
+    { available: false, override: false, harness: "claude", model: "sonnet" },
+    { available: true, override: true, harness: "claude", model: "opus" },
+  ])(
+    "separates seats with a ready Harness ($available), unless overridden ($override)",
+    async (c) => {
+      await withStore(async (run, _ran, dir) => {
+        const driver = {
+          ...makeFakeDriver("claude").driver,
+          validatePermissionMode: ({ model }: { model: string | null }) =>
+            model === "haiku"
+              ? Effect.fail(
+                  new HarnessError({
+                    harness: "claude",
+                    message: "Haiku does not support auto mode",
+                  })
+                )
+              : Effect.void,
+          listModels: Effect.succeed(
+            ["haiku", "sonnet"].map((id) =>
+              Model.make({
+                id,
+                name: id,
+                description: null,
+                efforts: [],
+                defaultEffort: null,
+                isDefault: false,
+              })
+            )
+          ),
+        };
+
+        const report = HostHarnesses.make({
+          checkedAt: AT,
+          harnesses: [
+            HarnessAvailability.make({
+              harness: "codex",
+              status: c.available ? "ready" : "needs-sign-in",
+              version: null,
+              minVersion: "0.0.0",
+              olderThanTested: null,
+              signInKind: null,
+              detail: null,
+              signInArgv: null,
+              permissionModes: ["auto"],
+            }),
+          ],
+        });
+
+        await run(
+          Effect.gen(function* () {
+            yield* seed;
+
+            if (c.override)
+              yield* setDefaults(
+                ConstellationSettings.make({
+                  navigatorLead: HarnessSelection.make({ harness: "claude", model: "opus" }),
+                })
+              );
+            yield* (yield* Constellations).command(user, commandId("select"), start());
+            const model = yield* (yield* EventStore).model;
+            expect(model.sessions.get(NAV)?.session).toMatchObject({
+              harness: "claude",
+              model: "opus",
+            });
+            expect(model.sessions.get(LEAD)?.session).toMatchObject({
+              harness: c.harness,
+              model: c.model,
+              permissionMode: "auto",
+            });
+          }).pipe(
+            Effect.provideService(Availability, {
+              get: () => Effect.succeed(report),
+              changes: Stream.empty,
+            }),
+            Effect.provideService(HarnessRegistry, {
+              get: () => Effect.succeed(driver),
+              all: Effect.succeed([driver]),
+            }),
+            Effect.provideService(ConstellationDefaultsPath, join(dir, "settings.json"))
+          )
+        );
+      });
+    }
+  );
 
   test("without a brief the Lead is pointed at its Navigator", async () => {
     await withStore(async (run) => {

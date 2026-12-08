@@ -34,6 +34,8 @@ export class UsageIndex extends Context.Service<
     readonly responses: (query: UsageResponseQuery) => Effect.Effect<UsageResponses>;
     /** Known Plan Limits, then live changes. A subscription without user access only listens. */
     readonly changes: (userAccess?: () => boolean) => Stream.Stream<UsageStreamItem>;
+    /** Persisted readings for dispatch; never refreshes sources. */
+    readonly cachedPlanLimits?: Effect.Effect<ReadonlyArray<PlanLimit>>;
     /** The latest value of every Plan Limit window known (the Reviewer's near-limit note). */
     readonly planLimits: Effect.Effect<ReadonlyArray<PlanLimit>>;
   }

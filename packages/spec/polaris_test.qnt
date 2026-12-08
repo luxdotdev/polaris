@@ -181,7 +181,7 @@ module polaris_test {
         safety,
       })
 
-  /** A usage limit: the Turn is Interrupted, the session Limited; a restart leaves it, and Continue resumes it. */
+  /** A limit hold survives restart; the reset timer dispatches the same Continue as a Client (ADR 0130). */
   run aUsageLimitWaitsForContinueTest =
     waitingOnApproval
       .then(harnessReports("s1", HTurnLimited))

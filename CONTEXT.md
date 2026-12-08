@@ -226,7 +226,7 @@ The state of an Agent Session whose Harness process crashed or errored out of a 
 _Avoid_: Errored, dead
 
 **Limited**:
-The state of an Agent Session whose Harness stopped a Turn at a usage limit; the Turn is Interrupted, and Continue picks it up once the limit resets, or Polaris does if the user turned on Resume at reset.
+The state of an Agent Session whose Harness stopped a Turn at a usage limit; the Turn is Interrupted, and Continue picks it up once the limit resets, or Polaris does at a known reset for an active Constellation seat or a session with Resume at reset on.
 _Avoid_: Rate limited, throttled, out of credits, or Failed for a usage limit
 
 **Archived**:

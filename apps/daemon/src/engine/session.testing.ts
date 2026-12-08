@@ -555,6 +555,7 @@ export interface Observed {
   readonly state: SessionState | "new";
   readonly working: boolean;
   readonly last: Turn["status"] | null;
+  readonly limitResetsAt: string | null;
   readonly pending: number;
   /** Background tasks the session lists. */
   readonly background: number;
@@ -565,6 +566,7 @@ export const observe = (record: SessionRecord | undefined, live: boolean): Obser
   state: record?.session.state ?? "new",
   working: record !== undefined && workingTurn(record) !== undefined,
   last: (record && lastTurn(record)?.status) ?? null,
+  limitResetsAt: record?.session.limitResetsAt ?? null,
   pending: record?.pending.size ?? 0,
   background: record?.session.backgroundTasks.length ?? 0,
   live,

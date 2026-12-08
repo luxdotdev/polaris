@@ -16,6 +16,7 @@ import {
 import { RECENT_TURNS, type SessionRecord } from "../store/model.ts";
 import { WORKERS_RESOURCE, type LeaseWaiter, type ResourcesModel } from "../resources/model.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
+import { limitHeld } from "./liveness/limitHeld.ts";
 import { workerWait } from "./waiting.ts";
 
 /** One Host's `__workers` fold and the time it is read at; all folded state. */
@@ -194,6 +195,8 @@ export const workerLine = (
   session: SessionRecord,
   host?: SlotSource
 ): string => {
+  if (limitHeld(session))
+    return `Worker: usage limit${session.session.limitResetsAt == null ? " · reset time unknown" : ` · resets at ${session.session.limitResetsAt}`}`;
   const phase = phaseOf(record, attempt, session, host);
   const head = `Worker: ${phaseText(phase, host?.now ?? null)}`;
 

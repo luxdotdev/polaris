@@ -14,6 +14,7 @@ import {
   workerBusy,
 } from "../resources/workerAdmission.ts";
 import type { StartupAbandoned } from "./composition/startupAbandoned.ts";
+import { limitHeld } from "./liveness/limitHeld.ts";
 import { graphEvent } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ConstellationRuntime, type ConstellationRuntimeService } from "./runtime.ts";
@@ -230,9 +231,11 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
             .flatMap((r) => r.graph.attempts)
             .find((a) => a.id === attempt.id);
 
+          const session = model.sessions.get(attempt.sessionId);
+
           return (
-            (abandoned || current?.state === "blocked") &&
-            !workerBusy(model.sessions.get(attempt.sessionId))
+            (limitHeld(session) || abandoned || current?.state === "blocked") &&
+            !workerBusy(session)
           );
         });
 
