@@ -210,6 +210,49 @@ test("status since a revision lists only later graph events, one line each, then
   expect(statusSince(record, events, 99)).toContain("Nothing changed.");
 });
 
+test("a historical proposal decline uses the Lead at the event, not the successor", () => {
+  const record = claimed();
+  const successor = SessionId.make("successor");
+  const reason = "Use the compact layout";
+
+  const events = [
+    DomainEvent.cases.ProposalDeclined.make({
+      constellationId: CID,
+      revision: record.graph.revision + 1,
+      proposalId: "layout",
+      reason,
+    }),
+    DomainEvent.cases.LeadChanged.make({
+      constellationId: CID,
+      revision: record.graph.revision + 2,
+      from: record.graph.leadSessionId,
+      to: successor,
+      summary: "",
+    }),
+  ];
+
+  const current = foldDecision(record, events);
+
+  const envelopes = events.map(
+    (event, index) =>
+      new EventEnvelope({
+        event,
+        sequence: Sequence.make(index + 1),
+        occurredAt: AT,
+        commandId: null,
+      })
+  );
+
+  const status = (allowed: SessionId) =>
+    statusSince(current, envelopes, record.graph.revision, undefined, undefined, {
+      workerText: (source) => source === allowed,
+    });
+
+  expect(status(successor)).toContain("Proposal declined:");
+  expect(status(successor)).not.toContain(reason);
+  expect(status(record.graph.leadSessionId)).toContain(reason);
+});
+
 test("incremental status attributes each verdict on an amended Claim to its original Inspector", () => {
   const record = claimed();
   const attempt = record.graph.attempts[0]!;

@@ -420,7 +420,15 @@ const eventLine = (
     TaskCanceled: (x) => `${x.taskId} canceled.`,
     TaskProposed: (x) => `${task(x.by)} proposed ${x.task.id} · ${from(x.by, x.task.title)}.`,
     ProposalAccepted: (x) => `Proposal accepted: ${x.task.id}.`,
-    ProposalDeclined: (x) => `Proposal declined: ${first(x.reason)}.`,
+    ProposalDeclined: (x) => {
+      const reason = first(x.reason);
+
+      const visible =
+        x.authorSessionId === null ||
+        allowsWorkerText(allow, x.authorSessionId ?? lead(), reason !== "");
+
+      return `Proposal declined: ${visible ? `${reason}.` : PRIVATE_WORKER_TEXT}`;
+    },
     AttemptStarted: (x) =>
       `${x.attempt.taskId}: ${x.attempt.id} started on ${x.attempt.sessionId} (${x.attempt.cause._tag}).`,
     AttemptProgressed: (x) => `${task(x.attemptId)}: progress · ${from(x.attemptId, x.note)}.`,

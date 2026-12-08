@@ -2009,7 +2009,7 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
-    resultStates: Set[int], resultText: Set[int], descriptionAuthor: int,
+    resultStates: Set[int], resultText: Set[int], descriptionAuthor: int, declineAuthor: int,
     enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
@@ -2023,7 +2023,7 @@ module shared_memory_privacy {
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
-    resultStates: Set(), resultText: Set(), descriptionAuthor: -1,
+    resultStates: Set(), resultText: Set(), descriptionAuthor: -1, declineAuthor: -1,
     childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
   }
 
@@ -2095,6 +2095,17 @@ module shared_memory_privacy {
   action deliverResult(source: int, recipient: int, hasText: bool): bool = ingress(source, recipient, hasText, true)
   action describe(source: int): bool = s' = { ...s, descriptionAuthor: source }
   action deliverDescription(recipient: int): bool = deliverResult(s.descriptionAuthor, recipient, true)
+  action decline(author: int): bool = s' = { ...s, declineAuthor: author }
+  action deliverDecline(recipient: int): bool = deliverResult(s.declineAuthor, recipient, true)
+
+  // Owner input does not transfer a fence, but the generated brief can still copy the Navigator title.
+  action startNavigatorLead(fromNavigator: bool, includesNavigatorTitle: bool): bool = all {
+    not(s.childExists),
+    val copiesPrivate = (fromNavigator or includesNavigatorTitle) and s.fenced.contains(0)
+    if (copiesPrivate and s.previouslyShared.intersect(Set(0, 1)) != Set()) s' = { ...s, refused: true }
+    else s' = { ...s, childExists: true, childHasAncestor: true, childContextContainsLesson: copiesPrivate,
+      fenced: if (copiesPrivate) s.fenced.union(Set(1)) else s.fenced, refused: false }
+  }
 
   action disable = s' = { ...s, enabled: false }
   action restart = s' = { ...s, opened: Set() }
@@ -2159,6 +2170,28 @@ module shared_memory_privacy {
     .then(deliverResult(2, 3, true)).expect(s.resultStates.contains(3) and not(s.resultText.contains(3)) and safety)
   run contentFreeResultStillAllowsShareTest = init.then(expose(0, true)).then(deliverResult(0, 2, false))
     .then(share(Set(2))).expect(not(s.refused) and s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run declineRetainsStateButWithholdsReasonFromSharedNavigatorTest = init.then(decline(0))
+    .then(share(Set(2))).then(expose(0, true)).then(deliverDecline(2))
+    .expect(s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run privateDeclineFencesNavigatorButUserDeclineDoesNotTest = init.then(expose(0, true))
+    .then(decline(-1)).then(deliverDecline(2)).expect(s.fenced == Set(0) and safety)
+    .then(decline(0)).then(deliverDecline(2)).then(share(Set(2)))
+    .expect(s.refused and s.fenced == Set(0, 2) and safety)
+  run navigatorStartCommitsLeadAndFenceTogetherTest = init.then(expose(0, true))
+    .then(startNavigatorLead(true, false)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.childExists and s.childContextContainsLesson and safety)
+  run navigatorStartRefusalLeavesLeadAbsentTest = init.then(expand(1)).then(revoke(1))
+    .then(expose(0, true)).then(startNavigatorLead(true, false))
+    .expect(s.refused and not(s.childExists) and s.fenced == Set(0) and safety)
+  run explicitUserBriefDoesNotCopyNavigatorFenceTest = init.then(expose(0, true))
+    .then(startNavigatorLead(false, false)).then(share(Set(1)))
+    .expect(not(s.refused) and s.childExists and s.fenced == Set(0) and safety)
+  run generatedUserBriefWithNavigatorTitleFencesLeadTest = init.then(expose(0, true))
+    .then(startNavigatorLead(false, true)).then(share(Set(1)))
+    .expect(s.refused and s.childExists and s.fenced == Set(0, 1) and safety)
+  run generatedUserBriefWithNavigatorTitleRefusesPreviouslySharedLeadTest = init.then(expand(1))
+    .then(revoke(1)).then(expose(0, true)).then(startNavigatorLead(false, true))
+    .expect(s.refused and not(s.childExists) and s.fenced == Set(0) and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.

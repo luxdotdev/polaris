@@ -104,7 +104,13 @@ export const constellationEventFields = {
     task: Schema.suspend(() => TaskDefinition),
   },
   ProposalAccepted: { ...graph, proposalId: Schema.String, task: Schema.suspend(() => Task) },
-  ProposalDeclined: { ...graph, proposalId: Schema.String, reason: Schema.String },
+  ProposalDeclined: {
+    ...graph,
+    proposalId: Schema.String,
+    reason: Schema.String,
+    // Absent in older logs; null means the user rather than the Lead authored the reason.
+    authorSessionId: Schema.optionalKey(Schema.NullOr(SessionId)),
+  },
   /** `actor` on what the user does: a Teammate acting through a Share; null for the owner. */
   AttemptStarted: {
     ...graph,
