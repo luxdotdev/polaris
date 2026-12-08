@@ -113,7 +113,7 @@ const gatewayReads = (gateways: readonly string[]) =>
 const tokenLife = (renews: boolean) =>
   renews
     ? `<p>Its access token lasts ${TOKEN_MINUTES} minutes, and the agent can renew it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: it can't renew its access after that, and ${TOKEN_LINGERS}</p>`
-    : `<p>Its access token lasts ${TOKEN_MINUTES} minutes; after that the agent asks you to connect it again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: ${TOKEN_LINGERS}</p>`;
+    : `<p>Its access token lasts ${TOKEN_MINUTES} minutes; after that the agent has to connect again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: ${TOKEN_LINGERS}</p>`;
 
 /** The consent page's body: the client by its own name beside its real host, the gateway and the token's life. */
 export const consentBody = (view: ConsentView) =>

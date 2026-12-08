@@ -41,7 +41,7 @@ describe("the consent page", () => {
     const page = consentBody({ ...view, renews: false });
 
     expect(page).toContain(
-      'Its access token lasts 15 minutes; after that the agent asks you to connect it again. Disconnect it any time on <a href="/remote-agents">Remote agents</a>: the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running.'
+      'Its access token lasts 15 minutes; after that the agent has to connect again. Disconnect it any time on <a href="/remote-agents">Remote agents</a>: the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running.'
     );
     expect(page).not.toContain("renew");
   });
