@@ -77,6 +77,29 @@ test("detects all supported lockfiles in priority order; custom/disabled/no lock
   }
 });
 
+test("a bun repo's worktree:setup script runs after the install, never for other managers", async () => {
+  const root = tempDir();
+
+  try {
+    await writeFile(join(root, "bun.lock"), "");
+    await writeFile(join(root, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+    expect(await Effect.runPromise(setupCommand(root, null))).toBe("bun install");
+
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { "worktree:setup": "bun run build" } })
+    );
+    expect(await Effect.runPromise(setupCommand(root, null))).toBe(
+      "bun install && bun run worktree:setup"
+    );
+
+    await writeFile(join(root, "package.json"), "{ not json");
+    expect(await Effect.runPromise(setupCommand(root, null))).toBe("bun install");
+  } finally {
+    removeTempDir(root);
+  }
+});
+
 shellSetupTest(
   "preparation completes setup before Attempt time; failure records attention without an Attempt or Turn",
   async () => {
