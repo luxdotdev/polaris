@@ -74,9 +74,12 @@ export class Vulnerabilities extends Context.Service<
     readonly agent: (sessionId: SessionId) => Effect.Effect<AgentCaller, NotFound>;
     readonly book: (
       workspaceId: WorkspaceId,
-      worktreeId?: WorktreeId,
-      sessionId?: SessionId
+      worktreeId?: WorktreeId
     ) => Effect.Effect<VulnerabilityBook, NotFound>;
+    readonly agentBook: (
+      workspaceId: WorkspaceId,
+      sessionId: SessionId
+    ) => Effect.Effect<VulnerabilityBook, NotFound | VulnerabilityRefused>;
     /**
      * `book` as `sessionId` may see it: a pair's worker of a running paired Sweeps review Task
      * gets nothing only its sibling pairs produced (`pairingVisibility`).

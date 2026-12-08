@@ -31,7 +31,7 @@ import {
   checkoutBook,
   checkoutOf,
   relatedSweeps,
-  sessionWorktree,
+  sessionCheckout,
   workerContext,
 } from "./scope.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
@@ -102,7 +102,7 @@ const classification = (
     const id =
       sessionId === null
         ? request.worktreeId
-        : sessionWorktree(model, request.workspaceId, sessionId);
+        : yield* sessionCheckout(model, request.workspaceId, sessionId);
 
     const context =
       sessionId === null ? undefined : workerContext(model, request.workspaceId, sessionId);
@@ -141,20 +141,22 @@ export const VulnerabilitiesLive = Layer.effect(
   Effect.gen(function* () {
     const store = yield* EventStore;
 
-    const book = Effect.fnUntraced(function* (
-      workspaceId: WorkspaceId,
-      worktreeId?: WorktreeId,
-      sessionId?: SessionId
-    ) {
+    const book = Effect.fnUntraced(function* (workspaceId: WorkspaceId, worktreeId?: WorktreeId) {
       const model = yield* store.model;
 
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
       const selected = yield* worktreeOf(model, workspaceId, worktreeId);
 
-      const id =
-        sessionId === undefined ? selected?.id : sessionWorktree(model, workspaceId, sessionId);
+      return scopedBook(model, workspaceId, selected?.id, null);
+    });
 
-      return scopedBook(model, workspaceId, id, sessionId ?? null);
+    const agentBook = Effect.fnUntraced(function* (workspaceId: WorkspaceId, sessionId: SessionId) {
+      const model = yield* store.model;
+
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+      const id = yield* sessionCheckout(model, workspaceId, sessionId);
+
+      return scopedBook(model, workspaceId, id, sessionId);
     });
 
     const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
@@ -172,7 +174,7 @@ export const VulnerabilitiesLive = Layer.effect(
           const worktreeId =
             sessionId === null
               ? (yield* worktreeOf(model, workspaceId, request.worktreeId))?.id
-              : sessionWorktree(model, workspaceId, sessionId);
+              : yield* sessionCheckout(model, workspaceId, sessionId);
 
           const all = bookIn(model, workspaceId);
 
@@ -320,17 +322,21 @@ export const VulnerabilitiesLive = Layer.effect(
       });
 
     const importReport = Effect.fnUntraced(function* (request: ImportRequest) {
-      const workspace = (yield* store.model).workspaces.get(request.workspaceId);
+      const model = yield* store.model;
+      const workspace = model.workspaces.get(request.workspaceId);
 
       if (workspace === undefined) return yield* missingWorkspace(request.workspaceId);
-
-      const model = yield* store.model;
       const session = callerSession(request.caller);
 
       const selected =
         session === null
           ? yield* worktreeOf(model, request.workspaceId, request.worktreeId)
           : undefined;
+
+      const worktreeId =
+        session === null
+          ? selected?.id
+          : yield* sessionCheckout(model, request.workspaceId, session);
 
       const root =
         selected?.path ??
@@ -343,9 +349,6 @@ export const VulnerabilitiesLive = Layer.effect(
         roots: request.roots,
         root,
       });
-
-      const worktreeId =
-        session === null ? selected?.id : sessionWorktree(model, request.workspaceId, session);
 
       const checkout = checkoutOf(model, request.workspaceId, worktreeId);
       const before = checkoutBook(bookIn(model, request.workspaceId), checkout);
@@ -368,6 +371,15 @@ export const VulnerabilitiesLive = Layer.effect(
       return outcome ?? (yield* Effect.die(new Error("The import's Sweep is not in the book")));
     });
 
-    return Vulnerabilities.of({ command, importReport, agent, book, seenBy, watch, linkFinding });
+    return Vulnerabilities.of({
+      command,
+      importReport,
+      agent,
+      book,
+      agentBook,
+      seenBy,
+      watch,
+      linkFinding,
+    });
   })
 );

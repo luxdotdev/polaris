@@ -20,7 +20,7 @@ import { draft, USER, v } from "../../vulnerabilities/decider.testing.ts";
 import { fingerprintsOf } from "../../vulnerabilities/fingerprint.ts";
 import { as, fix, fixtureSession, start } from "../../vulnerabilities/service.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { wait } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { loopChecksLayer } from "./host.ts";
@@ -92,7 +92,9 @@ const seed = Effect.gen(function* () {
       Effect.succeed([
         DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(WS) }),
         DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(AWAY) }),
-        DomainEvent.cases.SessionCreated.make({ session: session(LEAD) }),
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(LEAD, WS, "codex", "gpt-6.1-sol"),
+        }),
         DomainEvent.cases.SessionCreated.make({ session: outsider }),
         DomainEvent.cases.SessionCreated.make({
           session: fixtureSession(OTHER_TREE, WS, "codex", null, {

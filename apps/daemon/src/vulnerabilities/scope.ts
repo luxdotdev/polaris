@@ -1,14 +1,17 @@
 /** Checkout books and the shared history of a paired review or Loop (ADR 0129). */
 import { isAbsolute, relative, sep } from "node:path";
-import type {
-  Constellation,
-  SessionId,
-  Sweep,
-  TaskId,
-  WorkspaceId,
-  Worktree,
-  WorktreeId,
+import {
+  type Constellation,
+  NotFound,
+  type SessionId,
+  type Sweep,
+  type TaskId,
+  VulnerabilityRefused,
+  type WorkspaceId,
+  type Worktree,
+  type WorktreeId,
 } from "@polaris/protocol";
+import { Effect } from "effect";
 import { enclosingLoop, descendants } from "../constellation/loop/model.ts";
 import { activeAttempt } from "../constellation/projections.ts";
 import { pairOf } from "../constellation/sweeps/declare.ts";
@@ -108,18 +111,22 @@ export const relatedSweeps = (model: ReadModel, workspaceId: WorkspaceId, sessio
     : activeSweeps(active);
 };
 
+const contains = (path: string, cwd: string) => {
+  const from = relative(path, cwd);
+
+  return !isAbsolute(from) && from !== ".." && !from.startsWith(`..${sep}`);
+};
+
 const worktreeContaining = (model: ReadModel, workspaceId: WorkspaceId, cwd: string) => {
   let closest: Worktree | undefined;
 
   for (const worktree of model.worktrees.values()) {
     if (
       worktree.workspaceId !== workspaceId ||
-      worktree.path === model.workspaces.get(workspaceId)?.path
+      worktree.path === model.workspaces.get(workspaceId)?.path ||
+      !contains(worktree.path, cwd)
     )
       continue;
-    const from = relative(worktree.path, cwd);
-
-    if (isAbsolute(from) || from === ".." || from.startsWith(`..${sep}`)) continue;
 
     if (closest === undefined || worktree.path.length > closest.path.length) closest = worktree;
   }
@@ -127,12 +134,31 @@ const worktreeContaining = (model: ReadModel, workspaceId: WorkspaceId, cwd: str
   return closest;
 };
 
-/** The Workspace directory has no Worktree id in the Vulnerability book. */
-export const sessionWorktree = (
+const acceptedPlacement = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  sessionId: SessionId
+  sessionId: SessionId,
+  cwd: string
 ) => {
+  for (const { graph } of model.constellations.values()) {
+    if (graph.workspaceId !== workspaceId) continue;
+
+    if (
+      graph.attempts.some(
+        (attempt) =>
+          attempt.state === "accepted" &&
+          attempt.sessionId === sessionId &&
+          attempt.worktree === cwd
+      )
+    )
+      return cwd;
+  }
+
+  return undefined;
+};
+
+/** The Workspace directory has no Worktree id in the Vulnerability book. */
+const sessionWorktree = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
   const session = model.sessions.get(sessionId)?.session;
 
   if (session?.workspaceId !== workspaceId) return undefined;
@@ -148,10 +174,46 @@ export const sessionWorktree = (
   if (detected !== undefined) return detected.id;
 
   if (id !== null) return id;
-  const worker = workerContext(model, workspaceId, sessionId);
 
-  return worker === undefined ? undefined : worktreeIdFor(worker.attempt.worktree);
+  const path =
+    workerContext(model, workspaceId, sessionId)?.attempt.worktree ??
+    acceptedPlacement(model, workspaceId, sessionId, session.cwd);
+
+  return path === undefined ? undefined : worktreeIdFor(path);
 };
+
+const unsupportedCheckout = (message: string) =>
+  new VulnerabilityRefused({
+    code: "E-CHECKOUT-UNSUPPORTED",
+    message,
+    fix: "Use these tools from an Agent Session in the Workspace directory or a Worktree.",
+  });
+
+/** An Agent Session may use the root book only when it works in the Workspace directory. */
+export const sessionCheckout = Effect.fnUntraced(function* (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId
+) {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session?.workspaceId !== workspaceId)
+    return yield* new NotFound({ what: "Agent session", id: sessionId });
+
+  if (
+    [...model.reviewCheckouts.values()].some(
+      (checkout) => checkout.workspaceId === workspaceId && contains(checkout.path, session.cwd)
+    )
+  )
+    return yield* unsupportedCheckout("Vulnerability tools are not supported in Review Checkouts");
+
+  const worktreeId = sessionWorktree(model, workspaceId, sessionId);
+
+  if (worktreeId === undefined && session.cwd !== model.workspaces.get(workspaceId)?.path)
+    return yield* unsupportedCheckout("This Agent Session's checkout could not be identified");
+
+  return worktreeId;
+});
 
 /** The lead branch can live in its own Worktree, not the Lead's session directory. */
 export const leadWorktree = (model: ReadModel, graph: Constellation) => {
