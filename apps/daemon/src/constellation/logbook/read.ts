@@ -34,7 +34,8 @@ const admit = (
 const folded = Effect.fn("Logbook.fold")(function* (
   store: Store,
   binding: ConstellationBinding,
-  scope: LogbookScope
+  scope: LogbookScope,
+  observe?: Parameters<typeof foldLogbook>[1]
 ) {
   const model = yield* store.model;
   const record = yield* admit(binding, model.constellations.get(scope.constellationId), scope);
@@ -59,16 +60,17 @@ const folded = Effect.fn("Logbook.fold")(function* (
       : [{ sequence: envelope.sequence, occurredAt: envelope.occurredAt, event }];
   });
 
-  return { ...foldLogbook(events), cut: model.sequence, sessions: model.sessions };
+  return { ...foldLogbook(events, observe), cut: model.sequence, sessions: model.sessions };
 });
 
 /** One page: every Attempt boundary, and the entries after `scope.since`. */
 export const readLogbook = Effect.fn("Logbook.read")(function* (
   store: Store,
   binding: ConstellationBinding,
-  scope: LogbookScope
+  scope: LogbookScope,
+  observe?: Parameters<typeof foldLogbook>[1]
 ) {
-  const { fold, entries, cut, sessions } = yield* folded(store, binding, scope);
+  const { fold, entries, cut, sessions } = yield* folded(store, binding, scope, observe);
 
   return logbookPage(fold, entries, scope, cut, sessions);
 });
