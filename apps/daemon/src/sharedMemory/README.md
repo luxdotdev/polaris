@@ -39,6 +39,14 @@ Search tokenizes bounded input into literal lexical terms and intersects them wi
 
 The store needs SQLite FTS5 with `secure-delete` support (SQLite 3.42+). On creation and every reopen it verifies the search table and reasserts the stored secure-delete setting before returning lessons; a missing or disabled index fails closed. The pinned Bun 1.4.4 runtime passed FTS5 and secure-delete probes on macOS arm64 (SQLite 3.54.0) and a local Linux arm64 container (SQLite 3.53.4). Windows and older macOS releases were not exercised here.
 
+### Pilot write budget
+
+The Host store can issue up to 1,024 Lesson IDs over its lifetime, including forgotten IDs. Edits stop at revision 128; forget can still advance it. The store budgets 16,384 guard hashes and 16,384 request rows, counting completed receipts and pending or abandoned Approval reservations together. Each live lesson also reserves two guard slots and one request slot for a final owner forget. Lesson content keeps its existing length limits. These are record budgets, not a SQLite file size ceiling; SQLite may retain free pages after forget.
+
+The same SQLite write transaction enforces the budget for both ordinary changes and Approval reservation or completion. An Approval does not grant extra capacity: another write can take the remaining space before it is decided. A refused change leaves the lesson, its search index, protections and receipts unchanged. Refusals use `SharedMemoryError` reason `capacity` or MCP `E-MEMORY-CAPACITY`, with no counts, Workspace details, or indication of which budget was reached. Overall admission can depend on the Host-wide budget.
+
+Reads, exact retry behavior and owner forget remain available, including for stores already over budget on upgrade. Forget removes text as before and spends only the deleted lesson's reserved slots; it never resets issued IDs or discards guards, completed receipts, or abandoned reservations to recover capacity. There is no automatic quota reset or history pruning. No schema migration or background work is needed.
+
 ## Implementation handoff
 
 | Task | Owns |

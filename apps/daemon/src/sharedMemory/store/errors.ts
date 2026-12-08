@@ -2,7 +2,7 @@ import { SharedMemoryError } from "@polaris/protocol";
 
 type StoreReason = Extract<
   SharedMemoryError["reason"],
-  "missing-source" | "not-found" | "conflict" | "protected" | "storage"
+  "missing-source" | "not-found" | "conflict" | "protected" | "capacity" | "storage"
 >;
 
 const failures: Record<StoreReason, { readonly message: string; readonly fix: string }> = {
@@ -18,6 +18,10 @@ const failures: Record<StoreReason, { readonly message: string; readonly fix: st
   protected: {
     message: "This change conflicts with protected memory.",
     fix: "Review the change in Settings.",
+  },
+  capacity: {
+    message: "Shared memory has reached a pilot limit.",
+    fix: "You can still read or forget lessons in Settings.",
   },
   storage: {
     message: "Shared Memory storage is unavailable.",

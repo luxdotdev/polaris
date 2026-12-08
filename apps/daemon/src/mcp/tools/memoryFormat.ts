@@ -93,6 +93,13 @@ export const memoryRefusal = ({ reason }: SharedMemoryError) =>
         "Start a new turn before changing a lesson."
       )
     ),
+    Match.when("capacity", () =>
+      rejection(
+        "E-MEMORY-CAPACITY",
+        "Shared memory has reached a pilot limit",
+        "Leave the lesson unchanged. The user can still read or forget lessons in Settings."
+      )
+    ),
     Match.when("storage", () =>
       rejection(
         "E-MEMORY-STORAGE",

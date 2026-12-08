@@ -7,10 +7,11 @@ import {
   LessonScope,
   SessionId,
   SHARED_MEMORY_LIMITS,
+  SharedMemoryError,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { recalledLesson, recalledLessons } from "./memoryFormat.ts";
+import { memoryRefusal, recalledLesson, recalledLessons } from "./memoryFormat.ts";
 
 const bodyStart = "  Keep the checklist next to the release notes.\n\n";
 
@@ -57,4 +58,20 @@ test("recall by ID reports the same scope and returns the full saved body verbat
 
   expect(text).toContain("L-7 · revision 3 · Workspace (ws-relay) · Handoff checklist\n");
   expect(text?.split("\n\n").slice(1).join("\n\n")).toBe(body);
+});
+
+test("a capacity refusal exposes no storage details and points to owner forget", () => {
+  const result = memoryRefusal(
+    new SharedMemoryError({
+      reason: "capacity",
+      message: "private details",
+      fix: "private details",
+    })
+  );
+
+  expect(result.findings).toMatchObject([
+    { code: "E-MEMORY-CAPACITY", message: "Shared memory has reached a pilot limit" },
+  ]);
+  expect(result.findings[0]?.fix).toContain("read or forget lessons in Settings");
+  expect(JSON.stringify(result)).not.toContain("private details");
 });
