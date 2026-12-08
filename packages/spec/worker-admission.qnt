@@ -8,7 +8,7 @@ module worker_admission {
     deferred: bool, inputGate: bool, steerAnswered: bool, acks: int, startup: bool, briefStarted: bool,
     failed: bool, refusals: int, abandoned: bool,
     limited: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool,
-    stamp: OwnerStamp, attempt: int, optedIn: bool, coordinator: bool,
+    stamp: OwnerStamp, attempt: int, optedIn: bool, coordinator: bool, nativePins: Set[NativeCapacity],
   }
   var slots: Admission
   action init = slots' = {
@@ -19,7 +19,7 @@ module worker_admission {
     deferred: false, inputGate: false, steerAnswered: false, acks: 0, startup: false, briefStarted: false,
     failed: false, refusals: 0, abandoned: false,
     limited: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false,
-    stamp: AttemptStamp(0), attempt: 0, optedIn: false, coordinator: false,
+    stamp: AttemptStamp(0), attempt: 0, optedIn: false, coordinator: false, nativePins: Set(),
   }
   action block = all {
     slots.active, not(slots.blocked) and slots.unblocks == 0,
@@ -43,13 +43,22 @@ module worker_admission {
     else if (slots.active and slots.registered and not(slots.blocked)) Eligible(slots.attempt) else Ineligible
   val nativeCapacity = if (not(slots.active) and not(slots.registered)) NoAssignment
     else if (slots.active and slots.registered and slots.holders.contains(0)) Pinned(slots.attempt) else Unavailable
-  action nativeStart = all {
+  action reportNative = all {
+    slots.limited, nativeCapacity != Unavailable, slots.nativePins == Set(),
+    slots' = { ...slots, nativePins: Set(nativeCapacity) },
+  }
+  action nativeStartWith(pin: NativeCapacity) = all {
     not(slots.foreground), slots.limited or (slots.reporting and nativeCapacity == Pinned(slots.attempt)),
-    slots' = if (slots.limited and not(adoptsFromLimit(slots.stamp, nativeCapacity)))
-      { ...slots, nativeStopped: true }
-    else { ...slots, foreground: true, limited: false, resetPending: false, stamp: freshStamp,
+    slots' = if (slots.limited and not(adoptsFromLimit(slots.stamp, capacityAtCommit(pin, nativeCapacity))))
+      { ...slots, nativeStopped: true, nativePins: Set() }
+    else { ...slots, foreground: true, limited: false, resetPending: false, stamp: freshStamp, nativePins: Set(),
       pending: if (slots.resetPending) false else slots.pending,
       inputGate: if (slots.resetPending) false else slots.inputGate },
+  }
+  action nativeStart = nativeStartWith(nativeCapacity)
+  action commitReportedNative = {
+    nondet observed = slots.nativePins.oneOf()
+    nativeStartWith(observed)
   }
   action reportingEnded = all {
     slots.reporting and slots.foreground,
@@ -178,6 +187,11 @@ module worker_admission {
       userPending: false, deferred: false, inputGate: false, resetPending: false,
       holders: slots.holders.exclude(Set(0)), queue: slots.queue.select(id => id != 0) },
   }
+  // The graph (or a live remote assignment) precedes controller registration.
+  action assignBeforeRegistration = all {
+    not(slots.active), not(slots.registered), slots.limited,
+    slots' = { ...slots, active: true, bindings: true, attempt: 1 },
+  }
   // A replacement can be registered for the same Session without changing its last Turn.
   action registerReplacement = all {
     not(slots.active), slots.limited, slots.attempt == 0, slots.queue == [], slots.holders == Set(),
@@ -257,6 +271,17 @@ module worker_admission_test {
   run standaloneResetRequiresOptInTest = init.then(stop).then(ordinaryUserInput).then(limit).then(resetDue)
     .expect(slots.stamp == Standalone and slots.limited and not(slots.resumedFromLimit) and safety)
     .then(optIn).then(resetDue).expect(slots.foreground and slots.resumedFromLimit and safety)
+  action optedInReportInFlight = init.then(stop).then(ordinaryUserInput).then(limit).then(optIn)
+    .then(reportNative).expect(slots.stamp == Standalone and resetEligible(slots.stamp, current, true, false))
+  run newAssignmentBeforeRegistrationBarsStandaloneWorkTest = optedInReportInFlight
+    .then(assignBeforeRegistration).then(commitReportedNative).then(resetDue)
+    .expect(slots.limited and slots.stamp == Standalone and slots.nativeStopped and not(slots.pending)
+      and not(slots.resumedFromLimit) and not(slots.foreground) and safety)
+  run newHeldSlotCannotBeBorrowedByAnEarlierReportTest = optedInReportInFlight
+    .then(grant).then(claimB).then(registerReplacement).then(commitReportedNative).then(resetDue)
+    .expect(slots.limited and slots.stamp == Standalone and slots.nativeStopped and not(slots.pending)
+      and not(slots.resumedFromLimit) and not(slots.foreground) and safety)
+    .then(nativeStart).expect(slots.foreground and not(slots.limited) and slots.stamp == AttemptStamp(1) and safety)
   run unstampedWithoutAssignmentStaysHeldTest = legacyStandaloneInit.then(limit)
     .then(optIn).then(takeCoordinatorSeat).then(nativeStart).then(resetDue)
     .expect(slots.limited and slots.nativeStopped and not(slots.pending) and safety)

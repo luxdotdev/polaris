@@ -15,6 +15,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import {
+  type AttemptId,
   type CommandId,
   type Constellation,
   type CommandRejected,
@@ -125,8 +126,12 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
   readonly commandId: CommandId | null;
-  /** Runs under the commit lock against the latest read model. */
-  readonly decide: (model: ReadModel) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
+  /** When requested, decide and any fresh Turn it starts share one assignment read. */
+  readonly readTurnAssignment?: SessionId | undefined;
+  readonly decide: (
+    model: ReadModel,
+    assigned?: AttemptId | null
+  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
 }
 
 export class EventStore extends Context.Service<
@@ -559,15 +564,24 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
       return Exit.failCause(cause);
     };
 
+    const currentAssignment = (batch: Batch, id: SessionId, model: ReadModel) =>
+      startupIndex.currentAttempt(model, id, batch.starts?.get(id)) ?? attemptOf(id, model);
+
     const committed = (
       batch: Batch,
       commandId: CommandId | null,
-      events: ReadonlyArray<DomainEvent>
+      events: ReadonlyArray<DomainEvent>,
+      checkedSession: SessionId | undefined,
+      checkedAttempt: AttemptId | null | undefined
     ): Outcome => {
       const envelopes: Array<EventEnvelope> = [];
 
+      const decidedAgainst = batch.next;
+
       const current: TurnAttemptSource = (id, model) =>
-        startupIndex.currentAttempt(model, id, batch.starts?.get(id)) ?? attemptOf(id, model);
+        model === decidedAgainst && id === checkedSession && checkedAttempt !== undefined
+          ? checkedAttempt
+          : currentAssignment(batch, id, model);
 
       for (const event of events) {
         const envelope = new EventEnvelope({
@@ -613,11 +627,16 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
           }
         }
 
-        const decided = yield* Effect.exit(options.decide(batch.next));
+        const session = options.readTurnAssignment;
+
+        const assigned =
+          session === undefined ? undefined : currentAssignment(batch, session, batch.next);
+
+        const decided = yield* Effect.exit(options.decide(batch.next, assigned));
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : committed(batch, commandId, decided.value);
+          : committed(batch, commandId, decided.value, session, assigned);
       });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>

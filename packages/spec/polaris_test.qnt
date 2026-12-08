@@ -577,6 +577,13 @@ module polaris_test {
     nativeStartEvents(heldView(AttemptStamp(1)), 2, Pinned(1)) ==
       [TurnStarted({ continued: false, owner: AttemptStamp(1) }), StateChanged("working")],
   })
+  run aNewAssignmentRequiresTheReportingHarnessPinTest = init.expect(all {
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(NoAssignment, Unavailable)) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(NoAssignment, Pinned(2))) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(Pinned(1), Pinned(2))) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(Pinned(2), Pinned(2))) ==
+      [TurnStarted({ continued: false, owner: AttemptStamp(2) }), StateChanged("working")],
+  })
   run aLegacyTurnStaysUnstampedOnManualContinueTest = init.expect(all {
     nativeStartEvents(heldView(MissingStamp), 2, NoAssignment) == [],
     decideClient(heldView(MissingStamp), Continue("s1"), "mac") ==

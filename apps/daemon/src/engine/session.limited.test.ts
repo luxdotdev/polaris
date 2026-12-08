@@ -103,13 +103,19 @@ describe("Limited", () => {
     at: AT,
   } as const;
 
-  for (const [name, stamp, pin, admitted] of [
-    ["standalone", null, null, true],
-    ["same Attempt", owner, owner, true],
-    ["retired Attempt", owner, null, false],
-    ["replacement Attempt", owner, other, false],
-    ["legacy without a slot", undefined, null, false],
-    ["legacy with a slot", undefined, owner, false],
+  for (const [name, stamp, assigned, pin, admitted] of [
+    ["standalone", null, null, null, true],
+    ["standalone now assigned to the pinned Attempt", null, owner, owner, true],
+    ["standalone now assigned without a pin", null, owner, null, false],
+    ["standalone now assigned to another Attempt", null, other, owner, false],
+    ["standalone with unread assignment", null, undefined, null, false],
+    ["same Attempt", owner, owner, owner, true],
+    ["Attempt with no slot", owner, owner, null, false],
+    ["Attempt with unread assignment", owner, undefined, owner, false],
+    ["retired Attempt with a stale pin", owner, null, owner, false],
+    ["replacement Attempt", owner, other, other, false],
+    ["legacy without a slot", undefined, null, null, false],
+    ["legacy with a slot", undefined, owner, owner, false],
   ] as const) {
     test(`a native Turn from Limited: ${name}`, () => {
       const limited = record(run(["start", "limitTurn"], codex));
@@ -117,7 +123,7 @@ describe("Limited", () => {
 
       const decision = decideSession(
         { ...limited, turns: [prior] },
-        { ...native, pinnedAttemptId: pin }
+        { ...native, assignedAttemptId: assigned, pinnedAttemptId: pin }
       );
 
       const next = decision.next.context.record!;

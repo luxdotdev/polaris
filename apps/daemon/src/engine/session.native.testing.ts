@@ -5,21 +5,21 @@ import {
   WorkerPlacement,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, type Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { registerWorkerAdmission } from "../resources/workerAdmission.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { A, B, C, CID, LEAD, ctx, draft, task } from "./constellation.testing.ts";
 import { decideConstellation } from "./constellation.ts";
-import { SESSION } from "./session.testing.ts";
+import { type ModelOptions, SESSION } from "./session.testing.ts";
 
-/** Keep the controller alive across Review Stop so its ready slot cannot mask a stale graph. */
+/** Change the real assignment or its controller on either side of the native admission check. */
 export const nativeWorkerFixture = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   workspaceId: WorkspaceId,
   scope: Scope.Scope,
-  worker: { readonly owner: AttemptId; readonly pinned: AttemptId | null }
+  worker: NonNullable<ModelOptions["nativeWorker"]>
 ) {
-  const attempt = draft(A, worker.owner, SESSION);
+  const attempt = draft(A, worker.owner === null ? worker.assigned : worker.owner, SESSION);
   const context = ctx({ attempts: [attempt] });
 
   const commit = (command: Parameters<typeof decideConstellation>[1], as = context) =>
@@ -41,18 +41,31 @@ export const nativeWorkerFixture = Effect.fnUntraced(function* (
       operations: [A, B].map((id) => PlanOperation.cases.Add.make({ task: task(id) })),
     })
   );
-  yield* commit(
+
+  const assign = commit(
     C.Dispatch.make({
       constellationId: CID,
       tasks: [{ taskId: A, worker: WorkerPlacement.cases.Existing.make({ sessionId: SESSION }) }],
     })
   );
 
+  const admissionScope = yield* Scope.fork(scope);
+
+  const stop = () =>
+    commit(
+      C.Review.make({
+        constellationId: CID,
+        attemptId: attempt.id,
+        revision: attempt.revision,
+        action: ReviewAction.cases.Stop.make({ reason: "retire seat" }),
+      })
+    );
+
   const hold = Effect.fnUntraced(function* (attemptId: AttemptId, mirrored: boolean) {
     const controller = yield* registerWorkerAdmission(
       store,
       SESSION,
-      scope,
+      admissionScope,
       Effect.void,
       Effect.succeed(false),
       () => ({ attemptId, mirrored, eligible: true })
@@ -61,9 +74,27 @@ export const nativeWorkerFixture = Effect.fnUntraced(function* (
     yield* controller.ensure;
   });
 
+  if (worker.owner === null) {
+    const before = Effect.gen(function* () {
+      const prior = (yield* store.model).sessions.get(SESSION)?.turns.at(-1);
+
+      if (prior?.workerAttemptId !== null)
+        throw new Error("expected a quota-stopped standalone Turn");
+      yield* assign;
+
+      if (worker.pinned !== null) yield* hold(worker.pinned, false);
+    });
+
+    return {
+      before,
+      after: Effect.suspend(stop).pipe(Effect.andThen(Scope.close(admissionScope, Exit.void))),
+    };
+  }
+
+  yield* assign;
   yield* hold(worker.owner, false);
 
-  return Effect.gen(function* () {
+  const before = Effect.gen(function* () {
     const prior = (yield* store.model).sessions.get(SESSION)?.turns.at(-1);
 
     if (prior?.workerAttemptId !== attempt.id)
@@ -83,16 +114,11 @@ export const nativeWorkerFixture = Effect.fnUntraced(function* (
       return;
     }
 
-    yield* commit(
-      C.Review.make({
-        constellationId: CID,
-        attemptId: attempt.id,
-        revision: attempt.revision,
-        action: ReviewAction.cases.Stop.make({ reason: "retire seat" }),
-      })
-    );
+    yield* stop();
 
     // Either the prior controller hasn't heard Stop yet, or a replacement already holds its own slot.
     if (worker.pinned !== null) yield* hold(worker.pinned, true);
   });
+
+  return { before, after: Effect.void };
 });

@@ -146,6 +146,8 @@ export const eventSchemas = {
       trigger: Schema.NullOr(TurnTrigger),
       /** The eligible Attempt whose live slot is pinned at the commit, if any. */
       pinnedAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),
+      /** The durable assignment at this commit: null for standalone, undefined if not read. */
+      assignedAttemptId: Schema.optional(Schema.NullOr(AttemptId)),
       ...At,
     })
   ),
@@ -297,7 +299,11 @@ export const normalizedInput = (input: SessionInput, at: string) => {
     return { ...input, userTurnNumber: input.userTurnNumber ?? null };
 
   if (input.type === "harness.turnStarted")
-    return { ...input, pinnedAttemptId: input.pinnedAttemptId ?? null };
+    return {
+      ...input,
+      pinnedAttemptId: input.pinnedAttemptId ?? null,
+      assignedAttemptId: input.assignedAttemptId,
+    };
 
   if (input.type === "harness.exited")
     return { ...input, errorRecorded: input.errorRecorded ?? false };

@@ -75,7 +75,8 @@ const canResume = (
 export const resumeDue = (
   model: ReadModel,
   sessionId: SessionId,
-  admission: ResetAdmission | null
+  admission: ResetAdmission | null,
+  assigned?: AttemptId | null
 ) => {
   const record = model.sessions.get(sessionId);
   const at = record?.session.limitResetsAt;
@@ -85,6 +86,8 @@ export const resumeDue = (
   const turn = lastTurn(record);
 
   if (turn?.status !== "interrupted" || turn.interruptRequestedAt != null) return null;
+
+  if (assigned !== undefined && turn.workerAttemptId !== assigned) return null;
 
   if (!canResume(model, record, turn, admission)) return null;
 

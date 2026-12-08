@@ -40,14 +40,16 @@ export const userTurn = (
 /** A native start out of Limited belongs to the owner of the quota-stopped Turn. */
 export const canAdoptLimitedTurn = (
   record: SessionRecord,
-  pinned: AttemptId | null | undefined
+  assigned: AttemptId | null | undefined,
+  pinned: AttemptId | null
 ) => {
+  if (assigned === undefined || (assigned !== null && assigned !== pinned)) return false;
   const prior = lastTurn(record);
 
   if (prior === undefined) return false;
   const owner = resolveTurnOwner(prior);
 
-  return owner.kind === "session" || (owner.kind === "attempt" && owner.attemptId === pinned);
+  return owner.kind === "session" || (owner.kind === "attempt" && owner.attemptId === assigned);
 };
 
 /** Turns started by the Harness itself, including background reports and terminal input. */

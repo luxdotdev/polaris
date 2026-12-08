@@ -309,18 +309,25 @@ const make = Effect.gen(function* () {
   ) {
     const { commandId, command } = input;
     let before: ReadModel | null = null;
+    const reset = input.resetResumeKey !== undefined && Predicate.isTagged(command, "Continue");
 
     const result = yield* store
       .commit({
         commandId,
-        decide: (model) => {
+        readTurnAssignment: reset ? command.sessionId : undefined,
+        recordRejection: !reset,
+        decide: (model, assigned) => {
           before = model;
 
           if (
-            input.resetResumeKey !== undefined &&
-            Predicate.isTagged(command, "Continue") &&
-            resumeDue(model, command.sessionId, resetAdmissionOf(store, command.sessionId))?.key !==
-              input.resetResumeKey
+            reset &&
+            (assigned === undefined ||
+              resumeDue(
+                model,
+                command.sessionId,
+                resetAdmissionOf(store, command.sessionId),
+                assigned
+              )?.key !== input.resetResumeKey)
           )
             return Effect.fail(
               new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })

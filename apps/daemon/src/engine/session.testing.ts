@@ -124,7 +124,9 @@ export interface ModelOptions {
   /** The Harness can change Model mid-session; without it, `SetModel` is refused once it has a cursor. */
   readonly switchModel: boolean;
   /** The assignment at the first Turn and the eligible pin when the native Turn reports. */
-  readonly nativeWorker?: { readonly owner: AttemptId; readonly pinned: AttemptId | null };
+  readonly nativeWorker?:
+    | { readonly owner: AttemptId; readonly pinned: AttemptId | null }
+    | { readonly owner: null; readonly assigned: AttemptId; readonly pinned: AttemptId | null };
 }
 
 const recordOf = (snapshot: ModelSnapshot): SessionRecord | undefined =>
@@ -389,6 +391,10 @@ const INPUTS = {
             type: "harness.turnStarted",
             turnId: TurnId.make(`auto${c.n}`),
             pinnedAttemptId: c.options.nativeWorker?.pinned ?? null,
+            assignedAttemptId:
+              c.options.nativeWorker?.owner === null
+                ? c.options.nativeWorker.assigned
+                : (c.options.nativeWorker?.pinned ?? null),
             prompt: "",
             at: AT,
             trigger: TurnTrigger.cases.BackgroundTasksReported.make({

@@ -104,6 +104,30 @@ test("TurnStarted sees local assignment and retirement earlier in its batch, ind
     ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   ));
 
+test("a fresh Turn is stamped with the mirror assignment its commit admitted", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      yield* commit(store, [created]);
+      const replacement = draft(attempt.taskId, "replacement", worker.id);
+      let current = attempt;
+      store.setTurnAttemptSource?.(() => current.id);
+      yield* store.commit({
+        commandId: null,
+        readTurnAssignment: worker.id,
+        decide: (_, assigned) => {
+          if (assigned !== attempt.id) return Effect.succeed([]);
+          // A newer mirror must not replace the owner between the admission decision and its stamp.
+          current = replacement;
+
+          return Effect.succeed(turnEvents(0));
+        },
+      });
+      yield* commit(store, turnEvents(1));
+      expect(yield* owners(store)).toEqual([attempt.id, replacement.id]);
+    }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  ));
+
 const mirror = (current: Attempt, revision: number, previous: Attempt[] = []) =>
   RemoteWorkerAssignment.make({
     graph: Constellation.make(

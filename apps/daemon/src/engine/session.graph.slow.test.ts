@@ -161,9 +161,9 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       Effect.flatMap(EventStore, (store) => store.model)
     ).pipe(Effect.map((model) => [...model.workspaces.keys()][0]!));
 
-    const beforeNative =
+    const nativeFixture =
       options.nativeWorker === undefined
-        ? Effect.void
+        ? { before: Effect.void, after: Effect.void }
         : yield* nativeWorkerFixture(
             yield* inEngine(EventStore),
             workspaceId,
@@ -209,9 +209,9 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     const reportNative = Effect.fnUntraced(function* (snapshot: ModelSnapshot) {
       const worker = options.nativeWorker;
 
-      // In this race the real Review Stop wins the commit lock after native admission pinned its slot.
-      if (worker?.pinned === null) beforeNextCommit = beforeNative;
-      else yield* beforeNative;
+      // Dispatch or Review Stop wins the commit lock after the reporting Harness has checked admission.
+      if (worker?.pinned === null) beforeNextCommit = nativeFixture.before;
+      else yield* nativeFixture.before;
       emit(
         snapshot,
         HarnessEvent.TurnStarted({
@@ -223,7 +223,10 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
         })
       );
 
-      if (worker && worker.owner !== worker.pinned)
+      if (
+        worker &&
+        (worker.pinned === null || (worker.owner !== null && worker.owner !== worker.pinned))
+      )
         yield* waitUntil(() => driver.latest(SESSION)!.interrupts === 1);
     });
 
@@ -477,6 +480,17 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       yield* settle(observeModel(snapshot), done);
     }
 
+    if (options.nativeWorker !== undefined) {
+      const observedOwners = (yield* record())?.turns.map((turn) => turn.workerAttemptId);
+
+      const expectedOwners = snapshot.machine.context.record?.turns.map(
+        (turn) => turn.workerAttemptId
+      );
+
+      expect(observedOwners).toEqual(expectedOwners);
+      yield* nativeFixture.after;
+    }
+
     // Every command the machine refuses here, the Engine refuses, for the same reason.
     let refused = 0;
 
@@ -540,10 +554,24 @@ test("a native background report starts a fresh Turn from Limited", async () => 
 
 const quotaOwner = AttemptId.make("quota-owner");
 
-for (const [label, pinned] of [
-  ["Review Stop commits before controller teardown", null],
-  ["a replacement already holds a slot", AttemptId.make("replacement")],
-  ["the same Blocked Attempt holds its slot for a pending report", quotaOwner],
+for (const [label, worker] of [
+  ["Review Stop commits before controller teardown", { owner: quotaOwner, pinned: null }],
+  [
+    "a replacement already holds a slot",
+    { owner: quotaOwner, pinned: AttemptId.make("replacement") },
+  ],
+  [
+    "the same Blocked Attempt holds its slot for a pending report",
+    { owner: quotaOwner, pinned: quotaOwner },
+  ],
+  [
+    "a worker assignment arrives after standalone admission",
+    { owner: null, assigned: quotaOwner, pinned: null },
+  ],
+  [
+    "a former standalone pins its newly assigned Attempt",
+    { owner: null, assigned: quotaOwner, pinned: quotaOwner },
+  ],
 ] as const) {
   test(`a native report when ${label}`, async () => {
     await Effect.runPromise(
@@ -552,7 +580,7 @@ for (const [label, pinned] of [
           harness: "claude",
           liveCoAttach: false,
           switchModel: true,
-          nativeWorker: { owner: quotaOwner, pinned },
+          nativeWorker: worker,
         },
         [
           { type: "start" },

@@ -708,7 +708,7 @@ export const sessionMachine = createMachine({
 
           if (started === null) return HANDLED;
 
-          if (!canAdoptLimitedTurn(record, event.pinnedAttemptId)) {
+          if (!canAdoptLimitedTurn(record, event.assignedAttemptId, event.pinnedAttemptId)) {
             enq.emit({ type: "effect", effect: "interruptNativeTurn" });
 
             return HANDLED;

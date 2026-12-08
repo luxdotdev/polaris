@@ -5,6 +5,7 @@
  * The other engine modules are built on one `EngineRuntime`.
  */
 import type {
+  AttemptId,
   DomainEvent,
   PermissionMode,
   SessionId,
@@ -41,6 +42,16 @@ import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import type { ReadModel, SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
 import type { ShellJob } from "./shellCommands.ts";
+
+type AtCommit<A> = (
+  record: SessionRecord | undefined,
+  model: ReadModel,
+  assigned: AttemptId | null | undefined
+) => A;
+
+interface SignalOptions {
+  readonly readTurnAssignment: true;
+}
 
 export type SignalResult = CommitResult & { readonly effects: ReadonlyArray<SessionEffect> };
 
@@ -153,16 +164,18 @@ const make = Effect.gen(function* () {
 
   const recordDecision = (
     sessionId: SessionId,
-    f: (record: SessionRecord | undefined, model: ReadModel) => ReadonlyArray<DomainEvent>
+    f: AtCommit<ReadonlyArray<DomainEvent>>,
+    options?: SignalOptions
   ) => {
     const activity = touchIdle(sessionId);
 
     const committed = store.commit({
       commandId: null,
-      decide: (model) => {
+      readTurnAssignment: options?.readTurnAssignment ? sessionId : undefined,
+      decide: (model, assigned) => {
         const record = model.sessions.get(sessionId);
 
-        return Effect.succeed(f(record, model));
+        return Effect.succeed(f(record, model, assigned));
       },
     });
 
@@ -213,24 +226,29 @@ const make = Effect.gen(function* () {
 
   const signalWith = (
     sessionId: SessionId,
-    input: (record: SessionRecord | undefined, model: ReadModel) => SessionInput
+    input: AtCommit<SessionInput>,
+    options?: SignalOptions
   ): Effect.Effect<SignalResult, ServiceError> =>
     Effect.gen(function* () {
       let effects: ReadonlyArray<SessionEffect> = [];
       let settled = false;
       const at = yield* now;
 
-      const result = yield* recordDecision(sessionId, (record, model) => {
-        let decision = decideSession(record, input(record, model));
-        const refusal = wakingBudgetRefusal(model, record, decision.events);
+      const result = yield* recordDecision(
+        sessionId,
+        (record, model, assigned) => {
+          let decision = decideSession(record, input(record, model, assigned));
+          const refusal = wakingBudgetRefusal(model, record, decision.events);
 
-        if (refusal !== null)
-          decision = decideSession(record, { type: "session.fail", message: refusal, at });
-        effects = decision.effects;
-        settled = settlesStop(decision.events);
+          if (refusal !== null)
+            decision = decideSession(record, { type: "session.fail", message: refusal, at });
+          effects = decision.effects;
+          settled = settlesStop(decision.events);
 
-        return decision.events;
-      });
+          return decision.events;
+        },
+        options
+      );
 
       if (settled) yield* cancelInterrupt(sessionId);
 
@@ -486,7 +504,8 @@ export class EngineRuntime extends Context.Service<
     /** `signal` with an input built from the record it is decided against. */
     readonly signalWith: (
       sessionId: SessionId,
-      input: (record: SessionRecord | undefined, model: ReadModel) => SessionInput
+      input: AtCommit<SessionInput>,
+      options?: SignalOptions
     ) => Effect.Effect<SignalResult, ServiceError>;
     /** The Turn in flight fails and the session goes Failed. */
     readonly failSession: (

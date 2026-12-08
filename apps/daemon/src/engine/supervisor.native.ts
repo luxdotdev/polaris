@@ -28,18 +28,23 @@ export const nativeTurnStarted = (
     sessionId,
     (pinned) =>
       Effect.gen(function* () {
-        const result = yield* rt.signalWith(sessionId, (record, model) => {
-          const pin = record?.session.state === "limited" ? pinned() : null;
+        const result = yield* rt.signalWith(
+          sessionId,
+          (record, model, assignedAttemptId) => {
+            const pin = record?.session.state === "limited" ? pinned() : null;
 
-          return {
-            type: "harness.turnStarted",
-            turnId: event.turnId,
-            prompt: event.prompt ?? "",
-            trigger: event.trigger ?? null,
-            pinnedAttemptId: activeAdmissionAttempt(model, sessionId, pin, "native"),
-            at,
-          };
-        });
+            return {
+              type: "harness.turnStarted",
+              turnId: event.turnId,
+              prompt: event.prompt ?? "",
+              trigger: event.trigger ?? null,
+              pinnedAttemptId: activeAdmissionAttempt(model, sessionId, pin, "native"),
+              assignedAttemptId,
+              at,
+            };
+          },
+          { readTurnAssignment: true }
+        );
 
         if (result.effects.includes("interruptNativeTurn")) return yield* stop;
         const record = "model" in result ? result.model.sessions.get(sessionId) : undefined;
