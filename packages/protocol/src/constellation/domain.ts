@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import { HarnessKind } from "../harnesses.ts";
-import { HostId, SessionId, Timestamp, TurnId, WorkspaceId } from "../ids.ts";
+import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
   ModelId,
   optionalArray,
@@ -179,6 +179,11 @@ export const LoopReading = Schema.TaggedUnion({
   Count: {
     count: Schema.NullOr(Revision),
     breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
+    /** Open Lows and open pre-existing records, for the exit report. */
+    remaining: optionalArray(
+      Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
+    ),
+    remainingTotal: Schema.optionalKey(Revision),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */
@@ -188,12 +193,12 @@ export const LoopReading = Schema.TaggedUnion({
 export type LoopReading = typeof LoopReading.Type;
 
 /**
- * What a reading is of: the Round's accepted Attempts and the checkout head when it was taken.
- * A reading of anything else is stale and never decides the Loop.
+ * What a reading is of: the Round's accepted Attempts and its check's commit, when known.
+ * A reading of a stale Round never decides the Loop.
  */
 export const LoopBasis = Schema.Struct({
   attempts: Schema.Array(AttemptId),
-  /** The Loop's checkout head a command ran at; null where no checkout is read. */
+  /** A Command's checkout head or a Count's accepted review commit; null when neither applies. */
   head: Schema.NullOr(Schema.String),
 });
 
@@ -568,6 +573,8 @@ export class ConstellationSettings extends Schema.Class<ConstellationSettings>(
   questionCoalescingMs: Schema.optionalKey(Revision),
   /** Experimental: the session that starts the Constellation becomes its Navigator (ADR 0124). */
   navigator: Schema.optionalKey(Schema.Boolean),
+  /** Override the fresh Lead seat when an existing Session becomes the Navigator (ADR 0130). */
+  navigatorLead: Schema.optionalKey(Schema.NullOr(HarnessSelection)),
 }) {}
 
 export const NotificationItem = Schema.TaggedUnion({

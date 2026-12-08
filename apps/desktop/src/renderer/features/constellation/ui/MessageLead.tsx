@@ -13,7 +13,7 @@ import {
   DialogTitle,
   Textarea,
 } from "@polaris/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { constellationCommands } from "../client.ts";
 import type { MessageDraft } from "../state.ts";
 
@@ -66,19 +66,28 @@ const Body = ({
   );
 };
 
+/** `allowed` false (a Navigator once the Constellation ends) closes it and drops the draft. */
 export const MessageLeadDialog = ({
   hostKey,
   constellationId,
   draft,
   onClose,
+  allowed = true,
 }: {
   readonly hostKey: string;
   readonly constellationId: ConstellationId;
   readonly draft: MessageDraft | null;
   readonly onClose: () => void;
+  readonly allowed?: boolean;
 }) => {
+  const stale = !allowed && draft !== null;
+
+  useEffect(() => {
+    if (stale) onClose();
+  }, [stale, onClose]);
+
   const send = (text: string) => {
-    if (draft === null) return;
+    if (draft === null || !allowed) return;
     onClose();
     void constellationCommands.message(
       hostKey,
@@ -93,7 +102,10 @@ export const MessageLeadDialog = ({
   };
 
   return (
-    <Dialog open={draft !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+    <Dialog
+      open={draft !== null && allowed}
+      onOpenChange={(open) => (open ? undefined : onClose())}
+    >
       <DialogContent>
         {draft === null ? null : (
           <Body key={draft.title} draft={draft} onSend={send} onClose={onClose} />

@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import type { LoopCheckProcess, LoopCheckSettlement } from "@polaris/protocol";
-import { liveProcessTable } from "../../harness/processTable.ts";
+import { liveProcessTable } from "../../platform/processTable.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { killTree, ownProcessGroup, shellCommand } from "../../platform/processes.ts";
 import { processCreated } from "../../platform/windowsNative.ts";

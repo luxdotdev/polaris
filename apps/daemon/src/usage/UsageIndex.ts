@@ -1,11 +1,12 @@
 /**
- * The Usage index service: incremental passes over the Harness logs, run on
- * in the background, in bounded steps, when a Client asks (`usage.query`,
+ * The Usage index service: incremental passes over the Harness logs, run
+ * in the background, in bounded steps, when a Client with user access asks (`usage.query`,
  * `usage.watch`), after each Turn, and on log changes while a Client watches.
- * Nothing runs on a timer when idle.
+ * Token indexing never runs on a timer.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PlanLimit, UsageReport, UsageStreamItem } from "@polaris/protocol";
+import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
 import {
   Clock,
   Context,
@@ -20,14 +21,8 @@ import {
 } from "effect";
 import { watchRoot } from "../files/search/watch.ts";
 import { paths } from "../paths.ts";
-import { PlanLimitSink } from "../services.ts";
-import {
-  historyKey,
-  type LimitHistory,
-  limitHistory,
-  RETAIN_MS,
-  weeklyPerSession,
-} from "./limitHistory.ts";
+import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
+import { type LimitHistory, limitHistory, RETAIN_MS, weeklyPerSession } from "./limitHistory.ts";
 import { claudeRoots } from "./claude.ts";
 import { openUsageDb } from "./db.ts";
 import { codexHome, type Env, GC_EVERY_BYTES, type UsageHarness } from "./indexer.ts";
@@ -38,6 +33,14 @@ import { type UsageQuery, UsageIndex } from "./service.ts";
 import { SessionActivity, UsageSessions } from "./sessions.ts";
 import { inProcessRunner } from "./runner.ts";
 import { writerOver } from "./writer.ts";
+import {
+  absenceKey,
+  accountKey,
+  emptyCodexBar,
+  LimitSourceCache,
+  pruneSource,
+  type SourceInventory,
+} from "./sources/cache.ts";
 
 const HARNESSES: ReadonlyArray<UsageHarness> = ["claude", "codex"];
 
@@ -62,6 +65,12 @@ export interface UsageIndexOptions {
   readonly planLimitSeed?: Effect.Effect<ReadonlyArray<PlanLimit>>;
   /** How long a seed read stands before a new watch reads the logs again. */
   readonly seedEveryMs?: number;
+  /** Finds the CLI independently of its on/off setting. No detection provider means not found. */
+  readonly codexbarFound?: Effect.Effect<boolean>;
+  /** Clears old CodexBar readings before serving the first snapshot when the Host disabled it. */
+  readonly codexBarSetting?: Effect.Effect<boolean | null | undefined>;
+  /** Queues a background refresh after a watch takes its snapshot. */
+  readonly refreshLimitSources?: Effect.Effect<void>;
   /** How the log roots are watched (`watchRoot`'s policy); tests pass a platform and record the watches. */
   readonly watch?: Pick<NonNullable<Parameters<typeof watchRoot>[2]>, "platform" | "open">;
 }
@@ -72,14 +81,32 @@ const SEED_EVERY_MS = 60_000;
 /** Long enough for an incremental pass; a first pass over gigabytes answers with `indexing`. */
 const ANSWER_WITHIN_MS = 250;
 
-const planLimitKey = (limit: PlanLimit) =>
-  `${limit.harness}\u0000${limit.kind}\u0000${limit.scope ?? ""}`;
+const Observation = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  source: Schema.Literals(["harness", "codexbar"]),
+  observedAt: Schema.String,
+});
 
-const PlanLimitJson = Schema.fromJsonString(PlanLimit);
+const decodeObservation = Schema.decodeUnknownOption(Schema.fromJsonString(Observation));
 
-const decodePlanLimit = Schema.decodeUnknownOption(PlanLimitJson);
+const removed = ({ provider, account }: PlanLimitObservation) =>
+  UsageStreamItem.cases.PlanLimitRemoved.make({ provider, account, kind: "five-hour" });
 
-const encodePlanLimit = Schema.encodeSync(PlanLimitJson);
+const keepsPlanLimit = (
+  next: PlanLimitObservation,
+  current: PlanLimitObservation,
+  updateHarnessTie = true
+) => {
+  const delta = Date.parse(next.observedAt) - Date.parse(current.observedAt);
+
+  return (
+    delta > 0 ||
+    (delta === 0 &&
+      next.source === "harness" &&
+      (current.source === "codexbar" || updateHarnessTie))
+  );
+};
 
 const isUsageHarness = (harness: string): harness is UsageHarness =>
   HARNESSES.some((known) => known === harness);
@@ -97,6 +124,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   // Opened on first use: an idle Daemon never touches the index.
   let openDb: ReturnType<typeof openUsageDb> | null = null;
+  const hasDb = () => openDb !== null || existsSync(dbPath);
 
   const opened = yield* Effect.cached(
     Effect.sync(() => {
@@ -142,13 +170,23 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const refresh = (harnesses: ReadonlyArray<UsageHarness> = HARNESSES) =>
     Effect.flatMap(request(harnesses), Deferred.await);
 
-  const query = Effect.fn("usage.query")(function* (q: UsageQuery) {
-    const done = yield* request(
-      q.harness === null ? HARNESSES : HARNESSES.filter((h) => h === q.harness)
-    );
+  const query = Effect.fn("usage.query")(function* (q: UsageQuery, userAccess?: () => boolean) {
+    if (userAccess?.() !== false) {
+      const done = yield* request(
+        q.harness === null ? HARNESSES : HARNESSES.filter((h) => h === q.harness)
+      );
 
-    // A quick pass finishes first; a long one (the first over big logs) goes on in the background.
-    yield* Deferred.await(done).pipe(Effect.timeoutOption(answerWithinMs));
+      // A quick pass finishes first; a long one goes on in the background.
+      yield* Deferred.await(done).pipe(Effect.timeoutOption(answerWithinMs));
+    } else if (!hasDb()) {
+      return new UsageReport({
+        buckets: [],
+        indexedAt: null,
+        indexing: false,
+        codexbarFound: yield* options.codexbarFound ?? Effect.succeed(false),
+      });
+    }
+
     const { db, writer } = yield* opened;
 
     return new UsageReport({
@@ -160,22 +198,39 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       }),
       indexedAt: writer.meta("indexedAt"),
       indexing: passes.isRunning(),
+      codexbarFound: yield* options.codexbarFound ?? Effect.succeed(false),
     });
   });
 
   // Plan Limits (ENG-206): the drivers report them here; the last value of each survives restarts.
   const limits = new Map<string, PlanLimit>();
+  const absent = new Map<string, PlanLimitObservation>();
 
   const loadedLimits = yield* Effect.cached(
-    Effect.map(opened, ({ writer }) => {
-      for (const text of writer.planLimits()) {
-        const limit = decodePlanLimit(text);
+    Effect.gen(function* () {
+      const { writer, history } = yield* opened;
+      const disabled = (yield* options.codexBarSetting ?? Effect.succeed(null)) === false;
 
-        if (Option.isSome(limit) && !limits.has(planLimitKey(limit.value)))
-          limits.set(planLimitKey(limit.value), limit.value);
+      for (const limit of writer.planLimits()) limits.set(planLimitKey(limit), limit);
+
+      for (const record of writer.noFiveHour()) {
+        const observation = decodeObservation(record);
+
+        if (Option.isSome(observation))
+          absent.set(accountKey(observation.value), observation.value);
       }
+
+      if (disabled) pruneSource(emptyCodexBar, limits, absent, writer, history);
     })
   );
+
+  const reconcile = Effect.fnUntraced(function* (inventory: SourceInventory) {
+    const { writer, history } = yield* opened;
+    yield* loadedLimits;
+    const changes = pruneSource(inventory, limits, absent, writer, history);
+
+    if (changes.length > 0) yield* PubSub.publishAll(pubsub, changes);
+  });
 
   /** The whole-plan weekly window carries how much of it a 5-hour window uses (the forecast's estimate). */
   const withSessionBurn = (limit: PlanLimit, history: LimitHistory): PlanLimit => {
@@ -183,23 +238,15 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const now = Date.parse(limit.observedAt);
     const since = now - RETAIN_MS;
 
-    const fiveHour = history.readings(
-      historyKey({ harness: limit.harness, kind: "five-hour", scope: null }),
-      since
-    );
+    const key = planLimitKey({ ...limit, kind: "five-hour" });
 
-    const weekly = history.readings(historyKey(limit), since);
+    if (!limits.has(key)) return PlanLimit.make({ ...limit, weeklyPerSession: null });
+    const fiveHour = history.readings(key, since);
 
-    return new PlanLimit({
-      harness: limit.harness,
-      kind: limit.kind,
-      scope: limit.scope,
-      windowMinutes: limit.windowMinutes,
-      usedPercent: limit.usedPercent,
-      status: limit.status,
-      resetsAt: limit.resetsAt,
-      observedAt: limit.observedAt,
-      plan: limit.plan,
+    const weekly = history.readings(planLimitKey(limit), since);
+
+    return PlanLimit.make({
+      ...limit,
       weeklyPerSession: weeklyPerSession(fiveHour, weekly, now),
     });
   };
@@ -207,11 +254,70 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const reportPlanLimit = Effect.fn("usage.planLimit")(function* (reported: PlanLimit) {
     const { writer, history } = yield* opened;
     yield* loadedLimits;
+    const removal = reported.kind === "five-hour" ? absent.get(accountKey(reported)) : undefined;
+
+    if (removal !== undefined && !keepsPlanLimit(reported, removal, false)) return;
     history.record(reported);
+    const key = planLimitKey(reported);
+    const previous = limits.get(key);
+
+    if (previous !== undefined && !keepsPlanLimit(reported, previous)) return;
+
     const limit = withSessionBurn(reported, history);
-    limits.set(planLimitKey(limit), limit);
-    writer.putPlanLimit(planLimitKey(limit), encodePlanLimit(limit));
+    limits.set(key, limit);
+    writer.putPlanLimit(limit);
     yield* PubSub.publish(pubsub, UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
+  });
+
+  const noFiveHour = Effect.fn("usage.noFiveHour")(function* (observation: PlanLimitObservation) {
+    const { db, writer, history } = yield* opened;
+    yield* loadedLimits;
+    const identity = accountKey(observation);
+    const previous = absent.get(identity);
+
+    if (previous && !keepsPlanLimit(observation, previous, false)) return;
+
+    const known = [...limits.values()].filter((limit) => accountKey(limit) === identity);
+    const windows = known.filter((limit) => limit.kind === "five-hour");
+
+    if (windows.some((limit) => !keepsPlanLimit(observation, limit))) return;
+
+    const keys = windows.map(planLimitKey);
+    const weekly = known.find((limit) => limit.kind === "weekly" && limit.scope === null);
+
+    const updated =
+      weekly?.weeklyPerSession == null
+        ? null
+        : PlanLimit.make({ ...weekly, weeklyPerSession: null });
+
+    db.transaction(() => {
+      writer.putMeta(absenceKey(identity), JSON.stringify(observation));
+      history.clear(planLimitKey({ ...observation, kind: "five-hour", scope: null }));
+
+      for (const key of keys) {
+        writer.deletePlanLimit(key);
+        history.clear(key);
+      }
+
+      if (updated !== null) writer.putPlanLimit(updated);
+    })();
+
+    absent.set(identity, observation);
+
+    for (const key of keys) limits.delete(key);
+
+    if (updated !== null) limits.set(planLimitKey(updated), updated);
+
+    if (previous === undefined || keys.length > 0 || updated !== null) {
+      const changes = [removed(observation)];
+
+      yield* PubSub.publishAll(
+        pubsub,
+        updated === null
+          ? changes
+          : [...changes, UsageStreamItem.cases.PlanLimitChanged.make({ limit: updated })]
+      );
+    }
   });
 
   const seedEveryMs = options.seedEveryMs ?? SEED_EVERY_MS;
@@ -229,15 +335,15 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       for (const limit of yield* options.planLimitSeed) {
         const known = limits.get(planLimitKey(limit));
 
-        if (known === undefined || known.observedAt < limit.observedAt)
+        if (known === undefined || keepsPlanLimit(limit, known, false))
           yield* reportPlanLimit(limit);
       }
     });
 
-  // Watching the log roots while a Client is subscribed and the index is in use; a watch for
-  // Plan Limits alone costs nothing. `watchRoot`: FSEvents on macOS, bounded watches elsewhere.
+  // Watch log roots only while the index is in use and a subscriber can read the logs.
   let watchers: Array<Promise<() => void>> = [];
-  let subscribers = 0;
+  const subscribers = new Set<() => boolean>();
+  const hasActiveSubscriber = () => [...subscribers].some((hasAccess) => hasAccess());
 
   const roots = (): Array<[UsageHarness, string]> => [
     ...claudeRoots(env, env.HOME ?? "").map((root): [UsageHarness, string] => ["claude", root]),
@@ -247,14 +353,18 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   /** Resolves once every wanted root is armed (a missing root is skipped). */
   const syncWatchers = (): Promise<void> => {
-    const wanted = subscribers > 0 && used;
+    const wanted = used && hasActiveSubscriber();
 
     if (wanted && watchers.length === 0) {
       watchers = roots().map(([harness, root]) =>
-        watchRoot(root, () => Queue.offerUnsafe(wakeups, harness), {
-          ...options.watch,
-          includeNonGit: true,
-        }).catch(() => () => undefined)
+        watchRoot(
+          root,
+          () => {
+            if (hasActiveSubscriber()) Queue.offerUnsafe(wakeups, harness);
+            else void syncWatchers();
+          },
+          { ...options.watch, includeNonGit: true }
+        ).catch(() => () => undefined)
       );
     }
 
@@ -267,33 +377,49 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   };
 
   // Arms in the background; the catch-up `request` below waits for it.
-  const startWatching = Effect.sync(() => {
-    subscribers++;
-    void syncWatchers();
-  });
+  const watchLogs = (hasAccess: () => boolean) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        subscribers.add(hasAccess);
+        void syncWatchers();
+      }),
+      () =>
+        Effect.sync(() => {
+          subscribers.delete(hasAccess);
+          void syncWatchers();
+        })
+    );
 
-  const stopWatching = Effect.sync(() => {
-    subscribers--;
-    void syncWatchers();
-  });
+  const changes: UsageIndex["Service"]["changes"] = (userAccess) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const hasAccess = () => userAccess?.() ?? true;
+        const active = hasAccess();
 
-  const changes = Stream.unwrap(
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(startWatching, () => stopWatching);
-      // Seeded before subscribing, so seeded values come once, with the known ones.
-      yield* seedLimits(false);
-      const subscription = yield* PubSub.subscribe(pubsub);
+        if (active) {
+          yield* watchLogs(hasAccess);
 
-      const known = [...limits.values()].map((limit) =>
-        UsageStreamItem.cases.PlanLimitChanged.make({ limit })
-      );
+          // Seeded before subscribing, so seeded values come once, with the known ones.
+          if (hasAccess()) yield* seedLimits(false);
+        } else if (hasDb()) yield* loadedLimits;
 
-      // Catch up in the background, once the index is in use (a Client queried it).
-      if (used) yield* request(HARNESSES);
+        const subscription = yield* PubSub.subscribe(pubsub);
 
-      return Stream.concat(Stream.fromIterable(known), Stream.fromSubscription(subscription));
-    })
-  );
+        const known = [
+          ...[...absent.values()].map(removed),
+          ...[...limits.values()].map((limit) =>
+            UsageStreamItem.cases.PlanLimitChanged.make({ limit })
+          ),
+        ];
+
+        if (active && userAccess?.() === true) yield* options.refreshLimitSources ?? Effect.void;
+
+        // Catch up in the background, once the index is in use.
+        if (active && used && hasAccess()) yield* request(HARNESSES);
+
+        return Stream.concat(Stream.fromIterable(known), Stream.fromSubscription(subscription));
+      })
+    );
 
   // Log changes (while watched) and Turn ends wake a pass, once they settle.
   const settle = Effect.gen(function* () {
@@ -337,14 +463,32 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     };
   });
 
-  const service = UsageIndex.of({ refresh, query, responses, changes, planLimits });
+  const cachedPlanLimits = Effect.suspend(() =>
+    hasDb() ? Effect.andThen(loadedLimits, planLimits) : Effect.succeed([])
+  );
 
-  return { service, planLimits: PlanLimitSink.of({ report: reportPlanLimit }) };
+  const service = UsageIndex.of({
+    refresh,
+    query,
+    responses,
+    changes,
+    planLimits,
+    cachedPlanLimits,
+  });
+
+  return {
+    service,
+    planLimits: PlanLimitSink.of({ report: reportPlanLimit, noFiveHour }),
+    reconcile,
+  };
 });
 
 export const UsageIndexLive = (options: UsageIndexOptions = {}) =>
   Layer.effectContext(
-    Effect.map(makeUsageIndex(options), ({ service, planLimits }) =>
-      Context.make(UsageIndex, service).pipe(Context.add(PlanLimitSink, planLimits))
+    Effect.map(makeUsageIndex(options), ({ service, planLimits, reconcile }) =>
+      Context.make(UsageIndex, service).pipe(
+        Context.add(PlanLimitSink, planLimits),
+        Context.add(LimitSourceCache, LimitSourceCache.of({ reconcile }))
+      )
     )
   );

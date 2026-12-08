@@ -79,10 +79,28 @@ CREATE TABLE session_map (
   session_id TEXT NOT NULL,
   PRIMARY KEY (harness, native)
 ) WITHOUT ROWID;
-
--- The last value of each Plan Limit window, so it outlives a Daemon restart.
-CREATE TABLE plan_limits (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 `;
+
+/** Rebuilds only the Plan Limit tables: the token index still has the same schema. */
+const PLAN_LIMIT_SCHEMA_VERSION = "3";
+
+const ensurePlanLimitTables = (db: Database) => {
+  const saved = db.query("SELECT value FROM meta WHERE key = 'plan-limit-schema' AND value = ?");
+
+  if (saved.get(PLAN_LIMIT_SCHEMA_VERSION) !== null) return;
+  db.transaction(() => {
+    if (saved.get(PLAN_LIMIT_SCHEMA_VERSION) !== null) return;
+    db.run(`
+      DROP TABLE IF EXISTS plan_limits;
+      DROP TABLE IF EXISTS plan_limit_history;
+      CREATE TABLE plan_limits (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+      DELETE FROM meta WHERE key LIKE 'plan-limit-no-five-hour:%';
+    `);
+    db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('plan-limit-schema', ?)", [
+      PLAN_LIMIT_SCHEMA_VERSION,
+    ]);
+  }).immediate();
+};
 
 const version = (db: Database): number | null => {
   try {
@@ -123,6 +141,8 @@ export const openUsageDb = (path: string): Database => {
       db.run("INSERT INTO meta (key, value) VALUES ('schema', ?)", [String(SCHEMA_VERSION)]);
     })();
   }
+
+  ensurePlanLimitTables(db);
 
   return db;
 };

@@ -55,11 +55,72 @@ module vulnerabilities_model {
   pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, SCANNER)
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
+  /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
+  type Checkout = { path: int, generation: int }
+  type ScopedRecord = { id: int, checkout: Checkout, review: int, side: int, round: int,
+                        open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool }
+
+  pure def heldBy(author: int, authorSide: int, written: int,
+                  review: int, side: int, round: int, phase: str): bool =
+    phase != "settled" and review > 0 and author == review and authorSide != side and written >= round
+
+  pure def visibleIn(r: ScopedRecord, checkout: Checkout, review: int, side: int, round: int, phase: str): bool = {
+    val paired = review > 0 and r.review == review
+    val related = paired and (phase != "betweenRounds" or r.round < round)
+    and { r.checkout == checkout or related, not(heldBy(r.review, r.side, r.round, review, side, round, phase)) }
+  }
+
+  /** Replay one shared record's visible contributions in event order. */
+  type Contribution = { review: int, side: int, round: int, field: str, value: int }
+  type Contents = { suggestion: int, additions: Set[(str, int)] }
+
+  pure def readContents(writes: List[Contribution], review: int, side: int, round: int, phase: str): Contents =
+    writes.foldl({ suggestion: 0, additions: Set() }, (seen, write) =>
+      if (heldBy(write.review, write.side, write.round, review, side, round, phase)) seen
+      else if (write.field == "suggestion") { ...seen, suggestion: write.value }
+      else { ...seen, additions: seen.additions.union(Set((write.field, write.value))) })
+
+  /** Decide against the caller's Open record, then apply the intent in each replay independently. */
+  pure def openWrite(visibleOpen: bool, storedOpen: bool): { accepted: bool, applied: bool } =
+    { accepted: visibleOpen, applied: visibleOpen and storedOpen }
+
+  /** Either post-write list can exceed the cap, but the refusal does not distinguish them. */
+  pure def pairedBudget(visible: int, stored: int, cap: int): str =
+    if (visible > cap or stored > cap) "too-large" else "accepted"
+
+  /** Only an original report can be matched without being shown. */
+  pure def matchesDraft(visible: Contents, fingerprint: int, hiddenFirstReport: Set[int]): bool =
+    visible.additions.contains(("fingerprint", fingerprint)) or hiddenFirstReport.contains(fingerprint)
+
+  /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
+  pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
+    confirmationVisible or publishedRecord
+
+  pure def verifiedLabel(r: ScopedRecord): bool =
+    r.preExisting and r.labelVerified and r.observationsVerified
+
+  pure def afterFind(r: ScopedRecord, observationAtBase: bool, checked: bool): ScopedRecord =
+    { ...r, preExisting: r.preExisting and (not(checked) or observationAtBase),
+      observationsVerified: r.observationsVerified and checked and observationAtBase }
+
+  pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
+    readingRevision == journalRevision
+
+  pure def unpairedInLoop(attempt: { worker: int, checkout: Checkout, started: int, ended: int },
+                          sweep: { worker: int, checkout: Checkout, started: int }): bool =
+    sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
+
+  pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
+    r.open and r.severity >= threshold and not(verifiedLabel(r))
+
+  pure def reportedAtExit(r: ScopedRecord): bool =
+    r.open and (r.severity == 1 or verifiedLabel(r))
+
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
 
-  /** `found`: the records it found. */
-  type Sweep = { id: int, runner: Runner, ended: bool, found: Set[int] }
+  /** Independent observations are stored even when another Sweep already confirmed the fix. */
+  type Sweep = { id: int, runner: Runner, ended: bool, found: Set[int], noLongerFound: Set[int] }
   /** `afterSweep` is the number of the newest Sweep when the fix was recorded. */
   type Fix = { runner: Runner, afterSweep: int }
   type Record = {
@@ -185,7 +246,7 @@ module vulnerabilities_model {
     if (running(v, runner).length() > 0 or v.sweeps.length() >= MAX_SWEEPS) refused(v)
     else {
       ...v,
-      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: Set() }),
+      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: Set(), noLongerFound: Set() }),
       last: Done,
     }
 
@@ -218,16 +279,18 @@ module vulnerabilities_model {
     else withRecord({ ...v, last: Done }, id, { ...r, fixes: r.fixes.union(Set({ runner: runner, afterSweep: v.sweeps.length() })) })
   }
 
-  /** A Sweep can't both find it and no longer find it; one not Open is left as it is. */
+  /** A Sweep can't both find it and no longer find it; only an Open record can become Fixed. */
   pure def finish(v: View, runner: Runner, gone: int): View =
     if (running(v, runner).length() == 0) refused(v)
     else {
       val s = running(v, runner)[0]
-      val ended = withSweep({ ...v, last: Done }, { ...s, ended: true })
       val id = if (gone == 0) 0 else named(v, gone)
+      val status = if (id == 0) "none" else v.records.get(id).status
+      val observed = if (status == "open" or status == "fixed") Set(id) else Set()
+      val ended = withSweep({ ...v, last: Done }, { ...s, ended: true, noLongerFound: observed })
       if (id == 0) ended
       else if (s.found.contains(id)) refused(v)
-      else if (v.records.get(id).status != "open") ended
+      else if (status != "open") ended
       else if (verified(v.records.get(id), s))
         moved(
           { ...ended, confirmed: v.confirmed.union(Set({ sweep: s.id, runner: s.runner, fixes: standing(v.records.get(id)) })) },
@@ -395,6 +458,144 @@ module vulnerabilities {
     .then(publish(fixedBy(OPUS)))
     .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
+
+  pure val initial = { path: 1, generation: 0 }
+  pure val sibling = { path: 2, generation: 0 }
+
+  pure val previous = { id: 1, checkout: initial, review: 1, side: 1, round: 1,
+                        open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true }
+
+  run replacementAtTheSamePathDoesNotInheritAnOldBookTest = init.expect(and {
+    visibleIn(previous, initial, 0, 0, 0, "settled"),
+    not(visibleIn(previous, { ...initial, generation: 1 }, 0, 0, 0, "settled")),
+  })
+
+  run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
+    visibleIn(previous, sibling, 1, 2, 2, "dispatched"),
+    visibleIn(previous, sibling, 1, 2, 3, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, sibling, 1, 2, 2, "dispatched")),
+    not(visibleIn({ ...previous, round: 3 }, sibling, 1, 2, 3, "dispatched")),
+    not(visibleIn(previous, sibling, 2, 2, 2, "dispatched")),
+  })
+
+  run settledPairsCanReadSharedHistoryTest = init.expect(and {
+    not(visibleIn(previous, sibling, 1, 2, 1, "dispatched")),
+    visibleIn(previous, sibling, 1, 2, 1, "settled"),
+    not(visibleIn(previous, sibling, 0, 2, 1, "settled")),
+  })
+
+  run publishedHistoryStaysVisibleBetweenRoundsTest = init.expect(and {
+    visibleIn(previous, sibling, 1, 2, 1, "settled"),
+    visibleIn(previous, sibling, 1, 2, 2, "betweenRounds"),
+    visibleIn(previous, sibling, 1, 2, 2, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, sibling, 1, 2, 2, "betweenRounds")),
+    not(visibleIn(previous, sibling, 0, 2, 2, "betweenRounds")),
+  })
+
+  run sharedRecordContributionsPublishTogetherTest = {
+    val published = { review: 1, side: 1, round: 1, field: "suggestion", value: 1 }
+    val current = { ...published, round: 2, value: 2 }
+    val own = { ...current, side: 2, field: "proof", value: 3 }
+    val writes = [published, current, { ...current, field: "location" }, { ...current, field: "fingerprint" },
+                  { ...current, field: "proof" }, { ...current, field: "commit" }, own]
+    val shared = Set(("location", 2), ("fingerprint", 2), ("proof", 2), ("commit", 2))
+    init.expect(and {
+      readContents(writes, 1, 2, 2, "dispatched") == { suggestion: 1, additions: Set(("proof", 3)) },
+      readContents(writes, 1, 1, 2, "dispatched") == { suggestion: 2, additions: shared },
+      readContents(writes, 1, 2, 2, "settled") == { suggestion: 2, additions: shared.union(Set(("proof", 3))) },
+      readContents(writes, 1, 2, 3, "betweenRounds") == readContents(writes, 1, 2, 2, "settled"),
+    })
+  }
+
+  run projectedWriteValidationTest = {
+    val refound = not(heldBy(1, 1, 2, 1, 2, 2, "dispatched"))
+    val published = not(heldBy(1, 1, 2, 1, 2, 2, "settled"))
+    init.expect(and {
+      openWrite(refound, true) == { accepted: false, applied: false },
+      openWrite(published, true) == { accepted: true, applied: true },
+    })
+  }
+
+  run aHeldConfirmationDoesNotRejectAnOpenWriteTest = {
+    val authorOpen = not(showsFixed(false, false))
+    val ordinary = openWrite(authorOpen, true)
+    val held = openWrite(authorOpen, false)
+    val settledOpen = not(showsFixed(true, false))
+    init.expect(and {
+      held.accepted == ordinary.accepted,
+      held.accepted and ordinary.applied,
+      not(held.applied),
+      openWrite(authorOpen, authorOpen).applied,
+      not(openWrite(authorOpen, settledOpen).applied),
+    })
+  }
+
+  run pairedBudgetChecksTheProjectedLimitEvenWhenStoredFitsTest = init.expect(and {
+    pairedBudget(99, 99, 100) == pairedBudget(99, 96, 100),
+    pairedBudget(99, 96, 100) == "accepted",
+    pairedBudget(100, 100, 100) == pairedBudget(100, 97, 100),
+    pairedBudget(100, 97, 100) == "accepted",
+    pairedBudget(101, 101, 100) == pairedBudget(101, 98, 100),
+    pairedBudget(101, 98, 100) == "too-large",
+    pairedBudget(100, 101, 100) == pairedBudget(101, 98, 100),
+  })
+
+  run dedupUsesVisibleFingerprintsAndNotHiddenRefindsTest = {
+    val refind = { review: 1, side: 1, round: 2, field: "fingerprint", value: 5 }
+    val disputed = readContents([refind], 1, 2, 2, "dispatched")
+    val published = readContents([refind], 1, 2, 2, "settled")
+    init.expect(and {
+      not(matchesDraft(disputed, 5, Set(4))),
+      matchesDraft(disputed, 4, Set(4)),
+      matchesDraft(published, 5, Set()),
+    })
+  }
+
+  run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
+    showsFixed(false, true),
+    not(showsFixed(false, false)),
+  })
+
+  run bothSweepsKeepTheirObservationsButOnlyOneConfirmsTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX))).then(publish(Start(SONNET)))
+    .then(publish(swept(SONNET, 1))).then(publish(swept(CODEX, 1)))
+    .expect(and {
+      status(1) == "fixed" and view.records.get(1).fixedBy == 3,
+      view.sweeps[1].noLongerFound == Set(1),
+      view.sweeps[2].noLongerFound == Set(1),
+      view.confirmed.size() == 1 and safety,
+    })
+
+  run onlyVerifiedAttributionIsReportedWithoutCountingTest = init.expect(and {
+    not(blocksLoop(previous, 2)),
+    reportedAtExit(previous),
+    blocksLoop({ ...previous, labelVerified: false }, 2),
+    blocksLoop(afterFind(previous, false, true), 2),
+    not(blocksLoop(afterFind(previous, true, true), 2)),
+    blocksLoop(afterFind(afterFind(previous, false, true), true, true), 2),
+    reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
+    not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {
+    afterFind(previous, false, false).preExisting,
+    blocksLoop(afterFind(previous, false, false), 2),
+    blocksLoop(afterFind(afterFind(previous, false, false), true, true), 2),
+  })
+
+  run countMustStillReadTheJournalBookTest = init.expect(and {
+    currentVulnerabilityCount(2, 2),
+    not(currentVulnerabilityCount(2, 3)),
+    currentVulnerabilityCount(3, 3),
+  })
+
+  run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
+    unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 4 }),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: initial, started: 4 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 0 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: { ...sibling, generation: 1 }, started: 4 })),
+  })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded
     .then(publish(fixedBy(OPUS))).expect(status(1) == "open")

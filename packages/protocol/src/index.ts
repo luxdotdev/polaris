@@ -124,6 +124,8 @@ export * from "./streams.ts";
 
 export * from "./usage.ts";
 
+export * from "./usageMatching.ts";
+
 export * from "./voice.ts";
 
 export * from "./secrets.ts";

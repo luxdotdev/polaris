@@ -18,6 +18,7 @@ export interface InspectorBrief {
   readonly attempt: Attempt;
   readonly claim: Claim;
   readonly inspection: Inspection;
+  readonly checkout: string;
   /** `git diff base...head`, already cut to size; null when this Host can't read it. */
   readonly diff: string | null;
   readonly logbook: ReadonlyArray<LogbookEntry>;
@@ -71,7 +72,7 @@ export const inspectorBrief = (input: InspectorBrief) => {
     list("Criteria", task.criteria).join("\n"),
     list("Area", task.area).join("\n"),
     ["Claim:", ...claimLines(claim)].join("\n"),
-    `Base ${attempt.base} · worktree ${attempt.worktree}`,
+    `Base ${attempt.base} · inspection checkout ${input.checkout}`,
     input.diff === null
       ? `The diff could not be read on this host. Read it with: git diff ${attempt.base}...${claim.head}`
       : [`Diff (git diff ${attempt.base}...${claim.head}):`, input.diff].join("\n"),

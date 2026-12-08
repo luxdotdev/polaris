@@ -55,6 +55,7 @@ import { useCompact } from "./ContextCard.tsx";
 import { NoticeStrip } from "./NoticeStrip.tsx";
 import { useStop, workingStrip } from "./useStop.tsx";
 import { notices } from "../model/notices.ts";
+import { useUsageLow } from "./useUsageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
@@ -159,6 +160,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
+  const usage = useUsageLow(hostKey, session);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -386,6 +388,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           outbox: ui.outbox,
           contextShare: contextShare(session),
           contextDismissedAt,
+          usage: usage.low,
           limited: session.state === "limited",
           resetsAt: session.limitResetsAt ?? null,
           subagents: roster.rows,
@@ -395,6 +398,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
         onUnqueue={props.outbox.edit}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
+        onDismissUsage={usage.dismiss}
+        now={usage.now}
         onSwitchModel={() => setPickerOpen(true)}
         onPlanConstellation={planConstellation}
         onDismissFanOut={() =>

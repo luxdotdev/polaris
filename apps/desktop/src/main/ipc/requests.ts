@@ -608,6 +608,14 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
         )
       )
     ),
+  "usage.codexbar": ({ hostKey }) =>
+    onLive(hostKey, (s) => s.client["settings.get"]({ key: "usage.codexbar", scope: "host" })).pipe(
+      Effect.map(({ value }) => (Schema.is(Schema.Boolean)(value) ? value : null))
+    ),
+  "usage.setCodexbar": ({ hostKey, enabled }) =>
+    onLive(hostKey, (s) =>
+      s.client["settings.set"]({ key: "usage.codexbar", scope: "host", value: enabled })
+    ).pipe(done),
   "terminal.open": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.open"](payload)),
   "terminal.input": ({ hostKey, ...payload }) =>

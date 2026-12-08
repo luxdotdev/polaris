@@ -130,6 +130,7 @@ export const USAGE: UsageQueryView = {
     })),
     indexedAt: ago(1),
     indexing: false,
+    codexbarFound: false,
   },
   estimates: SPEND.map(([, , , n]) => ({ estimatedUsd: n / 1_000_000, unpricedTokens: 0 })),
   pricesFetchedAt: ago(60),

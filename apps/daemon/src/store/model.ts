@@ -52,7 +52,7 @@ import {
 import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
-import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
+import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
 
 export {
   patchQueuedTurn,
@@ -66,6 +66,8 @@ export interface SessionRecord {
   readonly session: AgentSession;
   /** Set once the user renames the session; Harness title suggestions are then ignored. */
   readonly titleLocked: boolean;
+  /** The seat that owned the Turn entering Limited, retained until the next Session State. */
+  readonly limitResetSeat?: string | null;
   /**
    * The most recent Turns (at most `RECENT_TURNS`), ordered by `index`. The
    * session's `turnCount` counts all of them; older ones are in SQL.
@@ -90,6 +92,8 @@ export interface ReadModel {
   readonly hostResources?: ResourcesModel;
   readonly workspaces: ReadonlyMap<WorkspaceId, Workspace>;
   readonly worktrees: ReadonlyMap<WorktreeId, Worktree>;
+  /** Checkout generations, named by their last WorktreeRemoved sequence. */
+  readonly worktreeGenerations?: ReadonlyMap<WorkspaceId, ReadonlyMap<WorktreeId, number>>;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
@@ -183,6 +187,7 @@ const upsertTurn = (turns: ReadonlyArray<Turn>, turn: Turn): ReadonlyArray<Turn>
 /** The model an event is folded into, and what its envelope says about it. */
 interface Fold {
   readonly model: ReadModel;
+  readonly sequence: number;
   readonly at: string;
   /** The event records a Client's command (it carries a command id). */
   readonly byClient: boolean;
@@ -194,6 +199,7 @@ type Reducer = (fold: Fold) => ReadModel;
 interface RecordChange {
   readonly session?: SessionPatch;
   readonly titleLocked?: boolean;
+  readonly limitResetSeat?: string | null;
   readonly turns?: ReadonlyArray<Turn>;
   readonly pending?: ReadonlyMap<RequestId, ApprovalRequest>;
   readonly subagents?: ReadonlyMap<SubagentId, Subagent>;
@@ -215,6 +221,8 @@ const updateSession = (
     ...record,
     session: patchSession(record.session, { ...change.session, updatedAt: fold.at }),
     titleLocked: change.titleLocked ?? record.titleLocked,
+    limitResetSeat:
+      change.limitResetSeat === undefined ? (record.limitResetSeat ?? null) : change.limitResetSeat,
     turns: change.turns ?? record.turns,
     pending: change.pending ?? record.pending,
     subagents: change.subagents ?? record.subagents,
@@ -295,7 +303,9 @@ const recordTurn =
             })
           : null;
 
-      const kept = patchTurn(turn, {
+      const withAttempt = known === undefined ? turn : withTurnAttempt(turn, known.workerAttemptId);
+
+      const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,
         replyPreview: known?.replyPreview ?? turn.replyPreview,
         checkpointAfterCommit: checkpointCommit(turn, known),
@@ -505,8 +515,16 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     ({ worktree }) =>
     ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktree.id, worktree) }),
   WorktreeRemoved:
-    ({ worktreeId }) =>
-    ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktreeId, undefined) }),
+    ({ workspaceId, worktreeId }) =>
+    ({ model, sequence }) => ({
+      ...model,
+      worktrees: withMap(model.worktrees, worktreeId, undefined),
+      worktreeGenerations: withMap(
+        model.worktreeGenerations ?? new Map(),
+        workspaceId,
+        withMap(model.worktreeGenerations?.get(workspaceId) ?? new Map(), worktreeId, sequence)
+      ),
+    }),
   SessionCreated: (event) =>
     createSession({ ...event, session: patchSession(event.session, { starter: event.starter }) }),
   SessionGrantRemembered: (event) => (fold) => {
@@ -550,6 +568,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
         lastError: event.state === "failed" ? event.reason : r.session.lastError,
         limitResetsAt: event.state === "limited" ? (event.resetsAt ?? null) : null,
       },
+      limitResetSeat: event.state === "limited" ? (event.resetSeat ?? null) : null,
     })),
   SessionRenamed: (event) => (fold) =>
     updateSession(fold, event.sessionId, (r) => ({
@@ -740,6 +759,7 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
   const next = apply(envelope.event)({
     model,
     at: envelope.occurredAt,
+    sequence: envelope.sequence,
     byClient: envelope.commandId !== null,
   });
 
@@ -767,7 +787,8 @@ export const foldSession = (
     sessions: record === undefined ? new Map() : new Map([[sessionId, record]]),
   };
 
-  for (const event of events) model = apply(event)({ model, at: occurredAt, byClient: false });
+  for (const event of events)
+    model = apply(event)({ model, at: occurredAt, byClient: false, sequence: 0 });
 
   return model.sessions.get(sessionId);
 };

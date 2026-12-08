@@ -1,0 +1,102 @@
+import * as Option from "effect/Option";
+import { childEnv } from "../../service/childEnv.ts";
+import { executableOf } from "../executable.ts";
+import { DARWIN_OWNER_READY } from "./launchArgs.ts";
+import { decodeControl, STOP_PROCESS } from "./messages.ts";
+import type { Child } from "./tree.ts";
+
+interface Invocation {
+  readonly cwd: string;
+  readonly program: string;
+  readonly args: ReadonlyArray<string>;
+}
+
+type Cleanup = (child: Child) => () => Promise<void | boolean>;
+
+const launch = async (
+  { cwd, program, args }: Invocation,
+  env: Readonly<Record<string, string>>,
+  stopped: AbortSignal,
+  detached: boolean,
+  setup?: Cleanup
+): Promise<number> => {
+  if (stopped.aborted) return 0;
+
+  const child = Bun.spawn([executableOf(program), ...args], {
+    cwd,
+    env: childEnv(env),
+    detached,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+
+  const cleanup = setup?.(child);
+  let retirement: Promise<void | boolean> | undefined;
+  const retire = () => (retirement ??= cleanup?.() ?? Promise.resolve());
+
+  stopped.addEventListener("abort", retire, { once: true });
+  const code = await child.exited;
+
+  // The Daemon treats a signalled supervisor as unconfirmed, independent of CLI exit codes.
+  if ((await retire()) === false) process.kill(process.pid, "SIGKILL");
+
+  return child.signalCode === null ? code : 1;
+};
+
+const darwinCleanup = async (): Promise<Cleanup> => {
+  const { ownDarwinResponsibility, trackDarwinProcess } = await import("./darwin.ts");
+  const owner = ownDarwinResponsibility();
+
+  return (child) => trackDarwinProcess(child, owner).retire;
+};
+
+export const runGatedProcess = async (
+  invocation: Invocation,
+  darwin: boolean,
+  startTimeout: number
+): Promise<number> => {
+  const stopped = new AbortController();
+  const start = Promise.withResolvers<Record<string, string> | undefined>();
+  const linux = process.platform === "linux";
+
+  const onDisconnect = () => {
+    start.resolve(undefined);
+    stopped.abort();
+  };
+
+  const onMessage = (message: Parameters<typeof decodeControl>[0]) => {
+    const control = Option.getOrUndefined(decodeControl(message));
+
+    if (control === STOP_PROCESS) onDisconnect();
+    else if (control !== undefined) start.resolve(control.env);
+  };
+
+  process.once("disconnect", onDisconnect);
+
+  if (linux || darwin) process.once("SIGTERM", onDisconnect);
+  process.on("message", onMessage);
+  const deadline = setTimeout(() => start.resolve(undefined), startTimeout);
+
+  if (process.connected === false) onDisconnect();
+
+  try {
+    const anchor = darwin ? await darwinCleanup() : undefined;
+
+    if (anchor !== undefined && !stopped.signal.aborted) process.send?.(DARWIN_OWNER_READY);
+    const env = await start.promise;
+    clearTimeout(deadline);
+
+    if (stopped.signal.aborted) return 0;
+
+    if (env === undefined) throw new Error("Timed out waiting to start the supervised process");
+    const setup = linux ? (await import("./subreaper.ts")).becomeSubreaper() : anchor;
+
+    return await launch(invocation, env, stopped.signal, linux || darwin, setup);
+  } finally {
+    clearTimeout(deadline);
+    process.off("disconnect", onDisconnect);
+    process.off("SIGTERM", onDisconnect);
+    process.off("message", onMessage);
+  }
+};

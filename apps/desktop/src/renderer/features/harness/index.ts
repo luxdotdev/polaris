@@ -7,9 +7,11 @@ export {
   refreshAvailability,
   useAvailability,
   useAvailabilityReports,
+  useConnectedProviders,
   useHarnessModels,
   useHarnessRunning,
   useRunningHarnesses,
+  setCodexBarOff,
   usePlanLimits,
 } from "./live.ts";
 
@@ -17,7 +19,7 @@ export { harnessBackgroundsCommands } from "./listings.ts";
 
 export { connectModelGate, modelRefusal, whenGranted } from "./sendGate.ts";
 
-export { limitAge } from "./model/limits.ts";
+export { limitAge, withoutCodexBar } from "./model/limits.ts";
 
 export { useGrantedChoice, useModelGate } from "./granted.ts";
 

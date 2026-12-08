@@ -1,3 +1,4 @@
+import { limitHeld } from "../liveness/limitHeld.ts";
 import {
   CommandId,
   type DomainEvent,
@@ -15,6 +16,7 @@ import {
   registerWorkerAdmission,
   registerWorkerAdmissionSource,
   workerBusy,
+  workerResetEligibilityChanged,
 } from "../../resources/workerAdmission.ts";
 import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
@@ -64,31 +66,16 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       const hostId = yield* ConstellationOwner;
       const parent = yield* Effect.scope;
       const context = yield* Effect.context<R>();
+
+      const unmount = store.setTurnAttemptSource?.(
+        (sessionId) => storage.currentMirror(sessionId, hostId)?.attempt.id ?? null
+      );
+
+      if (unmount) yield* Scope.addFinalizer(parent, Effect.sync(unmount));
       yield* registerWorkerAdmissionSource(
         store,
         parent,
-        (sessionId) =>
-          Effect.gen(function* () {
-            const assignments = yield* storage.assignmentsForSession(sessionId);
-
-            if (assignments.length === 0) return false;
-            const claimed = yield* storage.claimedAttempts.pipe(Effect.orDie);
-
-            return (yield* storage.assignmentsForSession(sessionId)).some((assignment) => {
-              const attempt = assignmentAttempt(assignment);
-
-              return (
-                attempt.sessionId === sessionId &&
-                attempt.hostId === hostId &&
-                retainsAssignment(attempt) &&
-                !claimed.has(attempt.id) &&
-                assignment.graph.state !== "completed" &&
-                assignment.graph.state !== "archived" &&
-                assignment.graph.attempts.findLast((a) => a.taskId === attempt.taskId)?.id ===
-                  attempt.id
-              );
-            });
-          }),
+        (sessionId) => Effect.sync(() => storage.currentMirror(sessionId, hostId) !== null),
         (sessionId) => storage.hasAssignmentsForSession?.(sessionId) !== false
       );
       const started = new Set<AttemptId>();
@@ -97,6 +84,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         AttemptId,
         {
           scope: Scope.Closeable;
+          updateReset: (open: boolean) => Effect.Effect<void>;
           suspend: Effect.Effect<void>;
           observe: (event: DomainEvent) => Effect.Effect<void>;
         }
@@ -156,6 +144,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         const existing = working.get(attempt.id);
 
         if (existing !== undefined) {
+          yield* existing.updateReset(attempt.state === "working");
           yield* existing.suspend;
 
           return;
@@ -181,14 +170,17 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         );
 
         let abandoned = false;
+        let resetAllowed = attempt.state === "working";
 
         const mayRelease = Effect.gen(function* () {
           const current = yield* currentAssignment;
 
+          const session = (yield* store.model).sessions.get(attempt.sessionId);
+
           return (
             current !== undefined &&
-            (abandoned || assignmentAttempt(current).state === "blocked") &&
-            !workerBusy((yield* store.model).sessions.get(attempt.sessionId))
+            (limitHeld(session) || abandoned || assignmentAttempt(current).state === "blocked") &&
+            !workerBusy(session)
           );
         });
 
@@ -197,10 +189,37 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           attempt.sessionId,
           scope,
           resources.acquireWorker(attempt.sessionId),
-          mayRelease
+          mayRelease,
+          (purpose) => {
+            const current = storage.currentMirror(attempt.sessionId, hostId);
+
+            if (
+              current?.attempt.id !== attempt.id ||
+              current.graph.id !== assignment.graph.id ||
+              current.graph.hostId !== assignment.graph.hostId
+            )
+              return null;
+
+            return {
+              attemptId: attempt.id,
+              mirrored: true,
+              eligible: !abandoned && (purpose === "native" || current.attempt.state === "working"),
+            };
+          }
         );
 
-        working.set(attempt.id, { scope, suspend: admission.suspend, observe: admission.observe });
+        working.set(attempt.id, {
+          scope,
+          updateReset: (open) =>
+            Effect.suspend(() => {
+              if (open === resetAllowed) return Effect.void;
+              resetAllowed = open;
+
+              return workerResetEligibilityChanged(store, attempt.sessionId);
+            }),
+          suspend: admission.suspend,
+          observe: admission.observe,
+        });
         yield* Effect.gen(function* () {
           if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
           const current = yield* currentAssignment;

@@ -1,8 +1,9 @@
 import { ApprovalRequest, RequestId, SessionId, TurnId } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { FIXTURE_DATA_APPROVAL } from "../../data/preview/fixtures.ts";
-import { approvalNotice, type NoticeInput, notices } from "./notices.ts";
+import { approvalNotice, type NoticeInput, notices, stripLayout } from "./notices.ts";
 import { type Outgoing, queuedOutgoing } from "./outbox.ts";
+import { usageLow } from "./usageLow.ts";
 
 const request = new ApprovalRequest({
   id: RequestId.make("r1"),
@@ -26,6 +27,31 @@ const quiet: NoticeInput = {
   resetsAt: null,
 };
 
+const usage = usageLow({
+  limits: [
+    {
+      provider: "claude",
+      account: null,
+      source: "harness",
+      harness: "claude",
+      kind: "weekly",
+      scope: null,
+      windowMinutes: 10_080,
+      usedPercent: 94,
+      status: "warning",
+      resetsAt: null,
+      observedAt: "2026-12-07T09:00:00.000Z",
+      plan: "max",
+      weeklyPerSession: null,
+    },
+  ],
+  hostKey: "studio",
+  harness: "claude",
+  model: "opus",
+  dismissed: [],
+  now: Date.parse("2026-12-07T09:30:00.000Z"),
+});
+
 const kinds = (patch: Partial<NoticeInput>) => notices({ ...quiet, ...patch }).map((n) => n.kind);
 
 describe("the composer's notice strip", () => {
@@ -33,10 +59,11 @@ describe("the composer's notice strip", () => {
     expect(kinds({})).toEqual([]);
   });
 
-  test("ranks approval lock, working, todo list, queued follow-ups, context nearly full, limited", () => {
+  test("ranks approval, working, todo list, queued, context nearly full, usage low, fan-out", () => {
     expect(
       kinds({
-        limited: true,
+        usage,
+        fanOut: 3,
         contextShare: 0.91,
         outbox: [queuedOutgoing("then open a pull request", [])],
         todo: {
@@ -48,7 +75,18 @@ describe("the composer's notice strip", () => {
         working: true,
         approvals: [request],
       })
-    ).toEqual(["approval", "working", "todo", "queued", "context", "limited"]);
+    ).toEqual(["approval", "working", "todo", "queued", "context", "usage", "fanout"]);
+  });
+
+  test("limited takes usage low's place, since it already says the limit is reached", () => {
+    expect(kinds({ usage, contextShare: 0.91, limited: true })).toEqual(["context", "limited"]);
+  });
+
+  test("shows one row at a time: usage low waits behind the context bar", () => {
+    const layout = stripLayout(notices({ ...quiet, usage, contextShare: 0.95 }));
+
+    expect(layout.shown.map((n) => n.kind)).toEqual(["context"]);
+    expect(layout.behind.map((n) => n.kind)).toEqual(["usage"]);
   });
 
   test("counts only follow-ups still waiting, not steers or ones already sent", () => {

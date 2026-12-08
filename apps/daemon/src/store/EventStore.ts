@@ -15,6 +15,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import {
+  type AttemptId,
   type CommandId,
   type Constellation,
   type CommandRejected,
@@ -32,6 +33,8 @@ import {
   type TurnItem,
   type VulnerabilityRefused,
   type Worktree,
+  type WorkspaceId,
+  VULNERABILITY_EVENT_TAGS,
 } from "@polaris/protocol";
 import {
   Cause,
@@ -57,6 +60,7 @@ import { MigrationsLayer } from "./migrations.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
+import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import {
   decodeEventRow,
@@ -124,8 +128,14 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
   readonly commandId: CommandId | null;
-  /** Runs under the commit lock against the latest read model. */
-  readonly decide: (model: ReadModel) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
+  /** When requested, decide and any fresh Turn it starts share one assignment read. */
+  readonly readTurnAssignment?: SessionId | undefined;
+  /** Under the commit lock, staged events are already folded into model but not yet in SQL. */
+  readonly decide: (
+    model: ReadModel,
+    staged?: ReadonlyArray<EventEnvelope>,
+    assigned?: AttemptId | null
+  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E | ServiceError>;
 }
 
 export class EventStore extends Context.Service<
@@ -133,6 +143,8 @@ export class EventStore extends Context.Service<
   {
     readonly model: Effect.Effect<ReadModel>;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
+    /** Current worker assignment on a remote owner's mirror, read when committing a fresh Turn. */
+    readonly setTurnAttemptSource?: (source: TurnAttemptSource) => () => void;
     readonly hasQueuedInputNow?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInput: (sessionId: SessionId) => Effect.Effect<boolean>;
     readonly markQueuedInput: (sessionId: SessionId) => Effect.Effect<void>;
@@ -179,6 +191,11 @@ export class EventStore extends Context.Service<
       readonly sessionId: SessionId | null;
       readonly eventTypes?: ReadonlyArray<DomainEvent["_tag"]>;
     }) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
+    /** Internal record history, not part of the Host event stream. */
+    readonly readVulnerabilityEvents: (
+      workspaceId: WorkspaceId,
+      upTo: number
+    ) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
     /**
      * A session's Turns from SQL, ordered by index: those with `index < beforeIndex`
      * (all when null), at most the last `limit` of them (all when null).
@@ -234,7 +251,15 @@ export class EventStore extends Context.Service<
       const { subscriberCapacity } = yield* StoreConfig;
       const hub = new LiveHub(subscriberCapacity);
       const startupIndex = new StartupGraphIndex(loaded);
-      const commit = yield* groupCommit({ sql, modelRef, hub, startupIndex });
+      let mirror: TurnAttemptSource | undefined;
+
+      const commit = yield* groupCommit({
+        sql,
+        modelRef,
+        hub,
+        startupIndex,
+        attemptOf: (id, model) => mirror?.(id, model) ?? null,
+      });
 
       const readEvents = (options: {
         readonly after: number;
@@ -390,6 +415,13 @@ export class EventStore extends Context.Service<
       return EventStore.of({
         model: Ref.get(modelRef),
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
+        setTurnAttemptSource: (source) => {
+          mirror = source;
+
+          return () => {
+            if (mirror === source) mirror = undefined;
+          };
+        },
         hasQueuedInputNow: (sessionId) => startupIndex.queuedTurns.has(sessionId),
         hasQueuedInput: (sessionId) => Effect.sync(() => startupIndex.queuedTurns.has(sessionId)),
         markQueuedInput: (sessionId) =>
@@ -412,6 +444,18 @@ export class EventStore extends Context.Service<
         inFlight: (sessionId) => Effect.sync(() => hub.inFlight(sessionId)),
         subscriberCount: Effect.sync(() => hub.size),
         readEvents,
+        readVulnerabilityEvents: (workspaceId, upTo) =>
+          sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events
+            WHERE event_type IN ${sql.in(VULNERABILITY_EVENT_TAGS.filter((tag) => tag !== "SweepStarted" && tag !== "SweepFinished"))}
+              AND COALESCE(json_extract(payload, '$.workspaceId'), json_extract(payload, '$.vulnerability.workspaceId')) = ${workspaceId}
+              AND sequence <= ${upTo} AND sequence > (
+                SELECT COALESCE(MAX(sequence), 0) FROM events WHERE event_type = 'WorkspaceRemoved'
+                  AND sequence <= ${upTo} AND json_extract(payload, '$.workspaceId') = ${workspaceId}
+              )
+            ORDER BY sequence`.pipe(
+            Effect.map((rows) => rows.map(decodeEventRow)),
+            Effect.mapError(storeError("read Vulnerability history"))
+          ),
         readConstellationEvents: (options) =>
           sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events WHERE constellation_id = ${options.constellationId} AND sequence > ${options.after} AND sequence <= ${options.upTo} ORDER BY sequence`.pipe(
             Effect.map((rows) => rows.map(decodeEventRow)),
@@ -471,12 +515,14 @@ interface CommitTarget {
   readonly modelRef: Ref.Ref<ReadModel>;
   readonly hub: LiveHub;
   readonly startupIndex: StartupGraphIndex;
+  readonly attemptOf: TurnAttemptSource;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
 interface Batch {
   readonly now: string;
   next: ReadModel;
+  starts?: Map<SessionId, ConstellationId>;
   readonly writes: Array<Effect.Effect<unknown, SqlError.SqlError>>;
   readonly published: Array<EventEnvelope>;
   /** Receipts written earlier in this batch, not yet visible in SQL. */
@@ -486,7 +532,7 @@ interface Batch {
 const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
 
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
-const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
+const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
     /** A drain is scheduled or running; later commits queue for it. */
@@ -528,31 +574,51 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
     const rejected = (
       batch: Batch,
       commandId: CommandId | null,
-      cause: Cause.Cause<Rejection>
+      cause: Cause.Cause<Rejection | ServiceError>
     ): Outcome => {
       const rejection = Cause.findErrorOption(cause);
 
-      if (commandId !== null && Option.isSome(rejection)) {
+      if (
+        commandId !== null &&
+        Option.isSome(rejection) &&
+        !Predicate.isTagged(rejection.value, "ServiceError")
+      ) {
         writeReceipt(batch, commandId, { sequence: null, rejection: rejection.value });
       }
 
       return Exit.failCause(cause);
     };
 
+    const currentAssignment = (batch: Batch, id: SessionId, model: ReadModel) =>
+      startupIndex.currentAttempt(model, id, batch.starts?.get(id)) ?? attemptOf(id, model);
+
     const committed = (
       batch: Batch,
       commandId: CommandId | null,
-      events: ReadonlyArray<DomainEvent>
+      events: ReadonlyArray<DomainEvent>,
+      checkedSession: SessionId | undefined,
+      checkedAttempt: AttemptId | null | undefined
     ): Outcome => {
       const envelopes: Array<EventEnvelope> = [];
+
+      const decidedAgainst = batch.next;
+
+      const current: TurnAttemptSource = (id, model) =>
+        model === decidedAgainst && id === checkedSession && checkedAttempt !== undefined
+          ? checkedAttempt
+          : currentAssignment(batch, id, model);
 
       for (const event of events) {
         const envelope = new EventEnvelope({
           sequence: Sequence.make(batch.next.sequence + 1),
           occurredAt: batch.now,
           commandId,
-          event,
+          event: bindTurnAttempt(batch.next, event, current),
         });
+
+        if (Predicate.isTagged(event, "AttemptStarted")) {
+          (batch.starts ??= new Map()).set(event.attempt.sessionId, event.constellationId);
+        }
 
         const after = project(batch.next, envelope);
         batch.writes.push(
@@ -586,11 +652,16 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
           }
         }
 
-        const decided = yield* Effect.exit(options.decide(batch.next));
+        const session = options.readTurnAssignment;
+
+        const assigned =
+          session === undefined ? undefined : currentAssignment(batch, session, batch.next);
+
+        const decided = yield* Effect.exit(options.decide(batch.next, batch.published, assigned));
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : committed(batch, commandId, decided.value);
+          : committed(batch, commandId, decided.value, session, assigned);
       });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>

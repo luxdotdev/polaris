@@ -118,7 +118,7 @@ The tokens, and the cost where known, consumed by Harness work on a Host, whethe
 _Avoid_: Spend, billing, credits
 
 **Plan Limit**:
-A cap a provider's subscription puts on Usage over a time window (such as five hours or a week), shown as how much is used and when it resets; known only from what the Harness reports.
+A cap a provider's subscription puts on Usage over a time window (such as five hours or a week), shown as how much is used and when it resets; read from the Harness or a usage tool already installed by the user (ADR 0128).
 _Avoid_: Rate limit, quota, allowance
 
 **Skill**:
@@ -226,7 +226,7 @@ The state of an Agent Session whose Harness process crashed or errored out of a 
 _Avoid_: Errored, dead
 
 **Limited**:
-The state of an Agent Session whose Harness stopped a Turn at a usage limit; the Turn is Interrupted, and Continue picks it up once the limit resets, or Polaris does if the user turned on Resume at reset.
+The state of an Agent Session whose Harness stopped a Turn at a usage limit; the Turn is Interrupted, and Continue picks it up once the limit resets, or Polaris does at a known reset for an active Constellation seat or a session with Resume at reset on.
 _Avoid_: Rate limited, throttled, out of credits, or Failed for a usage limit
 
 **Archived**:
@@ -375,8 +375,11 @@ One flagged location in a change, with its source (Rule, Classifier, or Agent), 
 _Avoid_: Issue, warning, comment
 
 **Vulnerability**:
-A suspected or confirmed security flaw in a Workspace's code, recorded by an agent or the user, with its evidence; unlike a Risk Finding it needs no change and outlives any one change, and a Risk Finding on the change that fixes it links back to it.
+A suspected or confirmed security flaw in a checkout’s code, recorded by an agent or the user, with its evidence; unlike a Risk Finding it needs no change and outlives any one change, and a Risk Finding on the change that fixes it links back to it.
 _Avoid_: Finding (that is a Risk Finding), issue, bug, vuln (in anything a user reads)
+
+**Pre-existing**:
+A label for a Vulnerability whose reported code was already present at the checkout’s review base. It does not count toward a Loop’s Open Vulnerabilities exit condition only if the Daemon can verify the attribution for that Loop.
 
 **Open**, **Fixed**, **Dismissed**:
 A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user, with one of False positive, Won't fix, Used in tests or Mitigated, and reopenable. Two records of one flaw merge into one Vulnerability rather than taking a status.
@@ -390,15 +393,15 @@ A Vulnerability argued from reading the code alone, with no evidence that it hap
 _Avoid_: Theoretical, unconfirmed
 
 **Sweep**:
-One agent's security pass over a named part of a Workspace, recording the Vulnerabilities it found and its coverage: what it checked and found nothing in, and what it did not check.
+One agent's security pass over a named part of a checkout, recording the Vulnerabilities it found and its coverage: what it checked and found nothing in, and what it did not check.
 _Avoid_: Audit, scan (that is a scanner's own run), security review
 
 **Paired Sweeps**:
-Sweeps of one scope by two or more agents, each on its own Harness and Model and unaware of the others, run as the workers of one Constellation review Task so that what each found can be compared: found by both, found by one, and where they gave different Severities.
+Sweeps of one scope by two or more agents, each on its own Harness and Model and unaware of the other pairs’ work in the current Round. Workers of one Constellation review Task can confirm fixes from earlier Rounds. What each found can be compared: found by both, found by one, and where they gave different Severities.
 _Avoid_: Cross-check, second opinion, ensemble
 
 **Vulnerabilities**:
-The view for the selected Workspace's Vulnerabilities and Sweeps, across all of its Agent Sessions and branches; hidden unless the user turns it on.
+The view for the selected checkout's Vulnerabilities and Sweeps; hidden unless the user turns it on.
 _Avoid_: Security tab, findings view
 
 **Exposure**:

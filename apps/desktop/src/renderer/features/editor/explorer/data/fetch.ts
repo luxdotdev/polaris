@@ -3,7 +3,7 @@
  * fetched when the tree needs them and again on each burst of file changes
  * (`files.watch`, shared with Output). Nothing here runs on a timer.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { polaris } from "../../../bridge.ts";
 import { useFilesTick } from "../../../session/index.ts";
 import { gitMarks } from "../model/git.ts";
@@ -27,16 +27,18 @@ const list = async (key: string, hostKey: string, dir: string) => {
 };
 
 /** Lists the folders the tree needs and hasn't asked for yet. */
-export const useListings = (key: string, hostKey: string, input: TreeInput) => {
+export const useListings = (key: string, hostKey: string, input: TreeInput, enabled: boolean) => {
   const wanted = foldersToList(input).join("\n");
 
   useEffect(() => {
+    if (!enabled) return;
+
     for (const dir of wanted.split("\n")) {
       if (explorerOf(key).listings.has(dir)) continue;
       setListing(key, dir, { kind: "loading" });
       void list(key, hostKey, dir);
     }
-  }, [key, hostKey, wanted]);
+  }, [key, hostKey, wanted, enabled]);
 };
 
 /** Where git's paths start: the nearest folder at or above `root` holding `.git`. */
@@ -99,18 +101,31 @@ export const refreshGit = async (key: string, hostKey: string, root: string) => 
 };
 
 /** Re-lists what's on screen and refetches git status on each burst of file changes. */
-export const useRefresh = (key: string, hostKey: string, root: string) => {
-  const tick = useFilesTick(hostKey, root);
+export const useRefresh = (key: string, hostKey: string, root: string, enabled: boolean) => {
+  const tick = useFilesTick(hostKey, enabled ? root : null);
+  const missedRoot = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      const cacheKey = `${hostKey}\u0000${root}`;
+      toplevels.delete(cacheKey);
+      linked.delete(cacheKey);
+      missedRoot.current = cacheKey;
+
+      return;
+    }
+
+    const returned = missedRoot.current === `${hostKey}\u0000${root}`;
+
+    if (returned) missedRoot.current = null;
     void refreshGit(key, hostKey, root);
 
     // The first run is the mount: listings are fresh from useListings.
-    if (tick === 0) return;
+    if (tick === 0 && !returned) return;
     const { listings } = explorerOf(key);
 
     for (const [dir, listing] of listings) {
       if (listing.kind !== "loading") void list(key, hostKey, dir);
     }
-  }, [key, hostKey, root, tick]);
+  }, [key, hostKey, root, tick, enabled]);
 };

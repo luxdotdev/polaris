@@ -1,8 +1,48 @@
 /** Handlers for `usage.query` and `usage.watch` (capability `usage`). */
-import { QueryUsage, WatchUsage } from "@polaris/protocol";
-import { Effect } from "effect";
+import {
+  PlanLimit,
+  planLimitKey,
+  QueryUsage,
+  UsageStreamItem,
+  WatchUsage,
+} from "@polaris/protocol";
+import { Context, Effect, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
+import { ClientCapabilities } from "../engine/rpc.ts";
+import { holdsUserAccess } from "../userAccess/connection.ts";
 import { UsageIndex } from "./service.ts";
+
+const redacted = (limit: PlanLimit) => PlanLimit.make({ ...limit, account: null });
+
+const updated = (limit: PlanLimit) => UsageStreamItem.cases.PlanLimitChanged.make({ limit });
+
+const redactRemoval = (
+  item: typeof UsageStreamItem.cases.PlanLimitRemoved.Type,
+  known: ReadonlyArray<PlanLimit>
+): ReadonlyArray<UsageStreamItem> => {
+  const { provider, kind, scope } = item;
+  const retained = new Map<string, PlanLimit>();
+
+  for (const limit of known) {
+    if (
+      limit.provider !== provider ||
+      limit.kind !== kind ||
+      (scope !== undefined && limit.scope !== scope)
+    )
+      continue;
+    const plain = redacted(limit);
+    const key = planLimitKey(plain);
+    const previous = retained.get(key);
+
+    if (previous === undefined || Date.parse(previous.observedAt) <= Date.parse(limit.observedAt))
+      retained.set(key, plain);
+  }
+
+  return [
+    UsageStreamItem.cases.PlanLimitRemoved.make({ ...item, account: null }),
+    ...[...retained.values()].map(updated),
+  ];
+};
 
 export class UsageRpcs extends RpcGroup.make(QueryUsage, WatchUsage) {}
 
@@ -12,8 +52,41 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
     const index = yield* UsageIndex;
 
     return {
-      "usage.query": (query) => index.query(query),
-      "usage.watch": () => index.changes,
+      "usage.query": (query, { client }) =>
+        index.query(query, () => holdsUserAccess(client.annotations)),
+      "usage.watch": (_query, { client }) => {
+        const capabilities = Context.getOrUndefined(client.annotations, ClientCapabilities) ?? [];
+        const sources = capabilities.includes("usage.plan-limit-sources");
+        const removals = capabilities.includes("usage.plan-limit-removals");
+        const exact = capabilities.includes("usage.plan-limit-window-removals");
+        const user = () => holdsUserAccess(client.annotations);
+
+        return index.changes(user).pipe(
+          Stream.filter((item) => {
+            if (UsageStreamItem.guards.PlanLimitRemoved(item)) {
+              if (!sources && item.account !== null) return false;
+
+              return exact || (removals && item.kind === "five-hour" && item.scope === undefined);
+            }
+
+            if (sources || !UsageStreamItem.guards.PlanLimitChanged(item)) return true;
+            const { account, harness, provider } = item.limit;
+
+            return account === null && harness === provider;
+          }),
+          Stream.mapEffect((item): Effect.Effect<ReadonlyArray<UsageStreamItem>> => {
+            if (user() || !sources) return Effect.succeed([item]);
+
+            return UsageStreamItem.match(item, {
+              UsageChanged: () => Effect.succeed([item]),
+              PlanLimitChanged: ({ limit }) => Effect.succeed([updated(redacted(limit))]),
+              PlanLimitRemoved: (removal) =>
+                Effect.map(index.planLimits, (known) => redactRemoval(removal, known)),
+            });
+          }),
+          Stream.flattenIterable
+        );
+      },
     };
   })
 );

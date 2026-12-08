@@ -1,7 +1,7 @@
 /**
- * Harness availability on this Host, cached: probed on the first ask, again on a refresh or
+ * Harness availability on this Host, cached: probed on the first authorized ask, again on a refresh or
  * an ask after `STALE_AFTER`. No timers, so an idle Daemon stays idle.
- * A probe that fails or whose callers all left is never cached. A Turn refused for its
+ * Antigravity CLI's usage check finishes after the first report. A Turn refused for its
  * sign-in marks that Harness signed out until sign-in works again (ENG-1153).
  */
 import { driverCapabilities, keptModes } from "../capabilities.ts";
@@ -20,12 +20,11 @@ import {
   Fiber,
   Layer,
   Match,
-  Predicate,
   Stream,
   SubscriptionRef,
 } from "effect";
 import { isBenchKind } from "../bench/kinds.ts";
-import { type ProbeEnv, probeHarness } from "./probe.ts";
+import { type ProbeEnv, probeHarness, stageHarnessProbe, type StagedProbe } from "./probe.ts";
 
 /** A report this old may miss a sign-in or an install since, so the next ask probes again. */
 export const STALE_AFTER = Duration.minutes(1);
@@ -35,15 +34,37 @@ export const REFUSAL_PROBE_COOLDOWN = Duration.seconds(30);
 
 /**
  * `false`: the cached report, at once; a stale one also starts a probe, whose report reaches
- * `changes`. `"when-stale"`: the cached report unless stale, else a new one. `true`: a new one.
+ * `changes`. `"when-stale"` waits for a stale probe. `true` waits for the full probe when due.
+ * `"cache-only"` always answers from the cache, even when cold or stale.
  */
-export type AvailabilityRefresh = boolean | "when-stale";
+export type AvailabilityRefresh = boolean | "when-stale" | "cache-only";
+
+const PROBE_INTERVAL_NS = Duration.toNanosUnsafe(STALE_AFTER);
+
+const unknownReport = new HostHarnesses({
+  checkedAt: new Date(0).toISOString(),
+  harnesses: HARNESS_CATALOGUE.map(
+    (entry) =>
+      new HarnessAvailability({
+        harness: entry.kind,
+        status: "unknown",
+        version: null,
+        minVersion: entry.minVersion,
+        olderThanTested: null,
+        signInKind: null,
+        connectedProviders: null,
+        detail: null,
+        signInArgv: null,
+        permissionModes: keptModes(driverCapabilities(entry.kind)),
+      })
+  ),
+});
 
 export class Availability extends Context.Service<
   Availability,
   {
     readonly get: (refresh: AvailabilityRefresh) => Effect.Effect<HostHarnesses>;
-    /** The current report (probing if there is none yet), then each new one. */
+    /** The cached report, then each new one; never starts a probe. */
     readonly changes: Stream.Stream<HostHarnesses>;
   }
 >()("polaris/daemon/harness/Availability") {
@@ -95,6 +116,7 @@ const benchReady = (entry: (typeof HARNESS_CATALOGUE)[number]) =>
       version: "bench",
       minVersion: entry.minVersion,
       signInKind: null,
+      connectedProviders: null,
       olderThanTested: null,
       detail: null,
       signInArgv: null,
@@ -113,12 +135,21 @@ const signedOut = (entry: HarnessAvailability) =>
         version: entry.version,
         minVersion: entry.minVersion,
         olderThanTested: entry.olderThanTested,
-        signInKind: entry.signInKind,
+        signInKind: null,
+        connectedProviders: entry.connectedProviders ?? null,
         detail: SIGN_IN_REFUSED,
         signInArgv: entry.signInArgv,
         permissionModes: entry.permissionModes,
       })
     : entry;
+
+const interimRow = ({ report, finish }: StagedProbe, previous: HarnessAvailability | undefined) =>
+  finish !== undefined &&
+  previous !== undefined &&
+  previous.version === report.version &&
+  previous.signInArgv?.[0] === report.signInArgv?.[0]
+    ? previous
+    : report;
 
 const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptions) {
   const env = options.env ?? process.env;
@@ -140,6 +171,17 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     probed === null ? Effect.void : SubscriptionRef.set(latest, withRefused(probed))
   );
 
+  const replaceRow = (one: HarnessAvailability) =>
+    Effect.suspend(() => {
+      if (probed === null) return Effect.void;
+      probed = new HostHarnesses({
+        checkedAt: probed.checkedAt,
+        harnesses: probed.harnesses.map((entry) => (entry.harness === one.harness ? one : entry)),
+      });
+
+      return publish;
+    });
+
   const probingOne = new Set<HarnessKind>();
   const refusalProbedAt = new Map<HarnessKind, number>();
 
@@ -156,30 +198,23 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         bench && isBenchKind(entry.kind) ? benchReady(entry) : probeHarness(entry, env);
 
       return answer.pipe(
-        Effect.flatMap((one) =>
-          Effect.suspend(() => {
-            if (probed === null) return Effect.void;
-            probed = new HostHarnesses({
-              checkedAt: probed.checkedAt,
-              harnesses: probed.harnesses.map((e) => (e.harness === harness ? one : e)),
-            });
-
-            return publish;
-          })
-        ),
+        Effect.flatMap(replaceRow),
         Effect.ensuring(Effect.sync(() => probingOne.delete(harness)))
       );
     });
 
-  const probeAll = Effect.gen(function* () {
-    const harnesses = yield* Effect.forEach(
-      HARNESS_CATALOGUE,
-      (entry) => (bench && isBenchKind(entry.kind) ? benchReady(entry) : probeHarness(entry, env)),
-      { concurrency: "unbounded" }
-    );
+  const stage = (entry: (typeof HARNESS_CATALOGUE)[number]): Effect.Effect<StagedProbe> =>
+    bench && isBenchKind(entry.kind)
+      ? Effect.map(benchReady(entry), (report) => ({ report }))
+      : stageHarnessProbe(entry, env);
+
+  const probeAll = Effect.fnUntraced(function* (first: Deferred.Deferred<HostHarnesses>) {
+    const staged = yield* Effect.forEach(HARNESS_CATALOGUE, stage, { concurrency: "unbounded" });
+    const previousAgy = probed?.harnesses.find((row) => row.harness === "antigravity");
+    const agy = staged.find(({ report }) => report.harness === "antigravity");
 
     const answered = new HostHarnesses({
-      harnesses,
+      harnesses: staged.map((row) => (row === agy ? interimRow(row, previousAgy) : row.report)),
       checkedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
     });
 
@@ -187,34 +222,57 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     const report = withRefused(answered);
 
     yield* SubscriptionRef.set(latest, report);
+    yield* Deferred.succeed(first, report);
 
-    return report;
+    if (agy?.finish === undefined) return report;
+    yield* replaceRow(yield* agy.finish);
+
+    return SubscriptionRef.getUnsafe(latest) ?? report;
   });
 
-  // One probe at a time, run in the layer's scope: a caller that goes away (a
-  // Client unsubscribing mid-probe) never stops it, and only a report is kept.
+  // One probe at a time; a caller leaving never stops the layer's probe.
   const scope = yield* Effect.scope;
-  let inFlight: Deferred.Deferred<HostHarnesses> | null = null;
 
-  const probe = Effect.suspend(() => {
-    if (inFlight !== null) return Deferred.await(inFlight);
+  let inFlight: {
+    readonly first: Deferred.Deferred<HostHarnesses>;
+    readonly done: Deferred.Deferred<HostHarnesses>;
+  } | null = null;
+
+  // All Harnesses are staged together, so one interval protects every Harness in the batch.
+  let startedAt: bigint | undefined;
+
+  const startOrJoin = Effect.fnUntraced(function* (waitForAgy: boolean) {
+    const now = yield* Clock.monotonicTimeNanos;
+
+    if (inFlight !== null)
+      return yield* Deferred.await(waitForAgy ? inFlight.done : inFlight.first);
+    const cached = SubscriptionRef.getUnsafe(latest);
+
+    if (startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
+      return cached ?? unknownReport;
+    const first = Deferred.makeUnsafe<HostHarnesses>();
     const done = Deferred.makeUnsafe<HostHarnesses>();
-    inFlight = done;
 
-    return Effect.forkIn(
-      probeAll.pipe(
+    inFlight = { first, done };
+    startedAt = now;
+
+    return yield* Effect.forkIn(
+      probeAll(first).pipe(
         Effect.exit,
         Effect.flatMap((exit) =>
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             inFlight = null;
-
-            return Deferred.done(done, exit);
+            yield* Deferred.done(first, exit);
+            yield* Deferred.done(done, exit);
           })
         )
       ),
       scope
-    ).pipe(Effect.andThen(Deferred.await(done)));
+    ).pipe(Effect.andThen(Deferred.await(waitForAgy ? done : first)));
   });
+
+  const probe = startOrJoin(false);
+  const fullProbe = startOrJoin(true);
 
   // Awaited, but run in the layer's scope: a caller that leaves never stops it.
   const probeInScope = (harness: HarnessKind) =>
@@ -245,21 +303,17 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     return Effect.flatMap(isStale(report), (stale) => (stale ? probe : Effect.succeed(report)));
   });
 
-  // A refresh wants a probe that started after it: one already running may predate a sign-in.
-  const fresh = Effect.suspend(() =>
-    inFlight === null ? probe : Deferred.await(inFlight).pipe(Effect.exit, Effect.andThen(probe))
-  );
+  const cached = Effect.sync(() => SubscriptionRef.getUnsafe(latest) ?? unknownReport);
 
   const availability = Availability.of({
     get: (refresh) =>
       Match.value(refresh).pipe(
         Match.when("when-stale", () => unlessStale),
-        Match.when(true, () => fresh),
+        Match.when("cache-only", () => cached),
+        Match.when(true, () => fullProbe),
         Match.orElse(() => current)
       ),
-    changes: Stream.unwrap(
-      Effect.as(current, SubscriptionRef.changes(latest).pipe(Stream.filter(Predicate.isNotNull)))
-    ),
+    changes: SubscriptionRef.changes(latest).pipe(Stream.map((report) => report ?? unknownReport)),
   });
 
   const signIn = HarnessSignIn.of({
@@ -286,10 +340,13 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         // Its status command said signed out, yet a Turn just worked: ask it again.
         if (probedSignedOut === true) yield* probeInScope(harness);
       }),
-    recheck: Effect.suspend(() => {
-      refused.clear();
+    recheck: Effect.gen(function* () {
+      if (refused.size > 0) {
+        refused.clear();
+        yield* publish;
+      }
 
-      return fresh;
+      return yield* fullProbe;
     }),
   });
 

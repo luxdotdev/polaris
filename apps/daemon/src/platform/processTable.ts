@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { libcPath } from "../platform/index.ts";
+import { libcPathOf } from "./detect.ts";
 
 export interface ProcessIdentity {
   readonly parentPid: number;
@@ -41,7 +41,7 @@ export const linuxProcessIdentity = (stat: string): ProcessIdentity => {
 };
 
 const open = () =>
-  dlopen(libcPath(), {
+  dlopen(libcPathOf({ os: "darwin", arch: process.arch, libc: "none" }), {
     proc_pidinfo: {
       args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
       returns: FFIType.i32,
@@ -80,7 +80,7 @@ const readStatus = (pid: number): ProcessStatus => {
     return linuxProcessStatus(readFileSync(`/proc/${pid}/stat`, "utf8"));
 
   if (process.platform !== "darwin") throw new Error("process identity unavailable");
-  // Darwin's proc_bsdinfo contains parent PID at 16 and start timeval at 120/128.
+  // Darwin's proc_bsdinfo has ppid at 16, pgid at 100 and start timeval at 120/128.
   const buffer = new Uint8Array(136);
   const size = darwin().symbols.proc_pidinfo(pid, 3, 0, buffer, buffer.byteLength);
 
@@ -90,7 +90,7 @@ const readStatus = (pid: number): ProcessStatus => {
   return {
     parentPid: view.getUint32(16, true),
     started: `${view.getBigUint64(120, true)}:${view.getBigUint64(128, true)}`,
-    group: view.getUint32(20, true),
+    group: view.getUint32(100, true),
     dead: view.getUint32(4, true) === 5, // SZOMB
   };
 };

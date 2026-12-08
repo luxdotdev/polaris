@@ -423,8 +423,7 @@ const createKillOnCloseJob = (): Handle => {
   return job;
 };
 
-/** Enclose a child waiting at its startup gate; closing the job also retires its descendants. */
-export const containProcess = (pid: number): (() => void) => {
+const assignGatedJob = (pid: number): Handle => {
   const job = createKillOnCloseJob();
   // AssignProcessToJobObject requires PROCESS_SET_QUOTA | PROCESS_TERMINATE.
   const process = k32().OpenProcess(0x100 | 0x1, 0, pid);
@@ -445,6 +444,12 @@ export const containProcess = (pid: number): (() => void) => {
     k32().CloseHandle(process);
   }
 
+  return job;
+};
+
+/** Enclose a child waiting at its startup gate; closing the job also retires its descendants. */
+export const containProcess = (pid: number): (() => void) => {
+  const job = assignGatedJob(pid);
   let open = true;
 
   return () => {
@@ -452,6 +457,19 @@ export const containProcess = (pid: number): (() => void) => {
     open = false;
     k32().CloseHandle(job);
   };
+};
+
+/** Enclose a gated child and confirm its Job is empty when the caller retires it. */
+export const containProcessUntilEmpty = (pid: number): (() => Promise<boolean>) => {
+  const job = assignGatedJob(pid);
+  let retirement: Promise<boolean> | undefined;
+
+  return () =>
+    (retirement ??= retireContainedJob({
+      terminate: () => k32().TerminateJobObject(job, 1) !== 0,
+      active: () => activeProcesses(job),
+      close: () => void k32().CloseHandle(job),
+    }));
 };
 
 const jobPids = (job: Handle): ReadonlyArray<number> => {
@@ -465,7 +483,36 @@ const jobPids = (job: Handle): ReadonlyArray<number> => {
   return parseJobPids(new DataView(list.buffer));
 };
 
-const activeProcesses = (job: Handle): number => {
+interface ContainedJob {
+  readonly terminate: () => boolean;
+  readonly active: () => number | undefined;
+  readonly close: () => void;
+}
+
+/** Closing the handle is the fallback; success requires the kernel to report an empty job. */
+export const retireContainedJob = async (
+  job: ContainedJob,
+  pause = Bun.sleep
+): Promise<boolean> => {
+  try {
+    const requested = job.terminate();
+
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const active = job.active();
+
+      if (active === 0) return true;
+
+      if (!requested || active === undefined) return false;
+      await pause(50);
+    }
+
+    return job.active() === 0;
+  } finally {
+    job.close();
+  }
+};
+
+const activeProcesses = (job: Handle): number | undefined => {
   // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: ActiveProcesses is the DWORD at 40 of 48.
   const info = new Uint8Array(48);
 
@@ -478,7 +525,7 @@ const activeProcesses = (job: Handle): number => {
       null
     )
   )
-    return 0;
+    return undefined;
 
   return new DataView(info.buffer).getUint32(40, true);
 };
@@ -670,7 +717,7 @@ export const spawnInJob = (options: {
     open = false;
     k32().TerminateJobObject(job, 1);
 
-    for (let waited = 0; waited < 5000 && activeProcesses(job) > 0; waited += 50)
+    for (let waited = 0; waited < 5000 && (activeProcesses(job) ?? 0) > 0; waited += 50)
       await Bun.sleep(50);
     k32().CloseHandle(handle);
     k32().CloseHandle(job);

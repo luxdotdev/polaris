@@ -243,7 +243,7 @@ export const removeRegisteredWorktree = async (options: {
   readonly repoPath: string;
   /** The path exactly as `git worktree list` printed it. */
   readonly path: string;
-  readonly branch: string;
+  readonly branch: string | null;
   readonly head: string;
   /** Recorded paths (placement, Attempt) that must still resolve to `path`. */
   readonly aliases: ReadonlyArray<string>;

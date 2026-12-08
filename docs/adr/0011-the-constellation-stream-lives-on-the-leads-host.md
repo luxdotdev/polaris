@@ -66,6 +66,15 @@ only worker commands, and verified receipts point to Host/session/Turn/item.
 The owner must resolve those recorded items; a textual remote receipt remains
 reported evidence until a Daemon-recorded reference can be verified.
 
+**fx background receipts (ENG-1298).** A native `shell interact` completion names a
+shell process and an output replay in that fx session. A command lookup stops at the
+latest collected completion even when that run is unverifiable; choosing an earlier
+completed item by id is still explicit. A launch or unfinished wait is not a completion.
+To keep an ancestor swap from substituting the replay file, the reader checks the open
+file descriptor against the expected path on macOS and Linux, rejecting a mismatch
+before reading. Every read is bounded and checks the content hash and both stream
+byte counts, which also bind the bytes on platforms without a descriptor-path check.
+
 The formal model is `packages/spec/constellations.qnt`: `commit`, `enqueue`,
 `relay`, `handover`, `onlyOwnerCommits`, `outboxAppliedExactlyOnce` and
 `noOldLeadDelivery`. It abstracts bundle bytes and binding cryptography; real

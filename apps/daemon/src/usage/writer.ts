@@ -3,7 +3,15 @@
  * cache, plus the bucket keys a pass touched (what `usage.watch` re-sends).
  */
 import type { Database } from "bun:sqlite";
+import { PlanLimit, planLimitKey } from "@polaris/protocol";
+import { Array as Arr, Schema } from "effect";
 import type { ClaudeEntry } from "./claude.ts";
+
+const PlanLimitJson = Schema.fromJsonString(PlanLimit);
+
+const decodePlanLimit = Schema.decodeUnknownOption(PlanLimitJson);
+
+const encodePlanLimit = Schema.encodeSync(PlanLimitJson);
 
 const HOUR_MS = 3_600_000;
 
@@ -143,8 +151,13 @@ export const writerOver = (db: Database) => {
       "SELECT session_id FROM session_map WHERE harness = ? AND native = ?"
     ),
     meta: db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?"),
+    deleteMeta: db.query("DELETE FROM meta WHERE key = ?"),
     putMeta: db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"),
     planLimits: db.query<{ value: string }, []>("SELECT value FROM plan_limits"),
+    noFiveHour: db.query<{ value: string }, []>(
+      "SELECT value FROM meta WHERE key LIKE 'plan-limit-no-five-hour:%'"
+    ),
+    deletePlanLimit: db.query("DELETE FROM plan_limits WHERE key = ?"),
     putPlanLimit: db.query("INSERT OR REPLACE INTO plan_limits (key, value) VALUES (?, ?)"),
     parentFile: db.query<{ file: string }, [string, string]>(
       "SELECT file FROM codex_threads WHERE thread = ? AND file != ? ORDER BY file LIMIT 1"
@@ -272,9 +285,14 @@ export const writerOver = (db: Database) => {
       statements.sessionOf.get(harness, native)?.session_id ?? null,
 
     meta: (key: string) => statements.meta.get(key)?.value ?? null,
+    deleteMeta: (key: string) => statements.deleteMeta.run(key),
     putMeta: (key: string, value: string) => statements.putMeta.run(key, value),
-    planLimits: () => statements.planLimits.all().map((row) => row.value),
-    putPlanLimit: (key: string, value: string) => statements.putPlanLimit.run(key, value),
+    planLimits: () =>
+      Arr.getSomes(statements.planLimits.all().map(({ value }) => decodePlanLimit(value))),
+    noFiveHour: () => statements.noFiveHour.all().map((row) => row.value),
+    deletePlanLimit: (key: string) => statements.deletePlanLimit.run(key),
+    putPlanLimit: (limit: PlanLimit) =>
+      statements.putPlanLimit.run(planLimitKey(limit), encodePlanLimit(limit)),
   };
 };
 

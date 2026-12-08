@@ -11,7 +11,7 @@ import {
   backgroundIdleStop,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
-import { harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
 import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
@@ -124,9 +124,14 @@ const turnEnded = (
   const turn = record.turns.find((t) => t.id === event.turnId);
 
   if (turn === undefined || turn.status !== "working") return undefined;
-  // At a usage limit the Turn stops short, like an interrupt, so Continue picks it up.
-  const limited = withState && event.status === "failed" && event.limit != null;
-  const status = limited ? "interrupted" : event.status;
+
+  const outcome =
+    withState && event.limit != null && turn.interruptRequestedAt != null
+      ? { ...event, status: "interrupted" as const }
+      : event;
+
+  const state = withState ? turnEndState(outcome) : undefined;
+  const status = state?.state === "limited" ? "interrupted" : outcome.status;
 
   const events: Array<DomainEvent> =
     status === "failed"
@@ -150,12 +155,11 @@ const turnEnded = (
   );
 
   // A completed Turn starts the head of the queue, as if sent then; an interrupted one pauses it.
-  const next = afterTurn(record, event, withState);
+  const next = afterTurn(record, outcome, withState);
 
   events.push(...next.cancelled);
 
-  if (next.started === null)
-    return settle(enq, record, events, withState ? turnEndState(event) : undefined);
+  if (next.started === null) return settle(enq, record, events, state);
 
   enq.emit({ type: "effect", effect: { type: "runQueuedTurn", turnId: next.started.turn.id } });
 
@@ -703,13 +707,19 @@ export const sessionMachine = createMachine({
         "turn.continue": continueTurn,
         "terminal.open": ({ context }, enq) =>
           settle(enq, need(context), [], { state: "in-terminal" }),
-        // A still-live Harness calling the model again means the limit has lifted.
         "harness.turnStarted": ({ context, event }, enq) => {
-          const started = harnessTurn(need(context), event);
+          const record = need(context);
+          const started = harnessTurn(record, event);
 
-          return started === null
-            ? undefined
-            : settle(enq, need(context), [started], { state: "working" });
+          if (started === null) return HANDLED;
+
+          if (!canAdoptLimitedTurn(record, event.assignedAttemptId, event.pinnedAttemptId)) {
+            enq.emit({ type: "effect", effect: "interruptNativeTurn" });
+
+            return HANDLED;
+          }
+
+          return settle(enq, record, [started], { state: "working" });
         },
         // The limit is still the fact; a Harness that goes away only ends its background work.
         "harness.exited": ({ context, event }, enq) => exited(need(context), event, enq, false),

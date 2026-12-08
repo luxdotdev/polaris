@@ -1,6 +1,5 @@
 import {
   AnswerAction,
-  type Attempt,
   ConstellationCommand,
   MessageTarget,
   ReviewAction,
@@ -17,7 +16,7 @@ import { rejection, type toolFactory, type BoundTool, type StartTarget } from ".
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 import { flatReceiptOf } from "./claimInput.ts";
-import { defaultAcceptRefusal } from "../../constellation/defaultAccept.ts";
+import { reviewRevision, type ReviewSnapshot } from "./reviewRevision.ts";
 import {
   answered,
   dispatched,
@@ -78,27 +77,25 @@ const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
 
-/**
- * The head an Accept that names none merges: the Claim's own, when `revision` shows the Lead
- * reviewed that Claim (`defaultAcceptRefusal`).
- */
-const claimedHead = (
-  { attempt, graphRevision }: { readonly attempt: Attempt; readonly graphRevision: number },
-  revision: number
-) => {
-  if (attempt.claim === null || attempt.claim === undefined)
-    return Effect.fail(
-      rejection(
-        "E-REVIEW",
-        `Attempt ${attempt.id} has no Claim to review`,
-        "Wait for a Claim or stop the Attempt."
-      )
-    );
-  const refused = defaultAcceptRefusal(attempt, revision, graphRevision);
+const missingAttempt = (id: string) =>
+  rejection(
+    "E-REFERENCE",
+    `Attempt ${id} is not in this Constellation`,
+    "Use a short Task id from status."
+  );
 
-  return refused === null
-    ? Effect.succeed(attempt.claim.head)
-    : Effect.fail(rejection("E-REVISION", refused.message, refused.fix));
+const claimedHead = ({ attempt }: ReviewSnapshot) => {
+  const head = attempt.claim?.head;
+
+  return head === undefined
+    ? Effect.fail(
+        rejection(
+          "E-REVIEW",
+          `Attempt ${attempt.id} has no Claim to review`,
+          "Wait for a Claim or stop the Attempt."
+        )
+      )
+    : Effect.succeed(head);
 };
 
 /** The retarget's answer in words: where Accepts merge now. */
@@ -125,7 +122,7 @@ export const leadTools = (
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time. Accepting a Gate or the final Task removes the worker worktrees Polaris created that are merged, clean and idle (branches kept); its result lists removed and kept worktrees.",
+    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Plan warns when parallel Tasks list the same README or test file. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time. Accepting a Gate or the final Task removes the worker worktrees Polaris created that are merged, clean and idle (branches kept); its result lists removed and kept worktrees.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
@@ -212,7 +209,7 @@ export const leadTools = (
   ),
   define(
     "review",
-    "Accept a Claim (Polaris merges its claimed head into your branch, refusing on conflicts or a dirty checkout; the Claim's receipts already count), send it back with a reason (to the same worker unless you name one), stop it, or hand it to the user. revision is the Attempt revision from status, or the Constellation revision (the Revision line) of any result since the Claim. Only the user grants approval.",
+    "Accept a Claim (Polaris merges into its integration worktree by default; the Claim's receipts already count), send it back with a reason (to the same worker unless you name one), stop it, or hand it to the user. Use the Revision line from status after reading the Claim, or the Attempt revision if it identifies the same Claim. If a revision could refer to a different Claim, read the current Claim and use its Revision line. Only the user grants approval.",
     Schema.Struct({
       task: Schema.NonEmptyString,
       revision: C.Review.fields.revision,
@@ -220,7 +217,11 @@ export const leadTools = (
     }),
     Effect.fnUntraced(function* (input) {
       const attemptId = yield* resolve.attempt(input.task);
-      const attempt = () => resolve.attemptRecord(attemptId);
+      const snapshot = yield* resolve.attemptRecord(attemptId);
+      const revision = yield* reviewRevision(snapshot, input.task, input.revision);
+
+      const current = () =>
+        snapshot === undefined ? Effect.fail(missingAttempt(attemptId)) : Effect.succeed(snapshot);
 
       const action = yield* FriendlyReview.match(input.action, {
         Accept: Effect.fnUntraced(function* (value): Effect.fn.Return<
@@ -228,7 +229,7 @@ export const leadTools = (
           ConstellationRejected
         > {
           return R.Accept.make({
-            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* attempt(), input.revision)),
+            mergedHead: value.mergedHead ?? (yield* claimedHead(yield* current())),
             receipts: (value.receipts ?? []).map((receipt) =>
               "_tag" in receipt ? receipt : flatReceiptOf(receipt)
             ),
@@ -243,7 +244,7 @@ export const leadTools = (
             worker:
               worker === undefined
                 ? WorkerPlacement.cases.Existing.make({
-                    sessionId: (yield* attempt()).attempt.sessionId,
+                    sessionId: (yield* current()).attempt.sessionId,
                   })
                 : yield* resolve.worker(worker),
           });
@@ -255,7 +256,7 @@ export const leadTools = (
           C.Review.make({
             constellationId: binding.constellationId,
             attemptId,
-            revision: input.revision,
+            revision,
             action,
           })
         ),

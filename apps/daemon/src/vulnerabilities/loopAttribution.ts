@@ -1,0 +1,94 @@
+import type { Constellation, TaskId, Vulnerability, WorktreeId } from "@polaris/protocol";
+import { Effect } from "effect";
+import type { ReadModel } from "../store/model.ts";
+import {
+  hasVerifiedAttribution,
+  listed,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
+import { loopBaseline } from "./baseline.ts";
+import { unchangedCode } from "./preExisting.ts";
+import { checkoutOf } from "./scope.ts";
+
+const checkoutPath = (model: ReadModel, graph: Constellation, id: WorktreeId | undefined) => {
+  if (id === undefined) return model.workspaces.get(graph.workspaceId)?.path;
+  const worktree = model.worktrees.get(id);
+
+  return worktree?.workspaceId === graph.workspaceId ? worktree.path : undefined;
+};
+
+const checkoutsOf = (
+  model: ReadModel,
+  book: VulnerabilityBook,
+  record: Vulnerability,
+  lead: WorktreeId | undefined
+) => {
+  const ids = new Set([lead]);
+
+  if (record.credits.length === 0) return undefined;
+
+  for (const credit of record.credits) {
+    const sweep = book.sweeps.get(credit.sweepId);
+
+    if (sweep === undefined) return undefined;
+    const scope = checkoutOf(model, record.workspaceId, sweep.worktreeId);
+
+    if (scope.checkoutGeneration !== sweep.checkoutGeneration) return undefined;
+    ids.add(sweep.worktreeId);
+  }
+
+  return [...ids];
+};
+
+/** A stored label alone is not evidence for this Loop's current reviewed checkout. */
+export const loopAttribution = Effect.fnUntraced(function* (
+  model: ReadModel,
+  book: VulnerabilityBook,
+  graph: Constellation,
+  loop: TaskId,
+  lead: WorktreeId | undefined
+) {
+  const records = listed(book);
+  const review = loopBaseline(graph, loop);
+
+  const candidates = new Map(
+    records.flatMap((v) => {
+      if (review === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
+      const ids = checkoutsOf(model, book, v, lead);
+
+      return ids === undefined ? [] : [[v, ids]];
+    })
+  );
+
+  const locations = [...candidates.keys()].flatMap((v) => v.locations);
+
+  const verified = new Map<
+    WorktreeId | undefined,
+    (locations: Vulnerability["locations"]) => boolean
+  >();
+
+  yield* Effect.forEach(
+    new Set([...candidates.values()].flat()),
+    (id) => {
+      const cwd = checkoutPath(model, graph, id);
+
+      if (cwd === undefined || review === undefined) return Effect.void;
+
+      return Effect.map(unchangedCode(cwd, review.base, locations, review.head), (classify) => {
+        if (classify !== undefined) verified.set(id, classify);
+      });
+    },
+    { concurrency: 2, discard: true }
+  ).pipe(Effect.timeoutOption("4 seconds"));
+
+  return {
+    head: review?.head ?? null,
+    records: records.map((v) => ({
+      id: v.id,
+      status: v.status,
+      severity: v.severity,
+      preExisting:
+        candidates.get(v)?.every((id) => verified.get(id)?.(v.locations) === true) === true,
+    })),
+  };
+});

@@ -41,6 +41,28 @@ worktree cleanup checks that work is merged into the lead branch rather than the
 A graph started before the lead branch was recorded, or whose Lead checkout was detached at
 start, keeps the earlier behaviour: its Lead's checkout and current branch.
 
+## Default integration worktree (amended 2026-12-08, ENG-1299)
+
+A new Constellation in a Git checkout with a commit reserves its own lead branch,
+`polaris/integration/<Constellation>/lead`, and checks it out at
+`<repo>.worktrees/<Constellation>/integration`. Plan validates the start before creating it
+from the Lead's starting commit, even if the source checkout has uncommitted changes or is
+detached. Git normally checks a branch out in one worktree only, so the integration branch is
+separate from the branch the Lead's session is on. Neither that branch nor its working copy
+moves when Polaris accepts work. The Lead can publish or merge the integration branch later.
+
+Accepts and Gates use this worktree, and new workers base their branches on its ref. Gates run
+the configured worktree setup there before their first Turn, deferring it if the Lead is mid-Turn. The location
+and ref are reserved for integration, not worker placement. Already-started graphs and explicit
+retargets keep their earlier behavior. A branch-only retarget back to the default branch finds the
+same integration worktree. A missing git checkout or an unborn HEAD provisions no target.
+
+A Dispatch or SendBack that names a base asks for that exact commit. It will not borrow another
+Task's tracked worktree. Polaris fast-forwards an existing clean, managed worker checkout, but
+refuses a dirty or divergent checkout, or a move that would overwrite an ignored file. The refusal names how to start in a
+separate worktree and branch. This lets a review Task launch at a Claim's head without sharing the
+author's worktree. Formal Inspections have their own detached checkouts (ADR 0119).
+
 ## Retarget (amended 2026-12-05, ENG-1147)
 
 Fixing the lead branch at start left no way out when the start was wrong. A Lead on a devbox
@@ -98,7 +120,8 @@ branch and retargeting to the new branch, which Accept merges in the Daemon-owne
 
 ## Consequences
 
-- An Accept never moves the Workspace root's branch unless that branch is the lead branch.
+- An Accept never moves the Workspace root's branch by default. An explicit retarget or a legacy
+  graph can still use the branch checked out there.
 - The lead worktree stays until the user removes it; Polaris doesn't clean it up yet.
 - The Quint spec leaves git out of Accept (the merge is runtime preparation), so it is
   unchanged; its README's mapping names where the merge lands. `LeadTargetChanged` maps to no

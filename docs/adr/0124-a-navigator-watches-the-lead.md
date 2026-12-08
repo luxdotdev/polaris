@@ -17,8 +17,8 @@ for decisions.
 
 **A third tier, the Navigator.** This is an experimental toggle in constellation settings,
 read when a Constellation starts. With it on, `plan start` starts a new Lead session and the
-caller becomes its Navigator. The Lead mirrors the Navigator's Harness and model, and nests
-under the Navigator as a Worker nests under its Lead. Its transcript still shows in the
+caller becomes its Navigator. The Lead nests under the Navigator as a Worker nests under its
+Lead. [ADR 0130](0130-seats-hold-and-resume-on-plan-limits.md) chooses the fresh Lead's Harness and Model. Its transcript still shows in the
 Constellation view. v1 has one Navigator per Constellation. When the Constellation finishes or
 is canceled, the Navigator becomes a plain session again.
 

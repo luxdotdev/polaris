@@ -1,10 +1,24 @@
 /** What a Loop check reads on this Host: the lead branch's checkout and the Vulnerabilities. */
+import type { Constellation, TaskId } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { listed } from "../../store/vulnerabilities.ts";
+import type { ReadModel } from "../../store/model.ts";
+import { emptyBook, listed } from "../../store/vulnerabilities.ts";
+import { loopAttribution } from "../../vulnerabilities/loopAttribution.ts";
+import { checkoutOf, countsInLoop, leadWorktree, loopBook } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
+
+const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {
+  const graph = model.constellations.get(requested.id)?.graph ?? requested;
+  const all = model.vulnerabilities?.get(graph.workspaceId) ?? emptyBook;
+  const worktree = leadWorktree(model, graph);
+  const related = countsInLoop(model, graph, taskId);
+  const scope = checkoutOf(model, graph.workspaceId, worktree);
+
+  return { graph, worktree, book: loopBook(all, scope, related) };
+};
 
 export const loopChecksLayer = Layer.effect(
   LoopChecks,
@@ -22,15 +36,32 @@ export const loopChecksLayer = Layer.effect(
         Effect.tryPromise(() => gitText(path, ["rev-parse", "HEAD"])).pipe(
           Effect.orElseSucceed(() => null)
         ),
-      // The Workspace's book in the read model (ADR 0123); a Workspace with none has no open one.
-      count: (graph, of) =>
-        store.model.pipe(
-          Effect.map((model) => {
-            const book = model.vulnerabilities?.get(graph.workspaceId);
+      count: (requested, of, taskId) =>
+        Effect.gen(function* () {
+          const before = yield* store.model;
+          const { book, graph, worktree } = source(before, requested, taskId);
+          const { head, records } = yield* loopAttribution(before, book, graph, taskId, worktree);
+          const after = yield* store.model;
 
-            return countOpen(book === undefined ? [] : listed(book), of);
-          })
-        ),
+          // A Sweep may have recorded while Git was running. Use the latest book, without exemptions.
+          if (
+            before.vulnerabilities?.get(graph.workspaceId) !==
+              after.vulnerabilities?.get(graph.workspaceId) ||
+            before.constellations.get(graph.id) !== after.constellations.get(graph.id) ||
+            before.worktreeGenerations !== after.worktreeGenerations ||
+            before.worktrees !== after.worktrees ||
+            before.workspaces !== after.workspaces
+          ) {
+            const latest = source(after, requested, taskId);
+
+            return countOpen(
+              listed(latest.book).map(({ id, severity, status }) => ({ id, severity, status })),
+              of
+            );
+          }
+
+          return countOpen(records, of, head);
+        }),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     };
   })

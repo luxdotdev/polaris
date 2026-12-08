@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createStore } from "zustand/vanilla";
+import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { acquireWatch, counts, filesTick, retryDelay, SETTLE_MS } from "./watch.ts";
@@ -23,6 +25,7 @@ test("a failed watch retries with backoff, capped", () => {
 describe("the tick", () => {
   let bridge: FakeBridge;
   const releases: Array<() => void> = [];
+  const app = createStore<AppState>(() => initialState);
 
   beforeEach(() => {
     bridge = installFakeBridge();
@@ -34,7 +37,7 @@ describe("the tick", () => {
   });
 
   test("a burst of git state changes (a git add in a terminal) bumps it once", async () => {
-    releases.push(acquireWatch("host", "/repo", 1, true));
+    releases.push(acquireWatch(app, "host", "/repo", 1, true));
     const before = filesTick("host", "/repo");
     const feed = bridge.feeds("git.watch").find((f) => f.input.cwd === "/repo");
 
@@ -46,7 +49,7 @@ describe("the tick", () => {
   });
 
   test("a Host without git.watch opens only the files feed", () => {
-    releases.push(acquireWatch("old-host", "/repo", 1, false));
+    releases.push(acquireWatch(app, "old-host", "/repo", 1, false));
 
     expect(bridge.feeds("files.watch").map((f) => f.input.hostKey)).toEqual(["old-host"]);
     expect(bridge.feeds("git.watch")).toEqual([]);

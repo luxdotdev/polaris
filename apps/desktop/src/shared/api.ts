@@ -59,7 +59,7 @@ import type {
   StatsUsage,
   ConstellationStreamItem,
   LogbookPage,
-  PlanLimit,
+  PlanLimitChange,
   InlineStreamItem,
   RiskSummary,
   RunRiskSummary,
@@ -526,6 +526,8 @@ export interface RequestOutputs
   "harness.spinnerVerbs": Plain<SpinnerVerbs> | null;
   "harness.availability": Plain<HostHarnesses>;
   "usage.query": UsageQueryView;
+  "usage.codexbar": boolean | null;
+  "usage.setCodexbar": null;
   "terminal.open": { readonly terminalId: TerminalId };
   "terminal.input": null;
   "terminal.resize": null;
@@ -634,7 +636,7 @@ export interface SubscriptionItems
   usage: UsageStreamItem;
   "harness.availability": Plain<HostHarnesses>;
   continuity: ContinuityItem;
-  "plan-limits": Plain<PlanLimit>;
+  "plan-limits": Plain<PlanLimitChange>;
   "host.stats": typeof HostStatsItem.Encoded;
   "devices.watch": ReadonlyArray<LinkedDeviceView>;
   "userAccess.watch": UserAccessView;

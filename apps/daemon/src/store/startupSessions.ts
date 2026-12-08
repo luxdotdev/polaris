@@ -1,7 +1,9 @@
 import {
   DomainEvent,
+  type Attempt,
   type Constellation,
   type ConstellationId,
+  type HostId,
   type SessionId,
   type TurnId,
 } from "@polaris/protocol";
@@ -37,6 +39,41 @@ export const startupSessions = (event: DomainEvent, model: ReadModel): ReadonlyA
   return graph.attempts.map((a) => a.sessionId);
 };
 
+export const currentGraphAssignment = (
+  graph: Constellation,
+  sessionId: SessionId,
+  hostId: HostId
+) => {
+  if (graph.state === "completed" || graph.state === "archived") return null;
+  const attempt = graph.attempts.findLast((a) => a.sessionId === sessionId);
+
+  if (
+    !attempt ||
+    attempt.hostId !== hostId ||
+    (attempt.state !== "working" && attempt.state !== "blocked")
+  )
+    return null;
+
+  return graph.attempts.findLast((a) => a.taskId === attempt.taskId)?.id === attempt.id
+    ? attempt
+    : null;
+};
+
+/** Only the latest, still working or blocked Attempt can own new Turns on this Host. */
+export const currentLocalAssignment = (
+  model: ReadModel,
+  sessionId: SessionId,
+  graphId: ConstellationId,
+  owns?: (attempt: Attempt) => boolean
+) => {
+  const record = model.constellations.get(graphId);
+
+  if (!record) return null;
+  const attempt = currentGraphAssignment(record.graph, sessionId, record.graph.hostId);
+
+  return attempt && !record.stale.has(attempt.id) && owns?.(attempt) !== false ? attempt : null;
+};
+
 /** Attempt bindings only append, so this index is derived once and updated after durable commits. */
 export class StartupGraphIndex {
   readonly queuedTurns = new Map<SessionId, TurnId>();
@@ -59,6 +96,21 @@ export class StartupGraphIndex {
 
     if (DomainEvent.isAnyOf(["AttemptStarted"])(event))
       this.add(event.attempt.sessionId, event.constellationId);
+  }
+  currentAttempt(model: ReadModel, sessionId: SessionId, pending?: ConstellationId) {
+    if (pending !== undefined) {
+      const attempt = currentLocalAssignment(model, sessionId, pending);
+
+      if (attempt !== null) return attempt.id;
+    }
+
+    for (const id of this.sessions.get(sessionId) ?? []) {
+      const attempt = currentLocalAssignment(model, sessionId, id);
+
+      if (attempt !== null) return attempt.id;
+    }
+
+    return null;
   }
   graphs(model: ReadModel, sessionId: SessionId): ReadonlyArray<Constellation> {
     return [...(this.sessions.get(sessionId) ?? [])].flatMap(

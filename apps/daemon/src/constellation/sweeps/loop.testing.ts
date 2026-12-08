@@ -7,14 +7,27 @@ import {
   type DomainEvent,
   ExitCondition,
   PlanOperation,
+  ReviewAction,
   TaskDefinition,
   TaskId,
   TaskSweep,
 } from "@polaris/protocol";
-import { C, CID, LEAD, WS, ctx, draft, foldDecision } from "../../engine/constellation.testing.ts";
+import {
+  A,
+  C,
+  CID,
+  LEAD,
+  WS,
+  ctx,
+  draft,
+  foldDecision,
+  report,
+  task,
+} from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { acceptOf, claimOf } from "../loop/loop.testing.ts";
+import { taskData } from "../data.ts";
+import { acceptOf, claimOf, dispatchOf } from "../loop/loop.testing.ts";
 import { CLAUDE_PAIR, CODEX_PAIR, NEW, ONE, SR, SR1, SR2, TWO } from "./testing.ts";
 
 export const L = TaskId.make("L");
@@ -44,7 +57,7 @@ const tasks = [
  * Loop L over the review Task SR. Round 1: both pairs accepted, SR-2's Claim with a failed
  * check, so L read it and began Round 2, where ONE works SR-1 again and TWO SR-2.
  */
-export const loopedReview = () => {
+export const loopedReview = (through = 2, reviewed?: { readonly head: string }) => {
   const events: Array<DomainEvent> = [];
   let record: ConstellationRecord | undefined;
 
@@ -64,8 +77,8 @@ export const loopedReview = () => {
       ctx({ attempts: [one, two] })
     );
 
-  const one = draft(SR1, "w1", ONE);
-  const two = draft(SR2, "w2", TWO);
+  let one = draft(SR1, "w1", ONE);
+  let two = draft(SR2, "w2", TWO);
 
   step(
     C.Plan.make({
@@ -76,23 +89,54 @@ export const loopedReview = () => {
         leadSessionId: LEAD,
         settings: new ConstellationSettings({}),
       },
-      operations: tasks.map((task) => PlanOperation.cases.Add.make({ task })),
+      operations: (reviewed === undefined
+        ? tasks
+        : [task(A), new TaskDefinition({ ...taskData(tasks[0]!), deps: [A] }), tasks[1]!]
+      ).map((task) => PlanOperation.cases.Add.make({ task })),
     })
   );
-  dispatch(one, two);
 
-  for (const attempt of [one, two]) {
-    const failed = CheckReceipt.cases.Reported.make({ label: FAILED, text: FAILED, exitCode: 1 });
-    const claimed = step(...claimOf(attempt, attempt === two ? [failed] : []));
+  if (reviewed !== undefined) {
+    const change = draft(A, "reviewed-change");
+    step(...dispatchOf(change));
 
-    step(...acceptOf(attempt, claimed.graph.attempts.find((a) => a.id === attempt.id)!.revision));
+    const claimed = step(
+      C.WorkerClaim.make({
+        constellationId: CID,
+        attemptId: change.id,
+        claim: report(change.branch, reviewed.head),
+      }),
+      ctx({
+        binding: { kind: "session", sessionId: change.sessionId },
+        claimProbe: { dirtyPaths: [], branch: change.branch, head: reviewed.head },
+      })
+    );
+
+    step(
+      C.Review.make({
+        constellationId: CID,
+        attemptId: change.id,
+        revision: claimed.graph.attempts.find((attempt) => attempt.id === change.id)!.revision,
+        action: ReviewAction.cases.Accept.make({ mergedHead: reviewed.head, receipts: [] }),
+      })
+    );
   }
 
-  return {
-    record: dispatch(
-      draft(SR1, "w3", ONE, AttemptCause.cases.Followup.make({ ref: one.id })),
-      draft(SR2, "w4", TWO, AttemptCause.cases.Followup.make({ ref: two.id }))
-    ),
-    events,
-  };
+  let current = dispatch(one, two);
+  const firstDispatch = events.length;
+
+  for (let round = 2; round <= through; round++) {
+    for (const attempt of [one, two]) {
+      const failed = CheckReceipt.cases.Reported.make({ label: FAILED, text: FAILED, exitCode: 1 });
+      const claimed = step(...claimOf(attempt, attempt === two ? [failed] : []));
+
+      step(...acceptOf(attempt, claimed.graph.attempts.find((a) => a.id === attempt.id)!.revision));
+    }
+
+    one = draft(SR1, `w${round * 2 - 1}`, ONE, AttemptCause.cases.Followup.make({ ref: one.id }));
+    two = draft(SR2, `w${round * 2}`, TWO, AttemptCause.cases.Followup.make({ ref: two.id }));
+    current = dispatch(one, two);
+  }
+
+  return { record: current, events, firstDispatch };
 };

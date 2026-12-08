@@ -46,6 +46,7 @@ import { json } from "./json.ts";
 import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
 import {
   loadVulnerabilityBooks,
+  loadWorktreeGenerations,
   purgeVulnerabilityRows,
   writeVulnerabilityRows,
 } from "./vulnerabilityRows.ts";
@@ -621,8 +622,12 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
     const workspaces = yield* sql<{ data: string }>`SELECT data FROM workspaces`;
     const worktrees = yield* sql<{ data: string }>`SELECT data FROM worktrees`;
 
-    const sessions = yield* sql<{ data: string; title_locked: number }>`
-      SELECT data, title_locked FROM sessions`;
+    const sessions = yield* sql<{ data: string; title_locked: number; reset_seat: string | null }>`
+      SELECT s.data, s.title_locked, CASE WHEN s.state = 'limited' THEN (
+        SELECT json_extract(e.payload, '$.resetSeat') FROM events e
+        WHERE e.session_id = s.id AND e.event_type = 'SessionStateChanged'
+        ORDER BY e.sequence DESC LIMIT 1
+      ) END AS reset_seat FROM sessions s`;
 
     // Only the most recent Turns of each session stay in memory (see RECENT_TURNS).
     const turns = yield* sql<{ data: string }>`
@@ -694,6 +699,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
 
       return {
         session,
+        limitResetSeat: row.reset_seat,
         titleLocked: row.title_locked === 1,
         turns: turnsBySession.get(session.id) ?? [],
         pending: pendingBySession.get(session.id) ?? new Map(),
@@ -724,6 +730,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       sessions: new Map(records.map((record) => [record.session.id, record])),
       reviewCheckouts: byId(checkouts.map((row) => ReviewCheckoutJson.decode(row.data))),
       vulnerabilities: yield* loadVulnerabilityBooks(sql),
+      worktreeGenerations: yield* loadWorktreeGenerations(sql),
     };
 
     if (Predicate.isTagged(limitEvent, "HostSessionStartLimitChanged"))

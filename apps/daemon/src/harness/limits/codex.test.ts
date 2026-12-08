@@ -45,7 +45,10 @@ describe("account/rateLimits", () => {
     );
 
     expect(limits).toEqual([
-      new PlanLimit({
+      PlanLimit.make({
+        provider: "codex",
+        account: null,
+        source: "harness",
         harness: "codex",
         kind: "weekly",
         scope: null,

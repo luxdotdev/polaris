@@ -144,7 +144,7 @@ const book = () => {
 };
 
 const seen = (s: Scenario, session: SessionId | null) =>
-  seenBook(pairingVisibility(s.graphs, session), s.book);
+  seenBook(pairingVisibility(s.graphs, session), s.book, s.book.sweeps, s.history);
 
 const listOf = (s: Scenario, session: SessionId | null) => ({
   vulnerabilities: [...seen(s, session).vulnerabilities.values()].map(

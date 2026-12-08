@@ -4,12 +4,11 @@ import { existsSync, watch } from "node:fs";
 import { join } from "node:path";
 import { PlanLimit, SessionId, UsageStreamItem } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
 import { PlanLimitSink } from "../services.ts";
 import { SessionActivity, type SessionLink, UsageSessions } from "./sessions.ts";
-import { claudeLine, type FixtureHost, fixtureHost } from "./testing.ts";
-import { UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
-import { UsageRpcs, UsageRpcsLive } from "./UsageRpcs.ts";
+import { claudeLine, type FixtureHost, fixtureHost, usageUserClient } from "./testing.ts";
+import { UsageIndex, UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
+import { UsageRpcsLive } from "./UsageRpcs.ts";
 
 const hosts: Array<FixtureHost> = [];
 
@@ -76,7 +75,10 @@ const day = {
 };
 
 const limitWith = (usedPercent: number, overrides: Partial<PlanLimit> = {}) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -150,7 +152,7 @@ describe("UsageIndex", () => {
           })
         );
 
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const known = yield* client["usage.watch"]({}).pipe(Stream.take(2), Stream.runCollect);
 
         return known.flatMap((i) => (isPlanLimitChanged(i) ? [i.limit] : []));
@@ -159,6 +161,20 @@ describe("UsageIndex", () => {
 
     expect(reported.find((l) => l.kind === "weekly")?.weeklyPerSession).toBeCloseTo(20);
     expect(reported.find((l) => l.kind === "five-hour")?.weeklyPerSession).toBeNull();
+  });
+
+  test("usage.query exposes whether CodexBar was found on this Host", async () => {
+    const { run } = setup([], { codexbarFound: Effect.succeed(true) });
+
+    const reply = await run(() =>
+      Effect.gen(function* () {
+        const client = yield* usageUserClient;
+
+        return yield* client["usage.query"](day);
+      })
+    );
+
+    expect(reply.codexbarFound).toBe(true);
   });
 
   test("opens nothing until a Client asks", async () => {
@@ -180,7 +196,7 @@ describe("UsageIndex", () => {
       Effect.gen(function* () {
         const sink = yield* PlanLimitSink;
         yield* sink.report(limit(5));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const first = yield* client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
         yield* Effect.sleep("300 millis");
 
@@ -208,7 +224,7 @@ describe("UsageIndex", () => {
 
     const report = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.query"](day);
       })
@@ -239,7 +255,7 @@ describe("UsageIndex", () => {
 
     const [ranged, codex, mine] = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const q = client["usage.query"];
 
         return [
@@ -270,7 +286,7 @@ describe("UsageIndex", () => {
       Effect.gen(function* () {
         const sink = yield* PlanLimitSink;
         yield* sink.report(limit(10));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const first = yield* Deferred.make<void>();
 
         const watching = yield* client["usage.watch"]({}).pipe(
@@ -322,7 +338,7 @@ describe("UsageIndex", () => {
 
     const items = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const updates = yield* Queue.unbounded<UsageStreamItem>();
         yield* client["usage.watch"]({}).pipe(
           Stream.runForEach((i) => Queue.offer(updates, i)),
@@ -355,7 +371,7 @@ describe("UsageIndex", () => {
 
     const [moved, afterTurn] = await run((activity) =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         yield* client["usage.query"](day);
         const updates = yield* Queue.unbounded<UsageStreamItem>();
         yield* client["usage.watch"]({}).pipe(
@@ -395,13 +411,196 @@ describe("UsageIndex", () => {
 
     const first = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
       })
     );
 
     expect(isPlanLimitChanged(first[0]) && first[0].limit.usedPercent).toBe(33);
+  });
+
+  test("dispatch reads persisted Plan Limits before a Usage watch, without starting sources", async () => {
+    const { run } = setup([], {
+      planLimitSeed: Effect.die("cache reads must not seed from a Harness"),
+      refreshLimitSources: Effect.die("cache reads must not refresh sources"),
+    });
+
+    const reading = limit(100);
+    await run(() => Effect.flatMap(PlanLimitSink, (sink) => sink.report(reading)));
+
+    const cached = await run(() => Effect.flatMap(UsageIndex, (usage) => usage.cachedPlanLimits!));
+    expect(cached).toEqual([reading]);
+  });
+
+  test("reports merge by account across sources and persist separate accounts", async () => {
+    const { run } = setup();
+
+    const readings = [
+      limit(10),
+      limitWith(15, { source: "codexbar", account: "hash-a" }),
+      limitWith(25, { source: "codexbar", account: "hash-b" }),
+      limitWith(30, { source: "codexbar", observedAt: "2026-09-01T11:00:00Z" }),
+      limit(5),
+    ];
+
+    const snapshot = () =>
+      Effect.flatMap(UsageIndex, (index) =>
+        index.changes().pipe(Stream.take(3), Stream.runCollect)
+      );
+
+    const live = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+
+        for (const reading of readings) yield* sink.report(reading);
+
+        return yield* snapshot();
+      })
+    );
+
+    const reopened = await run(snapshot);
+
+    const summarize = (items: ReadonlyArray<UsageStreamItem>) =>
+      Object.fromEntries(
+        items.flatMap((item) =>
+          isPlanLimitChanged(item)
+            ? [[item.limit.account ?? "accountless", item.limit.usedPercent]]
+            : []
+        )
+      );
+
+    expect(summarize(live)).toEqual({ accountless: 30, "hash-a": 15, "hash-b": 25 });
+    expect(summarize(reopened)).toEqual(summarize(live));
+  });
+
+  test.each(["codexbar-first", "harness-first"])(
+    "a tied Harness reading wins: %s",
+    async (order) => {
+      const { run } = setup();
+      const harness = limit(10);
+
+      const external = limitWith(35, {
+        source: "codexbar",
+        observedAt: "2026-09-01T10:00:00.000Z",
+      });
+
+      const readings = order === "codexbar-first" ? [external, harness] : [harness, external];
+
+      await run(() =>
+        Effect.gen(function* () {
+          const sink = yield* PlanLimitSink;
+
+          for (const reading of readings) yield* sink.report(reading);
+        })
+      );
+
+      const first = await run(() =>
+        Effect.flatMap(UsageIndex, (index) => Stream.runHead(index.changes()))
+      );
+
+      expect(first).toMatchObject({ value: { limit: { source: "harness", usedPercent: 10 } } });
+    }
+  );
+
+  test.each([
+    ["2026-09-01T10:00:00Z", "2026-09-01T10:00:00.500Z", 20, [{ used: 10 }, { used: 20 }]],
+    ["2026-09-01T10:00:00.500Z", "2026-09-01T10:00:00Z", 10, [{ used: 10 }]],
+  ])(
+    "seed precedence uses the instants: %s then %s",
+    async (current, seeded, usedPercent, history) => {
+      const { run, dbPath } = setup([], {
+        planLimitSeed: Effect.succeed([limitWith(20, { observedAt: seeded })]),
+      });
+
+      const first = await run(() =>
+        Effect.gen(function* () {
+          const sink = yield* PlanLimitSink;
+          yield* sink.report(limitWith(10, { observedAt: current }));
+          const index = yield* UsageIndex;
+
+          return yield* Stream.runHead(index.changes());
+        })
+      );
+
+      expect(first).toMatchObject({ value: { limit: { usedPercent } } });
+      using db = new Database(dbPath, { readonly: true });
+      expect(db.query("SELECT used FROM plan_limit_history ORDER BY observed").all()).toEqual(
+        history
+      );
+    }
+  );
+
+  test("a Client without the capability still watches the legacy windows", async () => {
+    const { run } = setup();
+
+    const first = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(limitWith(15, { source: "codexbar", account: "hash-a" }));
+        yield* sink.report(limitWith(25, { source: "codexbar", provider: "other", harness: null }));
+        yield* sink.report(limit(40));
+        const client = yield* usageUserClient;
+
+        return yield* client["usage.watch"]({}).pipe(Stream.runHead);
+      })
+    );
+
+    expect(first).toMatchObject({ value: { limit: { usedPercent: 40 } } });
+  });
+
+  test("an older Client never receives removal frames", async () => {
+    const { run } = setup();
+    const weekly = limitWith(20, { kind: "weekly" });
+
+    const first = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(weekly);
+        yield* sink.noFiveHour({
+          provider: weekly.provider,
+          account: weekly.account,
+          source: weekly.source,
+          observedAt: weekly.observedAt,
+        });
+        const client = yield* usageUserClient;
+
+        return yield* Stream.runHead(client["usage.watch"]({}));
+      })
+    );
+
+    expect(first).toMatchObject({
+      value: UsageStreamItem.cases.PlanLimitChanged.make({ limit: weekly }),
+    });
+  });
+
+  test("older snapshots cannot remove a newer five-hour window, and a later window can return", async () => {
+    const { run } = setup();
+    const current = limit(30);
+
+    const snapshots = await run(() =>
+      Effect.gen(function* () {
+        const sink = yield* PlanLimitSink;
+        const index = yield* UsageIndex;
+
+        const absence = {
+          provider: current.provider,
+          account: current.account,
+          source: current.source,
+        };
+
+        yield* sink.report(current);
+        yield* sink.noFiveHour({ ...absence, observedAt: "2026-09-01T09:59:59Z" });
+        const stale = yield* index.planLimits;
+        yield* sink.noFiveHour({ ...absence, observedAt: "2026-09-01T10:00:01Z" });
+        const removed = yield* index.planLimits;
+        yield* sink.report(limitWith(15, { observedAt: "2026-09-01T10:00:02Z" }));
+
+        return [stale, removed, yield* index.planLimits];
+      })
+    );
+
+    expect(snapshots).toMatchObject([[{ usedPercent: 30 }], [], [{ usedPercent: 15 }]]);
   });
 
   test("usage.watch seeds Plan Limits from the Harness logs, never over a newer value", async () => {
@@ -412,7 +611,7 @@ describe("UsageIndex", () => {
 
       return [
         limitWith(5, { observedAt: "2026-09-01T09:00:00Z" }),
-        limitWith(7, { harness: "codex", kind: "weekly" }),
+        limitWith(7, { provider: "codex", harness: "codex", kind: "weekly" }),
       ];
     });
 
@@ -421,7 +620,7 @@ describe("UsageIndex", () => {
     const items = await run(() =>
       Effect.gen(function* () {
         yield* Effect.flatMap(PlanLimitSink, (sink) => sink.report(limit(40)));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const watch = client["usage.watch"]({}).pipe(Stream.take(2), Stream.runCollect);
         const first = yield* watch;
         yield* watch;
@@ -442,8 +641,18 @@ describe("UsageIndex", () => {
 
   test("a later watch reads the logs again: Codex used outside Polaris moves its limits", async () => {
     const readings = [
-      limitWith(7, { harness: "codex", kind: "weekly", observedAt: "2026-09-01T10:00:00Z" }),
-      limitWith(15, { harness: "codex", kind: "weekly", observedAt: "2026-09-02T10:00:00Z" }),
+      limitWith(7, {
+        provider: "codex",
+        harness: "codex",
+        kind: "weekly",
+        observedAt: "2026-09-01T10:00:00Z",
+      }),
+      limitWith(15, {
+        provider: "codex",
+        harness: "codex",
+        kind: "weekly",
+        observedAt: "2026-09-02T10:00:00Z",
+      }),
     ];
 
     let reads = 0;
@@ -452,7 +661,7 @@ describe("UsageIndex", () => {
 
     const [first, second] = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const watch = client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
 
         return [yield* watch, yield* watch];

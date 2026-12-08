@@ -19,6 +19,7 @@ import {
   TurnId,
   VulnerabilityId,
   WorkspaceId,
+  WorktreeId,
 } from "./ids.ts";
 import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
@@ -136,6 +137,27 @@ export class SweepCredit extends Schema.Class<SweepCredit>("SweepCredit")({
   at: Timestamp,
 }) {}
 
+/**
+ * The pair a Sweep or fix belongs to (ENG-1088): its session worked a pair of a Constellation
+ * review Task. The Daemon stamps it; it is never agent input.
+ */
+export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
+  constellationId: ConstellationId,
+  /** The review Task that named the pairs. */
+  taskId: TaskId,
+  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
+  worker: TaskId,
+  /** Absent for standalone reviews and Sweeps logged before Rounds were stamped. */
+  round: Schema.optionalKey(Schema.Int),
+  /** The Harness and Model the review Task named for this pair. */
+  harness: HarnessKind,
+  model: ModelId,
+  /** How many pairs the review Task was running when this Sweep started. */
+  pairs: Schema.Int,
+  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
+  partitioned: Schema.Boolean,
+}) {}
+
 /** A fix as an Agent Session reports it; only a later, independent Sweep makes it Fixed. */
 export class VulnerabilityFix extends Schema.Class<VulnerabilityFix>("VulnerabilityFix")({
   /** The session that made the fix, and the Harness and Model it ran on then. */
@@ -146,6 +168,8 @@ export class VulnerabilityFix extends Schema.Class<VulnerabilityFix>("Vulnerabil
   note: Schema.NullOr(Schema.String),
   /** The number of the Workspace's newest Sweep then (0: none); a later Sweep's is higher. */
   afterSweep: Schema.Int,
+  /** The writing pair and Round; absent on legacy fixes. */
+  pairing: optionalNullable(SweepPairing),
   at: Timestamp,
 }) {}
 
@@ -191,6 +215,8 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   id: VulnerabilityId,
   workspaceId: WorkspaceId,
   title: Schema.String,
+  /** The recorded code was already present at the Worktree's base. Only true labels the record. */
+  preExisting: Schema.optionalKey(Schema.Boolean),
   /** The highest Severity any credited Sweep gave it (`highestSeverity`). */
   severity: Severity,
   locations: Schema.Array(VulnerabilityLocation),
@@ -260,31 +286,16 @@ export class SweepSource extends Schema.Class<SweepSource>("SweepSource")({
 }) {}
 
 /**
- * The paired Sweeps a Sweep belongs to (ENG-1088): its session was the worker of one pair of
- * a Constellation review Task when it started. The Daemon stamps it; it is never agent input.
- */
-export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
-  constellationId: ConstellationId,
-  /** The review Task that named the pairs. */
-  taskId: TaskId,
-  /** This pair's worker Task: one side of the comparison, whatever its Attempts. */
-  worker: TaskId,
-  /** The Harness and Model the review Task named for this pair. */
-  harness: HarnessKind,
-  model: ModelId,
-  /** How many pairs the review Task was running when this Sweep started. */
-  pairs: Schema.Int,
-  /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */
-  partitioned: Schema.Boolean,
-}) {}
-
-/**
  * One security pass over a named part of a Workspace (CONTEXT.md: Sweep): an agent's, or a
  * scanner's report imported into it (`source`).
  */
 export class Sweep extends Schema.Class<Sweep>("Sweep")({
   id: SweepId,
   workspaceId: WorkspaceId,
+  /** Absent for the Workspace directory (including legacy Sweeps). */
+  worktreeId: Schema.optionalKey(WorktreeId),
+  /** Checkout generation; absent on Workspace-root and legacy Sweeps. */
+  checkoutGeneration: Schema.optionalKey(Schema.Int),
   /** The agent session that swept or imported; null for the user's import. */
   sessionId: Schema.NullOr(SessionId),
   /**
@@ -301,7 +312,7 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   coverage: Schema.NullOr(SweepCoverage),
   /** The Vulnerabilities it recorded or found again. */
   found: Schema.Array(VulnerabilityId),
-  /** Earlier Open Vulnerabilities in its scope it no longer finds. */
+  /** Vulnerabilities it re-checked and no longer finds, including ones already Fixed. */
   noLongerFound: Schema.Array(VulnerabilityId),
   /** Those of `noLongerFound` it made Fixed (`checkFix`). */
   fixed: Schema.Array(VulnerabilityId),
@@ -469,7 +480,11 @@ export const vulnerabilityEventFields = {
     noLongerFound: Schema.Array(VulnerabilityId),
   },
   /** A new record, credited to the Sweep that found it. */
-  VulnerabilityRecorded: { vulnerability: Vulnerability },
+  VulnerabilityRecorded: {
+    vulnerability: Vulnerability,
+    /** This observation's own locations were verified as pre-existing. */
+    observationVerified: Schema.optionalKey(Schema.Boolean),
+  },
   /**
    * A Sweep found a recorded one again: it is credited with its own Severity (the highest it
    * gave), and what it adds is merged in. A Dismissed one stays Dismissed.
@@ -479,6 +494,10 @@ export const vulnerabilityEventFields = {
     sweepId: SweepId,
     /** It was Fixed and is Open again: the Sweep started after the one that made it Fixed. */
     reopens: Schema.Boolean,
+    /** This observation could not establish that the Vulnerability was pre-existing. */
+    clearsPreExisting: Schema.optionalKey(Schema.Boolean),
+    /** This observation's own locations were verified as pre-existing. */
+    observationVerified: Schema.optionalKey(Schema.Boolean),
     severity: Severity,
     locations: Schema.Array(VulnerabilityLocation),
     /** Null keeps the evidence; Proved replaces Reasoned and adds its attachments to Proved. */
@@ -490,12 +509,18 @@ export const vulnerabilityEventFields = {
     ...onVulnerability,
     /** The session that added them; null when the Daemon linked a Risk Finding itself. */
     sessionId: Schema.NullOr(SessionId),
+    /** The updating Attempt's pair and Round, even when it has not started a Sweep. */
+    pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
     evidence: Schema.NullOr(VulnerabilityEvidence),
     suggestedFix: Schema.NullOr(Schema.String),
     fix: Schema.NullOr(VulnerabilityFix),
     links: Schema.Array(VulnerabilityLink),
   },
-  VulnerabilityDismissalProposed: { ...onVulnerability, proposal: DismissalProposal },
+  VulnerabilityDismissalProposed: {
+    ...onVulnerability,
+    proposal: DismissalProposal,
+    pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
+  },
   /** Only the user's Clients record it. */
   VulnerabilityDismissed: { ...onVulnerability, dismissal: Dismissal },
   /** The user reopened a Dismissed one. */
@@ -560,7 +585,7 @@ const Errors = Schema.Union([NotFound, Unsupported]);
 
 const ChangeErrors = Schema.Union([VulnerabilityRefused, NotFound, Unsupported]);
 
-const InWorkspace = { workspaceId: WorkspaceId };
+const InWorkspace = { workspaceId: WorkspaceId, worktreeId: Schema.optionalKey(WorktreeId) };
 
 /** `commandId` makes a retried change apply once. */
 const Change = { commandId: CommandId, ...InWorkspace };

@@ -20,6 +20,9 @@ const at = (ms: number) => new Date(NOW + ms).toISOString();
 const limit = (usedPercent: number | null, resetsIn: number, patch: Partial<LimitData> = {}) =>
   ({
     harness: "claude",
+    provider: "claude",
+    account: null,
+    source: "harness",
     kind: "five-hour",
     scope: null,
     windowMinutes: 300,

@@ -12,10 +12,11 @@ export const stateChanged = (
   sessionId: SessionId,
   state: SessionState,
   reason: string | null = null,
-  resetsAt: string | null = null
+  resetsAt: string | null = null,
+  resetSeat: string | null = null
 ): DomainEvent =>
   state === "limited"
-    ? DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason, resetsAt })
+    ? DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason, resetsAt, resetSeat })
     : DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason });
 
 export const endTurn = (

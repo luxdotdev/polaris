@@ -35,6 +35,8 @@ export class WorktreeRequest extends Schema.Class<WorktreeRequest>("Constellatio
   leadPath: Schema.NullOr(Schema.String),
   branchPrefix: Schema.NonEmptyString,
   base: Schema.NullOr(Schema.String),
+  /** The caller explicitly chose a base; a reused checkout must be clean at that commit. */
+  exactBase: Schema.optional(Schema.Literal(true)),
   worktree: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
 }) {}

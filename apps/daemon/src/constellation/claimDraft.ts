@@ -16,8 +16,10 @@ export const RECEIPT_TURNS = 50;
 const refuse = (code: string, message: string, fix: string) =>
   refusal(undefined, [finding(code, message, fix)]);
 
-const finished = (item: CommandExecution) =>
-  (item.status === "completed" || item.status === "failed") && item.exitCode !== null;
+// fx sets the background task id on collection, never on launch or an unfinished wait.
+const finished = (item: CommandExecution, fx: boolean) =>
+  (item.status === "completed" || item.status === "failed") &&
+  (item.exitCode !== null || (fx && item.backgroundTaskId != null));
 
 const matches = (match: ReceiptMatch, item: CommandExecution) =>
   "itemId" in match ? item.id === match.itemId : item.command.trim() === match.command.trim();
@@ -44,6 +46,8 @@ export const receiptItem = Effect.fnUntraced(function* (
     unreadable
   );
 
+  const fx = model.sessions.get(sessionId)?.session.harness === "fx";
+
   const found = turns
     .flatMap((turn) =>
       (items.get(turn.id) ?? []).flatMap((item) =>
@@ -52,7 +56,7 @@ export const receiptItem = Effect.fnUntraced(function* (
           : []
       )
     )
-    .findLast(({ item }) => finished(item));
+    .findLast(({ item }) => finished(item, fx));
 
   const named = "itemId" in match ? `item ${match.itemId}` : `\`${match.command}\``;
 
@@ -61,6 +65,13 @@ export const receiptItem = Effect.fnUntraced(function* (
       "E-RECEIPT-UNKNOWN",
       `No finished command ${named} in your last ${RECEIPT_TURNS} Turns`,
       "Give the command exactly as you ran it, as { label, command }, or report it as { label, text }."
+    );
+
+  if (found.item.exitCode === null)
+    return yield* refuse(
+      "E-RECEIPT-UNKNOWN",
+      `The newest run of ${named} finished without verifiable command evidence`,
+      "Rerun the check and collect its result, or report it as { label, text }."
     );
 
   if (found.item.exitCode !== 0)

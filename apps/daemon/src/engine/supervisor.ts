@@ -9,7 +9,6 @@ import {
   type Attachment,
   Compaction,
   DomainEvent,
-  harnessTriggered,
   NotFound,
   type SessionId,
   Subagent,
@@ -33,7 +32,8 @@ import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { UsageIndex } from "../usage/service.ts";
-import { isWorker, usageLimitOf } from "./limits.ts";
+import { Availability } from "../harness/availability/Availability.ts";
+import { namesUsageLimit, usageLimitOf } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
 import { finalReply, forkPreamble } from "./fork.ts";
@@ -52,7 +52,9 @@ import {
 } from "./supervisor.turns.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
+import { resetSeatAtLimit } from "../constellation/liveness/resume.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { nativeTurnStarted } from "./supervisor.native.ts";
 import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
@@ -78,7 +80,10 @@ const make = (
   policy: Option.Option<ApprovalPolicy["Service"]>,
   attachments: ConstellationHarnessService,
   liveness: ConstellationLivenessService,
-  usage: Option.Option<UsageIndex["Service"]>,
+  limitSources: {
+    usage: Option.Option<UsageIndex["Service"]>;
+    availability: Option.Option<Availability["Service"]>;
+  },
   secrets: SecretRequests["Service"],
   shares: Option.Option<ShareBook["Service"]>,
   pairings: Option.Option<PairingBook["Service"]>
@@ -284,26 +289,7 @@ const make = (
                 }),
               ]
         ),
-      TurnStarted: (e) =>
-        Effect.gen(function* () {
-          const result = yield* rt.signal(sessionId, {
-            type: "harness.turnStarted",
-            turnId: e.turnId,
-            prompt: e.prompt ?? "",
-            trigger: e.trigger ?? null,
-            at,
-          });
-
-          const record = "model" in result ? result.model.sessions.get(sessionId) : undefined;
-          const working = record?.turns.find((turn) => turn.status === "working");
-          // A user command committed before this queued native start: correlate the merged run.
-
-          if (harnessTriggered(e.trigger) && working !== undefined && working.id !== e.turnId) {
-            turnAliases.set(entry, e.turnId, working.id);
-          }
-
-          yield* rt.cancelIdle(sessionId);
-        }),
+      TurnStarted: (e) => nativeTurnStarted(rt, turnAliases, sessionId, entry, e, at),
       ItemDelta: () => Effect.void, // handled by onHarnessEvent
       ItemUpdated: (e) => onItemUpdated(sessionId, e),
       ItemCompleted: (e) =>
@@ -424,20 +410,35 @@ const make = (
       );
     });
 
-  /** A plain session's failed Turn at a usage limit; a worker's stays failed for the Lead. */
+  /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */
   const limitOf = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>
     Effect.gen(function* () {
-      if (event.status !== "failed") return null;
+      if (event.status !== "failed" || (event.limit === undefined && !namesUsageLimit(event.error)))
+        return null;
       const model = yield* store.model;
       const record = model.sessions.get(sessionId);
 
-      if (record === undefined || isWorker(model, sessionId)) return null;
+      if (record === undefined) return null;
+
+      if (event.limit?.resetsAt != null) return event.limit;
+      const { usage, availability } = limitSources;
+
+      const connectedProviders =
+        record.session.harness === "fx" && Option.isSome(availability)
+          ? ((yield* availability.value.get("cache-only")).harnesses.find(
+              (row) => row.harness === "fx"
+            )?.connectedProviders ?? null)
+          : null;
 
       return usageLimitOf({
         error: event.error,
         hint: event.limit,
         harness: record.session.harness,
-        limits: Option.isSome(usage) ? yield* usage.value.planLimits : [],
+        model: record.session.model,
+        connectedProviders,
+        limits: Option.isSome(usage)
+          ? yield* usage.value.cachedPlanLimits ?? usage.value.planLimits
+          : [],
         now: at,
       });
     });
@@ -470,17 +471,32 @@ const make = (
       patchBudgets.end(`${sessionId}:${event.turnId}`);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
-      const ended = yield* rt.signal(sessionId, {
-        type: "harness.turnEnded",
-        turnId: event.turnId,
-        status: event.status,
-        error: redactNullable(event.error),
-        checkpoint: after,
-        limit: yield* limitOf(sessionId, event, at),
-        barred: yield* queueAccess(store, shares, pairings, sessionId),
-        errorRecorded:
-          event.status === "failed" && (yield* harnessRecordedError(store, event.turnId)),
-        at,
+      const limit = yield* limitOf(sessionId, event, at);
+      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+
+      const errorRecorded =
+        event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
+
+      const ended = yield* rt.signalWith(sessionId, (record, model) => {
+        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+
+        return {
+          type: "harness.turnEnded",
+          turnId: event.turnId,
+          status: event.status,
+          error: redactNullable(event.error),
+          checkpoint: after,
+          limit:
+            limit === null || turn === undefined
+              ? null
+              : {
+                  ...limit,
+                  resetSeat: resetSeatAtLimit(model, turn),
+                },
+          barred,
+          errorRecorded,
+          at,
+        };
       });
 
       yield* runQueued(sessionId, ended);
@@ -731,7 +747,10 @@ export class Supervisor extends Context.Service<
         yield* Effect.serviceOption(ApprovalPolicy),
         yield* ConstellationHarness,
         yield* ConstellationLiveness,
-        yield* Effect.serviceOption(UsageIndex),
+        {
+          usage: yield* Effect.serviceOption(UsageIndex),
+          availability: yield* Effect.serviceOption(Availability),
+        },
         yield* SecretRequests,
         yield* Effect.serviceOption(ShareBook),
         yield* Effect.serviceOption(PairingBook)

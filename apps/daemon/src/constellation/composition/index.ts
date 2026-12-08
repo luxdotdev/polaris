@@ -315,6 +315,8 @@ export const constellationServices = Layer.effectDiscard(
       resumeRemote: assignments.resumeWorking().pipe(Effect.orDie),
       acknowledged: deliveries.acknowledged.pipe(Stream.orDie),
     });
+
+    if (Option.isSome(engine)) yield* engine.value.refreshLimitResumes ?? Effect.void;
   })
 ).pipe(
   Layer.provideMerge(delivery),

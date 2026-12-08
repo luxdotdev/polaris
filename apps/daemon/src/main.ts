@@ -122,6 +122,12 @@ switch (command) {
     break;
   }
 
+  case "process-supervisor": {
+    const { runProcessSupervisor } = await import("./platform/reaper/supervisor.ts");
+    process.exit(await runProcessSupervisor(args));
+    break;
+  }
+
   case "rules-scan": {
     const { runRulesScan } = await import("./rules/patterns/child.ts");
     process.exit(await runRulesScan());

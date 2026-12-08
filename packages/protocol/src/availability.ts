@@ -53,6 +53,11 @@ const PermissionModesWire = Schema.Array(Schema.String).pipe(
   Schema.withConstructorDefault(Effect.succeed([...PermissionMode.literals]))
 );
 
+/** The provider ids fx reports, never sign-in text or account identifiers. */
+export const FxConnectedProviders = Schema.Array(
+  Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/))
+).check(Schema.isMaxLength(16));
+
 export class HarnessAvailability extends Schema.Class<HarnessAvailability>("HarnessAvailability")({
   harness: HarnessKind,
   status: HarnessStatusWire,
@@ -70,6 +75,8 @@ export class HarnessAvailability extends Schema.Class<HarnessAvailability>("Harn
    * for "Ready · Claude Max"; null when it doesn't say. Never a credential.
    */
   signInKind: addedNullable(Schema.String),
+  /** The list fx reported. Null with no valid list or for other Harnesses; absent on older Daemons. */
+  connectedProviders: Schema.optionalKey(Schema.NullOr(FxConnectedProviders)),
   /** Why it isn't ready, in the Harness's words where it gave some; null when ready. */
   detail: Schema.NullOr(Schema.String),
   /**

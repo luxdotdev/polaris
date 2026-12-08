@@ -1,8 +1,25 @@
-import { expect, test } from "bun:test";
+import "../../../test/dom.testing.ts";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { afterEach, expect, test } from "bun:test";
 import type { HarnessAvailability } from "@polaris/protocol";
+import { TooltipProvider } from "@polaris/ui";
+import { createElement } from "react";
+import { createStore } from "zustand/vanilla";
 import type { Plain } from "../../../../shared/api.ts";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import { AppProvider } from "../../../shell/hooks.ts";
+import { type AppState, initialState } from "../../../store/store.ts";
+import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { harnessGroups, type ProbedHost } from "../model/harnesses.ts";
-import { installedSomewhere, readiness, signInKinds } from "./HarnessesPage.tsx";
+import { HarnessesPage, installedSomewhere, readiness, signInKinds } from "./HarnessesPage.tsx";
+
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 const availability = (
   harness: string,
@@ -52,4 +69,64 @@ test("sign-in kinds are listed once each, or per harness for its card", () => {
 
 test("only harnesses on some host get a defaults card", () => {
   expect(groups.filter(installedSomewhere).map((g) => g.kind)).toEqual(["claude", "codex"]);
+});
+
+test("unknown sign-in shows defaults but only opening Model requests a listing", async () => {
+  const fake = installFakeBridge();
+  const local = hostView("defaults-host");
+  const away = hostView("offline-host", "offline");
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: [
+      { ...local, status: { ...local.status, capabilities: ["harness.availability"] } },
+      away,
+    ],
+  }));
+
+  fake.answerOk("harness.availability", {
+    harnesses: [availability("fx", "unknown"), availability("copilot", "needs-sign-in")],
+    checkedAt: "2026-10-30T00:00:00Z",
+  });
+  fake.refuse("harness.models", { code: "Unavailable", message: "No models from this fixture" });
+
+  const page = render(
+    createElement(
+      AppProvider,
+      {
+        value: {
+          connection: {
+            store,
+            openSession: () => () => undefined,
+            setDensity: () => undefined,
+            setAppearance: () => undefined,
+          },
+          navigation: createNavigation({ app: store, storage: null }),
+          commands: createCommandRegistry({ platform: "mac" }),
+        },
+      },
+      createElement(HarnessesPage)
+    ),
+    { wrapper: TooltipProvider }
+  );
+
+  await act(async () => undefined);
+
+  const fx = within(page.getByLabelText("fx"));
+  const copilot = within(page.getByLabelText("GitHub Copilot CLI"));
+
+  expect(fx.queryByText("New sessions on defaults-host start with")).not.toBeNull();
+  expect(fx.queryByText("New sessions on offline-host start with")).toBeNull();
+  expect(copilot.queryByText("New sessions on defaults-host start with")).toBeNull();
+  expect(fake.sent("harness.models")).toEqual([]);
+
+  const modelPicker = fx.getByRole("combobox", { name: "Model" });
+
+  await act(async () => {
+    fireEvent.keyDown(modelPicker, { key: "ArrowDown" });
+  });
+
+  expect(fake.sent("harness.models")).toEqual([
+    { hostKey: "defaults-host", harness: "fx", refresh: false },
+  ]);
 });

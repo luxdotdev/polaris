@@ -36,7 +36,8 @@ import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
-import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
 export interface DispatchInput {
@@ -44,6 +45,8 @@ export interface DispatchInput {
   readonly command: Command;
   /** Label of the sending Client device, from its `hello`. */
   readonly deviceLabel: string;
+  /** The reset timer's folded Turn/window identity, checked after any slot wait. */
+  readonly resetResumeKey?: string;
   /** Who sent it (ENG-398); a token-less Client when left out. */
   readonly actor?: Actor;
   readonly extensionGrant?: Grant | null;
@@ -306,12 +309,29 @@ const make = Effect.gen(function* () {
   ) {
     const { commandId, command } = input;
     let before: ReadModel | null = null;
+    const reset = input.resetResumeKey !== undefined && Predicate.isTagged(command, "Continue");
 
     const result = yield* store
       .commit({
         commandId,
-        decide: (model) => {
+        readTurnAssignment: reset ? command.sessionId : undefined,
+        recordRejection: !reset,
+        decide: (model, _staged, assigned) => {
           before = model;
+
+          if (
+            reset &&
+            (assigned === undefined ||
+              resumeDue(
+                model,
+                command.sessionId,
+                resetAdmissionOf(store, command.sessionId),
+                assigned
+              )?.key !== input.resetResumeKey)
+          )
+            return Effect.fail(
+              new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })
+            );
 
           if (argvSession !== null) {
             const running =

@@ -1,3 +1,4 @@
+import { MirrorIndex } from "./mirrorIndex.ts";
 import { Database } from "bun:sqlite";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
@@ -7,6 +8,7 @@ import {
   ConstellationTransferError,
   PreparedWorktree,
   type AttemptId,
+  type HostId,
   type SessionId,
   RemoteWorkerAssignment,
 } from "@polaris/protocol";
@@ -26,6 +28,10 @@ const ackCodec = Schema.fromJsonString(ConstellationRelayReceipt);
 
 const packetCodec = Schema.fromJsonString(ConstellationOutboxPacket);
 
+const outboxRows = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Struct({ value: Schema.String, receipt: Schema.NullOr(Schema.String) }))
+);
+
 const assignmentCodec = Schema.fromJsonString(RemoteWorkerAssignment);
 
 const placementCodec = Schema.fromJsonString(
@@ -44,6 +50,10 @@ export class TransferStorage extends Context.Service<
     readonly assignmentsForSession: (
       sessionId: SessionId
     ) => Effect.Effect<ReadonlyArray<RemoteWorkerAssignment>>;
+    readonly currentMirror: (
+      sessionId: SessionId,
+      hostId: HostId
+    ) => ReturnType<MirrorIndex["current"]>;
     readonly assignmentChanges: (
       sessionId: SessionId
     ) => Effect.Effect<SubscriptionRef.SubscriptionRef<number>>;
@@ -240,31 +250,42 @@ export class TransferStorage extends Context.Service<
             ).map((r) => decode(r.value))
           );
 
-        const bySession = new Map<SessionId, Map<AttemptId, RemoteWorkerAssignment>>();
-
-        const indexAssignment = (assignment: RemoteWorkerAssignment) => {
-          const sessionId = assignment.graph.attempts.find(
-            (a) => a.id === assignment.attemptId
-          )?.sessionId;
-
-          if (sessionId === undefined) return;
-          const bucket = bySession.get(sessionId) ?? new Map<AttemptId, RemoteWorkerAssignment>();
-          bucket.set(assignment.attemptId, assignment);
-          bySession.set(sessionId, bucket);
-        };
+        const index = new MirrorIndex();
 
         for (const assignment of yield* list(
           "assignments",
           Schema.decodeUnknownSync(assignmentCodec)
         ))
-          indexAssignment(assignment);
+          index.add(assignment);
+
+        const claims = new Map<AttemptId, number>();
+
+        const countClaim = (packet: ConstellationOutboxPacket, delta: number) => {
+          if (!("claim" in packet.entry.command)) return;
+          const { attemptId } = packet.entry;
+          const count = (claims.get(attemptId) ?? 0) + delta;
+
+          if (count === 0) claims.delete(attemptId);
+          else claims.set(attemptId, count);
+        };
+
+        yield* run(() => {
+          for (const stored of outboxRows(db.query("SELECT value,receipt FROM outbox").all())) {
+            if (
+              stored.receipt === null ||
+              Predicate.isTagged(Schema.decodeUnknownSync(ackCodec)(stored.receipt), "Applied")
+            )
+              countClaim(Schema.decodeUnknownSync(packetCodec)(stored.value), 1);
+          }
+        });
 
         return TransferStorage.of({
           changes,
-          hasAssignmentsForSession: (sessionId) => bySession.has(sessionId),
+          currentMirror: (sessionId, hostId) => index.current(sessionId, hostId, claims),
+          hasAssignmentsForSession: (sessionId) => index.sessions.has(sessionId),
           assignmentChanges,
           assignmentsForSession: (sessionId) =>
-            Effect.sync(() => [...(bySession.get(sessionId)?.values() ?? [])]),
+            Effect.sync(() => [...(index.sessions.get(sessionId)?.assignments.values() ?? [])]),
           get,
           put,
           existing: (id) =>
@@ -283,30 +304,7 @@ export class TransferStorage extends Context.Service<
                         : Schema.decodeUnknownSync(ackCodec)(stored.receipt),
                   };
             }),
-          claimedAttempts: run(() => {
-            const stored = Schema.decodeUnknownSync(
-              Schema.Array(
-                Schema.Struct({ value: Schema.String, receipt: Schema.NullOr(Schema.String) })
-              )
-            )(db.query("SELECT value,receipt FROM outbox").all());
-
-            const attempts = new Set<AttemptId>();
-
-            for (const value of stored) {
-              const packet = Schema.decodeUnknownSync(packetCodec)(value.value);
-
-              const receipt =
-                value.receipt === null ? null : Schema.decodeUnknownSync(ackCodec)(value.receipt);
-
-              if (
-                "claim" in packet.entry.command &&
-                (receipt === null || Predicate.isTagged(receipt, "Applied"))
-              )
-                attempts.add(packet.entry.attemptId);
-            }
-
-            return attempts;
-          }),
+          claimedAttempts: Effect.sync(() => new Set(claims.keys())),
           packets: list("outbox", Schema.decodeUnknownSync(packetCodec)),
           deliveries: list("deliveries", (s) => s),
           deliveryReceipts: list("delivery_receipts", (s) => s),
@@ -315,8 +313,8 @@ export class TransferStorage extends Context.Service<
           placements: list("placements", Schema.decodeUnknownSync(placementCodec)),
           assignments: list("assignments", Schema.decodeUnknownSync(assignmentCodec)),
           enqueue: Effect.fnUntraced(function* (packet) {
-            yield* run(() =>
-              db.transaction(() => {
+            yield* run(() => {
+              const inserted = db.transaction(() => {
                 const value = Schema.encodeSync(packetCodec)(packet);
 
                 const previous = row(
@@ -329,17 +327,21 @@ export class TransferStorage extends Context.Service<
                     message: "The outbox ID already names a different request",
                     retryable: false,
                   });
-                db.query("INSERT OR IGNORE INTO outbox (id,value) VALUES (?,?)").run(
-                  packet.entry.id,
-                  value
+
+                return (
+                  db
+                    .query("INSERT OR IGNORE INTO outbox (id,value) VALUES (?,?)")
+                    .run(packet.entry.id, value).changes > 0
                 );
-              })()
-            );
+              })();
+
+              if (inserted) countClaim(packet, 1);
+            });
             yield* SubscriptionRef.update(changes, (n) => n + 1);
           }),
           ack: Effect.fnUntraced(function* (receipt) {
-            yield* run(() =>
-              db.transaction(() => {
+            yield* run(() => {
+              const rejected = db.transaction(() => {
                 const stored = outboxRow(
                   db.query("SELECT value,receipt FROM outbox WHERE id = ?").get(receipt.id)
                 );
@@ -362,8 +364,14 @@ export class TransferStorage extends Context.Service<
                   encoded,
                   receipt.id
                 );
-              })()
-            );
+
+                return stored.receipt === null && !Predicate.isTagged(receipt, "Applied")
+                  ? Schema.decodeUnknownSync(packetCodec)(stored.value)
+                  : null;
+              })();
+
+              if (rejected !== null) countClaim(rejected, -1);
+            });
             yield* SubscriptionRef.update(changes, (n) => n + 1);
           }),
           assign: (assignment) =>
@@ -372,7 +380,7 @@ export class TransferStorage extends Context.Service<
                 db.query(
                   "INSERT INTO assignments (id,value) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"
                 ).run(assignment.attemptId, Schema.encodeSync(assignmentCodec)(assignment));
-                indexAssignment(assignment);
+                index.add(assignment);
               });
 
               const sessionId = assignment.graph.attempts.find(

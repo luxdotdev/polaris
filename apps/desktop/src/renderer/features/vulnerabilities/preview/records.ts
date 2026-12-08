@@ -206,6 +206,7 @@ const openRecords = (now: number) => [
     attackScenario: "Anyone guesses passwords against a known email without being slowed.",
     credits: [credit(now, 1, "medium", 96), credit(now, 5, "medium", 8)],
     hours: 96,
+    change: { preExisting: true },
   }),
   record({
     n: 9,
@@ -235,6 +236,7 @@ const openRecords = (now: number) => [
     attackScenario: "An injected script runs with nothing to stop it.",
     credits: [credit(now, 4, "low", 24)],
     hours: 24,
+    change: { preExisting: true },
   }),
 ];
 

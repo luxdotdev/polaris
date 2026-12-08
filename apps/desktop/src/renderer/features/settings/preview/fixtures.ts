@@ -70,7 +70,7 @@ const RATE = new Map([
 ]);
 
 export const HEAVY: UsageQueryView = {
-  report: { buckets: HEAVY_BUCKETS, indexedAt: ago(1), indexing: false },
+  report: { buckets: HEAVY_BUCKETS, indexedAt: ago(1), indexing: false, codexbarFound: false },
   estimates: HEAVY_BUCKETS.map((b) => {
     const n = b.tokens.input + b.tokens.cacheRead + b.tokens.cacheWrite + b.tokens.output;
     const rate = RATE.get(b.harness);
@@ -108,20 +108,24 @@ export const ONE: UsageQueryView = {
     ],
     indexedAt: ago(1),
     indexing: false,
+    codexbarFound: false,
   },
   estimates: [{ estimatedUsd: 0.000_004, unpricedTokens: 0 }],
   pricesFetchedAt: ago(60),
 };
 
 export const EMPTY: UsageQueryView = {
-  report: { buckets: [], indexedAt: ago(1), indexing: false },
+  report: { buckets: [], indexedAt: ago(1), indexing: false, codexbarFound: false },
   estimates: [],
   pricesFetchedAt: ago(60),
 };
 
-const limit = (patch: Partial<PlanLimit> & Pick<PlanLimit, "harness" | "kind">) =>
+const limit = (patch: Partial<PlanLimit> & Pick<PlanLimit, "kind"> & { harness: string }) =>
   UsageStreamItem.cases.PlanLimitChanged.make({
-    limit: new PlanLimit({
+    limit: PlanLimit.make({
+      provider: patch.harness,
+      account: null,
+      source: "harness",
       scope: null,
       windowMinutes: null,
       usedPercent: null,
@@ -181,3 +185,134 @@ export const LIMITS = [
     observedAt: ago(9_000),
   }),
 ];
+
+const reading = (patch: Partial<PlanLimit> & Pick<PlanLimit, "provider" | "kind">) =>
+  UsageStreamItem.cases.PlanLimitChanged.make({
+    limit: PlanLimit.make({
+      harness: null,
+      account: null,
+      source: "codexbar",
+      scope: null,
+      windowMinutes: null,
+      usedPercent: null,
+      status: "ok",
+      resetsAt: null,
+      observedAt: ago(2),
+      plan: null,
+      ...patch,
+    }),
+  });
+
+const FIVE_HOUR = { kind: "five-hour", windowMinutes: 300 } as const;
+
+const WEEKLY = { kind: "weekly", windowMinutes: 10_080 } as const;
+
+/**
+ * `usage-sources`: the Host with CodexBar reads six providers through it, a Claude Ultra account
+ * (weekly only) and one Codex account among them; the Host without it reports a Claude Max and
+ * another Codex account.
+ */
+export const SOURCES_WITH_CODEXBAR = [
+  // Claude Ultra has no 5-hour window: one weekly lane, no "full 5-hour windows" caption.
+  reading({
+    provider: "claude",
+    harness: "claude",
+    account: "acct-u",
+    ...WEEKLY,
+    usedPercent: 34,
+    resetsAt: inHours(90),
+    plan: "ultra",
+    weeklyPerSession: 6,
+  }),
+  reading({
+    provider: "codex",
+    harness: "codex",
+    account: "acct-a",
+    ...FIVE_HOUR,
+    usedPercent: 62,
+    resetsAt: inHours(1.2),
+    plan: "plus",
+  }),
+  reading({
+    provider: "codex",
+    harness: "codex",
+    account: "acct-a",
+    ...WEEKLY,
+    usedPercent: 41,
+    resetsAt: inHours(70),
+    plan: "plus",
+  }),
+  reading({
+    provider: "cursor",
+    harness: "cursor",
+    kind: "monthly",
+    usedPercent: 30,
+    resetsAt: inHours(300),
+    plan: "pro",
+  }),
+  reading({
+    provider: "copilot",
+    harness: "copilot",
+    kind: "premium-requests",
+    usedPercent: 55,
+    resetsAt: inHours(410),
+  }),
+  reading({
+    provider: "z-ai",
+    ...FIVE_HOUR,
+    usedPercent: 12,
+    resetsAt: inHours(3.5),
+    plan: "lite",
+  }),
+  reading({ provider: "openrouter", kind: "credits", usedPercent: 70 }),
+];
+
+export const SOURCES_WITHOUT_CODEXBAR = [
+  reading({
+    provider: "claude",
+    harness: "claude",
+    source: "harness",
+    account: "acct-c",
+    ...WEEKLY,
+    usedPercent: 21,
+    resetsAt: inHours(90),
+    plan: "max",
+    weeklyPerSession: 9,
+  }),
+  reading({
+    provider: "claude",
+    harness: "claude",
+    source: "harness",
+    account: "acct-c",
+    ...FIVE_HOUR,
+    usedPercent: 44,
+    resetsAt: inHours(2.4),
+    plan: "max",
+    observedAt: ago(1),
+  }),
+  reading({
+    provider: "codex",
+    harness: "codex",
+    source: "harness",
+    account: "acct-b",
+    ...FIVE_HOUR,
+    usedPercent: 20,
+    resetsAt: inHours(3),
+    plan: "pro",
+  }),
+  reading({
+    provider: "codex",
+    harness: "codex",
+    source: "harness",
+    account: "acct-b",
+    ...WEEKLY,
+    usedPercent: 8,
+    resetsAt: inHours(120),
+    plan: "pro",
+  }),
+];
+
+export const WITH_CODEXBAR: UsageQueryView = {
+  ...HEAVY,
+  report: { ...HEAVY.report, codexbarFound: true },
+};

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { TurnId } from "@polaris/protocol";
+import { AttemptId, TurnId } from "@polaris/protocol";
+import { withTurnAttempt } from "../store/patch.ts";
 import { Predicate } from "effect";
 import {
   AT,
@@ -91,19 +92,54 @@ describe("Limited", () => {
     }
   });
 
-  test("a background continuation from the live Harness means the limit lifted", () => {
-    const limited = record(run(["start", "limitTurn"], codex));
+  const owner = AttemptId.make("quota-owner");
+  const other = AttemptId.make("replacement");
 
-    const decision = decideSession(limited, {
-      type: "harness.turnStarted",
-      turnId: TurnId.make("auto-after-reset"),
-      prompt: "",
-      trigger: null,
-      at: AT,
+  const native = {
+    type: "harness.turnStarted",
+    turnId: TurnId.make("auto-after-reset"),
+    prompt: "",
+    trigger: null,
+    at: AT,
+  } as const;
+
+  for (const [name, stamp, assigned, pin, admitted] of [
+    ["standalone", null, null, null, true],
+    ["standalone now assigned to the pinned Attempt", null, owner, owner, true],
+    ["standalone now assigned without a pin", null, owner, null, false],
+    ["standalone now assigned to another Attempt", null, other, owner, false],
+    ["standalone with unread assignment", null, undefined, null, false],
+    ["same Attempt", owner, owner, owner, true],
+    ["Attempt with no slot", owner, owner, null, false],
+    ["Attempt with unread assignment", owner, undefined, owner, false],
+    ["retired Attempt with a stale pin", owner, null, owner, false],
+    ["replacement Attempt", owner, other, other, false],
+    ["legacy without a slot", undefined, null, null, false],
+    ["legacy with a slot", undefined, owner, owner, false],
+  ] as const) {
+    test(`a native Turn from Limited: ${name}`, () => {
+      const limited = record(run(["start", "limitTurn"], codex));
+      const prior = withTurnAttempt(limited.turns[0]!, stamp);
+
+      const decision = decideSession(
+        { ...limited, turns: [prior] },
+        { ...native, assignedAttemptId: assigned, pinnedAttemptId: pin }
+      );
+
+      const next = decision.next.context.record!;
+
+      if (admitted) {
+        expect(next.session.state).toBe("working");
+        expect(next.turns.map((t) => t.id)).toEqual([prior.id, native.turnId]);
+        expect(next.session.limitResetsAt).toBeNull();
+      } else {
+        expect(next.session.state).toBe("limited");
+        expect(next.session.limitResetsAt).toBe(RESETS_AT);
+        expect(decision.events).toEqual([]);
+        expect(decision.effects).toEqual(["interruptNativeTurn"]);
+      }
     });
-
-    expect(stateOf(decision.next)).toBe("working");
-  });
+  }
 
   test("a failed Turn with no limit still Fails; In Terminal a limit changes no state", () => {
     expect(stateOf(run(["start", "failTurn"]).machine)).toBe("failed");

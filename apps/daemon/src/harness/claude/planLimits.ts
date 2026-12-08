@@ -10,7 +10,7 @@ import {
   ClaudeRateLimitEvent,
   ClaudeUsageResponse,
   fromRateLimitEvent,
-  fromUsageResponse,
+  claudeUsageSnapshot,
 } from "../limits/claude.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 
@@ -50,8 +50,10 @@ export const claudePlanLimitReader = (
         (response) => {
           const usage = decodeUsage(response);
 
-          if (Option.isSome(usage))
-            limits.sink.report(fromUsageResponse(usage.value, at(), limits.context));
+          if (Option.isSome(usage)) {
+            const snapshot = claudeUsageSnapshot(usage.value, at(), limits.context);
+            limits.sink.report(snapshot.limits, snapshot.noFiveHour);
+          }
         },
         () => {}
       );

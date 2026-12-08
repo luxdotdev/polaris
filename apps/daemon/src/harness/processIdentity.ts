@@ -1,6 +1,6 @@
 import type { Actor } from "../transport/actor.ts";
 import { userActor } from "../transport/actor.ts";
-import { liveProcessTable, type ProcessTable } from "./processTable.ts";
+import { liveProcessTable, type ProcessTable } from "../platform/processTable.ts";
 
 interface HarnessProcess {
   readonly actor: Actor;

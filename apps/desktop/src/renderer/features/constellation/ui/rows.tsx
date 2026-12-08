@@ -26,6 +26,7 @@ import { IdLane, LaneSpacer } from "./lane.tsx";
 import { depthIndent, Rail } from "./rail.tsx";
 import { type LoopHandlers, LoopRowView } from "./loop.tsx";
 import { Checks, StripBar } from "./strip.tsx";
+import { useActsAsLead } from "./viewer.ts";
 
 export const TONE: Readonly<Record<Tone, string>> = {
   neutral: "text-text-default",
@@ -239,43 +240,49 @@ const Blocks = ({ ids }: { readonly ids: ReadonlyArray<string> }) =>
   );
 
 /** The buttons on a row's second line: Retry a failed setup, Start a stalled worker, decide a Claim. */
-const RowActions = ({ row, on }: { readonly row: TaskRow; readonly on: RowHandlers }) => (
-  <>
-    {row.setup?.failed === true ? (
-      <span className="flex shrink-0 gap-1.5 pr-9">
-        <Button size="xs" onClick={() => on.onRetrySetup(row)}>
-          Retry
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => on.onFocus(row)}>
-          Open the log
-        </Button>
-      </span>
-    ) : null}
-    {row.look.attention?.kind === "stalled" ? (
-      <span className="flex shrink-0 gap-1.5 pr-9">
-        <Button size="xs" onClick={() => on.onStartWorker(row)}>
-          Start
-        </Button>
-      </span>
-    ) : null}
-    {row.promoted ? (
-      <span className="flex shrink-0 gap-1.5 pr-9">
-        {row.look.attention?.kind === "handed" ? (
-          <Button size="xs" onClick={() => on.onApprove(row)}>
-            Approve
+const RowActions = ({ row, on }: { readonly row: TaskRow; readonly on: RowHandlers }) => {
+  const lead = useActsAsLead();
+
+  return (
+    <>
+      {row.setup?.failed === true ? (
+        <span className="flex shrink-0 gap-1.5 pr-9">
+          {lead ? (
+            <Button size="xs" onClick={() => on.onRetrySetup(row)}>
+              Retry
+            </Button>
+          ) : null}
+          <Button size="xs" variant="ghost" onClick={() => on.onFocus(row)}>
+            Open the log
           </Button>
-        ) : (
-          <Button size="xs" onClick={() => on.onReview(row, "accept")}>
-            Accept…
+        </span>
+      ) : null}
+      {lead && row.look.attention?.kind === "stalled" ? (
+        <span className="flex shrink-0 gap-1.5 pr-9">
+          <Button size="xs" onClick={() => on.onStartWorker(row)}>
+            Start
           </Button>
-        )}
-        <Button size="xs" variant="ghost" onClick={() => on.onReview(row, "send-back")}>
-          Send back…
-        </Button>
-      </span>
-    ) : null}
-  </>
-);
+        </span>
+      ) : null}
+      {lead && row.promoted ? (
+        <span className="flex shrink-0 gap-1.5 pr-9">
+          {row.look.attention?.kind === "handed" ? (
+            <Button size="xs" onClick={() => on.onApprove(row)}>
+              Approve
+            </Button>
+          ) : (
+            <Button size="xs" onClick={() => on.onReview(row, "accept")}>
+              Accept…
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" onClick={() => on.onReview(row, "send-back")}>
+            Send back…
+          </Button>
+        </span>
+      ) : null}
+    </>
+  );
+};
 
 const TaskView = ({
   row,
@@ -513,6 +520,8 @@ export const RowView = ({
   /** The view's rail step (`railStep` of its deepest row). */
   readonly step: number;
 }) => {
+  const lead = useActsAsLead();
+
   switch (row.kind) {
     case "task":
       return <TaskView row={row} on={on} step={step} />;
@@ -538,9 +547,11 @@ export const RowView = ({
           <span className="text-body text-text-subtle flex flex-1 items-center">
             Handed to a new lead at {clock(row.handover.at)}
           </span>
-          <Button size="xs" variant="ghost" onClick={() => on.onHandover(row.handover.revision)}>
-            Summary ›
-          </Button>
+          {lead ? (
+            <Button size="xs" variant="ghost" onClick={() => on.onHandover(row.handover.revision)}>
+              Summary ›
+            </Button>
+          ) : null}
           <span className="w-6 shrink-0" />
         </div>
       );
@@ -557,18 +568,20 @@ export const RowView = ({
               <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
             )}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
-              Accept
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => on.onProposal(row.proposal.proposalId, false)}
-            >
-              Decline
-            </Button>
-          </span>
+          {lead ? (
+            <span className="flex shrink-0 items-center gap-1.5">
+              <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
+                Accept
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => on.onProposal(row.proposal.proposalId, false)}
+              >
+                Decline
+              </Button>
+            </span>
+          ) : null}
           <span className="w-6 shrink-0" />
         </div>
       );

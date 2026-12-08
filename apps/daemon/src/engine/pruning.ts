@@ -90,7 +90,7 @@ const make = (rt: EngineRuntime["Service"]): CheckpointPruning["Service"] => {
   const targets = Effect.gen(function* () {
     const missing = yield* refreshWorkspacePresence(
       store,
-      [...(yield* store.model).workspaces.values()].filter((w) => w.isGitRepo)
+      (yield* store.model).workspaces.values()
     );
 
     if (missing.size > 0) {

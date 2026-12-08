@@ -1,11 +1,11 @@
 /**
  * The shell's session slots, Constellation-aware: a Lead's Intent swaps to a focused worker
  * or handover and shows digest cards; its Output gains the Constellation and Logbook tabs; a worker's
- * Intent shows its brief and Claim.
+ * Intent shows its brief and Claim. A Navigator's Output has the same tabs, read-only (ADR 0124).
  */
 import type { SessionId } from "@polaris/protocol";
 import { Button, Kbd } from "@polaris/ui";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useApp, useCommands } from "../../../shell/hooks.ts";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { sessionKey } from "../../../store/store.ts";
@@ -18,12 +18,19 @@ import {
   SessionIntent,
   SessionOutput,
 } from "../../session/index.ts";
-import { useFacts, useLeadConstellation, useWorkerAttempt, type WorkerAttempt } from "../hooks.ts";
 import {
+  useFacts,
+  useViewedConstellation,
+  useWorkerAttempt,
+  type WorkerAttempt,
+} from "../hooks.ts";
+import {
+  allowedFor,
   type ConstellationRecord,
   type Digest,
   digestFold,
   steeredDigest,
+  type ViewerRole,
 } from "../model/index.ts";
 import { showLeadTab } from "../leadTab.ts";
 import { type LeadTab, leadKey, patchLeadUi, useLeadUi, useViewConstellation } from "../state.ts";
@@ -32,6 +39,7 @@ import { ConstellationTab } from "./ConstellationTab.tsx";
 import { HandoverFocus, useWorkerChrome, WorkerFocus } from "./focus.tsx";
 import { LeadQuestions } from "./questions.tsx";
 import { LogbookTab } from "./logbook/LogbookTab.tsx";
+import { ViewerContext } from "./viewer.ts";
 
 export interface SessionSlot {
   readonly hostKey: string;
@@ -152,27 +160,92 @@ const WorkerIntent = ({
   );
 };
 
-/** The `SessionIntent` slot. */
-export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
-  const lead = useLeadConstellation(hostKey, sessionId);
-  const worker = useWorkerAttempt(hostKey, sessionId);
-
-  if (lead !== null) return <LeadIntent hostKey={hostKey} sessionId={sessionId} record={lead} />;
-
-  if (worker !== null)
-    return <WorkerIntent hostKey={hostKey} sessionId={sessionId} worker={worker} />;
+/** A Navigator's Intent is its own chat; its Output opens on the Constellation it navigates. */
+const NavigatorIntent = ({ hostKey, sessionId }: SessionSlot) => {
+  useEffect(() => {
+    offerOutput(hostKey, sessionId);
+  }, [hostKey, sessionId]);
 
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
 
-/** The `SessionOutput` slot: a Lead's Output has the Constellation and Logbook tabs first. */
-export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
-  const record = useLeadConstellation(hostKey, sessionId);
-  const key = leadKey(hostKey, sessionId);
+/** The `SessionIntent` slot. */
+export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
+  const viewed = useViewedConstellation(hostKey, sessionId);
+  const worker = useWorkerAttempt(hostKey, sessionId);
+
+  if (viewed?.role === "lead")
+    return <LeadIntent hostKey={hostKey} sessionId={sessionId} record={viewed.record} />;
+
+  if (worker !== null)
+    return <WorkerIntent hostKey={hostKey} sessionId={sessionId} worker={worker} />;
+
+  if (viewed?.role === "navigator")
+    return <NavigatorIntent hostKey={hostKey} sessionId={sessionId} />;
+
+  return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
+};
+
+/** The Output's trailing action: the Lead's back to its composer, a Navigator's to the Lead. */
+const MessageLeadAction = ({
+  hostKey,
+  record,
+  role,
+}: {
+  readonly hostKey: string;
+  readonly record: ConstellationRecord;
+  readonly role: ViewerRole;
+}) => {
+  const key = leadKey(hostKey, record.constellation.leadSessionId);
   const ui = useLeadUi(key);
   const commands = useCommands();
 
-  if (record === null) return <SessionOutput hostKey={hostKey} sessionId={sessionId} />;
+  if (role === "navigator")
+    return allowedFor(role, record.constellation.state).message ? (
+      <Button
+        variant="secondary"
+        onClick={() =>
+          patchLeadUi(key, () => ({
+            draft: { title: "Message the lead", authority: "conversation", text: "" },
+          }))
+        }
+        data-testid="navigator-message-lead"
+      >
+        Message lead
+      </Button>
+    ) : null;
+
+  return ui.focus?.kind === "task" ? (
+    <Button
+      variant="secondary"
+      onClick={() => {
+        patchLeadUi(key, () => ({ focus: null, review: null }));
+        commands.run("session.focusComposer");
+      }}
+    >
+      Message lead
+      <Kbd variant="plain">M</Kbd>
+    </Button>
+  ) : null;
+};
+
+/**
+ * The `SessionOutput` slot: a Lead's Output has the Constellation and Logbook tabs first, and so
+ * does its Navigator's, without the Lead's actions. A session that is both is the Lead.
+ */
+export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
+  const viewed = useViewedConstellation(hostKey, sessionId);
+  const record = viewed?.record ?? null;
+  // Selection and focus live with the Lead's view, which a Navigator's shares.
+  const ui = useLeadUi(leadKey(hostKey, record?.constellation.leadSessionId ?? sessionId));
+
+  const viewer = useMemo(
+    () => (viewed === null ? null : { role: viewed.role, sessionId }),
+    [viewed, sessionId]
+  );
+
+  if (record === null || viewed === null)
+    return <SessionOutput hostKey={hostKey} sessionId={sessionId} />;
 
   const logbookTask = ui.selected?.startsWith("task:") === true ? ui.selected.slice(5) : null;
 
@@ -202,20 +275,12 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
       ) : (
         <ConstellationTab hostKey={hostKey} record={record} />
       ),
-    actions:
-      ui.focus?.kind === "task" ? (
-        <Button
-          variant="secondary"
-          onClick={() => {
-            patchLeadUi(key, () => ({ focus: null, review: null }));
-            commands.run("session.focusComposer");
-          }}
-        >
-          Message lead
-          <Kbd variant="plain">M</Kbd>
-        </Button>
-      ) : null,
+    actions: <MessageLeadAction hostKey={hostKey} record={record} role={viewed.role} />,
   };
 
-  return <SessionOutput hostKey={hostKey} sessionId={sessionId} lead={lead} />;
+  return (
+    <ViewerContext.Provider value={viewer}>
+      <SessionOutput hostKey={hostKey} sessionId={sessionId} lead={lead} />
+    </ViewerContext.Provider>
+  );
 };

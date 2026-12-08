@@ -51,6 +51,14 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
 
 export type TurnPatch = Partial<typeof Turn.Type>;
 
+/** Preserve the original TurnStarted stamp, including omission in a legacy log. */
+export const withTurnAttempt = (turn: Turn, owner: Turn["workerAttemptId"]): Turn => {
+  if (turn.workerAttemptId === owner) return turn;
+  const { workerAttemptId: _previous, ...fields } = turn;
+
+  return new Turn(owner === undefined ? fields : { ...fields, workerAttemptId: owner });
+};
+
 /** A copy of `turn` with `patch` applied. */
 /** `commentIds` is an optional key: it is kept only when the Turn has it. */
 export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
@@ -85,10 +93,15 @@ export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
       ? fields
       : { ...fields, finalWatchInterrupted: turn.finalWatchInterrupted };
 
-  return new Turn(
+  const next =
     turn.commentIds === undefined
       ? { ...recovery, ...patch }
-      : { ...recovery, commentIds: turn.commentIds, ...patch }
+      : { ...recovery, commentIds: turn.commentIds, ...patch };
+
+  return new Turn(
+    turn.workerAttemptId === undefined || patch.workerAttemptId !== undefined
+      ? next
+      : { ...next, workerAttemptId: turn.workerAttemptId }
   );
 };
 

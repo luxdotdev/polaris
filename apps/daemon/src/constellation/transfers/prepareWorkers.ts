@@ -21,6 +21,7 @@ import { workerMode } from "../permissionCeiling.ts";
 import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
+import { checkPairQuotas } from "../liveness/quota.ts";
 import { RemotePlacements } from "./placements.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { leadRef, verifiedLeadPath } from "../leadCheckout.ts";
@@ -146,6 +147,7 @@ const prepareRemote = Effect.fnUntraced(function* (
 const prepareLocal = Effect.fnUntraced(function* <R>(
   input: PlacementInput,
   base: string,
+  explicitBase: boolean,
   hooks: WorkerPreparationHooks<R>
 ) {
   const placement = input.placement;
@@ -169,6 +171,7 @@ const prepareLocal = Effect.fnUntraced(function* <R>(
         leadPath: input.leadPath,
         branchPrefix: input.graph.settings.branchPrefix ?? "polaris",
         base,
+        exactBase: explicitBase ? true : undefined,
         worktree:
           path ??
           (Predicate.isTagged(placement, "New") ? placement.worktree : null) ??
@@ -219,7 +222,7 @@ const prepareOne = Effect.fnUntraced(function* <R>(
   if (baseHead === null) return yield* fail(input, "E-BASE", "The requested base is unavailable");
 
   return yield* worker === null
-    ? prepareLocal(input, baseHead, hooks)
+    ? prepareLocal(input, baseHead, base !== null, hooks)
     : prepareRemote(input, worker, baseHead);
 });
 
@@ -274,6 +277,15 @@ export const prepareWorkerAttempts = Effect.fnUntraced(function* <R>(
   const wanted = requests(command, record);
 
   if (wanted.length === 0) return attempts;
+  yield* checkPairQuotas(
+    record,
+    wanted.map(({ taskId, worker }) => ({
+      task: graph.tasks.find((t) => t.id === taskId),
+      existing: Predicate.isTagged(worker, "Existing")
+        ? model.sessions.get(worker.sessionId)?.session
+        : undefined,
+    }))
+  );
   const leadPath = yield* verifiedCheckout(record, sessionCwd);
 
   for (const request of wanted) {

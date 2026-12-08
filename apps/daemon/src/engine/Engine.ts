@@ -83,6 +83,7 @@ export class Engine extends Context.Service<
       turnId?: TurnId
     ) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
+    readonly refreshLimitResumes?: Effect.Effect<void>;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
       readonly interruptionId: string;
@@ -226,7 +227,8 @@ const make = Effect.gen(function* () {
   });
 
   yield* pruning.startSweeper;
-  yield* (yield* LimitResume).start;
+  const limitResume = yield* LimitResume;
+  yield* limitResume.start;
   yield* autoArchive.start;
   yield* idleCompaction.start;
 
@@ -251,6 +253,7 @@ const make = Effect.gen(function* () {
   );
 
   return Engine.of({
+    refreshLimitResumes: limitResume.refresh,
     recoveredTurns,
     runCommittedTurn: (turn, prompt) =>
       runtime

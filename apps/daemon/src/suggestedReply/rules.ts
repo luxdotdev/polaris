@@ -8,6 +8,7 @@ import {
   type SuggestedReplySettings,
   type Turn,
 } from "@polaris/protocol";
+import { isActiveHarnessLimit } from "../usage/service.ts";
 import { lastTurn, type SessionRecord } from "../store/model.ts";
 
 /**
@@ -27,7 +28,7 @@ export const isInlineHarness = (harness: HarnessKind): harness is InlineHarness 
  * for a fast pace at low use; and a suggestion is one small request.
  */
 export const atPlanLimit = (harness: HarnessKind, limits: ReadonlyArray<PlanLimit>) =>
-  limits.some((limit) => limit.harness === harness && limit.status === "reached");
+  limits.some((limit) => isActiveHarnessLimit(harness, limit) && limit.status === "reached");
 
 /**
  * The ended Turn this session is due a fallback suggestion for, or null: the user's own

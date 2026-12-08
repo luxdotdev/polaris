@@ -12,6 +12,8 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
+import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
+import { planFileWarnings } from "../../constellation/sharedFiles.ts";
 
 /** The result with its summary (and, given one, its next step) restated as the call's outcome. */
 export const restated = (result: ConstellationResult, summary: string, next = result.next) =>
@@ -29,6 +31,11 @@ const short = (head: string) => head.slice(0, 9);
 
 /** The Lead tools a `plan` start opens, named so a client that lists them late can be checked. */
 export const LEAD_TOOLS = "dispatch, review, answer, message, loop, retarget and set_state";
+
+const planOpening = (started: { readonly name: string }, navigating: boolean) =>
+  navigating
+    ? `Started ${started.name}; you are its Navigator.`
+    : `Started ${started.name}; you lead it. Your Lead tools (${LEAD_TOOLS}) are listed now; if your client doesn't show them, reconnect its Polaris MCP server.`;
 
 /** `plan`: each Task it added, edited or canceled, with the revision Edit and Cancel need next. */
 export const planned = (
@@ -63,16 +70,22 @@ export const planned = (
     ...as("Canceled", of("Cancel")),
   ];
 
-  if (started === null)
-    return restated(result, changes.length === 0 ? "No Tasks changed." : changes.join(" "));
   const graph = result.constellation;
-  const navigating = graph?.navigatorSessionId === started.lead;
 
-  const opening = navigating
-    ? `Started ${started.name}; you are its Navigator.`
-    : `Started ${started.name}; you lead it. Your Lead tools (${LEAD_TOOLS}) are listed now; if your client doesn't show them, reconnect its Polaris MCP server.`;
+  const opening =
+    started === null ? [] : [planOpening(started, graph?.navigatorSessionId === started.lead)];
 
-  return restated(result, [opening, ...changes].join(" "));
+  const branch = graph?.leadBranch;
+
+  const integration =
+    started !== null && branch !== undefined && isIntegrationBranch(branch)
+      ? [`Accepts merge into ${branch} in Polaris's integration worktree, not your checkout.`]
+      : [];
+
+  const summary = [...opening, ...integration, ...changes].join(" ") || "No Tasks changed.";
+  const warnings = graph === null || changes.length === 0 ? [] : planFileWarnings(graph);
+
+  return restated(result, [summary, ...warnings].join("\n"));
 };
 
 /** `dispatch`: the Attempts this call started, each with its session and branch. */

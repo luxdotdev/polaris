@@ -19,7 +19,17 @@ export const loginName = (harness: HarnessKind): string =>
   LOGIN_NAMES.get(harness) ?? harnessEntry(harness)?.name ?? harness;
 
 /** Personal plans as the Harnesses name them in their Plan Limits. */
-const CONSUMER = new Set(["free", "go", "plus", "pro", "max", "max-5x", "max-20x", "personal"]);
+const CONSUMER = new Set([
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "max",
+  "max-5x",
+  "max-20x",
+  "ultra",
+  "personal",
+]);
 
 /** Plans for a company, whose terms are the company's to read: no warning. */
 const BUSINESS = new Set(["team", "business", "enterprise", "edu", "education"]);
@@ -35,12 +45,17 @@ const planLabel = (plan: string) =>
     .map((word) => word.slice(0, 1).toUpperCase() + word.slice(1))
     .join(" ");
 
-/** The login behind `harness` on a Host, from the plan its Plan Limits report; else unknown. */
+/**
+ * The login behind `harness` on a Host, from the plan its own Plan Limits report; else unknown.
+ * CodexBar may report other accounts of the same provider, so only Harness readings count.
+ */
 export const harnessLogin = (
   limits: ReadonlyArray<LimitData>,
   harness: HarnessKind
 ): HarnessLogin => {
-  const plan = limits.find((l) => l.harness === harness && l.plan !== null)?.plan;
+  const plan = limits.find(
+    (l) => l.source === "harness" && l.harness === harness && l.plan !== null
+  )?.plan;
 
   if (plan == null) return { kind: "unknown" };
   const key = plan.trim().toLowerCase();

@@ -7,6 +7,7 @@
  */
 import { PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
+import type { PlanLimitObservation } from "../../services.ts";
 
 const FIVE_HOURS = 300;
 
@@ -149,7 +150,10 @@ interface Reading {
 }
 
 const toLimit = (reading: Reading, observedAt: string, plan: string | null) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: reading.window.kind,
     scope: reading.window.scope,
@@ -227,6 +231,32 @@ export const fromUsageResponse = (
     limits.limits && limits.limits.length > 0 ? fromRows(limits.limits) : fromNamed(limits);
 
   return readings.map((reading) => toLimit(reading, observedAt, context.plan));
+};
+
+/** Only `get_usage`, not a single-window event, can establish that a window went away. */
+export const claudeUsageSnapshot = (
+  response: ClaudeUsageResponse,
+  observedAt: string,
+  context: ClaudeLimitContext
+) => {
+  const limits = fromUsageResponse(response, observedAt, context);
+  const available = response.rate_limits;
+
+  const reportedFiveHour =
+    available?.five_hour != null ||
+    (available?.limits?.some((row) => row.kind === "session") ?? false);
+
+  const complete =
+    response.rate_limits_available !== false &&
+    available != null &&
+    (limits.length > 0 || available.five_hour === null);
+
+  const noFiveHour: PlanLimitObservation | undefined =
+    complete && !reportedFiveHour
+      ? { provider: "claude", account: null, source: "harness", observedAt }
+      : undefined;
+
+  return { limits, noFiveHour };
 };
 
 const eventWindow = (name: string, context: ClaudeLimitContext): Window | undefined => {

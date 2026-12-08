@@ -7,6 +7,7 @@ import {
   ConstellationSettings,
   DomainEvent,
   type EventEnvelope,
+  type HarnessSelection,
   SessionId,
   Starter,
 } from "@polaris/protocol";
@@ -17,10 +18,11 @@ import { decideSession } from "../../engine/session.ts";
 import { pickCelestial } from "../../store/celestial.ts";
 import { foldConstellation } from "../../store/constellation.ts";
 import { foldSession, type ReadModel } from "../../store/model.ts";
-import { finding, GraphDecision, refusal } from "../decision.ts";
+import { constellationRoleFinding, finding, GraphDecision, refusal } from "../decision.ts";
 import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { plan } from "../plan.ts";
+import { driverCapabilities } from "../../harness/capabilities.ts";
 import { defaultLeadBrief, NAVIGATED_LEAD_QUESTIONS } from "./brief.ts";
 
 type Plan = Extract<ConstellationCommand, { _tag: "Plan" }>;
@@ -46,23 +48,35 @@ const withNavigator = (settings: ConstellationSettings) =>
 /** The Lead a Navigator's start creates: one per Constellation, so a replay names the same one. */
 export const navigatorLeadId = (id: ConstellationId) => SessionId.make(`${id}:lead`);
 
-/** The Navigator's Harness, model, effort and checkout on a fresh session it started. */
+/** The Navigator keeps its Session; the new Lead shares its checkout and permission ceiling. */
 const leadSession = (
   model: ReadModel,
   command: NavigatorStart,
   navigator: AgentSession,
-  at: string
+  at: string,
+  selection: HarnessSelection | null
 ) => {
   const id = navigatorLeadId(command.constellationId);
+  const harness = selection?.harness ?? navigator.harness;
+
+  const selectedModel =
+    selection?.model ?? (harness === navigator.harness ? navigator.model : null);
+
+  const sameModel = harness === navigator.harness && selectedModel === navigator.model;
 
   return new AgentSession({
     starter: Starter.cases.AgentSession.make({ sessionId: navigator.id }),
     id,
     workspaceId: navigator.workspaceId,
-    harness: navigator.harness,
-    model: navigator.model,
-    effort: navigator.effort,
-    serviceTier: navigator.serviceTier ?? null,
+    harness,
+    model: selectedModel,
+    effort: selection?.effort ?? (sameModel ? navigator.effort : null),
+    serviceTier:
+      selection?.serviceTier === undefined
+        ? sameModel
+          ? (navigator.serviceTier ?? null)
+          : null
+        : selection.serviceTier,
     title: `${command.start.name} · Lead`,
     cwd: navigator.cwd,
     worktreeId: navigator.worktreeId,
@@ -87,7 +101,8 @@ const leadSession = (
 export const decideNavigatorStart = (
   model: ReadModel,
   command: NavigatorStart,
-  ctx: ConstellationContext
+  ctx: ConstellationContext,
+  selection: HarnessSelection | null = null
 ): ConstellationDecision => {
   const navigator = model.sessions.get(command.start.leadSessionId)?.session;
 
@@ -129,7 +144,23 @@ export const decideNavigatorStart = (
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(undefined, d.findings) };
 
-  const session = leadSession(model, command, navigator, ctx.now);
+  const session = leadSession(model, command, navigator, ctx.now, selection);
+  const role = constellationRoleFinding(session.harness, "Lead");
+  const mode = driverCapabilities(session.harness).refusedModes?.[session.permissionMode];
+
+  if (role !== null) return { events: [], rejection: refusal(undefined, [role]) };
+
+  if (mode !== undefined)
+    return {
+      events: [],
+      rejection: refusal(undefined, [
+        finding(
+          "E-HARNESS-PERMISSIONS",
+          mode,
+          "Choose a navigator lead harness that supports this permission mode."
+        ),
+      ]),
+    };
   const fork = decideSession(undefined, { type: "session.fork", session });
   const fresh = foldSession(leadId, undefined, fork.events, ctx.now);
 

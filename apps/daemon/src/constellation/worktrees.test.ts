@@ -57,6 +57,47 @@ const run = <T, E>(program: Effect.Effect<T, E, ConstellationWorktrees>) =>
 const GIT_WORK_MS = 15_000;
 
 test(
+  "dispatch's different-branch finding reattaches the worker worktree at its current head",
+  async () => {
+    const root = await makeRepo();
+    const worktree = `${root}.worktrees/worker`;
+
+    try {
+      await gitText(root, ["worktree", "add", "--quiet", "-b", "worker/old", worktree]);
+      write(worktree, "worker.txt", "keep these commits\n");
+      const head = await commitAll(worktree, "worker work");
+
+      const request = WorktreeRequest.make({
+        key: "dispatch:repair",
+        constellationId: CID,
+        task: task(),
+        repoPath: root,
+        leadPath: root,
+        branchPrefix: "polaris",
+        base: null,
+        worktree,
+        branch: "worker/assigned",
+      });
+
+      const result = await run(
+        Effect.gen(function* () {
+          const trees = yield* ConstellationWorktrees;
+
+          return yield* Effect.flip(trees.prepare(request));
+        })
+      );
+
+      expect(result.code).toBe("E-GIT");
+      expect(result.fix).toContain(`git checkout -B worker/assigned ${head}`);
+    } finally {
+      removeTempDir(`${root}.worktrees`);
+      removeTempDir(root);
+    }
+  },
+  GIT_WORK_MS
+);
+
+test(
   "Dispatch defaults, stable retries, send-back retention, real Claim/merge checks and safe cleanup",
   async () => {
     const root = await makeRepo();

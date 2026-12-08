@@ -50,6 +50,7 @@ const scrollFrames = `new Promise((resolve) => {
 })`;
 
 const SHOT_SCENES = new Map([
+  ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
   ["availability", "new"],
   ["new-cursor", "new"],
@@ -72,6 +73,7 @@ const SHOT_SCENES = new Map([
   ["polaris-raw", "polaris"],
   ["polaris-notify", "polaris"],
   ["polaris-ids", "polaris"],
+  ["polaris-vulnerabilities", "polaris"],
   ["windows-hover", "windows"],
   ["jump", "long"],
   ["recall", "steer"],
@@ -192,6 +194,7 @@ const POLARIS_OPEN = new Map([
   ["polaris-notify", ["w6", "w9", "w10"]],
   ["polaris-raw", ["p2"]],
   ["polaris-ids", ["f1", "f3", "f6"]],
+  ["polaris-vulnerabilities", ["v1", "v3"]],
 ]);
 
 const openPolaris = async (page: Page, scene: string) => {
@@ -337,7 +340,15 @@ const constellationMenu = async (page: Page) => {
 };
 
 /** Shots opened by one step. */
+/** The notice strip's "+n" opened: every notice behind the top one, in order. */
+const expandNotices = async (page: Page) => {
+  if ((await page.getByTestId("notice-more").getAttribute("aria-expanded")) !== "true")
+    await page.getByTestId("notice-more").click();
+  await page.getByTestId("notice-usage").waitFor();
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["low-usage-expanded", expandNotices],
   ["jump", scrollAway],
   ["windows-hover", hoverUpgradedHost],
   ["recall", recallQueued],

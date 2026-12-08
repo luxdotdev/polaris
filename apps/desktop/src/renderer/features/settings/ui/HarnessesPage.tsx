@@ -21,7 +21,7 @@ import type { SessionDefault } from "../../../../shared/api.ts";
 import { slots } from "../../../app/slots.tsx";
 import { useApp } from "../../../shell/hooks.ts";
 import { ColourSquare } from "../../machines/page/parts.tsx";
-import { choose, type ModelData, shortlist, useHarnessModels } from "../../harness/index.ts";
+import { choose, shortlist, useHarnessModels } from "../../harness/index.ts";
 import {
   type HarnessGroup,
   harnessGroups,
@@ -271,23 +271,22 @@ const NONE: SessionDefault = {
   permissionMode: DEFAULT_PERMISSION_MODE,
 };
 
-/** The picker's models (shared cache); Claude Code's `default` row is our Default already. */
-const useModels = (hostKey: string | null, harness: string): ReadonlyArray<ModelData> =>
-  useHarnessModels(hostKey ?? "", harness, hostKey !== null).models.filter((m) => m.id !== DEFAULT);
-
 /** Model, effort and permissions new sessions start with, saved for the new-session page. */
 const Defaults = ({
   harness,
   modelHost,
   hostLabel,
+  ready,
 }: {
   readonly harness: string;
-  /** A host where the harness is ready, to list its models; null leaves Default only. */
+  /** The host whose defaults are saved and whose models are offered. */
   readonly modelHost: string;
   readonly hostLabel: string;
+  readonly ready: boolean;
 }) => {
   const current = useSessionDefault(harness, modelHost) ?? NONE;
-  const models = useModels(modelHost, harness);
+  const listing = useHarnessModels(modelHost, harness, ready ? true : "cached");
+  const models = listing.models.filter((m) => m.id !== DEFAULT);
   const model = models.find((m) => m.id === current.model);
   const efforts = model?.efforts ?? [];
 
@@ -313,6 +312,9 @@ const Defaults = ({
         title="Model"
         value={current.model ?? DEFAULT}
         options={modelOptions}
+        onOpenChange={(open) => {
+          if (open && !ready) listing.load();
+        }}
         onChange={(v) => {
           const next = models.find((m) => m.id === v);
 
@@ -382,13 +384,14 @@ const HarnessCard = ({
       }
     >
       {group.rows
-        .filter((row) => row.ready)
+        .filter((row) => row.ready || (row.glyph === "unknown" && row.version !== null))
         .map((row) => (
           <Defaults
             key={row.hostKey}
             harness={group.kind}
             modelHost={row.hostKey}
             hostLabel={row.hostLabel}
+            ready={row.ready}
           />
         ))}
     </SettingsCard>

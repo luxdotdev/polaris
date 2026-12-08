@@ -2,7 +2,7 @@
  * Test helpers: the fake agent as a Harness binary running one scenario, the
  * messages it received, and a session's events as they arrive.
  */
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
@@ -39,6 +39,7 @@ export const fakeBinary = (scenario: Scenario): FakeBinary => {
   const log = join(dir, "received.jsonl");
   const agent = join(import.meta.dir, "fakeAgent.ts");
 
+  if (scenario.fxJournal) mkdirSync(join(dir, "fx"));
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(log, "");
   const binary = process.platform === "win32" ? windowsBinary(dir) : join(dir, "copilot");
