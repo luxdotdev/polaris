@@ -213,6 +213,7 @@ export const world = (
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
+    readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
     readonly attempt?: ReturnType<typeof draft>;
     readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void>;
     /** Run the real Inspection runner, so a held Claim starts its Inspector. */
@@ -239,6 +240,7 @@ export const world = (
       return {
         runTurn: (turn: Turn, prompt: string) =>
           Effect.gen(function* () {
+            if (options.cutBeforeRun?.(turn, prompt) === true) return;
             turns.push(turn);
             prompts.push(prompt);
             yield* signal(turn.sessionId, { type: "harness.opened" }).pipe(

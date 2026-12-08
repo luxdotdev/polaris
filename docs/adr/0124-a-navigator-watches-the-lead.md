@@ -62,10 +62,8 @@ that on its next wake. Completion or archival releases authority immediately and
 standalone final Watch Turn owed. A steer into an already working Turn cannot spend that wake.
 The final Turn includes the digest still owed at release. The Navigator writes a short,
 self-contained outcome and calls the plain session's `notify` with that outcome. Polaris keys
-that notification by the final Turn's ID, not the tool call's ID. After a Daemon restart or
-upgrade cuts this Turn, Polaris continues the same Turn automatically, without starting it
-again or repeating a notification already recorded. An explicit Stop or pending approval is
-not an automatic continuation. A Share still goes through the Navigator. While the Navigator
+that notification by the final Turn's ID, not the tool call's ID. A retry does not repeat a
+notification already recorded. A Share still goes through the Navigator. While the Navigator
 is Dormant, Failed or Limited, escalations fall back to today's routing, and it catches up
 from one coalesced wake when it returns.
 
@@ -105,3 +103,8 @@ from one coalesced wake when it returns.
   Wake-worthy items under an unresolved preparation are redelivered once with the same ID and
   a restart marker. This prefers an identifiable duplicate of a decision or message to losing it.
   The same-process Lead handover race cannot duplicate either kind of delivery.
+- `TurnStarted` and `NavigatorWatched` commit together, before the Harness launches. Every
+  eligible Watch interrupted by a Daemon restart or upgrade continues automatically with the
+  same Turn ID and a stable restart marker around its original prompt. Another cut before
+  launch leaves the same Turn recoverable again; no new watch receipt is needed. An explicit
+  Stop, pending approval or forced Harness restart does not trigger automatic continuation.

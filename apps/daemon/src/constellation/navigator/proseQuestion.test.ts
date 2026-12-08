@@ -8,6 +8,26 @@ test.each([
     true,
   ],
   ["bare numbered choices", "1. SQLite\n2. Postgres\n3. MySQL", true],
+  ["inline lettered choices", "A) Keep SQLite or B) Move to Postgres", true],
+  [
+    "inline choices with a prose prefix and Markdown labels",
+    "I can either **A)** keep SQLite or **C)** move to Postgres.",
+    true,
+  ],
+  ["non-consecutive lettered choices", "A) Keep SQLite\nC) Move to Postgres", true],
+  ["non-consecutive numbered choices", "1. Keep SQLite\n3. Move to Postgres", true],
+  ["repeated inline labels", "A) Keep SQLite or A) Move to Postgres", false],
+  ["repeated list labels", "A) Keep SQLite\nA) Move to Postgres", false],
+  [
+    "inline choices inside a code fence",
+    "```md\nA) Keep SQLite or B) Move to Postgres\n```",
+    false,
+  ],
+  [
+    "non-consecutive progress items",
+    "## Progress\n1. Importer and parser\n3. Integration checks",
+    false,
+  ],
   ["bold dash labels", "Decision needed:\n**1 —** Ship now\n**2 —** Wait for CI", true],
   ["numbered choices under next steps", "Next steps:\n1. Roll out now\n2. Wait for CI", true],
   [

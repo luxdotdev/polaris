@@ -30,7 +30,7 @@ import { nextDigest, type DigestSchedule } from "./schedule.ts";
 import { commitJournal } from "./journal.ts";
 import { deliverDigest, deliverLocalInput, nudgeSilentWorker } from "./local.ts";
 import { watchWindow } from "./watch.ts";
-import { recoverFinalWatches } from "./watchFinal.ts";
+import { recoverWatches } from "./watchRecovery.ts";
 import { deliverWatch, type WatchMark } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
@@ -494,7 +494,7 @@ const make = Effect.gen(function* () {
         // Restart re-derives work from the snapshot; old TurnEnded events must not re-trigger nudges.
         if (sequence !== 0) for (const e of suffix) yield* committed(e.event);
         else {
-          yield* recoverFinalWatches().pipe(Effect.provide(dependencies));
+          yield* recoverWatches().pipe(Effect.provide(dependencies));
 
           for (const record of (yield* store.model).constellations.values())
             for (const turnId of record.watch?.pending.keys() ?? [])

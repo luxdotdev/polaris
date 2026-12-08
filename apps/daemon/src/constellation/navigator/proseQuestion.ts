@@ -40,6 +40,30 @@ const addressesUser = (line: string) =>
 const LABEL =
   /^(?:[-*+]\s+)?(?:(option)\s+)?(?:\(([a-z]|\d+)\)|([a-z]|\d+)(?:[.):]|(?=\s*[-–—])))(?:\s*[-–—]\s+|\s+)(.+)$/i;
 
+const INLINE_LABEL = /(?<!\S)(?:(or)\s+)?([a-z])\)(?=\s+\S)/gi;
+
+const inlineChoice = (line: string) => {
+  let previousLabel = "";
+  let previousEnd = 0;
+
+  for (const match of line.matchAll(INLINE_LABEL)) {
+    const [, separator, letter] = match;
+    const label = letter?.toLowerCase() ?? "";
+
+    if (
+      separator !== undefined &&
+      previousLabel !== "" &&
+      label !== previousLabel &&
+      line.slice(previousEnd, match.index).trim() !== ""
+    )
+      return true;
+    previousLabel = label;
+    previousEnd = match.index + match[0].length;
+  }
+
+  return false;
+};
+
 const CHOICE_CONTEXT = /\b(?:options?|alternatives?|choose|pick|preferences?)\b/i;
 
 const STATUS_CONTEXT =
@@ -89,7 +113,7 @@ export const isProseUserQuestion = (text: string): boolean => {
   let previous: ReturnType<typeof option> = null;
 
   for (const line of proseLines(text)) {
-    if (addressesUser(line)) return true;
+    if (addressesUser(line) || inlineChoice(line)) return true;
 
     if (line === "") continue;
     const entry = option(line, context);
@@ -100,7 +124,7 @@ export const isProseUserQuestion = (text: string): boolean => {
       previous !== null &&
       entry !== null &&
       previous.lettered === entry.lettered &&
-      previous.label + 1 === entry.label &&
+      previous.label !== entry.label &&
       ((previous.choice && entry.choice) ||
         (NEXT_STEPS.test(context) && nextStepChoice(previous.body, entry.body)))
     )

@@ -20,9 +20,11 @@ a Turn waits for the Navigator's next Session event with no repeating timer. A s
 commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
 prefix, then receipts only that prefix after Harness acceptance. Upon ambiguous recovery, routine
 content is not resent and wake-worthy items are shown once more with the original delivery ID.
-Completion releases authority immediately and retains a final standalone Watch; subsequent Lead
-Turns are not included. A restart that interrupts this Watch continues the same Turn and does not
-repeat a notification already recorded. The digest, signals and clock derive from persisted events;
+After a Daemon interruption, any eligible Watch continues on the same Turn ID with a restart
+marker, even if the interruption was before Harness launch. The recovery does not receipt the
+window again. Completion releases authority immediately and retains a final standalone Watch;
+subsequent Lead Turns are not included, and recovery does not repeat a final notification already
+recorded. The digest, signals and clock derive from persisted events;
 a restart does not move the deadline. The Lead's own digest and its `ConstellationDigest` trigger
 are unchanged. Clients without `constellation.navigator` receive both triggers as null
 (`engine/triggerCompat.ts`).

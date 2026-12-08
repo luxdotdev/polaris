@@ -33,7 +33,7 @@ import { session, signal } from "../constellation/delivery/testing.ts";
 import { ConstellationSessionEffects } from "../constellation/delivery/inputs.ts";
 import { deliverLocalInput } from "../constellation/delivery/local.ts";
 import { pendingInputs } from "../constellation/delivery/messages.ts";
-import { recoverFinalWatches } from "../constellation/delivery/watchFinal.ts";
+import { recoverWatches } from "../constellation/delivery/watchRecovery.ts";
 import { newTurn } from "../constellation/delivery/turns.ts";
 import { deliverWatch, type WatchMark } from "../constellation/delivery/watchTurn.ts";
 import { navigatorLeadId } from "../constellation/navigator/index.ts";
@@ -58,7 +58,6 @@ import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const NAV = SessionId.make("navigator");
 
-/** The Lead a run starts with: the Navigator's own, or a seeded session without one. */
 const PLAIN_LEAD = SessionId.make("lead");
 
 const worker = (taskId: TaskId) => SessionId.make(`worker-${taskId}`);
@@ -156,7 +155,6 @@ const world = (canSteer: boolean) => {
 
 type World = ReturnType<typeof world>;
 
-/** The Navigator's Session State as the steps move it; the real one is checked against it. */
 type Presence = "idle" | "working" | "needs-you" | "dormant";
 
 interface Sim {
@@ -617,21 +615,28 @@ const leadReply = Effect.fnUntraced(function* (
   if (receipt === "exact" || receipt === "legacy") yield* leadTurn(sim, index);
 });
 
-const finishFinalWatch = Effect.fnUntraced(function* (sim: Sim) {
+const finishInterruptedWatch = Effect.fnUntraced(function* (sim: Sim) {
   const store = yield* EventStore;
-  const final = sim.w.ran.at(-1)!;
+  const turn = sim.w.ran.at(-1)!;
+  const final = finalWatchTriggered(turn.trigger);
+  const count = sim.w.ran.length;
 
-  const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+  for (const _ of [0, 1]) {
+    yield* TestClock.adjust(1);
+    const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+    yield* recoverSession({ store }, NAV, "restart", at);
+    sim.presence = "needs-you";
+    yield* settle(sim);
+    yield* recoverWatches();
+    sim.presence = "working";
+    yield* settle(sim);
+    yield* recoverWatches();
+  }
 
-  yield* recoverSession({ store }, NAV, "restart", at);
-  sim.presence = "needs-you";
-  yield* settle(sim);
-  yield* recoverFinalWatches();
-  sim.presence = "working";
-  yield* settle(sim);
-  yield* recoverFinalWatches();
-  expect(sim.w.ran.slice(-2).map(({ id }) => id)).toEqual([final.id, final.id]);
+  expect(sim.w.ran.slice(count).map(({ id }) => id)).toEqual([turn.id, turn.id]);
   yield* navigatorEnds(sim);
+
+  if (!final) return;
   yield* setState(sim, "Archive");
   yield* watch(sim, true);
 });
@@ -794,7 +799,7 @@ const play = (
     );
 
     for (const [index, op] of operations.entries())
-      yield* op === 70 ? finishFinalWatch(sim) : step(sim, op, index);
+      yield* op === 70 ? finishInterruptedWatch(sim) : step(sim, op, index);
 
     writeTrace(w);
 
@@ -831,14 +836,12 @@ test(
 const watches = (sim: Sim) => sim.w.batches.flatMap((b) => b.events.filter(isWatchReceipt));
 
 test("Lead Turns that end while the Navigator is Dormant reach it as one Watch Turn on its return", async () => {
-  // Dormant (7); two Lead Turns end (4, 4), each window held (8); it returns (5, 6); one wake (8, 8).
   const sim = await play([7, 4, 8, 4, 18, 5, 6, 8, 8]);
 
   expect(watches(sim).map((e) => e.leadTurnIds.length)).toEqual([2]);
 });
 
 test("a question asked while the Navigator is Dormant is the user's and never wakes it", async () => {
-  // Dispatch A (0); Dormant (7); A asks the user (1); it returns (5, 6); nothing is pending (8).
   const sim = await play([0, 7, 1, 5, 6, 8]);
 
   expect(sim.ref.questions.size).toBe(1);
@@ -846,15 +849,13 @@ test("a question asked while the Navigator is Dormant is the user's and never wa
 });
 
 test("a question routed to the Navigator wakes it alone, and not once it has answered", async () => {
-  // Dispatch A (0), end the brief (4) and watch it (8, 6); A asks the user (1): one wake (8, 6).
-  // A second question (1) the Navigator answers (42) before the window fires wakes no one (8).
   const sim = await play([0, 4, 18, 6, 1, 8, 6, 1, 42, 8]);
 
   expect(watches(sim).map((e) => e.leadTurnIds.length)).toEqual([1, 0]);
 });
 
-test("the attached Lead can file a typed question without first ending its Turn", async () => {
-  const sim = await play([58, 8]);
+test("a typed question wakes the Navigator, and restart retries the same Watch Turn", async () => {
+  const sim = await play([58, 8, 70]);
 
   expect(watches(sim).map((e) => e.leadTurnIds)).toEqual([[]]);
   expect(sim.w.ran.at(-1)?.prompt).toContain("Which format should we use?");

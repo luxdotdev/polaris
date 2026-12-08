@@ -237,7 +237,7 @@ same target with `detectedQuestion` identifying the ended Lead Turn, rather than
 Lead sent a message itself. `WorkerInputDelivered.turnId` identifies the Lead Turn that took a
 Navigator input, including a steer into a working Turn. Optional `NavigatorReleased.finalWatch`
 leaves one standalone final Watch Turn due after the old authority is gone. Its trigger has
-`final: true`; `Turn.finalWatchInterrupted` marks a Daemon restart that can continue that same Turn.
+`final: true`; `Turn.finalWatchInterrupted` marks an eligible Daemon interruption on any Watch Turn (historical field name).
 
 `NavigatorWatched.at` carries the delivery clock for replay. A live steer first writes a
 `NavigatorWatched` with `phase: "prepared"` and its exact `prefix` of Turn ends, question keys

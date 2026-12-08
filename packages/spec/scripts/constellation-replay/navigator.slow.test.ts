@@ -105,7 +105,9 @@ const turn = (
   sessionId: SessionId,
   trigger: TurnTrigger | null = null,
   endedAt: string | null = null,
-  overrides: Partial<Pick<Turn, "status" | "finalWatchInterrupted">> = {}
+  overrides: Partial<
+    Pick<Turn, "status" | "finalWatchInterrupted" | "interruptRequestedAt" | "prompt">
+  > = {}
 ) =>
   new Turn({
     id: TurnId.make(id),
@@ -491,6 +493,115 @@ test("late Lead receipt wakes its existing Turn and lets recovery redeliver only
   ]);
 });
 
+test("standalone and steer-recovery Watch Turns replay repeated interruption at launch", async () => {
+  const id = "watch";
+  const leadTurnIds = [TurnId.make("reply")];
+
+  const trigger = TurnTrigger.cases.WatchTurn.make({
+    constellationId,
+    leadTurnIds,
+    sinceRevision: 1,
+  });
+
+  const ended = batch([leadTurnEnded("reply")]);
+  const woke = [...navigated, ended, batch([direct])];
+  const delivered = [...woke, batch(watch(id, ["reply"], true, time))];
+
+  const recoveredSteer = [
+    ...navigated,
+    liveNavigator,
+    batch([toLead]),
+    ended,
+    batch([leadInput("reply"), prepared(["reply"], time)]),
+    batch([settled(["reply"], true, time)]),
+    batch(watch(id, ["reply"], true, time, false, 10)),
+  ];
+
+  const interrupted = (interruptRequestedAt: string | null = null) =>
+    batch([
+      E.TurnEnded.make({
+        turn: turn(id, navigator, trigger, time, {
+          status: "interrupted",
+          finalWatchInterrupted: true,
+          interruptRequestedAt,
+        }),
+      }),
+    ]);
+
+  const start = (prompt = "", marked = false) =>
+    batch([
+      E.TurnStarted.make({
+        turn: turn(id, navigator, trigger, null, {
+          prompt,
+          finalWatchInterrupted: marked,
+        }),
+      }),
+    ]);
+
+  const completed = batch([E.TurnEnded.make({ turn: turn(id, navigator, trigger, time) })]);
+  const ranTwice = [interrupted(), start(), interrupted(), start(), completed];
+  const nextDigest = batch([leadTurnEnded("next")]);
+
+  const replyEndsAgain = batch([
+    E.TurnStarted.make({ turn: turn("reply", lead) }),
+    leadTurnEnded("reply"),
+    direct,
+  ]);
+
+  const stopped = batch([
+    E.TurnEnded.make({
+      turn: turn(id, navigator, trigger, time, {
+        status: "interrupted",
+        interruptRequestedAt: time,
+      }),
+    }),
+  ]);
+
+  await expectVerdicts([
+    ["routine Watch Turn resumes twice", trace([...delivered, ...ranTwice]), true],
+    ["steer-recovery Watch Turn resumes twice", trace([...recoveredSteer, ...ranTwice]), true],
+    [
+      "startup cannot change the original prompt",
+      trace([...delivered, interrupted(), start("rewritten")]),
+      false,
+    ],
+    [
+      "startup clears the interruption marker",
+      trace([...delivered, interrupted(), start("", true)]),
+      false,
+    ],
+    [
+      "user-requested Stop cannot be marked recoverable",
+      trace([...delivered, interrupted(time)]),
+      false,
+    ],
+    [
+      "user-requested Stop does not resume automatically",
+      trace([...delivered, stopped, start()]),
+      false,
+    ],
+    [
+      "an explicit Continue can reopen a stopped Turn",
+      trace([
+        ...delivered,
+        stopped,
+        { ...start(), context: { commanded: true, offlineSessionIds: [] } },
+      ]),
+      true,
+    ],
+    [
+      "a new due standalone Turn cannot replace a recoverable Watch Turn",
+      trace([...delivered, interrupted(), nextDigest, batch(watch("new", ["next"]))]),
+      false,
+    ],
+    [
+      "a continued Turn cannot spend a second receipt even with a fresh wake",
+      trace([...delivered, interrupted(), replyEndsAgain, batch(watch(id, ["reply"], true, time))]),
+      false,
+    ],
+  ]);
+});
+
 test("a Daemon interruption of the final Watch Turn replays with one receipt and the same Turn ID", async () => {
   const id = "final";
 
@@ -537,6 +648,8 @@ test("a Daemon interruption of the final Watch Turn replays with one receipt and
       "same Turn completes after recovery",
       trace([
         ...interrupted,
+        batch([start()]),
+        batch([end(true)]),
         batch([start()]),
         batch([E.TurnEnded.make({ turn: turn(id, navigator, trigger, time) })]),
       ]),

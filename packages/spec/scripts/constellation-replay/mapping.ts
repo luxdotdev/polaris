@@ -2,7 +2,7 @@ import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
 import type { DomainEvent } from "../../../protocol/src/events.ts";
-import { watchTriggered } from "../../../protocol/src/turnTrigger.ts";
+import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
 import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
 
@@ -57,10 +57,10 @@ export class ReplayGroup {
   readonly messages = new Map<string, { revision: number; attemptId: string | null }>();
   readonly batches: Array<Array<string>> = [];
   readonly capacity = 1;
-  /** Navigator (ADR 0124): Lead Turns that ended, questions by Attempt and id, Watch Turns begun. */
+  /** Navigator (ADR 0124): Lead Turns that ended and questions by Attempt and id. */
   readonly turns = new ReplayIds();
+  readonly watchPrompts = new ReplayIds();
   readonly questions = new Map<string, string>();
-  readonly watchTurns = new Set<string>();
   readonly endedLeadTurns = new Set<string>();
   readonly navigatorInputs = new Set<string>();
   readonly replyStarts = new Set<string>();
@@ -119,9 +119,6 @@ export class ReplayGroup {
 const questionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
-export const watchTurnKey = (turnId: string, sessionId: string) =>
-  JSON.stringify([turnId, sessionId]);
-
 /**
  * A question keeps its addressee in the kind. One to the user is the Navigator's only when the
  * log routed it there (`routedTo`); one that fell back, or older than the field, is the user's.
@@ -163,32 +160,47 @@ const answered = (
       ];
 };
 
-export const finalWatchTrigger = (turn: Turn) => {
-  const { trigger } = turn;
+const watchEndState = (turn: Turn) => {
+  if (turn.finalWatchInterrupted === true)
+    return turn.status === "interrupted" && turn.interruptRequestedAt == null
+      ? "interrupted"
+      : "invalid";
 
-  return watchTriggered(trigger) && trigger.final === true ? trigger : null;
+  return turn.status === "interrupted" ? "stopped" : turn.status;
 };
 
-export const mapFinalWatchTurn = (g: ReplayGroup, turn: Turn, host: string, started: boolean) => {
-  if (host !== g.owner) throw new Error("A final Watch Turn was not committed by its owner");
-  const ref = `id: ${g.turns.id(turn.id)}, navigator: ${g.sessions.id(turn.sessionId)}`;
+export const mapWatchTurn = (
+  g: ReplayGroup,
+  turn: Turn,
+  trigger: typeof TurnTrigger.cases.WatchTurn.Type,
+  host: string,
+  started: boolean,
+  commanded: boolean
+) => {
+  if (host !== g.owner) throw new Error("A Watch Turn was not committed by its owner");
+  const final = trigger.final === true;
+  const key = `{ id: ${g.turns.id(turn.id)}, navigator: ${g.sessions.id(turn.sessionId)}, final: ${final}, turns: ${watchTurns(g, trigger.leadTurnIds)}, since: ${trigger.sinceRevision}, prompt: ${g.watchPrompts.id(turn.prompt)} }`;
 
   if (started) {
-    g.finalWatch = { id: turn.id, sessionId: turn.sessionId };
+    if (final) g.finalWatch = { id: turn.id, sessionId: turn.sessionId };
 
-    return g.event(host, `FinalWatchTurnStarted({ ${ref} })`);
+    const clean =
+      turn.status === "working" &&
+      turn.endedAt === null &&
+      turn.finalWatchInterrupted !== true &&
+      turn.interruptRequestedAt == null &&
+      turn.interruptUnconfirmedAt == null;
+
+    return g.event(
+      host,
+      `WatchTurnStarted({ key: ${key}, commanded: ${commanded}, clean: ${clean} })`
+    );
   }
 
-  const state =
-    turn.finalWatchInterrupted === true
-      ? turn.status === "interrupted" && turn.interruptRequestedAt == null
-        ? "interrupted"
-        : "invalid"
-      : turn.status === "completed"
-        ? "completed"
-        : "stopped";
-
-  return g.event(host, `FinalWatchTurnEnded({ ${ref}, state: ${JSON.stringify(state)} })`);
+  return g.event(
+    host,
+    `WatchTurnEnded({ key: ${key}, state: ${JSON.stringify(watchEndState(turn))} })`
+  );
 };
 
 export const mapFinalWatchNotify = (
@@ -245,22 +257,13 @@ const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
   return `WatchSteerPrepared({ key: ${steerKey(g, e, e.revision)}, ends: Map(${ends.join(", ")}), questions: Set(${questions.join(", ")}), signals: ${signals.size}, at: ${watchClock(e)}, proof: ${proof} })`;
 };
 
-/** A final receipt needs its standalone Turn in the same batch. */
-const watched = (g: ReplayGroup, e: WatchedEvent, companions: ReadonlyArray<DomainEvent>) => {
+const watched = (g: ReplayGroup, e: WatchedEvent) => {
   if (e.steered && e.phase === "prepared") return preparedSteer(g, e);
 
   if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined))
     return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
 
-  const final = companions.some(
-    (event) =>
-      Predicate.isTagged(event, "TurnStarted") &&
-      event.turn.id === e.turnId &&
-      event.turn.sessionId === e.navigatorSessionId &&
-      finalWatchTrigger(event.turn)?.constellationId === e.constellationId
-  );
-
-  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))}, at: ${watchClock(e)}, final: ${final ? g.turns.id(e.turnId) : -1}, retry: ${e.preparedRevision ?? -1} })`;
+  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, watch: ${e.steered ? -1 : g.turns.id(e.turnId)}, at: ${watchClock(e)}, retry: ${e.preparedRevision ?? -1} })`;
 };
 
 const unblockTurn = (
@@ -561,7 +564,7 @@ export const mapGraphEvent = (
           `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)}, finalWatch: ${finalWatch === true} })`
         );
       },
-      NavigatorWatched: (e) => record(watched(g, e, companions)),
+      NavigatorWatched: (e) => record(watched(g, e)),
       QuestionEscalated: ({ attemptId, questionId }) =>
         record(`QuestionEscalated(${g.questionId(attemptId, questionId)})`),
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {

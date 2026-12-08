@@ -379,7 +379,7 @@ export class Turn extends Schema.Class<Turn>("Turn")({
    * (`InterruptUnconfirmed`). While `working`, it didn't stop: `Interrupt { force }` ends it.
    */
   interruptUnconfirmedAt: optionalNullable(Timestamp),
-  /** A final Watch Turn cut by a Daemon restart or upgrade, eligible for automatic Continue. */
+  /** A Watch Turn cut by a Daemon restart or upgrade, eligible for automatic Continue. Historical wire name. */
   finalWatchInterrupted: Schema.optionalKey(Schema.Boolean),
   startedAt: Timestamp,
   endedAt: Schema.NullOr(Timestamp),
