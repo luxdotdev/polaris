@@ -514,27 +514,31 @@ const make = (
       const errorRecorded =
         event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
 
-      const ended = yield* rt.signalWith(sessionId, (record, model) => ({
-        type: "harness.turnEnded",
-        turnId: event.turnId,
-        status: event.status,
-        error: redactNullable(event.error),
-        checkpoint: after,
-        limit:
-          limit === null
-            ? null
-            : {
-                ...limit,
-                resetSeat: resetSeatAtLimit(
-                  model,
-                  sessionId,
-                  record?.turns.find((turn) => turn.id === event.turnId)?.workerAttemptId
-                ),
-              },
-        barred,
-        errorRecorded,
-        at,
-      }));
+      const ended = yield* rt.signalWith(sessionId, (record, model) => {
+        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+
+        return {
+          type: "harness.turnEnded",
+          turnId: event.turnId,
+          status: event.status,
+          error: redactNullable(event.error),
+          checkpoint: after,
+          limit:
+            limit === null || turn === undefined
+              ? null
+              : {
+                  ...limit,
+                  resetSeat: resetSeatAtLimit(
+                    model,
+                    turn,
+                    attachments.workerHistory(sessionId) !== false
+                  ),
+                },
+          barred,
+          errorRecorded,
+          at,
+        };
+      });
 
       yield* runQueued(sessionId, ended);
     });

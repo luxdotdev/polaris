@@ -37,6 +37,7 @@ import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { ConstellationHarness } from "../constellation/composition/attachments.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
@@ -95,6 +96,7 @@ const sessionOfCommand = (command: Command) => ("sessionId" in command ? command
 
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
+  const { workerHistory } = yield* ConstellationHarness;
   const grants = yield* SessionGrants;
   const { react } = yield* Reactors;
   const { store } = rt;
@@ -319,8 +321,12 @@ const make = Effect.gen(function* () {
           if (
             input.resetResumeKey !== undefined &&
             Predicate.isTagged(command, "Continue") &&
-            resumeDue(model, command.sessionId, resetAdmissionOf(store, command.sessionId))?.key !==
-              input.resetResumeKey
+            resumeDue(
+              model,
+              command.sessionId,
+              resetAdmissionOf(store, command.sessionId),
+              workerHistory(command.sessionId) !== false
+            )?.key !== input.resetResumeKey
           )
             return Effect.fail(
               new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })

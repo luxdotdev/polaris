@@ -9,6 +9,7 @@ import {
   SessionId,
   TaskId,
   TurnId,
+  TurnTrigger,
   WorkerPlacement,
   Workspace,
   type Attempt,
@@ -250,12 +251,8 @@ const run = <E>(
     )
   );
 
-const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair = pair) {
-  const { attempt } = seat;
+const mountAttempt = Effect.fnUntraced(function* (f: Fixture) {
   const store = yield* EventStore;
-  yield* seed(attempt.sessionId);
-  yield* plan(seat.task);
-  yield* assign(attempt);
 
   const layer = yield* Layer.build(
     workingAttemptsLayer({
@@ -270,6 +267,13 @@ const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair 
   yield* Effect.provide(ConstellationRuntime, layer).pipe(
     Effect.flatMap((runtime) => runtime.resumeWorking())
   );
+});
+
+const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair = pair) {
+  yield* seed(seat.attempt.sessionId);
+  yield* plan(seat.task);
+  yield* assign(seat.attempt);
+  yield* mountAttempt(f);
   yield* waitUntil(() => f.held() === 1);
 });
 
@@ -505,6 +509,77 @@ test("a retired opted-in worker stays held after a Daemon restart", () =>
     )
   ));
 
+const persistLegacyHold = Effect.fnUntraced(function* (f: Fixture, scope: Scope.Scope) {
+  const oldEngine = yield* Scope.provide(f.build, scope);
+  const id = worker.sessionId;
+
+  return yield* Effect.gen(function* () {
+    yield* seed(id);
+    yield* plan(paired);
+    yield* assign(worker);
+    const turnId = yield* openTurn(f, id, worker);
+    yield* f.holdLimit(id, turnId);
+
+    return turnId;
+  }).pipe(Scope.provide(scope), Effect.provide(oldEngine));
+});
+
+test.each([false, true])(
+  "a reopened legacy worker Turn can only Continue manually (Review Stop: %s)",
+  (stop) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* fixture;
+          const first = yield* Scope.fork(yield* Scope.Scope);
+          const turnId = yield* persistLegacyHold(f, first);
+          yield* Scope.close(first, Exit.void);
+          const engine = yield* f.build;
+          const id = worker.sessionId;
+
+          yield* Effect.gen(function* () {
+            const store = yield* EventStore;
+            expect(
+              (yield* store.model).sessions.get(id)?.turns.at(-1)?.workerAttemptId
+            ).toBeUndefined();
+            yield* mountAttempt(f);
+            yield* waitUntil(() => hasWorkerAdmission(store, id), 500, "legacy admission mounted");
+            yield* ownerCommand(
+              Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+            );
+            const previous = f.driver.latest(id);
+            yield* ownerCommand(Command.cases.Continue.make({ sessionId: id }));
+            yield* waitUntil(
+              () => f.driver.latest(id) !== previous && f.driver.latest(id)?.turns.length === 1
+            );
+            expect(f.driver.latest(id)?.turns[0]).toMatchObject({
+              turnId,
+              prompt: CONTINUE_PROMPT,
+            });
+
+            if (stop) {
+              yield* reviewStop(worker);
+              yield* waitUntil(() => !hasWorkerAdmission(store, id));
+            }
+
+            const held = yield* f.holdLimit(id, turnId);
+            expect(held.sessions.get(id)?.turns.at(-1)?.workerAttemptId).toBeUndefined();
+            yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+            yield* f.clock.adjust(RESET_MS);
+            yield* Effect.sleep(25);
+            expect((yield* store.model).sessions.get(id)?.session.state).toBe("limited");
+            expect(f.driver.sessions.flatMap((s) => s.turns)).toHaveLength(2);
+            expect(
+              yield* store.hasCommandReceipt(
+                CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`)
+              )
+            ).toBe(false);
+          }).pipe(Effect.provide(engine));
+        })
+      )
+    )
+);
+
 test("a native Turn starting without admission is interrupted and does not consume the hold", () =>
   run((f) =>
     Effect.gen(function* () {
@@ -542,9 +617,27 @@ test("a pending native background report keeps admission and may start through t
       yield* Effect.sleep(25);
       expect(f.held()).toBe(1);
       const native = TurnId.make("report");
-      live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null }));
+
+      const trigger = TurnTrigger.cases.BackgroundTasksReported.make({
+        tasks: [{ id: "completed-command", kind: "command" }],
+      });
+
+      live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null, trigger }));
       const model = yield* waitFor((model) => model.sessions.get(id)?.turns.at(-1)?.id === native);
       expect(model.sessions.get(id)?.session.state).toBe("working");
+      expect(model.sessions.get(id)?.turns.at(-1)).toMatchObject({ id: native, trigger });
+      live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null, trigger }));
+      live.emit(
+        HarnessEvent.TurnStarted({ turnId: TurnId.make("coalesced"), prompt: null, trigger })
+      );
+
+      live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: false }));
+
+      const settled = yield* waitFor(
+        (model) => model.sessions.get(id)?.session.backgroundReportsPending === false
+      );
+
+      expect(settled.sessions.get(id)?.turns.map((turn) => turn.id)).toEqual([turnId, native]);
       expect(f.held()).toBe(1);
       expect(f.requests()).toBe(1);
     })

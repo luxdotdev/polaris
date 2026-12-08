@@ -1,6 +1,17 @@
 import { ConstellationRpcs, ConstellationTransferRpcs } from "@polaris/protocol";
-import { Context, Effect, Layer, References, Scope, Stream, Tracer, type Schema } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  References,
+  Scope,
+  Stream,
+  Tracer,
+  type Schema,
+} from "effect";
 import { RpcGroup, RpcSchema, type Rpc } from "effect/rpc";
+import { Engine } from "../engine/Engine.ts";
 import { HostResources } from "../resources/service.ts";
 import { BlobChannel } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -107,9 +118,16 @@ export const lazyConstellationHandlers = Layer.fromBuild((memoMap, scope) =>
       })
     );
 
-    yield* (yield* ConstellationHarness).defer(Effect.asVoid(load));
+    const harness = yield* ConstellationHarness;
+    yield* harness.defer(Effect.asVoid(load));
 
     if (yield* needsConstellationStartup(root, yield* store.model)) yield* load;
+    else {
+      yield* harness.recordWorkerHistory(() => false);
+      const engine = yield* Effect.serviceOption(Engine);
+
+      if (Option.isSome(engine)) yield* engine.value.refreshLimitResumes ?? Effect.void;
+    }
 
     return yield* Layer.buildWithMemoMap(
       lazyRpcLayer(ConstellationRpcs.merge(ConstellationTransferRpcs), load),

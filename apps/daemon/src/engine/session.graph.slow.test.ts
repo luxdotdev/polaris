@@ -489,6 +489,17 @@ test("a persisted Stop wins a racing quota report", async () => {
   );
 });
 
+test("a native background report starts a fresh Turn from Limited", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "limitTurn" },
+      { type: "backgroundTurn" },
+      { type: "complete" },
+    ])
+  );
+});
+
 const suites: ReadonlyArray<ModelOptions> = [
   { harness: "claude", liveCoAttach: false, switchModel: true },
   { harness: "codex", liveCoAttach: true, switchModel: true },

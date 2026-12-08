@@ -41,7 +41,8 @@ export const harnessTurn = (
   event: { turnId: TurnId; prompt: string; at: string; trigger: TurnTrigger | null }
 ): DomainEvent | null =>
   (harnessTriggered(event.trigger) &&
-    (record.session.state !== "idle" || workingTurn(record) !== undefined)) ||
+    ((record.session.state !== "idle" && record.session.state !== "limited") ||
+      workingTurn(record) !== undefined)) ||
   record.turns.some((t) => t.id === event.turnId)
     ? null
     : DomainEvent.cases.TurnStarted.make({

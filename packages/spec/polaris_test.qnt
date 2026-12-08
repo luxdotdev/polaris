@@ -556,6 +556,12 @@ module polaris_test {
       .then(harnessReports("s1", HTurnEnded)).then(commitBatch).then(publishBatch)
       .expect(viewOf(log, "s1").state == "idle" and safety)
 
+  run aNativeBackgroundReportStartsFromLimitedTest =
+    turnRunning
+      .then(harnessReports("s1", HTurnLimited)).then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HTurnStarted)).then(commitBatch).then(publishBatch)
+      .expect(viewOf(log, "s1").turns == 2 and viewOf(log, "s1").state == "working" and safety)
+
   /** ENG-1131: Stop is recorded once, and the Harness that ends the Turn leaves the session Idle. */
   run aStopIsRecordedAndConfirmedTest =
     turnRunning

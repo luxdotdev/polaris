@@ -379,7 +379,7 @@ const INPUTS = {
   },
   terminalTurn,
   backgroundTurn: (c) =>
-    c.snapshot.live && stateOfModel(c.snapshot) === "idle"
+    c.snapshot.live && ["idle", "limited"].includes(stateOfModel(c.snapshot))
       ? [
           {
             type: "harness.turnStarted",

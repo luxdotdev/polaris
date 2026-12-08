@@ -15,6 +15,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
+import { ConstellationHarness } from "../constellation/composition/attachments.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import type { ReadModel } from "../store/model.ts";
 import { resetAdmissionOf, watchWorkerResetEligibility } from "../resources/workerAdmission.ts";
@@ -76,6 +77,7 @@ const affectedSessions = (event: WakeEvent, model: ReadModel): ReadonlyArray<Ses
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
   const { dispatch } = yield* Dispatcher;
+  const { workerHistory } = yield* ConstellationHarness;
   const config = yield* EngineConfig;
   const grace = Duration.toMillis(config.resumeAtResetGrace ?? DEFAULT_GRACE);
   const timers = new Map<SessionId, Timer>();
@@ -83,7 +85,12 @@ const make = Effect.gen(function* () {
 
   const dueOf = (sessionId: SessionId) =>
     Effect.map(rt.store.model, (model) =>
-      resumeDue(model, sessionId, resetAdmissionOf(rt.store, sessionId))
+      resumeDue(
+        model,
+        sessionId,
+        resetAdmissionOf(rt.store, sessionId),
+        workerHistory(sessionId) !== false
+      )
     );
 
   /** The key is the command id too: a repeat (or a restart mid-dispatch) replays the receipt. */

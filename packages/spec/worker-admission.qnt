@@ -6,7 +6,7 @@ module worker_admission {
     active: bool, replacement: bool, userPending: bool, userTurns: int,
     deferred: bool, inputGate: bool, steerAnswered: bool, acks: int, startup: bool, briefStarted: bool,
     failed: bool, refusals: int, abandoned: bool,
-    limited: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool,
+    limited: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool, legacyTurn: bool,
   }
   var slots: Admission
   action init = slots' = {
@@ -16,7 +16,7 @@ module worker_admission {
     active: true, replacement: false, userPending: false, userTurns: 0,
     deferred: false, inputGate: false, steerAnswered: false, acks: 0, startup: false, briefStarted: false,
     failed: false, refusals: 0, abandoned: false,
-    limited: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false,
+    limited: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false, legacyTurn: false,
   }
   action block = all {
     slots.active, not(slots.blocked) and slots.unblocks == 0,
@@ -37,7 +37,7 @@ module worker_admission {
   action backgroundReported = slots' = { ...slots, background: false }
   action nativeStart = all {
     slots.active, slots.reporting and not(slots.foreground), slots.holders.contains(0),
-    slots' = { ...slots, foreground: true, limited: false, resetPending: false,
+    slots' = { ...slots, foreground: true, limited: false, resetPending: false, legacyTurn: false,
       pending: if (slots.resetPending) false else slots.pending,
       inputGate: if (slots.resetPending) false else slots.inputGate },
   }
@@ -55,6 +55,7 @@ module worker_admission {
     slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
   }
   // The Session machine's usage stop interrupts the Turn, without ending the assignment.
+  action legacyInit = init.then(slots' = { ...slots, legacyTurn: true })
   action limit = all {
     slots.active, slots.foreground,
     slots' = { ...slots, foreground: false, limited: true },
@@ -72,7 +73,7 @@ module worker_admission {
   // The reset time is an input from the clock, not a graph transition.
   action resetDue = all {
     slots.limited, not(slots.pending),
-    slots' = if (slots.active and slots.registered and not(slots.blocked))
+    slots' = if (slots.active and slots.registered and not(slots.blocked) and not(slots.legacyTurn))
       { ...slots, pending: true, resetPending: true,
         queue: if (slots.holders.contains(0)) slots.queue else slots.queue.append(0) }
       else slots,
@@ -103,7 +104,7 @@ module worker_admission {
     slots' = { ...slots, pending: true, queue: if (slots.holders.contains(0)) slots.queue else slots.queue.append(0) },
   }
   action userInput = all {
-    slots.active, not(slots.failed), slots.blocked or slots.abandoned, not(slots.pending),
+    slots.active, not(slots.failed), slots.blocked or slots.abandoned or slots.limited, not(slots.pending),
     slots' = { ...slots, pending: true, userPending: true,
       queue: if (slots.holders.contains(0)) slots.queue else slots.queue.append(0) },
   }
@@ -199,7 +200,7 @@ module worker_admission {
     (slots.active and slots.receipt and slots.foreground) implies slots.holders.contains(0),
     slots.reporting implies slots.holders.contains(0),
     (slots.active and slots.foreground) implies (slots.holders.contains(0) and not(slots.limited)),
-    slots.resetPending implies (slots.active and slots.limited and slots.pending and not(slots.userPending)),
+    slots.resetPending implies (slots.active and slots.limited and slots.pending and not(slots.userPending) and not(slots.legacyTurn)),
     (slots.resumedFromLimit and slots.active and slots.foreground) implies slots.holders.contains(0),
     slots.failed implies (not(slots.registered) and not(slots.foreground) and not(slots.holders.contains(0))),
   }
@@ -225,6 +226,13 @@ module worker_admission_test {
     .expect(not(slots.pending) and slots.queue == [] and not(slots.resumedFromLimit) and safety)
   run lateQuotaAfterStopCannotResumeTest = init.then(stop).then(lateQuota).then(resetDue)
     .expect(slots.limited and not(slots.active) and not(slots.pending) and not(slots.resumedFromLimit) and safety)
+  run legacyTurnCanOnlyContinueManuallyTest = legacyInit.then(limit).then(resetDue)
+    .expect(not(slots.pending) and slots.limited and safety)
+    .then(userInput).then(takeInputGate).then(applyUser).then(limit).then(resetDue)
+    .expect(not(slots.pending) and slots.limited and slots.userTurns == 1 and safety)
+  run stoppedLegacyTurnStaysLimitedTest = legacyInit.then(limit)
+    .then(userInput).then(takeInputGate).then(applyUser).then(stop).then(lateQuota).then(resetDue)
+    .expect(not(slots.pending) and slots.limited and slots.userTurns == 1 and safety)
   run failedAssignmentEndsRestoresSessionTest = init.then(startupFailed).then(refuseFailedInput)
     .then(assignmentEnded).then(grant).then(ordinaryUserInput)
     .expect(not(slots.active) and not(slots.failed) and slots.foreground and slots.userTurns == 1 and slots.holders == Set(1) and safety)

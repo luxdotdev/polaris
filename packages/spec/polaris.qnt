@@ -261,8 +261,11 @@ module polaris {
 
   // ── The decider (engine/session.ts: commands and Harness events) ─────────
 
+  pure def acceptsNativeTurn(v: SessionView): bool =
+    (v.state == "idle" or v.state == "limited") and v.turn != "working"
+
   /**
-   * `takesTurn`: no Turn in flight, Idle, Dormant or Failed,
+   * `takesTurn`: no Turn in flight, Idle, Dormant, Failed or Limited,
    * or Needs You with nothing pending (after a restart).
    */
   pure def acceptsTurn(v: SessionView): bool =
@@ -370,7 +373,7 @@ module polaris {
           [ApprovalWithdrawn({ req: r, by: "daemon" })].concat(backToWork(v, r))
         else []
       | HTurnStarted =>
-        if (v.state == "idle" and v.turn != "working" and turn == v.turns + 1)
+        if (acceptsNativeTurn(v) and turn == v.turns + 1)
           [TurnStarted(false), StateChanged("working")]
         else []
       | HUserTurnStarted =>
@@ -636,7 +639,7 @@ module polaris {
       }
       | HWithdraw(r) => v.pending.contains(r)
       | HExpire(r) => v.pending.contains(r)
-      | HTurnStarted => v.state == "idle"
+      | HTurnStarted => acceptsNativeTurn(v)
       | HUserTurnStarted => acceptsTurn(v)
       | HItem => v.turn == "working"
       | HInputRefused => v.turns > 0
@@ -1019,12 +1022,12 @@ module polaris {
 
   /**
    * Only a command continues an interrupted Turn (a Client's, or Resume at reset's Continue,
-   * which an active Constellation seat gets by role, or the user opted into); a live Harness can start a fresh Turn while Idle.
+   * which an active Constellation seat gets by role, or the user opted into). A live Harness can start a fresh Turn from Idle or Limited.
    */
   val noAutoContinue: bool =
     log.indices().forall(i => match log[i].kind {
       | TurnStarted(continued) => log[i].cmd != "" or (not(continued)
-          and viewOf(log.slice(0, i), log[i].session).state == "idle")
+          and acceptsNativeTurn(viewOf(log.slice(0, i), log[i].session)))
       | UserTurnStarted => acceptsTurn(viewOf(log.slice(0, i), log[i].session))
       | _ => true
     })

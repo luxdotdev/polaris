@@ -295,7 +295,10 @@ export const constellationServices = Layer.effectDiscard(
 
     if (endpoint.notifications !== null)
       yield* startAttention(yield* EventStore, endpoint.notifications);
-    yield* (yield* ConstellationHarness).install(endpoint.origin, commands);
+    const harness = yield* ConstellationHarness;
+    yield* harness.install(endpoint.origin, commands);
+    const storage = yield* TransferStorage;
+    yield* harness.recordWorkerHistory((id) => storage.hasAssignmentsForSession?.(id) ?? true);
     const store = yield* EventStore;
 
     if (Option.isSome(engine))
