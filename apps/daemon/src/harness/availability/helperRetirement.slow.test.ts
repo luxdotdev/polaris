@@ -26,13 +26,20 @@ afterEach(() => {
 
 const codex = HARNESS_CATALOGUE.find((harness) => harness.kind === "codex")!;
 
-/** p6 leaves the helper from `--version`; p7 from the sign-in status command. */
-const COMMANDS = { p6: "--version", p7: "sign-in status" } as const;
+/**
+ * p6: `--version` leaves the helper and exits; p7: `--version` leaves a forked-off helper and
+ * exits 1 s later (80e9e605 already caught B's direct child then); status: sign-in status leaves it.
+ */
+const COMMANDS = {
+  p6: { command: "--version", after: "", escapes: HELPER_ESCAPES },
+  p7: { command: "--version", after: "/bin/sleep 1", escapes: ["B3", "B4"] },
+  status: { command: "sign-in status", after: "", escapes: HELPER_ESCAPES },
+} as const;
 
-for (const [name, command] of Object.entries(COMMANDS))
-  for (const escape of HELPER_ESCAPES)
+for (const [name, { command, after, escapes }] of Object.entries(COMMANDS))
+  for (const escape of escapes)
     test.skipIf(process.platform !== "darwin")(
-      `${name} ${escape}: a helper left by the availability probe's ${command} is gone once it returns (${MACOS_ONLY})`,
+      `${name} ${escape}: a helper left by the availability probe's ${command}${after && " (CLI exits 1 s later)"} is gone once it returns (${MACOS_ONLY})`,
       async () => {
         const root = newTempDir("polaris-availability-helper-");
         dirs.push(root);
@@ -41,15 +48,16 @@ for (const [name, command] of Object.entries(COMMANDS))
         mkdirSync(join(home, ".codex"), { recursive: true });
         mkdirSync(bin);
         const pidFile = helperPidFile();
-        const helper = helperScript(escape, pidFile);
+        const helper = `${helperScript(escape, pidFile)}\n${after}`;
+        const fromVersion = command === "--version";
 
         shellFake(
           bin,
           "codex",
           `if [ "$1" = "--version" ]; then
-${name === "p6" ? helper : ":"}
+${fromVersion ? helper : ":"}
 echo 'codex-cli 0.158.0'; exit 0; fi
-${name === "p7" ? helper : ":"}
+${fromVersion ? ":" : helper}
 exit 0`
         );
 
