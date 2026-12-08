@@ -63,16 +63,23 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   );
 
   // Lowercase and skip-worktree entries can hide edits in that file, not in other findings.
+  const indexRows = index.split("\0").filter(Boolean);
+
   const visible = new Set(
-    index
-      .split("\0")
-      .filter((row) => row.startsWith("H "))
-      .map((row) => row.slice(2))
+    indexRows.filter((row) => row.startsWith("H ")).map((row) => row.slice(2))
   );
 
   const changed = new Set(diff.split("\0").filter(codePath));
 
-  return { tracked, visible, changed, untrackedSource: untracked.split("\0").some(sourcePath) };
+  const indexed = new Set(indexRows.map((row) => row.slice(2)));
+
+  return {
+    tracked,
+    visible,
+    changed,
+    indexed,
+    untrackedSource: untracked.split("\0").some(sourcePath),
+  };
 });
 
 type Source = {
@@ -138,11 +145,22 @@ const references = (api: Ast, edits: ReadonlyArray<Edit>, paths: ReadonlySet<str
   return refs;
 };
 
-const targetReach = (api: Ast, path: string, target: Source, names: ReadonlySet<string | null>) =>
+const targetReach = (
+  api: Ast,
+  path: string,
+  target: Source,
+  names: ReadonlySet<string | null>,
+  paths: ReadonlySet<string>
+) =>
   names.has(null) || target.text.length > REACH_FILE_LIMIT
     ? null
-    : (reachedSpans(api, path, target.text, new Set([...names].filter((name) => name !== null))) ??
-      null);
+    : (reachedSpans(
+        api,
+        path,
+        target.text,
+        new Set([...names].filter((name) => name !== null)),
+        paths
+      ) ?? null);
 
 const readReach = (
   api: Ast,
@@ -161,7 +179,9 @@ const readReach = (
     [...refs].flatMap(([path, names]) => {
       const target = targets.get(path);
 
-      return target === undefined ? [] : [[path, targetReach(api, path, target, names)] as const];
+      return target === undefined
+        ? []
+        : [[path, targetReach(api, path, target, names, paths)] as const];
     })
   );
 
@@ -198,7 +218,7 @@ const changedReach = Effect.fnUntraced(function* (
     { concurrency: 4 }
   );
 
-  return yield* Effect.try(() => readReach(api, edits, diff.visible, targets));
+  return yield* Effect.try(() => readReach(api, edits, diff.indexed, targets));
 });
 
 /** Unverified baselines, locations and evidence of changed reach cannot earn the label. */

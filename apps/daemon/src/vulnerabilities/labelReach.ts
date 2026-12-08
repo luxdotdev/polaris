@@ -1,17 +1,13 @@
 import type { SgNode } from "@ast-grep/napi";
 import { posix } from "node:path";
 import { kindOf, exportsOf, hasKeyword, named, rebinds, same } from "../exposure/routes/ast.ts";
-import { stringValue } from "../exposure/routes/source.ts";
+import { SOURCE_EXTENSIONS, isSource, stringValue } from "../exposure/routes/source.ts";
 import type { loadAstGrep } from "../rules/patterns/native.ts";
 import { type Span, overlaps } from "./labelDiff.ts";
 
 type Ast = Awaited<ReturnType<typeof loadAstGrep>>;
 
-const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
-
-const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-
-export const sourcePath = (path: string) => SOURCE.test(path);
+export const sourcePath = isSource;
 
 const syntax = (api: Ast, path: string, text: string): SgNode =>
   api.parse(path.endsWith("x") ? api.Lang.Tsx : api.Lang.TypeScript, text).root();
@@ -24,16 +20,50 @@ const nodeSpan = (node: SgNode): Span => {
   return { start: start.line + 1, end: end.line + (end.column === 0 ? 0 : 1) };
 };
 
-/** Multiple resolvable paths are uncertain only for those targets. */
-const possibleSources = (from: string, specifier: string, paths: ReadonlySet<string>) => {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return [];
+const EMITTED = new Map([
+  [".js", [".ts", ".tsx"]],
+  [".mjs", [".mts"]],
+  [".cjs", [".cts"]],
+]);
+
+type Resolution =
+  | { readonly kind: "resolved"; readonly path: string }
+  | { readonly kind: "uncertain"; readonly candidates: ReadonlyArray<string> }
+  | { readonly kind: "outside" };
+
+const relative = (specifier: string) =>
+  specifier === "." ||
+  specifier === ".." ||
+  specifier.startsWith("./") ||
+  specifier.startsWith("../");
+
+const candidatePaths = (path: string) => {
+  const ext = posix.extname(path);
+
+  if (ext === "")
+    return SOURCE_EXTENSIONS.flatMap((ext) => [`${path}${ext}`, posix.join(path, `index${ext}`)]);
+
+  if (!sourcePath(path)) return [];
+  const stem = path.slice(0, -ext.length);
+
+  return [path, ...(EMITTED.get(ext) ?? []).map((suffix) => `${stem}${suffix}`)];
+};
+
+const resolveImport = (
+  from: string,
+  specifier: string | undefined,
+  paths: ReadonlySet<string>
+): Resolution => {
+  if (specifier === undefined) return { kind: "uncertain", candidates: [] };
+
+  if (!relative(specifier)) return { kind: "outside" };
   const path = posix.join(posix.dirname(from), specifier);
+  const candidates = candidatePaths(path).filter((candidate) => paths.has(candidate));
+  const [only, ...others] = candidates;
 
-  if (paths.has(path)) return sourcePath(path) ? [path] : [];
-
-  return EXTENSIONS.flatMap((ext) => [`${path}${ext}`, `${path}/index${ext}`]).filter((p) =>
-    paths.has(p)
-  );
+  return only !== undefined && others.length === 0
+    ? { kind: "resolved", path: only }
+    : { kind: "uncertain", candidates };
 };
 
 const useSpan = (node: SgNode) => {
@@ -53,27 +83,55 @@ const usedOnEdits = (root: SgNode, edits: ReadonlyArray<Span>) =>
       .map((node) => node.text())
   );
 
-const importedNames = (
-  statement: SgNode,
-  used: ReadonlySet<string>,
-  edits: ReadonlyArray<Span>
-) => {
-  const source = statement.field("source");
-  const sourceTouched = source !== null && edits.some((edit) => overlaps(edit, nodeSpan(source)));
+type Binding = { readonly imported: string | null; readonly node: SgNode; readonly local: string };
 
-  return statement.findAll({ rule: { kind: "import_specifier" } }).flatMap((specifier) => {
-    if (hasKeyword(specifier, "type")) return [];
-    const imported = specifier.field("name")?.text();
-    const local = specifier.field("alias")?.text() ?? imported;
-    const touched = sourceTouched || edits.some((edit) => overlaps(edit, nodeSpan(specifier)));
+const namedBinding = (node: SgNode): ReadonlyArray<Binding> => {
+  if (hasKeyword(node, "type")) return [];
+  const imported = node.field("name")?.text();
 
-    return imported !== undefined && local !== undefined && (used.has(local) || touched)
-      ? [{ imported, local }]
-      : [];
-  });
+  return imported === undefined
+    ? []
+    : [{ imported, node, local: node.field("alias")?.text() ?? imported }];
 };
 
+const bindingsOf = (node: SgNode): ReadonlyArray<Binding> => {
+  if (kindOf(node) === "named_imports") return named(node).flatMap(namedBinding);
+  const local = kindOf(node) === "identifier" ? node : named(node)[0];
+
+  return local === undefined ? [] : [{ imported: null, node, local: local.text() }];
+};
+
+const valueImports = (root: SgNode) =>
+  named(root).flatMap((statement) => {
+    if (kindOf(statement) !== "import_statement" || hasKeyword(statement, "type")) return [];
+    const clause = named(statement).find((node) => kindOf(node) === "import_clause");
+    const bindings = clause === undefined ? [] : named(clause).flatMap(bindingsOf);
+
+    const hasValueImport =
+      clause === undefined ||
+      bindings.length > 0 ||
+      named(clause).some((node) => kindOf(node) === "named_imports" && named(node).length === 0);
+
+    return hasValueImport ? [{ statement, source: statement.field("source"), bindings }] : [];
+  });
+
 type Reference = { readonly path: string; readonly name: string | null };
+
+const overlapsNode = (edits: ReadonlyArray<Span>, node: SgNode) =>
+  edits.some((edit) => overlaps(edit, nodeSpan(node)));
+
+const changedReferences = (
+  resolved: string,
+  root: SgNode,
+  bindings: ReadonlyArray<Binding>,
+  sideEffectChanged: boolean
+): ReadonlyArray<Reference> =>
+  sideEffectChanged
+    ? [{ path: resolved, name: null }]
+    : bindings.map(({ imported, local }) => ({
+        path: resolved,
+        name: rebinds(root, local) ? null : imported,
+      }));
 
 export const changedImports = (
   api: Ast,
@@ -86,22 +144,36 @@ export const changedImports = (
 
   if (hasSyntaxError(root)) return undefined;
   const used = usedOnEdits(root, edits);
+  const refs: Array<Reference> = [];
 
-  return named(root).flatMap((statement) => {
-    if (kindOf(statement) !== "import_statement" || hasKeyword(statement, "type")) return [];
-    const specifier = stringValue(statement.field("source"));
-    const targets = specifier === undefined ? [] : possibleSources(path, specifier, paths);
+  for (const { statement, source, bindings } of valueImports(root)) {
+    const resolution = resolveImport(path, stringValue(source), paths);
 
-    if (targets.length === 0) return [];
-    const imports = importedNames(statement, used, edits);
+    if (resolution.kind === "outside") continue;
+    const sourceTouched = source !== null && overlapsNode(edits, source);
 
-    return targets.flatMap((path) =>
-      imports.map(({ imported, local }) => ({
-        path,
-        name: targets.length === 1 && !rebinds(root, local) ? imported : null,
-      }))
+    const touched = bindings.filter(
+      ({ local, node }) => sourceTouched || used.has(local) || overlapsNode(edits, node)
     );
-  });
+
+    const sideEffectChanged = bindings.length === 0 && overlapsNode(edits, statement);
+
+    if (resolution.kind === "resolved") {
+      refs.push(...changedReferences(resolution.path, root, touched, sideEffectChanged));
+      continue;
+    }
+
+    refs.push({ path, name: null });
+
+    if (touched.length === 0 && !sideEffectChanged) continue;
+
+    // Without a candidate, the affected JS/TS targets cannot be bounded.
+    if (resolution.candidates.length === 0) return undefined;
+
+    for (const candidate of resolution.candidates) refs.push({ path: candidate, name: null });
+  }
+
+  return refs;
 };
 
 const definitions = (node: SgNode) =>
@@ -136,11 +208,19 @@ export const reachedSpans = (
   api: Ast,
   path: string,
   text: string,
-  reached: ReadonlySet<string>
+  reached: ReadonlySet<string>,
+  paths: ReadonlySet<string>
 ) => {
   const root = syntax(api, path, text);
 
   if (hasSyntaxError(root)) return undefined;
+
+  if (
+    valueImports(root).some(
+      ({ source }) => resolveImport(path, stringValue(source), paths).kind === "uncertain"
+    )
+  )
+    return undefined;
 
   const locals = new Map(
     named(root).flatMap((node) => declaredNames(node.field("declaration") ?? node))

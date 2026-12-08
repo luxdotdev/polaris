@@ -40,9 +40,13 @@ file, with a valid range inside the current file when lines are given. A file wi
 must be unchanged; with a range, edits elsewhere in the file do not disqualify it. An index flag
 that can hide an edit, or an unreadable source, disqualifies the affected location, not unrelated
 ones. A changed direct reference through a relative JS/TS named import also counts for the cited
-export it reaches, including a local export list alias. An unresolved export withholds attribution
-only for the affected module. An unreadable caller or scan that runs out of budget cannot establish
-reach coverage for JS/TS locations; otherwise independently verified locations can still be labelled.
+export it reaches, including a local export list alias. Static relative value imports have three
+outcomes: one tracked JS/TS target, uncertain, or out of scope. Resolution includes the emitted
+`.js`, `.mjs`, and `.cjs` names for TypeScript sources. An uncertain import withholds attribution
+in the changed or reached module. If the edit touches the import or a use, it also withholds
+attribution for every possible target; when no target can be bounded, JS/TS reach is unverified.
+An unresolved export withholds attribution only for its module. Unreadable callers and exhausted
+scan budgets also leave JS/TS reach unverified; independently verified locations can still be labelled.
 The bounded check does not infer dynamic dispatch, package aliases, or arbitrary transitive reach;
 Sweeps can cite those changed entry points directly. Route locations
 without verifiable code withhold the label. A later Sweep or import finding the record without

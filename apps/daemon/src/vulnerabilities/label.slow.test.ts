@@ -331,6 +331,124 @@ test(
   HEAVY_GIT_MS
 );
 
+const expectReachCount = async (
+  root: string,
+  outside: string,
+  base: string,
+  head: string,
+  inherited: string,
+  affected: string
+) => {
+  const { events, firstDispatch } = loopedReview(2, { head });
+
+  await run(
+    Effect.gen(function* () {
+      yield* registered(root, outside, root);
+      yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
+      yield* start(TWO);
+      yield* found(TWO, inherited, 1);
+      const result = yield* found(TWO, affected, 1);
+
+      expect({
+        inheritedLabel: result.vulnerabilities.get(v(1))?.preExisting === true,
+        affectedLabel: result.vulnerabilities.get(v(2))?.preExisting === true,
+        count: (yield* count)?.count,
+      }).toEqual({ inheritedLabel: true, affectedLabel: false, count: 1 });
+    })
+  );
+};
+
+test.each([
+  ["js", "ts"],
+  ["js", "tsx"],
+  ["mjs", "mts"],
+  ["cjs", "cts"],
+])(
+  "V-76: emitted extension .%s reaches the tracked .%s export",
+  (emitted, source) =>
+    repo(async (root, outside) => {
+      const target = `provider.${source}`;
+
+      write(root, target, "export const read = () => 42;\n");
+      const base = await commitAll(root, "Add an existing value provider");
+      write(
+        root,
+        "consumer.ts",
+        `import { read } from './provider.${emitted}';\nexport const result = read();\n`
+      );
+      const head = await commitAll(root, "Read the value through its emitted extension");
+
+      await expectReachCount(root, outside, base, head, "values.ts", target);
+    }),
+  HEAVY_GIT_MS
+);
+
+test.each(["./not-found", "./provider.custom"])(
+  "V-76: an unresolvable relative import %s cannot prove unchanged reach",
+  (specifier) =>
+    repo(async (root, outside, base) => {
+      write(
+        root,
+        "consumer.ts",
+        `import { read } from '${specifier}';\nexport const result = read();\n`
+      );
+      const head = await commitAll(root, "Use an unresolved local value provider");
+
+      await expectReachCount(root, outside, base, head, "README.md", "values.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: an uncertain import in a reached module does not affect an unrelated module",
+  () =>
+    repo(async (root, outside) => {
+      write(
+        root,
+        "provider.ts",
+        "import { read } from './not-found';\nexport const total = () => read();\n"
+      );
+      const base = await commitAll(root, "Set up the value provider");
+      write(
+        root,
+        "consumer.ts",
+        "import { total } from './provider';\nexport const result = total();\n"
+      );
+      const head = await commitAll(root, "Call the provider");
+
+      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: competing relative targets withhold attribution only for the affected modules",
+  () =>
+    repo(async (root) => {
+      const provider = "export const read = () => 42;\nexport const separate = () => 0;\n";
+
+      write(root, "provider.js", provider);
+      write(root, "provider.ts", provider);
+      const base = await commitAll(root, "Set up two matching providers");
+      write(
+        root,
+        "consumer.ts",
+        "import { read } from './provider.js';\nexport const result = read();\n"
+      );
+
+      const citations = [
+        location("provider.js", 2),
+        location("provider.ts", 2),
+        location("values.ts", 1),
+      ];
+
+      const classify = await Effect.runPromise(unchangedCode(root, base, citations));
+
+      expect(citations.map((citation) => classify?.([citation]))).toEqual([false, false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
 test(
   "V-76: reaching an export list alias counts that declaration, not the adjacent export",
   () =>
