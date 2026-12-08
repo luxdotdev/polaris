@@ -37,7 +37,7 @@ describe("the consent page", () => {
     expect(page).not.toContain("loses it when");
   });
 
-  test("without offline access, says the agent asks again when its token expires and offers no renewal", () => {
+  test("without offline access, says the agent has to connect again when its token expires and offers no renewal", () => {
     const page = consentBody({ ...view, renews: false });
 
     expect(page).toContain(
