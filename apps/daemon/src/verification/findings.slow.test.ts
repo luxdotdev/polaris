@@ -345,8 +345,12 @@ test("an accepted Interrupted Turn is not continued", async () => {
 
 // Finding 7 (open, ENG-1266): trace replay rejects late HItem after a confirmed Stop (QNT513).
 // See packages/spec/README.md ("Findings", item 7).
-test.todo("trace replay handles late Harness items after a confirmed Stop (ENG-1266)");
+test.todo("trace replay handles late Harness items after a confirmed Stop (ENG-1266)", () => {
+  throw new Error("Late Harness item replay test is not implemented (ENG-1266)");
+});
 
 // Finding 8 (open, ENG-1320): Constellation trace replay rejects AttemptSettled without batch.context.
 // See packages/spec/README.md ("Findings", item 8).
-test.todo("Constellation trace capture retains batch.context for AttemptSettled replay (ENG-1320)");
+test.todo("Constellation trace capture retains batch.context for AttemptSettled replay (ENG-1320)", () => {
+  throw new Error("Constellation trace-context replay test is not implemented (ENG-1320)");
+});
