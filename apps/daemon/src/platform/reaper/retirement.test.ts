@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { retireContainedJob } from "../windowsNative.ts";
 import { collectUntilRetired } from "./command.ts";
-import { linuxRetirement } from "./linuxRetirement.ts";
+import { posixSupervisorRetirement } from "./posixSupervisorRetirement.ts";
 import { STOP_PROCESS } from "./messages.ts";
 import { signalPinned } from "./pidfd.ts";
 
@@ -10,7 +10,7 @@ test("an unresponsive Linux supervisor does not keep the CLI waiting for retirem
   const watchdog = setTimeout(() => exit.resolve(1), 250);
   const messages: Array<unknown> = [];
 
-  const retire = linuxRetirement(
+  const retire = posixSupervisorRetirement(
     {
       exitCode: null,
       signalCode: null,

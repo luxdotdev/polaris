@@ -34,15 +34,24 @@ if (process.platform === "darwin") {
         helperDead: true,
       });
     } finally {
-      if (processStatus(helperPid)?.group === owned.child.pid || owned.child.exitCode === null) {
-        try {
-          process.kill(-owned.child.pid, "SIGKILL");
-        } catch {
-          // The test group already exited.
-        }
-      }
-
+      await owned.retire();
       await stdout.return(undefined);
     }
+  });
+
+  test("retirement during macOS supervisor startup does not run the CLI", async () => {
+    const owned = spawnOwnedProcess(["/bin/echo", "started"], {
+      env: {},
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+
+    const [retired, stdout] = await Promise.all([
+      owned.retire(),
+      new Response(owned.child.stdout).text(),
+    ]);
+
+    expect({ retired, stdout }).toEqual({ retired: true, stdout: "" });
   });
 }

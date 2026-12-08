@@ -1,14 +1,10 @@
 import { childEnv, repositoryEnv } from "../../service/childEnv.ts";
 import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { isEmbeddedPath } from "../detect.ts";
 import { executableOf } from "../executable.ts";
 import { containProcessUntilEmpty } from "../windowsNative.ts";
-import { trackDarwinProcess } from "./darwin.ts";
-import { newOwner, OWNER_ENV } from "./darwinOwnership.ts";
-import { linuxRetirement } from "./linuxRetirement.ts";
-import { startMessage } from "./messages.ts";
-import type { OwnedProcessTree } from "./tree.ts";
+import { posixSupervisorRetirement } from "./posixSupervisorRetirement.ts";
+import { DARWIN_BOOTSTRAP, DARWIN_OWNER_READY, supervisorArgs } from "./launchArgs.ts";
+import { startMessage, STOP_PROCESS } from "./messages.ts";
 
 type Stdio = "pipe" | "ignore";
 
@@ -18,16 +14,11 @@ interface OwnedOptions<In extends Stdio, Err extends Stdio> {
   readonly stdin: In;
   readonly stdout: "pipe";
   readonly stderr: Err;
-  /** Dedicated Harnesses must not claim tool cleanup if macOS lost fork evidence. */
-  readonly confirmToolForks?: boolean;
 }
 
 interface OwnedProcess<In extends Stdio, Err extends Stdio> {
   readonly child: Bun.Subprocess<In, "pipe", Err>;
   readonly retire: () => Promise<boolean | void>;
-  readonly tree?: OwnedProcessTree;
-  readonly capture?: () => void;
-  readonly watchActivity?: () => () => void;
 }
 
 type GatedChild = Pick<Bun.Subprocess, "pid" | "exited" | "send" | "kill">;
@@ -53,34 +44,49 @@ export const startWindowsProcess = (
   }
 };
 
-const supervisorArgs = () =>
-  isEmbeddedPath(import.meta.path)
-    ? ["process-supervisor"]
-    : [
-        "--no-env-file",
-        fileURLToPath(new URL("../../main.ts", import.meta.url)),
-        "process-supervisor",
-      ];
-
 const spawnSupervised = <In extends Stdio, Err extends Stdio>(
   argv: ReadonlyArray<string>,
   options: OwnedOptions<In, Err>
 ): OwnedProcess<In, Err> => {
+  const darwin = process.platform === "darwin";
+  const message = startMessage(childEnv(options.env));
+  const args = [options.cwd ?? process.cwd(), ...argv];
+  let stopping = false;
+
   const child = Bun.spawn(
-    [process.execPath, ...supervisorArgs(), options.cwd ?? process.cwd(), ...argv],
+    [process.execPath, ...supervisorArgs(), ...(darwin ? [DARWIN_BOOTSTRAP] : []), ...args],
     {
       ...options,
       cwd: dirname(process.execPath),
       env: repositoryEnv(process.env, { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
-      detached: process.platform === "linux",
+      detached: process.platform !== "win32",
       serialization: "json",
-      ipc() {},
+      ipc(update, supervisor) {
+        if (darwin && update === DARWIN_OWNER_READY) {
+          try {
+            supervisor.send(stopping ? STOP_PROCESS : message);
+          } catch {
+            supervisor.kill("SIGTERM");
+          }
+        }
+      },
     }
   );
 
-  const message = startMessage(childEnv(options.env));
-
   if (process.platform === "win32") return { child, retire: startWindowsProcess(child, message) };
+
+  if (darwin) {
+    const retire = posixSupervisorRetirement(child);
+
+    return {
+      child,
+      retire: () => {
+        stopping = true;
+
+        return retire();
+      },
+    };
+  }
 
   try {
     child.send(message);
@@ -89,7 +95,7 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
     throw error;
   }
 
-  return { child, retire: linuxRetirement(child) };
+  return { child, retire: posixSupervisorRetirement(child) };
 };
 
 /** Owns one CLI invocation; retirement must also be awaited after a successful exit. */
@@ -98,21 +104,8 @@ export const spawnOwnedProcess = <In extends Stdio, Err extends Stdio>(
   options: OwnedOptions<In, Err>,
   lookupEnv = options.env
 ): OwnedProcess<In, Err> => {
-  if (process.platform === "linux" || process.platform === "win32")
+  if (process.platform === "linux" || process.platform === "win32" || process.platform === "darwin")
     return spawnSupervised([executableOf(program ?? "", lookupEnv), ...args], options);
 
-  if (process.platform !== "darwin")
-    throw new Error("Process supervision is unavailable on this Host");
-  const owner = newOwner();
-
-  const child = Bun.spawn([executableOf(program ?? "", lookupEnv), ...args], {
-    ...options,
-    detached: true,
-    env: { ...childEnv(options.env), [OWNER_ENV]: owner },
-  });
-
-  const tracking = trackDarwinProcess(child, owner, options.confirmToolForks);
-  void child.exited.then(tracking.retire);
-
-  return { child, ...tracking };
+  throw new Error("Process supervision is unavailable on this Host");
 };

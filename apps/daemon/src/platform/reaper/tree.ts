@@ -51,9 +51,7 @@ export class OwnedProcessTree {
     if (table.signalGroup !== undefined) this.groups.set(pid, this.started);
   }
 
-  remember(owned: ReadonlyArray<readonly [number, string]>, watch?: (pid: number) => void): number {
-    let recovered = 0;
-
+  remember(owned: ReadonlyArray<readonly [number, string]>): void {
     for (const [pid, started] of owned) {
       if (pid === this.pid || this.descendants.get(pid) === started) continue;
       const status = this.table.status(pid);
@@ -61,12 +59,7 @@ export class OwnedProcessTree {
       if (status?.started !== started || status.dead) continue;
       this.descendants.set(pid, started);
       this.rememberGroup(pid, started, status.group);
-      watch?.(pid);
-
-      if (status.parentPid === 1) recovered++;
     }
-
-    return recovered;
   }
 
   private rememberGroup(pid: number, started: string, group: number): void {
@@ -90,7 +83,7 @@ export class OwnedProcessTree {
       if (pgid !== this.pid) this.signalGroup(pgid, started, 0);
   }
 
-  capture(watch?: (pid: number, parent: number) => void): void {
+  capture(): void {
     const parents = [this.pid, ...this.descendants.keys()];
     const visited = new Set<number>();
 
@@ -108,15 +101,11 @@ export class OwnedProcessTree {
 
       this.rememberGroup(parent, started, status.group);
 
-      this.captureChildren(parent, parents, watch);
+      this.captureChildren(parent, parents);
     }
   }
 
-  private captureChildren(
-    parent: number,
-    parents: Array<number>,
-    watch?: (pid: number, parent: number) => void
-  ): void {
+  private captureChildren(parent: number, parents: Array<number>): void {
     for (const pid of this.table.children(parent)) {
       const status = this.table.status(pid);
 
@@ -124,10 +113,7 @@ export class OwnedProcessTree {
 
       if (!status.dead) this.rememberGroup(pid, status.started, status.group);
 
-      if (this.descendants.get(pid) !== status.started) {
-        this.descendants.set(pid, status.started);
-        watch?.(pid, parent);
-      }
+      this.descendants.set(pid, status.started);
 
       parents.push(pid);
     }
@@ -208,20 +194,29 @@ export const stopPosixTree = async (
   killGraceMs = 1_500
 ): Promise<boolean> => {
   const stopped = () => !running(child) && !tree.hasRemainingGroup() && !tree.hasLiveDescendants();
+
+  const confirmed = () => {
+    if (!stopped()) return false;
+    capture();
+
+    return stopped();
+  };
+
   capture();
 
-  if (stopped()) return true;
+  if (confirmed()) return true;
   tree.signal("SIGTERM");
   await waitFor(stopped, performance.now() + TERM_GRACE_MS);
   capture();
 
   const deadline = performance.now() + killGraceMs;
 
-  while (!stopped() && performance.now() < deadline) {
+  while (performance.now() < deadline) {
+    if (confirmed()) return true;
     tree.signal("SIGKILL");
     await waitFor(stopped, Math.min(deadline, performance.now() + TERM_GRACE_MS));
     capture();
   }
 
-  return stopped();
+  return confirmed();
 };

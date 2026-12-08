@@ -23,6 +23,7 @@ const Step = Schema.Union([
     waitForCancel: Schema.Literal(true),
     latePermission: Schema.optional(Permission),
   }),
+  Schema.Struct({ runTrue: Schema.Literal(true) }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -294,7 +295,9 @@ const runStep = async (step: Step): Promise<string | null> => {
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
   else if ("waitForFile" in step) await waitForFile(step.waitForFile);
-  else if ("waitForCancel" in step) {
+  else if ("runTrue" in step) {
+    if ((await Bun.spawn(["/usr/bin/true"]).exited) !== 0) return "cancelled";
+  } else if ("waitForCancel" in step) {
     const stop = await waitForCancel();
 
     if (step.latePermission !== undefined)

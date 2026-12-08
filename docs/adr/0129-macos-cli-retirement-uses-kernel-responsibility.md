@@ -1,0 +1,13 @@
+# macOS CLI retirement uses kernel responsibility
+
+Accepted · ENG-1272
+
+A detached process group handles signals efficiently, but a macOS CLI helper can move to a different group or be reparented. Darwin's fork notices have no child PID and can coalesce. A missing child in a later walk is indistinguishable from a command that already finished. An environment marker is also not reliable: macOS can hide the environment of Apple binaries from same-user callers.
+
+Polaris starts each dedicated ACP process, Harness availability probe and Plan Limit source command below a dedicated macOS supervisor. The supervisor re-execs with the system's responsibility disclaimer spawn attribute, preserving only stdio and its control channel. It verifies that the kernel reports its own unique process ID as its responsibility owner before it allows command startup. The supervisor itself stays alive while the command and its helpers retire: macOS can stop reporting responsibility for a process once its responsibility owner exits. The CLI gets the caller's environment and working directory only after the gate opens.
+
+The normal command is in a separate detached process group, so signalling that group does not kill the supervisor. At teardown the supervisor walks the command tree and looks for same-user processes whose kernel responsibility ID matches its own. It retains their process identities, signals them or their owned groups, and checks again before confirming retirement. This finds reparented Apple binaries without reading their arguments or environment. The checks are bounded and there is no fork watcher or per-Turn polling. A completed short-lived child has no live identity to signal or wait for, and cannot leave behind an unmatched event that blocks an ACP restart.
+
+The extra supervisor costs startup time, not periodic work: a 12-sample source-build `/usr/bin/true` launch-and-retire check on a Mac14,13 measured a median 104.5 ms, up from 12.6 ms on `80e9e605`. This buys ownership for helpers after the CLI exits without polling for the lifetime of the invocation.
+
+This uses private macOS interfaces exported by libSystem. A supervisor that cannot obtain its own distinct identity cannot start the CLI. Kernel responsibility is inherited by ordinary CLI children and is not a sandbox or an authorization boundary. A process launched independently by a system service need not share the CLI's identity. An externally killed supervisor loses the anchor, and identity checks before POSIX signals cannot eliminate every PID race. The Linux subreaper and Windows Job Object paths are unchanged.

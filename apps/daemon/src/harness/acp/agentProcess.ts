@@ -1,6 +1,5 @@
 import { executableOf } from "../../platform/executable.ts";
 import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
-import type { OwnedProcessTree } from "../../platform/reaper/tree.ts";
 import { harnessEnv } from "../environment.ts";
 
 type AgentChild = Bun.Subprocess<"pipe", "pipe", "pipe">;
@@ -8,9 +7,6 @@ type AgentChild = Bun.Subprocess<"pipe", "pipe", "pipe">;
 interface AgentProcess {
   readonly child: AgentChild;
   readonly retire?: () => Promise<boolean | void>;
-  readonly capture?: () => void;
-  readonly tree?: OwnedProcessTree;
-  readonly watchTurn?: (() => () => void) | undefined;
 }
 
 const stdio = {
@@ -25,15 +21,7 @@ export const spawnAgentProcess = (
 ): AgentProcess => {
   const env = harnessEnv();
 
-  if (dedicated) {
-    const { watchActivity, ...agent } = spawnOwnedProcess(argv, {
-      ...stdio,
-      env,
-      confirmToolForks: true,
-    });
-
-    return { ...agent, watchTurn: watchActivity };
-  }
+  if (dedicated) return spawnOwnedProcess(argv, { ...stdio, env });
 
   const [program, ...args] = argv;
 
