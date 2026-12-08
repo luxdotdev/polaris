@@ -126,8 +126,11 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
   readonly commandId: CommandId | null;
-  /** Runs under the commit lock against the latest read model. */
-  readonly decide: (model: ReadModel) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
+  /** Runs under the commit lock; `staged` events are folded into `model` but not in SQL yet. */
+  readonly decide: (
+    model: ReadModel,
+    staged?: ReadonlyArray<EventEnvelope>
+  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E | ServiceError>;
 }
 
 export class EventStore extends Context.Service<
@@ -547,11 +550,15 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
     const rejected = (
       batch: Batch,
       commandId: CommandId | null,
-      cause: Cause.Cause<Rejection>
+      cause: Cause.Cause<Rejection | ServiceError>
     ): Outcome => {
       const rejection = Cause.findErrorOption(cause);
 
-      if (commandId !== null && Option.isSome(rejection)) {
+      if (
+        commandId !== null &&
+        Option.isSome(rejection) &&
+        !Predicate.isTagged(rejection.value, "ServiceError")
+      ) {
         writeReceipt(batch, commandId, { sequence: null, rejection: rejection.value });
       }
 
@@ -605,7 +612,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex }: CommitTarget) =>
           }
         }
 
-        const decided = yield* Effect.exit(options.decide(batch.next));
+        const decided = yield* Effect.exit(options.decide(batch.next, batch.published));
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)

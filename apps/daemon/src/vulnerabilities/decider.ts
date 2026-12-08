@@ -23,9 +23,10 @@ import {
   type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { hidesVulnerability, type PairedSweeps } from "../constellation/sweeps/index.ts";
+import type { PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
+  listed,
   originField,
   worktreeField,
   resolveVulnerability,
@@ -34,10 +35,13 @@ import {
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
 import { overBudget } from "./listSize.ts";
+import type { PairBook } from "./pairBook.ts";
+import { writeUnavailable } from "./refusals.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding {
   readonly book: VulnerabilityBook;
+  readonly projection?: PairBook | undefined;
   readonly workspaceId: WorkspaceId;
   readonly worktreeId?: WorktreeId | undefined;
   readonly numbers?: { readonly sweep: number; readonly vulnerability: number };
@@ -131,11 +135,20 @@ const unknown = (id: VulnerabilityId) =>
  * the caller's sibling pairs found is not there for it either.
  */
 const existing = (d: Deciding, id: VulnerabilityId) => {
-  const found = resolveVulnerability(d.book, id);
+  const book = d.projection?.book ?? d.book;
+  const found = resolveVulnerability(book, id);
 
-  return found === undefined || hidesVulnerability(d.paired.visibility, d.book, found)
-    ? unknown(id)
-    : Effect.succeed(found);
+  return found === undefined ? unknown(id) : Effect.succeed(found);
+};
+
+const writeConflict = () => Effect.fail(writeUnavailable());
+
+const current = (d: Deciding, v: Vulnerability) => {
+  const stored = d.book.vulnerabilities.get(v.id);
+
+  return stored === undefined || stored.mergedInto !== null
+    ? writeConflict()
+    : Effect.succeed(stored);
 };
 
 /** The running review Tasks whose paired Sweeps found `v`. */
@@ -256,6 +269,9 @@ const noLongerFound = (d: Deciding, sweep: Sweep, ids: ReadonlyArray<Vulnerabili
     return [...targets.values()];
   });
 
+const confirms = (v: Vulnerability | undefined, sweep: Sweep) =>
+  v?.status === "open" && checkFix(v, sweep) === "verified";
+
 const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "finish a Sweep");
@@ -271,34 +287,50 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
       }),
       // Fixed only here: a later Sweep, independent of every standing fix (`checkFix`).
       ...missing
-        .filter((v) => v.status === "open" && checkFix(v, sweep) === "verified")
+        .filter((v) => confirms(v, sweep) && confirms(d.book.vulnerabilities.get(v.id), sweep))
         .map((v) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id })),
     ];
   });
 
 // ── Records ─────────────────────────────────────────────────────────────────
 
+const matchDraft = (d: Deciding, fingerprints: ReadonlyArray<string>) => {
+  const projection = d.projection;
+
+  if (projection === undefined) return byFingerprint(d.book, fingerprints);
+
+  return (
+    byFingerprint(projection.book, fingerprints) ??
+    listed(d.book).find(
+      (v) => projection.firstFingerprints.get(v.id)?.some((f) => fingerprints.includes(f)) === true
+    )
+  );
+};
+
 const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "record a Vulnerability");
     const sweep = yield* sweepOf(d, agent);
 
-    const target = known === null ? byFingerprint(d.book, fingerprints) : yield* existing(d, known);
+    const target = known === null ? matchDraft(d, fingerprints) : yield* existing(d, known);
 
-    if (target !== undefined)
+    if (target !== undefined) {
+      const stored = yield* current(d, target);
+
       return [
         events.VulnerabilityFound.make({
           workspaceId: d.workspaceId,
-          vulnerabilityId: target.id,
+          vulnerabilityId: stored.id,
           sweepId: sweep.id,
-          // Fixed reopens only here, and only for a Sweep started after the one that fixed it.
-          reopens: reopensFixed(target, sweep.id),
+          // The log reopens the authoritative record; the caller's replay has its own standing.
+          reopens: reopensFixed(stored, sweep.id),
           severity: draft.severity,
           locations: draft.locations,
           evidence: draft.evidence,
           fingerprints,
         }),
       ];
+    }
 
     const vulnerability = new Vulnerability({
       id: VulnerabilityId.make(`V-${d.numbers?.vulnerability ?? d.book.vulnerabilities.size + 1}`),
@@ -343,6 +375,16 @@ const stillSweeping = (d: Deciding, v: Vulnerability, rule: string) => {
 const addsSomething = (c: Of<"Update">) =>
   c.evidence !== null || c.suggestedFix !== null || c.fix !== null || c.links.length > 0;
 
+const admitsUpdate = (d: Deciding, target: Vulnerability, command: Of<"Update">) =>
+  Effect.gen(function* () {
+    if (anotherPairsAlone(d, target))
+      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
+
+    if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
+
+    if (command.proposeDismissal !== null) yield* mustBeOpen(target, "proposing a dismissal");
+  });
+
 const update = (d: Deciding, command: Of<"Update">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "update a Vulnerability");
@@ -350,10 +392,15 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
     const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
     const decided: Array<DomainEvent> = [];
 
-    if (anotherPairsAlone(d, target))
-      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
+    yield* admitsUpdate(d, target, command);
+    const stored = yield* current(d, target);
 
-    if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
+    if (stored !== target)
+      yield* Effect.catchTag(
+        admitsUpdate(d, stored, command),
+        "VulnerabilityRefused",
+        writeConflict
+      );
 
     if (addsSomething(command))
       decided.push(
@@ -381,8 +428,7 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
         })
       );
 
-    if (command.proposeDismissal !== null) {
-      yield* mustBeOpen(target, "proposing a dismissal");
+    if (command.proposeDismissal !== null)
       decided.push(
         events.VulnerabilityDismissalProposed.make({
           ...on,
@@ -395,7 +441,6 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
           }),
         })
       );
-    }
 
     return decided.length > 0
       ? decided
@@ -501,18 +546,10 @@ const mergeReopens = (d: Deciding, from: Vulnerability, into: Vulnerability) => 
   return Effect.succeed(into.status !== "open");
 };
 
-const merge = (d: Deciding, command: Of<"Merge">): Decision =>
+const admitsMerge = (d: Deciding, from: Vulnerability, into: Vulnerability, agent: boolean) =>
   Effect.gen(function* () {
-    const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
-    const from = d.book.vulnerabilities.get(command.from);
-    const into = yield* existing(d, command.into);
-
-    if (from === undefined || hidesVulnerability(d.paired.visibility, d.book, from))
-      return yield* unknown(command.from);
-
     // Merged by an agent, two pairs' different finds would read as one both found.
-    const sweeping =
-      sessionId === null ? undefined : [from, into].find((v) => runningReviews(d, v).length > 0);
+    const sweeping = agent ? [from, into].find((v) => runningReviews(d, v).length > 0) : undefined;
 
     if (sweeping !== undefined)
       return yield* stillSweeping(d, sweeping, "only the user merges what its pairs found");
@@ -531,12 +568,38 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
         "Name two different Vulnerabilities."
       );
 
+    return yield* mergeReopens(d, from, into);
+  });
+
+const merge = (d: Deciding, command: Of<"Merge">): Decision =>
+  Effect.gen(function* () {
+    const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
+    const book = d.projection?.book ?? d.book;
+    const from = book.vulnerabilities.get(command.from);
+    const into = yield* existing(d, command.into);
+
+    if (from === undefined) return yield* unknown(command.from);
+
+    const reopens = yield* admitsMerge(d, from, into, sessionId !== null);
+    const storedFrom = yield* current(d, from);
+    const storedInto = yield* current(d, into);
+
+    if (storedFrom !== from || storedInto !== into) {
+      const storedReopens = yield* Effect.catchTag(
+        admitsMerge(d, storedFrom, storedInto, sessionId !== null),
+        "VulnerabilityRefused",
+        writeConflict
+      );
+
+      if (storedReopens !== reopens) return yield* writeConflict();
+    }
+
     return [
       events.VulnerabilitiesMerged.make({
         workspaceId: d.workspaceId,
         from: from.id,
         into: into.id,
-        reopens: yield* mergeReopens(d, from, into),
+        reopens,
         sessionId,
       }),
     ];
@@ -593,7 +656,7 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
 /** `decision`, refused when the list after it would pass what a feed's snapshot carries. */
 const bounded = (d: Deciding, decision: Decision): Decision =>
   Effect.flatMap(decision, (decided) => {
-    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE");
+    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE", d.projection?.book);
 
     return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
   });

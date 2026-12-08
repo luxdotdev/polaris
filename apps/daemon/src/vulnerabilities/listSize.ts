@@ -11,6 +11,7 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
+import { writeUnavailable } from "./refusals.ts";
 
 /** The most a Workspace's list may take, as UTF-8 JSON. */
 export const LIST_BUDGET_BYTES = 8 * 1024 * 1024;
@@ -128,10 +129,7 @@ const after = (book: VulnerabilityBook, events: ReadonlyArray<DomainEvent>, at: 
   );
 
 /** The refusal when `book`'s list passes the budget; `code` says whose command it refuses. */
-export const budgetRefusal = (
-  book: VulnerabilityBook,
-  code: string
-): VulnerabilityRefused | null => {
+const budgetRefusal = (book: VulnerabilityBook, code: string): VulnerabilityRefused | null => {
   const size = measureList(book);
 
   if (size.within) return null;
@@ -143,10 +141,28 @@ export const budgetRefusal = (
   });
 };
 
+/** Enforce the stored budget, reporting details only if the caller's book also exceeds it. */
+export const writeBudget = (
+  book: VulnerabilityBook,
+  code: string,
+  seen: () => VulnerabilityBook
+) => {
+  const refusal = budgetRefusal(book, code);
+
+  return refusal === null ? null : (budgetRefusal(seen(), code) ?? writeUnavailable());
+};
+
 /** The refusal of `events` when the list after them would pass the budget. */
 export const overBudget = (
   book: VulnerabilityBook,
   events: ReadonlyArray<DomainEvent>,
   at: string,
-  code: string
-) => budgetRefusal(after(book, events, at), code);
+  code: string,
+  visible?: VulnerabilityBook
+) => {
+  const stored = after(book, events, at);
+
+  return writeBudget(stored, code, () =>
+    visible === undefined ? stored : after(visible, events, at)
+  );
+};

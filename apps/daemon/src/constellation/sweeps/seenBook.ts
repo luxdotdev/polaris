@@ -43,13 +43,6 @@ const hiddenSweeps = (
 const creditedOnlyBy = (v: Vulnerability, hidden: ReadonlyMap<SweepId, TaskId>) =>
   v.credits.length > 0 && v.credits.every((credit) => hidden.has(credit.sweepId));
 
-/** Only the caller's sibling pairs found this record, so it is unknown to the caller. */
-export const hidesVulnerability = (
-  visibility: PairingVisibility,
-  book: VulnerabilityBook,
-  v: Vulnerability
-): boolean => creditedOnlyBy(v, hiddenSweeps(visibility, book.sweeps));
-
 const HELD_TITLE = "Text held until ";
 
 export const textHeld = (v: Pick<Vulnerability, "title">): boolean =>

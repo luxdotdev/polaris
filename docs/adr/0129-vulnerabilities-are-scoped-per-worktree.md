@@ -51,6 +51,13 @@ from the same store snapshot, skipping hidden inputs before the fold combines th
 published suggestion when a sibling replaces it, and a sibling's proof and locations do not take
 space in another pair's view. The ordinary Client view still uses the folded rows.
 
+Commands use that same paired view under the commit lock, including prior events staged in a
+group commit. An Open-only change refuses using the caller's status first; the authoritative
+write guard still applies but never returns held status details. Fingerprints from held re-finds
+cannot redirect matches. A pair can still independently match an entirely held record's first
+report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
+cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.
+
 For a record published in an earlier Round of the review, confirmation updates the shared Fixed
 status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
 no longer finds the Vulnerability, but it does not replace the original confirmation. History and

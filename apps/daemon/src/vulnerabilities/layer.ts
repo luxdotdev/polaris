@@ -13,7 +13,7 @@ import {
   type WorktreeId,
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Result, Stream } from "effect";
-import { pairedSweeps, pairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
+import { pairedSweeps, pairingVisibility } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -25,6 +25,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
+import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import { checkoutBook, relatedSweeps, sessionWorktree, workerContext } from "./scope.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
@@ -170,11 +171,29 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
-        decide: (model) =>
-          Effect.flatMap(target(model), ({ worktreeId, all, scoped }) =>
-            decide(
+        decide: (model, staged) =>
+          Effect.gen(function* () {
+            const { worktreeId, all, scoped } = yield* target(model);
+            const paired = pairedSweeps(model.constellations, sessionId);
+
+            const projection =
+              paired.visibility.sides.length === 0 ||
+              VulnerabilityCommand.$is("StartSweep")(request.command)
+                ? undefined
+                : yield* pairBook(
+                    store,
+                    paired.visibility,
+                    scoped,
+                    all.sweeps,
+                    workspaceId,
+                    model.sequence,
+                    staged
+                  );
+
+            return yield* decide(
               {
                 book: scoped,
+                projection,
                 workspaceId,
                 worktreeId,
                 numbers: {
@@ -184,11 +203,11 @@ export const VulnerabilitiesLive = Layer.effect(
                 preExisting,
                 caller: request.caller,
                 at,
-                paired: pairedSweeps(model.constellations, sessionId),
+                paired,
               },
               request.command
-            )
-          ),
+            );
+          }),
       });
 
       const current = yield* CommitResult.$match(result, {
@@ -227,18 +246,18 @@ export const VulnerabilitiesLive = Layer.effect(
       const visibility = pairingVisibility(model.constellations, sessionId);
       const shown = scopedBook(model, workspaceId, undefined, sessionId);
 
-      if (visibility.sides.length === 0 || shown.vulnerabilities.size === 0) {
-        // Even an empty record list can have a sibling's Sweep to withhold.
-        return seenBook(visibility, shown, bookIn(model, workspaceId).sweeps, []);
-      }
+      if (visibility.sides.length === 0) return shown;
 
-      const events = yield* store.readVulnerabilityEvents(workspaceId, model.sequence);
-
-      const history = events.flatMap(({ event, occurredAt }) =>
-        isVulnerabilityEvent(event) ? [{ event, occurredAt }] : []
+      const visible = yield* pairBook(
+        store,
+        visibility,
+        shown,
+        bookIn(model, workspaceId).sweeps,
+        workspaceId,
+        model.sequence
       );
 
-      return seenBook(visibility, shown, bookIn(model, workspaceId).sweeps, history);
+      return visible.book;
     });
 
     const watch = (workspaceId: WorkspaceId, worktreeId?: WorktreeId) =>

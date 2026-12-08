@@ -24,6 +24,7 @@ import {
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
+import { projectPairBook } from "./pairBook.ts";
 
 export const WORKSPACE = WorkspaceId.make("workspace-1");
 
@@ -75,6 +76,16 @@ export class Scenario {
     this.tick += 1;
     const at = new Date(Date.UTC(2026, 11, 4, 10, 0, this.tick)).toISOString();
 
+    const paired = pairedSweeps(
+      this.graphs,
+      VulnerabilityCaller.$is("Agent")(caller) ? caller.sessionId : null
+    );
+
+    const projection =
+      paired.visibility.sides.length === 0
+        ? undefined
+        : projectPairBook(paired.visibility, this.book, this.book.sweeps, this.history);
+
     const decided = Effect.runSync(
       Effect.result(
         decide(
@@ -83,10 +94,8 @@ export class Scenario {
             workspaceId: WORKSPACE,
             caller,
             at,
-            paired: pairedSweeps(
-              this.graphs,
-              VulnerabilityCaller.$is("Agent")(caller) ? caller.sessionId : null
-            ),
+            paired,
+            projection,
           },
           command
         )

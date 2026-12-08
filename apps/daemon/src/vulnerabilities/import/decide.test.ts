@@ -9,10 +9,21 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { pairedSweeps } from "../../constellation/sweeps/index.ts";
+import { graphsOf, ONE, sweeping, TWO } from "../../constellation/sweeps/testing.ts";
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../commands.ts";
 import { decide } from "../decider.ts";
-import { CODEX, DAEMON, draft, OPUS, Scenario, USER, v, WORKSPACE } from "../decider.testing.ts";
+import {
+  agent,
+  CODEX,
+  DAEMON,
+  draft,
+  OPUS,
+  Scenario,
+  USER,
+  v,
+  WORKSPACE,
+} from "../decider.testing.ts";
 import { measureList } from "../listSize.ts";
 import { codexFingerprint, IMPORT_LIMITS } from "./report.ts";
 import { codexScan, type Flagged, fixtureJson, importInto, log, sarif } from "./import.testing.ts";
@@ -91,6 +102,29 @@ describe("an import is one finished Sweep", () => {
     expect(s.record(OPUS, draft("SQL injection in the search route"))).toBeNull();
     expect([...s.book.sweeps.values()].map((x) => x.endedAt === null)).toEqual([true, false]);
   });
+});
+
+test("a scanner matches its report without locations and fingerprints from a held re-find", () => {
+  const s = new Scenario();
+  const report = SEMGREP();
+  const [scan] = report.records;
+  const one = agent(ONE, "codex", null);
+  const two = agent(TWO, "claude", null);
+
+  if (scan === undefined) throw new Error("Expected a scan result");
+  s.start(OPUS);
+  s.record(OPUS, draft("Published record"));
+  s.finish(OPUS);
+  s.graphs = graphsOf(sweeping());
+  s.start(one);
+  s.send(
+    one,
+    VulnerabilityCommand.Record({ draft: scan.draft, fingerprints: scan.fingerprints, known: v(1) })
+  );
+  expect(importInto(s, two, { ...report, records: [scan] })).toBeNull();
+
+  expect(s.at(2).title).toBe(scan.draft.title);
+  expect(s.at(1).credits).toHaveLength(2);
 });
 
 describe("re-import is idempotent", () => {

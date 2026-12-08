@@ -14,7 +14,10 @@ import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
+import { unavailableSessions } from "../../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
+import { idempotency } from "../../mcp/tools/idempotency.ts";
+import { vulnerabilityTools } from "../../mcp/tools/vulnerabilities.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { draft as finding, v } from "../../vulnerabilities/decider.testing.ts";
@@ -374,24 +377,123 @@ test.each(["stamped", "legacy"])(
     )
 );
 
+const reopenedByOne = Effect.gen(function* () {
+  yield* openRound(2);
+  yield* finish(TWO, [v(1)]);
+  yield* start(TWO);
+  yield* finish(ONE);
+  yield* start(ONE);
+  const mine = yield* write(ONE, "refind-after-fix", refind);
+
+  expect(mine.vulnerabilities.get(v(1))?.status).toBe("open");
+  expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.status).toBe("fixed");
+});
+
 test("a sibling's re-find does not reopen the record in the other pair's view", () =>
   run(
     Effect.gen(function* () {
-      yield* openRound(2);
-      yield* finish(TWO, [v(1)]);
-      const reread = yield* start(TWO);
-
-      expect(reread.vulnerabilities.get(v(1))?.status).toBe("fixed");
-      // A later Sweep on the same side re-finds the record after the confirmation.
-      yield* finish(ONE);
-      yield* start(ONE);
-      const mine = yield* write(ONE, "refind-after-fix", refind);
-
-      expect(mine.vulnerabilities.get(v(1))?.status).toBe("open");
-      expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.status).toBe("fixed");
+      yield* reopenedByOne;
       const independent = yield* write(TWO, "independent-refind", refind);
 
       expect(independent.vulnerabilities.get(v(1))?.status).toBe("open");
+    })
+  ));
+
+test.each([
+  { kind: "fix", input: { id: "V-1", fix: { note: "Use the revised configuration" } } },
+  {
+    kind: "dismissal proposal",
+    input: {
+      id: "V-1",
+      proposeDismissal: { reason: "false-positive", note: "Checked the configuration" },
+    },
+  },
+])("a $kind on the sibling's visible Fixed record is refused as Fixed", ({ input }) =>
+  run(
+    Effect.gen(function* () {
+      yield* reopenedByOne;
+      const service = yield* Vulnerabilities;
+
+      const tool = vulnerabilityTools(
+        { sessionId: TWO, ids: idempotency() },
+        {
+          ...unavailableSessions,
+          vulnerabilities: sessionVulnerabilityTools(service),
+        }
+      ).find((tool) => tool.name === "vulnerability_record");
+
+      if (tool === undefined) return yield* Effect.die("Missing vulnerability_record");
+      const result = yield* Effect.promise(() => tool.call(input));
+      const message = result.content.map((part) => part.text).join("\n");
+
+      expect(result.isError).toBe(true);
+      expect(message).toContain("E-NOT-OPEN: V-1 is Fixed");
+      expect(message).not.toContain("stays Open");
+      const current = (yield* reading(ONE)).book.vulnerabilities.get(v(1));
+
+      expect(current?.fixes).toHaveLength(1);
+      expect(current?.proposedDismissal).toBeNull();
+    })
+  )
+);
+
+test("a mutation sees a confirmation from the same group commit", () =>
+  run(
+    Effect.gen(function* () {
+      yield* openRound(2);
+
+      const [, refusal] = yield* Effect.all(
+        [finish(TWO, [v(1)]), fix(TWO, v(1)).pipe(Effect.flip)],
+        { concurrency: "unbounded" }
+      );
+
+      expect(refusal).toMatchObject({
+        code: "E-NOT-OPEN",
+        message: "V-1 is Fixed; recording a fix needs an Open Vulnerability",
+      });
+    })
+  ));
+
+test("a Sweep keeps its observation without confirming a sibling's held fix", () =>
+  run(
+    Effect.gen(function* () {
+      const { events, firstDispatch } = loopedReview(2);
+
+      yield* seed(events.slice(0, firstDispatch));
+      yield* start(ONE);
+      yield* record(ONE, "Published record");
+      yield* finish(ONE);
+      yield* commit(events.slice(firstDispatch));
+      yield* start(ONE);
+      yield* fix(ONE, v(1));
+      yield* start(TWO);
+      const book = yield* finish(TWO, [v(1)]);
+
+      expect(book.vulnerabilities.get(v(1))?.status).toBe("open");
+      const sweep = [...book.sweeps.values()].find((sweep) => sweep.sessionId === TWO);
+
+      expect(sweep?.noLongerFound).toEqual([v(1)]);
+      expect(sweep?.fixed).toEqual([]);
+    })
+  ));
+
+test("a re-find's held fingerprint does not match another pair's draft to a shared record", () =>
+  run(
+    Effect.gen(function* () {
+      yield* reopenedByOne;
+
+      const independent = yield* write(
+        TWO,
+        "independent-draft",
+        VulnerabilityCommand.Record({
+          draft: locationDraft,
+          fingerprints: fingerprintsOf(locationDraft, null),
+          known: null,
+        })
+      );
+
+      expect(independent.vulnerabilities.get(v(1))?.status).toBe("fixed");
+      expect(independent.vulnerabilities.get(v(2))?.locations).toEqual(locationDraft.locations);
     })
   ));
 

@@ -79,6 +79,13 @@ module vulnerabilities_model {
       else if (write.field == "suggestion") { ...seen, suggestion: write.value }
       else { ...seen, additions: seen.additions.union(Set((write.field, write.value))) })
 
+  pure def openWrite(visibleOpen: bool, storedOpen: bool): str =
+    if (not(visibleOpen)) "not-open" else if (not(storedOpen)) "unavailable" else "allowed"
+
+  /** Only an original report can be matched without being shown. */
+  pure def matchesDraft(visible: Contents, fingerprint: int, hiddenFirstReport: Set[int]): bool =
+    visible.additions.contains(("fingerprint", fingerprint)) or hiddenFirstReport.contains(fingerprint)
+
   /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
     confirmationVisible or publishedRecord
@@ -469,6 +476,27 @@ module vulnerabilities {
       readContents(writes, 1, 1, 2, "dispatched") == { suggestion: 2, additions: shared },
       readContents(writes, 1, 2, 2, "settled") == { suggestion: 2, additions: shared.union(Set(("proof", 3))) },
       readContents(writes, 1, 2, 3, "betweenRounds") == readContents(writes, 1, 2, 2, "settled"),
+    })
+  }
+
+  run projectedWriteValidationTest = {
+    val refound = not(heldBy(1, 1, 2, 1, 2, 2, "dispatched"))
+    val published = not(heldBy(1, 1, 2, 1, 2, 2, "settled"))
+    init.expect(and {
+      openWrite(refound, true) == "not-open",
+      openWrite(published, true) == "allowed",
+      openWrite(true, false) == "unavailable",
+    })
+  }
+
+  run dedupUsesVisibleFingerprintsAndNotHiddenRefindsTest = {
+    val refind = { review: 1, side: 1, round: 2, field: "fingerprint", value: 5 }
+    val disputed = readContents([refind], 1, 2, 2, "dispatched")
+    val published = readContents([refind], 1, 2, 2, "settled")
+    init.expect(and {
+      not(matchesDraft(disputed, 5, Set(4))),
+      matchesDraft(disputed, 4, Set(4)),
+      matchesDraft(published, 5, Set()),
     })
   }
 

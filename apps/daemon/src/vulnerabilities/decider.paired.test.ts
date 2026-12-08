@@ -88,6 +88,19 @@ describe("a record only a sibling pair found is not there for the other pair", (
     ]);
   });
 
+  test("blind dedup uses the first report, not a subsequent hidden fingerprint", () => {
+    const s = paired();
+    const original = draft("Parser configuration");
+    const addition = draft("Alternate configuration", "medium", "src/settings.ts");
+
+    s.record(FIRST, original);
+    s.record(FIRST, addition, 1);
+    expect(s.record(SECOND, addition)).toBeNull();
+    expect(s.record(SECOND, original)).toBeNull();
+    expect(s.at(2).credits.map((c) => String(c.sweepId))).toEqual(["S-2"]);
+    expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
+  });
+
   test("it is there again once every pair's Claim is accepted", () => {
     const s = paired();
 
@@ -108,6 +121,20 @@ describe("while a paired review runs, its records are the finding pair's and the
     expect(s.at(1).suggestedFix).toBeNull();
     expect(s.send(FIRST, update(1))).toBeNull();
     expect(s.at(1).suggestedFix).toBe("Bind the search term as a parameter.");
+  });
+
+  test("an authoritative Fixed record rejects another fix without disclosing its hidden confirmation", () => {
+    const s = new Scenario();
+
+    s.start(OPUS);
+    s.record(OPUS, draft("Parser configuration"));
+    s.finish(OPUS);
+    s.fix(OPUS, 1);
+    s.graphs = graphsOf(sweeping());
+    s.sweep(FIRST, [1]);
+    expect(s.fix(SECOND, 1)).toBe("E-WRITE-UNAVAILABLE");
+    expect(s.at(1).status).toBe("fixed");
+    expect(s.at(1).fixes).toHaveLength(1);
   });
 
   test("no agent merges two pairs' different finds into one both found; the user does", () => {
