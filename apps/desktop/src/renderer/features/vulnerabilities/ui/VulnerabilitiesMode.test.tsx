@@ -111,3 +111,20 @@ test("a Workspace with nothing recorded offers a sweep and hides the facets", as
   );
   expect(screen.queryByRole("region", { name: "Status" })).toBeNull();
 });
+
+test("a pre-existing record carries its label on its row and in its detail; others don't", async () => {
+  mount(fixtureVulnerabilitiesApi());
+  await waitFor(() => expect(titles()).toHaveLength(7));
+
+  const labelled = screen
+    .getAllByTestId("vulnerability-row")
+    .filter((r) => within(r).queryByTestId("pre-existing-label") !== null)
+    .map((r) => r.querySelector(".text-body")?.textContent);
+
+  expect(labelled).toEqual(["Sign-in has no rate limit", "No Content-Security-Policy header"]);
+
+  await open("Sign-in has no rate limit");
+  const detail = await screen.findByTestId("vulnerability-detail");
+
+  expect(within(detail).getByTestId("pre-existing-label").textContent).toBe("pre-existing");
+});
