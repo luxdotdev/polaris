@@ -58,7 +58,9 @@ Every session gets the Daemon's MCP servers in the `mcpServers` of `session/new`
 | `polaris_simulator` | bridge to the session's Simulator URL | the Host can run Simulators |
 | `polaris_desktop` | bridge to the session's computer use URL | the Host has a desktop: every tool when Ready, `request_computer_use` when Off or NeedsSetup |
 
-That is Cursor CLI and Copilot; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+
+**fx workers.** The driver sends `_meta.fx.profileMcpServers: true` on new, resume and load for an fx session with a Worker attachment. [fx ACP](https://fx.sh/docs/using-fx/acp#mcp-servers) otherwise omits the user's profile servers even when `fx mcp list` shows them signed in. fx reads its own profile and saved sign-ins; Polaris reads neither, adds no credentials or environment variables, and still passes its own stdio entries in `mcpServers`.
 
 **The bridge.** The Daemon's servers are loopback HTTP whose URL path is the session's token. `polaris mcp-bridge <file>` (`cli/mcpBridge.ts`) is a stdio MCP server that posts each JSON-RPC line to the URL in `<file>` and writes the answer back; requests run side by side, `notifications/cancelled` is forwarded and then aborts the request in flight, and a Daemon that is gone or a revoked token answers the request with a JSON-RPC error. It refuses a URL that isn't `http://127.0.0.1`.
 

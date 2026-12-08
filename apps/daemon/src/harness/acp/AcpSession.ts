@@ -34,6 +34,7 @@ import {
   type TurnInput,
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { sessionAttachments } from "../../constellation/skills/preamble.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
@@ -142,35 +143,29 @@ const harnessError = (harness: AcpHarness, message: string, cause?: unknown) =>
 export const newSession = (
   conn: AgentConnection,
   harness: AcpHarness,
-  cwd: string,
-  mcpServers: ReadonlyArray<P.McpServer> = []
+  params: P.ClientParams["session/new"]
 ) => {
   const entry = harnessEntry(harness.kind);
   const name = entry?.name ?? harness.kind;
 
-  return conn
-    .call("session/new", {
-      cwd,
-      mcpServers: [...mcpServers],
-    } satisfies P.ClientParams["session/new"])
-    .pipe(
-      Effect.catchTag("AgentRpcError", (e) =>
-        Effect.fail(
-          e.code === P.ErrorCode.authRequired
-            ? harnessError(
-                harness,
-                `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
-                e
-              )
-            : harnessError(harness, `session/new: ${e.message}`, e)
-        )
-      ),
-      Effect.flatMap((result) =>
-        Effect.mapError(decodeNew(result), (e) =>
-          harnessError(harness, `Unexpected session/new response from ${name}`, e)
-        )
+  return conn.call("session/new", params).pipe(
+    Effect.catchTag("AgentRpcError", (e) =>
+      Effect.fail(
+        e.code === P.ErrorCode.authRequired
+          ? harnessError(
+              harness,
+              `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
+              e
+            )
+          : harnessError(harness, `session/new: ${e.message}`, e)
       )
-    );
+    ),
+    Effect.flatMap((result) =>
+      Effect.mapError(decodeNew(result), (e) =>
+        harnessError(harness, `Unexpected session/new response from ${name}`, e)
+      )
+    )
+  );
 };
 
 export const openSession = (
@@ -340,6 +335,14 @@ export const openSession = (
     const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
     const mcpServers = [...polaris.mcpServers];
 
+    const sessionParams: P.ClientParams["session/new"] = { cwd: options.cwd, mcpServers };
+
+    if (
+      harness.kind === "fx" &&
+      sessionAttachments(options).some((attachment) => attachment.role === "Worker")
+    )
+      sessionParams._meta = { fx: { profileMcpServers: true } };
+
     injected = new Set(mcpServers.map((server) => server.name));
 
     const openOn = (conn: AgentConnection, cursor: string | null, requireResume: boolean) =>
@@ -350,13 +353,13 @@ export const openSession = (
 
         if (cursor === null || (!canResume && !canLoad)) {
           if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
-          const session = yield* newSession(conn, harness, options.cwd, mcpServers);
+          const session = yield* newSession(conn, harness, sessionParams);
           yield* route(conn, session.sessionId, () => false);
 
           return session;
         }
 
-        const params = { sessionId: cursor, cwd: options.cwd, mcpServers };
+        const params = { sessionId: cursor, ...sessionParams };
         let replaying = !canResume;
         yield* route(conn, cursor, () => replaying);
 

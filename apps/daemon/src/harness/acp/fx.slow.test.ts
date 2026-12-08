@@ -124,6 +124,55 @@ test("fx startup reports the credential setup step on a credential storage refus
   }
 });
 
+test.each([
+  { method: "session/resume", agentCapabilities: { sessionCapabilities: { resume: {} } } },
+  { method: "session/load", agentCapabilities: { loadSession: true } },
+])(
+  "a reopened fx worker retains profile MCP servers through $method",
+  async ({ method, agentCapabilities }) => {
+    const fake = fakeBinary({ initialize: { protocolVersion: 1, agentCapabilities } });
+    const sessionId = SessionId.make("fx-reopened-worker");
+
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeAcpDriver({
+              harness: FX,
+              binaryPath: () => fake.binary,
+              bridgeDir: join(fake.dir, "bridge"),
+            });
+
+            yield* driver.open({
+              sessionId,
+              cwd: fake.dir,
+              permissionMode: "auto",
+              model: null,
+              effort: null,
+              resumeCursor: "saved-session",
+              constellation: {
+                sessionId,
+                url: "http://127.0.0.1:9/worker",
+                instructions: "",
+                tools: [],
+                role: "Worker",
+              },
+            });
+          })
+        )
+      );
+
+      expect(fake.received().find((message) => message.method === method)?.params).toMatchObject({
+        sessionId: "saved-session",
+        _meta: { fx: { profileMcpServers: true } },
+        mcpServers: [{ name: "polaris", env: [] }],
+      });
+    } finally {
+      fake.remove();
+    }
+  }
+);
+
 test.skipIf(process.env.POLARIS_E2E_FX !== "1" || binary === null)(
   "signed-in fx lists Models and runs a supervised Turn",
   async () => {
