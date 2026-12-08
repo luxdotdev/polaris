@@ -15,6 +15,7 @@ import {
 } from "@polaris/ui";
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
+import { summaryText } from "../model/gitClauses.ts";
 import { type ItemView, outputTail, type PlanStep } from "../model/items.ts";
 import {
   callFailed,
@@ -31,6 +32,7 @@ import { stepLabel } from "../model/meta.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { isLine, type PatchRow, patchRows } from "./fileEdits/patchRows.ts";
 import { type Hue, Item, LiveMark } from "./items.tsx";
+import { SummaryLine } from "./runSummary.tsx";
 
 /** Lines of a running command's output, and changed lines of a live edit, the raised call shows. */
 const TAIL_LINES = 3;
@@ -301,19 +303,34 @@ const Head = ({
 }) => {
   const canOpen = well.finished.length > 0;
 
+  // The toggle lies under the line, so a PR link in the summary stays its own control.
   return (
-    <button
-      type="button"
-      disabled={!canOpen}
-      aria-expanded={canOpen ? open : undefined}
-      onClick={onToggle}
-      className="h-row enabled:hover:text-text-default text-text-subtle flex shrink-0 cursor-default items-center gap-2.5 px-2.5 text-left"
+    <div
+      className={cn(
+        "h-row text-text-subtle relative flex shrink-0 items-center gap-2.5 px-2.5",
+        canOpen && "hover:text-text-default"
+      )}
       data-testid="well-head"
     >
-      <span className="text-caption min-w-0 flex-1 truncate">{well.summary}</span>
-      {well.plan === null ? null : <Kicker className="shrink-0">{stepKicker(well.plan)}</Kicker>}
-      {canOpen ? <DisclosureChevron open={open} className="text-text-faint" /> : null}
-    </button>
+      <button
+        type="button"
+        disabled={!canOpen}
+        aria-expanded={canOpen ? open : undefined}
+        aria-label={well.summary === null ? undefined : summaryText(well.summary)}
+        onClick={onToggle}
+        className="focus-visible:outline-starlight absolute inset-0 cursor-default focus-visible:outline-2"
+        data-testid="well-toggle"
+      />
+      <SummaryLine summary={well.summary ?? []} className="text-caption flex-1" />
+      {well.plan === null ? null : (
+        <Kicker className="pointer-events-none shrink-0">{stepKicker(well.plan)}</Kicker>
+      )}
+      {canOpen ? (
+        <span className="pointer-events-none flex shrink-0">
+          <DisclosureChevron open={open} className="text-text-faint" />
+        </span>
+      ) : null}
+    </div>
   );
 };
 
