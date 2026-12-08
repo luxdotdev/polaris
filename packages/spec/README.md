@@ -1078,8 +1078,10 @@ Open pre-existing records and Lows. `currentVulnerabilityCount` guards the readi
 book change in the serialized decision, including an earlier write in its own EventStore batch.
 It refuses a stale reading so the runner reads the new book. The spec receives per-finding
 verification as a fact: it does not model Git comparisons, index modes or flags, literal-based
-file reach, or validation of the accepted Claim commit and its ancestry. The Count reading journals
-that commit in `LoopBasis.head`; command checks continue to record the checkout head they ran on.
+file reach, or validation of accepted Claim commits and their ancestry. The Count reading journals
+the original dependency's commit in `LoopBasis.head` and the Loop's internal accepted base/head
+pairs in `LoopBasis.acceptedChanges`; command checks continue to record the checkout head they ran
+on. `vulnerabilities/loopPins.slow.test.ts` checks the real Git and journal behavior across Rounds.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
 `constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,

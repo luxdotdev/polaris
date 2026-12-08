@@ -3,6 +3,7 @@ import { VulnerabilityLocation, type Vulnerability } from "@polaris/protocol";
 import { Effect, Option } from "effect";
 import { read as readCheckoutFile } from "../data/read.ts";
 import { git, gitTextEffect } from "../git/git.ts";
+import type { AcceptedChange } from "./baseline.ts";
 import { editedSource, linesOf } from "./labelDiff.ts";
 import { referencedModules, sourcePath } from "./labelReach.ts";
 import { codePath, indexModes, type Modes, regularMode, treeModes } from "./labelSnapshot.ts";
@@ -68,18 +69,36 @@ const reviewedChanges = Effect.fnUntraced(function* (
   return { head: accepted, paths: changedPaths(changes) } satisfies CommitChanges;
 });
 
-const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string, accepted?: string) {
-  const head = (yield* readGit(cwd, ["rev-parse", "--verify", "HEAD"], 128))?.trim();
-
-  if (head === undefined || !COMMIT.test(head)) return undefined;
+const pinnedSnapshots = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string,
+  head: string,
+  pinned: ReadonlyArray<AcceptedChange>
+) {
   const snapshots: Array<CommitChanges> = [];
 
-  if (accepted !== undefined && accepted !== head) {
-    const review = yield* reviewedChanges(cwd, base, accepted, head);
+  for (const pin of pinned) {
+    if (pin.base === base && pin.head === head) continue;
+    const review = yield* reviewedChanges(cwd, pin.base, pin.head, head);
 
     if (review === undefined) return undefined;
     snapshots.push(review);
   }
+
+  return snapshots;
+});
+
+const checkoutDiff = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string,
+  pinned: ReadonlyArray<AcceptedChange>
+) {
+  const head = (yield* readGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], 128))?.trim();
+
+  if (head === undefined || !COMMIT.test(head)) return undefined;
+  const snapshots = yield* pinnedSnapshots(cwd, base, head, pinned);
+
+  if (snapshots === undefined) return undefined;
 
   const [history, tree, index, committedNames, localNames, workingNames, untracked] =
     yield* Effect.all(
@@ -253,11 +272,11 @@ export const unchangedCode = Effect.fnUntraced(function* (
   cwd: string,
   base: string | undefined,
   locations: Locations,
-  accepted?: string
+  pinned: ReadonlyArray<AcceptedChange> = []
 ) {
   if (base === undefined || !COMMIT.test(base)) return undefined;
 
-  if (accepted !== undefined && !COMMIT.test(accepted)) return undefined;
+  if (pinned.some(({ base, head }) => !COMMIT.test(base) || !COMMIT.test(head))) return undefined;
 
   const paths = new Set(
     locations
@@ -267,7 +286,7 @@ export const unchangedCode = Effect.fnUntraced(function* (
   );
 
   if (paths.size === 0) return undefined;
-  const diff = yield* checkoutDiff(cwd, base, accepted);
+  const diff = yield* checkoutDiff(cwd, base, pinned);
 
   if (diff === undefined) return undefined;
 

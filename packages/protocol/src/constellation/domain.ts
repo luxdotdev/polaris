@@ -197,6 +197,10 @@ export const LoopBasis = Schema.Struct({
   attempts: Schema.Array(AttemptId),
   /** A Command's checkout head or a Count's accepted review commit; null when neither applies. */
   head: Schema.NullOr(Schema.String),
+  /** A Count's additional accepted changes from Tasks inside the Loop, including earlier Rounds. */
+  acceptedChanges: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ base: Schema.String, head: Schema.String }))
+  ),
 });
 
 export type LoopBasis = typeof LoopBasis.Type;
