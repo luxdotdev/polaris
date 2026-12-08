@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { processChildren, processStatus } from "../processTable.ts";
 
 type GroupResult = "absent" | "sent" | "unconfirmed";

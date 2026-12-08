@@ -1,4 +1,4 @@
-import { Option } from "effect";
+import * as Option from "effect/Option";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../executable.ts";
 import { DARWIN_OWNER_READY } from "./launchArgs.ts";

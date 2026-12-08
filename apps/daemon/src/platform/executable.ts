@@ -4,7 +4,7 @@
  */
 import { statSync } from "node:fs";
 import { isAbsolute, resolve, win32 } from "node:path";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 type Env = Readonly<Record<string, string | undefined>>;
 

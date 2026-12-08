@@ -1,5 +1,5 @@
 import { dlopen } from "bun:ffi";
-import { libcPath } from "../index.ts";
+import { libcPathOf } from "../detect.ts";
 import { processStatus } from "../processTable.ts";
 
 const PROC_UID_ONLY = 4;
@@ -7,7 +7,7 @@ const PROC_UID_ONLY = 4;
 const PROC_PIDUNIQIDENTIFIERINFO = 17;
 
 const open = () =>
-  dlopen(libcPath(), {
+  dlopen(libcPathOf({ os: "darwin", arch: process.arch, libc: "none" }), {
     proc_listpids: { args: ["u32", "u32", "ptr", "i32"], returns: "i32" },
     proc_pidinfo: { args: ["i32", "i32", "u64", "ptr", "i32"], returns: "i32" },
     responsibility_get_uniqueid_responsible_for_pid: { args: ["i32"], returns: "u64" },
