@@ -65,6 +65,20 @@ export const readingText = (reading: LoopReading, previous?: LoopReading | null)
     },
   });
 
+const remainingText = (reading: LoopReading | null | undefined) => {
+  if (reading == null || !LoopReading.guards.Count(reading) || reading.remaining.length === 0)
+    return "";
+
+  const rows = reading.remaining.map(
+    ({ id, severity, preExisting }) =>
+      `${id} (${title(severity)}${preExisting ? ", pre-existing" : ""})`
+  );
+
+  const more = (reading.remainingTotal ?? rows.length) - rows.length;
+
+  return ` Still open: ${rows.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+};
+
 const roundOf = (loop: Loop, round: number): LoopRound | undefined =>
   loop.rounds.find((r) => r.round === round);
 
@@ -106,7 +120,7 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 
   if (last !== undefined)
     lines.push(
-      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}`
+      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}`
     );
 
   if (loop.handedUpAt !== null)
@@ -141,7 +155,7 @@ export const loopNotificationLine = (
     Match.when(
       "exited",
       () =>
-        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)} The Loop is done.`
+        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)}${remainingText(roundOf(loop, item.round)?.reading)} The Loop is done.`
     ),
     Match.when(
       "capped",

@@ -261,6 +261,8 @@ test("a count reads open Vulnerabilities at or above the Severity", async () => 
         { severity: "high", count: 1 },
       ],
       summary: null,
+      remaining: [],
+      remainingTotal: 0,
     })
   );
 

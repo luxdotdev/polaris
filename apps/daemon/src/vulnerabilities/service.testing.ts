@@ -10,6 +10,7 @@ import {
   type VulnerabilityId,
   Workspace,
   WorkspaceId,
+  type WorktreeId,
 } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { EventStore } from "../store/EventStore.ts";
@@ -46,19 +47,22 @@ const workspace = (id: WorkspaceId) =>
     registeredAt: AT,
   });
 
-const session = (
+export const fixtureSession = (
   id: SessionId,
   workspaceId: WorkspaceId,
   harness: HarnessKind,
-  model: ModelId | null
+  model: ModelId | null,
+  placement: { cwd: string; worktreeId: WorktreeId | null } = {
+    cwd: `/code/${workspaceId}`,
+    worktreeId: null,
+  }
 ) =>
   new AgentSession({
     id,
     workspaceId,
     harness,
     title: id,
-    cwd: `/code/${workspaceId}`,
-    worktreeId: null,
+    ...placement,
     state: "idle",
     permissionMode: "supervised",
     model,
@@ -82,19 +86,19 @@ export const seed = Effect.flatMap(EventStore, (store) =>
         DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(HOME) }),
         DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(AWAY) }),
         DomainEvent.cases.SessionCreated.make({
-          session: session(FINDER, HOME, "claude", "claude-opus-5-5"),
+          session: fixtureSession(FINDER, HOME, "claude", "claude-opus-5-5"),
         }),
         DomainEvent.cases.SessionCreated.make({
-          session: session(FIXER, HOME, "claude", "claude-opus-5-5"),
+          session: fixtureSession(FIXER, HOME, "claude", "claude-opus-5-5"),
         }),
         DomainEvent.cases.SessionCreated.make({
-          session: session(VERIFIER, HOME, "codex", "gpt-6.1-sol"),
+          session: fixtureSession(VERIFIER, HOME, "codex", "gpt-6.1-sol"),
         }),
         DomainEvent.cases.SessionCreated.make({
-          session: session(OUTSIDER, AWAY, "claude", "claude-opus-5-5"),
+          session: fixtureSession(OUTSIDER, AWAY, "claude", "claude-opus-5-5"),
         }),
         DomainEvent.cases.SessionCreated.make({
-          session: session(DEFAULTED, HOME, "claude", "default"),
+          session: fixtureSession(DEFAULTED, HOME, "claude", "default"),
         }),
       ]),
   })

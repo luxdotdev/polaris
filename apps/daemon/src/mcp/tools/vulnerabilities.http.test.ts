@@ -176,7 +176,7 @@ test("a recorded flaw becomes Fixed only once a Sweep on another harness or mode
       const started = yield* say(finder, "sweep_start", { scope: "the API" });
 
       expect(started.text).toContain("Sweep S-1 started on the API (claude · claude-opus-5-5).");
-      expect(started.text).toContain("No Open Vulnerabilities are recorded in this workspace.");
+      expect(started.text).toContain("No Open Vulnerabilities are recorded in this checkout.");
 
       const recorded = yield* say(finder, "vulnerability_record", { ...SQLI, proof: [REPRO] });
 
@@ -245,8 +245,20 @@ test("a recorded flaw becomes Fixed only once a Sweep on another harness or mode
       const open = yield* say(verifier, "vulnerabilities", {});
       const closed = yield* say(verifier, "vulnerabilities", { status: "fixed" });
 
-      expect(open.text).toContain("No open Vulnerabilities match in this workspace.");
+      expect(open.text).toContain("No open Vulnerabilities match in this checkout.");
       expect(closed.text).toContain("V-1 · Critical · Proved · Fixed");
+
+      yield* say(finder, "sweep_start", { scope: "the API" });
+
+      const observed = yield* say(finder, "sweep_finish", {
+        clean: ["src/api"],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      expect(observed.text).toContain("no longer finds 1, made 0 Fixed");
+      expect(observed.text).toContain("V-1: already Fixed; this Sweep also no longer finds it");
+      expect(yield* read()).toMatchObject({ status: "fixed", fixedBy: "S-3" });
 
       // Found again by a later Sweep, it is Open again: the fix did not hold.
       yield* say(finder, "sweep_start", { scope: "the API" });
@@ -292,7 +304,7 @@ test("an agent proposes a dismissal, only the user dismisses, and a later Sweep 
 
       const started = yield* say(verifier, "sweep_start", { scope: "the API" });
 
-      expect(started.text).toContain("No Open Vulnerabilities are recorded in this workspace.");
+      expect(started.text).toContain("No Open Vulnerabilities are recorded in this checkout.");
 
       const found = yield* say(verifier, "vulnerability_record", SQLI);
 
@@ -367,7 +379,7 @@ test("a retried record acts once, and the tools refuse what the rules forbid", (
       const elsewhere = yield* say(outsider, "vulnerabilities", { status: "all" });
       const reach = yield* say(outsider, "vulnerability_record", { id: "V-1", suggestedFix: "x" });
 
-      expect(elsewhere.text).toContain("No Vulnerabilities match in this workspace.");
+      expect(elsewhere.text).toContain("No Vulnerabilities match in this checkout.");
       expect(reach.text).toContain("E-UNKNOWN");
 
       const detail = yield* say(finder, "vulnerabilities", { id: "V-1" });
