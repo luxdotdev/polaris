@@ -11,7 +11,7 @@ const promises = [
   },
   {
     title: "No sign-in to start",
-    body: "Polaris opens as soon as it is installed. You sign in only to share a session with a teammate.",
+    body: "Polaris opens as soon as it is installed. You need a Polaris account only to share agent sessions with teammates or to turn on remote agents.",
   },
   {
     title: "Your agents",
