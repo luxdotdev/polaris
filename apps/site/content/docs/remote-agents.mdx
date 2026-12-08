@@ -31,7 +31,7 @@ Remote agents are off on every host until you turn them on. You need a Desktop A
   <Step>Turn on <Ui>Remote agents</Ui>. The line under it says <Ui>On · connecting…</Ui>, then <Ui>On · 0 agents</Ui>.</Step>
 </Steps>
 
-Once remote agents are on, the host admits only agents that you signed in with the same Polaris account. Agents refer to the host by its name in `hosts`, `delegate` and `session`.
+Once remote agents are on, the host admits only agents that you signed in with the same Polaris account. `hosts` lists your hosts by name, and agents pass that name to `delegate` and `session`.
 
 <Callout kind="caution" title="Polaris Cloud reads remote agent traffic">
 The Polaris Gateway reads what a remote agent sends to your hosts and what it receives back, such as prompts, replies and the latest turns of a session, while each call is in flight. It stores and logs only metadata: which agent called which tool on which host, when, how long it took and how it ended. It never stores or logs prompts, replies, transcripts, or the names of your hosts, workspaces or sessions. The Polaris Relay still reads nothing. To keep this traffic off Polaris Cloud, leave remote agents off, or [run your own gateway](#run-your-own-gateway).
@@ -102,7 +102,7 @@ To cut off one agent:
 
 The agent is cut off on every host within 15 minutes, when its last access token lapses. Until then the row says <Ui>Revoked · cut off within 15 minutes</Ui>. Its agent sessions keep running and stay yours. To revoke an agent, the Desktop App must be signed in to the Polaris account that turned remote agents on. You can also revoke agents in a browser, at `https://auth.polaris.lux.dev/remote-agents`, with <Ui>Disconnect</Ui>. Signing out of Polaris everywhere revokes every agent in the same way.
 
-To cut off every remote agent on a host at once, turn off <Ui>Remote agents</Ui> on that host. The next call from any agent fails with `E-HOST-OFFLINE` at once, even if the gateway is down. Agent sessions that remote agents started keep running.
+To cut off every remote agent on a host at once, turn off <Ui>Remote agents</Ui> on that host. The host stops admitting remote agents at once, even if the gateway is down; your other hosts are not affected. Agent sessions that remote agents started keep running.
 
 ## When a host is offline
 

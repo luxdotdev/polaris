@@ -1,4 +1,4 @@
-Every host has a connection state. The connection state tells you whether the Desktop App can reach the daemon on that host right now. A host is a machine that runs a Polaris daemon, and the daemon runs the agent sessions. Agents keep working whatever the connection state is.
+Every host has a connection state. The connection state tells you whether the Desktop App can reach the daemon on that host right now. A host is a machine that runs a Polaris daemon, and the daemon runs the agent sessions. Losing the Desktop App's connection doesn't by itself stop the agents on a host whose daemon is still running.
 
 When your laptop wakes, each remote host reads Reconnecting for a few seconds and shows its last known state, dimmed. Then the Desktop App catches up on everything the agents did while the laptop slept, without anything from you. This page covers the cases where a host does need you.
 
