@@ -59,10 +59,11 @@ module vulnerabilities_model {
   type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
                         open: bool, severity: int, preExisting: bool }
 
-  pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, running: bool): bool = {
+  pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
-    val hidden = running and paired and r.side != side and r.round >= round
-    and { r.checkout == checkout or paired, not(hidden) }
+    val related = paired and (phase != "betweenRounds" or r.round < round)
+    val hidden = phase != "settled" and paired and r.side != side and r.round >= round
+    and { r.checkout == checkout or related, not(hidden) }
   }
 
   /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
@@ -422,17 +423,25 @@ module vulnerabilities {
                         open: true, severity: 2, preExisting: true }
 
   run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
-    visibleIn(previous, 2, 1, 2, 2, true),
-    visibleIn(previous, 2, 1, 2, 3, true),
-    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, true)),
-    not(visibleIn({ ...previous, round: 3 }, 2, 1, 2, 3, true)),
-    not(visibleIn(previous, 2, 2, 2, 2, true)),
+    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
+    visibleIn(previous, 2, 1, 2, 3, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "dispatched")),
+    not(visibleIn({ ...previous, round: 3 }, 2, 1, 2, 3, "dispatched")),
+    not(visibleIn(previous, 2, 2, 2, 2, "dispatched")),
   })
 
   run settledPairsCanReadSharedHistoryTest = init.expect(and {
-    not(visibleIn(previous, 2, 1, 2, 1, true)),
-    visibleIn(previous, 2, 1, 2, 1, false),
-    not(visibleIn(previous, 2, 0, 2, 1, false)),
+    not(visibleIn(previous, 2, 1, 2, 1, "dispatched")),
+    visibleIn(previous, 2, 1, 2, 1, "settled"),
+    not(visibleIn(previous, 2, 0, 2, 1, "settled")),
+  })
+
+  run publishedHistoryStaysVisibleBetweenRoundsTest = init.expect(and {
+    visibleIn(previous, 2, 1, 2, 1, "settled"),
+    visibleIn(previous, 2, 1, 2, 2, "betweenRounds"),
+    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "betweenRounds")),
+    not(visibleIn(previous, 2, 0, 2, 2, "betweenRounds")),
   })
 
   run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {

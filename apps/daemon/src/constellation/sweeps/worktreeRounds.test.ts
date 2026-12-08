@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DomainEvent, SweepId, Workspace, type SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
@@ -103,6 +103,34 @@ test.each([2, 3])(
       })
     )
 );
+
+test("published history stays visible from Round acceptance through advancement and dispatch", () =>
+  run(
+    Effect.gen(function* () {
+      const { events, firstDispatch } = loopedReview(2);
+      const advance = events.findIndex(Predicate.isTagged("LoopRoundStarted"));
+
+      expect(advance).toBeGreaterThan(firstDispatch);
+      yield* seed(events.slice(0, firstDispatch));
+      yield* reportFix;
+      yield* commit(events.slice(firstDispatch, advance));
+      const settled = yield* reading(TWO);
+
+      yield* commit(events.slice(advance, advance + 1));
+      const advanced = yield* reading(TWO);
+
+      yield* commit(events.slice(advance + 1));
+      yield* start(ONE);
+      yield* record(ONE, "In-flight record", "src/new.ts");
+      const dispatched = yield* reading(TWO);
+
+      expect({
+        settled: [...settled.book.vulnerabilities.keys()],
+        advanced: [...advanced.book.vulnerabilities.keys()],
+        dispatched: [...dispatched.book.vulnerabilities.keys()],
+      }).toEqual({ settled: [v(1)], advanced: [v(1)], dispatched: [v(1)] });
+    })
+  ));
 
 test("earlier fixes remain visible before and after their authors start a new paired Sweep", () =>
   run(

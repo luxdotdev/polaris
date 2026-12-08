@@ -1036,7 +1036,8 @@ with, a fix the one it was recorded on.
 **Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the book
 selection separately from the status simulator. `visibleIn` allows the checkout's own records
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
-history. After the review settles, a participating Worktree still reads the shared history.
+history. A participating Worktree keeps reading the shared history after acceptance and between
+Round advancement and dispatch.
 `showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
 without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
 `noLongerFound` even when another Sweep already made the record Fixed; a second observation does
@@ -1045,8 +1046,8 @@ or above the threshold; `reportedAtExit` includes Open pre-existing records and 
 receives the checkout, Round and label as facts; it does not model Git or infer legacy provenance.
 The runtime maps these in `vulnerabilities/scope.ts`, `vulnerabilities/preExisting.ts`,
 `constellation/sweeps/visibility.ts` and `seenBook.ts`, and `constellation/loop/check.ts`.
-`sweeps/worktreeRounds.test.ts` exercises published fixes, both Sweep observations, and access
-after standalone acceptance through real commands. Full graph admission and abandoned Sweep
+`sweeps/worktreeRounds.test.ts` exercises published fixes, both Sweep observations, and continuous
+access after acceptance and across Round advancement and dispatch through real commands. Full graph admission and abandoned Sweep
 closure remain in the decider tests, not this status model.
 
 **Tested against real code.** `apps/daemon/src/vulnerabilities/decider.test.ts` and

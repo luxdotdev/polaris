@@ -40,8 +40,8 @@ Sweep and a fix both stamp the pair and Round they belong to. Fixes from a publi
 visible when their authors start another Sweep. Existing Sweeps infer their Round from the covering
 Attempt; an existing fix with no Round is released during a later review when a published Sweep
 of its author covers the fix. Unknown provenance does not release a sibling's in-flight work.
-A former pair's Agent Session in the same Worktree can still see its review's history once both
-pairs have been accepted.
+An accepted pair's Agent Session in the same Worktree keeps access to that published history,
+including after a new Round starts and before its workers are dispatched.
 
 For a record published in an earlier Round of the review, confirmation updates the shared Fixed
 status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
