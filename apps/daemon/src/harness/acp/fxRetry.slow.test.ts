@@ -189,6 +189,30 @@ test.each(["committed Stop", "driver Interrupt"])(
   }
 );
 
+test("rechecks Attempt authorization when the backoff finishes first", async () => {
+  let authorized = true;
+
+  const r = await run([fxProviderFailure, success], {
+    delivery: {
+      awaitStop: Effect.never,
+      stopRequested: Effect.succeed(false),
+      canDeliver: Effect.succeed(true),
+      permissionMode: Effect.succeed("supervised"),
+      selectArgvMode: () => {},
+      retryGuard: Effect.succeed({
+        canRetry: Effect.sync(() => authorized),
+        awaitCancellation: Effect.never,
+      }),
+    },
+    sleep: () => Effect.sync(() => void (authorized = false)),
+  });
+
+  expect(r.end).toMatchObject({ status: "interrupted", error: null });
+  expect(r.backoffs).toEqual([15_000]);
+  expect(r.attempts).toHaveLength(1);
+  expect(r.retryItems).toHaveLength(0);
+});
+
 test("a permission denial after a retry prevents further continuation", async () => {
   const denied = { ...fxProviderFailure, steps: [{ permission }, ...fxProviderFailure.steps] };
   const r = await run([fxProviderFailure, denied, success]);

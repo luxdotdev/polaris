@@ -640,11 +640,15 @@ export const openSession = (
 
     let preamblePending = true;
 
+    const workerGuards = sessionAttachments(options).flatMap((attachment) =>
+      attachment.workerRetryGuard === undefined ? [] : [attachment.workerRetryGuard]
+    );
+
     const prompt = (
       turnId: TurnId,
       blocks: ReadonlyArray<P.PromptBlock>,
       canDeliver: Effect.Effect<boolean>,
-      awaitStop: Effect.Effect<void>
+      delivery: TurnDelivery | undefined
     ) => {
       const { conn, sessionId } = agent;
 
@@ -658,7 +662,13 @@ export const openSession = (
           journal: fxJournal,
           prompt: (content) => conn.call("session/prompt", { sessionId, prompt: [...content] }),
           canDeliver,
-          awaitStop,
+          awaitStop: delivery?.awaitStop ?? Effect.never,
+          guards: Effect.gen(function* () {
+            const attempt = yield* delivery?.retryGuard ?? Effect.succeed(null);
+            const bindings = yield* Effect.all(workerGuards);
+
+            return attempt === null ? bindings : [...bindings, attempt];
+          }),
           noPendingApprovals: () => pending.size === 0,
           onRetry: (count) => {
             translator.endTurn(turnId);
@@ -678,7 +688,7 @@ export const openSession = (
       input: TurnInput,
       blocks: ReadonlyArray<P.PromptBlock>,
       canDeliver: Effect.Effect<boolean>,
-      awaitStop: Effect.Effect<void>
+      delivery: TurnDelivery | undefined
     ) =>
       Effect.gen(function* () {
         if (!(yield* canDeliver) || shuttingDown || fxRetry?.isStopped())
@@ -688,12 +698,7 @@ export const openSession = (
         preamblePending = false;
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
-        const end = yield* prompt(
-          input.turnId,
-          [...context, ...blocks],
-          canDeliver,
-          awaitStop
-        ).pipe(
+        const end = yield* prompt(input.turnId, [...context, ...blocks], canDeliver, delivery).pipe(
           Effect.map((result) =>
             Option.match(result, {
               onNone: () => interrupted,
@@ -734,13 +739,9 @@ export const openSession = (
           fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
 
           // Check for a committed Stop and write the prompt before reacting to session/cancel.
-          yield* Effect.forkIn(
-            runPrompt(input, blocks, canDeliver, delivery?.awaitStop ?? Effect.never),
-            scope,
-            {
-              startImmediately: true,
-            }
-          );
+          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
+            startImmediately: true,
+          });
         })
       );
 

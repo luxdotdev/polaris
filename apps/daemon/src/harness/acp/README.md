@@ -29,7 +29,9 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 When fx reports `ModelError` after a bare provider error, the Daemon reads only the bounded,
 read-only journal tail appended by that prompt. It continues the same ACP session after 15 s and
 then 60 s, with the original request for reference, and records each retry on the same Turn. An
-Interrupt or Stop cancels the backoff; a declined permission prevents further retries.
+Interrupt or Stop cancels the backoff; a declined permission prevents further retries. A Worker
+retry also requires its original Attempt and MCP binding to remain live. Review Stop or binding
+revocation cancels the wait without sending a new prompt.
 
 fx sends a background command's original command and exit code on the final `shell interact`
 update. The launch does not identify the shell process on ACP, and each update exposes only a

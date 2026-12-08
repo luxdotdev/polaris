@@ -1,6 +1,6 @@
 import { type TurnId, TurnItem } from "@polaris/protocol";
 import { Deferred, Effect, Option } from "effect";
-import type { HarnessError } from "../HarnessDriver.ts";
+import type { HarnessError, TurnRetryGuard } from "../HarnessDriver.ts";
 import type { AgentRpcError } from "./AgentConnection.ts";
 import type { PromptBlock, RpcPayload } from "./protocol.ts";
 
@@ -27,6 +27,7 @@ interface RetryOptions {
   readonly journal: () => () => boolean;
   readonly canDeliver: Effect.Effect<boolean>;
   readonly awaitStop: Effect.Effect<void>;
+  readonly guards: Effect.Effect<ReadonlyArray<TurnRetryGuard>>;
   readonly noPendingApprovals: () => boolean;
   readonly onRetry: (count: number) => void;
 }
@@ -37,8 +38,23 @@ export const fxPromptRetry = () => {
   let waiting = false;
   let denied = false;
 
-  const run = (initial: ReadonlyArray<PromptBlock>, options: RetryOptions) => {
-    const ready = Effect.map(options.canDeliver, (canDeliver) => canDeliver && !isStopped());
+  const run = Effect.fnUntraced(function* (
+    initial: ReadonlyArray<PromptBlock>,
+    options: RetryOptions
+  ) {
+    const guards = yield* options.guards;
+
+    const ready = Effect.gen(function* () {
+      for (const guard of guards) if (!(yield* guard.canRetry)) return false;
+
+      return (yield* options.canDeliver) && !isStopped();
+    });
+
+    const canceled = Effect.raceAllFirst([
+      Deferred.await(stopped),
+      options.awaitStop,
+      ...guards.map((guard) => guard.awaitCancellation),
+    ]);
 
     const prompt = (
       blocks: ReadonlyArray<PromptBlock>,
@@ -69,7 +85,7 @@ export const fxPromptRetry = () => {
 
               const slept = yield* Effect.raceFirst(
                 Effect.as(Effect.sleep(seconds * 1000), true),
-                Effect.as(Effect.raceFirst(Deferred.await(stopped), options.awaitStop), false)
+                Effect.as(canceled, false)
               );
 
               waiting = false;
@@ -85,8 +101,8 @@ export const fxPromptRetry = () => {
         );
       });
 
-    return prompt(initial, 0);
-  };
+    return yield* prompt(initial, 0);
+  });
 
   return {
     run,
