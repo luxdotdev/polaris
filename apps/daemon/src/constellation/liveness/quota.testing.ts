@@ -209,7 +209,13 @@ export const preflight = (
 
         return yield* Effect.result(checkPairQuotas(record, [{ task, existing }])).pipe(
           Effect.provideService(Clock.Clock, clock),
-          Effect.provide(Layer.mock(UsageIndex)({ cachedQuota: Effect.succeed({ limits, plans }) }))
+          Effect.provide(
+            Layer.mock(UsageIndex)(
+              plans.length === 0
+                ? { cachedPlanLimits: Effect.succeed(limits) }
+                : { cachedQuota: Effect.succeed({ limits, plans }) }
+            )
+          )
         );
       })
     )

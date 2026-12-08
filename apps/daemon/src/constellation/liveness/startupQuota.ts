@@ -37,7 +37,10 @@ export const startupQuota = Effect.fnUntraced(function* (task: Task) {
     return { retryAt: Number.isFinite(next) ? next : null };
   });
 
-  return { blocker, version: usage?.quotaVersion };
+  const version =
+    usage !== undefined && Object.hasOwn(usage, "quotaVersion") ? usage.quotaVersion : undefined;
+
+  return { blocker, version };
 });
 
 export type StartupQuota = Effect.Success<ReturnType<typeof startupQuota>>;

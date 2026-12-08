@@ -51,6 +51,10 @@ export class UsageIndex extends Context.Service<
   }
 >()("polaris/daemon/usage/UsageIndex") {}
 
-export const readQuota = (usage: UsageIndex["Service"]) =>
-  usage.cachedQuota ??
-  Effect.map(usage.cachedPlanLimits ?? usage.planLimits, (limits) => ({ limits, plans: [] }));
+export const readQuota = (usage: UsageIndex["Service"]) => {
+  if (Object.hasOwn(usage, "cachedQuota") && usage.cachedQuota !== undefined)
+    return usage.cachedQuota;
+  const cached = Object.hasOwn(usage, "cachedPlanLimits") ? usage.cachedPlanLimits : undefined;
+
+  return Effect.map(cached ?? usage.planLimits, (limits) => ({ limits, plans: [] }));
+};
