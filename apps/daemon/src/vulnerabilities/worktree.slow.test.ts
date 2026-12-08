@@ -31,7 +31,7 @@ const record = (
   );
 };
 
-test("new Worktree history is isolated; unchanged code is labelled through updates and restart", async () => {
+test("standalone Worktree history stays isolated and unlabelled through restart", async () => {
   const root = await makeRepo();
   const outside = tempDir("polaris-vulnerability-worktree-");
   const cwd = join(outside, "feature");
@@ -123,10 +123,10 @@ test("new Worktree history is isolated; unchanged code is labelled through updat
     expect(
       item.value.list.vulnerabilities.map(({ id, preExisting }) => [String(id), preExisting])
     ).toEqual([
-      ["V-2", true],
+      ["V-2", undefined],
       ["V-3", undefined],
       ["V-4", undefined],
-      ["V-5", true],
+      ["V-5", undefined],
     ]);
     expect(item.value.list.sweeps.map(({ id }) => String(id))).toEqual(["S-2"]);
   } finally {

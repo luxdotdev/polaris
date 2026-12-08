@@ -29,15 +29,33 @@ on that Worktree resets to a new snapshot. Unstamped Worktree Sweeps are not mig
 checkout book. The numbered records stay in the Workspace's log and published paired review
 history remains visible through the separately authorized review scope.
 
-`preExisting: true` labels a record whose reported code was already there. At the first record, the
-Daemon compares the Sweep's checkout (including staged and unstaged changes) with the first
-Attempt's base in its Constellation, or the Worktree's first recorded HEAD outside a Constellation.
-Using the first base means a later Round does not relabel code introduced earlier in the same
-Constellation. For a file location, the file must be a tracked regular file, unchanged at the
-recorded lines (or unchanged as a whole when no lines are known). Imports use whole-file comparison.
-Without enough evidence, including a route-only record or missing Git history, the Daemon does
-not label it. The label is attribution, not status or Severity; an explicit merge only keeps it
-when both records are labelled. Older payloads can omit it.
+`preExisting: true` labels a record only when the Daemon can establish attribution to the review
+base. A Loop uses the change dependency's accepted Claim commit and recorded Attempt base, not
+its Sweep's dispatch base. The Count journals that accepted commit with the reading. If dependencies
+do not establish one base and commit, or the commit is unavailable or outside the scanned HEAD's
+ancestry, the label cannot exempt a finding. A non-Loop worker may use its own recorded Attempt
+base. Outside a Constellation the Daemon has no trusted review base and does not use the Worktree's
+reflog.
+
+Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
+file that is unchanged, with a range inside that file when lines are given. The changed set includes
+changes at the accepted commit and the observed HEAD, working-tree edits relative to that HEAD,
+and paths marked assume-unchanged or skip-worktree. A restoration to base in a later commit or
+working tree does not hide the earlier accepted change. The Daemon reads committed sources from
+Git objects and checks each changed version against its own tree or index. It reads flagged JS/TS
+files from the checkout within the same byte budget. Snapshot entries retain modes: a resolution
+through a tracked symlink leaves JS/TS reach unverified rather than following the link.
+Every relative string literal in a changed JS/TS file is a candidate dependency, regardless of
+loader or use. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
+A resolved literal reaches its target file, not other files; competing targets all count. A relative
+template prefix or an unbounded target leaves JS/TS reach unverified, as do unreadable sources or
+exhausted scan budgets. Independently verified locations can still earn the label. The check does
+not resolve package aliases or follow arbitrary transitive reach. Sweeps can cite those changed
+entry points directly. Route locations
+without verifiable code withhold the label. A later Sweep or import finding the record without
+establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
+promotes an unlabelled record, and an explicit merge keeps the label only when both records have
+it. Older payloads can omit it.
 
 Paired Sweeps share one review's history, and workers under a Loop can re-check the Loop's library
 of records across Rounds. This is an exception to checkout scope, not a Workspace-wide merge.
@@ -81,9 +99,14 @@ no longer finds the Vulnerability, but it does not replace the original confirma
 status tools keep the independent-review rules of ADR 0123.
 
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
-reviews). It counts only Open Vulnerabilities at or above the chosen Severity without the label.
-The exit report still lists Open Lows and Open pre-existing Vulnerabilities, with a total if the
-list is cut. Labelled records remain Open and can be fixed, dismissed or confirmed as before.
+reviews). An unpaired Sweep from a worker still counts in its Attempt's Worktree after that
+Attempt ends, without publishing the Sweep to sibling pairs. The Loop counts Open Vulnerabilities
+at or above its chosen Severity unless it can verify the label on the Lead's and the credited
+Sweeps' checkouts against this Loop's baseline. Every recorded observation must also carry
+verification: an older label can still be displayed, but legacy rows and unverified observations
+count even if their retained locations are unchanged. The journal checks that the book used to
+read the count is still current when it decides the exit. A newer observation makes it retry. The exit report still lists Open Lows and verified Open pre-existing
+Vulnerabilities, with a total if the list is cut. The label never changes status or Severity.
 
 ## Considered options
 

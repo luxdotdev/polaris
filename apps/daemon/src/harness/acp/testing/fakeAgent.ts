@@ -26,6 +26,7 @@ const Step = Schema.Union([
     waitForCancel: Schema.Literal(true),
     latePermission: Schema.optional(Permission),
   }),
+  Schema.Struct({ runTrue: Schema.Literal(true) }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -52,6 +53,8 @@ export const Scenario = Schema.Struct({
   resumeError: Schema.optional(Schema.Boolean),
   /** Start a TERM-resistant tool, optionally detached or deliberately orphaned. */
   spawnTool: Schema.optional(Schema.Literals(["grouped", "detached", "orphaned"])),
+  /** A `/bin/sh` script run as a tool child at startup; the agent serves once it exits. */
+  toolShell: Schema.optional(Schema.String),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
@@ -117,6 +120,10 @@ if (log && scenario.spawnTool) {
   const { startFakeTool } = await import("./fakeTool.ts");
   await startFakeTool(log, scenario.spawnTool);
 }
+
+if (scenario.toolShell !== undefined)
+  await Bun.spawn(["/bin/sh", "-c", scenario.toolShell], { stdin: "ignore", stdout: "ignore" })
+    .exited;
 
 /** The session the agent serves: its own, or the one a client resumed. */
 let sessionId =
@@ -316,7 +323,9 @@ const runStep = async (step: Step): Promise<string | null> => {
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
   else if ("waitForFile" in step) await waitForFile(step.waitForFile);
-  else if ("waitForCancel" in step) {
+  else if ("runTrue" in step) {
+    if ((await Bun.spawn(["/usr/bin/true"]).exited) !== 0) return "cancelled";
+  } else if ("waitForCancel" in step) {
     const stop = await waitForCancel();
 
     if (step.latePermission !== undefined)

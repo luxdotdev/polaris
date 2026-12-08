@@ -19,7 +19,7 @@ const confirmExit = async (child: Supervisor, timeoutMs: number): Promise<boolea
   }
 };
 
-export const linuxRetirement = (child: Supervisor, timeoutMs = RETIRE_TIMEOUT_MS) => {
+export const posixSupervisorRetirement = (child: Supervisor, timeoutMs = RETIRE_TIMEOUT_MS) => {
   let retirement: Promise<boolean> | undefined;
 
   const stop = async () => {

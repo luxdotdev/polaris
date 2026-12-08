@@ -30,6 +30,25 @@ export interface VulnerabilityBook {
 
 export const emptyBook: VulnerabilityBook = { vulnerabilities: new Map(), sweeps: new Map() };
 
+// Checkout books share projected records; attribution stays off the public Vulnerability shape.
+const verifiedAttribution = new WeakSet<Vulnerability>();
+
+/** Whether every observation was verified and its locations are still represented in the record. */
+export const hasVerifiedAttribution = (v: Vulnerability): boolean => verifiedAttribution.has(v);
+
+/** Attach projection metadata to a newly folded or hydrated record. */
+export const withVerifiedAttribution = (v: Vulnerability, verified: boolean): Vulnerability => {
+  if (
+    verified &&
+    v.preExisting === true &&
+    v.locations.length > 0 &&
+    v.locations.length <= VULNERABILITY_LIMITS.locations
+  )
+    verifiedAttribution.add(v);
+
+  return v;
+};
+
 export type VulnerabilityEvent = Extract<
   DomainEvent,
   { readonly _tag: (typeof VULNERABILITY_EVENT_TAGS)[number] }
@@ -81,6 +100,8 @@ export const byFingerprint = (
 // ── Patching ────────────────────────────────────────────────────────────────
 
 type VulnerabilityPatch = Partial<typeof Vulnerability.Type>;
+
+type ProjectionPatch = VulnerabilityPatch & { readonly retainsAttribution?: boolean };
 
 export const originField = (preExisting: Vulnerability["preExisting"]) =>
   preExisting === undefined ? {} : { preExisting };
@@ -148,14 +169,21 @@ const changeVulnerability = (
   book: VulnerabilityBook,
   id: VulnerabilityId,
   at: string,
-  patch: (v: Vulnerability) => VulnerabilityPatch
+  patch: (v: Vulnerability) => ProjectionPatch
 ): VulnerabilityBook => {
   const v = book.vulnerabilities.get(id);
 
   if (v === undefined) return book;
   const vulnerabilities = new Map(book.vulnerabilities);
+  const { retainsAttribution, ...fields } = patch(v);
 
-  vulnerabilities.set(id, patchVulnerability(v, { ...patch(v), updatedAt: at }));
+  vulnerabilities.set(
+    id,
+    withVerifiedAttribution(
+      patchVulnerability(v, { ...fields, updatedAt: at }),
+      retainsAttribution !== false && hasVerifiedAttribution(v)
+    )
+  );
 
   return { ...book, vulnerabilities };
 };
@@ -191,7 +219,7 @@ const withId = <A extends string>(ids: ReadonlyArray<A>, id: A): ReadonlyArray<A
 const joinLocations = (
   a: ReadonlyArray<VulnerabilityLocation>,
   b: ReadonlyArray<VulnerabilityLocation>
-) => unique([...a, ...b], text).slice(0, VULNERABILITY_LIMITS.locations);
+) => unique([...a, ...b], text);
 
 const joinLinks = (a: ReadonlyArray<VulnerabilityLink>, b: ReadonlyArray<VulnerabilityLink>) =>
   unique([...a, ...b], text);
@@ -262,10 +290,19 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
         new SweepCredit({ sweepId: e.sweepId, severity: e.severity, at }),
       ]);
 
+      const locations = joinLocations(v.locations, e.locations);
+
       return {
         credits,
         severity: severityOf(credits, v.severity),
-        locations: joinLocations(v.locations, e.locations),
+        ...originField(
+          v.preExisting === true && e.clearsPreExisting === true ? false : v.preExisting
+        ),
+        locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+        retainsAttribution:
+          e.observationVerified === true &&
+          e.locations.length > 0 &&
+          locations.length <= VULNERABILITY_LIMITS.locations,
         evidence: joinEvidence(v.evidence, e.evidence),
         fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
         // The decider said whether this find reopens a Fixed one (`reopensFixed`).
@@ -331,12 +368,13 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
   if (from === undefined || into === undefined) return book;
   const credits = joinCredits(from.credits, into.credits);
   const standing = standingOf(into, e.reopens);
+  const locations = joinLocations(into.locations, from.locations);
 
   const joined = patchVulnerability(into, {
     credits,
     ...originField(into.preExisting === true ? from.preExisting === true : into.preExisting),
     severity: severityOf(credits, into.severity),
-    locations: joinLocations(into.locations, from.locations),
+    locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
     evidence: joinEvidence(into.evidence, from.evidence),
     fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
     fixes: [...into.fixes, ...from.fixes].toSorted((a, b) => a.afterSweep - b.afterSweep),
@@ -358,7 +396,15 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     if (id === e.from || v.mergedInto === e.from)
       vulnerabilities.set(id, patchVulnerability(v, { mergedInto: e.into, updatedAt: at }));
 
-  vulnerabilities.set(e.into, joined);
+  vulnerabilities.set(
+    e.into,
+    withVerifiedAttribution(
+      joined,
+      hasVerifiedAttribution(from) &&
+        hasVerifiedAttribution(into) &&
+        locations.length <= VULNERABILITY_LIMITS.locations
+    )
+  );
 
   const sweeps = new Map(
     [...book.sweeps].map(([id, sweep]): [SweepId, Sweep] => {
@@ -380,8 +426,13 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
   return { vulnerabilities, sweeps };
 };
 
-const recorded = (book: VulnerabilityBook, vulnerability: Vulnerability): VulnerabilityBook => {
-  if (book.vulnerabilities.has(vulnerability.id)) return book;
+const recorded = (book: VulnerabilityBook, e: Of<"VulnerabilityRecorded">): VulnerabilityBook => {
+  if (book.vulnerabilities.has(e.vulnerability.id)) return book;
+
+  const vulnerability = withVerifiedAttribution(
+    new Vulnerability(e.vulnerability),
+    e.observationVerified === true
+  );
 
   const added: VulnerabilityBook = {
     ...book,
@@ -414,7 +465,7 @@ export const foldVulnerabilityEvent = (
         noLongerFound: e.noLongerFound,
         endedAt: at,
       })),
-    VulnerabilityRecorded: ({ vulnerability }) => recorded(book, vulnerability),
+    VulnerabilityRecorded: (e) => recorded(book, e),
     VulnerabilityFound: (e) => found(book, e, at),
     VulnerabilityUpdated: (e) => updated(book, e, at),
     VulnerabilityDismissalProposed: (e) => dismissalProposed(book, e, at),
