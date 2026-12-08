@@ -51,7 +51,7 @@ const libc = () =>
 export class LocalLeaseRefused extends Error {}
 
 const WINDOWS_REFUSAL =
-  "Windows has no local lease yet: a lock there would outlive a killed holder. Run the command without `bun run lease`, or run it under Polaris.";
+  "Windows has no local lease yet: a lock there would outlive a killed holder. Run the command without `bun run lease`.";
 
 const OPEN_LOCK =
   constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
