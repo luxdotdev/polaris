@@ -267,7 +267,9 @@ const standing = (v: Vulnerability): ReadonlyArray<string> => {
 
   if (v.status === "fixed")
     return [
-      `It stays Fixed: Sweep ${v.fixedBy ?? "?"} confirmed its fix after your Sweep started. Your Sweep is credited. If it is still there, finish this Sweep, start a new one and record it again: that reopens it.`,
+      v.fixedBy === null
+        ? "It stays Fixed. Your Sweep is credited."
+        : `It stays Fixed: Sweep ${v.fixedBy} confirmed its fix after your Sweep started. Your Sweep is credited. If it is still there, finish this Sweep, start a new one and record it again: that reopens it.`,
     ];
 
   return v.fixes.length > 0 && standingFixes(v).length === 0
@@ -367,21 +369,29 @@ const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
     : Effect.succeed(found);
 };
 
+const updateNotes = (v: Vulnerability, input: typeof UpdateInput.Type) => {
+  const notes: Array<string> = [];
+
+  if (input.fix !== undefined)
+    notes.push(
+      v.status === "open"
+        ? `Your fix is recorded. ${v.id} stays Open until a later Sweep on a different harness or model no longer finds it.`
+        : "Your fix was recorded."
+    );
+
+  if (input.proposeDismissal !== undefined)
+    notes.push(
+      v.status === "open"
+        ? "Your proposal to dismiss it is recorded; the user decides. It stays Open until then."
+        : "Your proposal to dismiss it was recorded; the user decides."
+    );
+
+  return notes;
+};
+
 const updated = (v: Vulnerability, input: typeof UpdateInput.Type) =>
   withView(
-    text([
-      `Updated ${v.id}.`,
-      oneLine(v),
-      ...(input.fix === undefined
-        ? []
-        : [
-            `Your fix is recorded. ${v.id} stays Open until a later Sweep on a different harness or model no longer finds it.`,
-          ]),
-      ...(input.proposeDismissal === undefined
-        ? []
-        : ["Your proposal to dismiss it is recorded; the user decides. It stays Open until then."]),
-      "Next: Continue.",
-    ]),
+    text([`Updated ${v.id}.`, oneLine(v), ...updateNotes(v, input), "Next: Continue."]),
     View.Updated.make({ vulnerability: rowView(v) })
   );
 

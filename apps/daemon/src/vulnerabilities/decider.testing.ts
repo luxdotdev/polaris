@@ -19,10 +19,12 @@ import {
   isVulnerabilityEvent,
   resolveVulnerability,
   type VulnerabilityBook,
+  type VulnerabilityEvent,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
+import { projectPairBook } from "./pairBook.ts";
 
 export const WORKSPACE = WorkspaceId.make("workspace-1");
 
@@ -64,6 +66,7 @@ export const NO_COVERAGE = new SweepCoverage({ clean: [], notChecked: [] });
 export class Scenario {
   book: VulnerabilityBook = emptyBook;
   readonly log: Array<DomainEvent> = [];
+  readonly history: Array<{ event: VulnerabilityEvent; occurredAt: string }> = [];
   /** The Constellations the decider reads the caller's pairing from; none by default. */
   graphs: ConstellationRecords = new Map();
   private tick = 0;
@@ -73,6 +76,16 @@ export class Scenario {
     this.tick += 1;
     const at = new Date(Date.UTC(2026, 11, 4, 10, 0, this.tick)).toISOString();
 
+    const paired = pairedSweeps(
+      this.graphs,
+      VulnerabilityCaller.$is("Agent")(caller) ? caller.sessionId : null
+    );
+
+    const projection =
+      paired.visibility.sides.length === 0
+        ? undefined
+        : projectPairBook(paired.visibility, this.book, this.book.sweeps, this.history);
+
     const decided = Effect.runSync(
       Effect.result(
         decide(
@@ -81,10 +94,8 @@ export class Scenario {
             workspaceId: WORKSPACE,
             caller,
             at,
-            paired: pairedSweeps(
-              this.graphs,
-              VulnerabilityCaller.$is("Agent")(caller) ? caller.sessionId : null
-            ),
+            paired,
+            projection,
           },
           command
         )
@@ -96,7 +107,10 @@ export class Scenario {
     for (const event of decided.success) {
       this.log.push(event);
 
-      if (isVulnerabilityEvent(event)) this.book = foldVulnerabilityEvent(this.book, event, at);
+      if (isVulnerabilityEvent(event)) {
+        this.history.push({ event, occurredAt: at });
+        this.book = foldVulnerabilityEvent(this.book, event, at);
+      }
     }
 
     return null;

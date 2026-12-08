@@ -1037,7 +1037,23 @@ with, a fix the one it was recorded on.
 selection separately from the status simulator. `visibleIn` allows the checkout's own records
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
 history. A participating Worktree keeps reading the shared history after acceptance and between
-Round advancement and dispatch.
+Round advancement and dispatch. `heldBy` also governs `readContents`: replay only visible
+contributions in log order, retaining the last visible suggestion and accumulating visible locations,
+proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from its Sweep;
+`VulnerabilityUpdated` and `VulnerabilityDismissalProposed` carry the deciding Attempt's pairing.
+`seenBook.ts` applies this rule to the log before the normal fold combines fields. The model does
+not represent attachment or location caps, or legacy Attempt inference; the runtime applies caps
+only after filtering the inputs to the fold. `openWrite` models admission of fix and dismissal
+intents against the caller's record, then guarded application in each replay. The authoritative
+fold keeps a held confirmation; the author sees the intent only until that confirmation publishes.
+`worktreeRounds.test.ts` compares the bound MCP result both with and without a held confirmation.
+`pairedBudget` models the one refusal for either post-write list exceeding its cap. `listSize.ts`
+checks the projected list first, then the stored list, with no per-list counts in a paired refusal.
+`listSize.test.ts` checks the 8 MiB boundary with and without a held confirmation.
+`matchesDraft` models deduplication against the visible
+fingerprints, except for a blind match on an entirely held record's original report. The runtime
+uses the same projection inside `vulnerabilities/layer.ts`'s commit callback, including earlier
+staged events, rather than deciding against a projection from before the commit.
 `showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
 without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
 `noLongerFound` even when another Sweep already made the record Fixed; a second observation does
